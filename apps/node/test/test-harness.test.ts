@@ -4,10 +4,12 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { packBundle, unpackBundle } from '../src/test-bundle.js';
 import { prepareCache, restoreCache, STORED_AT, type CacheEntry, type CacheContext } from '../src/test-cache.js';
-import { harnessRemote, harnessShare, type HarnessRemote } from '../src/test-harness.js';
+import { harnessRemote, harnessShare, type HarnessRemote, type RemoteClock } from '../src/test-harness.js';
+import { deferred } from '../../../test-support/deferred.mjs';
+import { eventually } from '../../../test-support/eventually.mjs';
 import { listenIn } from '../../../test-support/ports.mjs';
 
 const folders: string[] = [];
@@ -15,10 +17,12 @@ afterEach(async () => { await Promise.all(folders.splice(0).map(dir => rm(dir, {
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const KEY = 'a'.repeat(64), INPUT = 'd'.repeat(64);
 const LEASE = { companyId: '11111111-1111-4111-8111-111111111111', attempt: '33333333-3333-4333-8333-333333333333' };
+/* A deadline no test reaches: the code waits at most until it, and a timer waits at most 2_147_483_647 ms. */
+const NEVER_MS = 2_147_483_647;
 
 async function machine(): Promise<CacheContext & { dir: string }> {
   const cacheRoot = await mkdtemp(join(tmpdir(), 'hh-harness-')); folders.push(cacheRoot);
-  return { cacheRoot, dir: join(cacheRoot, 'dependencies'), deadline: Date.now() + 10_000, signal: new AbortController().signal, log: () => {} };
+  return { cacheRoot, dir: join(cacheRoot, 'dependencies'), deadline: Date.now() + NEVER_MS, signal: new AbortController().signal, log: () => {} };
 }
 async function tree(root: string): Promise<{ root: string; paths: string[] }> {
   await mkdir(join(root, 'node_modules', '.bin'), { recursive: true });
@@ -218,8 +222,17 @@ describe('one build for all the machines', () => {
 
   it('keeps its claim while a long build runs', async () => {
     const here = await machine(), source = await tree(join(here.cacheRoot, 'source')), { remote, asked } = registry([{ state: 'build', ...LEASE, partBytes: 1024 }]);
-    await prepareCache(here.dir, KEY, INPUT, here, async () => { await new Promise(resolve => setTimeout(resolve, 60)); return source; }, harnessShare(remote, UNIT, { renewMs: 10 }));
-    expect(asked.length).toBeGreaterThan(2);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const building = deferred(), finished = deferred();
+    const prepared = prepareCache(here.dir, KEY, INPUT, here, async () => { building.resolve(); await finished.promise; return source; }, harnessShare(remote, UNIT, { renewMs: 10 }));
+    await building.promise;
+    await vi.advanceTimersByTimeAsync(9);
+    expect(asked).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(21);
+    expect(asked).toHaveLength(4);
+    finished.resolve();
+    await prepared;
     await chmod(join(here.dir, KEY), 0o700);
   });
 });
@@ -228,8 +241,26 @@ describe('the registry over HTTP', () => {
   const SIGNAL = new AbortController().signal;
   const unit = { repositoryScope: { companyId: '11111111-1111-4111-8111-111111111111', repositoryOwnerId: '22222222-2222-4222-8222-222222222222', repoUrlHash: 'c'.repeat(64) }, version: INPUT, unit: 'dependencies', key: KEY, commitSha: 'e'.repeat(40), platform: 'linux-arm64' };
   type Asked = { method: string; url: string; authorization: string | undefined; range: string | undefined; body: Buffer; company: string | string[] | undefined; attempt: string | string[] | undefined };
+  /* A clock on which a pause ends at once and a wait for an answer never runs out. */
+  const INSTANT: RemoteClock = { pause: async () => {}, timeout: () => new AbortController().signal };
+  /* A clock that moves only as the test says: each pause, and each wait for an answer, lasts until the test ends it. */
+  function heldClock() {
+    const pauses: { ms: number; end: () => void }[] = [], timeouts: { ms: number; end: () => void }[] = [];
+    const clock: RemoteClock = {
+      pause: (ms, signal) => new Promise((resolve, reject) => {
+        pauses.push({ ms, end: () => { resolve(undefined); } });
+        signal.addEventListener('abort', () => { reject(signal.reason as Error); }, { once: true });
+      }),
+      timeout: ms => {
+        const timer = new AbortController();
+        timeouts.push({ ms, end: () => { timer.abort(new DOMException('The wait for an answer ran out.', 'TimeoutError')); } });
+        return timer.signal;
+      },
+    };
+    return { pauses, timeouts, clock };
+  }
   /* A server that answers each request as told, and keeps what it was asked. */
-  async function server(answer: (asked: Asked, response: ServerResponse<IncomingMessage>) => void, pauseMs = 1, releaseMs?: number) {
+  async function server(answer: (asked: Asked, response: ServerResponse<IncomingMessage>) => void, pauseMs = 1, releaseMs = 1, clock = INSTANT) {
     const heard: Asked[] = [];
     const running = createServer((request, response) => {
       const chunks: Buffer[] = [];
@@ -242,7 +273,7 @@ describe('the registry over HTTP', () => {
     await listenIn(running);
     onTestFinished(() => new Promise<void>(resolve => { running.closeAllConnections(); running.close(() => { resolve(); }); }));
     const address = running.address() as { port: number };
-    return { heard, remote: harnessRemote(`http://127.0.0.1:${address.port}`, 'the-node-key', pauseMs, releaseMs) };
+    return { heard, remote: harnessRemote(`http://127.0.0.1:${address.port}`, 'the-node-key', pauseMs, releaseMs, clock) };
   }
   const send = (response: ServerResponse<IncomingMessage>, status: number, body = '') => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(body); };
   async function file(text: string) {
@@ -266,10 +297,14 @@ describe('the registry over HTTP', () => {
   });
 
   it('lets a unit go within a short time even when the server never answers, as the cache lock waits meanwhile', async () => {
-    const { heard, remote } = await server(() => {}, 1, 200);
-    const started = Date.now();
-    await expect(remote.failed(KEY, null, LEASE)).rejects.toThrow();
-    expect(Date.now() - started).toBeLessThan(15_000);
+    const held = heldClock(), { heard, remote } = await server(() => {}, 1, 200, held.clock);
+    let settled = false;
+    const failed = remote.failed(KEY, null, LEASE).finally(() => { settled = true; });
+    await eventually(() => heard.length === 1);
+    expect(held.timeouts.map(timeout => timeout.ms)).toEqual([200]);
+    expect(settled).toBe(false);
+    held.timeouts[0]!.end();
+    await expect(failed).rejects.toThrow();
     expect(heard.map(asked => asked.url)).toEqual([`/api/harness/${KEY}/failed`]);
   });
 
@@ -300,17 +335,26 @@ describe('the registry over HTTP', () => {
   });
 
   it('waits longer before each new try, as a link that dropped takes a while to come back', async () => {
-    const at: number[] = [], { remote } = await server((_asked, response) => { at.push(Date.now()); send(response, 503); }, 100);
+    const held = heldClock(), { heard, remote } = await server((_asked, response) => { send(response, 503); }, 100, 1, held.clock);
     const { path } = await file('abc');
-    await expect(remote.upload(KEY, path, 'digest', 3, 3, SIGNAL, LEASE)).rejects.toThrow('Hornhoof answered 503');
-    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(90);
-    expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(190);
+    const upload = remote.upload(KEY, path, 'digest', 3, 3, SIGNAL, LEASE);
+    await eventually(() => held.pauses.length === 1);
+    expect(held.pauses[0]!.ms).toBe(100); expect(heard).toHaveLength(1);
+    held.pauses[0]!.end();
+    await eventually(() => held.pauses.length === 2);
+    expect(held.pauses[1]!.ms).toBe(200); expect(heard).toHaveLength(2);
+    held.pauses[1]!.end();
+    await expect(upload).rejects.toThrow('Hornhoof answered 503');
+    expect(heard).toHaveLength(3);
   });
 
   it('stops waiting when it is told to stop', async () => {
-    const stop = new AbortController(), { heard, remote } = await server((_asked, response) => { send(response, 503); setTimeout(() => { stop.abort(); }, 20); }, 60_000);
+    const stop = new AbortController(), held = heldClock(), { heard, remote } = await server((_asked, response) => { send(response, 503); }, 60_000, 1, held.clock);
     const { path } = await file('abc');
-    await expect(remote.upload(KEY, path, 'digest', 3, 3, stop.signal, LEASE)).rejects.toThrow();
+    const upload = remote.upload(KEY, path, 'digest', 3, 3, stop.signal, LEASE);
+    await eventually(() => held.pauses.length === 1);
+    stop.abort();
+    await expect(upload).rejects.toThrow();
     expect(heard).toHaveLength(1);
   });
 
