@@ -144,6 +144,9 @@ it('does not overwrite an uncertain terminal result with a later original comple
     return true;
   });
   const input = { ...c.input, snapshot: c.snapshot, key: 'Enter', reason: 'Continue.', action: randomUUID() };
+  /* The server's wait for the node's answer stands still, so the original completes after the repeat at any speed. */
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
   const pending = sendProgramKey(c.ctx, c.caller, input);
   await until(() => answer !== null);
   const replay = await sendProgramKey(c.ctx, c.caller, input);

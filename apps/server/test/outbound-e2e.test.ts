@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Case, CheckInput, ModelCheckKind, ModelIdentity, OutboundPolicyValue } from '@hornhoof/protocol';
 import { eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { modelCheckCertificates, modelChecks, outboundApprovals, outboundChannels, subscriptions } from '../src/db/schema.js';
 import { minuteRound } from '../src/modules/agents/timers.js';
 import { FRESH_INFERENCE_HASH } from '../src/modules/jobs/dispatch.js';
@@ -55,7 +55,13 @@ type Checked = { kind: ModelCheckKind; departmentId: string; rows: Case[]; taxon
 
 const minuteOf = (ctx: World['ctx']) => async (at: Date = new Date()) => {
   const failures: string[] = [];
-  await minuteRound(ctx, at, what => () => failures.push(what));
+  /* The minute sends with the server's own senders: their deadlines stand on a clock that does not move, so none runs out. */
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await minuteRound(ctx, at, what => () => failures.push(what));
+  } finally {
+    vi.useRealTimers();
+  }
   expect(failures).toEqual([]);
 };
 
