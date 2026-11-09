@@ -67,10 +67,11 @@ async function within(res: Response): Promise<Buffer | null> {
 }
 
 /* The commit a repository's branch is at now, asked of the repository itself. Git's own protocol over HTTP, as the
-   server's image has no git. It says what went wrong rather than throw, and never with the token. */
-export const readCommit = async (repo: RepoAddress, want: CommitWanted, timeoutMs = READ_MS): Promise<CommitAt> => {
+   server's image has no git. It says what went wrong rather than throw, and never with the token. timeUp: when the time
+   is up, the real clock's unless a test drives its own. */
+export const readCommit = async (repo: RepoAddress, want: CommitWanted, timeoutMs = READ_MS, timeUp = (ms: number) => AbortSignal.timeout(ms)): Promise<CommitAt> => {
   const cannot = (why: string) => ({ problem: `Hornhoof could not read the branches of ${repo.url}: ${why}.` });
-  const signal = AbortSignal.timeout(timeoutMs);
+  const signal = timeUp(timeoutMs);
   try {
     const res = await fetch(refsAddress(repo.url), { headers: headersFor(repo.token), signal });
     if (!res.ok) return cannot(`it answered ${res.status}`);
