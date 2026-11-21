@@ -28,8 +28,8 @@ function computer({ images, containers = [], refuse = [] }: Computer) {
   chmodSync(join(bin, 'docker'), 0o755);
   writeFileSync(join(state, 'images'), images.map(line => `${line}\n`).join(''));
   writeFileSync(join(state, 'containers'), containers.map(line => `${line}\n`).join(''));
-  const pass = () => {
-    const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}/disk.sh"; disk_images`], {
+  const pass = (script = 'disk_images') => {
+    const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}/disk.sh"; ${script}`], {
       encoding: 'utf8',
       env: { PATH: `${bin}:/usr/bin:/bin`, STUB_STATE: state, STUB_REFUSE: refuse.join(' '), IMAGE, NODE_IMAGE: `${IMAGE}-node`, UPDATER_IMAGE: `${IMAGE}-updater`, SERVER_DIR: server },
     });
@@ -90,5 +90,22 @@ describe("the updater's care of Docker's disk: old images", () => {
     writeFileSync(join(c.server, 'backups', 'update.json'), '{}');
     expect(c.pass().code).toBe(0);
     expect(c.left()).toHaveLength(builds().length);
+  });
+});
+
+describe("the updater's care of Docker's disk: how often", () => {
+  const looks = (calls: string) => calls.split('\n').filter(line => line.startsWith('docker ps -aq')).length;
+
+  it('looks once an hour however often its loop comes round', () => {
+    const c = computer({ images: builds() });
+    expect(c.pass('disk_care; disk_care').code).toBe(0);
+    expect(looks(c.calls())).toBe(1);
+    expect(c.left()).not.toContain(id('1'));
+  });
+
+  it('looks again once the time has passed', () => {
+    const c = computer({ images: builds() });
+    expect(c.pass('DISK_EVERY=0; disk_care; disk_care').code).toBe(0);
+    expect(looks(c.calls())).toBe(2);
   });
 });

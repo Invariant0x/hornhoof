@@ -4,6 +4,10 @@
 # Several servers' updaters may look after one computer, so nothing here rests on what one of them remembers: each takes
 # what Docker says now, and Docker refuses to remove what a container uses.
 
+# How often the updater looks after Docker's disk, in seconds, and when it last did.
+DISK_EVERY=3600
+DISK_LAST=0
+
 # How many builds of each of Hornhoof's repositories stay however unused: the running one and the one before it, for the
 # way back.
 DISK_IMAGES_KEPT=2
@@ -50,4 +54,14 @@ disk_images() {
   else
     printf 'Removed %s old images of Hornhoof, %s.\n' "$removed" "$(disk_gb "$freed")"
   fi
+}
+
+# disk_care: what the updater's loop runs each time round; it looks after Docker's disk once every DISK_EVERY seconds. A
+# part that fails is said and leaves the others to go on.
+disk_care() {
+  local now
+  now=$(date +%s)
+  [ $((now - DISK_LAST)) -ge "$DISK_EVERY" ] || return 0
+  DISK_LAST=$now
+  disk_images || printf 'Could not look after the images of Hornhoof.\n'
 }
