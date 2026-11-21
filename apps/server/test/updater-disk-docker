@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Docker as the updater's care of its disk sees it: images in STATE/images as "id|created|size|ref,ref", containers in
+# STATE/containers as "id|image". rmi takes one reference away and the image with its last one, but never an image a
+# container uses, as Docker refuses that without -f; it refuses every image STUB_REFUSE names too, as when a container
+# started on it after the look. Every call goes to STATE/calls.
+S="$STUB_STATE"
+printf 'docker %s\n' "$*" >> "$S/calls"
+touch "$S/images" "$S/containers"
+case "$1 $2" in
+  'ps -aq') cut -d'|' -f1 "$S/containers" ;;
+  'inspect --format')
+    shift 3
+    for c in "$@"; do grep "^$c|" "$S/containers" | cut -d'|' -f2; done ;;
+  'image ls')
+    repo="${!#}"
+    while IFS='|' read -r id _ _ refs; do
+      for ref in ${refs//,/ }; do
+        case "$ref" in
+          "$repo:"*) printf '%s %s %s\n' "$id" "$ref" "$repo@<none>" ;;
+          "$repo@"*) printf '%s %s %s\n' "$id" "$repo:<none>" "$ref" ;;
+        esac
+      done
+    done < "$S/images" ;;
+  'image inspect')
+    format="$4"; shift 4
+    for i in "$@"; do
+      line=$(grep "^$i|" "$S/images") || { echo "No such image: $i" >&2; exit 1; }
+      IFS='|' read -r id created size _ <<< "$line"
+      case "$format" in
+        *Created*) printf '%s %s\n' "$created" "$id" ;;
+        *Size*) printf '%s\n' "$size" ;;
+      esac
+    done ;;
+  rmi\ *)
+    ref="$2"
+    line=$(awk -F'|' -v r="$ref" '{ n = split($4, a, ","); for (i = 1; i <= n; i++) if (a[i] == r) { print; exit } }' "$S/images")
+    [ -n "$line" ] || { echo "No such image: $ref" >&2; exit 1; }
+    IFS='|' read -r id created size refs <<< "$line"
+    case " ${STUB_REFUSE:-} " in *" $id "*) echo "conflict: unable to remove $ref" >&2; exit 1 ;; esac
+    left=$(printf '%s' "$refs" | tr ',' '\n' | grep -vxF "$ref" | paste -sd, - || true)
+    if [ -z "$left" ] && grep -q "|$id$" "$S/containers"; then echo "conflict: image is being used by a container" >&2; exit 1; fi
+    grep -v "^$id|" "$S/images" > "$S/images.next" || true
+    [ -z "$left" ] || printf '%s|%s|%s|%s\n' "$id" "$created" "$size" "$left" >> "$S/images.next"
+    mv "$S/images.next" "$S/images" ;;
+  *) echo "unexpected: docker $*" >&2; exit 1 ;;
+esac
