@@ -16,7 +16,7 @@ import { agents, DECISION_TOPICS, departments, people, tasks, type AgentKind, ty
 import { repoAt } from '../departments/repository.js';
 import { ApiError } from '../../errors.js';
 import { commitApprovalRequired } from './commit-approval.js';
-import { ask, blocked, cancel, closeTask, createTask, report, submit, updateTask, verdict } from './engine.js';
+import { ask, blocked, cancel, closeTask, createTask, recordAnswer, report, submit, updateTask, verdict } from './engine.js';
 import { comment } from './comments.js';
 import { CLOSED, listed, mayAsk, openAfter, refuse, taskSpot, type Moved, type Task } from './state.js';
 import { replanWait } from './wait-state.js';
@@ -187,6 +187,7 @@ class TaskTools {
     this.registerComment();
     this.registerReplanWait();
     this.registerAskPerson();
+    this.registerRecordAnswer();
     this.registerReport();
     if (this.job.agentKind !== 'worker') this.registerTurnTools();
     if (this.job.agentKind === 'head') this.registerCreateTask();
@@ -546,6 +547,24 @@ class TaskTools {
           const moved = await ask(this.ctx, this.job.agentId, task.id, { kind, text, ...(commit ? { commit, approval: { channel: 'commit', kind: 'commit', amount: null } } : {}), ...uncheckedCard(unchecked), images, options: ways, link: link ?? null, topic, ...(recipient ? { recipientPersonId: recipient } : {}), ...(plan ? { plan } : {}) });
           await recordQuestion(this.ctx, this.job, task, { kind, text, topic: commit ? 'release' : topic, ...(recipient ? { recipient } : {}) });
           return { text: `Asked. #${task.number} waits for a person's answer; you will be woken with it.${told}`, moved };
+        }),
+    );
+  }
+
+  /* A person's words to the agent closed none of its questions by themselves: the agent says which they answer, citing them. */
+  private registerRecordAnswer(): void {
+    this.server.registerTool(
+      'record_answer',
+      {
+        description:
+          "Records which of your open questions to people, or which work you are stuck on for them, a person's words to you answer. Their words close one by themselves only when it is clear which: the only one they may answer, or the one they name by its task, a link or a quoted line. With more open, read their message, and record each answer it gives here. " +
+          'request: the id of that question, as task shows it. words: the part of their message that answers it, exactly as they wrote it, from your window, Telegram, their assistant or your terminal. Hornhoof finds that message, written to you since you asked, and records the words as their answer on that card alone, with a link to their message. It refuses words no person wrote to you, and a person who may not answer it. A choice and an approval keep their own card.',
+        inputSchema: { request: z.uuid(), words: z.string().trim().min(1).max(12_000) },
+      },
+      async ({ request, words }) =>
+        this.run(async () => {
+          const { task, wakes } = await recordAnswer(this.ctx, this.job.agentId, request, words);
+          return { text: `Recorded as their answer on #${task.number}. Your other questions stay open.`, moved: { wakes: wakes.filter(w => w.agentId !== this.job.agentId) } };
         }),
     );
   }
