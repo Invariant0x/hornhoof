@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agentEvents, agents, companies, departments, jobs, people, telegramBots, telegramReplies } from '../src/db/schema.js';
+import { agentEvents, agents, companies, departments, jobs, people, telegramBots, telegramIncoming, telegramReplies } from '../src/db/schema.js';
 import { pump } from '../src/modules/conversation/queue.js';
+import { Merger } from '../src/modules/merge/merger.js';
 import { splitForTelegram } from '../src/modules/telegram/api.js';
 import { fakeTelegram, type FakeTelegram, type TelegramUser } from './fake-telegram.js';
 import { appOn, as, connectNode, invitePerson, listen, nextOf, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
+import { forkOf, pgliteSource } from './merge-fixture.js';
 
 const NODE_KEY = 'k'.repeat(40);
 const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
@@ -416,6 +421,55 @@ describe('a message through the bot', () => {
     const events = (await db.select().from(agentEvents)).filter(e => (e.data as {telegram?: {update: number}}).telegram?.update === update);
     expect(events).toHaveLength(1);
     expect(events[0]!.jobId).toBe(run.jobId);
+    node.close();
+  });
+
+  it('resumes the Telegram poll after a kept restore and delivers the acknowledged input once', async () => {
+    const control = mkdtempSync(join(tmpdir(), 'hh-telegram-restore-'));
+    const { app, db, ceo, owner, tg, builtin, settings } = await company({ HORNHOOF_CONTROL_DIR: control });
+    await setTelegram(app, ceo, owner.id, '@Ivan_K');
+    await connectBot(app, ceo, 'orchestrator', TOKEN);
+    const { $client } = db as unknown as { $client: PGlite };
+    const snapshot = await forkOf($client);
+    builtin.close();
+    await until(async () => (await state(app, ceo)).reason === 'machine_offline');
+    const update = tg.write(TOKEN, IVAN, 'Already confirmed before the restore.');
+    await until(() => tg.offsets.get(TOKEN)?.includes(update + 1) === true);
+    await app.close();
+    const kept = await forkOf($client);
+    expect(await kept.db.select().from(telegramIncoming)).toHaveLength(1);
+    await kept.db.update(telegramIncoming).set({ availableAt: new Date(0) });
+    const polls = tg.offsets.get(TOKEN)!.length;
+
+    const name = 'hornhoof_before_t1';
+    const attempt = randomUUID();
+    const id = randomUUID();
+    const dumpedAt = '2026-11-10T08:00:00.000Z';
+    const status = (state: 'running' | 'done', keptName: string | null) => writeFileSync(join(control, 'restore-status.json'),
+      JSON.stringify({ attempt, id, state, step: 'start', line: '', at: dumpedAt, dumpedAt, kept: keptName }));
+    status('running', null);
+    const restored = await appOn(snapshot.client, settings);
+    const node = await connectNode(await listen(restored.app), NODE_KEY);
+    node.send({ type: 'hello', version: '0.3.0', loggedIn: true, running: [] });
+    await until(async () => (await state(restored.app, ceo)).ready);
+    expect(tg.offsets.get(TOKEN)).toHaveLength(polls);
+
+    status('done', name);
+    const merger = new Merger(restored.app.ctx, {
+      list: async () => [name],
+      open: async (_name, label) => pgliteSource(kept.client, label),
+      drop: async () => undefined,
+    });
+    await merger.tick();
+    await until(() => (tg.offsets.get(TOKEN)?.length ?? 0) > polls);
+    expect(tg.offsets.get(TOKEN)!.slice(polls)[0]).toBe(update + 1);
+    await until(async () => (await restored.db.select().from(telegramIncoming)).length === 0);
+    await merger.tick();
+    const events = (await restored.db.select().from(agentEvents)).filter(e => (e.data as { telegram?: { update: number } }).telegram?.update === update);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.data).toMatchObject({ text: expect.stringContaining('Already confirmed before the restore.'), chatReceipt: expect.any(String) });
+    expect((await restored.db.select().from(telegramReplies)).map(r => r.jobId)).toEqual([events[0]!.jobId]);
+    expect(await restored.db.select().from(telegramIncoming)).toEqual([]);
     node.close();
   });
 

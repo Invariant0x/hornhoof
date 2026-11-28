@@ -274,22 +274,40 @@ class Listener {
 /* Every bot of the company, each listening from the server's start until its token is taken off or its agent leaves. */
 export class TelegramBots {
   private readonly listening = new Map<string, Listener>();
+  private leading = false;
   private started = false;
+  private starting: Promise<void> | null = null;
 
   constructor(private readonly ctx: Ctx) {}
 
+  start(): Promise<void> {
+    this.leading = true;
+    return this.resume();
+  }
+
+  resume(): Promise<void> {
+    if (!this.leading || this.started) return Promise.resolve();
+    this.starting ??= this.open().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
   /* A server that cannot read its bots still starts, without them, as it does without its public link's settings. */
-  async start(): Promise<void> {
-    this.started = true;
+  private async open(): Promise<void> {
     try {
-      for (const bot of await this.ctx.db.select().from(telegramBots)) this.listen(bot);
+      if (await this.ctx.merger.holdsTelegram()) return;
+      const bots = await this.ctx.db.select().from(telegramBots);
+      if (!this.leading) return;
+      this.started = true;
+      for (const bot of bots) this.listen(bot);
     } catch (err) {
       this.ctx.log.error({ error: loggable(err) }, 'Could not start the Telegram bots.');
     }
   }
 
   async stop(): Promise<void> {
+    this.leading = false;
     this.started = false;
+    await this.starting;
     const all = [...this.listening.values()];
     this.listening.clear();
     await Promise.all(all.map(l => l.stop()));

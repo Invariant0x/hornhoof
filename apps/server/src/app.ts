@@ -407,11 +407,6 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   ctx.mode.whenLead(() => nameBuiltinWork(ctx).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, "Could not name the built-in node's earlier work as this machine's.")), () => undefined);
   ctx.mode.whenLead(() => joinServerMachines(ctx.db, ctx.config).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not join existing server and node machine rows.')), () => undefined);
   ctx.mode.whenLead(() => ctx.updates.start(), () => ctx.updates.stop());
-  /* The heads' bots listen only while this app leads: a message one takes is written down, and two apps asking
-     Telegram for the same bot's messages would take them from each other. A bot stops before the database and the
-     nodes go, so a message it is taking reaches its agent first. */
-  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
-  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What Hornhoof does for assistants writes what it collects, so it runs only while this app leads, as the heads' bots
      do. */
   ctx.mode.whenLead(() => ctx.assistants.start(), () => ctx.assistants.stop());
@@ -433,6 +428,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     await ctx.totalLoss.tidy().catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not clear what was sent for a recovery.'));
   };
   ctx.mode.whenLead(settleRestore, () => clearTimeout(carryTimer));
+  /* The heads' bots listen only while this app leads, after a restore has marked the database it set aside. */
+  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
+  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What the databases that came back hold is brought back while this app leads, a look a minute. */
   ctx.mode.whenLead(() => ctx.merger.start(), () => ctx.merger.stop());
   /* On a machine that just took the server over, the orchestrator hears of it once and tells the CEO. */
