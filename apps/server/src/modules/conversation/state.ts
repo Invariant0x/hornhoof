@@ -1,10 +1,10 @@
 import { orchestratorOf } from './turn-records.js';
-import { budgetUntil, modelLimitUntil } from './limits.js';
+import { modelLimitUntil, shareUntil } from './limits.js';
 import { placement, outdated, holdsWork, liveSubscription, programNode, conversationOf, lookRoom, type Placement } from './placement.js';
 import { countOnly, idOnly } from '../../db/selections.js';
 import type { MachineDrain } from '@hornhoof/protocol';
-import { limitsForModel, type Limits } from '@hornhoof/protocol';
-import { and, asc, eq, isNotNull, ne, or } from 'drizzle-orm';
+import type { Limits } from '@hornhoof/protocol';
+import { and, asc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, jobs } from '../../db/schema.js';
 import type { TurnRefusal } from '../terminals/relay.js';
@@ -26,7 +26,7 @@ export type AgentState = FailureState & {
   subscriptionWait: SubscriptionWait | null;
   /* Its plan is at its limit until then: its turns wait in line, and people may still write to it. */
   limitUntil: string | null;
-  /* Its plan used the share set for tasks until then: workers' task turns wait, people's own messages still go. */
+  /* Its plan used the share set for tasks until then: its turns wait, people's own messages still go. */
   budgetUntil: string | null;
   /* The oldest turn its plan holds, and why. */
   held: PlanHold | null;
@@ -48,16 +48,21 @@ export type PlanAgent = { id: string; kind: string; model: string };
 export type Plan = { limits: Limits | null; limitsUpdatedAt: Date | null; budget: number | null };
 export type HeldPlanTurn = PlanHold & { job: typeof jobs.$inferSelect };
 
-export const workerBudgetUntil = (agent: { kind: string; model: string }, sub: Plan): string | null => agent.kind === 'worker' ? budgetUntil(limitsForModel(sub.limits, agent.model), sub.budget, sub.limitsUpdatedAt) : null;
+/* Until when the plan's share set for tasks holds the employee's turns: a worker's and a head's, never the orchestrator's. */
+export const budgetHoldUntil = (agent: { kind: string; model: string }, sub: Plan): string | null => shareUntil(sub, agent.kind, agent.model);
 
-/* The oldest turn the plan really holds. Heads and the orchestrator keep coordinating work above the task share. */
+/* What waits past the share set for tasks: every turn but a person's own words on no task. */
+export const pastShare = or(isNotNull(jobs.taskId), isNull(jobs.createdBy));
+
+/* The oldest turn the plan really holds. Past the share set for tasks only people's own words go; the orchestrator keeps
+   coordinating work above that share. */
 export async function planHeld(ctx: Ctx, agent: PlanAgent, sub: Plan | null | undefined): Promise<HeldPlanTurn | null> {
   if (!sub) return null;
   const until = modelLimitUntil(sub, agent.model);
-  const spent = workerBudgetUntil(agent, sub);
+  const spent = budgetHoldUntil(agent, sub);
   const reason = until ? 'limit' : spent ? 'budget' : null;
   if (!reason) return null;
-  const held = reason === 'limit' ? or(isNotNull(jobs.taskId), isNotNull(jobs.createdBy), ne(jobs.prompt, '')) : isNotNull(jobs.taskId);
+  const held = reason === 'limit' ? or(isNotNull(jobs.taskId), isNotNull(jobs.createdBy), ne(jobs.prompt, '')) : pastShare;
   const [job] = await ctx.db.select().from(jobs).where(and(conversationOf(agent.id), eq(jobs.status, 'queued'), held)).orderBy(asc(jobs.createdAt)).limit(1);
   return job ? { reason, since: job.createdAt.toISOString(), until: until ?? spent!, job } : null;
 }
@@ -102,7 +107,7 @@ export async function drainInTheWay(ctx: Ctx, agent: { nodeId: string | null } |
 /* What its plan holds back now. */
 export const planHolds = (sub: Awaited<ReturnType<typeof liveSubscription>>, agent: { kind: string; model: string }) => ({
   limitUntil: sub ? modelLimitUntil(sub, agent.model) : null,
-  budgetUntil: sub ? workerBudgetUntil(agent, sub) : null,
+  budgetUntil: sub ? budgetHoldUntil(agent, sub) : null,
 });
 
 export async function planState(ctx: Ctx, agent: PlanAgent | undefined, sub: Awaited<ReturnType<typeof liveSubscription>>): Promise<Pick<AgentState, 'limitUntil' | 'budgetUntil' | 'held'>> {

@@ -255,7 +255,7 @@ describe('a plan at its limit', () => {
     expect(await c.agentOf(c.agent.id)).toMatchObject(goesTo === 'Spare' ? { subscriptionId: c.spare.id } : { subscriptionId: agy.id, model });
   });
 
-  it('moves the workers past the share set for tasks and keeps the head, who may go on above it', async () => {
+  it('moves workers and heads alike past the share set for tasks', async () => {
     const c = await atWork();
     await c.done(c.first.id);
     await c.db.update(subscriptions).set({ budget: 50 }).where(eq(subscriptions.id, c.sub.id));
@@ -263,7 +263,17 @@ describe('a plan at its limit', () => {
     for (const id of [c.agent.id, c.head.id]) await pump(c.ctx, id);
 
     expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: c.spare.id });
-    expect(await c.agentOf(c.head.id)).toMatchObject({ subscriptionId: c.sub.id });
+    expect(await c.agentOf(c.head.id)).toMatchObject({ subscriptionId: c.spare.id });
+  });
+
+  it('takes no fallback past its own share set for tasks, for a worker or a head', async () => {
+    const c = await atWork();
+    await c.db.update(subscriptions).set({ budget: 50 }).where(eq(subscriptions.id, c.spare.id));
+    await c.limits(c.spare.id, { status: 'allowed', windows: [{ name: 'seven_day', utilization: 0.97, resetsAt: c.resetsAt() }] });
+    await c.fail(c.first.id, usageLimit);
+    for (const id of [c.agent.id, c.head.id]) await pump(c.ctx, id);
+
+    for (const id of [c.agent.id, c.head.id]) expect(await c.agentOf(id)).toMatchObject({ subscriptionId: c.sub.id });
   });
 
   it('leaves an employee a person moved by hand on the plan they picked', async () => {

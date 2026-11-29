@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { nextTurn, sendTurn } from './dispatch.js';
-import { workerBudgetUntil, planHeld, type PlanAgent, type Plan, type HeldPlanTurn } from './state.js';
+import { budgetHoldUntil, pastShare, planHeld, type PlanAgent, type Plan, type HeldPlanTurn } from './state.js';
 import { type Turn, type TurnMessage, type Along, type Queued, type Sending } from './turn-types.js';
 import { runsNow, NoSubscription } from './turn-records.js';
 import { modelLimitUntil, resets } from './limits.js';
@@ -12,7 +12,7 @@ import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { idOnly, only } from '../../db/selections.js';
 import { combineReport, reportDelay } from './report-notices.js';
 import { isProgramOwnPrompt, UNHEARD_MS } from '@hornhoof/protocol';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, not, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { forgetPrivateTurn } from '../tools/private-turns.js';
@@ -561,19 +561,20 @@ async function tellOperationsOfHold(ctx: Ctx, agent: PlanAgent & { name: string 
 }
 
 /* Switched off, it still answers people who write to it; its task turns and the turn that takes its inbox wait until it is
-   on. Past the share set for tasks only task turns wait. */
+   on. Past the share set for tasks only people's own words on no task go: task turns, timers, letters and employees'
+   words wait. */
 function turnsThatMayGo(agent: PlanAgent & { switchedOffAt: Date | null }, until: string | null, spent: string | null) {
-  return and(conversationOf(agent.id), eq(jobs.status, 'queued'), until ? programStart : undefined, agent.switchedOffAt ? peopleTurns : spent ? isNull(jobs.taskId) : undefined);
+  return and(conversationOf(agent.id), eq(jobs.status, 'queued'), until ? programStart : undefined, agent.switchedOffAt ? peopleTurns : undefined, spent ? not(pastShare) : undefined);
 }
 
 /* The turn that may go out now, if any, with the line woken for what comes next: the plan's limit or share starting over,
    or a turn that may go by then and waits for its time. A turn that is due and may not go sets no wake, which would only
    send the line round again at once. */
 async function dueTurn(ctx: Ctx, agent: PlanAgent & { name: string; switchedOffAt: Date | null }, sub: Plan) {
-  /* Real turns wait for the limit; an empty start can still open the saved program. Past the share set for tasks only
-     workers' task turns wait. */
+  /* Real turns wait for the limit; an empty start can still open the saved program. Past the share set for tasks every
+     employee's turns wait but people's own words. */
   const until = modelLimitUntil(sub, agent.model);
-  const spent = workerBudgetUntil(agent, sub);
+  const spent = budgetHoldUntil(agent, sub);
   const reset = until ?? spent;
   if (reset) pumpAt(ctx, agent.id, reset);
   await tellOperationsOfHold(ctx, agent, sub);
