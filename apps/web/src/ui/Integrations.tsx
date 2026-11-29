@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import { CompanyMcpCard } from './CompanyMcp';
 import { GoogleSheetsCard } from './GoogleSheets';
 import { RepoHostCard } from './RepoHost';
 
@@ -8,6 +9,7 @@ type Integration = { id: string; probe: string; Card: ComponentType };
 
 export const INTEGRATIONS: readonly Integration[] = [
   { id: 'google-sheets', probe: '/api/google-sheets', Card: GoogleSheetsCard },
+  { id: 'mcp', probe: '/api/company/mcp-servers', Card: CompanyMcpCard },
   { id: 'github', probe: '/api/repo-host', Card: RepoHostCard },
 ];
 

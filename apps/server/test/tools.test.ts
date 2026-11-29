@@ -63,6 +63,22 @@ describe('/mcp', () => {
     expect(JSON.parse(text(batch))).toEqual(Array(10).fill(0));
   });
 
+  it('ranks an exact name first and discovers several schemas in one read-only program', async () => {
+    const c = await company();
+    await c.job('running');
+    const client = await mcp(c.app, TOKEN, false);
+    const search = async (args: Record<string, unknown>) => JSON.parse(text(await client.callTool({ name: 'search', arguments: args })));
+    expect((await search({ query: 'tasks' })).matches[0].name).toBe('tasks');
+    const found = await search({ code: "return catalog.filter(t => t.program === 'read' && ['task','tasks'].includes(t.name)).map(t => t.name);" });
+    expect(found.matches.map((t: {name: string}) => t.name).sort()).toEqual(['task', 'tasks']);
+    expect(found.matches.every((t: {inputSchema: unknown}) => t.inputSchema)).toBe(true);
+    const mixed = await search({ names: ['tasks','not_installed'] });
+    expect(mixed.matches.map((t: {name:string}) => t.name)).toEqual(['tasks']);
+    expect(mixed.unavailable).toEqual(['not_installed']);
+    expect((await search({ code: 'return [];' })).matches).toEqual([]);
+    expect((await client.callTool({ name: 'search', arguments: { code: "return call('remember',{text:'No'});" } })).isError).toBe(true);
+  });
+
   it('refuses a request without a token or with the token of a finished job', async () => {
     const { app, job } = await company();
     await job('done');

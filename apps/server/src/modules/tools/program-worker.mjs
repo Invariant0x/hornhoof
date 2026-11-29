@@ -12,9 +12,10 @@ function call(name, args) {
 async function evaluate(code) {
   const module = await newQuickJSAsyncWASMModuleFromVariant(variant);
   const vm = module.newContext();
+  const catalog = workerData.catalog;
   let calls = 0;
   let refused;
-  let cpuUntil = performance.now() + 250;
+  let cpuUntil = performance.now() + (catalog ? 1000 : 250);
   const deadline = performance.now() + 30_000;
   const stopped = () => performance.now() >= deadline || performance.now() >= cpuUntil;
   try {
@@ -40,8 +41,22 @@ async function evaluate(code) {
       if (stopped() || result.length > 524_288) throw new Error('Tool response exceeds the program limit.');
       return vm.newString(result);
     });
-    invoke.consume(fn => vm.setProp(vm.global, 'invoke', fn));
-    const source = 'JSON.stringify((function(call) { "use strict";\n' + code + '\n})(function(name, args = {}) { return JSON.parse(invoke(name, JSON.stringify(args))); }))';
+    let source;
+    if (catalog) {
+      invoke.dispose();
+      const describe = vm.newFunction('describe', index => {
+        const i = vm.getNumber(index);
+        if (!Number.isSafeInteger(i) || i < 0 || i >= catalog.length) throw new Error('Unknown catalog entry.');
+        return vm.newString(JSON.stringify(catalog[i]));
+      });
+      describe.consume(fn => vm.setProp(vm.global, 'describe', fn));
+      source = `const catalog = new Array(${catalog.length});
+        for (let i=0; i<catalog.length; i++) Object.defineProperty(catalog, i, {enumerable:true,get:()=>JSON.parse(describe(i))});
+        JSON.stringify((function(){ "use strict";\n${code}\n})())`;
+    } else {
+      invoke.consume(fn => vm.setProp(vm.global, 'invoke', fn));
+      source = 'JSON.stringify((function(call) { "use strict";\n' + code + '\n})(function(name, args = {}) { return JSON.parse(invoke(name, JSON.stringify(args))); }))';
+    }
     const result = await vm.evalCodeAsync(source, 'tool-program.js', { type: 'global' });
     if (result.error) {
       result.error.dispose();

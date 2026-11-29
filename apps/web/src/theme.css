@@ -549,6 +549,7 @@ select:disabled { opacity: .55; }
 .integration:first-child { padding-block-start: 0; border-block-start: 0; }
 .integration p { margin: 0; overflow-wrap: break-word; }
 .integration-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.mcp-editor, .mcp-editor label, .mcp-editor .hint, .mcp-connection { min-inline-size: 0; overflow-wrap: anywhere; }
 .integration-head h4 { margin: 0; font-size: 15px; line-height: 1.4; overflow-wrap: break-word; }
 /* A state is a frame with a word and a shape: a full dot when on, an empty one when not. Colour is never all it says. */
 .integration-state, .skin-state {

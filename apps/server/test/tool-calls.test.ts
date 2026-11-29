@@ -108,6 +108,15 @@ describe('a tool call with an invocation id', () => {
     expect(await c.notes()).toHaveLength(1);
   });
 
+  it('keeps the explicit program key across separate requests through the company proxy', async () => {
+    const c = await company();
+    const args = { changes: true, requestKey: randomUUID(), code: "call('remember',{text:'One proxy retry'}); return true;" };
+    const first = await c.call('execute', args, randomUUID());
+    expect(first).toEqual(say('true'));
+    expect(await c.call('execute', args, randomUUID())).toEqual(first);
+    expect(await c.notes()).toHaveLength(1);
+  });
+
   it('returns the completed edits after a later failure and keeps them once on replay', async () => {
     const c = await company();
     const id = randomUUID();

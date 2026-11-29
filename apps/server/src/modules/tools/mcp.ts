@@ -10,6 +10,7 @@ import { appendEvent } from '../events/store.js';
 import { turnProtection } from './privacy.js';
 import { isOperations } from '../operations/required.js';
 import { ApiError, modeRefusal } from '../../errors.js';
+import { RemoteTools, externalName } from '../mcp-servers/registry.js';
 import { compactRequest, compactTools } from './compact.js';
 import { guardTools, invocationOf, programInvocation } from './calls.js';
 import { callName, CUT_OFF, cutOff, PAUSED, READ_TOOLS } from './read-tools.js';
@@ -239,11 +240,12 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx): void {
       ? assistantAgentTools(ctx, current, callName(body))
       : toolsFor(ctx, app, actingFor(current, body), id, reading, listing);
     const legacy = (req.query as { catalog?: string }).catalog === 'legacy';
-    const args = (req.body as { params?: { arguments?: { code?: unknown; changes?: unknown; requestKey?: unknown } } })?.params?.arguments;
-    const program = (req.body as { params?: { name?: unknown } })?.params?.name === 'execute' && typeof args?.code === 'string';
+    const args = (req.body as { params?: { arguments?: { name?: unknown; code?: unknown; changes?: unknown; requestKey?: unknown } } })?.params?.arguments;
+    const program = (req.body as { params?: { name?: unknown } })?.params?.name === 'execute' && (typeof args?.code === 'string' || externalName(args?.name));
     const journal = program && args?.changes === true && !reading && job.agentKind !== 'assistant'
-      ? invocation ?? programInvocation(ctx.config.secret, job.id, args?.requestKey) : null;
+      ? programInvocation(ctx.config.secret, job.id, args?.requestKey) ?? invocation : null;
     const protection = program ? await turnProtection(ctx, job.id) : undefined;
+    const remote = new RemoteTools(ctx, () => jobOf(ctx, req));
     const server = compactRequest(req.body, legacy) ? compactTools(async (tool, args, department, single) => {
       const current = await jobOf(ctx, req);
       if (ctx.mode.current() === 'read' && (current.agentKind === 'assistant' || (tool && !READ_TOOLS.has(tool)))) throw paused();
@@ -251,7 +253,7 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx): void {
       const params = current.agentKind === 'orchestrator' ? { name: 'use_tool', arguments: { name: tool, arguments: args, department } } : { name: tool, arguments: args };
       return native(current, { method: 'tools/call', params }, single ? invocation : null, false);
     }, {
-      orchestrator: job.agentKind === 'orchestrator', company: job.agentKind !== 'assistant', journal: Boolean(journal),
+      remote: job.agentKind === 'assistant' ? undefined : remote, orchestrator: job.agentKind === 'orchestrator', company: job.agentKind !== 'assistant', journal: Boolean(journal),
       protectProgram: program ? server => guardTools(server, ctx, job, journal, protection) : undefined,
     }) : await native(job, req.body, invocation, callName(req.body) === null);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
@@ -261,7 +263,7 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx): void {
       void server.close();
     });
     await server.connect(transport);
-    await transport.handleRequest(req.raw, reply.raw, req.body);
+    try { await transport.handleRequest(req.raw, reply.raw, req.body); } finally { await remote.close(); }
   });
   for (const method of ['GET', 'DELETE'] as const) {
     app.route({ method, url: '/mcp', handler: async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: { code: 'method_not_allowed', message: 'Use POST.' } }) });

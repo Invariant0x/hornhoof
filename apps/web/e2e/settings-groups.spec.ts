@@ -1,12 +1,13 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { en, type Messages } from '../src/i18n/en';
+import { LOCALES } from '@hornhoof/protocol/locales';
 import { LANGUAGES } from '../src/i18n';
 import { ru } from '../src/i18n/ru';
 import { builtinSkin } from '../src/skins/registry';
 import { builtinFile, skinText } from '../src/skins/validate';
 import type { VaultEntry } from '../src/ui/Vault';
 import { ME, serveApi } from './api';
-import { cutByNavigation } from './look-steps';
+import { cutByNavigation, messagesFor } from './look-steps';
 
 /* The short account menu, Settings as Design's variant A draws it (Profile first, then five groups) and About with
    writing to the developers, as a person meets them: in a light and a dark skin, in the longest and the shortest shipped
@@ -49,7 +50,7 @@ async function prepare(page: Page, lang: string, skin: string, width: number, pe
   page.on('pageerror', error => { if (!cutByNavigation(page, error)) problems.push(error.message); });
   /* The updates the CEO's banner asks for are left unanswered, as the server of a test gives none; a person without the
      whole company is refused what is not theirs, as the server does. */
-  const refused = person === 'listed' ? ['/api/google-sheets', '/api/repo-host'] : [];
+  const refused = person === 'listed' ? ['/api/google-sheets', '/api/repo-host', '/api/company/mcp-servers'] : [];
   page.on('response', response => {
     const path = new URL(response.url()).pathname;
     if (path.startsWith('/api/') && path !== '/api/updates' && !refused.includes(path) && response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
@@ -265,7 +266,7 @@ async function checkGroup(page: Page, t: Messages, group: GroupId, look: string,
     await expect(dialog.getByRole('article')).toHaveCount(2);
     const tones = await tonesOf(page);
     expect(tones.danger, `${look}: Disconnect is pink, last of its row`).toEqual([[t.googleSheets.remove, true, true]]);
-    expect(tones.main, `${look}: Save a key, the one action of a record with no key, is the main button`).toEqual([[t.repoHost.save, true]]);
+    expect(tones.main, `${look}: Save a key, the one action of a record with no key, is the main button`).toEqual([[t.mcpServers.connect, true], [t.repoHost.save, true]]);
   }
   if (group === 'passwords') await expect(dialog.getByText(t.vault.none, { exact: true })).toBeVisible();
   if (group === 'company') {
@@ -403,3 +404,60 @@ for (const skin of SKINS) for (const width of RTL_WIDTHS) {
     expect(problems).toEqual([]);
   });
 }
+
+test('MCP connection editor fits the shipped language extremes on desktop and phone', async ({ browser, baseURL }) => {
+  const locales = await Promise.all(
+    LANGUAGES.map(async ({ id }) => {
+      const t = await messagesFor(id);
+      const words = t.mcpServers;
+      const shown = [
+        words.title,
+        words.about,
+        t.integrations.notConnected,
+        words.name,
+        words.nameHint,
+        words.url,
+        words.token,
+        words.tokenHint,
+        words.agents,
+        words.operations,
+        words.filter,
+        words.off,
+        words.save,
+        words.cancel,
+      ];
+      return { id, t, length: shown.join('').length };
+    }),
+  );
+  locales.sort((a, b) => a.length - b.length);
+  const selected = new Set([locales[0]!, locales.at(-1)!, ...locales.filter((l) => LOCALES.some((v) => v.id === l.id && String(v.dir) === 'rtl'))]);
+  for (const { id, t } of selected)
+    for (const width of [375, 1280])
+      for (const skin of SKINS) {
+        const page = await browser.newPage({ baseURL });
+        try {
+          await prepare(page, id, skin, width);
+          await page.route('**/api/company/mcp-servers', (route) => route.fulfill({ json: { servers: [], agents: [{ id: 'a', name: 'Marketing' }] } }));
+          const name = 'orders_customer_lookup_by_reference_number_in_the_sales_department';
+          await page.route('**/api/company/mcp-servers/preview', (route) => route.fulfill({ json: { tools: [{ name, description: 'Order lookup' }] } }));
+          await page.goto('/settings/integrations');
+          const card = page.getByRole('article', { name: t.mcpServers.title });
+          await card.getByRole('button', { name: t.mcpServers.connect }).click({ timeout: 10000 });
+          await card.getByLabel(t.mcpServers.name, { exact: true }).fill('orders');
+          await card.getByLabel(t.mcpServers.url, { exact: true }).fill('https://orders.example/mcp');
+          await card.getByRole('button', { name: t.mcpServers.find }).click();
+          await card.getByLabel('Marketing').check();
+          await card.getByLabel(name, { exact: true }).selectOption('read');
+          await expect(card.getByRole('button', { name: t.mcpServers.save })).toBeEnabled({ timeout: 5000 });
+          expect(
+            await card.evaluate((el) =>
+              [el, ...el.querySelectorAll<HTMLElement>('form, fieldset, .field, .repo-actions')]
+                .filter((e) => e.scrollWidth > e.clientWidth + 1)
+                .map((e) => e.className),
+            ),
+          ).toEqual([]);
+        } finally {
+          await page.close();
+        }
+      }
+});
