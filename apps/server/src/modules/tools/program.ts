@@ -22,7 +22,7 @@ export async function runToolProgram(code: string, call: ProgramCall, signal: Ab
       stop.addEventListener('abort', cancel, { once: true });
       worker.once('error', reject);
       worker.once('exit', () => reject(new Error('Tool program exited.')));
-      worker.on('message', async (message: Message) => {
+      const receive = async (message: Message) => {
         if (!active || stop.aborted) return;
         if (message.type === 'result') return resolve(message.json);
         if (message.type === 'error') return reject(new Error(message.error));
@@ -33,7 +33,8 @@ export async function runToolProgram(code: string, call: ProgramCall, signal: Ab
         } catch {
           if (active && !stop.aborted) worker.postMessage({ error: 'Tool call failed.' });
         }
-      });
+      };
+      worker.on('message', (message: Message) => { void receive(message).catch(reject); });
     });
   } finally {
     active = false;
