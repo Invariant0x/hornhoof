@@ -5,6 +5,13 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.1] - 2026-11-29
+
+### Fixed
+
+- A plan's share for tasks now holds heads as well as workers. Past that share, a plan is no fallback for any employee, and every turn of an employee on it waits, including timers and letters, except a person's own words. The orchestrator is not held.
+- The server's database transactions may run for 15 seconds instead of 5, so a busy disk no longer fails ordinary requests with "Failed query".
+
 ## [0.45.0] - 2026-11-29
 
 ### Fixed
