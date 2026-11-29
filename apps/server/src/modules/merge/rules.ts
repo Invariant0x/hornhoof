@@ -120,6 +120,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 
   machines: rows('machines', { hereOnly: ['computer_closed'] }),
   computer_runs: rows('machines'),
+  machine_departments: rows('machines'),
 
   ...each(['requests', 'task_waits'], rows('protected', { task: 'task_id' })),
   ...each(['request_internal', 'proposals', 'approval_policies', 'wait_policies'], rows('protected')),

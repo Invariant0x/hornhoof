@@ -10,7 +10,8 @@ import { backupCompany, GIB, MACHINE_ID } from './helpers-backups.js';
    it. Synthetic machines only. */
 
 type Store = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null } | null;
-type Listed = { machines: { id: string; fileStore: Store }[]; builtin: { fileStore?: Store } | null };
+type Dept = { id: string; name: string | null; templateKey: string | null };
+type Listed = { machines: { id: string; fileStore: Store; departments: string[] }[]; builtin: { fileStore?: Store } | null; departments: Dept[]; withoutMachine: Dept[] };
 
 async function stand() {
   const c = await backupCompany();
@@ -93,5 +94,77 @@ describe("the area each machine gives the company's files", () => {
     const two = await s.worker('two');
     for (const id of [s.own.id, two]) expect((await s.set(id, { fileStoreLimitBytes: GIB }, { headers: orchestratorHeaders(s.owner.id, head!.id) })).statusCode).toBe(403);
     expect([await s.limitOf(s.own.id), await s.limitOf(two)]).toEqual([30 * GIB, null]);
+  });
+});
+
+describe('the departments each machine works for', () => {
+  /* A top-level department with an employee in it, or with none. */
+  const department = async (s: Awaited<ReturnType<typeof stand>>, name: string, staffed = true) => {
+    const [dept] = await s.db.insert(departments).values({ companyId: s.acme.id, name, roleCode: name.slice(0, 3).toUpperCase() }).returning();
+    if (staffed) await s.db.insert(agents).values({ companyId: s.acme.id, departmentId: dept!.id, kind: 'head', name: `${name} head`, model: 'claude-opus-5-5' });
+    return dept!.id;
+  };
+  const named = (list: Dept[], ids: string[]) => list.filter(d => ids.includes(d.id)).map(d => d.name);
+
+  it('shows the departments with employees that no machine works for, and takes the departments of a machine from its owner or the CEO', async () => {
+    const s = await stand();
+    const [sales, marketing, empty] = [await department(s, 'Sales'), await department(s, 'Marketing'), await department(s, 'Empty', false)];
+    const ours = [sales, marketing, empty];
+    const two = await s.worker('two');
+    const card = async () => (await s.list()).machines.find(m => m.id === two)!;
+    let listed = await s.list();
+    expect(named(listed.withoutMachine, ours)).toEqual(['Sales', 'Marketing']);
+    expect(named(listed.departments, ours)).toEqual(['Sales', 'Marketing', 'Empty']);
+    expect((await card()).departments).toEqual([]);
+
+    const set = await s.set(two, { departments: [sales, sales] });
+    expect([set.statusCode, set.json().departments]).toEqual([200, [sales]]);
+    listed = await s.list();
+    expect(named(listed.withoutMachine, ours)).toEqual(['Marketing']);
+    expect(listed.machines.find(m => m.id === two)!.departments).toEqual([sales]);
+    /* A sales department's own product is a part of it, not a department of its own to give a machine. */
+    const [product] = await s.db.insert(departments).values({ companyId: s.acme.id, name: 'Sales app', roleCode: 'SAP', parentId: sales }).returning();
+    await s.db.insert(agents).values({ companyId: s.acme.id, departmentId: product!.id, kind: 'worker', name: 'App seller', model: 'claude-opus-5-5' });
+    expect(named((await s.list()).withoutMachine, [...ours, product!.id])).toEqual(['Marketing']);
+    expect((await s.set(two, { departments: [product!.id] })).statusCode).toBe(403);
+
+    /* A machine let go of: its departments have no machine again. */
+    expect((await s.set(two, { departments: [] })).json().departments).toEqual([]);
+    expect(named((await s.list()).withoutMachine, ours)).toEqual(['Sales', 'Marketing']);
+    await s.set(two, { departments: [marketing] });
+    await s.db.update(machines).set({ revokedAt: new Date() }).where(eq(machines.id, two));
+    expect(named((await s.list()).withoutMachine, ours)).toEqual(['Sales', 'Marketing']);
+  });
+
+  it('lets a person tick only the departments they have, on a machine of their own, and keeps the ones they may not name', async () => {
+    const s = await stand();
+    const [sales, marketing] = [await department(s, 'Sales'), await department(s, 'Marketing')];
+    const ann = await invitePerson(s.app, s.ceo, { name: 'Ann', email: 'ann@acme.com', access: { departments: [sales] } });
+    const [annRow] = await s.db.select({ id: people.id }).from(people).where(eq(people.name, 'Ann'));
+    const anns = await s.worker('anns', { personId: annRow!.id });
+    const ceos = await s.worker('ceos');
+    expect((await s.set(anns, { departments: [marketing] })).statusCode).toBe(200);
+    /* Ann names Sales only: Marketing, which she does not have, stays, and she sees only hers. */
+    const mine = await s.set(anns, { departments: [sales] }, as(ann));
+    expect([mine.statusCode, mine.json().departments]).toEqual([200, [sales]]);
+    expect((await s.list(ann)).machines.find(m => m.id === anns)!.departments).toEqual([sales]);
+    expect((await s.list()).machines.find(m => m.id === anns)!.departments.sort()).toEqual([sales, marketing].sort());
+    const refused = await s.set(anns, { departments: [marketing] }, as(ann));
+    expect([refused.statusCode, refused.json().error.reason]).toEqual([403, 'not_your_department']);
+    /* Nobody's machine but her own, and no list of the company's departments without a machine for her. */
+    expect((await s.set(ceos, { departments: [sales] }, as(ann))).statusCode).toBe(403);
+    const hers = await s.list(ann);
+    expect([named(hers.departments, [sales, marketing]), hers.withoutMachine]).toEqual([['Sales'], []]);
+  });
+
+  it("takes no departments for the server's own row, nor from a head acting for anyone", async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const [head] = await s.db.select().from(agents).where(eq(agents.departmentId, sales));
+    const two = await s.worker('two');
+    expect((await s.set(s.own.id, { departments: [sales] })).statusCode).toBe(404);
+    expect((await s.set(two, { departments: [sales] }, { headers: orchestratorHeaders(s.owner.id, head!.id) })).statusCode).toBe(403);
+    for (const wrong of [['not-an-id'], 'x', [1]]) expect((await s.set(two, { departments: wrong })).statusCode, JSON.stringify(wrong)).toBe(400);
+    expect((await s.list()).machines.find(m => m.id === two)!.departments).toEqual([]);
   });
 });
