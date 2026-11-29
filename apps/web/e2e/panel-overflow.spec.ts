@@ -6,6 +6,7 @@ import { openAgent } from './agent-window-panels-api';
 import { detail as taskDetail, serveApi, TASKS } from './api';
 import { serveRoutes } from './routes-api';
 import { captureWith } from './capture';
+import { openCardTab } from './machine-card-tabs';
 
 const MESSAGES: Record<'en' | 'ru', Messages> = { en, ru };
 const PHASE = process.env.HH_PANEL_PHASE ?? 'after';
@@ -219,6 +220,8 @@ for (const lang of ['en', 'ru'] as const) {
         await page.goto('/machines/m1');
         const card = page.getByRole('article', { name: LONG_HOST, exact: true });
         await expect(card).toBeVisible();
+        /* Disconnect stands in the card's Settings tab (#2190). */
+        await openCardTab(card, m, 'settings');
         await card.getByRole('button', { name: m.machines.disconnectLabel(LONG_HOST), exact: true }).click();
         const ask = card.locator('.ask');
         const question = ask.locator('.entry-main');
