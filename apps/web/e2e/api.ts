@@ -113,6 +113,7 @@ const ROUTES: Record<string, unknown> = {
   /* No GitHub key is saved, so the orchestrator creates no repository. */
   '/api/repo-host': { host: null },
   '/api/google-sheets': { google: null },
+  '/api/company/mcp-servers': {servers:[], agents:[]},
   /* The company's saved sign-ins: none yet. Any person of the company reads them, and Settings asks to know whether to show
      Passwords. */
   '/api/vault': { entries: [] },

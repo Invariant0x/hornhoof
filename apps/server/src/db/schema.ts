@@ -102,6 +102,14 @@ export const companies = pgTable('companies', {
   createdAt: createdAt(),
 });
 
+/* Only the company owner connects a remote service and grants its operations to agents. */
+export const companyMcpServers = pgTable('company_mcp_servers', {
+  id: id(), companyId: companyId(), name: text('name').notNull(), url: text('url').notNull(),
+  grantEnc: text('grant_enc').notNull(), agentIds: uuid('agent_ids').array().notNull(),
+  operations: jsonb('operations').$type<Record<string, 'read' | 'change'>>().notNull(),
+  revision: uuid('revision').notNull().defaultRandom(),
+}, t => [unique('company_mcp_server_name').on(t.companyId, t.name)]);
+
 /* company: the person reaches the whole company. listed: the departments and teams in person_access. */
 export const SCOPE_KINDS = ['company', 'listed'] as const;
 export type ScopeKind = (typeof SCOPE_KINDS)[number];

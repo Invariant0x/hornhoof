@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { PRIVATE_COMMAND_REFUSED, PRIVATE_TURN_LOST, type ToolPrivacyPolicy } from '@hornhoof/protocol';
@@ -25,9 +26,18 @@ export async function invocationOf(req: FastifyRequest, config: Config): Promise
   return UUID.test(id) && (await fromTunnel(req, config)) ? id : null;
 }
 
+/* A direct MCP client has no front-issued invocation. Scope its retry key to the
+   job with the server's key, so it cannot claim another call's replay record. */
+export function programInvocation(secret: Buffer, jobId: string, key: unknown): string | null {
+  if (typeof key !== 'string' || !UUID.test(key.toLowerCase())) return null;
+  const id = createHmac('sha256', secret).update(`tool-program:${jobId}:${key.toLowerCase()}`).digest('hex');
+  return `${id.slice(0, 8)}-${id.slice(8, 12)}-8${id.slice(13, 16)}-a${id.slice(17, 20)}-${id.slice(20, 32)}`;
+}
+
 /* The tools that reach a node, the updater, the computer, a file, the relay or another turn. A second run of one could
    stop the next turn, send a message again or start another install, so each commits that it started before it acts. */
 export const STARTS_FIRST: ReadonlySet<string> = new Set([
+  'execute',
   'run_tests',
   'run_work',
   'check_author',
@@ -175,9 +185,12 @@ function privateCall(config: ToolConfig, name: string, input: unknown, protectio
   return config._meta?.sensitive === true || (config._meta?.secretExecution === true && protection?.execution(name, input) === true);
 }
 
+/* These tools also take arbitrary text that can carry a secret, including an API path or query; execute can also send it
+   to a connected outside server, or repeat a change there with no record to replay. */
+const LOST_REFUSED: ReadonlySet<string> = new Set(['database', 'api', 'execute']);
+
 function lostHandler(name: string, handler: Handler): Handler {
-  /* These tools also take arbitrary text that can carry a secret, including an API path or query. */
-  return READ_TOOLS.has(name) && name !== 'database' && name !== 'api' ? handler : async () => say(PRIVATE_TURN_LOST);
+  return READ_TOOLS.has(name) && !LOST_REFUSED.has(name) ? handler : async () => say(PRIVATE_TURN_LOST);
 }
 
 function registerProtected(register: Register, call: Omit<Call, 'name'>, name: string, config: ToolConfig, handler: Handler, protection?: ToolProtection): unknown {

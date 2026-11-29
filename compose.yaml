@@ -114,6 +114,7 @@ services:
       # refuses to start with one of them empty.
       HORNHOOF_SECRET: ${HORNHOOF_SECRET:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      MCP_INTERNAL_ORIGINS: ${MCP_INTERNAL_ORIGINS:-}
       NODE_KEY: ${NODE_KEY:-}
       # Where the company's public link comes from.
       RELAY_URL: ${RELAY_URL:-}
