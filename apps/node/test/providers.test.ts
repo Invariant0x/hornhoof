@@ -61,8 +61,10 @@ const FLAGS = ['--json', '--skip-git-repo-check', '--dangerously-bypass-approval
 type Logged = {
   name: string; argv: string[]; cwd: string; pid: number; env: Record<string, string>; grandchild?: number;
   mcpConfig?: { path: string; mode: number; json: unknown }; agentsMd?: string; kimiMcp?: unknown; agyMcp?: { mode: number; json: unknown };
-  /* The prompt agy read: from its --print flag, or from its standard input. */
+  /* The prompt the program read: agy's from its --print flag, or any from its standard input. */
   prompt?: string;
+  /* What the file of a prompt too long for Kimi Code's argument held. */
+  promptFile?: string;
 };
 
 let dir: string;
@@ -214,13 +216,14 @@ function loginIo() {
 const UNSIGNED = JSON.stringify({ includeCoAuthoredBy: false, attribution: { commit: '', pr: '' } });
 
 describe('Claude Code', () => {
-  it('starts a new session with its own id and the prompt after --', async () => {
+  it('starts a new session with its own id and the prompt on its standard input', async () => {
     const res = await adapter('claude').run(input({ prompt: '-rf looks like a flag' }));
-    const { argv, cwd } = lastRun();
+    const { argv, cwd, prompt } = lastRun();
     expect(argv).toEqual([
       '-p', '--output-format', 'stream-json', '--verbose', '--session-id', expect.stringMatching(/^[0-9a-f-]{36}$/),
-      '--permission-mode', 'bypassPermissions', '--settings', UNSIGNED, '--', '-rf looks like a flag',
+      '--permission-mode', 'bypassPermissions', '--settings', UNSIGNED,
     ]);
+    expect(prompt).toBe('-rf looks like a flag');
     expect(cwd).toBe(work);
     expect(res).toMatchObject({ ok: true, result: 'ready', sessionId: CLAUDE_SESSION, error: null });
   });
@@ -229,7 +232,7 @@ describe('Claude Code', () => {
     const res = await adapter('claude').run(input({ sessionId: CLAUDE_SESSION, model: 'opus' }));
     expect(lastRun().argv).toEqual([
       '-p', '--output-format', 'stream-json', '--verbose', '--resume', CLAUDE_SESSION,
-      '--permission-mode', 'bypassPermissions', '--settings', UNSIGNED, '--model', 'opus', '--', 'say ready',
+      '--permission-mode', 'bypassPermissions', '--settings', UNSIGNED, '--model', 'opus',
     ]);
     expect(res).toMatchObject({ ok: true, result: 'ready', sessionId: CLAUDE_SESSION });
   });
@@ -254,7 +257,6 @@ describe('Claude Code', () => {
     await adapter('claude').run(input({ effort: 'high' }));
     const { argv } = lastRun();
     expect(argv.slice(argv.indexOf('--effort'), argv.indexOf('--effort') + 2)).toEqual(['--effort', 'high']);
-    expect(argv.indexOf('--effort')).toBeLessThan(argv.indexOf('--'));
     await adapter('claude').run(input());
     expect(lastRun().argv).not.toContain('--effort');
   });
@@ -412,10 +414,11 @@ describe('GLM Coding Plan', () => {
 });
 
 describe('Codex', () => {
-  it('starts a new thread in the work folder with the prompt after --', async () => {
+  it('starts a new thread in the work folder with the prompt on its standard input', async () => {
     const res = await adapter('codex').run(input({ prompt: '-v looks like a flag' }));
-    const { argv, cwd, env } = lastRun();
-    expect(argv).toEqual(['exec', ...FLAGS, '-C', work, '--', '-v looks like a flag']);
+    const { argv, cwd, env, prompt } = lastRun();
+    expect(argv).toEqual(['exec', ...FLAGS, '-C', work, '--', '-']);
+    expect(prompt).toBe('-v looks like a flag');
     expect(cwd).toBe(work);
     expect(env.CODEX_HOME).toBe(home);
     expect(env).not.toHaveProperty('NODE_KEY');
@@ -426,7 +429,8 @@ describe('Codex', () => {
   it('resumes a thread from the work folder', async () => {
     const res = await adapter('codex').run(input({ sessionId: CODEX_THREAD, model: 'gpt-5.5' }));
     const { argv, cwd } = lastRun();
-    expect(argv).toEqual(['exec', 'resume', ...FLAGS, '-m', 'gpt-5.5', '--', CODEX_THREAD, 'say ready']);
+    expect(argv).toEqual(['exec', 'resume', ...FLAGS, '-m', 'gpt-5.5', '--', CODEX_THREAD, '-']);
+    expect(lastRun().prompt).toBe('say ready');
     expect(cwd).toBe(work);
     expect(res).toMatchObject({ ok: true, result: 'ready', sessionId: CODEX_THREAD });
   });
@@ -986,7 +990,7 @@ describe('one-shot calls', () => {
     const res = await adapter('claude').oneCall!(input({ sessionId: CLAUDE_SESSION, model: 'opus' }));
     expect(lastRun().argv).toEqual([
       '-p', '--output-format', 'stream-json', '--verbose', '--session-id', expect.stringMatching(/^[0-9a-f-]{36}$/), '--no-session-persistence',
-      '--permission-mode', 'bypassPermissions', '--settings', UNSIGNED, '--model', 'opus', '--', 'say ready',
+      '--permission-mode', 'bypassPermissions', '--settings', UNSIGNED, '--model', 'opus',
     ]);
     expect(lastRun().cwd).toBe(work);
     expect(res).toMatchObject({ ok: true, result: 'ready', error: null });
@@ -994,7 +998,8 @@ describe('one-shot calls', () => {
 
   it('run Codex once with exec in a thread it keeps nowhere, in the work folder', async () => {
     const res = await adapter('codex').oneCall!(input({ sessionId: CODEX_THREAD, model: 'gpt-5.5' }));
-    expect(lastRun().argv).toEqual(['exec', '--ephemeral', ...FLAGS, '-C', work, '-m', 'gpt-5.5', '--', 'say ready']);
+    expect(lastRun().argv).toEqual(['exec', '--ephemeral', ...FLAGS, '-C', work, '-m', 'gpt-5.5', '--', '-']);
+    expect(lastRun().prompt).toBe('say ready');
     expect(lastRun().cwd).toBe(work);
     expect(res).toMatchObject({ ok: true, result: 'ready', error: null });
   });
@@ -1050,6 +1055,44 @@ describe('a long prompt to Antigravity (#2069)', () => {
   it('reads a call agy cut short at its own print timeout as a timeout', async () => {
     process.env.FAKE_MODE = 'print_timeout';
     expect(await adapter('antigravity').oneCall!(input({ timeoutMs: 120_000 }))).toMatchObject({ ok: false, error: 'timeout' });
+  });
+});
+
+describe('a prompt longer than Linux allows in one argument', () => {
+  /* 200 KB, over the 128 KiB Linux holds in one argument, at which a 145 KB judge prompt never started (spawn E2BIG). */
+  const LONG = `Reply with the code word on the last line.\n${'Filler line: the quick brown fox jumps over the lazy dog.\n'.repeat(3500)}The code word is: HH2193`;
+  const longest = () => Math.max(...lastRun().argv.map(a => Buffer.byteLength(a)));
+
+  it.each([['claude', 'run'], ['claude', 'oneCall'], ['codex', 'run'], ['codex', 'oneCall'], ['antigravity', 'run'], ['antigravity', 'oneCall']] as const)(
+    '%s %s gets it whole on its standard input',
+    async (provider, how) => {
+      expect(Buffer.byteLength(LONG)).toBeGreaterThan(200_000);
+      const res = await adapter(provider)[how]!(input({ prompt: LONG, timeoutMs: 120_000 }));
+      expect(res).toMatchObject({ ok: true });
+      expect(lastRun().prompt).toBe(LONG);
+      expect(longest()).toBeLessThan(10_000);
+    },
+  );
+
+  it('Codex gets it whole on a resumed thread too', async () => {
+    expect(await adapter('codex').run(input({ prompt: LONG, sessionId: CODEX_THREAD }))).toMatchObject({ ok: true });
+    expect(lastRun().prompt).toBe(LONG);
+  });
+
+  it.each(['run', 'oneCall'] as const)('Kimi Code %s finds it whole in the file its argument names, which goes after the run', async how => {
+    const res = await adapter('kimi')[how]!(input({ prompt: LONG }));
+    expect(res).toMatchObject({ ok: true });
+    const { argv, promptFile } = lastRun();
+    expect(promptFile).toBe(LONG);
+    expect(argv.find(a => a.startsWith('--prompt='))).toContain(join(work, '.hh-prompt.md'));
+    expect(longest()).toBeLessThan(10_000);
+    expect(existsSync(join(work, '.hh-prompt.md'))).toBe(false);
+  });
+
+  it('Kimi Code still gets a prompt that fits in its argument', async () => {
+    await adapter('kimi').run(input({ prompt: 'x'.repeat(50_000) }));
+    expect(lastRun().argv[0]).toBe(`--prompt=${'x'.repeat(50_000)}`);
+    expect(lastRun().promptFile).toBeUndefined();
   });
 });
 
@@ -1116,7 +1159,7 @@ describe('Hornhoof tools and instructions', () => {
     await run();
     const { argv, mcpConfig } = lastRun();
     expect(argv).toEqual(expect.arrayContaining(['--append-system-prompt-file', join(work, '.hh-instructions.md'), '--mcp-config', mcpConfig!.path, '--strict-mcp-config']));
-    expect(argv.indexOf('--')).toBe(argv.length - 2);
+    expect(lastRun().prompt).toBe('say ready');
     expect(argv.join(' ')).not.toContain(TOOLS.token);
     expect(mcpConfig!.json).toEqual({ mcpServers: { hornhoof: { type: 'http', url: TOOLS.url, headers: { Authorization: `Bearer ${TOOLS.token}` } } } });
     expect(mcpConfig!.mode & 0o777).toBe(0o600);
@@ -1131,7 +1174,7 @@ describe('Hornhoof tools and instructions', () => {
     await run();
     const { argv, env, agentsMd } = lastRun();
     expect(agentsMd).toBe(CODEX_HEAD + INSTRUCTIONS + '\n');
-    expect(argv).toEqual(['exec', '-c', `mcp_servers.hornhoof.url="${TOOLS.url}"`, '-c', 'mcp_servers.hornhoof.bearer_token_env_var="HH_TOOL_TOKEN"', '-c', 'mcp_servers.hornhoof.startup_timeout_sec=120', ...FLAGS, '-C', work, '--', 'say ready']);
+    expect(argv).toEqual(['exec', '-c', `mcp_servers.hornhoof.url="${TOOLS.url}"`, '-c', 'mcp_servers.hornhoof.bearer_token_env_var="HH_TOOL_TOKEN"', '-c', 'mcp_servers.hornhoof.startup_timeout_sec=120', ...FLAGS, '-C', work, '--', '-']);
     expect(env.HH_TOOL_TOKEN).toBe(TOOLS.token);
     expect(events).toContainEqual({ kind: 'tool', name: 'hornhoof.ping', input: '{"note":"hi"}' });
 
