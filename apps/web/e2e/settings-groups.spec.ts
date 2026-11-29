@@ -442,13 +442,13 @@ test('MCP connection editor fits the shipped language extremes on desktop and ph
           await page.route('**/api/company/mcp-servers/preview', (route) => route.fulfill({ json: { tools: [{ name, description: 'Order lookup' }] } }));
           await page.goto('/settings/integrations');
           const card = page.getByRole('article', { name: t.mcpServers.title });
-          await card.getByRole('button', { name: t.mcpServers.connect }).click({ timeout: 10000 });
+          await card.getByRole('button', { name: t.mcpServers.connect }).click();
           await card.getByLabel(t.mcpServers.name, { exact: true }).fill('orders');
           await card.getByLabel(t.mcpServers.url, { exact: true }).fill('https://orders.example/mcp');
           await card.getByRole('button', { name: t.mcpServers.find }).click();
           await card.getByLabel('Marketing').check();
           await card.getByLabel(name, { exact: true }).selectOption('read');
-          await expect(card.getByRole('button', { name: t.mcpServers.save })).toBeEnabled({ timeout: 5000 });
+          await expect(card.getByRole('button', { name: t.mcpServers.save })).toBeEnabled();
           expect(
             await card.evaluate((el) =>
               [el, ...el.querySelectorAll<HTMLElement>('form, fieldset, .field, .repo-actions')]
