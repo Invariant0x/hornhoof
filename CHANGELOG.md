@@ -9,6 +9,9 @@ number is the turn; the last counts releases between turns. Releases before 0.31
 
 ### Fixed
 
+- Before taking over, a standby checks its database schema and confirms it received the required changes from the leading machine.
+- Claude waits for its Hornhoof tools to become available before it starts an assignment.
+- The version number stays in the corner without reserving a separate footer row.
 - Telegram preserves pending messages and the bot's place when saved database changes are brought back. Delivery resumes after the merge.
 - Agent chats keep unsent text across reconnects and stop fetching a chat when its window closes.
 - The server waits for all started timer rounds before it reports that they have stopped.
