@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { fallbackWaitReviews } from '../tasks/plan-wait-review.js';
 import { hasNotebookChanges } from '../notebook/reviews.js';
 import { and, eq, gt, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
@@ -147,7 +148,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
   await runBounded([
     () => timerTick(ctx, now, failed('timer round failed')).catch(failed('timer tick failed')),
     () => wakeLeftBehind(ctx).catch(failed('queueing left-behind turns failed')),
-    () => retryCallBatches(ctx).catch(failed('recovering one-shot call batches failed')),
+    () => retryCallBatches(ctx, { failOnDeliveryError: true }).catch(failed('recovering one-shot call batches failed')),
     () => reconcile(ctx, now).catch(failed('recovering stalled task turns failed')),
     () => releaseRound(ctx).catch(failed('closing turns by the tags of their releases failed')),
     () => releaseCiRound(ctx).catch(failed('recording the releases that wait for CI failed')),
@@ -186,7 +187,7 @@ async function entrySweeps(ctx: Ctx, failed: (what: string) => (err: unknown) =>
   await checkOperatorHealth(ctx).catch(failed('restoring program operator cases failed'));
   await Promise.all([
     wakeLeftBehind(ctx).catch(failed('queueing left-behind turns failed')),
-    retryCallBatches(ctx).catch(failed('recovering one-shot call batches failed')),
+    retryCallBatches(ctx, { failOnDeliveryError: true }).catch(failed('recovering one-shot call batches failed')),
     dropOldFiles(ctx, new Date()).catch(failed('removing the files of old turns failed')),
   ]);
 }
@@ -194,33 +195,79 @@ async function entrySweeps(ctx: Ctx, failed: (what: string) => (err: unknown) =>
 /* How many ticks in a row may find the same sweep still running before it is taken for one that will never end. */
 const PATIENCE_TICKS = 5;
 
-/* A leading app's sweeps, one at a time: those of the way in, then a round on each tick. A tick that finds a sweep still
+/* Track every started sweep through the drain, even if it stops being the one the next tick watches. */
+function sweepDrain() {
+  let failure: { error: unknown } | undefined;
+  const active = new Set<Promise<void>>();
+  return {
+    resetFailure() { failure = undefined; },
+    track(sweep: () => Promise<void>, finished: () => void) {
+      let finish!: () => void;
+      const ended = new Promise<void>(resolve => { finish = resolve; });
+      /* A sweep can ask to leave synchronously, so it must already be tracked when it starts. */
+      active.add(ended);
+      const run = async () => {
+        try {
+          await sweep();
+        } catch (error) {
+          failure ??= { error };
+        }
+        active.delete(ended);
+        finished();
+        finish();
+      };
+      void run();
+    },
+    async wait() {
+      await Promise.all(active);
+      if (failure) throw failure.error;
+    },
+  };
+}
+
+/* A leading app's sweeps: those of the way in, then a round on each tick. A tick that finds a sweep still
    running is dropped, since the next one does what it would have. A sweep that five ticks in a row find running waits for
    something that does not answer: stalled hears of it, and the rounds go on without it, so one step that hangs does not
-   stop every round after it. Entering waits for no sweep; leaving stops the ticks and waits for what runs, so nothing of
-   this writes once the app has left lead. */
-export function leadSweeps(entry: () => Promise<void>, round: () => Promise<void>, everyMs = TICK_MS, stalled: (ticks: number) => void = () => {}): { enter: () => void; leave: () => Promise<void> } {
-  let timer: NodeJS.Timeout | null = null;
-  let running: { ended: Promise<void>; ticks: number } | null = null;
+   stop every round after it. Leaving stops the ticks and waits for every started sweep, including the ones overtaken. */
+export function leadSweeps(entry: () => Promise<void>, round: () => Promise<void>, everyMs = TICK_MS, stalled: (ticks: number) => void = () => {}): {
+  enter: () => void;
+  stopScheduling: () => void;
+  leave: () => Promise<void>;
+} {
+  const drain = sweepDrain();
+  let timer: NodeJS.Timeout | undefined;
+  let scheduling = false;
+  let running: { ticks: number } | null = null;
   const start = (sweep: () => Promise<void>) => {
-    const mine = { ticks: 0, ended: sweep().finally(() => { if (running === mine) running = null; }) };
+    const mine = { ticks: 0 };
     running = mine;
+    drain.track(sweep, () => {
+      if (running === mine) running = null;
+    });
   };
   const tick = () => {
     if (running && ++running.ticks < PATIENCE_TICKS) return;
     if (running) stalled(running.ticks);
-    start(round);
+    if (scheduling) start(round);
+  };
+  const stopScheduling = () => {
+    scheduling = false;
+    clearInterval(timer);
+    timer = undefined;
   };
   return {
     enter() {
+      drain.resetFailure();
+      scheduling = true;
       start(entry);
+      if (!scheduling) return;
       timer = setInterval(tick, everyMs);
       timer.unref();
     },
-    async leave() {
-      if (timer) clearInterval(timer);
-      timer = null;
-      await running?.ended;
+    stopScheduling,
+    leave() {
+      stopScheduling();
+      return drain.wait();
     },
   };
 }
@@ -228,6 +275,26 @@ export function leadSweeps(entry: () => Promise<void>, round: () => Promise<void
 export function startTimers(app: FastifyInstance, ctx: Ctx): void {
   const failed = (what: string) => (err: unknown) => app.log.error({ error: loggable(err) }, what);
   const stalled = (ticks: number) => app.log.error(`A round of Hornhoof's minute checks has not ended after ${ticks} more were due: a step of it waits for something that does not answer. The rounds go on without it.`);
-  const { enter, leave } = leadSweeps(() => entrySweeps(ctx, failed), () => minuteRound(ctx, new Date(), failed), TICK_MS, stalled);
-  ctx.mode.whenLead(enter, leave);
+  /* Steps report errors and let the rest of the sweep finish. Keep that behavior and report the sweep's outcome at the end. */
+  const runSweep = async (sweep: (report: typeof failed) => Promise<void>) => {
+    let failure: { error: unknown } | undefined;
+    try {
+      await sweep(what => error => {
+        failure ??= { error };
+        failed(what)(error);
+      });
+    } catch (error) {
+      failed('timer sweep failed')(error);
+      throw error;
+    }
+    if (failure) throw failure.error;
+  };
+  const { enter, stopScheduling, leave } = leadSweeps(() => runSweep(report => entrySweeps(ctx, report)), () => runSweep(report => minuteRound(ctx, new Date(), report)), TICK_MS, stalled);
+  ctx.mode.whenLeaving(stopScheduling);
+  ctx.mode.whenLead(enter, async () => {
+    const attempt = { attemptId: randomUUID(), processId: process.pid };
+    app.log.info({ ...attempt, event: 'timer_sweeps_drain_started' }, 'Waiting for the timer sweeps to finish.');
+    await leave();
+    app.log.info({ ...attempt, event: 'timer_sweeps_drained' }, 'All timer sweeps have finished successfully.');
+  });
 }
