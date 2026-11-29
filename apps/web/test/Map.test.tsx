@@ -383,10 +383,10 @@ describe('Map', () => {
     mockApi({ 'GET /api/org': () => new Promise(done => (answer = done)), 'GET /api/version': [200, { version: '0.39.1', commit: 'a276aa6c0ffee' }] });
     const { container, rerender } = render(<MapScreen {...PROPS} />);
     expect(container.querySelector('.map[aria-busy="true"] > .map-version')).toBeInTheDocument();
-    await waitFor(() => expect(container.querySelector('.map-version')).toHaveTextContent('0.39.1 (a276aa6)'));
+    await waitFor(() => expect(container.querySelector('.map-version')).toHaveTextContent(/^0\.39\.1$/));
     answer([200, ORG_WITH_TEAMS]);
     await screen.findByText('Marketing');
-    await waitFor(() => expect(container.querySelector('.map > .map-room > .map-version')).toHaveTextContent('0.39.1 (a276aa6)'));
+    await waitFor(() => expect(container.querySelector('.map > .map-room > .map-version')).toHaveTextContent(/^0\.39\.1$/));
     expect(container.querySelectorAll('.map-version')).toHaveLength(1);
     rerender(<MapScreen {...PROPS} inside />);
     expect(container.querySelector('.map-version')).not.toBeInTheDocument();

@@ -3,15 +3,19 @@ import { BUILTIN_SKINS, builtinSkin, type BuiltinSkinId } from '../src/skins/reg
 import type { Org } from '../src/types';
 import { ME, serveApi } from './api';
 import { captureWith } from './capture';
+import { LANGUAGES } from '../src/i18n';
+import { messagesFor } from './look-steps';
+import { createRequire } from 'node:module';
+
+const { version: builtVersion } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 /* The version over the map (#1590, Ivan's word): the map has no row of its own under it and no line above one; it runs to the
    bottom of the screen, and the version is small muted text in its bottom end corner, over the map, clear of every control
-   and of the bars along a phone's bottom, catching no taps. Every other screen keeps the footer row b0e6cb58 gave it, so it
-   covers nothing there. A made-up company. Shots go to HH_SCREENSHOT_DIR when it is set. */
+   and of the bars along a phone's bottom, catching no taps. The other screens use the same plain corner label. A made-up company. Shots go to HH_SCREENSHOT_DIR when it is set. */
 
 const capture = captureWith('version-mark', process.env.HH_SCREENSHOT_DIR);
 const VERSION = { version: '0.39.1', commit: 'a276aa6c0ffee' };
-const TEXT = '0.39.1 (a276aa6)';
+const TEXT = VERSION.version;
 const SIZES = { 375: { width: 375, height: 812 }, 1440: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof SIZES;
 type Dir = 'ltr' | 'rtl';
@@ -207,16 +211,42 @@ for (const skin of BUILTIN_SKINS.map(s => s.id)) {
   });
 }
 
-test('every other screen keeps the version in its footer row below the screen', async ({ page }, info) => {
+test('the machines screen reaches the bottom behind a plain version number', async ({ page }) => {
   await page.setViewportSize(SIZES[1440]);
   await serveApi(page);
   await page.route('**/api/version', route => route.fulfill({ json: VERSION }));
   await page.goto('/machines');
-  const footer = page.getByRole('contentinfo');
-  await expect(footer).toHaveText(TEXT);
-  const screen = await box(page.locator('.app-screen')), row = await box(footer);
-  expect(screen.y + screen.height).toBe(row.y);
-  expect(row.y + row.height).toBe(SIZES[1440].height);
-  expect(await footer.evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('1px');
-  if (info.project.name.includes('chromium')) await capture(page, info, 'machines-footer-1440');
+  const label = page.locator('.version-mark');
+  await expect(label).toHaveText(TEXT);
+  await expect(page.getByRole('contentinfo')).toHaveCount(0);
+  const screen = await box(page.locator('.app-screen')), corner = await box(label);
+  expect(screen.y + screen.height).toBe(SIZES[1440].height);
+  expect(corner.width).toBeLessThan(100);
+  expect(SIZES[1440].width - corner.x - corner.width).toBeLessThanOrEqual(NEAR);
+  expect(SIZES[1440].height - corner.y - corner.height).toBeLessThanOrEqual(NEAR);
+  expect(await label.evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('0px');
+  expect((await hitAt(label)).mine).toBe(false);
+});
+
+test('a failed session request leaves the error screen full height with a plain version corner', async ({ page }) => {
+  const locales = await Promise.all(LANGUAGES.map(async ({ id }) => ({ id, label: (await messagesFor(id)).app.notResponding })));
+  locales.sort((a, b) => a.label.length - b.label.length);
+  await serveApi(page);
+  await page.route('**/api/me', route => route.fulfill({ status: 500, json: { error: { code: 'internal' } } }));
+  await page.route('**/api/version', route => route.fulfill({ status: 503, json: { error: { code: 'unavailable' } } }));
+  for (const locale of new Set([locales[0]!, locales.at(-1)!])) for (const skin of ['cyberpunk', 'light']) for (const width of [375, 1440] as const) {
+    await page.setViewportSize(SIZES[width]);
+    await page.goto('/');
+    await page.evaluate(({ id, skin }) => {
+      localStorage.setItem('hh-lang', id);
+      localStorage.setItem('hh-theme', skin);
+    }, { id: locale.id, skin });
+    await page.reload();
+    await expect(page.locator('.boot-label')).toHaveText(locale.label);
+    await expect(page.getByRole('contentinfo')).toHaveCount(0);
+    const corner = page.locator('.version-mark');
+    await expect(corner).toHaveText(builtVersion);
+    await expect(corner).toBeVisible();
+    expect((await box(corner)).width).toBeLessThan(100);
+  }
 });

@@ -225,7 +225,8 @@ export async function assertTrackerEdges(page: Pick<Page, 'locator'>, width: num
   const [card, body, footer] = await Promise.all([last.boundingBox(), tracker.boundingBox(), version.boundingBox()]);
   expect(card!.y).toBeGreaterThanOrEqual(body!.y);
   expect(Math.abs(card!.y + card!.height - (body!.y + body!.height))).toBeLessThanOrEqual(1);
-  expect(card!.y + card!.height).toBeLessThanOrEqual(footer!.y + 1);
+  const beside = card!.x + card!.width <= footer!.x || footer!.x + footer!.width <= card!.x;
+  if (!beside) expect(card!.y + card!.height).toBeLessThanOrEqual(footer!.y + 1);
 }
 
 async function expectOneLine(label: Locator): Promise<void> {
