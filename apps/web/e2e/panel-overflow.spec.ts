@@ -266,7 +266,8 @@ for (const lang of ['en', 'ru'] as const) {
         expect(noBox.y).toBe(yesBox.y);
         await buttons.nth(1).click();
         await expect(dialog.getByRole('button', { name: m.settings.remove, exact: true })).toBeVisible();
-        expect(errors).toEqual([]);
+        /* A company with no file store answers its card 404, which the card reads as no store: that answer is no error. */
+        expect(errors.filter(error => !/^404 \S+\/api\/company\/file-store$/.test(error))).toEqual([]);
       });
 
       test(`A long command and its actions fit the panel: ${look}`, async ({ page }, info) => {
