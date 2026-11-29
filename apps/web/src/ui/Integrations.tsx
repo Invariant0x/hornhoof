@@ -5,11 +5,11 @@ import { RepoHostCard } from './RepoHost';
 
 /* Every outside tool Hornhoof connects, one entry each: the address whose answer says the person may manage it, and its
    card. A new tool is one more entry here. */
-type Integration = { id: string; probe: string; Card: ComponentType };
+type Integration = { id: string; probe: string; ownerOnly?: boolean; Card: ComponentType };
 
 export const INTEGRATIONS: readonly Integration[] = [
   { id: 'google-sheets', probe: '/api/google-sheets', Card: GoogleSheetsCard },
-  { id: 'mcp', probe: '/api/company/mcp-servers', Card: CompanyMcpCard },
+  { id: 'mcp', ownerOnly: true, probe: '/api/company/mcp-servers', Card: CompanyMcpCard },
   { id: 'github', probe: '/api/repo-host', Card: RepoHostCard },
 ];
 
