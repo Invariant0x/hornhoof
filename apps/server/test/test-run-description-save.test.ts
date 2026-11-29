@@ -43,7 +43,7 @@ function failQuery(match: RegExp, failure: Error) {
 }
 
 it.each([
-  { error: transactionTimeout(), code: 'transaction_timeout', detail: 'The database ended the environment description lookup or save at its 5 s transaction limit.' },
+  { error: transactionTimeout(), code: 'transaction_timeout', detail: 'The database ended the environment description lookup or save at its 15 s transaction limit.' },
   { error: new Error('Internal write failure with private SQL'), code: 'save_failed', detail: 'The server could not prepare or save the environment description.' },
 ])('reports a failed save as $code and leaves no published description or parts', async ({ error, code, detail }) => {
   const f = await fixture();
