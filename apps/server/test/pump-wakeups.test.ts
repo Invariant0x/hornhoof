@@ -72,7 +72,7 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
 
   it('keeps the wake at the reset when a turn that may go waits longer than the limit', async () => {
     const c = await line('spent');
-    await c.waiting(new Date(Date.now() + 2 * HOUR), { by: c.person.id });
+    await c.waiting(new Date(Date.now() + 2 * HOUR), { report: true, by: c.person.id });
     await pump(c.ctx, c.agent.id);
     expect(c.planned()).toHaveLength(1);
     inAnHour(c.planned()[0]);
@@ -80,7 +80,7 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
 
   it('wakes for a turn that may go before the reset, and sets the wake at the reset again after it', async () => {
     const c = await line('spent');
-    const soon = await c.waiting(new Date(Date.now() + 10 * MIN), { by: c.person.id });
+    const soon = await c.waiting(new Date(Date.now() + 10 * MIN), { report: true, by: c.person.id });
     await pump(c.ctx, c.agent.id);
     inAnHour(c.planned().at(0));
     const wake = c.planned().at(-1)!;
