@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { chmodSync, existsSync, lchownSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
 import type { AgentEvent, Limits, ModelOption } from '@hornhoof/protocol';
 import { asAgent, type JobUser } from '../isolation.js';
 import { toldPlace } from '../program-folder.js';
@@ -479,6 +479,59 @@ async function setUpOnScreen(io: LoginIo, { recordingsDir, person, ...look }: Se
   if (await setupShown(look)) throw new Error('Antigravity CLI was closed before its terms were accepted.');
 }
 
+/* agy's own folders in its HOME: its state, as jetski_state.pbtxt and its sign-in, and what it caches. */
+const AGY_TREES = [['.gemini', 'antigravity-cli'], ['.config', 'antigravity']];
+const AGY_PARENTS = [['.gemini'], ['.config'], ['.cache']];
+
+/* Whether the path, links resolved, is the home or in it. One that is gone is not. */
+function within(path: string, home: string): boolean {
+  try {
+    const real = realpathSync(path);
+    return real === home || real.startsWith(home + sep);
+  } catch {
+    return false;
+  }
+}
+
+const lstatOf = (path: string) => {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+};
+
+/* Hands one path to the user, and with deep all under a folder. Never through a link: lstat and lchown, a link is left as
+   it is, and nothing is touched in a folder that resolves outside the home. */
+function handBack(path: string, home: string, user: JobUser, deep: boolean): void {
+  const st = within(dirname(path), home) ? lstatOf(path) : null;
+  if (!st || st.isSymbolicLink()) return;
+  if (st.uid !== user.uid || st.gid !== user.gid) lchownSync(path, user.uid, user.gid);
+  if (!deep || !st.isDirectory() || !within(path, home)) return;
+  for (const entry of readdirSync(path)) handBack(join(path, entry), home, user, true);
+}
+
+/* An agy that once ran as root with this HOME left its state and cache root's, where the agents' user cannot read them
+   and every look finds its first setup again (#2186). The node gives them back to that user: agy's own folders whole, a
+   folder of .cache that is not the user's whole, and nothing outside the home. What it cannot give back agy's own screen
+   still shows. */
+export function giveAgyBack(home: string, user: JobUser | null): void {
+  if (!user) return;
+  try {
+    const inside = realpathSync(home);
+    for (const parts of AGY_PARENTS) handBack(join(inside, ...parts), inside, user, false);
+    for (const parts of AGY_TREES) handBack(join(inside, ...parts), inside, user, true);
+    const cache = join(inside, '.cache');
+    if (!lstatOf(cache)?.isDirectory()) return;
+    for (const entry of readdirSync(cache)) {
+      const path = join(cache, entry);
+      if (lstatOf(path)?.uid !== user.uid) handBack(path, inside, user, true);
+    }
+  } catch {
+    /* Left as it is. */
+  }
+}
+
 /* agy reads AGENTS.md in the folder it works in as the folder's rules. */
 function tellAgy(input: RunInput, instructions: string, user: JobUser | null): void {
   const whole = join(input.workDir, '.hh-instructions.md');
@@ -519,12 +572,19 @@ export function antigravityAdapter({ home, tools, bin = join(tools, 'bin', 'agy'
       await signInOnScreen(io, { bin, home, env: env(), user, recordingsDir: join(dirname(tools), '.hh-recordings'), signedIn });
     },
 
+    /* agy runs as the agents' user here, as in a turn, and finds its state theirs. */
     async setupNeeded() {
+      giveAgyBack(home, user);
       return setupShown({ bin, home, env: env(), user });
     },
 
     async setup(io) {
-      await setUpOnScreen(io, { bin, home, env: env(), user, recordingsDir: join(dirname(tools), '.hh-recordings'), person });
+      giveAgyBack(home, user);
+      try {
+        await setUpOnScreen(io, { bin, home, env: env(), user, recordingsDir: join(dirname(tools), '.hh-recordings'), person });
+      } finally {
+        giveAgyBack(home, user);
+      }
     },
 
     run: runAgy,
