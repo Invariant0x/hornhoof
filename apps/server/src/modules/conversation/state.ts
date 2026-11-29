@@ -52,7 +52,7 @@ export type HeldPlanTurn = PlanHold & { job: typeof jobs.$inferSelect };
 export const budgetHoldUntil = (agent: { kind: string; model: string }, sub: Plan): string | null => shareUntil(sub, agent.kind, agent.model);
 
 /* What waits past the share set for tasks: every turn but a person's own words on no task. */
-export const pastShare = or(isNotNull(jobs.taskId), isNull(jobs.createdBy));
+export const pastShare = or(isNotNull(jobs.taskId), isNull(jobs.createdBy))!;
 
 /* The oldest turn the plan really holds. Past the share set for tasks only people's own words go; the orchestrator keeps
    coordinating work above that share. */
