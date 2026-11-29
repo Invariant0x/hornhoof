@@ -23,8 +23,9 @@ async function company() {
   return { app, db, companyId: acme!.id, orchestrator: orchestrator!, job };
 }
 
-async function mcp(app: FastifyInstance, token?: string): Promise<Client> {
+async function mcp(app: FastifyInstance, token?: string, legacy = true): Promise<Client> {
   const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`);
+  if (legacy) url.searchParams.set('catalog', 'legacy');
   const transport = new StreamableHTTPClientTransport(url, { requestInit: { headers: token ? { Authorization: `Bearer ${token}` } : {} } });
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(transport);
@@ -45,6 +46,23 @@ const stored = async (db: Db) => ({
 });
 
 describe('/mcp', () => {
+  it('shows two tools and runs a program over the current job catalog', async () => {
+    const c = await company();
+    await c.job('running');
+    const client = await mcp(c.app, TOKEN, false);
+    expect((await client.listTools()).tools.map(t => t.name).sort()).toEqual(['execute', 'search']);
+    const found = await client.callTool({ name: 'search', arguments: { name: 'tasks' } });
+    expect(JSON.parse(text(found))).toMatchObject({ name: 'tasks', inputSchema: { type: 'object' } });
+    const page = JSON.parse(text(await client.callTool({ name: 'search', arguments: {} })));
+    expect(page.matches).toHaveLength(12);
+    expect(page.next).toBe(12);
+    expect(page.matches[0]).not.toHaveProperty('inputSchema');
+    const direct = await client.callTool({ name: 'tasks', arguments: {} });
+    expect(await client.callTool({ name: 'execute', arguments: { name: 'tasks', arguments: {} } })).toEqual(direct);
+    const batch = await client.callTool({ name: 'execute', arguments: { code: "return Array.from({length: 10}, () => call('tasks').length);" } });
+    expect(JSON.parse(text(batch))).toEqual(Array(10).fill(0));
+  });
+
   it('refuses a request without a token or with the token of a finished job', async () => {
     const { app, job } = await company();
     await job('done');

@@ -10,7 +10,8 @@ import { appendEvent } from '../events/store.js';
 import { turnProtection } from './privacy.js';
 import { isOperations } from '../operations/required.js';
 import { ApiError, modeRefusal } from '../../errors.js';
-import { guardTools, invocationOf } from './calls.js';
+import { compactRequest, compactTools } from './compact.js';
+import { guardTools, invocationOf, programInvocation } from './calls.js';
 import { callName, CUT_OFF, cutOff, PAUSED, READ_TOOLS } from './read-tools.js';
 import { readKeeperState } from '../keeper/state.js';
 import { companyView } from './company.js';
@@ -233,9 +234,26 @@ export function mcpRoutes(app: FastifyInstance, ctx: Ctx): void {
     /* An assistant's own agent works for its owner alone, with the owner's assistant tools, never the company's; on a
        machine that only reads it waits, as its tools keep what they do. */
     if (reading && job.agentKind === 'assistant') throw paused();
-    const server = job.agentKind === 'assistant'
-      ? await assistantAgentTools(ctx, job, callName(req.body))
-      : await toolsFor(ctx, app, actingFor(job, req.body), reading ? null : await invocationOf(req, ctx.config), reading, callName(req.body) === null);
+    const invocation = await invocationOf(req, ctx.config);
+    const native = (current: ToolJob, body: unknown, id: string | null, listing: boolean) => current.agentKind === 'assistant'
+      ? assistantAgentTools(ctx, current, callName(body))
+      : toolsFor(ctx, app, actingFor(current, body), id, reading, listing);
+    const legacy = (req.query as { catalog?: string }).catalog === 'legacy';
+    const args = (req.body as { params?: { arguments?: { code?: unknown; changes?: unknown; requestKey?: unknown } } })?.params?.arguments;
+    const program = (req.body as { params?: { name?: unknown } })?.params?.name === 'execute' && typeof args?.code === 'string';
+    const journal = program && args?.changes === true && !reading && job.agentKind !== 'assistant'
+      ? invocation ?? programInvocation(ctx.config.secret, job.id, args?.requestKey) : null;
+    const protection = program ? await turnProtection(ctx, job.id) : undefined;
+    const server = compactRequest(req.body, legacy) ? compactTools(async (tool, args, department, single) => {
+      const current = await jobOf(ctx, req);
+      if (ctx.mode.current() === 'read' && (current.agentKind === 'assistant' || (tool && !READ_TOOLS.has(tool)))) throw paused();
+      if (current.agentKind !== job.agentKind) throw new Error('The role changed. Search again.');
+      const params = current.agentKind === 'orchestrator' ? { name: 'use_tool', arguments: { name: tool, arguments: args, department } } : { name: tool, arguments: args };
+      return native(current, { method: 'tools/call', params }, single ? invocation : null, false);
+    }, {
+      orchestrator: job.agentKind === 'orchestrator', company: job.agentKind !== 'assistant', journal: Boolean(journal),
+      protectProgram: program ? server => guardTools(server, ctx, job, journal, protection) : undefined,
+    }) : await native(job, req.body, invocation, callName(req.body) === null);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.hijack();
     reply.raw.on('close', () => {

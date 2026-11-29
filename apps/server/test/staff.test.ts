@@ -57,7 +57,7 @@ type Company = Awaited<ReturnType<typeof company>>;
 async function tools(c: Company): Promise<Client> {
   const [sub] = await c.db.select().from(subscriptions).where(eq(subscriptions.id, c.orchestrator.subscriptionId!));
   await c.db.insert(jobs).values({ companyId: c.companyId, subscriptionId: sub!.id, agentId: c.orchestrator.id, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken(TOKEN) });
-  const url = new URL(`http://127.0.0.1:${(c.app.server.address() as AddressInfo).port}/mcp`);
+  const url = new URL(`http://127.0.0.1:${(c.app.server.address() as AddressInfo).port}/mcp?catalog=legacy`);
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
   onTestFinished(() => client.close());

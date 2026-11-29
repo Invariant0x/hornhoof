@@ -52,8 +52,9 @@ async function company(env: NodeJS.ProcessEnv = { TUNNEL_HOST: 'localhost' }) {
   return { app, db, job, aJob, call, notes, calls };
 }
 
-async function mcp(app: FastifyInstance, token: string, invocation?: string): Promise<Client> {
+async function mcp(app: FastifyInstance, token: string, invocation?: string, legacy = true): Promise<Client> {
   const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`);
+  if (legacy) url.searchParams.set('catalog', 'legacy');
   const headers = { Authorization: `Bearer ${token}`, ...(invocation ? { [INVOCATION]: invocation } : {}) };
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
@@ -87,6 +88,35 @@ describe('a tool call with an invocation id', () => {
     expect(await c.notes()).toHaveLength(1);
     expect(await c.calls()).toMatchObject([{ id, jobId: c.job.id, answer: first }]);
     expect(await listed(c.db, `tool:${id}`)).toMatchObject({ first: `tool:${id}:0` });
+  });
+
+  it('records a program once when it makes two notebook changes and the caller retries', async () => {
+    const c = await company();
+    const id = randomUUID();
+    const args = { changes: true, code: "call('remember', {text:'First note'}); call('remember', {text:'Second note'}); return 2;" };
+    const first = await c.call('execute', args, id);
+    expect(first).toEqual(say('2'));
+    expect(await c.call('execute', args, id)).toEqual(first);
+    expect(await c.notes()).toHaveLength(2);
+  });
+
+  it('can retry an edit program over a direct company connection with a client key', async () => {
+    const c = await company();
+    const args = { changes: true, requestKey: randomUUID(), code: "call('remember',{text:'Local note'}); return 1;" };
+    expect(await c.call('execute', args)).toEqual(say('1'));
+    expect(await c.call('execute', args)).toEqual(say('1'));
+    expect(await c.notes()).toHaveLength(1);
+  });
+
+  it('returns the completed edits after a later failure and keeps them once on replay', async () => {
+    const c = await company();
+    const id = randomUUID();
+    const args = { changes: true, code: "call('remember',{text:'Only once'}); call('missing');" };
+    const result = await c.call('execute', args, id);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain('Completed calls: remember.');
+    expect(await c.call('execute', args, id)).toEqual(result);
+    expect(await c.notes()).toHaveLength(1);
   });
 
   it('runs two calls with two ids, and a call without an id as before', async () => {
@@ -145,7 +175,8 @@ describe('a tool call with an invocation id', () => {
     const [head] = await c.db.insert(agents).values({ companyId: c.job.companyId, kind: 'head', name: 'Hana', model: '', roleKey: 'OPS-HEAD' }).returning();
     const [sub] = await c.db.select().from(subscriptions);
     await c.db.insert(jobs).values({ companyId: c.job.companyId, subscriptionId: sub!.id, agentId: head!.id, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken('head-token-0123456789abcdef0123456789abc') });
-    const names = new Set<string>();
+    const compact = await mcp(c.app, TOKEN, undefined, false);
+    const names = new Set((await compact.listTools()).tools.map(t => t.name));
     for (const token of [TOKEN, 'head-token-0123456789abcdef0123456789abc']) for (const tool of (await (await mcp(c.app, token)).listTools()).tools) names.add(tool.name);
     expect([...STARTS_FIRST].filter(name => !names.has(name))).toEqual([]);
   });

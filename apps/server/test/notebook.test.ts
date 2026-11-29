@@ -109,7 +109,7 @@ describe("the company's notebook", () => {
     const [orchestrator] = await db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
     const [sub] = await db.select().from(subscriptions);
     await db.insert(jobs).values({ companyId: acme!.id, subscriptionId: sub!.id, agentId: orchestrator!.id, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken(TOKEN) });
-    const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`);
+    const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp?catalog=legacy`);
     const client = new Client({ name: 'test', version: '0.0.0' });
     await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
     onTestFinished(() => client.close());
@@ -271,7 +271,7 @@ describe("a department's notebook", () => {
       await db.insert(jobs).values({ companyId: acme.id, subscriptionId: sub!.id, agentId, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken(token) });
     const connect = async (token: string) => {
       const client = new Client({ name: 'test', version: '0.0.0' });
-      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp?catalog=legacy`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
       onTestFinished(() => client.close());
       type Result = { content: { text: string }[]; isError?: boolean };
       return { names: async () => (await client.listTools()).tools.map(t => t.name), call: async (name: string, args: Record<string, unknown> = {}) => (await client.callTool({ name, arguments: args })) as Result };

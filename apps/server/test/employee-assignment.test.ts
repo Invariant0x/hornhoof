@@ -28,7 +28,7 @@ async function fixture() {
     const token = `assignment-test-${agentId}`;
     await db.insert(jobs).values({ companyId: company!.id, subscriptionId: subscription!.id, agentId, kind, prompt: 'work', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken(token) });
     const client = new Client({ name: 'assignment-test', version: '0.0.0' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp?catalog=legacy`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
     onTestFinished(() => client.close());
     return client;
   };

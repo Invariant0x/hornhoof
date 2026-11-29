@@ -329,6 +329,12 @@ A program that is an MCP client, such as OpenClaw, Hermes Agent, Claude Code or 
 * The address is the company's Hornhoof address and `/api/assistant/mcp`, over Streamable HTTP. Every request is a POST with the key, `Authorization: Bearer hha_…`, as every call carries it. There are no sessions, and `GET` and `DELETE` answer `405`.
 * A request without a valid key answers `401 assistant_key_invalid`, and one while the owner is switched off or gone `403 assistant_owner_inactive`, before any tool runs.
 
+The default MCP list for company agents and assistants contains two tools. `search({query})` returns up to 12 matching operations for the current role. Pass the returned `next` as `offset` for the next page. `search({name})` returns the exact input schema. `execute({name, arguments})` calls one operation. Existing calls by the original names still work. Clients that need the classic tool list can append `?catalog=legacy` to the MCP URL.
+
+For example, an assistant can send `{"code":"return {people: call('list_agents'), pending: call('list_requests')};"}` to `execute`. Code runs in a fresh JavaScript sandbox. The synchronous `call(name, args)` returns parsed JSON or the tool's text. A program can make up to 16 calls and return a JSON value up to 64 Ki characters. The sandbox gives it no filesystem, network or credentials.
+
+The catalog marks operations available in a program as `read` or `change`. On a company turn, include `changes: true` to combine ordinary task or notebook edits. Direct clients supply a fresh `requestKey` UUID per edit program and reuse it on retry. The company proxy supplies its own invocation ID. The server keeps the result for a transport retry of that invocation. Each operation has the same role restrictions as an individual call. Earlier changes persist if a later step fails. The error lists completed operations. Assistant keys use individual calls for changes.
+
 | Tool | Arguments | Does what this call does |
 | --- | --- | --- |
 | `who_am_i` | none | `GET /api/assistant/me` |

@@ -10,6 +10,7 @@ import { lastSeqOf } from './events.js';
 import { tellOwner } from './replies.js';
 import { callSkill, hasSkills } from './skills.js';
 import { registerVaultTools } from '../vault/tools.js';
+import { compactRequest, compactTools } from '../tools/compact.js';
 import { guardTools } from '../tools/calls.js';
 import { turnProtection } from '../tools/privacy.js';
 import { registerPhoneTools } from '../phones/tools.js';
@@ -164,7 +165,9 @@ export function assistantMcpRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.post('/api/assistant/mcp', async (req, reply) => {
     const me = await requireAssistant(req, ctx.db);
     const gone = new AbortController();
-    const server = registerTools(new McpServer({ name: 'hornhoof', version: ctx.config.version }, { instructions: INSTRUCTIONS }), ctx, async () => me, gone.signal);
+    const native = (owner: typeof me) => registerTools(new McpServer({ name: 'hornhoof', version: ctx.config.version }, { instructions: INSTRUCTIONS }), ctx, async () => owner, gone.signal);
+    const legacy = (req.query as { catalog?: string }).catalog === 'legacy';
+    const server = compactRequest(req.body, legacy) ? compactTools(async () => native(await requireAssistant(req, ctx.db))) : native(me);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.hijack();
     reply.raw.on('close', () => {
