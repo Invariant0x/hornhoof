@@ -87,10 +87,11 @@ export function agentGit(agentDir: string, owner: Owner, git: Git = realGit): Cl
 const notPushed = (ahead: string) =>
   ahead === '1' ? '1 commit of it is not on the remote' : /^\d+$/.test(ahead) ? `${ahead} commits of it are not on the remote` : 'git could not tell whether its commits are on the remote';
 
-type StayReason = { why: KeptWhy; reason: string; ignored?: string[] };
+export type StayReason = { why: KeptWhy; reason: string; ignored?: string[] };
 
-/* Why a finished task's worktree must stay now, or null if everything in it is on a remote or rebuildable. */
-async function keepReason(run: CloneRun, path: string, allRefs = false): Promise<StayReason | null> {
+/* Why a finished task's worktree must stay now, or null if everything in it is on a remote or rebuildable. A file git does
+   not know counts as a change, whatever the agent's own git settings say of showing such files. */
+export async function keepReason(run: CloneRun, path: string, allRefs = false): Promise<StayReason | null> {
   if (allRefs) {
     if (!(await run(['remote'], path)).trim()) {
       return { why: 'unpushed', reason: 'it has no remote' };
@@ -99,7 +100,7 @@ async function keepReason(run: CloneRun, path: string, allRefs = false): Promise
       return { why: 'uncommitted', reason: 'it has stashed changes' };
     }
   }
-  if (await run(['status', '--porcelain', '--ignore-submodules=none'], path)) {
+  if (await run(['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], path)) {
     return { why: 'uncommitted', reason: 'it has changes that are not committed' };
   }
   /* Its commits that no branch of the remote has: none once they are pushed, or merged into a branch that is. */

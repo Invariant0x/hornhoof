@@ -1,0 +1,408 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AgentTurns, COPIES_GB, copiesRoom, folderStay, IDLE_MS, IDLE_OVER_MS, IdleFolders } from '../src/disk/agent-folders.js';
+import { startDiskCare } from '../src/disk/care.js';
+import { workingCopies } from '../src/disk/copies.js';
+import { agentGit, type CloneRun } from '../src/task-copies.js';
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const fill = (path: string, bytes: number) => {
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, Buffer.alloc(bytes, 1));
+};
+
+const OWNER = { user: null, home: null };
+const DAY = 24 * 60 * 60 * 1000;
+
+/* A node's folder with one agent's folder in it, as a turn leaves it: the clone of the repository, a pushed task worktree
+   beside it, installed dependencies, and the files the node writes for the agent's program. */
+function node() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hh-disk-agents-')));
+  roots.push(dir);
+  const origin = join(dir, 'origin.git');
+  git(dir, 'init', '-q', '--bare', '-b', 'main', origin);
+  const seed = join(dir, 'seed');
+  git(dir, 'clone', '-q', origin, seed);
+  writeFileSync(join(seed, '.gitignore'), 'node_modules/\ncoverage/\n');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-q', '-m', 'start');
+  git(seed, 'push', '-q', 'origin', 'HEAD:main');
+  const agent = (key: string) => {
+    const agentDir = join(dir, 'work', 'agents', key);
+    mkdirSync(agentDir, { recursive: true });
+    const clone = join(agentDir, 'shop');
+    git(agentDir, 'clone', '-q', origin, clone);
+    fill(join(clone, 'node_modules', 'left-pad', 'index.js'), 256 * 1024);
+    const tree = join(agentDir, 'shop-7');
+    /* Each agent's own branch of task 7, so their pushes never meet. */
+    const branch = `task-7-${key}`;
+    git(clone, 'worktree', 'add', '-q', '-b', branch, tree, 'origin/main');
+    writeFileSync(join(tree, 'seven.txt'), `work of ${key}\n`);
+    git(tree, 'add', '.');
+    git(tree, 'commit', '-q', '-m', branch);
+    git(tree, 'push', '-q', 'origin', branch);
+    fill(join(tree, 'node_modules', 'left-pad', 'index.js'), 256 * 1024);
+    fill(join(tree, 'coverage', 'lcov.info'), 1024);
+    /* What the node writes there at each turn. */
+    writeFileSync(join(agentDir, '.hh-instructions.md'), 'standing words\n');
+    writeFileSync(join(agentDir, '.hh-mcp.json'), '{}\n');
+    mkdirSync(join(agentDir, '.hh-context'));
+    writeFileSync(join(agentDir, '.hh-context', 'session.md'), 'context\n');
+    mkdirSync(join(agentDir, '.claude', 'skills', 'hh-tasks'), { recursive: true });
+    writeFileSync(join(agentDir, '.claude', 'skills', 'hh-tasks', 'SKILL.md'), 'skill\n');
+    writeFileSync(join(agentDir, '.hh-skills.json'), JSON.stringify({ paths: ['.claude/skills/hh-tasks'] }));
+    writeFileSync(join(agentDir, 'AGENTS.md'), 'words\n');
+    mkdirSync(join(agentDir, '.agents'));
+    writeFileSync(join(agentDir, '.agents', 'mcp_config.json'), '{}\n');
+    return { agentDir, clone, tree };
+  };
+  return { dir, origin, agent };
+}
+
+const run = (dir: string) => agentGit(dir, OWNER)!;
+
+describe("the check that everything in an agent's folder is on a remote", () => {
+  it('passes a folder whose clones and worktrees are clean and pushed, holding only what comes back by itself', async () => {
+    const { dir, agent } = node();
+    const { agentDir } = agent('agent-a');
+    expect(await folderStay(agentDir, run(dir))).toBeNull();
+  });
+
+  it('keeps a folder with a commit on no remote', async () => {
+    const { dir, agent } = node();
+    const { agentDir, tree } = agent('agent-a');
+    writeFileSync(join(tree, 'seven.txt'), 'more work\n');
+    git(tree, 'commit', '-qam', 'not pushed');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'unpushed', path: 'shop' });
+  });
+
+  it('keeps a folder with a change not committed, in the clone or in a worktree, or a result file not handed in that git does not know', async () => {
+    const { dir, agent } = node();
+    const a = agent('agent-a');
+    writeFileSync(join(a.clone, '.gitignore'), 'changed\n');
+    expect(await folderStay(a.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop' });
+    const b = agent('agent-b');
+    writeFileSync(join(b.tree, 'seven.txt'), 'changed\n');
+    expect(await folderStay(b.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop-7' });
+    const c = agent('agent-c');
+    writeFileSync(join(c.tree, 'result.png'), 'picture\n');
+    expect(await folderStay(c.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop-7' });
+  });
+
+  it("keeps a file git does not know even where the agent's git settings hide such files", async () => {
+    const { dir, agent } = node();
+    const { agentDir, tree } = agent('agent-a');
+    git(tree, 'config', 'status.showUntrackedFiles', 'no');
+    writeFileSync(join(tree, 'result.png'), 'picture\n');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop-7' });
+  });
+
+  it('keeps a folder with a branch that has no upstream and a commit of its own', async () => {
+    const { dir, agent } = node();
+    const { agentDir, clone } = agent('agent-a');
+    git(clone, 'switch', '-q', '-c', 'own-idea');
+    writeFileSync(join(clone, 'idea.txt'), 'idea\n');
+    git(clone, 'add', '.');
+    git(clone, 'commit', '-q', '-m', 'idea');
+    git(clone, 'switch', '-q', 'main');
+    expect(git(clone, 'for-each-ref', '--format=%(upstream)', 'refs/heads/own-idea').trim()).toBe('');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'unpushed', path: 'shop' });
+  });
+
+  it('keeps a folder with a commit only a detached worktree holds', async () => {
+    const { dir, agent } = node();
+    const { agentDir, tree } = agent('agent-a');
+    git(tree, 'switch', '-q', '--detach');
+    writeFileSync(join(tree, 'seven.txt'), 'detached work\n');
+    git(tree, 'commit', '-qam', 'detached');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'unpushed' });
+  });
+
+  it('keeps a clone with no remote at all, and one with stashed changes', async () => {
+    const { dir, agent } = node();
+    const a = agent('agent-a');
+    git(a.clone, 'remote', 'remove', 'origin');
+    expect(await folderStay(a.agentDir, run(dir))).toMatchObject({ why: 'unpushed', path: 'shop' });
+    const b = agent('agent-b');
+    writeFileSync(join(b.clone, '.gitignore'), 'stashed\n');
+    git(b.clone, 'stash', '-q');
+    expect(await folderStay(b.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop' });
+  });
+
+  it('keeps a folder with an ignored file no remote has', async () => {
+    const { dir, agent } = node();
+    const { agentDir, clone, tree } = agent('agent-a');
+    writeFileSync(join(clone, '.git', 'info', 'exclude'), '.env\n');
+    writeFileSync(join(tree, '.env'), 'KEY=made-up\n');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'ignored', path: 'shop-7', ignored: ['.env'] });
+  });
+
+  it("keeps a folder with the agent's own files beside the clones, and names them", async () => {
+    const { dir, agent } = node();
+    const { agentDir } = agent('agent-a');
+    writeFileSync(join(agentDir, 'notes.md'), 'notes\n');
+    mkdirSync(join(agentDir, 'drafts'));
+    writeFileSync(join(agentDir, 'drafts', 'poster.png'), 'picture\n');
+    writeFileSync(join(agentDir, '.claude', 'settings.local.json'), '{}\n');
+    const stay = await folderStay(agentDir, run(dir));
+    expect(stay).toMatchObject({ why: 'uncommitted', path: '.' });
+    expect(stay?.ignored?.toSorted()).toEqual(['.claude/settings.local.json', 'drafts/', 'notes.md']);
+  });
+
+  it('keeps a folder with a skill the node did not place', async () => {
+    const { dir, agent } = node();
+    const { agentDir } = agent('agent-a');
+    mkdirSync(join(agentDir, '.claude', 'skills', 'own-skill'));
+    writeFileSync(join(agentDir, '.claude', 'skills', 'own-skill', 'SKILL.md'), 'mine\n');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'uncommitted', ignored: ['.claude/skills/own-skill/'] });
+  });
+
+  it('keeps a folder with a link of its own, never following it', async () => {
+    const { dir, agent } = node();
+    const { agentDir } = agent('agent-a');
+    symlinkSync('/', join(agentDir, 'root'));
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'uncommitted', ignored: ['root'] });
+  });
+
+  it('keeps a folder with a locked worktree, or one whose worktree lives outside it', async () => {
+    const { dir, agent } = node();
+    const a = agent('agent-a');
+    git(a.clone, 'worktree', 'lock', a.tree);
+    expect(await folderStay(a.agentDir, run(dir))).toMatchObject({ why: 'locked', path: 'shop' });
+    const b = agent('agent-b');
+    const outside = join(dir, 'elsewhere-8');
+    git(b.clone, 'worktree', 'add', '-q', '-b', 'task-8', outside, 'origin/main');
+    expect(await folderStay(b.agentDir, run(dir))).toMatchObject({ why: 'failed', path: 'shop' });
+  });
+
+  it('keeps a folder when git fails to answer', async () => {
+    const { agent } = node();
+    const { agentDir } = agent('agent-a');
+    const broken: CloneRun = () => Promise.reject(new Error('git is gone'));
+    expect(await folderStay(agentDir, broken)).toMatchObject({ why: 'failed' });
+  });
+});
+
+describe('the turns an agent had on a node', () => {
+  it('count an agent first seen now from now, and keep each last turn across a restart', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hh-disk-turns-')));
+    roots.push(dir);
+    const file = join(dir, 'disk-agents.json');
+    const start = Date.parse('2026-11-01T00:00:00Z');
+    const turns = new AgentTurns(file);
+    turns.meet(['agent-a', 'agent-b'], start);
+    turns.note('agent-a', start + DAY);
+    const again = new AgentTurns(file);
+    expect(again.idleFor('agent-a', start + 3 * DAY)).toBe(2 * DAY);
+    expect(again.idleFor('agent-b', start + 3 * DAY)).toBe(3 * DAY);
+    again.meet(['agent-a', 'agent-c'], start + 3 * DAY);
+    expect(again.idleFor('agent-c', start + 3 * DAY)).toBe(0);
+    expect(again.idleFor('agent-z', start + 3 * DAY)).toBe(0);
+  });
+
+  it('count every agent from now when the record cannot be read', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hh-disk-turns-')));
+    roots.push(dir);
+    const file = join(dir, 'disk-agents.json');
+    writeFileSync(file, 'not json');
+    const turns = new AgentTurns(file);
+    turns.meet(['agent-a'], 1000);
+    expect(turns.idleFor('agent-a', 1000)).toBe(0);
+  });
+});
+
+describe("the folders of agents who no longer work on a node, in the disk's care", () => {
+  const idle = (gone: string[], busy: string[] = []) => ({ due: (agent: string) => gone.includes(agent), busy: (agent: string) => busy.includes(agent) });
+
+  it('go whole once everything in them is on a remote, and the bytes they took count', async () => {
+    const { dir, agent } = node();
+    const gone = agent('agent-a');
+    const stays = agent('agent-b');
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [7], upTo: 7 }), idle: idle(['agent-a']) });
+    const freed = await copies.clean();
+    expect(existsSync(gone.agentDir)).toBe(false);
+    expect(existsSync(join(stays.tree, 'seven.txt'))).toBe(true);
+    expect(freed).toBeGreaterThanOrEqual(2 * 256 * 1024);
+    expect(readdirSync(join(dir, 'work', 'agents'))).toEqual(['agent-b']);
+  });
+
+  it('stay while the agent works there now, or while it worked there lately', async () => {
+    const { dir, agent } = node();
+    const working = agent('agent-a');
+    const lately = agent('agent-b');
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [7], upTo: 7 }), idle: idle(['agent-a'], ['agent-a']) });
+    await copies.clean();
+    expect(existsSync(join(working.tree, 'seven.txt'))).toBe(true);
+    expect(existsSync(join(lately.tree, 'seven.txt'))).toBe(true);
+  });
+
+  it('stay when a turn starts while the check runs', async () => {
+    const { dir, agent } = node();
+    const { agentDir } = agent('agent-a');
+    let started = false;
+    const slow: CloneRun = async (args, cwd) => {
+      const out = await run(dir)(args, cwd);
+      started = true;
+      return out;
+    };
+    const copies = workingCopies({ dir, git: slow, tasks: () => ({ open: [7], upTo: 7 }), idle: { due: () => !started, busy: () => started } });
+    await copies.clean();
+    expect(existsSync(join(agentDir, 'shop-7', 'seven.txt'))).toBe(true);
+  });
+
+  it('stay with work on no remote, and are named for the card with why', async () => {
+    const { dir, agent } = node();
+    const { agentDir, tree } = agent('agent-a');
+    writeFileSync(join(tree, 'seven.txt'), 'more work\n');
+    git(tree, 'commit', '-qam', 'not pushed');
+    writeFileSync(join(agentDir, 'notes.md'), 'notes\n');
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [7], upTo: 7 }), idle: idle(['agent-a']) });
+    await copies.clean();
+    expect(readFileSync(join(agentDir, 'notes.md'), 'utf8')).toBe('notes\n');
+    expect(git(tree, 'log', '-1', '--format=%s').trim()).toBe('not pushed');
+    expect(copies.kept()).toEqual([{ agent: 'agent-a', path: 'shop', task: null, bytes: expect.any(Number), why: 'unpushed' }]);
+  });
+
+  it('are not named twice when a closed task in them already stays', async () => {
+    const { dir, agent } = node();
+    const { tree } = agent('agent-a');
+    writeFileSync(join(tree, 'seven.txt'), 'more work\n');
+    git(tree, 'commit', '-qam', 'not pushed');
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [], upTo: 7 }), idle: idle(['agent-a']) });
+    await copies.clean();
+    expect(copies.kept()).toEqual([{ agent: 'agent-a', path: 'shop-7', task: 7, bytes: expect.any(Number), why: 'unpushed' }]);
+  });
+
+  it('never go through a link, nor where git would run as root', async () => {
+    const { dir, agent } = node();
+    const { agentDir } = agent('agent-a');
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'hh-disk-elsewhere-')));
+    roots.push(elsewhere);
+    execFileSync('mv', [agentDir, join(elsewhere, 'agent-a')]);
+    symlinkSync(join(elsewhere, 'agent-a'), agentDir);
+    agent('agent-b');
+    await workingCopies({ dir, git: run(dir), tasks: () => ({ open: [7], upTo: 7 }), idle: idle(['agent-a']) }).clean();
+    expect(existsSync(join(elsewhere, 'agent-a', 'shop', '.git'))).toBe(true);
+    await workingCopies({ dir, git: null, tasks: () => ({ open: [7], upTo: 7 }), idle: idle(['agent-b']) }).clean();
+    expect(existsSync(join(dir, 'work', 'agents', 'agent-b', 'shop', '.git'))).toBe(true);
+  });
+
+  it('finish going after a pass that stopped halfway', async () => {
+    const { dir, agent } = node();
+    agent('agent-b');
+    const left = join(dir, 'work', 'agents', '.gone-agent-a-1');
+    fill(join(left, 'shop', 'big.bin'), 256 * 1024);
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [7], upTo: 7 }), idle: idle([]) });
+    expect(await copies.clean()).toBeGreaterThanOrEqual(256 * 1024);
+    expect(existsSync(left)).toBe(false);
+  });
+});
+
+describe("the room an agent's folders wait in", () => {
+  const GB = 1_000_000_000;
+  const HOUR = 60 * 60_000;
+
+  it('is 20 GB unless the machine sets a whole number of GB from 1 to 4096', () => {
+    expect(COPIES_GB).toBe(20);
+    expect(copiesRoom({})).toBe(20 * GB);
+    expect(copiesRoom({ HORNHOOF_COPIES_GB: '5' })).toBe(5 * GB);
+    for (const wrong of ['0', '4097', '2.5', 'lots', '']) expect(copiesRoom({ HORNHOOF_COPIES_GB: wrong })).toBe(20 * GB);
+  });
+
+  function folders(idle: Record<string, number>, used: number | null, room = 100) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hh-disk-idle-')));
+    roots.push(dir);
+    const now = Date.parse('2026-11-29T00:00:00Z');
+    const turns = new AgentTurns(join(dir, 'turns.json'));
+    for (const [agent, ms] of Object.entries(idle)) turns.note(agent, now - ms);
+    return new IdleFolders({ turns, busy: agent => agent === 'busy', room, used: () => used, now: () => now });
+  }
+
+  it('lets a folder go after a week with no turn while the copies fit their room', () => {
+    const idle = folders({ week: IDLE_MS, day: 24 * HOUR }, 50);
+    idle.order(['week', 'day']);
+    expect(idle.due('week')).toBe(true);
+    expect(idle.due('day')).toBe(false);
+    expect(IDLE_MS).toBe(7 * 24 * HOUR);
+  });
+
+  it('lets folders go after an hour while the copies take more than their room, the longest idle first, until they fit', () => {
+    const idle = folders({ fresh: 30 * 60_000, two: 2 * HOUR, three: 3 * HOUR, busy: 5 * HOUR }, 150);
+    expect(idle.order(['fresh', 'two', 'three', 'busy'])).toEqual(['busy', 'three', 'two', 'fresh']);
+    expect(IDLE_OVER_MS).toBe(HOUR);
+    expect(idle.due('three')).toBe(true);
+    expect(idle.due('two')).toBe(true);
+    expect(idle.due('fresh')).toBe(false);
+    expect(idle.busy('busy')).toBe(true);
+    idle.went(60);
+    expect(idle.due('two')).toBe(false);
+  });
+
+  it('waits a week while the copies were never measured', () => {
+    const idle = folders({ two: 2 * HOUR }, null);
+    idle.order(['two']);
+    expect(idle.due('two')).toBe(false);
+  });
+
+  it('takes the idle folders over the room in a pass, the oldest first, and stops once they fit', async () => {
+    const { dir, agent } = node();
+    const older = agent('agent-a');
+    const newer = agent('agent-b');
+    const now = Date.now();
+    const turns = new AgentTurns(join(dir, 'turns.json'));
+    turns.note('agent-a', now - 3 * HOUR);
+    turns.note('agent-b', now - 2 * HOUR);
+    const idle = new IdleFolders({ turns, busy: () => false, room: 1, used: () => 2 });
+    await workingCopies({ dir, git: run(dir), tasks: () => ({ open: [7], upTo: 7 }), idle }).clean();
+    expect(existsSync(older.agentDir)).toBe(false);
+    expect(existsSync(join(newer.tree, 'seven.txt'))).toBe(true);
+  });
+});
+
+describe("a node's disk care of the folders of agents who work there no more", () => {
+  const care = (dir: string, busy: (agent: string) => boolean) =>
+    startDiskCare({ dir, owner: OWNER, env: { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '1' }, checking: () => false, log: () => {}, disk: () => ({ total: 100e9, free: 50e9 }), busy, firstMs: 60_000, everyMs: 600_000 });
+
+  it('takes away the folder of an agent with no turn for a week, and keeps one first met now and one whose turn it noted', async () => {
+    const { dir, agent } = node();
+    const away = agent('agent-a');
+    const met = agent('agent-b');
+    const noted = agent('agent-c');
+    writeFileSync(join(dir, 'disk-agents.json'), JSON.stringify({ 'agent-a': Date.now() - IDLE_MS - 60_000, 'agent-c': Date.now() - IDLE_MS - 60_000 }));
+    const disk = care(dir, () => false);
+    try {
+      disk.noteTurn('agent-c');
+      disk.noteTurn(null);
+      await disk.pass();
+    } finally {
+      disk.stop();
+    }
+    expect(existsSync(away.agentDir)).toBe(false);
+    expect(existsSync(join(met.tree, 'seven.txt'))).toBe(true);
+    expect(existsSync(join(noted.tree, 'seven.txt'))).toBe(true);
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, 'disk-agents.json'), 'utf8')) as object).toSorted()).toEqual(['agent-a', 'agent-b', 'agent-c']);
+  });
+
+  it('keeps the folder of an agent whose program still runs here', async () => {
+    const { dir, agent } = node();
+    const away = agent('agent-a');
+    writeFileSync(join(dir, 'disk-agents.json'), JSON.stringify({ 'agent-a': Date.now() - IDLE_MS - 60_000 }));
+    const disk = care(dir, agent => agent === 'agent-a');
+    try {
+      await disk.pass();
+    } finally {
+      disk.stop();
+    }
+    expect(existsSync(join(away.tree, 'seven.txt'))).toBe(true);
+  });
+});
