@@ -1132,7 +1132,7 @@ pre.secret-code { margin: 0; white-space: pre-wrap; }
 .ast.person { color: var(--pink-ink); }
 .ast.alarm { border-color: var(--red); color: var(--on-red); background: var(--red); }
 .machine > .edge-in > p { margin: 0; }
-.facts { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13.5px; }
+.facts { --facts-label: 8.5em; display: grid; grid-template-columns: var(--facts-label) minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13.5px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .facts dd small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
@@ -1869,36 +1869,55 @@ body:has(.dview) .version-mark { display: none; }
 }
 :is(.plan-settings, .plan-fallbacks) > h4 { margin: 0; font-size: 14px; }
 .plan-fallbacks .part-note { font-size: inherit; overflow-wrap: anywhere; }
-.plan-fallbacks { --fallback-control-size: 44px; --fallback-control-gap: 8px; }
+:is(.plan-settings, .plan-fallbacks) { --plan-control-size: 44px; --plan-control-gap: 8px; }
 /* A field of the card is as wide as what it shows, up to the band, with its caret on its end side, and 44 px high as
    every field of the screen. Its value wraps rather than ending in dots: the select itself is clear over a copy of its
    value that can take more lines. Its focus is the page's ring, not the glow of a field being typed in. Its list and caret
    are the card's alone: :where() keeps them as light as the page's own list, which stays at most 360 px with its arrow. */
-.plan-settings .field, .plan-settings .select-wrap { justify-self: start; max-inline-size: 100%; }
-:is(.plan-settings, .plan-fallbacks) .field { gap: 6px; }
 .plan-fallbacks .field { gap: 4px; }
-:is(.plan-settings, .plan-fallbacks) .field > :is(label, .label) { font-size: 13px; font-weight: 500; color: var(--muted); }
+.plan-fallbacks .field > label { font-size: 13px; font-weight: 500; color: var(--muted); }
+/* The settings stand in the grid of the card's facts, each name in the column of Owner and Serves, wrapping when long, and
+   its field beside it. The fields share one column as wide as the widest of them, so the share and the turn limit are one
+   width; Save stands beside the turn limit in a column of its own, and what is wrong with the number under both. Each value
+   is a subgrid of those columns, and the turn limit's form a subgrid of its value. On a phone each name stands above its
+   field, as the facts do, and the fields take the width Save leaves. */
+.plan-settings .plan-facts { grid-template-columns: var(--facts-label) minmax(0, max-content) auto; align-items: start; }
+.plan-facts > dt { grid-column: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.plan-facts > dd { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; align-content: start; column-gap: var(--plan-control-gap); }
+.plan-facts .plan-limit { grid-column: 1 / -1; grid-template-columns: subgrid; align-content: start; gap: calc(var(--plan-control-gap) / 2) var(--plan-control-gap); }
+.plan-facts .plan-limit > :is(input, .btn) { align-self: stretch; min-block-size: var(--plan-control-size); }
+.plan-facts .plan-limit > .btn { justify-self: start; }
+/* What is wrong spans the field and Save, and takes no width of its own, so it never widens the fields' column. */
+.plan-facts .plan-limit > .bad { grid-column: 1 / -1; inline-size: 0; min-inline-size: 100%; }
+@media (min-width: 421px) {
+  .plan-facts > dt:has(+ dd > :is(.select-wrap, form)) { display: flex; align-items: center; min-block-size: var(--plan-control-size); }
+}
+@media (max-width: 420px) {
+  .plan-settings .plan-facts { grid-template-columns: minmax(0, 1fr) auto; }
+  .plan-facts > :is(dt, dd) { grid-column: 1 / -1; }
+}
 :where(.plan-settings, .plan-fallbacks) .select-wrap { position: relative; display: grid; min-inline-size: 0; max-inline-size: 100%; }
 :where(.plan-settings, .plan-fallbacks) .select-wrap::after {
   content: ""; position: absolute; z-index: 2; inset-inline-end: 12px; inset-block-start: calc(50% - 6px);
   inline-size: 8px; block-size: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none;
 }
-:is(.plan-settings, .plan-fallbacks) .select-wrap > select {
-  inline-size: 100%; block-size: auto; min-block-size: 44px; padding-block: 8px; padding-inline: 12px 32px;
+/* The number of turns is the share's twin: the same frame, words, room and height. */
+:is(.plan-settings, .plan-fallbacks) .select-wrap > select, .plan-facts .plan-limit > input {
+  inline-size: 100%; min-inline-size: 0; block-size: auto; min-block-size: var(--plan-control-size); padding-block: 8px; padding-inline: 12px 32px;
   background-image: none; font-size: 14px; line-height: 1.45;
 }
 :is(.plan-settings, .plan-fallbacks) .select-wrap > select:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
 .model-select { grid-template-areas: "value"; }
 .model-select > select, .model-select > .model-value { grid-area: value; }
-.plan-fallbacks .model-select > select { z-index: 1; block-size: 100%; min-block-size: var(--fallback-control-size); background-color: transparent; color: transparent; }
+.plan-fallbacks .model-select > select { z-index: 1; block-size: 100%; min-block-size: var(--plan-control-size); background-color: transparent; color: transparent; }
 .model-select option { background-color: var(--surface2); color: var(--ink); }
 .model-value {
-  display: grid; align-items: center; min-inline-size: 0; min-block-size: var(--fallback-control-size); padding-block: 8px; padding-inline: 12px 32px;
+  display: grid; align-items: center; min-inline-size: 0; min-block-size: var(--plan-control-size); padding-block: 8px; padding-inline: 12px 32px;
   border: 1px solid transparent; background: var(--surface2); color: var(--ink); text-align: start; overflow-wrap: anywhere;
 }
 /* A model whose name is long opens its whole names as radio buttons under the field, as no browser's menu shows them whole. */
 .model-trigger {
-  appearance: none; inline-size: 100%; min-block-size: var(--fallback-control-size); padding: 0;
+  appearance: none; inline-size: 100%; min-block-size: var(--plan-control-size); padding: 0;
   border: 1px solid var(--line2); background: var(--surface2); cursor: pointer; text-align: start;
 }
 .model-trigger > .model-value { min-block-size: 0; border: 0; }
@@ -1921,7 +1940,7 @@ body:has(.dview) .version-mark { display: none; }
 .fallback-list { display: grid; margin: 0; padding: 0; list-style: none; min-inline-size: 0; }
 .fallback-list > .entry {
   display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-areas: "position plan" ". model";
-  gap: var(--fallback-control-gap); align-items: start; min-inline-size: 0;
+  gap: var(--plan-control-gap); align-items: start; min-inline-size: 0;
 }
 .fallback-list > .entry:not(:last-child) { padding-block-end: 8px; }
 .fallback-list > .entry + .entry { padding-block-start: 8px; border-block-start: 1px solid var(--line); }
@@ -1935,9 +1954,9 @@ body:has(.dview) .version-mark { display: none; }
 .plan-fallbacks .fallback-model.field:has(> .choice-list) { grid-template-areas: "label" "control" "choices" "moves"; }
 .fallback-model > label { grid-area: label; }
 .fallback-model > .select-wrap { grid-area: control; }
-.plan-fallbacks .fallback-moves { grid-area: moves; align-self: center; flex-wrap: nowrap; gap: var(--fallback-control-gap); }
+.plan-fallbacks .fallback-moves { grid-area: moves; align-self: center; flex-wrap: nowrap; gap: var(--plan-control-gap); }
 .plan-fallbacks .fallback-moves > .act {
-  flex: none; inline-size: var(--fallback-control-size); block-size: var(--fallback-control-size); min-block-size: var(--fallback-control-size);
+  flex: none; inline-size: var(--plan-control-size); block-size: var(--plan-control-size); min-block-size: var(--plan-control-size);
   padding: 0; justify-content: center;
 }
 .plan-fallbacks .fallback-moves > .act.danger { border-color: var(--pink-ink); }

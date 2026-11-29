@@ -361,9 +361,12 @@ describe('the card of a plan that does not work', () => {
     const limit = within(settings).getByRole('spinbutton', { name: /^Concurrent turns per machine$/ });
     const save = within(settings).getByRole('button', { name: /^Save$/ });
     const form = limit.closest('form')!;
+    const grid = settings.querySelector('dl.facts')!;
     expect(card.querySelector('.blk-fix')?.nextElementSibling).toBe(settings);
-    expect([...settings.children]).toEqual([heading, form]);
-    expect([...form.children]).toEqual([limit.closest('.field'), save]);
+    expect([...settings.children]).toEqual([heading, grid]);
+    expect([...grid.children].map(c => c.tagName)).toEqual(['DT', 'DD']);
+    expect(grid.lastElementChild).toBe(form.parentElement);
+    expect([...form.children]).toEqual([limit, save]);
     expect([...form.querySelectorAll('input, select, textarea, button')]).toEqual([limit, save]);
     expect(limit).toHaveValue(4);
     expect(save).toBeDisabled();
