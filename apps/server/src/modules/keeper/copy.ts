@@ -496,7 +496,7 @@ export class CopyMaker {
     const { host, port } = this.publisher();
     await joinSlot(sql, { name: slot, conninfo: `host=${host} port=${port} dbname=${LEADER_DB} user=${REPLICA_ROLE} passfile=${passfile}` });
     this.disabledSince = null;
-    this.keep({ phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0, slot: null, migrations: order?.migrations ?? this.kept.migrations, seen: false, missing: 0, moved: null, ...(order?.leader === undefined ? {} : { leader: order.leader }) });
+    this.keep({ phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0, slot: null, migrations: await this.ownMigrations(sql), seen: false, missing: 0, moved: null, ...(order?.leader === undefined ? {} : { leader: order.leader }) });
   }
 
   private firstSchema(): SchemaAttempt {
@@ -693,12 +693,10 @@ export class CopyMaker {
     return null;
   }
 
-  /* How many migrations this copy's schema has: as written down, or, for a copy a build of before made without writing
-     it down, counted once in its database. Null when it cannot tell. */
+  /* Count migrations in the actual database. A saved count can describe an earlier copy. */
   private async ownMigrations(sql: Sql): Promise<number | null> {
-    if (this.kept.migrations !== null) return this.kept.migrations;
     const counted = await this.one<{ n: number }>(sql, `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`).catch(() => undefined);
-    if (counted) this.keep({ migrations: counted.n });
+    if (counted && counted.n !== this.kept.migrations) this.keep({ migrations: counted.n });
     return counted?.n ?? null;
   }
 
@@ -732,7 +730,10 @@ export class CopyMaker {
     const at = await this.pulse(sql);
     /* A copy a build of before made says now how many migrations its schema has, so a leader of another version makes
        it again and does not start it. */
-    await this.ownMigrations(sql);
+    if (await this.ownMigrations(sql) === null) {
+      this.said = this.making(null, at);
+      throw new Error('This copy cannot read its migration journal.');
+    }
     /* A view of another leader than the one this copy follows counts toward none of the reasons to make it again,
        until that leader named no slot for it twice in a row: then it did not hold everything, and is made again. */
     const elsewhere = this.moving(order);
@@ -784,6 +785,7 @@ export class CopyMaker {
       notBefore: wait === 0 || parked ? null : new Date(this.now() + wait).toISOString(), seen: false, missing: 0, given: this.kept.given + 1, cuts: 0, best: null, readyAt: null, parked,
     });
     this.disabledSince = null;
+    this.said = parked ? this.parkedReport() : this.making(null);
     if (parked) this.parkLine(parked.attempts);
   }
 

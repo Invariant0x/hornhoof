@@ -1,3 +1,5 @@
+import { replicatedBoundary } from './replica-proof.js';
+import type { ReplicationProof } from './beats.js';
 import type { Route, SyncFailure, SyncPost, SyncRecord, SyncResult } from '../link/relay.js';
 import { moveTarget } from '../copies/move.js';
 import type { Sql } from './lease-store.js';
@@ -7,6 +9,7 @@ import { dropReason, lsnAtLeast, nextSyncStep, PACE_MS, SAMPLE_EVERY_MS, SILENT_
 /* How often the relay is asked who holds the company's route, while a copy exists or something of one is left. */
 const ROUTE_EVERY_MS = 5_000;
 const PULSE_EVERY_MS = 1_000;
+const PROOF_FRESH_MS = 5 * PULSE_EVERY_MS;
 /* How often the request to move the server is read. */
 const TARGET_EVERY_MS = 1_000;
 const BYTES_OVER_MS = 5_000;
@@ -25,7 +28,7 @@ export type SyncCatalog = {
   set(name: string): Promise<void>;
   clear(): Promise<void>;
   checkpoint(): Promise<void>;
-  pulse(): Promise<void>;
+  pulse(): Promise<string | void>;
   moveTarget(): Promise<string | null>;
 };
 
@@ -75,7 +78,7 @@ export function pgCatalog(sql: Sql, slow: Sql, machineId: string): SyncCatalog {
       await slow.query('SELECT pg_reload_conf()');
     },
     checkpoint: async () => void (await slow.query('CHECKPOINT')),
-    pulse: async () => void (await sql.query('INSERT INTO net.pulse (at) VALUES (clock_timestamp()) ON CONFLICT (id) DO UPDATE SET at = excluded.at')),
+    pulse: () => replicatedBoundary(sql),
     moveTarget: async () => {
       knowsMoves ||= (await one<{ there: boolean }>(sql, HAS_MOVES))?.there === true;
       return knowsMoves ? moveTarget(sql) : null;
@@ -123,6 +126,7 @@ export class SyncController {
   private positions: { at: number; lsn: string }[] = [];
   private bytes: { at: number; machine: string; bytes: number }[] = [];
   private slowSince: number | null = null;
+  private checkpoint: (ReplicationProof & { copy: string; at: number }) | null = null;
   private pulsedAt = -Infinity;
   private target: string | null = null;
   private targetAt = -Infinity;
@@ -170,6 +174,13 @@ export class SyncController {
   /* Each copy as the last look found it, for the app to show. */
   copies(): CopyView[] {
     return this.last.copies;
+  }
+
+  /* Only a recent committed pulse under this registration and sync record can vouch for a copy. */
+  replicationProof(copy: string | null): ReplicationProof | undefined {
+    const p = this.checkpoint, record = this.stored;
+    if (!p || !copy || p.copy !== copy || record?.state !== 'on' || record.copy !== copy || record.epoch !== p.epoch || record.generation !== p.generation || this.now() - p.at > PROOF_FRESH_MS) return undefined;
+    return { lsn: p.lsn, epoch: p.epoch, generation: p.generation };
   }
 
   /* The network id of the machine whose copy commits wait for, as the last look found the setting. */
@@ -229,7 +240,10 @@ export class SyncController {
     await this.act(step.action);
     if (sample.listed > 0 && this.opts.leads() && sample.now - this.pulsedAt >= PULSE_EVERY_MS) {
       this.pulsedAt = sample.now;
-      await this.opts.catalog.pulse();
+      const lsn = await this.opts.catalog.pulse();
+      const record = this.stored;
+      this.checkpoint = lsn && record?.state === 'on' && record.copy && record.copy === this.last.named
+        ? { lsn, epoch: record.epoch, generation: record.generation, copy: record.copy, at: sample.now } : null;
     }
   }
 

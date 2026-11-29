@@ -7,7 +7,8 @@ import { COPY_STATE, copyName } from './copy.js';
 import type { Sql } from './lease-store.js';
 import { reasonOf, writePrivately } from './machine-keys.js';
 import { IDLE_MS, Looks } from './looks.js';
-import { ident, TermShape } from './sql-words.js';
+import { verifyReplica, verifyReplicaSchema } from './replica-proof.js';
+import { ident, lsnAtOrPast, TermShape } from './sql-words.js';
 import { NoteUnreadable, readNote } from './notes.js';
 import { applyRunning, dropSubscriptions, handoverOf, makeSlots, raiseSequences, recordHandover, termOf, waitForNoCopy, writeTerm } from './promote.js';
 import { ensurePublication } from './replica.js';
@@ -34,6 +35,7 @@ const TakingShape = z.object({
   slots: z.record(z.string(), z.string()).nullable(),
   why: z.literal('no_link').nullable(),
   kind: z.enum(['planned', 'takeover', 'ceo']).optional(),
+  minimumLsn: z.string().regex(/^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$/).optional(),
   heard: z.number().nullable().optional(),
   reach: z.string().nullable().optional(),
   full: z.boolean().optional(),
@@ -63,7 +65,7 @@ function forgetTaking(dir: string): void {
 
 /* This machine's subscription to the machine that leads, as far as a switch asks of it. applying: it is enabled and
    its apply worker runs. */
-export type OwnSubscription = { enabled(): Promise<boolean>; applying(): Promise<boolean>; disable(): Promise<void>; enable(): Promise<void> };
+export type OwnSubscription = { applied(): Promise<string | null>; enabled(): Promise<boolean>; applying(): Promise<boolean>; disable(): Promise<void>; enable(): Promise<void> };
 
 /* The subscription of a real Postgres, by the name the copy's maker gave it; with no name there is none. */
 export function pgSubscription(sql: Sql, name: () => Promise<string | null>): OwnSubscription {
@@ -77,6 +79,17 @@ export function pgSubscription(sql: Sql, name: () => Promise<string | null>): Ow
     if (subscription && (await enabled()) !== (word === 'ENABLE')) await sql.query(`ALTER SUBSCRIPTION ${ident(subscription)} ${word}`);
   };
   return {
+    applied: async () => {
+      const { rows } = await sql.query<{ applied: string | null }>(
+        `SELECT pg_replication_origin_progress('pg_' || s.oid, true)::text AS applied
+         FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid
+         WHERE d.datname = current_database() AND s.subname = $1 AND s.subslotname = s.subname
+           AND 'hornhoof' = ANY(s.subpublications) AND NOT EXISTS (
+             SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname IN ('public','net') AND c.relkind = 'r' AND c.relpersistence = 'p'
+               AND NOT EXISTS (SELECT FROM pg_subscription_rel r WHERE r.srsubid = s.oid AND r.srrelid = c.oid AND r.srsubstate = 'r'))`, [await name()]);
+      return rows[0]?.applied ?? null;
+    },
     enabled,
     applying: async () => {
       const subscription = await name();
@@ -267,6 +280,8 @@ export class Taker {
       return taking.switch === offer.data.switch && taking.phase === 'offered' && taking.from.networkId === from ? OK : refused(409, 'not_ready');
     }
     if (!this.opts.copyReady() || !(await this.opts.subscription.enabled())) return refused(409, 'not_ready');
+    try { await verifyReplicaSchema(this.opts.sql); }
+    catch (err) { this.opts.log(`Handover refused: ${reasonOf(err)}`); return refused(409, 'not_ready'); }
     const at = this.now();
     writeTaking(this.opts.dir, {
       switch: offer.data.switch, from: { networkId: from, hostname: leader.hostname }, term: offer.data.term, at, deadline: at + SWITCH_MS,
@@ -283,6 +298,8 @@ export class Taker {
     if (taking.phase === 'go') return OK;
     if (taking.phase !== 'offered' || this.now() >= taking.deadline) return refused(409);
     if (!(await this.opts.subscription.applying())) return refused(409);
+    try { await verifyReplica(this.opts.sql, this.opts.subscription.applied, go.data.w, false); }
+    catch (err) { this.opts.log(`Handover refused: ${reasonOf(err)}`); return refused(409, 'not_ready'); }
     writeTaking(this.opts.dir, { ...taking, phase: 'go', w: go.data.w, copies: go.data.copies });
     await this.opts.subscription.disable();
     this.opts.log(`Taking the server over from ${taking.from.hostname || 'the machine that led'}.`);
@@ -434,7 +451,10 @@ export class Promoter {
       this.promoted = true;
       return;
     }
-    if (taking.phase === 'promoted') this.promoted = true;
+    if (taking.phase === 'promoted' && !this.promoted) {
+      await verifyReplicaSchema(opts.sql);
+      this.promoted = true;
+    }
     /* A give-back of this keeper's ends it also when the word to end was lost, with the answer to the machine that
        called the move off or with a step that failed: its subscription follows again first, and it never leads on
        what it wrote down, not even once that is old enough to forget. */
@@ -447,6 +467,10 @@ export class Promoter {
     const step = nextTakeStep({ now: this.now(), taking, termWritten, registered, probed: this.probed, appLeads: opts.appLeads(), foreign });
     /* The link's client runs from the first look that goes on, also in a keeper that started again and finds the name
        its own already, or its database promoted. */
+    if (termWritten && step.do === 'promote') await verifyReplicaSchema(opts.sql);
+    if (taking.phase === 'go' && !termWritten && (step.do === 'promote' || (!this.started && (step.do === 'register' || step.do === 'probe')))) {
+      await verifyReplica(opts.sql, opts.subscription.applied, taking.kind === 'takeover' ? taking.minimumLsn ?? null : taking.w, taking.kind === 'ceo');
+    }
     if (taking.phase === 'promoted' || step.do === 'register' || step.do === 'probe' || step.do === 'promote') this.register();
     if (step.do === 'none' || step.do === 'lead' || step.do === 'register') return;
     if (step.do === 'probe') return this.probe();
@@ -538,9 +562,11 @@ export class Promoter {
     const { sql, machine, dir } = this.opts;
     let applied = taking.w;
     if (applied === null) {
-      const [read] = (await sql.query<{ lsn: string | null }>(
-        `SELECT pg_replication_origin_progress('pg_' || s.oid, true)::text AS lsn FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid WHERE d.datname = current_database() ORDER BY s.oid LIMIT 1`)).rows;
-      applied = read?.lsn ?? '0/0';
+      const progress = await this.opts.subscription.applied();
+      if (taking.kind !== 'ceo' && (!progress || !taking.minimumLsn || !lsnAtOrPast(progress, taking.minimumLsn))) {
+        throw new Error('The durable replication origin no longer proves the takeover boundary.');
+      }
+      applied = progress ?? '0/0';
       writeTaking(dir, { ...taking, w: applied });
     }
     await waitForNoCopy(sql);
