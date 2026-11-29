@@ -3068,7 +3068,12 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .tview .tv-card h4 b { color: var(--cyan-ink); }
 .tview .tv-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; font-size: 13px; }
 .tview .tv-card dt { color: var(--muted); }
-.tview .tv-card dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tview .tv-card dd { margin: 0; min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+/* What the agent does now reads as plain words in the value column, wrapping like the task above it: no frame, no ticker. */
+.tview .tv-card .now-line { white-space: normal; overflow-wrap: anywhere; }
+.tview .tv-card .now-line.work { color: var(--cyan-ink); }
+.tview .tv-card .now-line.person { color: var(--pink-ink); }
+.tview .tv-card .now-line.alarm { color: var(--red); font-weight: 600; }
 .tview .tv-card dd .pm { vertical-align: -2px; margin-left: 4px; }
 .tview .tv-card .x { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: pointer; }
 .tview .tv-card .x:hover { color: var(--ink); }

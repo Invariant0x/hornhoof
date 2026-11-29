@@ -1688,6 +1688,7 @@ export const en = {
       st: { work: 'Working', stall: (d: string) => 'Stalled ' + d, person: (d: string) => 'Waits for an answer ' + d, after: (n: number) => 'Waits for #' + n, doneSal: 'Handed in', review: (d: string) => 'Checking ' + d, done: (branch: string) => `Merged into ${branch}` },
       dur: (m: number) => { m = Math.max(0, Math.round(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? h + ' h ' + r + ' min' : h + ' h') : r + ' min'; },
       cWho: 'Who',
+      cRole: 'Role',
       cNow: 'Now',
       cBranch: 'Branch',
       cLast: 'Last move',
@@ -2048,7 +2049,9 @@ export const en = {
       documentReady: 'Checked, waits for the head to accept it',
       phases: { active: 'In progress', waiting: 'Waiting for an owner', escalated: 'With the head for a decision', ready: 'Ready to merge', done: 'Completed', cancelled: 'Cancelled' },
       statuses: { pending: 'Pending', active: 'In progress', complete: 'Completed', skipped: 'Skipped' },
-      reasons: { small_task: 'Small task', no_declared_risk: 'Not required', eligible_owner_required: 'An eligible owner is needed', requested_by_head: 'The head asked for it', wrong_goal: 'Not what the task asked for', tests_failed: 'The tests failed' },
+      reasons: { small_task: 'Small task', same_executor: 'Same executor', no_department_checker: 'No checker in the department', author_check_passed: "The author's own check passed", no_declared_risk: 'Not required', eligible_owner_required: 'An eligible owner is needed', requested_by_head: 'The head asked for it', wrong_goal: 'Not what the task asked for', tests_failed: 'The tests failed' },
+      /* A reason this screen has no words for yet. */
+      otherReason: 'For another reason',
       owner: (name: string) => `Owner: ${name}`,
       someone: 'another employee',
     },

@@ -1679,6 +1679,7 @@ export const ru: Messages = {
       st: { work: 'Работает', stall: (d: string) => 'Стоит ' + d, person: (d: string) => 'Ждет ответа ' + d, after: (n: number) => 'Ждет #' + n, doneSal: 'Сдана', review: (d: string) => 'Проверяет ' + d, done: (branch: string) => `Влита в ${branch}` },
       dur: (m: number) => { m = Math.max(0, Math.round(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? h + ' ч ' + r + ' мин' : h + ' ч') : r + ' мин'; },
       cWho: 'Кто',
+      cRole: 'Роль',
       cNow: 'Сейчас',
       cBranch: 'Ветка',
       cLast: 'Последний ход',
@@ -2045,7 +2046,9 @@ export const ru: Messages = {
       documentReady: 'Проверено, ждет приемки руководителя',
       phases: { active: 'В работе', waiting: 'Нужен исполнитель', escalated: 'У руководителя для решения', ready: 'Готово к слиянию', done: 'Завершено', cancelled: 'Отменено' },
       statuses: { pending: 'Ожидает', active: 'В работе', complete: 'Завершено', skipped: 'Пропущено' },
-      reasons: { small_task: 'Малая задача', no_declared_risk: 'Не требуется', eligible_owner_required: 'Нужен подходящий исполнитель', requested_by_head: 'Попросил руководитель', wrong_goal: 'Не то, что просила задача', tests_failed: 'Тесты не прошли' },
+      reasons: { small_task: 'Малая задача', same_executor: 'Тот же исполнитель', no_department_checker: 'В отделе нет проверяющего', author_check_passed: 'Проверка автора прошла', no_declared_risk: 'Не требуется', eligible_owner_required: 'Нужен подходящий исполнитель', requested_by_head: 'Попросил руководитель', wrong_goal: 'Не то, что просила задача', tests_failed: 'Тесты не прошли' },
+      /* A reason this screen has no words for yet. */
+      otherReason: 'По другой причине',
       owner: name => `Исполнитель: ${name}`,
       someone: 'другой сотрудник',
     },
