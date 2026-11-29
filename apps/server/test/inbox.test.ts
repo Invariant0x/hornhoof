@@ -578,8 +578,8 @@ describe('the inbox a person opens', () => {
     await wakeAll(c.ctx, (await comment(c.ctx, { agentId: c.hana.id }, given.task.id, 'Mind the rounding.')).wakes);
     const [onTask] = (await c.turnsOf(c.bruno.id)).filter(j => j.status === 'queued');
     await c.letter(c.rita, c.bruno.id, 'I pushed the fixtures.');
-    /* The plan's share for tasks is spent: a worker's task turns wait for it, other turns go. */
-    await c.db.update(subscriptions).set({ budget: 50, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.8, resetsAt: new Date(Date.now() + 60 * MIN).toISOString() }] }, limitsUpdatedAt: new Date() }).where(eq(subscriptions.id, c.key.id));
+    /* The turn of the task waits for a later time, so the turn that takes the inbox goes first. */
+    await c.db.update(jobs).set({ notBefore: new Date(Date.now() + 60 * MIN) }).where(eq(jobs.id, onTask!.id));
     await c.ends(working!.id);
     const wake = (await c.turnsOf(c.bruno.id)).find(j => j.inboxWake)!;
     expect(wake.status).toBe('running');

@@ -138,6 +138,9 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
 
   it('sends an already queued Operations notice after the outer dispatch rejects', async () => {
     const c = await line('spent');
+    /* Operations works on a plan of its own: past the share of Bruno's plan its own turns would wait too. */
+    const [own] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'openai_api', kind: 'api_key', targetKind: 'any', label: 'Operations key', status: 'ready', ownerPersonId: c.sub.ownerPersonId }).returning();
+    await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.watcher.id));
     const held = await c.waiting(new Date(Date.now() - 1000), { task: true });
     await c.db.update(jobs).set({ createdAt: new Date(Date.now() - 11 * MIN) }).where(eq(jobs.id, held.id));
     const failure = new Error('The dispatch failed after storing the notice.');
@@ -148,7 +151,7 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
     });
 
     await expect(pump(c.ctx, c.agent.id)).rejects.toBe(failure);
-    await onSubscription(c.ctx, c.sub.id, () => Promise.resolve());
+    await onSubscription(c.ctx, own!.id, () => Promise.resolve());
 
     expect(await c.turnsOf(c.watcher.id)).toEqual([
       expect.objectContaining({ status: 'running', prompt: expect.stringContaining('share set for tasks') }),
