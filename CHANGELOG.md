@@ -5,6 +5,18 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.3] - 2026-11-29
+
+### Added
+
+- The person responsible for a task can be changed in its card, to another person or to a department head. Open questions about the task move to the new responsible, and a head answers them in its own conversation.
+
+### Changed
+
+- The cards of plans and machines and an employee's card on the map show the model each employee runs on and its effort, in words.
+- A machine's card shows its load and who works on it at the top, and the rest in tabs: Resources, Plans, Settings and Connection. A problem marks its tab.
+- A plan's settings sit in the same label and value grid as its owner and account, with Save beside the turn limit.
+
 ## [0.45.2] - 2026-11-29
 
 ### Fixed
