@@ -1058,6 +1058,12 @@ export const en = {
     coresWord: (n: number): string => plural('en', n, { one: 'core', other: 'cores' }),
     ofGb: (gb: string) => `of ${gb} GB`, gbFree: 'GB free', used: 'used',
     plansOn: 'Plans on this machine', noPlans: 'No plans on this machine yet', ready: 'ready',
+    /* The tabs of a machine's card under what runs on it; marked: a tab that holds a problem, as a screen reader says it. */
+    tabs: {
+      label: (host: string) => `More about ${host}`,
+      resources: 'Resources', plans: 'Plans', settings: 'Settings', connections: 'Connection',
+      marked: (tab: string) => `${tab}, needs attention`,
+    },
     machinesOf: 'Machines of this plan', builtinSmall: 'comes with the server',
     agentsOn: 'Agents on it', noAgents: 'No agents on it yet', noAgentsHint: 'Agents show up here when they run on this plan.',
     until: (at: string) => `until ${at}`,
@@ -1128,6 +1134,7 @@ export const en = {
     cores: (n: number) => `${n} ${plural('en', n, { one: 'core', other: 'cores' })}`,
     coresOf: (n: number, all: number) => `${n} of ${all} ${plural('en', all, { one: 'core', other: 'cores' })}`,
     gbFree: (free: string, total: string) => `${free} of ${total} GB free`,
+    loadOf: (n: number, cores: number) => `${n}% of ${cores} ${plural('en', cores, { one: 'core', other: 'cores' })}`,
     machineHas: (gb: string) => `the machine has ${gb} GB`,
     /* What the node can use is less than its machine has: Docker on a Mac gets only the share its owner gave it. */
     smallerMac: 'Docker on this Mac is set smaller than the Mac, so Hornhoof uses only part of it.',

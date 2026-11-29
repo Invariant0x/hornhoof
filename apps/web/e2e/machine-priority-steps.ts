@@ -7,7 +7,7 @@ const GIB = 1024 ** 3;
 export const SIZES = [[1440, 900], [375, 2600]] as const;
 export const WORDS = {
   en: {
-    tab: 'Machines', open: 'Open the card of', priority: 'Priority',
+    tab: 'Machines', open: 'Open the card of', priority: 'Priority', settings: 'Settings',
     best: 'Always online, best connection to machine 1', pinned: 'Number set by hand', out: 'Never takes the server: set by hand',
     scope: "Cannot take the server: the company's data stays only on machines of people who see the whole company, and Marat sees 2 departments.",
     line: 'If machine 1 goes away, machine 2 takes the server, then 3.', outChoice: 'Does not take the server', pick: (host: string) => `Priority of ${host}`,
@@ -20,7 +20,7 @@ export const WORDS = {
     updating: 'Hornhoof is updating. Move the server once the update ended.',
   },
   ru: {
-    tab: 'Машины', open: 'Открыть карточку', priority: 'Приоритет',
+    tab: 'Машины', open: 'Открыть карточку', priority: 'Приоритет', settings: 'Настройки',
     best: 'Всегда в сети, лучшая связь с машиной 1', pinned: 'Номер задан вручную', out: 'Никогда не берет сервер: так задано вручную',
     scope: 'Не может взять сервер: данные компании хранятся только на машинах тех, кто видит всю компанию, а Marat видит 2 отдела.',
     line: 'Если машина 1 пропадет, сервер возьмет машина 2, за ней 3.', outChoice: 'Не берет сервер', pick: (host: string) => `Приоритет ${host}`,
@@ -57,6 +57,13 @@ type Sent = { path: string; body: unknown };
 
 /* refuse: the answer to a choice or to a move; none takes it. move: what the server says of a move of the server.
    machines: the machines the tab shows. */
+/* Opens a machine's card and its Settings tab, where the server order and the copy stand (#2190); a tab with a mark has
+   more in its name. */
+export async function openCardSettings(page: Page, language: 'en' | 'ru', hostname: string): Promise<void> {
+  await page.getByRole('button', { name: `${WORDS[language].open} ${hostname}`, exact: true }).click();
+  await page.getByRole('article', { name: hostname }).getByRole('tab', { name: new RegExp(`^${WORDS[language].settings}`) }).click();
+}
+
 export async function openMachines(page: Page, language: 'en' | 'ru', theme: 'light' | 'dark', refuse?: { status: number; reason: string }, move: MoveView | null = null, machines = MACHINES): Promise<Sent[]> {
   const sent: Sent[] = [];
   await serveApi(page);
