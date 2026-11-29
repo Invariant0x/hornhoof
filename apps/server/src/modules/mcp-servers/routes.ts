@@ -112,7 +112,14 @@ export function companyMcpRoutes(app: FastifyInstance, ctx: Ctx) {
   });
   app.delete('/api/company/mcp-servers/:name', async (req, reply) => {
     const me = await mcpOwner(req, ctx);
-    await ctx.db.delete(servers).where(and(eq(servers.companyId, me.companyId), eq(servers.name, alias.parse((req.params as { name: string }).name))));
+    const name = alias.parse((req.params as { name: string }).name);
+    const { revision } = z.object({ revision: z.uuid().optional() }).parse(req.query);
+    const target = and(eq(servers.companyId, me.companyId), eq(servers.name, name));
+    const removed = await ctx.db
+      .delete(servers)
+      .where(and(target, revision ? eq(servers.revision, revision) : undefined))
+      .returning({ id: servers.id });
+    if (revision && !removed.length && (await ctx.db.select({ id: servers.id }).from(servers).where(target)).length) throw changed();
     return reply.code(204).send();
   });
 }

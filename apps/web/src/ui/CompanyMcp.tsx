@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, ApiFailure } from '../api';
 import { errorText, useT } from '../i18n';
 import { Field } from './Field';
 import { IntegrationCard } from './IntegrationCard';
@@ -205,15 +205,19 @@ export function CompanyMcpCard() {
   useEffect(() => {
     void load().catch((e) => setError(errorText(t, e)));
   }, [t]);
-  async function disconnect(name: string) {
+  async function disconnect(connection: Saved) {
     setBusy(true);
     setError('');
     try {
-      await api.del(path + '/' + name);
+      await api.del(path + '/' + connection.name + '?revision=' + encodeURIComponent(connection.revision));
       setRemove(null);
       await load();
     } catch (e) {
       setError(errorText(t, e));
+      if (e instanceof ApiFailure && e.status === 409) {
+        setRemove(null);
+        await load().catch((next) => setError(errorText(t, next)));
+      }
     } finally {
       setBusy(false);
     }
@@ -236,7 +240,7 @@ export function CompanyMcpCard() {
                 <div className="repo-actions">
                   {remove === s.name ? (
                     <>
-                      <button type="button" className="btn small danger" disabled={busy} onClick={() => void disconnect(s.name)}>
+                      <button type="button" className="btn small danger" disabled={busy} onClick={() => void disconnect(s)}>
                         {words.confirm}
                       </button>
                       <button type="button" className="btn small ghost" disabled={busy} onClick={() => setRemove(null)}>

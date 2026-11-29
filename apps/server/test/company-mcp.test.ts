@@ -111,6 +111,8 @@ it('connects a company MCP URL and discovers, combines, validates and revokes it
     return CallToolResultSchema.parse(res.json().result);
   }
   const body = (r: Awaited<ReturnType<typeof call>>) => (r.content[0]?.type === 'text' ? r.content[0].text : '');
+  const stale = await app.inject({ method: 'DELETE', url: path + '?revision=d2b461a6-657c-400c-8ce2-8ce3e98f19fc', ...as(owner) });
+  expect(stale.statusCode).toBe(409);
   const method = 'plugin.orders.lookup';
   const lookup = () => call('search', { names: [method, 'tasks', 'not_installed'] });
   const other = 'unassigned-employee-test-token-0123456789';
