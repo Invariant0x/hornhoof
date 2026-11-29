@@ -233,6 +233,21 @@ describe('a plan at its limit', () => {
     expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: named.id, model: 'gpt-6-luna' });
   });
 
+  it("runs on a fallback of its own program that cannot run its model on that plan's Default, and gets its model back at home", async () => {
+    const c = await atWork();
+    const other = await c.plan('Other key', 'anthropic_api');
+    await c.db.update(subscriptions).set({ models: [{ id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }] }).where(eq(subscriptions.id, other.id));
+    await c.db.update(subscriptions).set({ fallbacks: [{ subscription: other.id, model: null }] }).where(eq(subscriptions.id, c.sub.id));
+    await c.fail(c.first.id, usageLimit);
+
+    expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: other.id, model: '', effort: null });
+    const onOther = (await c.runningOf(c.agent.id))!;
+    expect(onOther).toMatchObject({ subscriptionId: other.id });
+    await vi.advanceTimersByTimeAsync(HOUR + LIMIT_GRACE_MS + MIN);
+    await c.done(onOther.id);
+    expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: c.sub.id, model: 'claude-opus-5-5', effort: 'high' });
+  });
+
   it.each([
     { model: 'gemini-4-argon', goesTo: 'Antigravity' },
     { model: 'claude-sonnet-5-5', goesTo: 'Spare' },
