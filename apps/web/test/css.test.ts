@@ -1,21 +1,18 @@
 import { expect, it } from 'vitest';
 import { decl, parse, px, RULES, rulesFor } from './css';
 
-it('reserves a footer row for the version outside the screen and its fixed panels', () => {
-  expect(decl('.app-layout', 'display')).toBe('grid');
-  expect(decl('.app-layout', 'grid-template-rows')).toBe('minmax(0, 1fr) auto');
-  expect(decl('.app-screen', 'contain')).toBe('paint');
-  expect(rulesFor('.version-mark').filter(rule => ['fixed', 'absolute', 'sticky'].includes(rule.decls.position ?? ''))).toEqual([]);
+it('uses a corner label without reserving a footer row', () => {
+  expect(decl('.app-layout', 'grid-template-rows')).toBe('minmax(0, 1fr)');
+  expect(decl('.version-mark', 'position')).toBe('absolute');
+  expect(decl('.version-mark', 'border-block-start')).toBeUndefined();
+  expect(decl('.version-mark', 'pointer-events')).toBe('none');
 });
 
-/* The footer's row is taken from the screen above it, so a footer that comes and goes moves every window and panel fixed
-   there: it hides only for a whole screen, never because a form or a panel opened in one (#1384). The map shows the version
-   over its own corner instead (#1590). */
-it('hides the version footer only for a whole screen, startup, the map or a phone', () => {
+it('uses the map label on maps and leaves the corner free for department and phone controls', () => {
   const hiding = RULES.filter(rule => rule.decls.display === 'none').flatMap(rule =>
     rule.selectors.filter(selector => selector.endsWith('.version-mark')).map(selector => `${rule.media ?? 'any width'}: ${selector}`));
   expect(hiding).toEqual([
-    'any width: .app-layout:has(.map-version, > .boot-screen) > .version-mark',
+    'any width: .app-layout:has(.map-version) > .version-mark',
     'any width: body:has(.dview) .version-mark',
     '(max-width: 760px): .version-mark',
   ]);
