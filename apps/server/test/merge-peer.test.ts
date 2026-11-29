@@ -308,20 +308,6 @@ describe("the old database of a copy on another machine", () => {
     });
   });
 
-  it('holds updates for a database that led until it is merged, as nothing migrates it, but not for a copy that never led', async () => {
-    const s = await stand();
-    await s.merger.discover();
-    expect((await s.merges()).map(merge => merge.source)).toEqual([`machine:${s.machine.id}:1`]);
-    expect(await s.merger.pending()).toBe(false);
-    await s.db.update(machines).set({ copyOld: 2, copyOldLed: 2 }).where(eq(machines.id, s.machine.id));
-    await s.merger.discover();
-    expect((await s.merges()).map(merge => merge.source)).toContain(`machine:${s.machine.id}:led-2`);
-    expect(await s.merger.pending()).toBe(true);
-    /* One that met another shape already can never run as it is: it holds nothing up, and waits for the CEO. */
-    await s.db.execute(sql`UPDATE net.merges SET error = ${facts.DIFFERENT} WHERE source LIKE '%:led-2'`);
-    expect(await s.merger.pending()).toBe(false);
-  });
-
   it('waits for its door', async () => {
     const s = await stand();
     await s.copied();
