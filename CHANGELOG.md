@@ -5,10 +5,13 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
-## [0.45.0] - 2026-11-28
+## [0.45.0] - 2026-11-29
 
 ### Fixed
 
+- Telegram preserves pending messages and the bot's place when saved database changes are brought back. Delivery resumes after the merge.
+- Agent chats keep unsent text across reconnects and stop fetching a chat when its window closes.
+- The server waits for all started timer rounds before it reports that they have stopped.
 - Personal queues show decisions assigned to the person signed in. An ordinary question can change its recipient without moving its task or its executor. Completed tasks stop asking for answers.
 - Telegram replies keep the original message separate from the person's words and use the known recipient language for task questions. A reply pointing to another task cannot settle an unrelated question.
 - A machine's disk is no longer called slow for a day because of the company's own writes: the speed it reports leaves out what it timed while it made or saved a copy of the data, or while a backup of the database was dumped or sealed, and a machine that keeps the data times its disk by a commit of its own database, which reaches no table and no other machine, so the disk measured is the one Postgres writes to. The lease and the keeper's statements still go by every sample, so a disk slow under a dump is slow for them too.
@@ -31,6 +34,8 @@ number is the turn; the last counts releases between turns. Releases before 0.31
 
 ### Changed
 
+- Before you update: Keep a database backup and file store copy from the same point so they can be restored together.
+- Machines and Subscriptions show the machine connection and the plan connection separately.
 - The task tracker opens with list, board, graph and search for the person signed in. Task cards show the brief, initiator, accountable person, working agent and each question's recipient.
 - Operations reviews superseded notebook rules with the people who own them, including changes made while the company has no active tasks.
 - A copy of the company's data that its keeper gave up can be made again from the machine's card with "Try again", the CEO's alone. The company server gives no data to a machine whose path to it is measured too weak for a copy: under 2 Mbps, a rate at which the whole database would take over six hours, or a round trip over 1.5 seconds. A copy that is not whole on such a path is dropped with its slots on the server and waits, and goes on by itself once the path is no longer measured so; the machine's card says which, and Failures holds one card for each copy given up, with what to do.
