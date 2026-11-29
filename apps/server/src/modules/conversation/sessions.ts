@@ -1,6 +1,6 @@
 import { type Along } from './turn-types.js';
 import { conversationOf } from './placement.js';
-import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { agentEvents, jobs } from '../../db/schema.js';
@@ -8,6 +8,7 @@ import { earlierTalk } from '../events/store.js';
 import { openTurnOf } from '../tasks/turn-department.js';
 import { preface } from './prompt.js';
 import { originalPromptOf } from './requested-prompt.js';
+import { GONE_ALONG } from './constants.js';
 export function keepsSessionAcrossTurns(kind: string): boolean {
   return kind === 'orchestrator' || kind === 'head' || kind === 'assistant';
 }
@@ -77,19 +78,24 @@ export function matchingSession(last: SavedSession | undefined, on: On, instruct
   return last && sameRun(last, on, instructionsHash) ? last.sessionId : null;
 }
 
+/* A turn its program ran: it started, and not only inside another turn. */
+const programRan = and(isNotNull(jobs.startedAt), or(isNull(jobs.result), ne(jobs.result, GONE_ALONG)));
+
 /* A new session catches up from the conversation. The last finished turn's session goes on only on the same subscription
    and node with the same instructions: another machine does not have it, and changed instructions would not reach a
    session that already has the old ones. A turn that ran out of time or was stopped in its session finished too, the
-   session whole; one that broke, or was called off before it ran, leaves the session before it. Members start each turn of
-   their department in a clean session with no catch-up, after the words already waiting during their work. The orchestrator and
-   department heads keep their session across turns and compact it when it fills. */
+   session whole; one that broke, or was called off before it ran, leaves the session before it. A turn its program never
+   ran, as one that took the inbox and found nothing unread, or one that went out inside another, has no session of its
+   own and leaves the session before it too. Members start each turn of their department in a clean session with no
+   catch-up, after the words already waiting during their work. The orchestrator and department heads keep their session
+   across turns and compact it when it fills. */
 export async function lastSession(ctx: Ctx, agent: Agent, on: On, instructionsHash: string, job: SessionJob): Promise<Session> {
   const repeated = await unheardSession(ctx, agent.id, job.id, on, instructionsHash);
   if (repeated) return { sessionId: repeated, catchUp: null };
   const [last] = await ctx.db
     .select({ subscriptionId: jobs.subscriptionId, nodeId: jobs.nodeId, builtinMachine: jobs.builtinMachine, sessionId: jobs.sessionId, instructionsHash: jobs.instructionsHash, startedAt: jobs.startedAt, finishedAt: jobs.finishedAt })
     .from(jobs)
-    .where(and(conversationOf(agent.id), or(eq(jobs.status, 'done'), and(eq(jobs.status, 'failed'), inArray(jobs.error, ['timeout', 'cancelled']), isNotNull(jobs.sessionId)))))
+    .where(and(conversationOf(agent.id), programRan, or(eq(jobs.status, 'done'), and(eq(jobs.status, 'failed'), inArray(jobs.error, ['timeout', 'cancelled']), isNotNull(jobs.sessionId)))))
     .orderBy(desc(jobs.finishedAt))
     .limit(1);
   if (await startsClean(ctx, agent, last, job)) return { sessionId: null, catchUp: null };
