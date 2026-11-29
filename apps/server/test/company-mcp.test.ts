@@ -7,7 +7,7 @@ import { expect, it, onTestFinished } from 'vitest';
 import { z } from 'zod';
 import { hashToken } from '../src/crypto/tokens.js';
 import { agents, companyMcpServers, jobs, subscriptions } from '../src/db/schema.js';
-import { as, listen, setUpCompany, testApp } from './helpers.js';
+import { as, invitePerson, listen, setUpCompany, testApp } from './helpers.js';
 
 it('connects a company MCP URL and discovers, combines, validates and revokes its tools', async () => {
   const source = Fastify();
@@ -99,6 +99,11 @@ it('connects a company MCP URL and discovers, combines, validates and revokes it
   });
   const settings = { bearer: 'endpoint-test-key', url: url + '/mcp', agentIds: [agent!.id], operations: { lookup: 'read' } };
   const path = '/api/company/mcp-servers/orders';
+  const member = await invitePerson(app, owner, { name:'Company member',email:'member@example.test',access:{whole:true} });
+  for (const request of [
+    {method:'GET',url:'/api/company/mcp-servers'}, {method:'POST',url:'/api/company/mcp-servers/preview',payload:{name:'orders',url:settings.url}},
+    {method:'PUT',url:path,payload:settings}, {method:'DELETE',url:path},
+  ] as const) expect((await app.inject({...request,...as(member)})).statusCode).toBe(403);
   expect((await app.inject({ method: 'PUT', url: path, payload: settings })).statusCode).toBe(401);
   expect((await app.inject({ method: 'PUT', url: path, ...as(owner), payload: settings })).statusCode).toBe(200);
   async function call(name: string, args: Record<string, unknown>, actorToken = token) {

@@ -137,6 +137,7 @@ const WHOLE_ONLY = { ann: 403, olga: 403, wes: 200, clara: 200, ceo: 200 };
 /* Ann has App, a product of Development, and not the department itself: for her it does not exist, and its notebook is closed. */
 const DEPARTMENT_ITSELF = { ann: 404, olga: 200, wes: 200, clara: 200, ceo: 200 };
 const LISTS: Listed[] = [
+  { route: 'GET /api/company/mcp-servers', url: () => '/api/company/mcp-servers', statuses: { ann: 403, olga: 403, wes: 403, clara: 403, ceo: 200 }, company: true },
   { route: 'GET /api/org', url: () => '/api/org', statuses: ALL_OK, company: true },
   { route: 'GET /api/world/state', url: () => '/api/world/state', statuses: ALL_OK, company: true, theme: 'egypt' },
   { route: 'GET /api/world/theme', url: () => '/api/world/theme', statuses: ALL_OK, company: true },
@@ -173,6 +174,9 @@ const LISTS: Listed[] = [
 
 /* Elsewhere, with the reason it is not a row above. */
 const ELSEWHERE: Record<string, string> = {
+  'POST /api/company/mcp-servers/preview': 'The signed-in owner previews registered operations, checked in company-mcp.test.',
+  'PUT /api/company/mcp-servers/:name': 'The signed-in owner configures the remote endpoint and named agent grants, checked in company-mcp.test.',
+  'DELETE /api/company/mcp-servers/:name': 'The signed-in owner revokes the connection, checked in company-mcp.test.',
   'PUT /api/departments/:id/approval-policy/autonomous-release': 'autonomous-release.test.ts: the signed-in human CEO alone, 403 for every other person and every agent',
   'PUT /api/departments/:id/wait-policy/:kind': 'agent-view-waits.test.ts: only this department owner, CEO or delegate; every role checked',
   'POST /api/waits/:id/replan': 'agent-view-waits.test.ts: visible task and responsible wait owner/decider, CEO or delegate',
@@ -316,6 +320,8 @@ describe('every real route', () => {
     /* The files of the built web app, which holds no agent's data and which a server has only once the web was built. */
     const real = new Set(captured.filter(r => r.url !== '/*').flatMap(r => [r.method].flat().filter(m => m !== 'HEAD').map(m => `${String(m)} ${r.url}`)));
     const placed = new Set([...POINTED.map(p => p.route), ...LISTS.map(l => l.route), ...Object.keys(ELSEWHERE), ...NO_AGENT_DATA]);
+    /* The public index hash exists only when a web build is present. */
+    if (real.has('GET /api/build')) placed.add('GET /api/build');
     expect([...real].filter(r => !placed.has(r)).sort()).toEqual([]);
     expect([...placed].filter(r => !real.has(r)).sort()).toEqual([]);
   });
