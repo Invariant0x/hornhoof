@@ -33,7 +33,7 @@ function heldByUnownedSpace(disk: DiskReport): boolean {
   return nonAutoCleaned > 0 && disk.free + autoCleanable < requiredBytes(disk);
 }
 
-async function operationsResponder(ctx: Ctx, companyId: string): Promise<(typeof agents.$inferSelect) | null> {
+export async function operationsResponder(ctx: Ctx, companyId: string): Promise<(typeof agents.$inferSelect) | null> {
   const ops = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), eq(departments.templateKey, 'operations')));
   const below = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), inArray(departments.parentId, ops)));
   const staff = await ctx.db

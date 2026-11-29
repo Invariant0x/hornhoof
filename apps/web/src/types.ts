@@ -751,6 +751,9 @@ export type MachineAwayCard = {
 /* A machine whose database copy is still waiting for its schema. */
 export type CopySchemaFailureCard = { id: string; hostname: string; since: string; attempt: number };
 export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: 'failed' | 'slow' | 'late' };
+/* A merge that has waited long or failed often, and keeps the journal of the database from being pruned meanwhile: what
+   it brings back, since when, how often it was tried, and what its last try said. */
+export type MergeStuckCard = { id: string; label: string; since: string; tries: number; error: string | null };
 
 /* A machine short of disk space, whose node takes no new checks or builds since: for its owner and the CEO, gone by itself
    once the node has room again or is off the line. */
@@ -778,6 +781,8 @@ export type Decisions = {
   machinesAway?: MachineAwayCard[];
   copySchemaFailures?: CopySchemaFailureCard[];
   copyGaveUp?: CopyGaveUpCard[];
+  /* A server from before it told of them sends none. */
+  mergesStuck?: MergeStuckCard[];
   /* A server from before nodes said how full their disk is sends none. */
   machinesLow?: MachineLowCard[];
   githubLimits?: GitHubLimitCard[];

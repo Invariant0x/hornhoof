@@ -95,9 +95,11 @@ export class Merger {
      already, holds no update: it waits for the CEO to leave it out. */
   async pending(): Promise<boolean> {
     /* The old database of a copy on another machine holds no update up: it is read by its ids whatever the two
-       schemas are, and its machine may be away for long. */
+       schemas are, and its machine may be away for long. One that led is never read by its ids alone: it is compared
+       row by row, only while both shapes are the same, and nothing migrates it, so an update before it is merged would
+       leave what that machine wrote while it led with no way back. */
     const [row] = await queryOf(this.ctx.db)(
-      "SELECT 1 AS found FROM net.merges WHERE status IN ('pending', 'applied') AND source NOT LIKE 'machine:%' AND error IS DISTINCT FROM $1 AND error IS DISTINCT FROM $2 LIMIT 1",
+      "SELECT 1 AS found FROM net.merges WHERE status IN ('pending', 'applied') AND (source NOT LIKE 'machine:%' OR source LIKE 'machine:%:led-%') AND error IS DISTINCT FROM $1 AND error IS DISTINCT FROM $2 LIMIT 1",
       [DIFFERENT, ANOTHER_COMPANY],
     );
     return Boolean(row);
