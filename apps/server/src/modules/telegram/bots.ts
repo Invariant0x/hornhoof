@@ -1,11 +1,11 @@
+import type { FailureKind } from '@hornhoof/protocol';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { and, asc, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { canContactAgent } from '../../auth/agent-view.js';
 import { personColumns, type Person } from '../../auth/session.js';
 import { decryptSecret } from '../../crypto/secrets.js';
 import { agentEvents, agents, jobs, people, telegramBots, telegramReplies } from '../../db/schema.js';
-import { only } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { fileLink } from '../assistants/files.js';
 import { turnGoingOn } from '../conversation/turn-records.js';
@@ -14,6 +14,7 @@ import { attachmentBytesForPerson } from '../tasks/attachments.js';
 import { downloadFile, getUpdates, sendDocument, sendText, sendTyping, splitForTelegram, TelegramError, type TelegramUpdate } from './api.js';
 import { transcribe } from './transcribe.js';
 import { receive } from './inbox.js';
+import { IncomingQueue, keepUpdates } from './incoming-queue.js';
 import { agentName, botWords } from './words.js';
 
 type BotRow = typeof telegramBots.$inferSelect;
@@ -77,6 +78,7 @@ class Listener {
   private readonly abort = new AbortController();
   private readonly token: string;
   private readonly loop: Promise<void>;
+  private readonly incoming: IncomingQueue;
   private readonly unsubscribe: () => void;
   private readonly typing = new Map<string, NodeJS.Timeout>();
   private sending: Promise<void> = Promise.resolve();
@@ -94,6 +96,10 @@ class Listener {
     this.unsubscribe = ctx.bus.subscribe(bot.companyId, m => {
       if (m.type === 'working' || (m.type === 'agent_event' && m.agentId === bot.agentId)) this.answer();
     });
+    this.incoming = new IncomingQueue(ctx.db, ctx.config.secret, bot.id, async (group, checkpoint) => {
+      if (await receive(this.ctx, this.bot, group, this.say, this.fetchFile, this.transcribe, checkpoint)) this.answer();
+    }, err => this.warn(err, 'Telegram input remains queued.'));
+    this.incoming.wake();
     this.loop = this.listen();
     this.answer();
   }
@@ -104,6 +110,7 @@ class Listener {
     this.typing.clear();
     this.unsubscribe();
     await this.loop;
+    await this.incoming.stop();
     await this.sending;
   }
 
@@ -129,13 +136,14 @@ class Listener {
     while (!this.stopped) {
       try {
         const updates = await getUpdates(this.ctx.config.telegramApiUrl, this.token, offset, this.abort.signal);
-        pause = FIRST_PAUSE_MS;
         for (const group of albums(updates)) {
           if (this.stopped) break;
           /* Telegram forgets an update the next call confirms, so the offset moves on only once the update is marked read. */
-          await this.take(group);
+          await keepUpdates(this.ctx.db, this.ctx.config.secret, this.bot.id, group);
+          this.incoming.wake();
           offset = Math.max(offset, group.at(-1)!.update_id + 1);
         }
+        pause = FIRST_PAUSE_MS;
         this.answer(true);
       } catch (err) {
         if (this.stopped) break;
@@ -144,22 +152,6 @@ class Listener {
         await sleep(Math.max(pause, asked), undefined, { signal: this.abort.signal }).catch(() => {});
         pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
       }
-    }
-  }
-
-  /* The update is marked read before it is handled, so a restart never takes it twice; a stop waits for it to be handled. */
-  private async take(group: TelegramUpdate[]): Promise<void> {
-    const first = group[0]!.update_id;
-    const marked = await this.ctx.db
-      .update(telegramBots)
-      .set({ updateOffset: group.at(-1)!.update_id + 1 })
-      .where(and(eq(telegramBots.id, this.bot.id), lte(telegramBots.updateOffset, first)))
-      .returning({ id: telegramBots.id });
-    if (!marked.length) return;
-    try {
-      if (await receive(this.ctx, this.bot, group, this.say, this.fetchFile, this.transcribe)) this.answer();
-    } catch (err) {
-      if (!this.stopped) this.warn(err, 'A message to a Telegram bot could not be handled.');
     }
   }
 
@@ -233,6 +225,14 @@ class Listener {
     this.typing.delete(id);
   }
 
+  private async sayFailure(row: ReplyRow, error: string | null, kind?: FailureKind): Promise<void> {
+    const [agent] = await this.ctx.db.select({ kind: agents.kind, name: agents.name }).from(agents).where(eq(agents.id, this.bot.agentId));
+    if (!agent) return;
+    const name = agentName(agent, row.lang);
+    const words = botWords(row.lang);
+    await this.say(row.chatId, error === 'machine_offline' ? words.machineOffline(name) : words.failureMessage(name, kind));
+  }
+
   private async answerOne(row: ReplyRow, settling: boolean): Promise<void> {
     const { db } = this.ctx;
     const person = await authorizedRecipient(db, this.bot, row.chatId);
@@ -243,7 +243,7 @@ class Listener {
       return;
     }
     /* Whether the turn is over is read before its words, so none it said before its end is missed. */
-    const [job] = await db.select(only(jobs, 'status')).from(jobs).where(eq(jobs.id, row.jobId));
+    const [job] = await db.select({ status: jobs.status, failure: jobs.failure, error: jobs.error }).from(jobs).where(eq(jobs.id, row.jobId));
     if (job?.status === 'running') return this.showTyping(row);
     this.stopTyping(row.id);
     if (job?.status === 'queued') return;
@@ -261,8 +261,7 @@ class Listener {
     try {
       if (job?.status === 'done') await this.sayAnswer(person, row);
       if (job?.status === 'failed') {
-        const [agent] = await db.select({ kind: agents.kind, name: agents.name }).from(agents).where(eq(agents.id, this.bot.agentId));
-        if (agent) await this.say(row.chatId, botWords(row.lang).noAnswer(agentName(agent, row.lang)));
+        await this.sayFailure(row, job.error, job.failure?.kind);
       }
     } catch (err) {
       if (!chatGone(err)) throw err;

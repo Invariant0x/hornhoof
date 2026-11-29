@@ -1,5 +1,7 @@
+import type { TelegramReply } from '../telegram/api.js';
+import { createHash } from 'node:crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { idOnly, only } from '../../db/selections.js';
 import { Text } from '../tasks/long-text.js';
@@ -12,7 +14,7 @@ import type { Person } from '../../auth/session.js';
 import { agentFor, type AgentRow } from '../agents/find.js';
 import { answerDirectly } from '../tasks/engine.js';
 import { wakeAll } from '../tasks/wake.js';
-import { lastEvents, listEvents } from '../events/store.js';
+import { deliveredMessage, lastEvents, listEvents } from '../events/store.js';
 import { isOperations } from '../operations/required.js';
 import { ownPictures, pictureRoutes, PICTURES_PER_MESSAGE, withPictures, type MessagePicture } from './pictures.js';
 import { answerBy, answerForAssistant, answerInTelegram, FIRST_TURN, FIRST_TURN_STAFFED, FIRST_TURN_TEMPLATE, turnPrompt, whoIs, type Standing, type WrittenFrom } from './prompt.js';
@@ -35,7 +37,7 @@ const MessageBody = z
 
 /* Where a person's message came from when not from the agent's window: the bot it came through, the chat its answer goes
    back to and the update it was. */
-type TelegramOrigin = { bot: string; chat: number; update: number; lang: BotLang };
+type TelegramOrigin = { bot: string; chat: number; update: number; lang: BotLang; reply?: TelegramReply };
 /* The message of the person's assistant this is, by the id the assistant was given for it. own: to the assistant's own
    agent, which thinks for it. fresh: what that agent reads instead when its turn starts a new session. */
 type AssistantOrigin = { message: string; own?: boolean; fresh?: string };
@@ -53,6 +55,10 @@ function byAssistant(me: Person & { assistant: NonNullable<Person['assistant']> 
 /* from: the machine of the company the person sits at as they write in the window; none through Telegram or an assistant. */
 type Origins = { telegram?: TelegramOrigin; assistant?: AssistantOrigin; standing?: Standing; from?: WrittenFrom };
 
+function telegramQuote(reply?: TelegramReply): string {
+  return reply ? `\n\n[Reply to Telegram message ${reply.id}] ${JSON.stringify(reply.text)}` : '';
+}
+
 function writtenBy(me: Person, text: string, pictures: MessagePicture[], { telegram, assistant, standing, from }: Origins = {}) {
   if (me.via) return {
     actor: { agentId: me.via },
@@ -63,7 +69,7 @@ function writtenBy(me: Person, text: string, pictures: MessagePicture[], { teleg
     const { lang, ...origin } = telegram;
     return {
       actor: { personId: me.id },
-      turn: { prompt: `${turnPrompt(me, withPictures(text, pictures))}\n\n${answerInTelegram(me, standing, lang)}`, createdBy: me.id, message: { personId: me.id, text, channel: 'telegram' as const, telegram: origin, ...(pictures.length ? { pictures } : {}) } },
+      turn: { prompt: `${turnPrompt(me, withPictures(text, pictures))}${telegramQuote(origin.reply)}\n\n${answerInTelegram(me, standing, lang)}`, createdBy: me.id, message: { personId: me.id, text, channel: 'telegram' as const, telegram: origin, ...(pictures.length ? { pictures } : {}) } },
     };
   }
   /* An employee is told what the person is to it, as its company tool does not show everyone who runs its department. */
@@ -72,7 +78,7 @@ function writtenBy(me: Person, text: string, pictures: MessagePicture[], { teleg
 }
 
 /* from: the machine of the company the person sits at as they write in the window; none through Telegram. */
-type Written = { text: string; task?: z.infer<typeof TaskReference>; pictures: string[]; telegram?: TelegramOrigin; assistant?: AssistantOrigin; from?: WrittenFrom };
+type Written = { chatReceipt?: string | undefined; text: string; task?: z.infer<typeof TaskReference>; pictures: string[]; telegram?: TelegramOrigin; assistant?: AssistantOrigin; from?: WrittenFrom };
 
 /* What the person is to this agent: the company's owner, the CEO's delegate, and whether they run its department, as
    everyone given it does. */
@@ -90,10 +96,11 @@ const NOT_READY = 'This employee cannot answer right now. See the window for wha
 async function requireTakes(ctx: Ctx, me: Person, agent: AgentRow, task: Written['task']): Promise<void> {
   const state = await agentState(ctx, agent.id);
   if (state.ready) return;
-  if (agent.kind === 'orchestrator') throw new ApiError(409, 'conflict', 'The orchestrator cannot answer right now. See the window for what to do.', 'orchestrator_not_ready');
-  if (!me.via) throw new ApiError(409, 'conflict', NOT_READY, 'agent_not_ready');
+  const details = { undelivered: state.reason ?? 'cannot_run' };
+  if (agent.kind === 'orchestrator') throw new ApiError(409, 'conflict', 'The orchestrator cannot answer right now. See the window for what to do.', 'orchestrator_not_ready', details);
+  if (!me.via) throw new ApiError(409, 'conflict', NOT_READY, 'agent_not_ready', details);
   if (state.reason === 'machine_offline' && (await reconnecting(ctx, agent.id))) return;
-  const refusal = new ApiError(409, 'conflict', NOT_READY, 'agent_not_ready', { undelivered: state.reason ?? 'cannot_run' });
+  const refusal = new ApiError(409, 'conflict', NOT_READY, 'agent_not_ready', details);
   throw await refusedMessage(ctx, { companyId: me.companyId, agentId: me.via }, { recipient: agent.id, task }, refusal);
 }
 
@@ -108,20 +115,32 @@ export async function writeToAgent(ctx: Ctx, me: Person, agent: AgentRow, input:
   const words = input.text || pictures.map(p => p.name).join(', ');
   const standing = me.via ? undefined : await standingOf(ctx, me, agent);
   const { actor, turn } = writtenBy(me, words, pictures, { telegram: input.telegram, assistant: input.assistant, standing, from: input.from });
-  const jobId = await queueTaskMessage(ctx, { companyId: me.companyId, agentId: agent.id, task: input.task, actor, text: words }, { companyId: me.companyId, agentId: agent.id, ...turn });
+  const message = { ...turn.message, chatReceipt: input.chatReceipt };
+  const jobId = await queueTaskMessage(ctx, { companyId: me.companyId, agentId: agent.id, task: input.task, actor, text: words }, { companyId: me.companyId, agentId: agent.id, ...turn, message });
   ctx.bus.publish(me.companyId, {
     type: 'pulse',
     from: me.via ? { kind: 'orchestrator' } : { kind: 'person', id: me.id },
     to: agent.kind === 'orchestrator' ? { kind: 'orchestrator' } : { kind: 'department', id: agent.departmentId ?? '' },
   });
-  /* Once the words are on their way, a person's words answer the one question the agent waits on them for, when it is
-     clear which; the orchestrator answers requests with its own tool. */
-  if (!me.via) await wakeAll(ctx, await answerDirectly(ctx, me.id, agent.id, input.text, { assistant: me.assistant?.id, task: input.task }));
+  await answerFromPerson(ctx, me, agent.id, input);
   return jobId;
+}
+
+/* Only a person's own words can settle an open question. */
+async function answerFromPerson(ctx: Ctx, me: Person, agentId: string, input: Written): Promise<void> {
+  if (me.via) return;
+  const wakes = await answerDirectly(ctx, me.id, agentId, input.text, {
+    assistant: me.assistant?.id, task: input.task, reply: input.telegram?.reply?.text,
+  });
+  await wakeAll(ctx, wakes);
 }
 
 /* Every agent's window: its conversation, what it is doing, writing to it and stopping it. The orchestrator is for people
    who see the whole company; an employee for people who reach its department. */
+function messageReceipt(base: string, me: Person, agentId: string, input: z.infer<typeof MessageBody>): string {
+  return createHash('sha256').update(JSON.stringify([base, me.companyId, me.id, me.via, agentId, input.text, input.task, input.pictures])).digest('hex');
+}
+
 export function conversationRoutes(app: FastifyInstance, ctx: Ctx): void {
   const { db } = ctx;
 
@@ -137,13 +156,23 @@ export function conversationRoutes(app: FastifyInstance, ctx: Ctx): void {
     return { events: found.map(e => maskEvent(viewer, e)), state: { ...state, ...(await terminalRights(ctx, me, agent, state.terminal)) } };
   });
 
-  app.post('/api/agents/:id/messages', async (req, reply) => {
+  async function replyToRepeat(req: FastifyRequest, base: string, reply: FastifyReply): Promise<boolean> {
     const { me, agent } = await agentFor(ctx, req);
-    const { text, task, pictures } = MessageBody.parse(req.body);
+    const receipt = messageReceipt(base, me, agent.id, MessageBody.parse(req.body));
+    const jobId = await deliveredMessage(db, me.companyId, agent.id, receipt);
+    if (!jobId) return false;
+    reply.code(202).send({ jobId });
+    return true;
+  }
+
+  app.post('/api/agents/:id/messages', { config: { replyToRepeat } }, async (req, reply) => {
+    const { me, agent } = await agentFor(ctx, req);
+    const body = MessageBody.parse(req.body);
+    const chatReceipt = req.changeSource ? messageReceipt(req.changeSource.base, me, agent.id, body) : undefined;
     /* The orchestrator is told which machine of the company a person writes from, when they sit at one. */
     const here = !me.via && agent.kind === 'orchestrator' ? await ctx.computer.here(req, me.companyId) : null;
     const from = here ? { machine: here.name, open: (await ctx.computer.view(me, here.id))?.open ?? false } : undefined;
-    const jobId = await writeToAgent(ctx, me, agent, { text, task, pictures, from });
+    const jobId = await writeToAgent(ctx, me, agent, { ...body, from, chatReceipt });
     reply.code(202);
     return { jobId };
   });

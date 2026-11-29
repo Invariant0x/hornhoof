@@ -32,6 +32,7 @@ import { OPERATIONS_ROLES } from '../program-operator/staff.js';
 import { registerOperatorTools, registerProgramAccessTools, registerStopTool } from '../program-operator/tools.js';
 import { registerReleaseTool } from '../program-operator/release.js';
 import { nextSection } from './next-section.js';
+import { notebookReviews } from '../notebook/reviews.js';
 import { INSTALL_HINT, installsIn, MISSING_HINT, missingIn, type Missing } from './stumbles.js';
 import { watchedTasks } from './watch-tasks.js';
 import { HANG_AFTER_MS, suspectedHangs } from '../tasks/suspected-hangs.js';
@@ -123,7 +124,7 @@ const seenBy = (rows: SeenRow[], reader: Reader | undefined) =>
 const turnEnd = (last: { result: string | null; tail: string } | undefined, open: boolean): string | null =>
   last ? shown(last.result?.trim() || last.tail, open).slice(-TAIL) : null;
 
-type ToolJob = { id: string; companyId: string; agentId: string; agentKind: string; roleKey?: string | null };
+type ToolJob = { id: string; companyId: string; agentId: string; agentKind: string; roleKey?: string | null; departmentId?: string | null };
 type Agent = typeof agents.$inferSelect;
 
 /* What one turn may send to others, so a round that goes wrong cannot flood the company. */
@@ -375,7 +376,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
         description:
           'Every agent of the company as it is now: department, role, whether it is on and ready (and why not), until when its plan is at its limit, whether its machine is getting ready for an update (machineDrain: its turns wait, it has not hung), whether its machine reported a shortage of memory, so its program does not start there now (memoryWait: its turns wait and start by themselves with the next report of the machine without one, it has not hung), whether a turn runs and since when, ' +
           'turns waiting, the open tasks it holds with when each last moved, its last activity, how its last turn ended, program state and signs of life, failures, waiting retries, and whether a safe program restart is allowed with the reason when it is not. ' +
-          "Each task's waitsFor lists only open prerequisite numbers in that task's department; externalWait gives its recorded reason and times, and waitingForPerson marks an open person request. Count a task as waiting for department work only when waitsFor is nonempty and neither a live externalWait nor waitingForPerson holds it. " +
+          "Each task's waitsFor lists only open prerequisite numbers in that task's department; externalWait gives its reason, times, optional subscription requirement, and a review flag for unclassified waits on fallback or an overdue subscription check, and waitingForPerson marks an open person request. Count a task as waiting for department work only when waitsFor is nonempty and neither a live externalWait nor waitingForPerson holds it. " +
           'The words of work you may not open, as task shows it, come with no credential and no private path in them.',
       },
       async () => {
@@ -451,9 +452,9 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
           'Turns people or Hornhoof stopped on purpose are left out. Also where agents stumbled, each with when and on which task it was seen last: commands and modules ' +
           'a shell or a program said were not installed (the same words read in a file count for nothing), the tools they installed by hand, ' +
           'and the questions and stuck tasks they stopped on for people, with the answer and how their last turn on the task ended.',
-        inputSchema: { hours: z.number().int().min(1).max(72).default(6).describe('How many hours back to read, 1 to 72.') },
+        inputSchema: { hours: z.number().int().min(1).max(72).default(6).describe('How many hours back to read, 1 to 72.'), notebookBaseline: z.boolean().optional().describe('On the first notebook review, include existing books outside the time window.') },
       },
-      async ({ hours }) => {
+      async ({ hours, notebookBaseline }) => {
         const names = await deptNames();
         const reader = await readerOf(ctx, job.agentId);
         const failed = await db
@@ -535,6 +536,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
           installed: installed.map(({ value, example: _, ...i }) => ({ command: value, ...i })),
           stops,
           undelivered,
+          ...await notebookReviews(db, job, since, notebookBaseline),
         });
       },
     );

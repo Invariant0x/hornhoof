@@ -24,10 +24,10 @@ describe('limits freshness migration', () => {
     await migrate(db, { migrationsFolder: MIGRATIONS });
     await migrate(db, { migrationsFolder: MIGRATIONS });
 
-    /* Later migrations add columns of their own, empty: 0125 the address and protocol of an API connection, 0131 the
-       fallbacks of a plan. */
-    expect((await db.execute(sql`select to_jsonb(s) - 'limits_updated_at' - 'base_url' - 'api_protocol' - 'fallbacks' as data from subscriptions s`)).rows).toEqual(before);
-    expect((await db.execute(sql`select limits_updated_at, base_url, api_protocol, fallbacks from subscriptions`)).rows).toEqual([{ limits_updated_at: null, base_url: null, api_protocol: null, fallbacks: [] }]);
+    /* Later migrations add the empty address and protocol of an API connection, the empty fallbacks of a plan, and
+       its default turn limit. */
+    expect((await db.execute(sql`select to_jsonb(s) - 'limits_updated_at' - 'base_url' - 'api_protocol' - 'fallbacks' - 'turn_limit' as data from subscriptions s`)).rows).toEqual(before);
+    expect((await db.execute(sql`select limits_updated_at, base_url, api_protocol, fallbacks, turn_limit from subscriptions`)).rows).toEqual([{ limits_updated_at: null, base_url: null, api_protocol: null, fallbacks: [], turn_limit: 4 }]);
   });
 });
 
@@ -450,9 +450,10 @@ describe('migration 0057', () => {
     await migrate(db, { migrationsFolder: MIGRATIONS });
     await migrate(db, { migrationsFolder: MIGRATIONS });
 
-    /* A later migration adds the hash of a file in the store, which a file the database still holds the bytes of has not. */
-    expect((await db.execute(sql`select to_jsonb(a) - 'person_id' - 'operator_case_id' - 'sha256' as data from attachments a`)).rows).toEqual(before);
-    expect((await db.execute(sql`select person_id, operator_case_id, sha256 from attachments`)).rows).toEqual([{ person_id: null, operator_case_id: null, sha256: null }]);
+    /* Later migrations add the hash of a file in the store, which a file the database still holds the bytes of has not, and
+       the run a run's file is of, which a picture is not. */
+    expect((await db.execute(sql`select to_jsonb(a) - 'person_id' - 'operator_case_id' - 'sha256' - 'test_run_id' as data from attachments a`)).rows).toEqual(before);
+    expect((await db.execute(sql`select person_id, operator_case_id, sha256, test_run_id from attachments`)).rows).toEqual([{ person_id: null, operator_case_id: null, sha256: null, test_run_id: null }]);
     await db.execute(sql`insert into attachments (company_id, agent_id, person_id, name, media_type, bytes, size) values (${company}, ${agent}, ${person}, 'screen.png', 'image/png', '\\x89504e47', 4)`);
     expect((await db.execute(sql`select name from attachments where job_id is null and person_id = ${person}`)).rows).toEqual([{ name: 'screen.png' }]);
   });

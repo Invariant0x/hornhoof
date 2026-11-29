@@ -49,7 +49,7 @@ describe('the simple task card', () => {
     expect(decl('.tp-heading', 'overflow-wrap')).toBe('anywhere');
   });
 
-  it('shows the path, kind, title, status, why and facts at the top, then the brief, body, subtasks and history', async () => {
+  it('shows the path, kind, title and brief at the top, then the status, facts, body, subtasks and history', async () => {
     const user = userEvent.setup();
     shell({ 'GET /api/tasks/t12': [200, { task: {
       ...TASK_DETAIL, why: 'Accept card payments.', responsible: { id: 'p1', name: 'Ivan' }, askedBy: { id: 'p2', name: 'Oleg' }, dueAt: '2099-11-20T00:00:00.000Z',
@@ -67,23 +67,69 @@ describe('the simple task card', () => {
     expect(pill).toHaveClass('review');
     const facts = card.getByRole('group', { name: 'Facts' });
     /* Whose request it is and who decides are two facts, in this order. */
-    expect(within(facts).getByRole('definition', { name: 'Asked by' })).toHaveTextContent('Oleg');
-    expect(within(facts).getByRole('definition', { name: 'Decides' })).toHaveTextContent('Ivan');
+    expect(within(facts).getByRole('definition', { name: 'Initiator' })).toHaveTextContent('Oleg');
+    expect(within(facts).getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Ivan');
     expect(within(facts).queryByRole('definition', { name: 'Waits for' })).not.toBeInTheDocument();
-    expect(within(facts).getByRole('definition', { name: 'Decides' }).querySelector('.tr-avatar')).toBeInTheDocument();
-    expect(within(facts).getByRole('definition', { name: 'Executor' })).toHaveTextContent('Bruno');
+    expect(within(facts).getByRole('definition', { name: 'Responsible' }).querySelector('.tr-avatar')).toBeInTheDocument();
+    expect(within(facts).getByRole('definition', { name: 'Does the work' })).toHaveTextContent('Bruno');
     expect(within(facts).getByRole('definition', { name: 'Due' })).toHaveTextContent(/^20 Nov · Review for/);
     const subtasks = card.getByRole('region', { name: 'Subtasks' });
     expect(within(subtasks).getByRole('heading', { name: 'Subtasks · 0 of 1' })).toBeInTheDocument();
     expect(within(subtasks).getByRole('link', { name: '#13 Refunds' })).toBeInTheDocument();
-    const content = [path, kind, card.getByRole('heading', { name: 'Checkout API' }), pill, card.getByText('Accept card payments.'), facts,
-      card.getByRole('button', { name: 'Graph from here' }), card.getByText('Take card payments.'), card.getByText('card token'), subtasks, card.getByRole('list', { name: 'Log' })];
+    const content = [path, kind, card.getByRole('heading', { name: 'Checkout API' }), card.getByText('Take card payments.'), pill, card.getByText('Accept card payments.'), facts,
+      card.getByRole('button', { name: 'Graph from here' }), card.getByText('card token'), subtasks, card.getByRole('list', { name: 'Log' })];
     for (const [index, element] of content.slice(1).entries()) {
       expect(content[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     expect(card.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Checkout API', 'Subtasks · 0 of 1', 'History']);
     for (const [i, name] of ['Close', '#10 Payments', 'Task actions', 'Graph from here'].entries()) expect(card.getAllByRole('button')[i]).toHaveAccessibleName(name);
     expect(card.getAllByRole('button')).toHaveLength(4);
+  });
+
+  it('changes the named recipient of one question without editing the accountable person or executor', async () => {
+    const user = userEvent.setup();
+    const request = { ...REQUESTS[0]!, task: TASK_DETAIL, canReaddress: true, namedRecipient: 'p1' };
+    const task = { ...TASK_DETAIL, responsible: { id: 'p2', name: 'Maria' }, mayAssignQuestions: true };
+    const calls = shell({
+      'GET /api/tasks/t12': [200, { task }],
+      'GET /api/requests': [200, decisions([request])],
+      'PUT /api/tasks/t12/question-recipient': [200, { ok: true }],
+    });
+    const panel = within(await openTask(user));
+    expect(panel.getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Maria');
+    expect(panel.getByRole('definition', { name: 'Does the work' })).toHaveTextContent('Bruno');
+    expect(panel.getByText('Decides: Ivan')).toBeVisible();
+    await user.click(panel.getByText('Change who decides'));
+    await user.selectOptions(panel.getByRole('combobox', { name: 'Who decides' }), 'p2');
+    await user.click(panel.getByRole('button', { name: 'Save' }));
+    expect(calls).toContainEqual({ method: 'PUT', path: '/api/tasks/t12/question-recipient', body: { request: request.id, expected: 'p1', to: 'p2' } });
+  });
+
+  it('names the agent who started the task and the department head covering unassigned work', async () => {
+    const user = userEvent.setup();
+    shell({ 'GET /api/tasks/t12': [200, { task: {
+      ...TASK_DETAIL, askedBy: null, createdBy: { kind: 'agent', id: 'b1', name: 'Bruno' }, executor: null, assignee: null,
+    } }] });
+    const facts = within(within(await openTask(user)).getByRole('group', { name: 'Facts' }));
+    expect(facts.getByRole('definition', { name: 'Initiator' })).toHaveTextContent('Bruno');
+    expect(facts.getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Dana');
+  });
+
+  it('shows the responsible role and identifies missing provenance on a legacy task', async () => {
+    const user = userEvent.setup();
+    shell({ 'GET /api/tasks/t12': [200, { task: {
+      ...TASK_DETAIL, responsible: null, askedBy: null, createdBy: null, department: { id: 'old-dept', name: 'Former team' },
+    } }] });
+    const facts = within(within(await openTask(user)).getByRole('group', { name: 'Facts' }));
+    expect(facts.getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Department head');
+    expect(facts.getByRole('definition', { name: 'Initiator' })).toHaveTextContent('Not recorded');
+  });
+
+  it('names the orchestrator for unassigned work outside a department', async () => {
+    const user = userEvent.setup();
+    shell({ 'GET /api/tasks/t12': [200, { task: { ...TASK_DETAIL, department: null, executor: null, assignee: null } }] });
+    const facts = within(within(await openTask(user)).getByRole('group', { name: 'Facts' }));
+    expect(facts.getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Orchestrator');
   });
 
   it.each([
@@ -248,11 +294,12 @@ describe('the simple task card', () => {
     await user.click(card.getByRole('button', { name: 'Task actions' }));
     await user.click(card.getByRole('button', { name: 'Edit' }));
     const form = within(card.getByRole('form', { name: 'Edit the task' }));
+    await user.selectOptions(form.getByRole('combobox', { name: 'Responsible' }), 'p2');
     const title = form.getByRole('textbox', { name: 'Title' });
     await user.clear(title);
     await user.type(title, 'Checkout and refunds');
     await user.click(form.getByRole('button', { name: 'Save' }));
-    expect(calls.find(c => c.method === 'PATCH' && c.path === '/api/tasks/t12')?.body).toEqual({ title: 'Checkout and refunds', version: 2, revision: 4 });
+    expect(calls.find(c => c.method === 'PATCH' && c.path === '/api/tasks/t12')?.body).toEqual({ title: 'Checkout and refunds', responsible: 'p2', version: 2, revision: 4 });
     await waitFor(() => expect(card.queryByRole('form', { name: 'Edit the task' })).not.toBeInTheDocument());
     await user.click(card.getByRole('button', { name: 'Task actions' }));
     await user.click(card.getByRole('button', { name: 'Make urgent' }));

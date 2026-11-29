@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LANGUAGES, type ShippedLanguage, type Messages } from '../../src/i18n';
 import { DICTIONARIES } from '../../src/i18n/dictionaries';
 import { BUILTIN_SKINS, builtinSkin, DEFAULT_SKIN } from '../../src/skins/registry';
-import { ME } from '../api';
+import { detail, ME } from '../api';
 import { captureWith } from '../capture';
 import { MARIA_QUESTION, MAX_QUESTION, QUESTION, SALES, servePeopleWaits, serveTasksBoard, TASKS } from './api';
 
@@ -48,13 +48,38 @@ async function listed(region: Locator) {
   return new Set(tasks).size + await region.locator('.t-card').count();
 }
 
-test('lists what waits for people with whom each waits for, counts it, and leaves out of Waits for me what others alone answer', async ({ page }) => {
+for (const lang of LOOK_LANGUAGES) {
+  test(`changes the person answering a question in its task card at phone width: ${lang}`, async ({ page }) => {
+    const t = DICTIONARIES[lang];
+    await page.setViewportSize({ width: 375, height: 900 });
+    await page.addInitScript(language => localStorage.setItem('hh-lang', language), lang);
+    await serveTasksBoard(page);
+    const decisions = await servePeopleWaits(page);
+    const before = decisions.requests.find(request => request.text === MARIA_QUESTION)!;
+    const task = TASKS.find(row => row.id === before.task.id)!;
+    const request = { ...before, namedRecipient: ME.person.id, ownerPersonId: ME.person.id, canReaddress: true };
+    await page.route('**/api/requests', route => route.fulfill({ json: { ...decisions, requests: [request] } }));
+    await page.route(`**/api/tasks/${task.id}`, route => route.fulfill({ json: { task: { ...detail(task), mayAssignQuestions: true } } }));
+    const path = `/api/tasks/${task.id}/question-recipient`;
+    await page.route('**' + path, route => route.fulfill({ json: { ok: true } }));
+    await page.goto('/tasks/' + task.id);
+    const panel = page.getByRole('complementary', { name: `#${task.number} ${task.title}` });
+    await panel.getByText(t.tracker.card.changeDecider, { exact: true }).click();
+    await panel.getByRole('combobox', { name: t.tracker.card.whoDecides }).selectOption('p2');
+    const saving = page.waitForRequest(sent => new URL(sent.url()).pathname === path && sent.method() === 'PUT');
+    await panel.getByRole('button', { name: t.common.save, exact: true }).click();
+    expect((await saving).postDataJSON()).toEqual({ request: request.id, expected: ME.person.id, to: 'p2' });
+    expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  });
+}
+
+test('lists what waits for people with whom each waits for, counts it, and keeps decisions assigned to others off Waits for me', async ({ page }) => {
   const t = DICTIONARIES.en;
   await open(page, 'en', 1440, '/tasks?show=waits');
   const side = page.getByRole('navigation', { name: t.tracker.side.label });
   const mine = page.getByRole('region', { name: t.tasks.waiting });
   await expect(mine).toContainText(QUESTION);
-  await expect(mine).toContainText(MARIA_QUESTION);
+  await expect(mine).not.toContainText(MARIA_QUESTION);
   await expect(mine).not.toContainText(MAX_QUESTION);
   await expect(mine.locator('article.req')).toHaveCount(1);
   expect(await countOn(side, t.tracker.side.waits)).toBe(1 + await mine.getByRole('button', { expanded: false }).count());
@@ -69,7 +94,8 @@ test('lists what waits for people with whom each waits for, counts it, and leave
   await expect(card(MARIA_QUESTION)).toContainText(t.tracker.peopleWaits.waitingFor('Maria'));
   await expect(people.getByRole('heading', { name: t.tracker.peopleWaits.tasks })).toBeVisible();
   expect(await countOn(side, t.tracker.peopleWaits.title)).toBe(await listed(people));
-  expect(await countOn(side, t.tracker.peopleWaits.title)).toBe(await countOn(side, t.tracker.side.waits) + 1);
+  /* The company also sees the decisions assigned to Maria and Max. */
+  expect(await countOn(side, t.tracker.peopleWaits.title)).toBe(await countOn(side, t.tracker.side.waits) + 2);
 });
 
 test('names what waits for people once, in the title of the page', async ({ page }) => {
@@ -81,7 +107,7 @@ test('names what waits for people once, in the title of the page', async ({ page
   await expect(page.getByRole('heading', { name: t.tracker.peopleWaits.title, exact: true })).toHaveCount(1);
 });
 
-test('shows what waits for one person under a title with their name alone, and Me takes the filter off', async ({ page }) => {
+test('shows what waits for one person under a title with their name alone, and the personal queue opens from the sidebar', async ({ page }) => {
   const t = DICTIONARIES.en;
   await open(page, 'en', 1440, '/tasks?show=waits&person=p-max');
   const mine = page.getByRole('region', { name: t.tasks.waiting });
@@ -90,7 +116,7 @@ test('shows what waits for one person under a title with their name alone, and M
   /* What waits for other people has its own section, so the list neither names the person again nor offers everyone's
      decisions. */
   await expect(mine.getByText(/^Decisions for /)).toHaveCount(0);
-  await page.getByRole('combobox', { name: t.tracker.viewAs }).selectOption({ label: t.tracker.viewAsSelf(ME.person.name) });
+  await page.getByRole('navigation', { name: t.tracker.side.label }).getByRole('button', { name: new RegExp('^' + t.tracker.side.waits) }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(t.tracker.where.waits);
   await expect(mine).toContainText(QUESTION);
   await expect(mine).not.toContainText(MAX_QUESTION);

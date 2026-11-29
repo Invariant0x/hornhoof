@@ -34,7 +34,7 @@ import type { Ctx } from '../../app.js';
 import { accessOf, canReach, type Access } from '../../auth/access.js';
 import type { Db } from '../../db/client.js';
 import { agentEvents, agents, attachments, companies, jobs, people, requests, taskEvents, tasks, type DecisionTopic, type RequestOption, type SubtaskReason } from '../../db/schema.js';
-import { clearlyAnswered, flat, holds } from './direct-words.js';
+import { canCiteFor, clearlyAnswered, flat, holds } from './direct-words.js';
 import { ApiError, type ErrorReason } from '../../errors.js';
 import { refuseNotUrgent, urgencyOfNew } from './urgency.js';
 import { canDecide } from '../../auth/decisions.js';
@@ -1109,6 +1109,13 @@ async function mayAnswer(tx: Tx, actor: Actor, found: Request, task: Task, on?: 
   return personId;
 }
 
+async function lockAnswer(tx: Tx, actor: Actor, found: Request, task: Task, on?: Delegation) {
+  const [current] = await tx.select(only(tasks, 'status')).from(tasks).where(eq(tasks.id, task.id)).for('update');
+  const answeredBy = await mayAnswer(tx, actor, found, task, on);
+  if (current && CLOSED.includes(current.status) && found.kind !== 'approval') throw refuse(409, 'request_closed', 'The task is closed.');
+  return { current, answeredBy };
+}
+
 /* What the request and its log keep of the orchestrator's answer for a person: which turn, on whose words. */
 function auditOf(on: Delegation | undefined) {
   if (!on) return { audit: {}, forWhom: {} };
@@ -1199,13 +1206,12 @@ export async function answer(ctx: Live, actor: Actor, requestId: string, a: Answ
   const row = await ctx.db.transaction(async tx => {
     /* The task first and then its request, in the order a cancel takes them, so the two never wait on each other. As the task
        is now, not as it was read before: one closed meanwhile stays closed. */
-    const [current] = await tx.select(only(tasks, 'status')).from(tasks).where(eq(tasks.id, task.id)).for('update');
-    const answeredBy = await mayAnswer(tx, actor, found, task, on);
+    const { current, answeredBy } = await lockAnswer(tx, actor, found, task, on);
     const { audit, forWhom } = auditOf(on);
     const [request] = await tx
       .update(requests)
       .set({ status, answer: text || null, picked: option ? a.pick! : null, answeredBy, ...audit, ...(orchestrator ? { answeredByAgentId: orchestrator } : {}), ...recordedAudit(recorded), answeredByAssistantId: assistant ?? null, answeredAt: new Date() })
-      .where(and(eq(requests.id, requestId), eq(requests.status, 'open')))
+      .where(and(eq(requests.id, requestId), eq(requests.status, 'open'), sql`${requests.recipientPersonId} IS NOT DISTINCT FROM ${found.recipientPersonId}::uuid`))
       .returning();
     if (!request) throw refuse(409, 'request_closed', 'This request is answered already.');
     await endRequest(tx, request, status, answerer(answeredBy, actor));
@@ -1247,7 +1253,7 @@ const openForPeople = (db: Live['db'], agentId: string) =>
     .select({ id: requests.id, companyId: requests.companyId, kind: requests.kind, decisionTopic: requests.decisionTopic, recipientPersonId: requests.recipientPersonId, departmentId: tasks.departmentId, productId: tasks.productId, text: requests.text, taskId: tasks.id, number: tasks.number, createdAt: requests.createdAt })
     .from(requests)
     .innerJoin(tasks, eq(tasks.id, requests.taskId))
-    .where(and(eq(requests.agentId, agentId), eq(requests.status, 'open'), inArray(requests.kind, ['question', 'stuck']), or(ne(requests.kind, 'stuck'), eq(requests.audience, 'human'))))
+    .where(and(eq(requests.agentId, agentId), eq(requests.status, 'open'), notInArray(tasks.status, [...CLOSED]), inArray(requests.kind, ['question', 'stuck']), or(ne(requests.kind, 'stuck'), eq(requests.audience, 'human'))))
     .orderBy(asc(requests.createdAt));
 type OpenForPeople = Awaited<ReturnType<typeof openForPeople>>[number];
 
@@ -1265,7 +1271,7 @@ async function personTaking(db: Live['db'], personId: string) {
    person may take, or the one the words point at, by the task given with them, a #number, a link or a quoted line of the
    question. Otherwise none closes: the words reach the agent as its message, and the agent says which they answer with
    record_answer. A commit to approve and a choice wait for their own answer. The task's own turn still follows. */
-export async function answerDirectly(ctx: Live, personId: string, agentId: string, text: string, { assistant, task }: { assistant?: string; task?: number | string } = {}): Promise<Wake[]> {
+export async function answerDirectly(ctx: Live, personId: string, agentId: string, text: string, { assistant, task, reply }: { assistant?: string; task?: number | string; reply?: string } = {}): Promise<Wake[]> {
   const said = text.trim();
   if (!said) return [];
   const taking = await personTaking(ctx.db, personId);
@@ -1273,7 +1279,7 @@ export async function answerDirectly(ctx: Live, personId: string, agentId: strin
   /* Only what this person may take: someone else's question stays open. */
   const theirs = (await openForPeople(ctx.db, agentId)).filter(r => takes({ ...taking.person, assistant }, taking.access, r));
   const wakes: Wake[] = [];
-  for (const r of clearlyAnswered(theirs, said, task)) {
+  for (const r of clearlyAnswered(theirs, said, task, reply)) {
     try {
       /* The window already delivered these words; its complete mirror must not introduce a later file-quota failure. */
       wakes.push(...(await answer(ctx, { personId }, r.id, { answer: said }, undefined, { inlineText: true, assistant })).wakes);
@@ -1311,7 +1317,7 @@ const sameMessage = (m: Words): string => JSON.stringify([m.personId, assistantO
 /* The one message holding these words that a person who may take the request wrote to the agent since it was asked: of a
    message and its copies, the first. */
 async function citedMessage(db: Live['db'], agentId: string, r: OpenForPeople, quote: string): Promise<Words> {
-  const holding = (await wordsOfPeople(db, agentId, r.createdAt)).filter(m => holds(textOf(m.data), quote));
+  const holding = (await wordsOfPeople(db, agentId, r.createdAt)).filter(m => canCiteFor(m.data, r) && holds(textOf(m.data), quote));
   if (!holding.length) throw refuse(400, 'task_invalid', 'No person wrote these words to you since you asked this. Quote their message exactly as they wrote it.');
   const theirs: Words[] = [];
   for (const m of holding) if (await writerTakes(db, r, m)) theirs.push(m);
