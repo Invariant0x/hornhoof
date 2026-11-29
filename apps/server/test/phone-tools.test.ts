@@ -48,3 +48,17 @@ it('lets the agent type a login and password it holds as text, with no tool that
   for (const text of ['nora@acme.test', 'Pass word%s 1079!', 'Привет, мир 👋']) await tools.callTool({ name: 'phone_action', arguments: { session: session.id, operation: { kind: 'text', text } } });
   expect(c.calls.flatMap(m => m.type === 'phone.action' ? [m.operation] : [])).toEqual([{ kind: 'text', text: 'nora@acme.test' }, { kind: 'text', text: 'Pass word%s 1079!' }, { kind: 'text', text: 'Привет, мир 👋' }]);
 });
+
+it('asks a turn with no task to name the task it borrows the phone for, and lends it once named', async () => {
+  const c = await phoneCompany();
+  const phone = (await c.addPhone()).json();
+  const turn = await c.startTurn(c.nora.id);
+  const tools = await mcp(c.app, turn.token);
+  const refusal = (reply: Reply) => (JSON.parse(reply.content[0]!.text!) as { error: { reason: string; message: string } }).error;
+  const untold = refusal(await tools.callTool({ name: 'phone_acquire', arguments: { phone: phone.id } }) as Reply);
+  expect(untold).toMatchObject({ reason: 'phone_task_needed', message: expect.stringMatching(/no task.*Name the task/) });
+  const unknown = refusal(await tools.callTool({ name: 'phone_acquire', arguments: { phone: phone.id, task: 999_999 } }) as Reply);
+  expect(unknown).toMatchObject({ reason: 'phone_task_needed', message: expect.stringContaining('There is no task 999999') });
+  const named = value(await tools.callTool({ name: 'phone_acquire', arguments: { phone: phone.id, task: c.task.id } }) as Reply);
+  expect(named).toMatchObject({ status: 'active', taskId: c.task.id });
+});

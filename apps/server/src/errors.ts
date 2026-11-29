@@ -171,6 +171,7 @@ export type ErrorReason =
   | 'vault_not_allowed'
   | 'vault_name_taken'
   | 'phone_invalid'
+  | 'phone_task_needed'
   | 'phone_unknown'
   | 'phone_not_allowed'
   | 'phone_unavailable'
