@@ -60,7 +60,7 @@ async function run<T extends pg.QueryResultRow = pg.QueryResultRow>(database: st
   }
 }
 
-/* The app's own pool on the live database: fenced, with its 5 s limit on a transaction. */
+/* The app's own pool on the live database: fenced, with its 15 s limit on a transaction. */
 function appDb(): Db {
   const db = openDb(realUrlOf(live), APP_NAME, { fenced: true });
   open.push(poolOf(db));

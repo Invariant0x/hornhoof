@@ -29,7 +29,7 @@ async function fixture() {
   return { app, db, run: run!, reply, stored, snapshot: { ...snapshot, description } };
 }
 
-/* The driver's recorded error when the 5 s limit ended run 116's reuse lookup. Drizzle keeps it as a cause. */
+/* The driver's recorded error when the 15 s limit ended run 116's reuse lookup. Drizzle keeps it as a cause. */
 const transactionTimeout = () => new Error('Failed query', { cause: Object.assign(new Error('terminating connection due to transaction timeout'), { code: '25P04', severity: 'FATAL' }) });
 
 function failQuery(match: RegExp, failure: Error) {

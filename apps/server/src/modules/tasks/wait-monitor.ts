@@ -58,7 +58,7 @@ export async function checkWaitHealth(ctx: Ctx, now = new Date()): Promise<void>
   await deliverWaitNotices(ctx, now);
 }
 
-/* The check as a tool call asks for it, after its own move: the check reads a lot and may fail (the 5 s transaction timeout of a
+/* The check as a tool call asks for it, after its own move: the check reads a lot and may fail (the 15 s transaction timeout of a
    busy minute), but the move is done by then, so the call does not fail for it. The failure is logged, and the next minute's
    round does the check again. */
 export async function tryWaitHealth(ctx: Ctx, now = new Date()): Promise<void> {

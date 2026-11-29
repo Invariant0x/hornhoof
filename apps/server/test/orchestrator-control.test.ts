@@ -567,7 +567,7 @@ describe('the orchestrator reads and changes the database itself', () => {
   it('answers in five seconds', async () => {
     const { app } = await company();
     const tools = (await (await mcp(app, TOKEN)).listTools()).tools;
-    expect(tools.find(t => t.name === 'database')!.description).toContain('a call may take 5 seconds');
+    expect(tools.find(t => t.name === 'database')!.description).toContain('a call may take 15 seconds');
   });
 
   it('says the call may have run when the database could not confirm it', async () => {
