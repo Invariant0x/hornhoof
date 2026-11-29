@@ -8,7 +8,7 @@ import { TerminalHost } from '../src/terminal/host.js';
 import { fromAgent, socketOf } from '../src/terminal/peer.js';
 import { claudeTranscript } from '../src/providers/claude-terminal.js';
 import { Tmux } from '../src/terminal/tmux.js';
-import { job, onClock, passOnClock, untilOnClock } from './terminal-host-helpers.js';
+import { job, listsAtStart, onClock, passOnClock, untilOnClock } from './terminal-host-helpers.js';
 import { procFixture } from './terminal-proc-fixture.js';
 
 /* A node that starts again gets its turns again, and the windows people kept open on its agents open again too, at the same
@@ -80,9 +80,10 @@ async function restartedNode() {
   vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => { input += text; });
   vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...pressed) => {
     if (!pressed.includes('Enter') || !input) return;
-    submitted.push(input);
+    const prompt = input;
     input = '';
-    await hook('prompt', { prompt: submitted.at(-1) });
+    await hook('prompt', { prompt });
+    submitted.push(prompt);
   });
   const proc = procFixture(KEY, () => caller.belongs);
   const host = new TerminalHost({ tmux, hornhoof: 'http://127.0.0.1:9', send: m => sent.push(m), secrets: () => [], pollMs: 10, enterWaitMs: 50, openMs: 50,
@@ -92,6 +93,7 @@ async function restartedNode() {
     transit--;
     try { return await handle(...args); } finally { transit++; }
   });
+  listsAtStart(host);
   await host.start();
   proc.listen(host['bridge'], () => caller.program, () => caller.hook);
   const results: Promise<unknown>[] = [];
