@@ -233,6 +233,13 @@ export function defaultEffortOf(provider: ProviderId, models: ModelOption[], mod
   return models.find(m => m.id === model)?.defaultEffort ?? known.find(m => m.id === model)?.defaultEffort ?? null;
 }
 
+/* A model's name as people read it: the subscription's own list first, then the names Hornhoof knows. None for the
+   Default, or for an id no list names. */
+export function modelNameOf(models: ModelOption[], model: string | null): string | null {
+  if (!model) return null;
+  return [...models, ...CLAUDE_ALIASES, ...API_MODELS.anthropic_api, ...API_MODELS.openai_api].find(m => m.id === model)?.name ?? null;
+}
+
 /* What a subscription can run: what its node reported, else what Hornhoof knows for the provider. The web adds "Default" on top. */
 export function modelsFor(provider: ProviderId, reported: ModelOption[] | null): ModelOption[] {
   /* A node from before Hornhoof knew Claude Code's levels reports its models without them. */

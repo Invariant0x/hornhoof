@@ -1038,6 +1038,9 @@ export type RunningAgent = {
   provider: ProviderId;
   /* The model the employee runs on; omitted by older servers. */
   model?: string;
+  /* Its name as people read it, and the level its turns think at; null when unknown, omitted by older servers. */
+  modelName?: string | null;
+  effort?: string | null;
   since: string | null;
   task: { number: number; title: string } | null;
   withCeo: boolean;
