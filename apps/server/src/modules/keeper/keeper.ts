@@ -583,7 +583,7 @@ export class Keeper {
       : this.taking
         ? { kind: 'attempting' }
         : lease
-          ? { kind: 'lead', term: lease.term, lease: lease.kind, sync: this.syncNamed(), until: lease.until }
+          ? { kind: 'lead', term: lease.term, lease: lease.kind, sync: this.syncNamed(), until: lease.until, checkpoint: this.sync?.replicationProof(this.syncNamed()) }
           : { kind: 'idle', term: this.holder.lastTerm() };
     return { machine: this.opts.config.machineId ?? '', host: this.opts.hostname ?? own?.hostname ?? '', stance, number: own?.number ?? null, reach: new Date().toISOString(), ready: true, full: this.holder.full() };
   }

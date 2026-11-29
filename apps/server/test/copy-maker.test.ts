@@ -651,6 +651,15 @@ describe('the maker of a copy', () => {
     expect(s.kept()).toMatchObject({ attempt: 2, database: 'hornhoof_next', old: { attempt: 1 } });
   });
 
+  it('detects an older physical database even if the saved copy record matches the leader', async () => {
+    const s = stand();
+    const maker = await following(s);
+    s.databases.get('hornhoof')!.migrations = 98;
+    await maker.tick({ ...ORDER, migrations: 108 });
+    expect(s.kept()).toMatchObject({ phase:'detach', old:{ migrations:98 } });
+    expect(maker.report()?.state).not.toBe('ready');
+  });
+
   it('remakes after a migration', async () => {
     const s = stand();
     const maker = await following(s);
@@ -916,7 +925,7 @@ describe('the maker of a copy', () => {
   it('joins a slot with no copy of the data', async () => {
     /* As a machine that handed the server over starts to follow: its database holds everything, and no passfile. */
     const s = stand();
-    Object.assign(s.databases.get('hornhoof')!, { tables: true, led: true, handed: true, pulse: '2026-11-11T11:59:59.000Z' });
+    Object.assign(s.databases.get('hornhoof')!, { tables: true, led: true, handed: true, migrations: 109, pulse: '2026-11-11T11:59:59.000Z' });
     const slot = 'copy_99bb2233aabbccdd_1';
     writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ attempt: 1, database: 'hornhoof', phase: 'join', slot, leader: B_ID }));
     const maker = s.maker();

@@ -9,6 +9,8 @@ import { keeperSql, leaseStore, type Sql } from '../../src/modules/keeper/lease-
 import { applyRunning, dropSlots, dropSubscriptions, handoverOf, joinSlot, makeSlots, markHanded, raiseSequences, recordHandover, termOf, writeTerm } from '../../src/modules/keeper/promote.js';
 import { ensurePublication, REPLICA_ROLE } from '../../src/modules/keeper/replica.js';
 import { SWITCH_MS } from '../../src/modules/keeper/switch-step.js';
+import { lsnAtOrPast } from '../../src/modules/keeper/sql-words.js';
+import { replicatedBoundary, verifyReplica } from '../../src/modules/keeper/replica-proof.js';
 import { pgSubscription, Promoter, readTaking, writeTaking } from '../../src/modules/keeper/taking.js';
 import { pair, type Pair } from './pair.js';
 import type { RealCluster } from './pg.js';
@@ -97,7 +99,7 @@ async function handOver(opts: { checkpoint?: boolean; promoter?: boolean } = {})
   /* The old leader's lease ends, and where its log ends then is W. */
   await leaseStore(a.sql, { machineId: a.networkId }).fence();
   if (opts.checkpoint) await a.db.query('CHECKPOINT');
-  const w = await logEnd(a);
+  let w = await logEnd(a);
   await until(() => confirmed(a, followed, w), opts.checkpoint ? 10_000 : 60_000, 'the slot of the machine that follows at W');
   /* At that moment, with no further wait, the machine that follows holds every row. */
   expect(await differing(a, b)).toEqual([]);
@@ -105,6 +107,15 @@ async function handOver(opts: { checkpoint?: boolean; promoter?: boolean } = {})
     /* Nothing was there to apply after the last commit, so what the follower applied ends before W. */
     expect((await b.db.query<{ behind: boolean }>('SELECT remote_lsn < $1::pg_lsn AS behind FROM pg_replication_origin_status', [w])).rows).toEqual([{ behind: true }]);
     expect(await applyRunning(b.sql, followed)).toBe(true);
+  }
+
+  if (opts.promoter) {
+    w = await replicatedBoundary(a.sql);
+    const subscription = pgSubscription(b.sql, async () => followed);
+    await until(async () => {
+      const applied = await subscription.applied();
+      return applied !== null && lsnAtOrPast(applied, w);
+    }, 60_000, 'the local origin durably applied the handover pulse');
   }
 
   /* The promotion. */
@@ -217,6 +228,31 @@ afterAll(async () => {
 }, 120_000);
 
 describe('a planned switch between two Postgres servers', () => {
+  it('blocks an outdated copy and admits it after the same committed writes are durably applied', LONG, async () => {
+    const sub = pgSubscription(follow.sql, async () => follow.follows);
+    await sub.disable();
+    let required: string;
+    try {
+      await until(async () => !(await sub.applying()), 30_000, 'the apply worker stopped');
+      await write(lead);
+      required = await replicatedBoundary(lead.sql);
+      expect(await holds(follow, tasks)).toBe(false);
+      await expect(verifyReplica(follow.sql, sub.applied, required, false)).rejects.toThrow('replication');
+    } finally {
+      await sub.enable();
+    }
+    await until(async () => lsnAtOrPast((await sub.applied()) ?? '', required), 60_000, 'the replica reached the committed boundary');
+    await verifyReplica(follow.sql, sub.applied, required, false);
+    expect(await holds(follow, tasks)).toBe(true);
+
+    await follow.db.query('BEGIN');
+    try {
+      await follow.db.query('DELETE FROM drizzle.__drizzle_migrations WHERE id IN (SELECT id FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 10)');
+      await expect(verifyReplica(follow.db, sub.applied, required, false)).rejects.toThrow('migration journal');
+      await expect(verifyReplica(follow.db, sub.applied, null, true)).rejects.toThrow('migration journal');
+    } finally { await follow.db.query('ROLLBACK'); }
+  });
+
   it('promotes a copy and the old leader joins it', LONG, async () => {
     for (let n = 0; n < 20; n++) await write(lead);
     await handOver();

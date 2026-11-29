@@ -9,6 +9,7 @@ import { COPY_STATE } from './copy.js';
 import type { Sql } from './lease-store.js';
 import { reasonOf, writePrivately } from './machine-keys.js';
 import { IDLE_MS, Looks } from './looks.js';
+import { replicatedBoundary } from './replica-proof.js';
 import { TermShape, walOf } from './sql-words.js';
 import { NoteUnreadable, readNote } from './notes.js';
 import { dropSlots, markHanded } from './promote.js';
@@ -285,7 +286,7 @@ export class Hander {
     if (!handing) return;
     if (action.do === 'stop') return this.fence(this.keep({ ...handing, phase: 'stopped', fenced: false }));
     if (action.do === 'fence') return this.fence(handing);
-    if (action.do === 'read_w') return void this.keep({ ...handing, w: await (this.opts.wal ?? walOf(this.opts.sql)).position() });
+    if (action.do === 'read_w') return void this.keep({ ...handing, w: await (this.opts.wal ? this.opts.wal.position() : replicatedBoundary(this.opts.sql)) });
     if (action.do === 'go') return this.go(this.keep({ ...handing, phase: 'go', copies: action.copies }));
     if (action.do === 'send_go') return this.sendGo(handing);
     if (action.do === 'ask') return this.ask(handing);

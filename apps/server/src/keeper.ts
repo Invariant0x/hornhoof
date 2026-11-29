@@ -118,8 +118,12 @@ async function dataKeeper(): Promise<Running> {
             const sql = keeperSql(config.databaseUrl!, { timeoutMs: 20_000 });
             const relay = new Relay(config.relayUrl);
             /* The one subscription this database follows the old leader with. */
-            const subscribed = async (): Promise<string | null> =>
-              (await sql.query<{ name: string }>('SELECT s.subname::text AS name FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid WHERE d.datname = current_database() ORDER BY 1 LIMIT 1')).rows[0]?.name ?? null;
+            const subscribed = async (): Promise<string | null> => {
+              const { rows } = await sql.query<{ name: string }>(
+                'SELECT s.subname::text AS name FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid WHERE d.datname = current_database()');
+              const prefix = `copy_${config.machineId!.slice(0, 16).toLowerCase()}_`;
+              return rows.length === 1 && rows[0]!.name.startsWith(prefix) ? rows[0]!.name : null;
+            };
             return new Promoter({
               dir: KEEPER_DIR, controlDir: config.controlDir, sql, machine: { networkId: config.machineId! },
               registered: async () => {

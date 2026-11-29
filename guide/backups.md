@@ -84,3 +84,11 @@ Two things to know about such a restore:
 
 - It cannot tell what was taken away after the backup was made. Look through People and Machines afterwards, and disable or disconnect what should not be there.
 - Without a public link, the machines that are left find a new server only at the old server's address.
+
+## When a copy can take over
+
+Before a copy takes over, its keeper reads the migration dates and hashes from the database that would serve the company. They must match the installed release, and the database must be able to read the company fields used at login. Installing an application image alone does not update a replica.
+
+On an automatic switch the keeper also checks how far this copy durably applied the leader's replication stream. The leader sends a checkpoint for the named synchronous copy and the current relay registration. During a planned handover the leader fences writes and emits a final checkpoint. A copy that cannot demonstrate receipt of the required changes cannot take over automatically. A keeper receiving beats from an older leader without checkpoints needs an owner's recovery decision. An explicit choice to continue from an older copy can accept missing changes, but always requires a compatible schema.
+
+Deploy the updated keepers on all machines that may hold the company database. If their histories have already diverged, preserve both databases and their files before reconciling them. Updating the schema alone cannot restore missing work.
