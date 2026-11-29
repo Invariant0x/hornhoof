@@ -1314,6 +1314,8 @@ export const tasks = pgTable(
     goalId: uuid('goal_id').references((): AnyPgColumn => goals.id),
     /* The person who answers for it, named when it is made: it changes attention, counts and filters, never rights. */
     responsiblePersonId: uuid('responsible_person_id').references(() => people.id),
+    /* A department head who answers for it instead of a person: the task's questions go to it, not to people. */
+    responsibleAgentId: uuid('responsible_agent_id').references(() => agents.id),
     /* The person whose request started the tree this task is in, inherited down the tree and empty for work agents started themselves:
        the person's list of what they asked for. responsible_person_id is who decides. */
     askedByPersonId: uuid('asked_by_person_id').references(() => people.id),
@@ -1340,6 +1342,7 @@ export const tasks = pgTable(
     unique('tasks_company_number').on(t.companyId, t.number),
     index('tasks_goal_id').on(t.goalId),
     index('tasks_responsible').on(t.responsiblePersonId),
+    check('tasks_one_responsible', sql`${t.responsiblePersonId} IS NULL OR ${t.responsibleAgentId} IS NULL`),
     index('tasks_asked_by').on(t.askedByPersonId),
     index('tasks_queued').on(t.departmentId, t.queuedAt),
     check('tasks_subtask_reason_known', sql`${t.subtaskReason} is null or ${t.subtaskReason} in ('independent_result', 'other_owner', 'parallel_block')`),

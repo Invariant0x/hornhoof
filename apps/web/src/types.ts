@@ -536,6 +536,8 @@ export type TaskLine = {
      it exists, by when, its time, and the pipeline and stage it stands on. An older server sends none. */
   goal?: { id: string; number: number; title: string } | null;
   responsible?: PersonRef | null;
+  /* A department head who answers for it in place of a person. An older server sends none. */
+  responsibleAgent?: AgentRef | null;
   /* The person whose request started the tree the task is in; none for work agents started themselves. */
   askedBy?: PersonRef | null;
   /* Where it waits for a turn with a free slot: how many turns ahead (the next is 1), its place in its department's queue and the

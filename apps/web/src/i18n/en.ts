@@ -2843,6 +2843,11 @@ export const en = {
       departmentLead: 'Department head',
       companyLead: 'Orchestrator',
       changeDecider: 'Change who decides',
+      /* Of a task: who answers for it, changed in place, a person or a department head. */
+      changeResponsible: 'Change who is responsible',
+      responsiblePeople: 'People',
+      responsibleHeads: 'Department heads',
+      headOf: (name: string, department: string) => `${name}, head of ${department}`,
       whoDecides: 'Who decides',
       decisionPerson: (name: string) => `Decides: ${name}`,
       /* Where a task waits while every slot of its department's turn is busy. */

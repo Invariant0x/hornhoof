@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../api';
 import { HIDDEN } from '@hornhoof/protocol/redaction';
-import { errorText, useLanguage, useT, type Messages } from '../i18n';
+import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n';
 import { departmentHead, mapPeople, useOrg } from '../org';
 import { routePath } from '../routes';
 import { knownLine, knownSubtasks, placeName, useGoals, usePipelines, useTask } from '../tasks';
@@ -202,20 +202,59 @@ function departmentLead(task: TaskLine, words: Messages['tracker']['card'], org?
   return departmentHead(org?.departments.find(dept => dept.id === id))?.name ?? words.departmentLead;
 }
 
-type TaskWithCreator = TaskLine & Partial<Pick<TaskDetail, 'createdBy'>>;
+type TaskWithCreator = TaskLine & Partial<Pick<TaskDetail, 'createdBy' | 'mayEdit' | 'version' | 'revision'>>;
 
-function TaskPeople({ task, org }: { task: TaskWithCreator; org?: Org | null }) {
+/* Who answers for the task, changed in place by whoever may edit it: a person who reaches its place, or a department head,
+   who then gets its questions. */
+function ResponsiblePicker({ task, org, onChanged }: { task: TaskWithCreator & { version: number; revision: number }; org: Org | null; onChanged: () => void }) {
   const t = useT();
   const words = t.tracker.card;
+  const current = task.responsibleAgent ? `agent:${task.responsibleAgent.id}` : task.responsible ? `person:${task.responsible.id}` : '';
+  const [picked, setPicked] = useState(current);
+  const { busy, failure, send } = useSend(onChanged);
+  const people = responsibleChoices(org, task.department?.id ?? null, task.responsible);
+  const heads = (org?.departments ?? []).flatMap(dept => {
+    const head = departmentHead(dept);
+    return head ? [{ id: head.id, name: words.headOf(head.name, deptLabel(t, dept)) }] : [];
+  });
+  return <details className="req-more">
+    <summary>{words.changeResponsible}</summary>
+    <form className="tp-comment" onSubmit={event => {
+      event.preventDefault();
+      const [kind, id] = picked.split(':');
+      void send(() => api.patch(`/api/tasks/${task.id}`, { version: task.version, revision: task.revision, ...(kind === 'agent' ? { responsibleAgent: id } : { responsible: id }) }));
+    }}>
+      <Field label={words.responsible}>{props => <select {...props} value={picked} onChange={e => setPicked(e.target.value)}>
+        {!current && <option value="">{t.tracker.nobody}</option>}
+        <optgroup label={words.responsiblePeople}>
+          {people.map(person => <option key={person.id} value={`person:${person.id}`}>{person.name}</option>)}
+        </optgroup>
+        {heads.length > 0 && <optgroup label={words.responsibleHeads}>
+          {heads.map(head => <option key={head.id} value={`agent:${head.id}`}>{head.name}</option>)}
+        </optgroup>}
+      </select>}</Field>
+      {failure != null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+      <button type="submit" className="btn small" disabled={busy || !picked || picked === current}>{t.common.save}</button>
+    </form>
+  </details>;
+}
+
+function TaskPeople({ task, org, onChanged }: { task: TaskWithCreator; org?: Org | null; onChanged?: () => void }) {
+  const t = useT();
+  const words = t.tracker.card;
+  const { version, revision } = task;
   return <>
     <Fact name={words.askedBy}><Answers person={task.askedBy ?? task.createdBy} empty={words.notRecorded} /></Fact>
-    <Fact name={words.responsible}><Answers person={task.responsible} empty={departmentLead(task, words, org)} /></Fact>
+    <Fact name={words.responsible}>
+      {task.responsibleAgent ? <bdi>{task.responsibleAgent.name}</bdi> : <Answers person={task.responsible} empty={departmentLead(task, words, org)} />}
+      {task.mayEdit && onChanged && typeof version === 'number' && typeof revision === 'number' && <ResponsiblePicker key={`${version}:${revision}`} task={{ ...task, version, revision }} org={org ?? null} onChanged={onChanged} />}
+    </Fact>
     <Fact name={words.executor}><bdi>{doerOf(task)?.name ?? t.tracker.nobody}</bdi></Fact>
   </>;
 }
 
 /* Who answers for it and who does it, its pipeline and its due day with how long it is in its status, a name beside each. */
-function CardFacts({ task, status, org }: { task: TaskWithCreator; org?: Org | null; status: ReturnType<typeof humanStatus> }) {
+function CardFacts({ task, status, org, onChanged }: { task: TaskWithCreator; org?: Org | null; status: ReturnType<typeof humanStatus>; onChanged?: () => void }) {
   const t = useT();
   const { language } = useLanguage();
   const { pipelines } = usePipelines(!!task.pipelineId);
@@ -227,7 +266,7 @@ function CardFacts({ task, status, org }: { task: TaskWithCreator; org?: Org | n
   return (
     <div role="group" aria-label={words.facts}>
       <dl className="tp-card-facts">
-        <TaskPeople task={task} org={org} />
+        <TaskPeople task={task} org={org} onChanged={onChanged} />
         <QueueFact task={task} />
         {pipeline && <Fact name={words.pipeline}>{stage ? words.pipelineStage(pipeline.name, stage.name) : pipeline.name}</Fact>}
         {due ? <Fact name={words.due}><DueDay due={due} />{inStatus && ` · ${inStatus}`}</Fact> : inStatus && <Fact name={words.time}>{inStatus}</Fact>}
@@ -400,7 +439,7 @@ function TaskBody({ task, onOpen, onClose, active, onChanged, waiting, leads }: 
         if (next !== 'secret') selection.current = '';
         setView(next);
       }} onClose={closeMenu} onOpen={onOpen} onChanged={onChanged} waiting={waiting} />
-      <CardFacts task={task} status={status} org={org} />
+      <CardFacts task={task} status={status} org={org} onChanged={onChanged} />
       <GraphFromHere id={task.id} onGraph={leads.onGraph} />
       {task.body && <FoldedMarkdown text={task.body} />}
       <Subtasks task={task} onOpen={onOpen} />
