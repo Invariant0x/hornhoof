@@ -60,6 +60,7 @@ export const ru: ServerWords = {
 
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
+    keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
     releaseCi: 'CI выпуска',
