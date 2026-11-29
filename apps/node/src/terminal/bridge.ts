@@ -355,7 +355,7 @@ export class Bridge {
     await this.observeSensitive(key, kind, body, answer);
     if (kind === 'mcp' && up.ok) this.keepTools(key, body, answer);
     res.end(answer);
-    if (kind === 'mcp' && up.ok && asks(body, 'tools/list')) this.heardList(key, asked, res);
+    if (kind === 'mcp' && up.ok && asks(body, 'tools/list') && resultsOnly(answer)) this.heardList(key, asked, res);
   }
 
   private attachmentTokenFor(key: string, method: string | undefined, event: string | undefined): Promise<string | undefined> {
