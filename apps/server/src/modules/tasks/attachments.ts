@@ -23,6 +23,7 @@ import { taskByRef } from './lookup.js';
 import { attachmentJobOf, checkAttachmentTask } from './attachment-token.js';
 import { fileBytes, fileStream } from './file-bytes.js';
 import type { Kept } from '../files/files.js';
+import type { FileOwner } from '../departments/machines.js';
 import { dropLeftOnDisk, hasOldBytes } from '../files/legacy.js';
 const PER_TURN = 30;
 const NAME_LENGTH = 200;
@@ -107,7 +108,7 @@ async function* boundedUpload(body: unknown, room: UploadRoom): AsyncGenerator<B
     yield chunk;
   }
 }
-export async function received(ctx: Pick<Ctx, 'db' | 'files'>, body: unknown, room: UploadRoom, values?: PrivateValues): Promise<Taken> {
+export async function received(ctx: Pick<Ctx, 'db' | 'files'>, body: unknown, room: UploadRoom, values?: PrivateValues, owner?: FileOwner): Promise<Taken> {
   /* Bound the raw input before the secret scanner retains a possible prefix or reads ahead. */
   const input = Readable.from(boundedUpload(body, room), { highWaterMark: 0 });
   const safe = privateUpload(input, values) as AsyncIterable<Buffer>;
@@ -118,7 +119,7 @@ export async function received(ctx: Pick<Ctx, 'db' | 'files'>, body: unknown, ro
       yield chunk;
     }
   }
-  return { ...(await ctx.files.put(ctx.db, watched())), head };
+  return { ...(await ctx.files.put(ctx.db, watched(), undefined, owner)), head };
 }
 
 /* Bytes that are here whole already, kept in the store as a request's would be. */
@@ -386,7 +387,7 @@ export function attachmentRoutes(app: FastifyInstance, ctx: Ctx): void {
       const [sent] = await db.select(countOnly()).from(attachments).where(eq(attachments.jobId, job.id));
       if (Number(sent?.n ?? 0) >= PER_TURN) throw refuse(409, 'task_invalid', `One turn sends at most ${PER_TURN} pictures and files.`);
       const room = await checkAttachmentSpace(ctx, job.companyId, task, toChat, Number(req.headers['content-length'] ?? 0) || 0);
-      const taken = await received(ctx, req.body, room, values);
+      const taken = await received(ctx, req.body, room, values, { taskId: task?.id ?? null, agentId: job.agentId });
       const { name, pic, type } = checkedUploadMeta(taken, ref !== undefined || toChat, ref !== undefined, privateFilename(values, raw));
       await checkAttachmentSpace(ctx, job.companyId, task, toChat, taken.size);
       const [kept] = await db

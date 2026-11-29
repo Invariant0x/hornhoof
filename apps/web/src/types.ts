@@ -927,6 +927,10 @@ export type MoveView = {
   progress: number | null;
 };
 
+/* A top-level department as the Machines screen names it: one a person may tick on a machine's card, or one no machine
+   works for. */
+export type MachineDepartment = { id: string; name: string | null; templateKey: TemplateKey | null };
+
 export type MachineView = {
   id: string;
   hostname: string;
@@ -951,6 +955,8 @@ export type MachineView = {
   copyNames?: Record<string, string>;
   /* Takes the company's test runs when it is the freest machine. */
   lendsTests: boolean;
+  /* The departments it works for, of those this person has. Older servers omit it. */
+  departments?: string[];
   running: Running;
   /* Older servers omit program snapshots. */
   programs?: ProgramInfo[] | null;

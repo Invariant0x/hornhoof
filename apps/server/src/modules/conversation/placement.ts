@@ -11,6 +11,7 @@ import { roomFor } from '../nodes/program-room.js';
 import { ABOUT_AS_FREE, freedom } from '../testruns/pick.js';
 import { nodesOnHold } from '../program-operator/start-holds.js';
 import { heldMachines, installingMachines, nextToInstall, nextToInstallHolds } from '../network/follow.js';
+import { agentMachines } from '../departments/machines.js';
 export const conversationOf = (agentId: string) => and(eq(jobs.agentId, agentId), eq(jobs.kind, 'conversation'));
 
 export async function liveSubscription(ctx: { db: Pick<Ctx['db'], 'select'> }, agentId: string) {
@@ -135,12 +136,15 @@ export const lookRoom = (ctx: Ctx, agent: PlacedAgent) => (node: NodeIdentity) =
    the one picked waits for an update or has no room. A plan's to the node its program is on while
    that one is signed in, connected and new enough, so its folder, session and terminal go on there; otherwise to the
    freest of the plan's nodes that is, unless the agent has work in progress on its own and waits for it. None while no
-   node can take it. A turn that would start a new program goes to no machine whose kernel killed a process for want of
+   node can take it. Either goes to a machine that works for the agent's department first (departments/machines.ts):
+   from one elsewhere too, unless the agent has work in progress there. A turn that would start a new program goes to no machine whose kernel killed a process for want of
    memory since its node's report before; roomy: whether a node has room, which the agent's state also asks as if every
    node had. */
 export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string; kind: 'personal' | 'api_key' }, roomy = (node: NodeIdentity) => roomFor(ctx, node, agent.id), accepts?: (node: NodeIdentity, machineId: string) => boolean): Promise<Placement | null> {
   if (sub.kind === 'api_key') {
-    const machine = await pickBuiltin(ctx, ctx.db, agent.builtinMachine, accepts ? id => accepts(builtinOf(id), id) : undefined);
+    const ours = (await agentMachines(ctx.db, agent.id)).flatMap(m => (m.networkId ? [m.networkId] : []));
+    const prefer = ours.length ? { machines: ours, stays: agent.builtinMachine !== null && (await holdsWork(ctx, agent.id)) } : undefined;
+    const machine = await pickBuiltin(ctx, ctx.db, agent.builtinMachine, accepts ? id => accepts(builtinOf(id), id) : undefined, prefer);
     if (!machine) return null;
     const node = builtinOf(machine);
     return !nodeHeldFrom(ctx, node, agent.roleKey, isLeader(agent)) && roomy(node) ? { node, machineId: machine, nodeId: null, builtinMachine: machine, moves: agent.nodeId !== null || agent.builtinMachine !== machine } : null;
@@ -152,7 +156,11 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string;
   const installing = accepts && candidates.length ? await heldForTurn(ctx, agent, candidates) : null;
   const open = installing ? candidates.filter(n => !installing.has(n.machineId)) : candidates;
   const able = open.filter(n => !nodeHeldFrom(ctx, nodeIdentity(n.id), agent.roleKey) && takesTurns(ctx, n) && roomy(nodeIdentity(n.id)));
-  const pick = able.find(n => n.id === agent.nodeId) ?? (await waitsForOwnNode(ctx, agent, all) ? null : (await freest(ctx, able)) ?? (await heldNodeFor(ctx, agent, open, roomy)));
+  const own = able.find(n => n.id === agent.nodeId);
+  const ours = new Set(able.map(n => n.machineId)).size > 1 ? new Set((await agentMachines(ctx.db, agent.id)).map(m => m.id)) : new Set<string>();
+  const theirs = able.filter(n => ours.has(n.machineId));
+  const pick = (own && (ours.has(own.machineId) || theirs.length === 0) ? own : null)
+    ?? (await waitsForOwnNode(ctx, agent, all) ? (own ?? null) : (await freest(ctx, theirs)) ?? (await freest(ctx, able)) ?? (await heldNodeFor(ctx, agent, open, roomy)));
   return pick ? { node: nodeIdentity(pick.id), machineId: pick.machineId, nodeId: pick.id, builtinMachine: null, moves: pick.id !== agent.nodeId } : null;
 }
 

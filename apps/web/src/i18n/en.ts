@@ -1360,6 +1360,15 @@ export const en = {
     filesAreaSize: (gb: string) => `${gb} GB`,
     filesAreaTake: 'They take',
     filesAreaFree: 'Free on its disk',
+    /* The departments a machine works for: their tasks' files are kept on it first, and their employees work on it. */
+    departments: 'Departments',
+    departmentsNote: "The files of their tasks are kept here first, and their employees' turns go to their plans here.",
+    departmentLabel: (host: string, department: string) => `${host} works for ${department}`,
+    withoutMachine: (n: number, names: string) =>
+      plural('en', n, {
+        one: `The department ${names} has no machine of its own, so its files and work go to the company's other machines. Tick it on the card of a machine that works for it.`,
+        other: `The departments ${names} have no machine of their own, so their files and work go to the company's other machines. Tick each on the card of a machine that works for it.`,
+      }),
     /* Its nodes are of another build than the one the server's nodes are: here is a list of theirs, or olderBuild for
        nodes from before builds. */
     otherBuild: 'Other build',

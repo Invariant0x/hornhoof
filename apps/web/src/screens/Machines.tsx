@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { NodeLoad } from '@hornhoof/protocol';
 import { ApiFailure, api } from '../api';
-import { errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
+import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
-import type { BuiltinView, CopiesView, DataView, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
+import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
 import { Ask } from '../ui/Ask';
 import { Bar, Share } from '../ui/Bar';
 import { ActiveCommandPanel, CommandBox, CommandLifetime, hideShownCommand, liveCommand, loadMachineCommands, openCommandIds, toActiveCommand, type ActiveCommand } from '../ui/CommandBox';
@@ -323,6 +323,9 @@ type MachineControls = {
   lend: (machine: MachineView, value: boolean) => unknown;
   keepBackups: (machine: MachineView, value: boolean) => unknown;
   setArea: (id: string, bytes: number | null) => unknown;
+  /* The departments this person may tick on a machine, and the ticking. */
+  departments: MachineDepartment[];
+  setDepartments: (machine: MachineView, ids: string[]) => unknown;
   disconnect: (machine: MachineView) => unknown;
   refresh: () => Promise<void>;
   fail: (err: unknown) => void;
@@ -382,6 +385,37 @@ function FilesArea({ row, editable, controls }: { row: MachineRow; editable: boo
       <Facts items={items} />
     </CardBlock>
   );
+}
+
+/* The departments the machine works for: the files of their tasks are kept on it first, and their employees' turns go to
+   their plans' nodes on it. Its owner, or someone who sees the whole company, ticks the ones they have. */
+function MachineDepartments({ machine, editable, controls }: { machine: MachineView; editable: boolean; controls: MachineControls }) {
+  const t = useT();
+  const ticked = machine.departments;
+  if (!editable || !ticked || controls.departments.length === 0) return null;
+  const toggle = (id: string, on: boolean) => controls.setDepartments(machine, on ? [...ticked, id] : ticked.filter(one => one !== id));
+  return (
+    <CardBlock title={t.machines.departments}>
+      <ul className="where-list">
+        {controls.departments.map(d => (
+          <li key={d.id}>
+            <label className="lend">
+              <TickBox aria-label={t.machines.departmentLabel(machine.hostname, deptLabel(t, d))} checked={ticked.includes(d.id)} onChange={e => toggle(d.id, e.target.checked)} />
+              <span aria-hidden="true">{deptLabel(t, d)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <p className="muted">{t.machines.departmentsNote}</p>
+    </CardBlock>
+  );
+}
+
+/* The departments with employees that no machine works for, for someone who sees the whole company. */
+function WithoutMachine({ departments }: { departments: MachineDepartment[] }) {
+  const t = useT();
+  if (departments.length === 0) return null;
+  return <p className="alert" role="status">{t.machines.withoutMachine(departments.length, departments.map(d => deptLabel(t, d)).join(', '))}</p>;
 }
 
 function PlanPicker({ machine, addable, shown, picking, controls }: { machine: MachineView; addable: SubView[]; shown: ActiveCommand | null; picking: boolean; controls: MachineControls }) {
@@ -789,6 +823,7 @@ function MachineDetails({ row, subs, me, now, order, controls }: { row: MachineR
         <SystemBlock row={row} editable={editable} controls={controls} />
         {m && <OwnerBlock machine={m} editable={editable} addable={addable} busy={Boolean(shown || picking || core)} controls={controls} />}
         <FilesArea row={row} editable={row.fileStore?.id === m?.id ? editable : me.person.isOwner} controls={controls} />
+        {m && <MachineDepartments machine={m} editable={editable} controls={controls} />}
       </div>
       {m && <MachineConnections key={m.id} id={m.id} hostname={m.hostname} online={row.online} />}
     </CardFrame>
@@ -803,6 +838,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
   const [machines, setMachines] = useState<MachineView[] | null>(null);
   const [builtin, setBuiltin] = useState<BuiltinView | null>(null);
   const [copies, setCopies] = useState<CopiesView | null>(null);
+  const [departments, setDepartmentList] = useState<{ tickable: MachineDepartment[]; without: MachineDepartment[] }>({ tickable: [], without: [] });
   /* Whether this person sees the order the server passes on in. */
   const [priority, setPriority] = useState(false);
   const [moving, setMoving] = useState<Moving>({ move: null, canMove: false });
@@ -833,7 +869,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
     const fresh = askMachines();
     try {
       const [hosts, list] = await Promise.all([
-        api.get<{ machines: MachineView[]; builtin?: BuiltinView | null; copies?: CopiesView | null; priority?: boolean; move?: MoveView | null; canMove?: boolean }>('/api/machines'),
+        api.get<{ machines: MachineView[]; builtin?: BuiltinView | null; copies?: CopiesView | null; priority?: boolean; move?: MoveView | null; canMove?: boolean; departments?: MachineDepartment[]; withoutMachine?: MachineDepartment[] }>('/api/machines'),
         api.get<{ subscriptions: SubView[] }>('/api/subscriptions'),
         loadMachineCommands(live, commandChanges, setCommand, setAddCommands, setCoreCommands),
       ]);
@@ -841,6 +877,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       setMachines(hosts.machines);
       setBuiltin(hosts.builtin ?? null);
       setCopies(hosts.copies ?? null);
+      setDepartmentList({ tickable: hosts.departments ?? [], without: hosts.withoutMachine ?? [] });
       setPriority(hosts.priority === true);
       setMoving({ move: hosts.move ?? null, canMove: hosts.canMove === true });
       setSubs(list.subscriptions);
@@ -945,6 +982,13 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       await load();
     });
 
+  /* The list is read again, as the departments with no machine change with it. */
+  const setDepartments = (m: MachineView, ids: string[]) =>
+    run(async () => {
+      await api.patch(`/api/machines/${m.id}`, { departments: ids });
+      await load();
+    });
+
   const disconnect = (m: MachineView) =>
     run(async () => {
       setConfirm(null);
@@ -987,6 +1031,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       <LoadFailure failure={machines ? loadFailure : null} />
       {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
       {certificateEnds && <CertificateWarning ends={certificateEnds} />}
+      <WithoutMachine departments={departments.without} />
       <MachinesBody me={me} shown={shown} load={machinesLoad} builtin={builtin} pool={pool} copies={copies} held={heldMachines} columns={columns} search={search} table={(
         <SortTable
           rows={rows}
@@ -999,7 +1044,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
           search={search}
           filters={machineFilters(t)}
           card={row => <MachineDetails row={row} subs={subs} me={me} now={now} order={{ shown: priority, last: Math.max(1, ...rows.map(one => placeOf(one) ?? 0)), moving }} controls={{
-            picking, addCommands, coreCommands, confirm, setPicking, setConfirm, addPlan, cancelAdd, makeCore, cancelCore, lend, keepBackups, setArea, disconnect, refresh: load, fail: setFailure,
+            picking, addCommands, coreCommands, confirm, setPicking, setConfirm, addPlan, cancelAdd, makeCore, cancelCore, lend, keepBackups, setArea, departments: departments.tickable, setDepartments, disconnect, refresh: load, fail: setFailure,
           }} />}
         />
       )} />
