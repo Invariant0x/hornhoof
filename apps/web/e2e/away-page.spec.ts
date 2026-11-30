@@ -64,7 +64,9 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: resolve(SCREENSHOT_DIR, `${name}.png`) });
 }
 
-const LINE = { lost: 'No connection', updating: 'Updating' } as const;
+/* The line as the page says it to a screen reader, and the word it draws before its three dots (#2099). */
+const LINE = { lost: 'No connection', updating: 'Updating…' } as const;
+const WORD = { lost: 'No connection', updating: 'Updating' } as const;
 const BG = { light: 'rgb(230, 235, 240)', dark: 'rgb(20, 26, 34)' } as const;
 
 async function visitor(
@@ -82,17 +84,23 @@ const look = (page: Page) => page.evaluate(() => {
   const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number; right: number; bottom: number };
   const main = getComputedStyle(document.querySelector('main')!);
   const line = getComputedStyle(document.querySelector('main > p')!);
+  const word = document.querySelector('.boot-word')!;
   return {
     lang: document.documentElement.lang,
     bg: getComputedStyle(document.body).backgroundColor,
     mainBg: main.backgroundColor,
     mainBorder: main.borderTopWidth,
-    sign: box('.sign'),
+    sign: box('.boot-mark'),
     logoParts: {
-      dome: document.querySelectorAll('.sign .mk-dome').length,
-      base: document.querySelectorAll('.sign .mk-base').length,
-      dot: document.querySelectorAll('.sign .mk-dot').length,
+      dome: document.querySelectorAll('.boot-mark .mk-dome').length,
+      base: document.querySelectorAll('.boot-mark .mk-base').length,
+      dot: document.querySelectorAll('.boot-mark .mk-dot').length,
     },
+    /* What the eye gets: the drawn word and its dots, while the spoken label takes no room beside them. */
+    word: getComputedStyle(word, '::before').content,
+    wordBox: box('.boot-word'),
+    dots: [...document.querySelectorAll('.boot-dots > i')].filter(dot => dot.getBoundingClientRect().width > 0).length,
+    labelBox: box('.boot-label'),
     lineBox: box('main > p'),
     lineFont: { size: line.fontSize, weight: line.fontWeight },
     text: document.body.textContent?.trim() ?? '',
@@ -100,6 +108,15 @@ const look = (page: Page) => page.evaluate(() => {
     fitsWidth: document.documentElement.scrollWidth <= window.innerWidth,
   };
 });
+
+/* The line is drawn once, as the word and three dots, and its spoken label is out of sight. */
+function expectDrawnLine(seen: Awaited<ReturnType<typeof look>>, state: keyof typeof WORD): void {
+  expect(seen.word).toBe(`"${WORD[state]}"`);
+  expect(seen.wordBox.width).toBeGreaterThan(0);
+  expect(seen.dots).toBe(3);
+  expect(seen.labelBox.width).toBeLessThanOrEqual(1);
+  expect(seen.labelBox.height).toBeLessThanOrEqual(1);
+}
 
 test('no server behind the front: the page shows only the logo and No connection, makes no outside request, and opens by itself', async ({ page }) => {
   const front = await startFront('down');
@@ -114,6 +131,7 @@ test('no server behind the front: the page shows only the logo and No connection
     await expect(page.locator('main > p')).toHaveText(LINE.lost);
     const seen = await look(page);
     expect(seen.text).toBe(LINE.lost);
+    expectDrawnLine(seen, 'lost');
     expect(seen.extras).toBe(0);
     expect(seen.logoParts).toEqual({ dome: 1, base: 1, dot: 1 });
     await expect(page.getByText('404')).toHaveCount(0);
@@ -179,6 +197,7 @@ test('centres the logo and one line on a plain background across schemes, widths
               expect(seen.mainBg).toBe('rgba(0, 0, 0, 0)');
               expect(seen.mainBorder).toBe('0px');
               expect(seen.text).toBe(LINE[state]);
+              expectDrawnLine(seen, state);
               expect(seen.extras).toBe(0);
               expect(seen.logoParts).toEqual({ dome: 1, base: 1, dot: 1 });
               expect(seen.sign).toMatchObject({ width: 48, height: 48 });
