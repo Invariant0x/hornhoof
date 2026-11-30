@@ -41,7 +41,7 @@ function keeper() {
       if (said.route === 'none') return null;
       const route: Route = said.route === 'unknown'
         ? { known: false, why: 'unreachable' }
-        : { known: true, ...said.route, since: 0, relayStarted: 100, evictionBound: 30, sync: { state: 'on', copy: B, epoch: 3, generation: said.route.generation, at: 1 } };
+        : { known: true, ...said.route, since: 0, relayStarted: said.health.relayStarted, evictionBound: 30, sync: { state: 'on', copy: B, epoch: 3, generation: said.route.generation, at: 1 } };
       return { sent: clocks(said.now), replied: said.now, route, health: said.health };
     },
     client: () => said.client,
@@ -290,5 +290,88 @@ describe('the way back to leading', () => {
       await k.seconds(40);
     }
     expect(k.did).toEqual([]);
+  });
+});
+
+/* Its lease ended a moment ago and its link client ran on: the client held the name at 7 while it led, under the relay
+   that started at 100, and its database stands under (7, A), the term it held last. */
+describe('the way back on the registration it kept', () => {
+  function kept() {
+    const k = keeper();
+    k.said.runs = true;
+    k.said.flag = true;
+    k.it.keep({ generation: 7, relayStarted: 100, term: TERM });
+    return k;
+  }
+
+  it('takes the next term with its client never stopped, and leaves the client running once the lease is taken', async () => {
+    const k = kept();
+    expect(k.it.keeps()).toBe(true);
+    await k.seconds(1);
+    expect([k.it.entry(), k.did, k.asks]).toEqual([{ sent: clocks(1000), term: NEXT }, [], []]);
+    k.it.taken();
+    expect([k.it.keeps(), k.did]).toEqual([false, []]);
+  });
+
+  it('waits for its sync controller with the name kept, and asks its copy nothing meanwhile', async () => {
+    const k = kept();
+    k.said.flag = false;
+    k.answered({ kind: 'follow', term: TERM });
+    await k.seconds(3);
+    expect([k.it.entry(), k.did, k.asks]).toEqual([null, [], []]);
+    k.said.flag = true;
+    await k.seconds(1);
+    expect(k.it.entry()).toEqual({ sent: clocks(4000), term: NEXT });
+  });
+
+  it('stops its client, and follows, when another machine holds the name or leads under a higher term', async () => {
+    const taken = kept();
+    taken.said.route = { state: 'held', client: OTHER, generation: 8 };
+    await taken.seconds(1);
+    expect([taken.did, taken.it.entry(), taken.it.keeps()]).toEqual([['tunnel stop', 'follow'], null, false]);
+    const heard = kept();
+    heard.hears(B, { kind: 'lead', term: { number: 8, machine: B, split: false }, lease: 'normal', sync: null, until: 0 });
+    await heard.seconds(1);
+    expect([heard.did, heard.it.entry()]).toEqual([['tunnel stop', 'follow'], null]);
+  });
+
+  it('stops its client and comes back in as before when the name is not as it held it', async () => {
+    const changes: [string, (k: ReturnType<typeof keeper>) => void][] = [
+      ['registered again', k => void (k.said.route = { state: 'held', client: CLIENT, generation: 8 })],
+      ['free', k => void (k.said.route = { state: 'empty', client: CLIENT, generation: 7 })],
+      ['a relay that started again', k => void (k.said.health = { up: true, relayStarted: 101 })],
+      ['a database under another term', k => void (k.said.own = { number: 9, machine: A, split: false })],
+    ];
+    for (const [what, change] of changes) {
+      const k = kept();
+      change(k);
+      await k.seconds(1);
+      expect([k.did, k.it.entry(), k.it.keeps()], what).toEqual([['tunnel stop'], null, false]);
+      expect(k.lines.at(-1), what).toBe("The company's name is not as this machine held it, or no new term came in time: its link client stops, and it comes back in as before.");
+    }
+    /* From there it is a keeper whose client stopped: its copy's promise brings it back. */
+    const k = kept();
+    k.said.route = { state: 'held', client: CLIENT, generation: 8 };
+    await k.seconds(1);
+    k.answered({ kind: 'follow', term: TERM });
+    k.said.promise = { kind: 'follow', term: NEXT };
+    await k.seconds(2);
+    expect([k.asks, k.it.entry(), k.did]).toEqual([[NEXT], { sent: clocks(2000), term: NEXT }, ['tunnel stop']]);
+  });
+
+  it('stops its client when no new term came within a lease, while hornhoof.org could not be asked', async () => {
+    const k = kept();
+    k.said.route = 'unknown';
+    await k.seconds(9);
+    expect([k.did, k.it.entry(), k.it.keeps()]).toEqual([[], null, true]);
+    await k.seconds(1);
+    expect([k.did, k.it.keeps()]).toEqual([['tunnel stop'], false]);
+  });
+
+  it('forgets what it kept once it holds a lease again or no proof is needed', async () => {
+    const k = kept();
+    k.said.needed = false;
+    await k.seconds(1);
+    expect([k.it.keeps(), k.did]).toEqual([false, []]);
   });
 });
