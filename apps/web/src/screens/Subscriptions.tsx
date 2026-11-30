@@ -517,6 +517,14 @@ const broken = (s: SubView): boolean => s.status !== 'ready' || !s.online;
 /* Until it works, or while its sign-in has found nodes too old for it, its card says what to do above its employees. */
 const needsFix = (s: SubView, note: SignNote | null): boolean => broken(s) || Boolean(note?.command);
 
+/* Where an offline plan waits, then what keeps one that is not ready from working; the second gives way to the nodes too
+   old for its sign-in. */
+function fixLines(t: Messages, language: Language, s: SubView, old: boolean): string[] {
+  const where = stateOf(s) === 'offline' ? hostContactLine(t, language, s.machines) : null;
+  const why = old || s.status === 'ready' ? null : fixWords(t, s);
+  return [where, why].filter((line): line is string => line !== null);
+}
+
 /* What is wrong and where, or the nodes too old for its sign-in with the command that updates them, then what to do
    about it. Its owner sees the steps to its work with the one to take now, unless those nodes come first, and for a plan
    waiting for its machine the install command. */
@@ -529,7 +537,7 @@ function PlanFix(props: PlanProps) {
   const actions = those(signInAction(t, props), keyAction(t, props));
   return (
     <Block wide title={title} actions={actions.length ? actions.map((a, i) => <ActionButton key={a.key} action={a} className={i ? 'act' : 'btn'} />) : undefined}>
-      {!old && <p className="cb-line">{s.status === 'ready' ? hostContactLine(t, language, s.machines) : fixWords(t, s)}</p>}
+      {fixLines(t, language, s, old).map(line => <p key={line} className="cb-line">{line}</p>)}
       <SubscriptionInstall sub={s} ownerId={me.person.id} command={c.command}
         showSteps={!old && !s.connecting && s.owner.id === me.person.id} signing={Boolean(c.signing)} onNew={() => c.newCommand(s)} />
       <SignInNote note={c.note} />

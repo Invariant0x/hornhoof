@@ -1260,7 +1260,6 @@ export const en = {
         since ? `Copy: saving what it did while it led (sending the backup to the company server, since ${since})` : 'Copy: saving what it did while it led (sending the backup to the company server)',
       savingRetry: (since: string | null) =>
         since ? `Copy: saving what it did while it led (retrying after an error, since ${since})` : 'Copy: saving what it did while it led (retrying after an error)',
-      ready: 'Copy: up to date',
       upToDate: 'Up to date',
       behind: (minutes: number) => `Copy: ${minutes} min behind`,
       catchingUp: 'Copy: catching up',
