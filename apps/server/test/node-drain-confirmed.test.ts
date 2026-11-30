@@ -72,6 +72,14 @@ describe('a node that waits for its update', () => {
     expect(await s.ask()).toMatchObject({ ready: true, drain: { state: 'restarting' } });
   });
 
+  /* The jobs a node counts are those Hornhoof sent it: a turn a person typed into the terminal is not among them, and its
+     program running there is what the node says of it. */
+  it('waits for a turn a person typed, which it does not count, while it names its program', async () => {
+    const s = await stand();
+    await s.says({ tests: 0, jobs: 0, live: [s.worker.id] });
+    expect(await s.ask()).toMatchObject({ ready: false, drain: { state: 'waiting', turnsLeft: 1 } });
+  });
+
   it('moves at once when it counts none of the parts the database holds as running there', async () => {
     const s = await stand();
     await s.part();

@@ -137,11 +137,11 @@ describe('reading a part that waits for a machine check slot', () => {
     const s = await stand();
     const { db, app } = s.c;
     const old = new Date(Date.now() - 3 * 60 * 60_000);
+    /* Its node says it runs them, as a drain waits only for parts a node counts (#2287): their own signs decide. */
+    vi.mocked(app.ctx.hub.loadOf).mockImplementation(() => ({ ...idle({ cpus: 1, load: 0, tests: s.parts.length }), at: Date.now() }));
     await db.update(testParts).set({ startedAt: old, queuedAt: old });
     expect(await hasLiveDrainWork(app.ctx, s.id, Date.now())).toBe(false);
     await db.update(testRuns).set({ timeoutMs: 0 }).where(eq(testRuns.id, s.parts[1]!.runId));
-    /* Its node says it runs them, as a drain waits only for parts a node counts (#2287). */
-    vi.mocked(app.ctx.hub.loadOf).mockImplementation(() => ({ ...idle({ cpus: 1, load: 0, tests: s.parts.length }), at: Date.now() }));
     expect(await hasLiveDrainWork(app.ctx, s.id, Date.now())).toBe(true);
   });
 

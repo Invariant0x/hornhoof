@@ -93,6 +93,36 @@ describe('a node that does not catch up with the version of the server', () => {
     expect(await w.turns()).toHaveLength(1);
   });
 
+  it("counts on the server's clock from when it first saw the node behind, when the node's clock runs an hour ahead", async () => {
+    const w = await world();
+    await w.comes('0.45.9', new Date(STARTED + 60 * MINUTE).toISOString());
+    await round(w);
+    at(w, 19.9);
+    await round(w);
+    expect(await w.turns()).toEqual([]);
+    at(w, 20);
+    await round(w);
+    expect(await w.turns()).toHaveLength(1);
+  });
+
+  it('counts from when the server first saw the node behind, though the node starts again and again on its old version', async () => {
+    const w = await world();
+    at(w, 5);
+    const node = await w.comes('0.45.9', new Date(STARTED + 5 * MINUTE).toISOString());
+    await round(w);
+    node.close();
+    await w.gone();
+    at(w, 21);
+    await w.comes('0.45.9', new Date(STARTED + 21 * MINUTE).toISOString());
+    await round(w);
+    at(w, 24.9);
+    await round(w);
+    expect(await w.turns()).toEqual([]);
+    at(w, 25);
+    await round(w);
+    expect(await w.turns()).toHaveLength(1);
+  });
+
   it('says nothing while an updater asked the server to let the node move', async () => {
     const w = await world();
     await w.comes('0.45.9');

@@ -15,12 +15,24 @@ import { liveNode } from './nodes.js';
    computer the updater of the server's nodes there, which looks every few minutes, or that computer's own core. One that
    still runs another version than the server, connected and with nobody asking, this long after the server or the node
    started, was not asked for. The server cannot reach that updater itself, so Operations hears of it, once for each
-   version of the server. */
+   version of the server. The time counts on the server's clock: from the later of the server's start and the node's, and
+   the node's start as it says it only until the server first saw it behind, so a node whose clock runs ahead, or one that
+   starts again and again on its old version, is told of all the same. */
 const BEHIND_MS = 20 * 60_000;
 
 type Behind = { nodeId: string; hostname: string; provider: ProviderId | null; version: string };
 
 const alerted = new WeakMap<object, Set<string>>();
+/* When the server first saw each node online and behind, by node and version. */
+const firstSeen = new WeakMap<object, Map<string, number>>();
+const spell = (ctx: Ctx, node: { nodeId: string; version: string }) => `${node.nodeId}@${node.version}>${ctx.config.version}`;
+
+function seenSince(ctx: Ctx, key: string, now: number): number {
+  const seen = firstSeen.get(ctx) ?? new Map<string, number>();
+  firstSeen.set(ctx, seen);
+  if (!seen.has(key)) seen.set(key, now);
+  return seen.get(key)!;
+}
 
 async function nodesBehind(ctx: Ctx, companyId: string, now: number): Promise<Behind[]> {
   const rows = await ctx.db
@@ -31,8 +43,10 @@ async function nodesBehind(ctx: Ctx, companyId: string, now: number): Promise<Be
     .where(and(eq(nodes.companyId, companyId), liveNode, isNull(machines.revokedAt), isNotNull(nodes.version), ne(nodes.version, ctx.config.version)));
   return rows.flatMap(({ startedAt, provider, version, ...node }) => {
     const identity = nodeIdentity(node.nodeId);
-    if (!ctx.hub.isOnline(identity) || nodeDrain(ctx, identity)) return [];
-    const since = Math.max(ctx.startedAt.getTime(), Date.parse(startedAt ?? '') || 0);
+    if (!ctx.hub.isOnline(identity)) return [];
+    const first = seenSince(ctx, spell(ctx, { nodeId: node.nodeId, version: String(version) }), now);
+    if (nodeDrain(ctx, identity)) return [];
+    const since = Math.max(ctx.startedAt.getTime(), Math.min(Date.parse(startedAt ?? '') || 0, first));
     return now - since >= BEHIND_MS ? [{ ...node, provider: provider as ProviderId | null, version: String(version) }] : [];
   });
 }
@@ -43,8 +57,7 @@ const promptOf = (node: Behind, server: string) =>
   `With your Operations tools, see on that machine that this updater runs and reaches the server, and read its log and nodes.log in its control folder for why it did not move the node. Running the Hornhoof install command for the node there again moves it.`;
 
 async function signalOperations(ctx: Ctx, companyId: string, behind: Behind[], sent: Set<string>): Promise<void> {
-  const spell = (node: Behind) => `${node.nodeId}@${node.version}>${ctx.config.version}`;
-  const due = behind.filter(node => !sent.has(spell(node)));
+  const due = behind.filter(node => !sent.has(spell(ctx, node)));
   const responder = due.length ? await operationsResponder(ctx, companyId) : null;
   if (!responder) return;
   for (const node of due) {
@@ -58,8 +71,9 @@ async function signalOperations(ctx: Ctx, companyId: string, behind: Behind[], s
         message: { personId: null, text: prompt, notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.nodeBehind(node.hostname, node.version)) } },
       }),
     );
+    /* Told once the turn is kept: a pump that fails after it adds no second turn of the same node. */
+    sent.add(spell(ctx, node));
     await pump(ctx, responder.id);
-    sent.add(spell(node));
   }
 }
 
