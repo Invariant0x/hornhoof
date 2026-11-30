@@ -37,6 +37,7 @@ import { disconnectMachines, refuseLeader } from './disconnect.js';
 import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, type NodeHub, type NodeIdentity } from './hub.js';
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
+import { silenceOnCards } from './machine-silent.js';
 import { machineFolders } from './machine-disk.js';
 import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
 import { nodesNotBack, type NotBack } from './not-back.js';
@@ -320,8 +321,9 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const serverMachine = me.scopeKind === 'company' ? programHost : null;
     /* The server's own row, which no card shows, keeps the files it holds: its area is on the card of the computer it runs
        on, or on the built-in card where it runs on none. */
-    const [ownStoreRow] = ownRow ? await db.select(STORE_COLUMNS).from(machines).where(and(eq(machines.id, ownRow.id), eq(machines.companyId, me.companyId))) : [];
+    const [ownStoreRow] = ownRow ? await db.select({ ...STORE_COLUMNS, role: machines.role, reportAt: machines.reportAt }).from(machines).where(and(eq(machines.id, ownRow.id), eq(machines.companyId, me.companyId))) : [];
     const ownStore = ownStoreRow ? storeCard(ownStoreRow) : null;
+    const silence = silenceOnCards(ctx, serverMachine, ownStoreRow);
     /* Who holds the company's data, and each machine's part in it: for those who see the whole company. The card of
        the computer the server itself runs on says what the server's own row says. */
     const held = me.scopeKind === 'company' ? await holding(ctx) : null;
@@ -393,6 +395,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
               refusedBy,
               access: accessOf(ownRow?.id),
               fileStore: serverMachine ? null : ownStore,
+              ...silence.builtin(),
             }
           : null,
       machines: rows.map(m => {
@@ -412,6 +415,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           ...programs,
           programsOnline: programs.online,
           ...machineContact(m, on(m.id), programs.online || state.online),
+          ...silence.machine(m),
           ...notBackOn(away, m.id),
           otherBuild: otherBuild(hub, on(m.id).map(n => n.id), config.nodeBuild),
           plans: on(m.id).flatMap(n => (n.subscriptionId && n.provider ? [{ id: n.subscriptionId, provider: n.provider, status: n.status, online: hub.isOnline(nodeIdentity(n.id)) }] : [])),
