@@ -51,6 +51,9 @@ const WHOLE: ReadonlySet<CopyLine['line']> = new Set<CopyLine['line']>(['ready',
 
 const slowMark = (row: Row, line: CopyLine | null): Pick<DataView, 'slowPath'> => (line && WHOLE.has(line.line) && weakForCommits(row) ? { slowPath: true } : {});
 
+/* A machine that keeps a copy, as the line of who holds the company names it. */
+const listed = (row: Row, { lines, sync }: Read): CopiesView['copies'][number] => ({ hostname: row.hostname, sync: row.id === sync, ...slowMark(row, lines.get(row.id) ?? null) });
+
 /* Every live machine with the line of its copy. A copy is up to date only on the word of the keeper that leads, which
    reads its own Postgres: a word that is old or missing makes none so. */
 async function read(ctx: Ctx, now: Date): Promise<Read> {
@@ -148,11 +151,12 @@ export async function copiesView(ctx: Ctx, now = new Date()): Promise<CopiesView
   return copiesOf(await read(ctx, now));
 }
 
-function copiesOf({ rows, leader, lines, sync }: Read): CopiesView | null {
+function copiesOf(all: Read): CopiesView | null {
+  const { rows, leader, lines } = all;
   const copies = rows.filter(row => lines.has(row.id));
   if (!leader || copies.length === 0) return null;
   const had = copies.filter(row => row.copyAt !== null);
   const none = had.length > 0 && !copies.some(row => lines.get(row.id)?.line === 'ready');
   const newest = had.reduce<Date | null>((a, row) => (!a || row.copyAt! > a ? row.copyAt : a), null);
-  return { leader: leader.hostname, copies: copies.map(row => ({ hostname: row.hostname, sync: row.id === sync, ...slowMark(row, lines.get(row.id) ?? null) })), onlySince: none ? (newest?.toISOString() ?? null) : null };
+  return { leader: leader.hostname, copies: copies.map(row => listed(row, all)), onlySince: none ? (newest?.toISOString() ?? null) : null };
 }
