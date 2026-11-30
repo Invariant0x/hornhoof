@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { defineConfig, devices } from '@playwright/test';
 import { browserPort } from './e2e/browser-port';
+import { partWorkers } from './e2e/part-workers';
 
 /* Tests in a real browser, for what jsdom cannot lay out. The app runs on Vite's dev server and every /api call is answered
    in the page by the test itself, so no Hornhoof server is needed. The browser comes from `npx playwright install chromium`
@@ -8,11 +9,6 @@ import { browserPort } from './e2e/browser-port';
 /* A part of a test run shares its machine with other parts; its workers read the port the runner settled on from the environment. */
 process.env.HORNHOOF_BROWSER_PORT ??= process.env.HH_TEST_REPORT ? String(browserPort(process.pid)) : '4179';
 const PORT = process.env.HORNHOOF_BROWSER_PORT;
-/* A part of a test run gets a share of its machine's cores, which its node names in HH_PART_CORES. On its own Playwright
-   takes half of all the machine's cores, so one browser part held all 16 of a machine: here half of the part's, and at
-   least one. Outside a part, Playwright's own. */
-const PART_CORES = Number(process.env.HH_PART_CORES);
-const WORKERS = Number.isSafeInteger(PART_CORES) && PART_CORES > 0 ? Math.max(1, Math.floor(PART_CORES / 2)) : undefined;
 /* What the run of a release leaves to the full run: every look but English, light and wide. Without --project every test runs once, as ever. */
 const MATRIX = /\b(?:ru|dark|375(?:px)?)\b/;
 
@@ -20,7 +16,7 @@ export default defineConfig({
   testDir: 'e2e',
   outputDir: 'e2e/results',
   fullyParallel: true,
-  workers: WORKERS,
+  workers: partWorkers(),
   forbidOnly: !!process.env.CI,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./e2e/file-report.ts']] : 'list',
   /* A test, an expectation, an action or a navigation goes on until its state comes, however loaded the machine is: 0 is no

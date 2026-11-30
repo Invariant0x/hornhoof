@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The Passwords group of the Settings window, in all three engines, on prepared browser executables and a Vite server of
    this checkout. Workers inherit the runner's chosen port. */
@@ -14,6 +15,7 @@ export default defineConfig({
   testMatch: 'vault.spec.ts',
   outputDir: 'results/vault',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',
   timeout: 0,
