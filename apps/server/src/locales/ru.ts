@@ -61,6 +61,7 @@ export const ru: ServerWords = {
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
     nodeNotBack: machine => `${machine}: узел не вернулся после обновления`,
+    nodeBehind: (machine, version) => `${machine}: узел еще на ${version}, и его никто не обновляет`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
     releaseCi: 'CI выпуска',

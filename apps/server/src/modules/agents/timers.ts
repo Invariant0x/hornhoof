@@ -16,6 +16,7 @@ import { dropOldConnections, serverStarted } from '../nodes/connections.js';
 import { tellOfCopySchemaFailures } from '../copies/schema-failures.js';
 import { tellOfMachinesAway } from '../nodes/machine-away.js';
 import { tellOfMachinesLow } from '../nodes/machine-low-signal.js';
+import { tellOfNodesBehind } from '../nodes/behind-signal.js';
 import { tellOfNodesNotBack } from '../nodes/not-back-signal.js';
 import { dropOldFiles } from '../tasks/attachments.js';
 import { storeRound } from '../files/sweep.js';
@@ -167,6 +168,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => tellOfMachinesAway(ctx, now).catch(failed('telling of machines away failed')),
     () => tellOfMachinesLow(ctx).catch(failed('telling of machines short of disk space failed')),
     () => tellOfNodesNotBack(ctx).catch(failed('telling of nodes not back from an update failed')),
+    () => tellOfNodesBehind(ctx).catch(failed('telling of nodes behind the server\'s version failed')),
   ], MINUTE_ROUND_CONCURRENCY);
 }
 
