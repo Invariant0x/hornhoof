@@ -17,6 +17,7 @@ import { tellOfCopySchemaFailures } from '../copies/schema-failures.js';
 import { tellOfMachinesAway } from '../nodes/machine-away.js';
 import { tellOfMachinesLow } from '../nodes/machine-low-signal.js';
 import { tellOfStuckMerges } from '../merge/stuck.js';
+import { tellOfNodesNotBack } from '../nodes/not-back-signal.js';
 import { dropOldFiles } from '../tasks/attachments.js';
 import { storeRound } from '../files/sweep.js';
 import { moveOldFiles, type MoveRound } from '../files/mover.js';
@@ -167,6 +168,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => tellOfMachinesAway(ctx, now).catch(failed('telling of machines away failed')),
     () => tellOfMachinesLow(ctx).catch(failed('telling of machines short of disk space failed')),
     () => tellOfStuckMerges(ctx, now).catch(failed('telling of merges that hold the journal prune failed')),
+    () => tellOfNodesNotBack(ctx).catch(failed('telling of nodes not back from an update failed')),
   ], MINUTE_ROUND_CONCURRENCY);
 }
 

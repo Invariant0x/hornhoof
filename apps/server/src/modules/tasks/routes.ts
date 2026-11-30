@@ -616,7 +616,7 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
     const { department } = CurrentTurnQuery.parse(req.query);
     const turn = department
       ? await openTurnOf(db, me.companyId, department)
-      : (await db.select().from(turns).where(and(eq(turns.companyId, me.companyId), eq(turns.status, 'open'))).orderBy(asc(turns.number)).limit(1))[0];
+      : (await db.select().from(turns).where(and(eq(turns.companyId, me.companyId), eq(turns.status, 'open'))).orderBy(asc(turns.openedAt), asc(turns.number)).limit(1))[0];
     return { turn: await turnView(db, turn ?? undefined, await viewerOf(db, me)) };
   });
 

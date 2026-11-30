@@ -5,6 +5,8 @@ import { ToolPrivacy, type PrivateValues } from '@hornhoof/protocol';
 import type { SigninStep } from '@hornhoof/protocol/signin';
 import { agentFs, ownFs, type AgentFs } from './agent-fs.js';
 import { ensureRepoBrowser, writeBrowserError } from './browser.js';
+import { callFolder, clearCallFolder } from './call-folder.js';
+import { mirrorsFolder, prepareCallRepo } from './call-mirror.js';
 import { packageStoreEnv } from './disk/store.js';
 import type { JobUser } from './isolation.js';
 import { redact } from './redact.js';
@@ -13,7 +15,7 @@ import { plainOutput, programEnded, signalName, type ProgramOutput } from './pro
 import { placeSkills } from './skills.js';
 import { programFor } from './providers/index.js';
 import { readSessions, rememberSession } from './state.js';
-import { removeClosedCopies } from './task-copies.js';
+import { agentGit, removeClosedCopies } from './task-copies.js';
 import type { Worktree } from './tests.js';
 import { headOf, prepareRepo, type Git } from './workspace.js';
 
@@ -83,7 +85,8 @@ export interface ProviderAdapter {
      and the node's own git work in it runs as that user too. */
   /* mkdir: how a node that runs as root makes an agent's folders as the agents' own user; fs: its other file work there.
      Without fs, a job of such a user does it through a helper of that user for the job. */
-  owner?: { user: JobUser | null; home: string; prepare(path: string): void; mkdir?(path: string): Promise<void>; fs?: AgentFs };
+  /* perJobUser: each one-shot call runs as a user of its own, so calls share no files. */
+  owner?: { user: JobUser | null; home: string; prepare(path: string): void; mkdir?(path: string): Promise<void>; fs?: AgentFs; perJobUser?: boolean };
 }
 
 type JobRun = Extract<ServerMessage, { type: 'job.run' }>;
@@ -121,9 +124,6 @@ function withTimeout(run: Promise<RunResult>, ms: number): Promise<RunResult> {
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const notStarted = (err: unknown): RunResult => ({ ...failed(message(err), 'agent_failed'), unstarted: true });
-
-/* The folder of a one-shot call, which goes when the call ends. */
-const callFolder = (dir: string, jobId: string) => join(dir, 'work', 'calls', jobId);
 
 /* What a one-shot call ends with when its program runs no call that answers once and exits. */
 export const noOneCall = (msg: Pick<JobRun, 'provider' | 'api'>) =>
@@ -196,8 +196,11 @@ type RunOptions = {
   dependencies?: (worktree: Worktree, signal?: AbortSignal) => Promise<string | null>;
   /* How long the program waits for them at most, whatever holds them. */
   dependenciesMs?: number;
-  /* The node's log, which says which worktrees of closed tasks went before the turn and why one stays. */
+  /* The node's log, which says which worktrees of closed tasks went before the turn and why one stays, and what became of a
+     one-shot call's repository and folder. */
   log?: (line: string) => void;
+  /* How long a one-shot call waits before it tries to get its repository a second time. */
+  retryPauseMs?: number;
 };
 
 const DEPENDENCIES_MS = 10 * 60_000;
@@ -236,14 +239,58 @@ async function placeDependencies(adapter: ProviderAdapter, msg: JobRun, place: T
   }
 }
 
-/* The repository a turn works in, with its lockfile's browser. A browser that cannot start is told in browser-error, and the
-   turn goes on. */
-async function openRepo(repo: JobRepo, workDir: string, owner: { user: JobUser | null; home: string | null }, dir: string, git: Git | undefined, prepareRepoBrowser: NonNullable<RunOptions['prepareRepoBrowser']>): Promise<Record<string, string>> {
-  const env = await prepareRepo(workDir, repo, owner, git);
-  await prepareRepoBrowser(join(workDir, repoFolder(repo.url)), owner.user).catch((err: unknown) =>
+type Opening = Pick<RunOptions, 'git' | 'retryPauseMs'> & Required<Pick<RunOptions, 'prepareRepoBrowser' | 'log'>> & { dir: string; signal: AbortSignal };
+
+const gitOwner = ({ owner }: ProviderAdapter) => ({ user: owner?.user ?? null, home: owner?.home ?? null });
+
+/* A one-shot call's clone comes from the node's mirror of the repository, where calls can share one. */
+async function openCallRepo(adapter: ProviderAdapter, jobId: string, repo: JobRepo, workDir: string, { dir, git, signal, log, retryPauseMs }: Opening): Promise<Record<string, string>> {
+  const mirrors = adapter.owner?.perJobUser ? null : mirrorsFolder(dir);
+  if (mirrors) await readyWorkDir(adapter, mirrors);
+  return withOwnFs(adapter, fs => prepareCallRepo(workDir, repo, gitOwner(adapter), { mirrors, jobId, fs, git, signal, log, retryPauseMs }));
+}
+
+/* The repository a turn or call works in, with its lockfile's browser. A browser that cannot start is told in browser-error,
+   and the turn goes on. */
+async function openRepo(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo, workDir: string, opening: Opening): Promise<Record<string, string>> {
+  const { dir, git, signal, prepareRepoBrowser } = opening;
+  const env = msg.call ? await openCallRepo(adapter, msg.jobId, repo, workDir, opening) : await prepareRepo(workDir, repo, gitOwner(adapter), git, signal);
+  await prepareRepoBrowser(join(workDir, repoFolder(repo.url)), adapter.owner?.user ?? null).catch((err: unknown) =>
     writeBrowserError(dir, message(err).replace(/^Playwright browsers could not start:\s*/, '')),
   );
   return env;
+}
+
+/* A job's own time ran out while its repository was being got ready. */
+class RepoLate extends Error {}
+
+/* Gets the repository ready until the job is called off, or until the job's own time, where it has any, runs out. */
+async function openRepoInTime(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo, workDir: string, ms: number, opening: Omit<Opening, 'signal'> & { signal?: AbortSignal }): Promise<Record<string, string>> {
+  const late = new AbortController();
+  const timer = ms > 0 ? setTimeout(() => late.abort(new DOMException('The time ran out.', 'TimeoutError')), Math.min(MAX_JOB_TIMEOUT_MS, ms)) : undefined;
+  const signal = AbortSignal.any([late.signal, ...(opening.signal ? [opening.signal] : [])]);
+  try {
+    return await openRepo(adapter, msg, repo, workDir, { ...opening, signal });
+  } catch (err) {
+    if (!late.signal.aborted || opening.signal?.aborted) throw err;
+    throw new RepoLate(`The repository was not ready within the ${msg.call ? "call's" : "turn's"} ${span(ms)}. ${message(err)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* A call has one time for its repository and its program together, so its program gets what is left of it. A turn's program
+   has the whole time the job names. */
+const programTime = (msg: JobRun, began: number) => (msg.call && msg.timeoutMs > 0 ? Math.max(1, msg.timeoutMs - (Date.now() - began)) : msg.timeoutMs);
+
+/* A call's folder goes once it ended and its answer is in hand, unless it holds work that is on no remote: that stays for a
+   person, and the node's log says where and why. */
+async function endCall(adapter: ProviderAdapter, jobId: string, dir: string, started: boolean, git: Git | undefined, log: (line: string) => void): Promise<void> {
+  const folder = callFolder(dir, jobId);
+  await withOwnFs(adapter, async own => {
+    const kept = await clearCallFolder(folder, { started, git: agentGit(folder, gitOwner(adapter), git), remove: path => own.remove(path) });
+    if (kept) log(`Kept the folder of one-shot call ${jobId} at ${folder}: ${kept}.`);
+  }).catch((err: unknown) => log(`The folder of one-shot call ${jobId} could not be removed: ${message(err)}`));
 }
 
 /* The agent's worktrees of closed tasks go before its turn starts, so their dependencies do not fill the machine's disk.
@@ -251,7 +298,7 @@ async function openRepo(repo: JobRepo, workDir: string, owner: { user: JobUser |
 async function removeCopies(adapter: ProviderAdapter, msg: JobRun, workDir: string, git: Git | undefined, log: (line: string) => void): Promise<void> {
   const repo = msg.workspace?.repo, tasks = msg.workspace?.tasks;
   if (!repo || !tasks) return;
-  const owner = { user: adapter.owner?.user ?? null, home: adapter.owner?.home ?? null };
+  const owner = gitOwner(adapter);
   const lines = await removeClosedCopies(join(workDir, repoFolder(repo.url)), workDir, tasks, owner, git).catch((err: unknown) => [`The worktrees of closed tasks stay this turn: ${message(err)}`]);
   for (const line of lines) log(line);
 }
@@ -272,7 +319,7 @@ export function tidy(event: AgentEvent, secrets: string[]): AgentEvent {
 }
 
 /* Always ends with a job.done, whatever breaks on the way. */
-export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string, { hidden = [], signal, toolsUrl, onEvent, git, beforeRun = async () => {}, untimed = false, prepareRepoBrowser = (repoDir, verifyUser) => ensureRepoBrowser(dir, repoDir, verifyUser), dependencies, dependenciesMs, log = console.log }: RunOptions = {}): Promise<JobDone> {
+export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string, { hidden = [], signal, toolsUrl, onEvent, git, beforeRun = async () => {}, untimed = false, prepareRepoBrowser = (repoDir, verifyUser) => ensureRepoBrowser(dir, repoDir, verifyUser), dependencies, dependenciesMs, log = console.log, retryPauseMs }: RunOptions = {}): Promise<JobDone> {
   /* Programs refresh their tokens during a run, so the values from before, during and after are all hidden. */
   const before = await adapter.secrets().catch(() => []);
   const repo = msg.workspace?.repo ?? null;
@@ -295,9 +342,12 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
   let started = false;
   const call = msg.call ? adapter.oneCall?.bind(adapter) ?? null : undefined;
   if (call === null) return jobDone(msg.jobId, failed(noOneCall(msg), 'agent_failed'), [...known]);
+  /* A turn people watch has no time limit; a call and every other turn have the one the job names, where it names one. */
+  const limitMs = untimed && !call ? 0 : msg.timeoutMs;
+  const began = Date.now();
   try {
     const place = await placeOfTurn(adapter, msg, dir);
-    const repoEnv = repo ? await openRepo(repo, place.workDir, { user: adapter.owner?.user ?? null, home: adapter.owner?.home ?? null }, dir, git, prepareRepoBrowser) : undefined;
+    const repoEnv = repo ? await openRepoInTime(adapter, msg, repo, place.workDir, limitMs, { dir, git, signal, prepareRepoBrowser, log, retryPauseMs }) : undefined;
     await removeCopies(adapter, msg, place.workDir, git, log);
     const placed = await placeDependencies(adapter, msg, place, { dependencies, dependenciesMs, git, signal });
     if (placed) emit({ kind: 'text', text: placed });
@@ -315,7 +365,7 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
       compactWindow: msg.compactWindow ?? null,
       ...place,
       secret: msg.secret,
-      timeoutMs: msg.timeoutMs,
+      timeoutMs: programTime(msg, began),
       signal,
       instructions: msg.instructions,
       tools,
@@ -325,13 +375,14 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
     await beforeRun();
     started = true;
     const run = (call ? call(input) : adapter.run(input)).catch((err: unknown) => err instanceof ProgramNotStarted ? notStarted(err) : failed(message(err), 'agent_failed'));
-    res = await (msg.timeoutMs === 0 || (untimed && !call) ? run : withTimeout(run, msg.timeoutMs));
+    res = await (limitMs === 0 ? run : withTimeout(run, input.timeoutMs));
     if (res.sessionId && !call) rememberSession(dir, res.sessionId, place.workDir);
   } catch (err) {
-    res = started ? failed(message(err), 'agent_failed') : notStarted(err);
+    res = started ? failed(message(err), 'agent_failed') : { ...notStarted(err), ...(err instanceof RepoLate ? { error: 'timeout' as const } : {}) };
   }
-  /* A call leaves nothing behind: what it was to keep went out in its answer, or in commits it pushed. */
-  if (call) await withOwnFs(adapter, own => own.remove(callFolder(dir, msg.jobId))).catch(() => {});
+  /* A call leaves nothing behind but work it did not push: what it was to keep went out in its answer, or in commits it
+     pushed. */
+  if (call) await endCall(adapter, msg.jobId, dir, started, git, log);
   await live;
   /* A job Hornhoof called off ends as cancelled, whatever the stopped program said. */
   if (signal?.aborted) res = { ...res, ok: false, result: 'Stopped.', error: 'cancelled' };

@@ -12,6 +12,6 @@ export async function reviewDetails(db: Db, taskId: string): Promise<Details> {
 }
 
 export async function pipelineFindings(db: Db, companyId: string, head: PipelineHead): Promise<PipelineFindings> {
-  const read = async (at: { number: number } | null) => at ? findingTurnReport(db, companyId, at.number) : null;
+  const read = async (at: { number: number } | null) => at ? findingTurnReport(db, companyId, head.departmentId, at.number) : null;
   return { current: await read(head.turn), previous: await read(head.previous), baseline: await read(head.baseline) };
 }

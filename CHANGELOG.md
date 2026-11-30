@@ -5,6 +5,26 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.8] - 2026-11-30
+
+### Fixed
+
+- A machine's nodes always reach the team's front, whatever address their container gets, and an update keeps the nodes' network clear of the computer's own routes, such as a VPN or the local network.
+
+### Changed
+
+- Each department numbers its own turns, so another department's turn no longer takes the next number.
+
+## [0.45.7] - 2026-11-30
+
+### Fixed
+
+- One-shot calls no longer fail while preparing their repository copy: large copies are no longer cut off by git's time limit, calls of one batch share one download, a copy that fails names git's error, and finished calls' folders are removed only when nothing in them is left unpushed.
+
+### Changed
+
+- A product manager sweeps the tracker once a day and checks it against what really happened, and stays out of a sub-unit; a role's own sub-unit is made only once, even when two hires happen together.
+
 ## [0.45.6] - 2026-11-30
 
 ### Fixed

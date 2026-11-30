@@ -176,7 +176,8 @@ export type DepartmentReport = {
   rows: PipelineRow[];
   tests: Required<Pick<TestsFacts, 'packages' | 'slowestFiles' | 'slowestTests' | 'overBudgetFiles' | 'overBudgetTests'>>;
 };
-export type PipelineHead = { turn: PipelineTurn; previous: PipelineTurn | null; baseline: PipelineTurn | null; turns: number[] };
+/* departmentId: the department whose turns these are, as each numbers its own; none for a removed one. */
+export type PipelineHead = { departmentId: string | null; turn: PipelineTurn; previous: PipelineTurn | null; baseline: PipelineTurn | null; turns: number[] };
 export type PipelineReport = PipelineHead & { whole: PipelineRow[]; departments: DepartmentReport[] };
 /* What one department's screen reads. No department: it had no tasks in that turn. */
 export type DepartmentPipeline = PipelineHead & { department: DepartmentReport | null };
