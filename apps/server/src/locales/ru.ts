@@ -60,7 +60,11 @@ export const ru: ServerWords = {
 
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
+    serviceTrouble: (machine, service) => `${machine}: служба ${service} не работает`,
+    mergeHoldsPrune: merge => `Слияние (${merge}) не дает очищать историю базы`,
+    silentMachine: machine => `${machine}: нет отчета`,
     nodeNotBack: machine => `${machine}: узел не вернулся после обновления`,
+    keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
     releaseCi: 'CI выпуска',

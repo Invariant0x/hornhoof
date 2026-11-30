@@ -97,6 +97,11 @@ export class LeaseHolder {
     return { term: this.held.term, kind: this.held.kind, until: this.held.sent.wall + LEASE_MS };
   }
 
+  /* Whether it still holds a lease it has not let go of, standing or run out: one that ran out is fenced at the next tick. */
+  holding(): boolean {
+    return this.held !== null;
+  }
+
   /* Whether the last write of the lease failed for a full disk. */
   full(): boolean {
     return this.diskFull;

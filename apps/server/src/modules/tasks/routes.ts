@@ -18,6 +18,7 @@ import type { Db } from '../../db/client.js';
 import { agentEvents, agents, departments, jobs, people, requests, tasks, taskWaits, turns } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
 import { copyGaveUpCards } from '../copies/gave-up.js';
+import { stuckMergeCards } from '../merge/stuck.js';
 import { copySchemaFailures } from '../copies/schema-failures.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
 import { deptName } from '../departments/templates.js';
@@ -572,6 +573,7 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
       machinesAway: machineCards(me, person, decisions.machines),
       copySchemaFailures: await copySchemaFailures(ctx, me, person),
       copyGaveUp: await copyGaveUpCards(ctx, me, person),
+      mergesStuck: await stuckMergeCards(ctx, me, person),
       machinesLow: decisions.low.filter(card => !person || person === me.id || person === card.owner?.id),
       githubLimits: await githubLimitCards(me, person, ctx),
       counts: decisions.counts,

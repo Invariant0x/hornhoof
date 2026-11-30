@@ -512,7 +512,7 @@ async function takeCurrent(tx: Tx, own: { machineId: string | null }, job: Queue
   if (await discardStaleTurns(tx, [job, ...along.map(j => ({ ...j, agentId: job.agentId }))])) return null;
   if ((await holdsMachine(tx, sending.nodeId)) || (await holdsBuiltin(tx, own, sending.builtinMachine))) return HELD;
   const node = sending.nodeId ? nodeIdentity(sending.nodeId) : builtinOf(sending.builtinMachine ?? ownMachine(own));
-  if (await holdsTurnForRoom(tx, sending.subscriptionId, node, ownMachine(own))) return HELD;
+  if (await holdsTurnForRoom(tx, sending.subscriptionId, job.agentId, node, ownMachine(own))) return HELD;
   const [row] = await tx
     .update(jobs)
     .set({ ...sending, requestedPrompt: job.prompt, status: 'running', startedAt: new Date() })
