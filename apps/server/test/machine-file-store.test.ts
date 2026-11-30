@@ -163,6 +163,19 @@ describe('the departments each machine works for', () => {
     expect([named(hers.departments, [sales, marketing]), hers.withoutMachine]).toEqual([['Sales'], []]);
   });
 
+  it('counts a tick of any department on the machine of someone who sees the whole company: the CEO, or one given all of it', async () => {
+    const s = await stand();
+    const [sales, marketing] = [await department(s, 'Sales'), await department(s, 'Marketing')];
+    const ceos = await s.worker('ceos');
+    const elis = await s.worker('elis', { personId: s.eliId });
+    expect((await s.set(ceos, { departments: [sales] })).json().departments).toEqual([sales]);
+    const eliSet = await s.set(elis, { departments: [marketing] }, as(s.eli));
+    expect([eliSet.statusCode, eliSet.json().departments]).toEqual([200, [marketing]]);
+    const listed = await s.list();
+    expect(listed.machines.filter(m => [ceos, elis].includes(m.id)).map(m => m.departmentsIdle)).toEqual([[], []]);
+    expect(named(listed.withoutMachine, [sales, marketing])).toEqual([]);
+  });
+
   it('lets only someone who has the department itself tick it: a team of it or a product of it is not enough', async () => {
     const s = await stand();
     const sales = await department(s, 'Sales');
