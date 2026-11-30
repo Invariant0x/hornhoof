@@ -232,7 +232,7 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
   return {
     take: (kind, until, sync = 'alone', term) => takeLease(sql, opts.machineId, fence, kind, until, sync, term),
     async renew(term, kind, until, ending, sync, timeoutMs) {
-      const by = deadline(timeoutMs);
+      const by = deadline({ timeoutMs });
       const { rows } = await sql.query(RENEW, [term.number, term.machine, term.split, kind, until, sync ?? null], askUntil(by));
       if (rows.length === 0) return false;
       if (ending) await endSessions(by);
@@ -297,7 +297,7 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
      query. Never 0, which pg reads as no limit at all. */
   const run = async <R>(text: string, params: unknown[] | undefined, by: number | null): Promise<{ rows: R[] }> => {
     const left = (): number => msLeft(by, timeoutMs);
-    if (timeUp(by)) throw outOfTime();
+    refuseWhenUp(by);
     try {
       const client = await connected(left());
       const statement: pg.QueryConfig & { query_timeout: number } = { text, values: params, query_timeout: left() };
@@ -310,7 +310,7 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
   };
   return {
     query<R = Record<string, unknown>>(text: string, params?: unknown[], ask?: Ask): Promise<{ rows: R[] }> {
-      const by = deadline(ask?.timeoutMs);
+      const by = deadline(ask);
       const answer = last.then(() => run<R>(text, params, by));
       last = answer.catch(() => {});
       return inTime(answer, by);
@@ -324,13 +324,16 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
 
 const outOfTime = (): Error => new Error('Query read timeout: the time this statement was given ran out');
 
-/* When a time of ms from now is up, by the monotonic clock; null when no time was given. */
-const deadline = (ms: number | undefined): number | null => (ms === undefined ? null : performance.now() + ms);
+/* When the time asked from now is up, by the monotonic clock; null when no time was given. */
+const deadline = (ask: Ask | undefined): number | null => (ask?.timeoutMs === undefined ? null : performance.now() + ask.timeoutMs);
 /* What is left until by, as a statement's own time; none when no time was given. */
 const askUntil = (by: number | null): Ask | undefined => (by === null ? undefined : { timeoutMs: by - performance.now() });
 /* What is left until by, never 0, which pg reads as no limit at all; the timeout as given when there is no by. */
 const msLeft = (by: number | null, given: () => number): number => (by === null ? given() : Math.max(1, Math.ceil(by - performance.now())));
-const timeUp = (by: number | null): boolean => by !== null && performance.now() >= by;
+/* A statement whose time is already up by its turn is not sent at all. */
+const refuseWhenUp = (by: number | null): void => {
+  if (by !== null && performance.now() >= by) throw outOfTime();
+};
 
 /* The answer, or a refusal once by passes: a query still waiting for the one before it is never waited for past its
    time. One that runs then ends by its own timeouts and drops its connection. Without a by, the answer as it comes. */
