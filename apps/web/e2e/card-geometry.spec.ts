@@ -123,6 +123,7 @@ function machine(lang: Lang, state: string): MachineView {
     load: offline ? null : { cpus: 16, load: 1, memFree: 7.3 * GIB, memTotal: 15.3 * GIB, jobs: 0, tests: 0, cpuModel: 'AMD Ryzen 9 7950X', diskFree: gb(problem ? 4.1 : 66.4), diskTotal: gb(485.3), disk: disk(problem) },
     folders: [{ plan: 's-claude', bytes: gb(14.6) }],
     lendsTests: true, running: { agents: agents(groups), parts },
+    silentSince: state === 'silent' ? ago(6 * 24 * 60) : null,
     programs: [{ id: 'claude', version: '2.1.332', updating: false, failed: false }, { id: 'codex', version: '0.172.0', updating: false, failed: false }, { id: 'kimi', version: '1.9.4', updating: false, failed: false }],
     otherBuild: problem ? { server: '9c9eab5d41', nodes: ['3f2a1b9c07'] } : null,
     core: { webPort: 4600, path: 'direct' }, keepsBackups: true, heldBackups: 3,
@@ -276,6 +277,17 @@ for (const shot of shots()) {
     await shoot(page, card, shotPath(info, `${nameOf(shot)}.png`));
     expect(await broken(card)).toEqual([]);
     expect(errors).toEqual([]);
+  });
+}
+
+/* The mark of a machine whose reports stopped stands in the new head, which the mockup does not draw. */
+for (const [lang, width] of [['en', 1440], ['ru', 375]] as const) {
+  test(`the head of a machine whose reports stopped, ${lang} ${width}`, async ({ page }, info) => {
+    const card = await opened(page, { card: 'machine', tab: 'people', state: 'silent', lang, width });
+    const since = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(-6, 'day');
+    await expect(card.locator('.cv-head').getByText(messages[lang].machines.noReport(since), { exact: true })).toBeVisible();
+    expect(await broken(card)).toEqual([]);
+    await shoot(page, card, shotPath(info, `machine-people-silent-${lang}-${width}.png`));
   });
 }
 
