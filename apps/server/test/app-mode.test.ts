@@ -14,7 +14,7 @@ import { startTimers } from '../src/modules/agents/timers.js';
 import { agentSqlFollowsMode, AppMode, modeGate, refusalOf, whileLeading } from '../src/modules/keeper/app-mode.js';
 import { NODE_STALE_MS } from '../src/modules/nodes/nodes.js';
 import { freshState, KEEPER_FILE, readKeeperState, writeKeeperState, type KeeperState, type Mode } from '../src/modules/keeper/state.js';
-import { as, connectNode, listen, setUpCompany, statements, testApp, TUNNEL, until, viaLink } from './helpers.js';
+import { as, connectNode, listen, nextOf, setUpCompany, statements, testApp, TUNNEL, until, viaLink } from './helpers.js';
 
 const NOW = 1_700_000_000_000;
 const NODE_KEY = 'k'.repeat(40);
@@ -708,6 +708,24 @@ async function companyWithNode(app: FastifyInstance) {
 }
 type CompanyWithNode = Awaited<ReturnType<typeof companyWithNode>>;
 
+/* The CEO's browser on the orchestrator's terminal, which runs on the built-in node. */
+async function terminalOn(app: FastifyInstance) {
+  const url = await listen(app);
+  const ceo = await setUpCompany(app);
+  const builtin = await connectNode(url, NODE_KEY);
+  builtin.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], terminals: true });
+  await until(async () => (await app.inject({ url: '/api/agents/orchestrator/events', ...as(ceo) })).json().state?.ready === true);
+  const screen = new WebSocket(url.replace('/api/nodes/socket', '/api/agents/orchestrator/terminal?cols=100&rows=30'), { headers: { cookie: `hh_session=${ceo}` } });
+  await new Promise((opened, failed) => {
+    screen.once('open', opened);
+    screen.once('error', failed);
+  });
+  onTestFinished(() => screen.close());
+  await nextOf(builtin, 'term.open');
+  const type = (data: string) => screen.send(JSON.stringify({ type: 'input', data }));
+  return { builtin, type };
+}
+
 describe('the app behind a keeper', () => {
   it('answers only health while off', async () => {
     const { app, config } = await appWithKeeper();
@@ -817,6 +835,34 @@ describe('the app behind a keeper', () => {
     node.ws.ping();
     expect(await answer).toBe('pong');
     expect(node.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  /* Keys go to a node only from an app that leads: else they would act past the checks of the machine that leads. */
+  it('passes no key a person types out of lead to the node, and drops it when its keeper stops saying it is on the way back', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const { builtin, type } = await terminalOn(app);
+    say('read', { rejoin: true });
+    await reaches('read');
+    type('rm -rf work\r');
+    /* The server goes to another machine. */
+    say('read');
+    expect(await builtin.closed).toBe(1012);
+    const sent: string[] = [];
+    while (builtin.queued()) sent.push((await builtin.next()).type);
+    expect(sent).not.toContain('term.input');
+  });
+
+  it('holds the keys typed on a short way back to lead and passes them on in order once it leads again', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const { builtin, type } = await terminalOn(app);
+    say('read', { rejoin: true });
+    await reaches('read');
+    type('one');
+    type('two\r');
+    say('lead');
+    await reaches('lead');
+    expect(await nextOf(builtin, 'term.input')).toMatchObject({ data: 'one' });
+    expect(await nextOf(builtin, 'term.input')).toMatchObject({ data: 'two\r' });
   });
 
   /* Coming back to lead, the app ends the connections of a run before that nothing holds any more. One whose socket it
