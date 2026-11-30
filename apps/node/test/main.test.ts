@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir, uptime } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import { HELLO_IDS_BEFORE_ACKS, parseNodeMessage, parseTestEnvironment } from '@
 import { readTestEnvironment } from '../src/test-environment.js';
 import { DEFAULT_BACKOFF } from '../src/connection.js';
 import { buildOf, runNode } from '../src/main.js';
+import { KEPT_LOG_MS, keepLog } from '../src/kept-logs.js';
 import type { MachineLoad } from '../src/load.js';
 import { prepareNodeStop } from '../src/lifecycle.js';
 import { Outbox } from '../src/outbox.js';
@@ -217,6 +218,27 @@ describe('reporting the node lifecycle', () => {
     server.send({ type: 'node.log.read', requestId: '0b7c6d4e-1f2a-4b3c-8d9e-0f1a2b3c4d5e' });
     await server.wait(() => server.received.some(m => m.type === 'node.log'));
     expect(server.received.find(m => m.type === 'node.log')).toMatchObject({ requestId: '0b7c6d4e-1f2a-4b3c-8d9e-0f1a2b3c4d5e', log: expect.stringContaining('Node started at') });
+  });
+
+  /* #2298: the logs the node keeps of its containers an update replaced, from the newest, a part at a time. A log past its
+     time goes as the node starts, whether or not Hornhoof asks. */
+  it('gives Hornhoof a log it kept of a container of its own when asked for it, and lets one past its time go as it starts', async () => {
+    const server = await fakeServer();
+    const dir = nodeDir(server.url);
+    const logs = join(dir, 'logs');
+    keepLog(logs, { container: 'hornhoof-claude-1c07dac4-old-7', text: 'Old node line.', secrets: [], now: Date.now() - KEPT_LOG_MS - 1 });
+    keepLog(logs, { container: 'hornhoof-claude-1c07dac4-old-9', text: 'Node line one.\nNode line two.', secrets: [], now: Date.now() - 60_000 });
+    const node = await runNode({ dir, adapter, log: () => {} });
+    onTestFinished(() => node.stop());
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+    expect(readdirSync(logs)).toHaveLength(1);
+
+    server.send({ type: 'node.log.read', requestId: '0b7c6d4e-1f2a-4b3c-8d9e-0f1a2b3c4d5e', saved: { index: 1 } });
+    server.send({ type: 'node.log.read', requestId: '1c8d7e5f-2a3b-4c4d-9e0f-1a2b3c4d5e6f', saved: { index: 2 } });
+    await server.wait(() => server.received.filter(m => m.type === 'node.log').length === 2);
+    const [newest, none] = server.received.filter(m => m.type === 'node.log');
+    expect(newest).toMatchObject({ requestId: '0b7c6d4e-1f2a-4b3c-8d9e-0f1a2b3c4d5e', saved: { count: 1, log: { container: 'hornhoof-claude-1c07dac4-old-9', from: 0, text: 'Node line one.\nNode line two.' } } });
+    expect(none).toMatchObject({ requestId: '1c8d7e5f-2a3b-4c4d-9e0f-1a2b3c4d5e6f', saved: { count: 1, log: null } });
   });
 });
 

@@ -68,4 +68,69 @@ describe('the orchestrator looks at Hornhoof from outside', () => {
     expect(read.text).toContain('dev-mac');
     expect(read.text).toContain('Connected.');
   });
+
+  /* #2298: before the updater replaces a node's container, the node keeps the tail of that container's log in its volume.
+     The orchestrator reads it through the node, by the node's id or by the name of its container. */
+  it("reads a log a node kept of a container of its own an update replaced, by the container's name, and further back", async () => {
+    const c = await company();
+    const box = await c.machine(c.ceo, 'dev-mac');
+    const call = await orchestrator(c);
+    const name = `hornhoof-claude-${box.nodeId.slice(0, 8)}`;
+    const kept = { at: '2026-11-30T19:00:00.000Z', container: `${name}-old-4242`, size: 5000 };
+
+    const asked = call('logs', { node: name, saved: 1 });
+    const ask = await nextOf(box.node, 'node.log.read');
+    expect(ask.saved).toEqual({ index: 1 });
+    box.node.send({ type: 'node.log', requestId: ask.requestId, log: '', saved: { count: 2, log: { ...kept, from: 4000, text: 'Agent f7863b74 (claude): live words were not delivered: no turn is running.' } } });
+    const read = await asked;
+    expect(read.error).toBe(false);
+    for (const said of ['dev-mac', `${name}-old-4242`, '1 of 2', '2026-11-30T19:00:00.000Z', 'no turn is running', 'before: 4000']) expect(read.text).toContain(said);
+
+    const back = call('logs', { node: box.nodeId, saved: 1, before: 4000 });
+    const again = await nextOf(box.node, 'node.log.read');
+    expect(again.saved).toEqual({ index: 1, before: 4000 });
+    box.node.send({ type: 'node.log', requestId: again.requestId, log: '', saved: { count: 2, log: { ...kept, from: 0, text: 'Node started at 2026-11-30T17:00:00.000Z.' } } });
+    expect((await back).text).toContain('Node started at 2026-11-30T17:00:00.000Z.');
+  });
+
+  it('says so when the node keeps no such log, or runs a build that keeps none', async () => {
+    const c = await company();
+    const box = await c.machine(c.ceo, 'dev-mac');
+    const call = await orchestrator(c);
+
+    const none = call('logs', { node: box.nodeId, saved: 3 });
+    const ask = await nextOf(box.node, 'node.log.read');
+    box.node.send({ type: 'node.log', requestId: ask.requestId, log: '', saved: { count: 1, log: null } });
+    expect(await none).toMatchObject({ error: true, text: expect.stringContaining('keeps 1') });
+
+    const old = call('logs', { node: box.nodeId, saved: 1 });
+    const asked = await nextOf(box.node, 'node.log.read');
+    box.node.send({ type: 'node.log', requestId: asked.requestId, log: 'Node started at 2026-11-16T10:00:00.000Z.' });
+    const answer = await old;
+    expect(answer.error).toBe(true);
+    expect(answer.text).toContain('older');
+    expect(answer.text).not.toContain('Node started');
+  });
+
+  it('gives no log of a node this company does not have, and none to an employee whom the live log is not for', async () => {
+    const c = await company();
+    const box = await c.machine(c.ceo, 'dev-mac');
+    const asks: { saved?: unknown }[] = [];
+    box.node.ws.on('message', data => {
+      const m = JSON.parse(String(data)) as { type: string; saved?: unknown };
+      if (m.type === 'node.log.read') asks.push(m);
+    });
+    const call = await orchestrator(c);
+    for (const node of [randomUUID(), 'hornhoof-claude-00000000', '../../etc']) expect((await call('logs', { node, saved: 1 })).error).toBe(true);
+    const worker = (await c.turn(c.bruno)).call;
+    const tried = await worker('logs', { node: box.nodeId, saved: 1 }).catch((err: unknown) => ({ error: true, text: String(err) }));
+    expect(tried.error).toBe(true);
+
+    /* The node hears its asks in order: the live log asked now is the first it hears of. */
+    const live = call('logs', { node: box.nodeId });
+    const ask = await nextOf(box.node, 'node.log.read');
+    box.node.send({ type: 'node.log', requestId: ask.requestId, log: 'Connected.' });
+    expect((await live).text).toContain('Connected.');
+    expect(asks).toEqual([expect.not.objectContaining({ saved: expect.anything() })]);
+  });
 });
