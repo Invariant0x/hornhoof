@@ -50,13 +50,21 @@ async function taskTurn(c: Awaited<ReturnType<typeof plan>>, agentId: string, wo
 
 const urgentTurn = (c: Awaited<ReturnType<typeof plan>>, agentId: string) => taskTurn(c, agentId, { urgent: true });
 
-/* One place on the plan, taken, and two employees to wait for it. */
+/* One place on the plan, taken, and three employees to wait for it. */
 async function onePlace() {
   const c = await plan();
   expect((await c.patch(1)).statusCode).toBe(200);
-  const [busy, first, second] = await c.team(3);
+  const [busy, first, second, third] = await c.team(4);
   const active = await c.turn(busy!.id);
-  return { c, active, first: first!, second: second! };
+  return { c, active, first: first!, second: second!, third: third! };
+}
+
+/* An urgent turn of the employee's that cannot be sent: its task changes once it waits. */
+async function stuckTurn(c: Awaited<ReturnType<typeof plan>>, agentId: string, change: (taskId: string) => Promise<Partial<typeof tasks.$inferInsert>>) {
+  const id = await urgentTurn(c, agentId);
+  const taskId = (await c.jobOf(id)).taskId!;
+  await c.db.update(tasks).set(await change(taskId)).where(eq(tasks.id, taskId));
+  return id;
 }
 
 it('starts four concurrent turns by default and reports why the fifth waits', async () => {
@@ -143,38 +151,31 @@ it('ranks equally urgent employees by the oldest turn of that urgency, not by th
   expect(await c.statuses(turns)).toEqual(['queued', 'running', 'queued', 'queued']);
 });
 
-it.each<{ name: string; change: (c: Awaited<ReturnType<typeof plan>>, taskId: string) => Promise<Partial<typeof tasks.$inferInsert>> }>([
-  { name: 'closed', change: async () => ({ status: 'done' }) },
-  { name: 'paused', change: async (c, root) => ({ paused: { at: new Date().toISOString(), reason: 'Later.', by: { personId: c.sub.ownerPersonId! }, root } }) },
-  { name: 'waiting for another task', change: async c => {
+it.each<{ name: string; stuck: (c: Awaited<ReturnType<typeof plan>>, agentId: string) => Promise<string> }>([
+  { name: 'on a closed task', stuck: (c, agentId) => stuckTurn(c, agentId, async () => ({ status: 'done', closedAt: new Date() })) },
+  { name: 'on a paused task', stuck: (c, agentId) => stuckTurn(c, agentId, async root => ({ paused: { at: new Date().toISOString(), reason: 'Later.', by: { personId: c.sub.ownerPersonId! }, root } })) },
+  { name: 'on a task that comes after an open one', stuck: (c, agentId) => stuckTurn(c, agentId, async () => {
     const [before] = await c.db.insert(tasks).values({ companyId: c.companyId, departmentId: c.dev.id, number: ++taskNumber, title: 'Earlier work' }).returning();
     return { after: [before!.id] };
+  }) },
+  { name: 'held back to a later time', stuck: async (c, agentId) => {
+    const id = await taskTurn(c, agentId, { urgent: true }, 'The checks passed.');
+    await c.db.update(jobs).set({ notBefore: new Date(Date.now() + 3_600_000) }).where(eq(jobs.id, id));
+    return id;
   } },
-])('does not rank an employee by an urgent turn whose task is $name, and leaves that turn waiting', async ({ change }) => {
-  const { c, active, first, second } = await onePlace();
+])('ranks an employee by an urgent turn that can go, not by an older one $name, which stays waiting', async ({ stuck }) => {
+  const { c, active, first, second, third } = await onePlace();
   const low = await taskTurn(c, first.id, { priority: 'low' });
+  const older = await stuck(c, first.id);
   const normal = await c.turn(second.id);
-  const urgent = await urgentTurn(c, first.id);
-  const turns = [low, normal, urgent];
+  const urgent = await urgentTurn(c, second.id);
+  const newer = await urgentTurn(c, first.id);
+  const high = await taskTurn(c, third.id, { priority: 'high' });
+  const turns = [low, older, normal, urgent, newer, high];
   await c.arrived(turns);
-  const taskId = (await c.jobOf(urgent)).taskId!;
-  await c.db.update(tasks).set(await change(c, taskId)).where(eq(tasks.id, taskId));
 
   await c.finish(active);
-  expect(await c.statuses(turns)).toEqual(['queued', 'running', 'queued']);
-});
-
-it('does not rank an employee by an urgent turn that waits for its time', async () => {
-  const { c, active, first, second } = await onePlace();
-  const low = await taskTurn(c, first.id, { priority: 'low' });
-  const normal = await c.turn(second.id);
-  const report = await taskTurn(c, first.id, { urgent: true }, 'The checks passed.');
-  const turns = [low, normal, report];
-  await c.arrived(turns);
-  expect((await c.jobOf(report)).notBefore!.getTime()).toBeGreaterThan(Date.now());
-
-  await c.finish(active);
-  expect(await c.statuses(turns)).toEqual(['queued', 'running', 'queued']);
+  expect(await c.statuses(turns)).toEqual(['queued', 'queued', 'running', 'queued', 'queued', 'queued']);
 });
 
 it('does not rank an employee by an urgent turn held by the share set for tasks', async () => {
