@@ -193,6 +193,36 @@ it('does not rank an employee by an urgent turn held by the share set for tasks'
   expect(await c.statuses(turns)).toEqual(['running', 'queued', 'queued']);
 });
 
+/* At the plan's limit only an empty start, which opens the saved program, may go. */
+it("does not rank an employee by an urgent turn held by the plan's limit", async () => {
+  const { c, active, first, second } = await onePlace();
+  const start = async (agentId: string) => (await c.db.insert(jobs).values({ companyId: c.companyId, subscriptionId: c.sub.id, agentId, kind: 'conversation', prompt: '', timeoutMs: 1000 }).returning())[0]!.id;
+  const urgent = await urgentTurn(c, first.id);
+  const earlier = await start(second.id);
+  const later = await start(first.id);
+  const turns = [urgent, earlier, later];
+  await c.arrived(turns);
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  await c.db.update(subscriptions).set({ limits: { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt }] }, limitsUpdatedAt: new Date() }).where(eq(subscriptions.id, c.sub.id));
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['queued', 'running', 'queued']);
+});
+
+/* An employee switched off sends only what people wrote to it. */
+it('does not rank a switched-off employee by an urgent task turn', async () => {
+  const { c, active, first, second } = await onePlace();
+  const earlier = await c.turn(second.id);
+  const later = await c.turn(first.id);
+  const urgent = await urgentTurn(c, first.id);
+  const turns = [earlier, later, urgent];
+  await c.arrived(turns);
+  await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, first.id));
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['running', 'queued', 'queued']);
+});
+
 it.each([
   /* The first turn takes the waiting inbox turn along. */
   { name: 'unread letters', unread: true, expected: ['running', 'done', 'queued'] },
