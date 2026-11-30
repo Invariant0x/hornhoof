@@ -5,6 +5,16 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.5] - 2026-11-30
+
+### Fixed
+
+- A plan and a machine show one status each, online or offline, from the node's live check, and a turn running on a plan proves it online. The 5 hours and 7 days limits always show a number, with a short note of its age when the last reading is old, and the Machines column shows only machine names.
+
+### Changed
+
+- A department's task files are kept on that department's machines, with copies on other machines, and a department's key reaches only a machine whose owner sees the whole company.
+
 ## [0.45.4] - 2026-11-30
 
 ### Fixed
