@@ -244,7 +244,7 @@ The focus of `.btn` is set in `theme.css:81`. It has not been checked on a pictu
 | Class | Meaning and token | Source |
 |---|---|---|
 | `.status.active`, `.status.ready` | Good: `--ok` | `screens/Machines.tsx`, `screens/Subscriptions.tsx` |
-| `.status.invited`, `.status.needs_login`, `.status.needs_setup`, `.status.waiting_machine`, `.status.limit` | Wait or act: `--amber-ink` | `screens/People.tsx`, `screens/Subscriptions.tsx` |
+| `.status.invited`, `.status.needs_login`, `.status.needs_setup`, `.status.waiting_machine` | Wait or act: `--amber-ink` | `screens/People.tsx`, `screens/Subscriptions.tsx` |
 | `.status.offline` | Off: `--muted` | `screens/Subscriptions.tsx` |
 | `.where-machine` | A plan's machine in the subscriptions list: its name after a 7 px dot, `--ok` while the machine is online (`.dot.online`), `--idle` while it is offline | `screens/Subscriptions.tsx` |
 | `.badge` | Small mark, `--pink-ink`; `.badge.lead` `--btn` fill; `.badge.old` and `.badge.head` `--amber-ink`; `.badge.required` `--cyan-ink` | `screens/Machines.tsx`, `screens/People.tsx`, `ui/StaffCard.tsx` |

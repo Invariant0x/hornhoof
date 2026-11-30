@@ -3515,7 +3515,6 @@ th.k-prio .sorth { white-space: nowrap; }
 .dt[data-fit="entries"] td[data-label] > .cell-lim { flex: 1; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; }
 .dt[data-fit="entries"] .cell-lim .bar { inline-size: 64px; }
 
-.until { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); white-space: normal; }
 .card-t h3, .blk h4, .dg-h h5 { margin: 0; }
 .g-f, .run-count { margin: 0; }
 .plist li > .pm, .plist li > .mc { margin-top: 3px; }
@@ -3525,7 +3524,6 @@ th.k-prio .sorth { white-space: nowrap; }
 .fl { color: var(--cyan); }
 .marks { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .marks .dim { opacity: .4; }
-.status.limit { color: var(--amber-ink); border-color: currentColor; }
 .sel { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) { .ag.on { animation: none; } }
 

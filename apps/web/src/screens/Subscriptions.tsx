@@ -80,14 +80,12 @@ function accountEmail(s: SubView): string | null {
 /* The shares of a plan's limits tasks may be given. */
 const SHARES = [90, 80, 70, 60, 50];
 
-const STATUS_ORDER = ['offline', 'needs_login', 'needs_setup', 'limit', 'waiting_machine', 'ready'];
+const STATUS_ORDER = ['offline', 'needs_login', 'needs_setup', 'waiting_machine', 'ready'];
 
-function SubscriptionStatus({ sub, now, showUntil = false }: { sub: SubView; now: number; showUntil?: boolean }) {
+function SubscriptionStatus({ sub }: { sub: SubView }) {
   const t = useT();
-  const { language } = useLanguage();
-  const state = stateOf(sub, now);
-  const at = showUntil && state === 'limit' ? clock(language, limitStateNow(sub, sub.limits, now).resetsAt) : null;
-  return <><span className={`status ${state}`}>{state === 'limit' ? t.subs.limitReached(null) : t.subs.states[state]}</span>{at && <small className="until">{t.cards.until(at)}</small>}</>;
+  const state = stateOf(sub);
+  return <span className={`status ${state}`}>{t.subs.states[state]}</span>;
 }
 
 /* How the connection is paid, as a sign by its name; its words are its name and tooltip. */
@@ -121,7 +119,7 @@ function subscriptionColumns(t: Messages, now: number): TableColumn<SubView>[] {
   return [
     { key: 'name', label: t.subs.columns.subscription, direction: 1, value: s => [shortName(t, s), s.owner.name], cell: s => <SubscriptionName sub={s} /> },
     { key: 'owner', label: t.tables.owner, direction: 1, value: s => s.owner.name, cell: s => s.owner.name },
-    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(stateOf(s, now)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} now={now} showUntil /> },
+    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(stateOf(s)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} /> },
     { key: 'serves', label: t.tables.serves, direction: 1, value: s => [s.place.kind === 'company' ? 0 : 1, s.place.name], cell: s => s.place.kind === 'company' ? t.people.wholeCompany : s.place.name },
     { key: 'machines', label: t.subs.columns.machine, direction: -1, value: s => s.kind === 'api_key' ? null : s.machines.length, cell: s => <MachinesCell sub={s} /> },
     ...['five_hour', 'seven_day'].map(key => limitColumn(t, now, key)),
@@ -162,12 +160,14 @@ function hostContactLine(t: Messages, language: Language, machines: SubView['mac
   return t.cards.notes.offline(host?.hostname ?? '');
 }
 
-/* What the head of the card says under the state: until when a plan at its limit waits, or where an offline plan waits. */
+/* What the head of the card says under the state: until when a plan at its limit waits, or where an offline plan waits.
+   Only a reading still current stops a plan. */
 function stateLine(t: Messages, language: Language, s: SubView, now: number): string | null {
-  const state = stateOf(s, now);
+  const state = stateOf(s);
   if (state === 'offline') return hostContactLine(t, language, s.machines);
-  if (state !== 'limit') return null;
+  if (state !== 'ready' || s.kind !== 'personal') return null;
   const limit = limitStateNow(s, s.limits, now);
+  if (!limit.reached) return null;
   const at = clock(language, limit.resetsAt);
   const duration = resetDurationAt(t, limit.resetsAt, now);
   return at && duration ? t.cards.notes.limit(at, duration) : t.cards.notes.limitUnknown;
@@ -202,13 +202,13 @@ function PlanAccount({ sub: s }: { sub: SubView }) {
   ]} /></Part>;
 }
 
-function subscriptionFilters(t: Messages, now: number, subs: SubView[]): FilterGroup<SubView>[] {
-  const labels: Record<string, string> = { ...t.subs.states, limit: t.subs.limitReached(null) };
+function subscriptionFilters(t: Messages, subs: SubView[]): FilterGroup<SubView>[] {
+  const labels: Record<string, string> = t.subs.states;
   const groups: FilterGroup<SubView>[] = [
     { key: 'pay', label: t.subs.payFilter, values: s => [s.kind], text: kind => t.subs.pay[kind as SubView['kind']] ?? kind, mark: kind => <PayIcon kind={kind as SubView['kind']} /> },
     providerFilter(t.tables.provider, s => [s.provider]),
     { key: 'owner', label: t.tables.owner, values: s => [s.owner.id], text: id => subs.find(s => s.owner.id === id)?.owner.name ?? id },
-    { key: 'status', label: t.tables.status, values: s => [stateOf(s, now)], text: value => labels[value] ?? value },
+    { key: 'status', label: t.tables.status, values: s => [stateOf(s)], text: value => labels[value] ?? value },
   ];
   /* Each group starts with All, as the Type one does. */
   return groups.map(group => ({ ...group, all: t.tables.all }));
@@ -572,7 +572,7 @@ function SubscriptionDetails({ sub: s, me, controls, now }: PlanProps & { now: n
   const { language } = useLanguage();
   return (
     <CardFrame label={`${subName(t, s)}, ${s.owner.name}`} accent={s.isOrchestrator}
-      head={<CardHead mark={<ProviderMark provider={s.provider} protocol={s.api?.protocol} />} name={shortName(t, s)} sign={<KindSign kind={s.kind} />} under={s.isOrchestrator && t.subs.orchestrator} state={<SubscriptionStatus sub={s} now={now} />} line={stateLine(t, language, s, now)} />}
+      head={<CardHead mark={<ProviderMark provider={s.provider} protocol={s.api?.protocol} />} name={shortName(t, s)} sign={<KindSign kind={s.kind} />} under={s.isOrchestrator && t.subs.orchestrator} state={<SubscriptionStatus sub={s} />} line={stateLine(t, language, s, now)} />}
       extra={<PlanExtra sub={s} controls={controls} now={now} />}>
       {needsFix(s, controls.note) ? <>
         <PlanFix sub={s} me={me} controls={controls} />
@@ -789,7 +789,7 @@ export function Subscriptions({ me, onHome }: { me: Me; onHome?: () => void }) {
           name={s => subName(t, s)}
           initialSort={{ key: 'status', direction: 1 }}
           search={plansSearch(t, language)}
-          filters={subscriptionFilters(t, now, plans)}
+          filters={subscriptionFilters(t, plans)}
           card={s => <SubscriptionDetails sub={s} me={me} now={now} controls={{
             command: commands ? commandForPlan(commands, s, now) : undefined,
             test: tests[s.id], asking: confirm === s.id,

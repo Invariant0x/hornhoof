@@ -270,6 +270,19 @@ describe('Machines', () => {
     expect(within(card('build-box')).getByText('Nothing, the machine is offline.')).toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'Offline', 'Last seen 5 minutes ago'],
+    ['ru', 'Не в сети', 'Была в сети 5 минут назад'],
+  ])('says in %s that a machine is offline in its row, with when it was last seen in the hint', async (language, state, seen) => {
+    localStorage.setItem('hh-lang', language);
+    fixedAt();
+    lists();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const row = await screen.findByRole('row', { name: 'build-box' });
+    expect(within(row).getByText(state)).toHaveAttribute('title', seen);
+    expect(row).not.toHaveTextContent(seen);
+  });
+
   it('says unknown for what an offline or older machine has not told', async () => {
     fixedAt();
     lists();

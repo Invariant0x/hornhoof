@@ -922,7 +922,7 @@ export const ru: Messages = {
     resetsIn: duration => `до сброса ${duration}`,
     usedAndReset: (share, reset) => `${share}, ${reset}`,
     usedAgo: (share, age) => `${share}, ${age}`,
-    ago: { minutes: n => `${n} мин назад`, hours: n => `${n} ч назад`, days: n => `${n} дн назад` },
+    ago: { minutes: n => `${n} мин назад`, hours: n => `${n} ч назад`, days: n => `${n} дн. назад` },
     readAt: at => `Последнее измерение ${at}`,
     noReading: 'Измерений еще не было',
     groupLimits: group => `Лимиты: ${group}`,

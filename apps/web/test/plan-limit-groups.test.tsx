@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { Limits, RunningAgent, SubView } from '../src/types';
 import { LimitCell, LimitMeters } from '../src/ui/PlanLimits';
-import { limitState, stateOf, windowUsage } from '../src/ui/subscription';
+import { limitState, limitStateNow, stateOf, windowUsage } from '../src/ui/subscription';
 import { ME, RUNNING_AGENTS, SUBS } from './api-mock';
 import { lists, openAll, openCards, rowOf, waitFor } from './subscriptions-helpers';
 
@@ -57,12 +57,14 @@ describe('a plan that keeps its limits by model group', () => {
     }
   });
 
-  it('is ready while one group has room, and at its limit only while every group is, until the first starts over', () => {
+  it('has room while one group has room, and is at its limit only while every group is, until the first starts over, staying online', () => {
     const now = Date.parse('2099-11-19T20:00:00.000Z');
-    expect(stateOf(AGY, now)).toBe('ready');
+    expect(limitStateNow(AGY, AGY.limits, now).reached).toBe(false);
     const geminiOut = { ...GEMINI, status: 'rejected' as const, windows: [{ name: 'seven_day', utilization: 1, resetsAt: '2099-11-23T00:00:00.000Z' }] };
     const allOut: Limits = { ...GROUPED, groups: [geminiOut, OTHERS] };
-    expect(stateOf({ ...AGY, limits: allOut }, now)).toBe('limit');
+    expect(limitStateNow(AGY, allOut, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
+    /* A limit is no state of the plan: it stays online, and its limits and card say it waits. */
+    expect(stateOf({ ...AGY, limits: allOut })).toBe('ready');
     expect(limitState(allOut, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
     /* A plan with one limit for all reads as before. */
     expect(limitState({ status: 'rejected', windows: OTHERS.windows }, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });

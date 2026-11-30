@@ -5,7 +5,7 @@ import { onlineIn, subViews } from '../src/modules/subscriptions/views.js';
 import { failureCompany } from './failure-company.js';
 
 const MINUTE = 60_000;
-type Turn = { status?: (typeof JOB_STATUSES)[number]; kind?: (typeof JOB_KINDS)[number] };
+type Turn = { status?: (typeof JOB_STATUSES)[number]; kind?: (typeof JOB_KINDS)[number]; nodeId?: string | null };
 
 /* A hub no node is connected to, each away this long. */
 const awayFor = (ms: number) => onlineIn({ isOnline: () => false, builtins: () => [], awaySince: () => Date.now() - ms }, { machineId: null });
@@ -41,6 +41,13 @@ describe('whether a plan is online', () => {
   it.each<Turn>([{ status: 'queued' }, { status: 'done' }, { kind: 'tools' }])('is not proved by what is no running turn: %o', async over => {
     const c = await planOnMachine();
     await c.turn(over);
+    expect(await shown(c, awayFor(MINUTE))).toEqual({ plan: false, machines: [false] });
+  });
+
+  /* Clearing a plan's nodes leaves its turns with none: such a turn runs nowhere, though this server's own node is there. */
+  it('is not proved by a turn of a plan that names no node', async () => {
+    const c = await planOnMachine();
+    await c.turn({ nodeId: null });
     expect(await shown(c, awayFor(MINUTE))).toEqual({ plan: false, machines: [false] });
   });
 

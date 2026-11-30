@@ -51,12 +51,12 @@ export function limitState(limits: Limits | null, now: number, updatedAt?: strin
 /* Whether these limits of the plan, as a whole or of one group, stop it now: only a reading still current can. */
 export const limitStateNow = (s: Pick<SubView, 'limitsUpdatedAt'>, limits: Limits | null, now: number) => limitState(limits, now, snapshotAt(s, now));
 
-/* Online or offline, else what only a person can do for it: connect a machine, sign in, or run its first setup. */
-export function stateOf(s: SubView, now: number) {
+/* Online or offline, else what only a person can do for it: connect a machine, sign in, or run its first setup. A limit
+   the plan reached is no state of its own: its limit columns show it, and its card says until when its agents wait. */
+export function stateOf(s: SubView) {
   if (s.status === 'waiting_machine') return 'waiting_machine';
   if (!s.online) return 'offline';
-  if (s.status !== 'ready') return s.status;
-  return s.kind === 'personal' && limitStateNow(s, s.limits, now).reached ? 'limit' : 'ready';
+  return s.status;
 }
 
 /* Each plan provider's own model family, matched against the group names and descriptions reported for the plan. */

@@ -27,7 +27,8 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
     const plan = stalePlan();
     const problems: string[] = [];
     page.on('response', response => { if (response.url().includes('/api/') && response.status() >= 400) problems.push(`${response.status()} ${response.url()}`); });
-    await page.clock.install({ time: NOW });
+    /* The page's clock stands at NOW, so the age the screens give a reading does not move with the time the test takes. */
+    await page.clock.setFixedTime(NOW);
     const { errors, openPanel, panel } = await openAgent(page, { lang, theme, width }, 'employee');
     await page.route('**/api/agents/b1', route => route.fulfill({ json: { ...CARD, subscription: plan, runsOn: [{ subscription: plan, models: [] }] } }));
     await openPanel('card');
@@ -68,7 +69,7 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
 
 test('fresh Antigravity limits replace the stale snapshot without a reload of the app', async ({ page }) => {
   const plan = stalePlan();
-  await page.clock.install({ time: NOW });
+  await page.clock.setFixedTime(NOW);
   await page.addInitScript(() => { localStorage.setItem('hh-lang', 'en'); localStorage.setItem('hh-theme', 'light'); });
   const { serveApi } = await import('./api');
   await serveApi(page);
@@ -88,7 +89,8 @@ test('fresh Antigravity limits replace the stale snapshot without a reload of th
   await page.getByRole('navigation').getByRole('button', { name: en.shell.tabs.subscriptions, exact: true }).click();
   await page.getByRole('button', { name: en.tables.openCard('Antigravity'), exact: true }).click();
   await expect(card).toContainText('30%');
-  await expect(card).not.toContainText(en.subs.ago.minutes(16));
+  /* A fresh reading gives no age at all, whatever it would say. */
+  await expect(card.getByTitle(/^Last reading /)).toHaveCount(0);
 });
 
 const CLAUDE_NOW = Date.parse('2026-11-13T21:06:00.000Z');
