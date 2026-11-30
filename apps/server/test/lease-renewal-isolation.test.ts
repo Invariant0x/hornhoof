@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { Keeper } from '../src/modules/keeper/keeper.js';
-import { LEASE_MS, type Clocks } from '../src/modules/keeper/lease.js';
+import { LEASE_MS, RENEWAL_MAX_MS, type Clocks } from '../src/modules/keeper/lease.js';
 import { LeaseHolder } from '../src/modules/keeper/lease-holder.js';
 import { keeperSql, leaseOfMachine, leaseStore, type Sql } from '../src/modules/keeper/lease-store.js';
 import { readKeeperState } from '../src/modules/keeper/state.js';
@@ -319,6 +319,6 @@ describe('keeper lease renewal isolation under DB load', () => {
     await expect(dynamic.query('SELECT 1')).rejects.toThrow();
 
     expect(startupPayloads[0]).toContain('-c synchronous_commit=local -c statement_timeout=250');
-    expect(startupPayloads[1]).toContain('-c synchronous_commit=local -c statement_timeout=5000');
+    expect(startupPayloads[1]).toContain(`-c synchronous_commit=local -c statement_timeout=${RENEWAL_MAX_MS}`);
   });
 });
