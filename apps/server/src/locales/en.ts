@@ -71,6 +71,7 @@ export const en = {
   notices: {
     lowDisk: (machine: string) => `${machine}: low on disk space`,
     silentMachine: (machine: string) => `${machine}: no report`,
+    nodeNotBack: (machine: string) => `${machine}: a node has not come back after an update`,
     marked: { read: 'read', done: 'done' },
     machineNoName: 'a machine with no name',
     releaseCi: 'release CI',

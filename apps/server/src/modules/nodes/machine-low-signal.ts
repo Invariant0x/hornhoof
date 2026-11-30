@@ -33,6 +33,8 @@ function heldByUnownedSpace(disk: DiskReport): boolean {
   return nonAutoCleaned > 0 && disk.free + autoCleanable < requiredBytes(disk);
 }
 
+/* The Operations employee a signal about a machine goes to: its fixer, else the program operator, else its head, the first
+   whose plan can run a turn now. */
 export async function operationsResponder(ctx: Ctx, companyId: string): Promise<(typeof agents.$inferSelect) | null> {
   const ops = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), eq(departments.templateKey, 'operations')));
   const below = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), inArray(departments.parentId, ops)));

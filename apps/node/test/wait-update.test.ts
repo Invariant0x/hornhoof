@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { command } from '../src/main.js';
-import { writeState } from '../src/state.js';
+import { readState, writeState } from '../src/state.js';
 import { waitUpdate } from '../src/wait-update.js';
 import { listenIn } from '../../../test-support/ports.mjs';
 
@@ -150,6 +150,26 @@ describe('hornhoof-node wait-update', () => {
     process.env.HORNHOOF_DATA = nodeFolder(s.url);
     onTestFinished(() => void delete process.env.HORNHOOF_DATA);
     expect(await command(['wait-update'], terminal().io)).toBe(0);
+    expect(s.requests).toHaveLength(1);
+  });
+
+  /* The installer names the front of the node's own computer when the node shares a network with it: the node asks
+     there, and keeps the address it joined through for an installer that knows no such name. */
+  it('asks at the front the installer names, and keeps the saved address as it is', async () => {
+    const s = await server([{ status: 200, body: ready }]);
+    const dir = nodeFolder('http://127.0.0.1:1');
+    process.env.HORNHOOF_FRONT_URL = s.url;
+    onTestFinished(() => void delete process.env.HORNHOOF_FRONT_URL);
+    expect(await waitUpdate(dir, terminal().io, async () => {})).toBe(0);
+    expect(s.requests).toHaveLength(1);
+    expect(readState(dir)!.server).toBe('http://127.0.0.1:1');
+  });
+
+  it('keeps to the saved address when the named front is no web address', async () => {
+    const s = await server([{ status: 200, body: ready }]);
+    process.env.HORNHOOF_FRONT_URL = 'front:8080';
+    onTestFinished(() => void delete process.env.HORNHOOF_FRONT_URL);
+    expect(await waitUpdate(nodeFolder(s.url), terminal().io, async () => {})).toBe(0);
     expect(s.requests).toHaveLength(1);
   });
 });

@@ -752,6 +752,31 @@ describe('Machines', () => {
     expect(order.at(-1)).toBe('build-box');
   });
 
+  it.each([
+    ['en', 'Node not back', 'Resources, needs attention',
+      (at: string) => `The Claude node has not come back after an update, since ${at}. It may not reach the company: run the install command on this machine again without --join, or check the node logs.`,
+      (at: string) => `The machine's own node has not come back after an update, since ${at}. It may not reach the company: run the install command on this machine again without --join, or check the node logs.`],
+    ['ru', 'Нода не вернулась', 'Ресурсы, требует внимания',
+      (at: string) => `Нода Claude не вернулась после обновления с ${at}. Возможно, она не может соединиться с компанией: выполните на этой машине команду установки еще раз без --join или посмотрите журнал ноды.`,
+      (at: string) => `Своя нода машины не вернулась после обновления с ${at}. Возможно, она не может соединиться с компанией: выполните на этой машине команду установки еще раз без --join или посмотрите журнал ноды.`],
+  ] as const)('marks a machine whose node did not come back after an update, in its row and its card, in %s', async (language, mark, resources, claude, own) => {
+    localStorage.setItem('hh-lang', language);
+    const since = '2026-11-01T09:40:00.000Z';
+    const at = clock(language, since)!;
+    const notBack = [{ provider: 'claude' as const, since }, { provider: null, since }];
+    lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, notBack }, MACHINES[1]!], builtin: null }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    await shownTable();
+    const row = screen.getByRole('row', { name: 'dev-laptop' });
+    expect(within(row).getByText(mark)).toHaveAttribute('title', `${claude(at)} ${own(at)}`);
+    expect(within(screen.getByRole('row', { name: 'build-box' })).queryByText(mark)).not.toBeInTheDocument();
+    const mac = card('dev-laptop');
+    expect(within(mac).getByRole('tab', { name: resources })).toBeInTheDocument();
+    expect(within(mac).getByText(claude(at), { selector: 'p' })).toBeInTheDocument();
+    expect(within(mac).getByText(own(at), { selector: 'p' })).toBeInTheDocument();
+    expect(within(card('build-box')).queryByText(mark)).not.toBeInTheDocument();
+  });
+
   it('marks no machine when the server does not tell builds apart', async () => {
     lists();
     render(<Machines me={ME} />);

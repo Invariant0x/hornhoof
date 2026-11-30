@@ -50,7 +50,7 @@ export const TASKS: TaskLine[] = Array.from({ length: 30 }, (_, i) => ({
   echelons: taskRoute(),
   id: `t${i + 1}`, number: i + 1, title: `Checkout step ${i + 1}`,
   brief: 'Take card payments in the shop, refund them on request and show every payment on the order page with its state.',
-  status: 'working', department: DEV, product: null, assignee: BRUNO, turn: 3,
+  status: 'working', department: DEV, product: null, assignee: BRUNO, turn: 3, turnId: 'u3',
   parentId: null, waitsFor: [], createdAt: '2026-10-30T08:00:00.000Z', updatedAt: '2026-10-30T09:00:00.000Z',
 }));
 
