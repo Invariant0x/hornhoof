@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { lateTickMs, LEASE_MS, queryTimeoutMs, RENEWAL_MAX_MS, renewalTimeoutMs, TICK_MS } from '../src/modules/keeper/lease.js';
 import { LeaseHolder } from '../src/modules/keeper/lease-holder.js';
-import { keeperSql, leaseStore } from '../src/modules/keeper/lease-store.js';
+import { keeperSql, leaseOfMachine, leaseStore } from '../src/modules/keeper/lease-store.js';
+import { pgCatalog } from '../src/modules/keeper/sync.js';
 import { slowPostgres, type SlowPostgres, type Waiting } from './slow-postgres.js';
 
 /* The lease on a busy disk, as on a-host on 29.11 while a dump ran: a renewal's commit waited for the disk longer than the
@@ -25,6 +26,8 @@ const rowFor = (text: string): Record<string, string> => {
 };
 const RENEW = /UPDATE net_local\.lease SET kind/;
 const ENDING = /AS ended/;
+/* The first statement of the keeper's look at the copies. */
+const LOOK = /information_schema\.columns/;
 const TERM = { number: 7, machine: 'machine-a', split: false };
 
 /* The keeper's lease session: each statement may take what the disk's fsync p99 gives it, as keeper.ts opens it. */
@@ -155,6 +158,24 @@ describe('the lease on a disk that commits slowly', () => {
     await after(1);
     expect(given.ended(), 'the connect and the commit share the renewal\'s time').toBe(true);
     await expect(given.work).rejects.toThrow(/timeout/i);
+  });
+
+  it('renews while the look at the copies waits on the same database, each on sessions of its own', async () => {
+    const pg = await slowPostgres({ hold: what => LOOK.test(what), row: rowFor });
+    /* As keeper.ts opens them: whoever asks for a session of the database gets one of its own. */
+    const opened: ReturnType<typeof session>[] = [];
+    const own = (url: string): ReturnType<typeof session> => {
+      const sql = session(url, null);
+      opened.push(sql);
+      return sql;
+    };
+    const lease = leaseOfMachine({ databaseUrl: pg.url, machineId: 'machine-a' }, () => {}, own, own)!;
+    const catalog = pgCatalog(own(pg.url), own(pg.url), 'machine-a');
+    closing(pg, ...opened);
+    const look = watched(catalog.machines());
+    expect((await heldBefore(pg, look.work))?.what ?? 'nothing: the work ended first').toMatch(LOOK);
+    await expect(lease.renew(TERM, 'normal', new Date(Date.now() + LEASE_MS), false, 'alone', FAST)).resolves.toBe(true);
+    expect(look.ended()).toBe(false);
   });
 
   it('counts the sessions a renewal ends in the renewal\'s time', async () => {
