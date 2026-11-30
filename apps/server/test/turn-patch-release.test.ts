@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { approvalPolicies, taskEvents, tasks, turnReleases, waitNotices } from '../src/db/schema.js';
+import { approvalPolicies, taskEvents, taskRoutes, tasks, turnReleases, turns, waitNotices } from '../src/db/schema.js';
 import { loadTask, report, submit, verdict } from '../src/modules/tasks/engine.js';
 import { BASE, HEAD } from './development-echelons-fixture.js';
 import { verified } from './development-echelons-verification.js';
@@ -163,6 +163,10 @@ describe('release_turn records a patch of the last release before main moves', (
     ['a commit that does not hold main', {}, f => { f.repo.heads.main = STRAY; f.repo.holds[STRAY] = [f.R, BASE]; }, ['does not hold', 'main']],
     ['work of the open turn', {}, f => { f.repo.heads[`turn-${f.next.number}`] = TURN_HEAD; f.repo.holds[TURN_HEAD] = [FIX, f.R, BASE]; }, ['turn-', FIX]],
     ['red CI', {}, f => { f.repo.ci = { state: 'red', check: 'Images / test', url: null, outcome: 'failure' }; }, ['CI is red', VERSIONED]],
+    ['an open turn branch that cannot be read', {}, f => {
+      const read = f.ctx.readCommit!;
+      f.ctx.readCommit = async (...args) => ('branch' in args[1] && args[1].branch === `turn-${f.next.number}` ? { problem: 'GitHub did not answer.' } : read(...args));
+    }, ['turn-', 'could not be read']],
   ])('refuses %s, and records nothing', async (_what, args, change, words) => {
     const f = await patching();
     change(f);
@@ -187,6 +191,33 @@ describe('release_turn records a patch of the last release before main moves', (
     for (const word of ['passed all their stages', commit]) expect(answer.text).toContain(word);
     await f.approve(VERSIONED);
     expect((await f.record()).isError).toBe(true);
+    expect(await f.patches()).toEqual([]);
+  });
+
+  it('records it where the open turn has no branch yet', async () => {
+    const f = await patching();
+    delete f.repo.heads[`turn-${f.next.number}`];
+    expect(await f.record()).toMatchObject({ isError: false });
+  });
+
+  it('takes no work of a task whose Tests report no longer stands', async () => {
+    const f = await patching();
+    await f.db.update(taskEvents).set({ data: sql`${taskEvents.data} - 'verifiedCandidate'` }).where(eq(taskEvents.taskId, f.patch.id));
+    expect(await f.record()).toMatchObject({ isError: true, text: expect.stringContaining(FIX) as unknown });
+    expect(await f.patches()).toEqual([]);
+  });
+
+  it.each<[string, (f: Patching) => Promise<unknown>, string]>([
+    ['a task it brings changed', f => f.db.update(taskRoutes).set({ revision: sql`${taskRoutes.revision} + 1` }).where(eq(taskRoutes.taskId, f.patch.id)), 'changed meanwhile'],
+    ['the open turn was released', f => f.db.update(turns).set({ status: 'released', version: 'v1.8.0' }).where(eq(turns.id, f.next.id)), 'released meanwhile'],
+  ])('records nothing where %s while CI was read', async (_what, change, words) => {
+    const f = await patching();
+    const read = f.ctx.readCi!;
+    f.ctx.readCi = async (...args) => {
+      await change(f);
+      return read(...args);
+    };
+    expect(await f.record()).toMatchObject({ isError: true, text: expect.stringContaining(words) as unknown });
     expect(await f.patches()).toEqual([]);
   });
 
