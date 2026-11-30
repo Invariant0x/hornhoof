@@ -318,6 +318,10 @@ const LOOK_MS = 5000;
 const SLASH_MS = 500;
 /* How long a program that just showed its prompt takes before it reads what is typed. */
 const PROMPT_SETTLE_MS = 500;
+/* How long a program at work on something Hornhoof opened no turn for, as words it took after its turn had ended, may go
+   without a sign of life while a turn of Hornhoof's waits for it: past that it is taken for stuck, and the turn starts it
+   again in its session rather than waiting its whole time behind it (#2293). */
+const UNBOUND_STUCK_MS = 3 * 60_000;
 /* What the options leave out: how long the host waits for what, and the terminal's size. */
 const DEFAULTS = { readyMs: 120_000, pollMs: 500, openMs: 8000, toolsMs: 15_000, enterWaitMs: 4000, typingQuietMs: 15_000, keptWaitMs: 10_000, wordsQuietMs: 15_000, reportMs: REPORT_MS, cols: 160, rows: 48 };
 /* The options given, without those set to nothing. */
@@ -921,12 +925,31 @@ export class TerminalHost {
   private async waitTimedTurn(a: Agent, job: TermJob): Promise<void> {
     const deadline = Date.now() + job.input.timeoutMs;
     const { watch, look } = this.observeProgram(a, job.input.jobId);
+    const stuck = { since: Date.now(), tried: false };
     for (this.drain(a); a.busy && !job.input.signal?.aborted && Date.now() < deadline; this.drain(a)) {
+      if (await this.restartedStuck(a, job, stuck)) break;
       await Promise.race([this.reportProgram(a, watch, look), sleep(this.pollMs)]);
       await sleep(this.pollMs);
     }
     await a.settling;
     await a.cancelling;
+  }
+
+  /* A program at work outside any turn, on something Hornhoof opened no turn for, that gave no sign of life for
+     UNBOUND_STUCK_MS while this turn waited, is stopped, keeping its session, once in the turn: the turn then starts it
+     again there. One that asks a person or holds words in its input that Hornhoof could not keep stays, as for a restart
+     Operations ask for. A person's turn has a turn of its own and is never this. */
+  private async restartedStuck(a: Agent, job: TermJob, stuck: { since: number; tried: boolean }): Promise<boolean> {
+    const jobId = job.input.jobId;
+    if (stuck.tried || !jobId || !this.waitingBehindUnbound(a, jobId)) return false;
+    if (Date.now() - Math.max(a.signAt, stuck.since) < UNBOUND_STUCK_MS) return false;
+    stuck.tried = true;
+    const restarted = await this.restartUnbound(a, jobId);
+    if (!restarted?.ok) return false;
+    const why = `Hornhoof started the program again for this turn: it worked on words no turn of Hornhoof's was opened for, with no sign of life for ${Math.round(UNBOUND_STUCK_MS / 60_000)} minutes, while this turn waited for it.`;
+    this.log(`Agent ${a.key} (${a.program?.kind}): ${why}`);
+    job.input.onEvent?.({ kind: 'text', text: why });
+    return true;
   }
 
   private async waitForAgyTurn(a: Agent, job: TermJob): Promise<void> {
