@@ -536,7 +536,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       : await db.select(said).from(machines).where(eq(machines.id, id));
     if (chosen !== undefined) await setMachineDepartments(db, machine, [...new Set(chosen)], named);
     if (ticks.lendsTests) await pumpTests(ctx);
-    return { ...now, departments: ((await departmentsOfMachines(db, me.companyId)).get(id) ?? []).filter(dept => named.includes(dept)) };
+    return chosen === undefined ? now : { ...now, departments: ((await departmentsOfMachines(db, me.companyId)).get(id) ?? []).filter(dept => named.includes(dept)) };
   });
 
   const imageOf = (part: 'node' | 'updater') => nodeImageOfBuild({

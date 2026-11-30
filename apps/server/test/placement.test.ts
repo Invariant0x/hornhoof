@@ -39,8 +39,9 @@ async function planOnTwoMachines(env: NodeJS.ProcessEnv = {}) {
   const bruno = await hire('Bruno');
   const vera = await hire('Vera');
   await until(async () => (await state(app, ceo, bruno.id)).ready);
-  /* A machine that works for a department. */
+  /* A machine that works for a department, once both nodes of the plan take turns. */
   const worksFor = async (hostname: string, departmentId = dev!.id) => {
+    await until(async () => (await db.select().from(nodeRows)).filter(n => n.subscriptionId === plan && n.status === 'ready').length === 2 && app.ctx.hub.isReady(nodeIdentity(nodes.mac.nodeId)) && app.ctx.hub.isReady(nodeIdentity(nodes.laptop.nodeId)));
     const [machine] = await db.select().from(machines).where(eq(machines.hostname, hostname));
     await db.insert(machineDepartments).values({ machineId: machine!.id, departmentId, companyId: acme!.id });
   };

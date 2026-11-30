@@ -12,6 +12,7 @@ import { Files } from '../src/modules/files/files.js';
 import { fileStoreState, pooledCapacity, setCopies } from '../src/modules/files/copies.js';
 import { floorOf, headroomOf, TRANSIT_LEAST_BYTES, transitRoomOf } from '../src/modules/files/area.js';
 import { apartFromBackup, pick, type Seat } from '../src/modules/files/place.js';
+import { backupSettings } from '../src/modules/files/backup-settings.js';
 import { checkOwnCopies, dropDue, storeRound } from '../src/modules/files/sweep.js';
 import { FILE_PATH, FileHolder, type FileLink } from '../src/modules/keeper/file-holder.js';
 import { LeaderFiles } from '../src/modules/keeper/leader-files.js';
@@ -850,6 +851,9 @@ describe("the files of a department's tasks", () => {
   it("places the copies the round adds to a file a department's task names on a machine of that department, and moves no file placed before", async () => {
     const s = await stand();
     const sales = await department(s, 'Sales');
+    /* The store's backup stays on a machine of its own, which keeps no live copy. */
+    const vault = await s.worker('vault');
+    await s.db.execute(sql`INSERT INTO net.file_backup_settings (machine_id) VALUES (${vault})`);
     const desk = await s.worker('desk');
     const away = await s.worker('away', { path: 'relay' });
     const before = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: sales.task, agentId: sales.agent });
@@ -866,6 +870,18 @@ describe("the files of a department's tasks", () => {
     await s.round();
     await s.round();
     expect([await s.targetsOf(before.sha256), await s.targetsOf(later.sha256)]).toEqual([[s.server.id, away].sort(), [s.server.id, desk].sort()]);
+  });
+
+  it('keeps the store\'s backup on a machine that works for no department, which the files of a department would leave last', async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const desk = await s.worker('desk');
+    const away = await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    await s.round();
+    expect((await backupSettings(s.db)).machineId).toBe(away);
+    const kept = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: sales.task, agentId: sales.agent });
+    expect(await s.targetsOf(kept.sha256)).toEqual([s.server.id, desk].sort());
   });
 
   it("picks one machine of the file's department while none it is on works for it, and the others as any file's", () => {
