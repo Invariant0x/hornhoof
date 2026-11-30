@@ -16,9 +16,10 @@ const road = () => render(<LanguageProvider><ServiceWindow /><ServiceStrip /></L
 
 const lose = async () => {
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))));
+  /* The server is said to be away once a second look in a row finds it so. */
   await act(async () => {
     connection.lost('lost');
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
   });
 };
 
