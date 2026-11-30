@@ -5,6 +5,13 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.6] - 2026-11-30
+
+### Fixed
+
+- The map's hint line no longer draws over an open employee card, whether the card was opened from the trunk or from an employee's chip.
+- A machine's test checks start their database again after the node restarts, and a check asks only for the services its own test files need, so a name filter or a file and line no longer pulls in Postgres.
+
 ## [0.45.5] - 2026-11-30
 
 ### Fixed
