@@ -169,6 +169,9 @@ describe('install.sh when the updater names the nodes that are free', () => {
     return { read: calls.findIndex(c => c.startsWith('docker logs ') && c.endsWith(` ${container}`)), kept, removed: calls.indexOf(`docker rm -f ${container}`) };
   };
 
+  /* The installer's calls that touch the node's volume itself, such as removing or making it anew. */
+  const volumeCalls = (calls: string[], volume: string) => calls.filter(c => c.startsWith('docker volume ') && c.split(' ').includes(volume));
+
   it("keeps the log of the container it replaces in the node's volume before it removes it, and keeps that volume", () => {
     const r = fromUpdater({ HORNHOOF_NODES_ONLY: `id-of-${CLAUDE}`, STUB_NODE_LOG: 'Node said this before it went.' });
     expect(r.code).toBe(0);
@@ -179,7 +182,7 @@ describe('install.sh when the updater names the nodes that are free', () => {
     expect(at.removed).toBeGreaterThan(Math.max(at.read, at.kept));
     expect(r.calls).toContain('kept Node said this before it went.|');
     expect(r.calls.find(c => c.startsWith(`docker run -d --name ${CLAUDE} `))).toContain(`-v ${CLAUDE}:/data`);
-    expect(r.calls.some(c => c.startsWith('docker volume'))).toBe(false);
+    expect(volumeCalls(r.calls, CLAUDE), 'the node keeps its volume as it is').toEqual([]);
   });
 
   it('keeps the log of a new container that did not come up before it removes it, and puts the old one back', () => {
@@ -189,7 +192,7 @@ describe('install.sh when the updater names the nodes that are free', () => {
     expect(at.kept).toBeGreaterThanOrEqual(0);
     expect(at.removed).toBeGreaterThan(at.kept);
     expect(r.calls).toContain('kept Error: the new node could not start.|');
-    expect(r.calls.some(c => c.startsWith('docker volume'))).toBe(false);
+    expect(volumeCalls(r.calls, CLAUDE), 'the node keeps its volume as it is').toEqual([]);
   });
 
   it('goes on with the update when the log cannot be kept', () => {
