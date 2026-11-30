@@ -1,5 +1,5 @@
 {
-  "id": "1f1760ca-457b-41e0-ae2e-6bfe5714c61d",
+  "id": "10680e7a-d8a6-4acc-860a-d4aeec0cc31c",
   "prevId": "b350f2b8-6afb-4072-946f-8b051d090499",
   "version": "7",
   "dialect": "postgresql",
@@ -5981,108 +5981,6 @@
         }
       },
       "isRLSEnabled": true
-    },
-    "public.machine_departments": {
-      "name": "machine_departments",
-      "schema": "",
-      "columns": {
-        "machine_id": {
-          "name": "machine_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "department_id": {
-          "name": "department_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "machine_departments_department": {
-          "name": "machine_departments_department",
-          "columns": [
-            {
-              "expression": "department_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "machine_departments_machine_id_machines_id_fk": {
-          "name": "machine_departments_machine_id_machines_id_fk",
-          "tableFrom": "machine_departments",
-          "tableTo": "machines",
-          "columnsFrom": [
-            "machine_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "machine_departments_department_id_departments_id_fk": {
-          "name": "machine_departments_department_id_departments_id_fk",
-          "tableFrom": "machine_departments",
-          "tableTo": "departments",
-          "columnsFrom": [
-            "department_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "machine_departments_company_id_companies_id_fk": {
-          "name": "machine_departments_company_id_companies_id_fk",
-          "tableFrom": "machine_departments",
-          "tableTo": "companies",
-          "columnsFrom": [
-            "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "machine_departments_machine_id_department_id_pk": {
-          "name": "machine_departments_machine_id_department_id_pk",
-          "columns": [
-            "machine_id",
-            "department_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
     },
     "public.machine_online": {
       "name": "machine_online",
@@ -12985,6 +12883,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "responsible_agent_id": {
+          "name": "responsible_agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "asked_by_person_id": {
           "name": "asked_by_person_id",
           "type": "uuid",
@@ -13395,6 +13299,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
+        "tasks_responsible_agent_id_agents_id_fk": {
+          "name": "tasks_responsible_agent_id_agents_id_fk",
+          "tableFrom": "tasks",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "responsible_agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "tasks_asked_by_person_id_people_id_fk": {
           "name": "tasks_asked_by_person_id_people_id_fk",
           "tableFrom": "tasks",
@@ -13451,6 +13368,10 @@
         "tasks_priority_known": {
           "name": "tasks_priority_known",
           "value": "\"tasks\".\"priority\" in ('urgent', 'high', 'normal', 'low')"
+        },
+        "tasks_one_responsible": {
+          "name": "tasks_one_responsible",
+          "value": "\"tasks\".\"responsible_person_id\" IS NULL OR \"tasks\".\"responsible_agent_id\" IS NULL"
         },
         "tasks_subtask_reason_known": {
           "name": "tasks_subtask_reason_known",

@@ -110,7 +110,11 @@ const CASES: Case[] = [
   },
   {
     name: 'adding a plan', commands: [], path: `/machines/${HOST}`, block: inCard, open: true,
-    before: page => card(page).getByRole('button', { name: t.machines.addPlanLabel(HOST), exact: true }).click(),
+    before: async page => {
+      /* Adding a plan stands in the card's Plans tab (#2190). */
+      await card(page).getByRole('tab', { name: new RegExp(`^${t.cards.tabs.plans}`) }).click();
+      await card(page).getByRole('button', { name: t.machines.addPlanLabel(HOST), exact: true }).click();
+    },
     act: async (page, block) => {
       await card(page).getByRole('button', { name: t.machines.addPlanTo('Claude', HOST), exact: true }).click();
       await expect(block.locator('code').first()).toHaveText(ADD_COMMAND.command);
@@ -119,6 +123,8 @@ const CASES: Case[] = [
   {
     name: 'making the core command', commands: [], path: `/machines/${HOST}`, block: inCard, open: true,
     act: async (page, block) => {
+      /* Making the core stands in the card's Settings tab (#2190). */
+      await card(page).getByRole('tab', { name: new RegExp(`^${t.cards.tabs.settings}`) }).click();
       await card(page).getByRole('button', { name: t.machines.makeCore(HOST), exact: true }).click();
       await expect(block.locator('code').first()).toHaveText(CORE_COMMAND.command);
     },

@@ -82,11 +82,12 @@ const backTo = (agent: Agent, kept: Fallback | null) => (kept ? { model: kept.ho
 
 /* The model it runs there: the one named for that fallback, its own on a plan of its own plan's program, else the one its
    role asks for there, or that program's Default for the orchestrator, which has no role, as a move by hand gives it. How
-   hard it thinks goes back to the default on another program, which names its levels its own way. */
+   hard it thinks goes back to the default on another program, which names its levels its own way. A plan of its own program
+   that does not run its model gives it that plan's Default, as the program there refuses the model on every launch. */
 async function runsOn(ctx: Ctx, agent: Agent, home: Plan, back: { model: string; effort: string | null }, target: Target) {
   const models = modelsFor(target.plan.provider, target.plan.models);
   if (target.model && models.some(m => m.id === target.model)) return { model: target.model, effort: target.plan.provider === home.provider ? back.effort : null };
-  if (target.plan.provider === home.provider) return back;
+  if (target.plan.provider === home.provider) return !back.model || !models.length || models.some(m => m.id === back.model) ? back : { model: '', effort: null };
   const tier = await tierOf(ctx, agent);
   return { model: tier ? modelOnPlan(tier, target.plan) : '', effort: null };
 }

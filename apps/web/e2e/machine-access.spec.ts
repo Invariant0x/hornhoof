@@ -87,6 +87,8 @@ async function openMachines(page: Page, look: Look, id: string) {
   await page.evaluate(async () => { await document.fonts.ready; });
   const card = page.getByRole('article', { name: HOSTS[id]![0], exact: true });
   await expect(card).toBeVisible();
+  /* Computer access stands in the card's Settings tab (#2190). */
+  await card.getByRole('tab', { name: new RegExp(`^${messages[look.lang].cards.tabs.settings}`) }).click();
   return { card, sent, errors, t: messages[look.lang] };
 }
 
@@ -140,6 +142,7 @@ for (const look of LOOKS) {
       const host = HOSTS[id]![0];
       await page.getByRole('button', { name: t.tables.openCard(host), exact: true }).click();
       const other = page.getByRole('article', { name: host, exact: true });
+      await other.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.settings}`) }).click();
       const access = blockOf(other, t);
       await expect(access.getByText(status, { exact: true })).toBeVisible();
       await expectFits(page, other, access, look.width);

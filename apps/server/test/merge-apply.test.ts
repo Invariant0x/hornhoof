@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Ctx } from '../src/app.js';
 import type { Db } from '../src/db/client.js';
 import {
-  agentChanges, agentEvents, agents, attachments, companies, computerRuns, departments, jobs, machineAccess, machines, mapReturns, nodes, notebookNotes, people, personAccess, programInstances,
+  agentChanges, agentEvents, agents, attachments, companies, companyMcpServers, computerRuns, departments, jobs, machineAccess, machines, mapReturns, nodes, notebookNotes, people, personAccess, programInstances,
   programOperatorCases, sessions, subscriptions, taskEvents, tasks, teams, testParts, testRuns, turns, worldLayouts,
 } from '../src/db/schema.js';
 import { idOnly, only } from '../src/db/selections.js';
@@ -790,6 +790,15 @@ describe('a merge applied', () => {
         expect(await s.checked(fork, id)).toEqual({ ok: false, missing: [{ table: 'tasks', key: { id: s.one.id } }] });
       }
     }
+  });
+
+  it('keeps a disconnected MCP server out of the company when another database still grants it', async () => {
+    const s = await stand();
+    const fork = await s.sides.fork();
+    await fork.db.insert(companyMcpServers).values({ ...s.on, name: 'old-service', url: 'https://orders.example/mcp', agentIds: [], operations: {}, grantEnc: 'old-sealed-record' });
+    const { id } = await s.merge(fork, { kept: true });
+    expect(await s.db.select().from(companyMcpServers)).toEqual([]);
+    expect(await s.checked(fork, id)).toEqual({ ok: true, missing: [] });
   });
 
   it('never adds sessions after a restore', async () => {

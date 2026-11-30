@@ -48,7 +48,8 @@ export function WorkflowStages({ workflow, resolveOwner, departmentTask }: {
 }) {
   const t = useT();
   const labels = t.tasks.echelons;
-  const reason = (value: string) => labels.reasons[value as keyof typeof labels.reasons] ?? value;
+  /* A code the server sends and this screen has no words for reads as a plain phrase, never as the code. */
+  const reason = (value: string) => Object.hasOwn(labels.reasons, value) ? labels.reasons[value as keyof typeof labels.reasons] : labels.otherReason;
   const calls = departmentTask?.calls?.filter(call => call.task === departmentTask.number);
   return <section className="fit">
     <h4>{workflow.resultKind === 'coordination' ? labels.coordination : workflow.resultKind === 'turnkey' ? labels.turnkey : labels.heading}</h4>

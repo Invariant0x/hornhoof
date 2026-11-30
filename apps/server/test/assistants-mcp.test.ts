@@ -38,8 +38,9 @@ async function assistantOf(c: Company, ownerId: string, name = 'Ava') {
 }
 
 /* The assistant's program as an MCP client of Hornhoof, over Streamable HTTP with its key. */
-async function mcp(c: Company, key?: string): Promise<Client> {
+async function mcp(c: Company, key?: string, legacy = false): Promise<Client> {
   const url = new URL(`http://127.0.0.1:${(c.app.server.address() as AddressInfo).port}/api/assistant/mcp`);
+  if (legacy) url.searchParams.set('catalog', 'legacy');
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: key ? { Authorization: `Bearer ${key}` } : {} } }));
   onTestFinished(() => client.close());
@@ -74,7 +75,7 @@ describe("the assistant's MCP server", () => {
   it('offers the calls of the assistant API as tools, each with plain words for the model', async () => {
     const c = await company();
     const ava = await assistantOf(c, c.owner.id);
-    const { tools } = await (await mcp(c, ava.key)).listTools();
+    const { tools } = await (await mcp(c, ava.key, true)).listTools();
     expect(tools.map(t => t.name).sort()).toEqual(['answer_request', 'list_agents', 'list_requests', 'read_events', 'send_message', 'who_am_i']);
     for (const tool of tools) expect(tool.description, tool.name).toMatch(/\w{4,}/);
   });
@@ -83,6 +84,9 @@ describe("the assistant's MCP server", () => {
     const c = await company();
     const ava = await assistantOf(c, c.owner.id);
     const client = await mcp(c, ava.key);
+    expect((await client.listTools()).tools.map(t => t.name).sort()).toEqual(['execute', 'search']);
+    expect((await client.callTool({ name: 'search', arguments: { name: 'company' } })).isError).toBe(true);
+    expect((await call(client, 'execute', { code: "return call('list_agents').agents.length;" })).json).toEqual((await call(client, 'list_agents')).json.agents.length);
     expect((await call(client, 'who_am_i')).json).toEqual((await c.app.inject({ url: '/api/assistant/me', ...bearer(ava.key) })).json());
     expect((await call(client, 'list_agents')).json).toEqual((await c.app.inject({ url: '/api/assistant/agents', ...bearer(ava.key) })).json());
   });

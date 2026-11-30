@@ -135,6 +135,22 @@ describe('the employee card', () => {
     expect(bruno).toMatchObject({ subscriptionId: codex, model: 'gpt-6.1-sol' });
   });
 
+  it("moves an employee to a plan of the same program that cannot run its model onto that plan's Default", async () => {
+    const { app, db, ceo, brunoId } = await company();
+    const key = await app.inject({
+      method: 'POST',
+      url: '/api/subscriptions',
+      payload: { provider: 'anthropic_api', kind: 'api_key', label: 'Opus key', apiKey: 'sk-ant-api03-opus-key-1234', target: { kind: 'any' } },
+      ...as(ceo),
+    });
+    const opusKey = key.json().subscription.id as string;
+    await db.update(subscriptions).set({ status: 'ready', models: [{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }] }).where(eq(subscriptions.id, opusKey));
+    const res = await patch(app, ceo, brunoId, { subscription: opusKey });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ model: '', subscription: { id: opusKey } });
+    expect((await patch(app, ceo, brunoId, { subscription: opusKey, model: 'claude-sonnet-5-5' })).json().error.reason).toBe('model_unknown');
+  });
+
   it('sets how hard an employee thinks, from the levels its model takes, and keeps who changed it', async () => {
     const { app, db, ceo, brunoId } = await company();
     expect((await open(app, ceo, brunoId)).json().effort).toBeNull();

@@ -1237,8 +1237,22 @@
     {
       "idx": 177,
       "version": "7",
-      "when": 1795995048688,
-      "tag": "0180_machine_departments",
+      "when": 1795876708466,
+      "tag": "0180_task_responsible_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1795959136955,
+      "tag": "0181_company_mcp_servers",
+      "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1795997339530,
+      "tag": "0182_machine_departments",
       "breakpoints": true
     }
   ]

@@ -93,16 +93,17 @@ function useServerNow(serverNow: string | undefined, live: boolean): number {
 
 const hasLiveState = (agent: AgentLive | null | undefined): boolean => !!(agent?.program || agent?.alarm || agent?.held);
 
-/* What an agent does now, on its card on the map, in the tree and on its own card: red when its turn is in trouble. */
-export function AgentState({ agent, serverNow }: { agent: AgentLive | null | undefined; serverNow: string | undefined }) {
+/* What an agent does now, on its card on the map, in the tree and on its own card: red when its turn is in trouble.
+   plain: the line stands as text that wraps in a card's value column, with no frame and no tooltip, as all its words show. */
+export function AgentState({ agent, serverNow, plain }: { agent: AgentLive | null | undefined; serverNow: string | undefined; plain?: boolean }) {
   const t = useT();
   const now = useServerNow(serverNow, hasLiveState(agent));
   const line = lineOf(t, agent, now);
+  if (!line) return null;
+  if (plain) return <span className={`now-line ${line.tone}`}>{line.text}</span>;
   return (
-    line && (
-      <span className={`ast ${line.tone}`} title={line.text}>
-        {line.text}
-      </span>
-    )
+    <span className={`ast ${line.tone}`} title={line.text}>
+      {line.text}
+    </span>
   );
 }

@@ -4,8 +4,8 @@ import { access, readFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
-import { parseTestEnvironment } from '@hornhoof/protocol';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { parseTestEnvironment, type RuntimeCapability } from '@hornhoof/protocol';
 import * as environment from '../src/test-environment.js';
 
 const folders: string[] = [];
@@ -78,6 +78,45 @@ describe('test environment discovery from pinned Git blobs', () => {
   });
 });
 
+
+describe("the machine's runtimes", () => {
+  it('counts a list a program did not answer in time for as not whole', async () => {
+    const f = await fixture();
+    expect(await environment.probeTestRuntimes({ ...f.context, probeMs: 1 })).toBeNull();
+    expect(await environment.probeTestRuntimes(f.context)).toContainEqual(expect.objectContaining({ id: 'node' }));
+  });
+
+  it('completes a list the start left incomplete by itself, given longer each time, and tells Hornhoof once', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const whole: RuntimeCapability[] = [{ id: 'node', version: '24.0.0', fingerprint: 'a'.repeat(64), platform: { os: 'linux', arch: 'x64', libc: 'glibc' } }];
+    const answers: (RuntimeCapability[] | null)[] = [null, null, whole];
+    const probe = vi.fn<(limits: { deadlineMs: number; probeMs: number }) => Promise<RuntimeCapability[] | null>>(async () => answers.shift() ?? null);
+    const changed = vi.fn();
+    const capabilities: environment.TestCapabilities = { testEnvironmentVersion: 1, testHarness: 1 };
+    await environment.learnTestRuntimes(capabilities, probe, changed);
+    expect(capabilities.testRuntimes).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(environment.RUNTIME_LOOKS.waitMs[0]!);
+    expect(capabilities.testRuntimes).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(environment.RUNTIME_LOOKS.waitMs[1]!);
+    expect(capabilities.testRuntimes).toEqual(whole);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(probe.mock.calls.map(([limits]) => limits)).toEqual([environment.RUNTIME_LOOKS.start, ...environment.RUNTIME_LOOKS.again]);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(probe).toHaveBeenCalledTimes(3);
+  });
+
+  it('takes a whole list at the start with no look after it', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const probe = vi.fn(async (): Promise<RuntimeCapability[]> => []);
+    const capabilities: environment.TestCapabilities = {};
+    await environment.learnTestRuntimes(capabilities, probe, () => {});
+    expect(capabilities.testRuntimes).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('literal test invocations', () => {
   it('versioned node execution advertises its actual executor capability', async () => {

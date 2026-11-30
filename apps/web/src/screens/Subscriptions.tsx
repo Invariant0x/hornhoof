@@ -27,7 +27,6 @@ import { ApiForm } from '../ui/ApiForm';
 import { TokenCount, TokenGauges } from '../ui/Tokens';
 import { Edge } from '../ui/Edge';
 import { LoadFailure } from '../ui/LoadFailure';
-import { Field } from '../ui/Field';
 import { clock, limitState, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, waitsThere, windowName, windowUsage } from '../ui/subscription';
 import { keepUnits } from '../ui/units';
 import { replaceSubscription } from './subscription-list';
@@ -291,8 +290,11 @@ type PlanControls = {
 
 type PlanProps = { sub: SubView; me: Me; controls: PlanControls };
 
+/* The turn limit as a row of the settings' grid: its name, then its field with Save beside it and what is wrong with it under
+   both. */
 function PlanTurnLimit({ value, save }: { value: number; save(limit: number): Promise<boolean> }) {
   const t = useT();
+  const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -313,16 +315,22 @@ function PlanTurnLimit({ value, save }: { value: number; save(limit: number): Pr
       setSaving(false);
     }
   }
-  return <form noValidate onSubmit={event => void submit(event)} aria-busy={saving}>
-    <Field label={t.subs.turnLimit} problem={invalid ? t.subs.turnLimitProblem : undefined}>
-      {input => <input {...input} ref={field} type="number" min={1} max={5} step={1} value={draft ?? String(value)} disabled={saving}
-        onChange={event => { setDraft(event.target.value); setInvalid(false); }} />}
-    </Field>
-    <button type="submit" className="btn ghost" disabled={saving || draft === null}>{saving ? t.common.saving : t.common.save}</button>
-  </form>;
+  return <>
+    <dt><label htmlFor={id}>{t.subs.turnLimit}</label></dt>
+    <dd>
+      <form className="field plan-limit" noValidate onSubmit={event => void submit(event)} aria-busy={saving}>
+        <input id={id} ref={field} type="number" min={1} max={5} step={1} value={draft ?? String(value)} disabled={saving}
+          aria-describedby={invalid ? `${id}-note` : undefined} aria-invalid={invalid || undefined}
+          onChange={event => { setDraft(event.target.value); setInvalid(false); }} />
+        <button type="submit" className="btn ghost" disabled={saving || draft === null}>{saving ? t.common.saving : t.common.save}</button>
+        {invalid && <span id={`${id}-note`} className="bad" dir="auto">{t.subs.turnLimitProblem}</span>}
+      </form>
+    </dd>
+  </>;
 }
 
-/* What a plan may run on each machine and how much of its usage budget tasks may spend. */
+/* What a plan may run on each machine and how much of its usage budget tasks may spend, in the label and value grid of the
+   card's facts: each name in its column, its field beside it. */
 function PlanSettings({ sub: s, me, controls, showBudget }: PlanProps & { showBudget: boolean }) {
   const t = useT();
   const heading = useId();
@@ -331,23 +339,25 @@ function PlanSettings({ sub: s, me, controls, showBudget }: PlanProps & { showBu
   return (
     <section className="plan-settings" aria-labelledby={heading}>
       <h4 id={heading}>{t.tables.settings}</h4>
-      {showBudget && <div className="field">
-        {editable ? <>
-          <label htmlFor={field}>{t.subs.share}</label>
-          <span className="select-wrap">
-            <select id={field} className="sel" aria-label={t.subs.shareLabel(subName(t, s))} value={s.budget === null ? '' : String(s.budget)} onChange={e => controls.setBudget(s, e.target.value ? Number(e.target.value) : null)}>
-              <option value="">{t.subs.shareAll}</option>
-              {SHARES.map(n => <option key={n} value={String(n)}>{`${n}%`}</option>)}
-            </select>
-          </span>
+      <dl className="facts plan-facts">
+        {showBudget && (editable ? <>
+          <dt><label htmlFor={field}>{t.subs.share}</label></dt>
+          <dd>
+            <span className="select-wrap">
+              <select id={field} className="sel" aria-label={t.subs.shareLabel(subName(t, s))} value={s.budget === null ? '' : String(s.budget)} onChange={e => controls.setBudget(s, e.target.value ? Number(e.target.value) : null)}>
+                <option value="">{t.subs.shareAll}</option>
+                {SHARES.map(n => <option key={n} value={String(n)}>{`${n}%`}</option>)}
+              </select>
+            </span>
+          </dd>
         </> : <>
-          <span className="label">{t.subs.share}</span>
-          <span>{s.budget === null ? t.subs.shareAll : `${s.budget}%`}</span>
-        </>}
-      </div>}
-      {editable || changesApi(s, me)
-        ? <PlanTurnLimit key={s.id} value={s.turnLimit ?? 4} save={limit => controls.setTurnLimit(s, limit)} />
-        : <div className="field"><span className="label">{t.subs.turnLimit}</span><span>{s.turnLimit ?? 4}</span></div>}
+          <dt>{t.subs.share}</dt>
+          <dd>{s.budget === null ? t.subs.shareAll : `${s.budget}%`}</dd>
+        </>)}
+        {editable || changesApi(s, me)
+          ? <PlanTurnLimit key={s.id} value={s.turnLimit ?? 4} save={limit => controls.setTurnLimit(s, limit)} />
+          : <><dt>{t.subs.turnLimit}</dt><dd>{s.turnLimit ?? 4}</dd></>}
+      </dl>
     </section>
   );
 }

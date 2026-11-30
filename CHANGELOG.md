@@ -5,6 +5,28 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.3] - 2026-11-29
+
+### Fixed
+
+- A long prompt reaches Claude Code and Codex on standard input, and Kimi Code in a file, instead of failing to start over the system's argument limit.
+- An employee moved to a plan that cannot run its model runs on that plan's Default instead of being refused at every start.
+- Borrowing a phone outside a task asks to name the task instead of reporting the phone as invalid.
+- A node that could not list its test programs at start completes the list later by itself.
+- An employee's card in the department tree wraps its Now line, keeps it selectable as normal text, and names every reason a workflow stage was skipped in words.
+
+### Added
+
+- Owners can connect outside tool servers (MCP) in the company settings and grant their actions to chosen employees, who find and run them through search and execute.
+- The person responsible for a task can be changed in its card, to another person or to a department head. Open questions about the task move to the new responsible, and a head answers them in its own conversation.
+
+### Changed
+
+- Executors attach a finished picture, video, document or other file to its task and delete their own drafts afterwards.
+- The cards of plans and machines and an employee's card on the map show the model each employee runs on and its effort, in words.
+- A machine's card shows its load and who works on it at the top, and the rest in tabs: Resources, Plans, Settings and Connection. A problem marks its tab.
+- A plan's settings sit in the same label and value grid as its owner and account, with Save beside the turn limit.
+
 ## [0.45.2] - 2026-11-29
 
 ### Fixed

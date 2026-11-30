@@ -202,9 +202,11 @@ export function codexAdapter({ home, tools, bin = join(tools, 'bin', 'codex'), s
     const instructions = input.instructions ? told.head + input.instructions + '\n' : '';
     if (instructions) writePrivate(told.file, instructions, user);
     const flags = [...FLAGS, ...projectDocArgs(Buffer.byteLength(instructions)), ...CODEX_NO_AUTO_UPDATE];
+    /* The prompt "-" has exec read it on standard input: Linux holds one argument to 128 KiB, and a longer prompt never
+       started (spawn E2BIG). */
     const args = input.sessionId
-      ? ['exec', 'resume', ...mcp, ...flags, ...model, '--', input.sessionId, input.prompt]
-      : ['exec', ...(once ? ['--ephemeral'] : []), ...mcp, ...flags, '-C', input.workDir, ...model, '--', input.prompt];
+      ? ['exec', 'resume', ...mcp, ...flags, ...model, '--', input.sessionId, '-']
+      : ['exec', ...(once ? ['--ephemeral'] : []), ...mcp, ...flags, '-C', input.workDir, ...model, '--', '-'];
 
     let sessionId: string | null = input.sessionId;
     let answer = '';
@@ -219,6 +221,7 @@ export function codexAdapter({ home, tools, bin = join(tools, 'bin', 'codex'), s
       timeoutMs: input.timeoutMs,
       signal: input.signal,
       user,
+      input: input.prompt,
       onLine(line) {
         const ev = objectLine(line) as { type?: string; thread_id?: string; item?: { type?: string; text?: string }; error?: { message?: string }; message?: string; usage?: unknown } | null;
         if (!ev) return;

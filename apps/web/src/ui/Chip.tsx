@@ -1,4 +1,4 @@
-import { Fragment, memo, type MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import { useT } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
 import type { Employee, EmployeeStatus } from '../types';
@@ -9,6 +9,7 @@ import { AgentState, type AgentLive } from './AgentState';
 import { CH, CW } from '../screens/schema';
 import { stageName } from './stage-name';
 import { employeeKind, WorkerMark } from './WorkerMark';
+import { Listed, modelWords } from './ModelLine';
 
 export const STATUS_CLASS: Record<EmployeeStatus, string> = { working: 's-w', queued: 's-q', handed: 's-r', waiting: 's-h', idle: 's-i', off: 's-o' };
 
@@ -20,24 +21,7 @@ export const taskText = (e: Employee, t: ReturnType<typeof useT>) => {
 };
 
 export function modelParts(t: ReturnType<typeof useT>, e: Employee): string[] {
-  /* Hornhoof names the level whenever it knows it, the Default's too; else it says the program picks it. */
-  const effort = e.effort ? t.agent.effortLine(t.agent.efforts[e.effort] ?? e.effort) : e.provider && t.agent.effortDefault;
-  return [e.modelName || e.model || t.agent.default, effort, e.provider && PROVIDER_NAMES[e.provider]].filter((part): part is string => !!part);
-}
-
-/* The parts of a line one after another, each isolated in its own direction, so a model's name such as "Opus 5.5" and its
-   effort keep their order and their numbers on a right to left page. */
-export function Listed({ parts }: { parts: string[] }) {
-  return (
-    <>
-      {parts.map((part, i) => (
-        <Fragment key={i}>
-          {i > 0 && ', '}
-          <bdi>{part}</bdi>
-        </Fragment>
-      ))}
-    </>
-  );
+  return [...modelWords(t, e), e.provider && PROVIDER_NAMES[e.provider]].filter((part): part is string => !!part);
 }
 
 /* What an employee's third line says: its task, or why it has none. */

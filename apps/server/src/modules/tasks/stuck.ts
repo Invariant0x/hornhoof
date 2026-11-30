@@ -8,6 +8,7 @@ import { type Answer } from './engine.js';
 import { stuckRecipient } from './stuck-route.js';
 import { routeOf } from './route-records.js';
 import { endRequest } from './wait-producers.js';
+import { forAnAgent } from '../tracker/responsible-requests.js';
 
 type ToolJob = { id: string; companyId: string; agentId: string };
 type Found = { request: Request; task: Task; asker: typeof agents.$inferSelect };
@@ -25,7 +26,7 @@ async function load(ctx: Ctx, requestId: string): Promise<Found | undefined> {
 
 function requireRequestRecipient(job: ToolJob, found: Found): void {
   if (found.request.status !== 'open') throw refuse(409, 'request_closed', 'This request is answered already.');
-  if (found.request.companyId !== job.companyId || found.request.triageAgentId !== job.agentId) throw refuse(403, 'decision_not_allowed', 'This stuck request belongs to another agent.');
+  if (found.request.companyId !== job.companyId || found.request.triageAgentId !== job.agentId) throw refuse(403, 'decision_not_allowed', 'This request belongs to another agent.');
 }
 
 async function requireResolverJob(ctx: Ctx, job: ToolJob): Promise<void> {
@@ -41,8 +42,9 @@ async function requireResolverJob(ctx: Ctx, job: ToolJob): Promise<void> {
 async function answeringJob(ctx: Ctx, job: ToolJob, found: Found): Promise<void> {
   requireRequestRecipient(job, found);
   await requireResolverJob(ctx, job);
-  const current = await stuckRecipient(ctx.db, found.asker, found.task);
-  if (current?.id !== job.agentId) throw refuse(409, 'task_changed', 'The stuck request has another addressee now. Read it again.');
+  /* A question goes to the head that answers for the task, as long as it does. */
+  const current = found.request.kind === 'stuck' ? await stuckRecipient(ctx.db, found.asker, found.task) : { id: found.task.responsibleAgentId };
+  if (current?.id !== job.agentId) throw refuse(409, 'task_changed', 'The request has another addressee now. Read it again.');
 }
 
 function instructionOf(a: Answer): string {
@@ -60,16 +62,17 @@ async function continuation(ctx: Ctx, found: Found, instruction: string): Promis
   return { set, wakes };
 }
 
-/* Internal only: the general human answer and its delegation guard stay unchanged. */
+/* Internal only: a stuck task, or a question about a task a head answers for. The general human answer and its delegation
+   guard stay unchanged. */
 export async function resolveStuck(ctx: Ctx, job: ToolJob, requestId: string, a: Answer): Promise<{ request: Request; task: Task; wakes: Wake[] } | null> {
   const found = await load(ctx, requestId);
-  if (!found || found.request.kind !== 'stuck' || found.request.audience !== 'internal') return null;
+  if (!found || !forAnAgent(found.request)) return null;
   await answeringJob(ctx, job, found);
   const instruction = instructionOf(a);
   const actor: Actor = { agentId: job.agentId };
   const { set, wakes } = await continuation(ctx, found, instruction);
   let resolved: Request | undefined;
-  const row = await move(ctx, found.task, set, { kind: 'answered', actor, text: instruction, data: { requestId, kind: 'stuck', status: 'resolved_internal' } }, async tx => {
+  const row = await move(ctx, found.task, set, { kind: 'answered', actor, text: instruction, data: { requestId, kind: found.request.kind, status: 'resolved_internal' } }, async tx => {
     [resolved] = await tx
       .update(requests)
       .set({ status: 'resolved_internal', answer: a.answer?.trim() || null })
@@ -86,7 +89,7 @@ export async function resolveStuck(ctx: Ctx, job: ToolJob, requestId: string, a:
 
 export async function resolveStuckComment(ctx: Ctx, job: ToolJob, taskId: string, text: string): Promise<{ request: Request; task: Task; wakes: Wake[] } | null> {
   const [found] = await ctx.db.select(idOnly(requests)).from(requests)
-    .where(and(eq(requests.taskId, taskId), eq(requests.kind, 'stuck'), eq(requests.audience, 'internal'), eq(requests.status, 'open'), eq(requests.triageAgentId, job.agentId)))
+    .where(and(eq(requests.taskId, taskId), inArray(requests.kind, ['stuck', 'question', 'choice']), eq(requests.audience, 'internal'), eq(requests.status, 'open'), eq(requests.triageAgentId, job.agentId)))
     .orderBy(desc(requests.createdAt)).limit(1);
   return found ? resolveStuck(ctx, job, found.id, { answer: text }) : null;
 }

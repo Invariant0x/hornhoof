@@ -68,6 +68,8 @@ function changedByLaterMigrations(table: string, rows: SnapshotRow[]): unknown[]
     asked_by_person_id: null, subtask_reason: null,
     /* Migration 0165: no task waits in a queue before there is one. */
     queued_at: null,
+    /* Migration 0180: no head answers for an old task. */
+    responsible_agent_id: null,
     ...(row.external_wait ? { external_wait: { ...(row.external_wait as object), operation: expect.stringMatching(/^[0-9a-f-]{36}$/) as string } } : {}),
   } }));
 }

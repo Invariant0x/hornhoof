@@ -105,6 +105,30 @@ describe('the simple task card', () => {
     expect(calls).toContainEqual({ method: 'PUT', path: '/api/tasks/t12/question-recipient', body: { request: request.id, expected: 'p1', to: 'p2' } });
   });
 
+  it('changes who is responsible in place, to a department head among the people', async () => {
+    const user = userEvent.setup();
+    const task = { ...TASK_DETAIL, mayEdit: true, version: 2, revision: 4 };
+    const calls = shell({
+      'GET /api/tasks/t12': [200, { task }],
+      'PATCH /api/tasks/t12': [200, { task }],
+    });
+    const facts = within(within(await openTask(user)).getByRole('group', { name: 'Facts' }));
+    expect(facts.getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Ivan');
+    await user.click(facts.getByText('Change who is responsible'));
+    const picker = facts.getByRole('combobox', { name: 'Responsible' });
+    await user.selectOptions(picker, 'agent:b0');
+    await user.click(facts.getByRole('button', { name: 'Save' }));
+    expect(calls.find(c => c.method === 'PATCH' && c.path === '/api/tasks/t12')?.body).toEqual({ version: 2, revision: 4, responsibleAgent: 'b0' });
+  });
+
+  it('names a department head who answers for the task, and offers no change to whoever may not edit it', async () => {
+    const user = userEvent.setup();
+    shell({ 'GET /api/tasks/t12': [200, { task: { ...TASK_DETAIL, responsible: null, responsibleAgent: { id: 'b0', name: 'Dana', kind: 'head', role: null } } }] });
+    const facts = within(within(await openTask(user)).getByRole('group', { name: 'Facts' }));
+    expect(facts.getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Dana');
+    expect(facts.queryByText('Change who is responsible')).not.toBeInTheDocument();
+  });
+
   it('names the agent who started the task and the department head covering unassigned work', async () => {
     const user = userEvent.setup();
     shell({ 'GET /api/tasks/t12': [200, { task: {

@@ -332,6 +332,26 @@ A program that is an MCP client, such as OpenClaw, Hermes Agent, Claude Code or 
 * The address is the company's Hornhoof address and `/api/assistant/mcp`, over Streamable HTTP. Every request is a POST with the key, `Authorization: Bearer hha_…`, as every call carries it. There are no sessions, and `GET` and `DELETE` answer `405`.
 * A request without a valid key answers `401 assistant_key_invalid`, and one while the owner is switched off or gone `403 assistant_owner_inactive`, before any tool runs.
 
+The default MCP list for company agents and assistants contains two tools. `search({query})` returns up to 12 matching operations for the current role. Pass the returned `next` as `offset` for the next page. `search({name})` returns the exact input schema. `execute({name, arguments})` calls one operation. Existing calls by the original names still work. Clients that need the classic tool list can append `?catalog=legacy` to the MCP URL.
+
+For known operations, `search({names:["task","tasks","plugin.orders.lookup"]})` returns the available schemas and an `unavailable` array in one request. Keyword search ranks exact names first. Use the optional `source` filter when you know the service to avoid looking up other providers. A search program can choose methods across sources by description, input schema, output schema or program mode:
+
+```js
+search({code: `return catalog
+  .filter(t => t.source === "orders" && t.program === "read" && t.inputSchema.properties?.number)
+  .map(t => t.name).slice(0, 16);`})
+```
+
+Search code can inspect catalog metadata only. Return names for full schemas or set `result: "value"` to return a bounded JSON projection. An empty match is a valid result. Check `issues` for sources that could not be searched. Unavailable names include uninstalled operations and operations outside your grant. Choose an available alternative or ask the owner if the missing operation is essential.
+
+The signed-in owner connects Streamable HTTP MCP servers in **Settings > Integrations > MCP servers**. Enter a connection name, URL and optional bearer token, find operations, then select the agents and permitted reads or changes. Review what each operation does before marking it as a read. The connection name namespaces the operation, for example `plugin.orders.lookup`. A new remote method becomes callable after the owner grants it. Disabling a connection or removing an agent takes effect before its next call. Each external call uses only the credential for its own endpoint. Public endpoints require HTTPS. Private services require an exact origin in the server administrator's `MCP_INTERNAL_ORIGINS` setting (comma-separated, including the scheme and port); restart the app after changing that setting.
+
+Owners can also use `GET /api/company/mcp-servers`, `POST /api/company/mcp-servers/preview` with `{name,url,bearer?}`, `PUT /api/company/mcp-servers/:name` with `{url,agentIds,operations,bearer?,revision?}`, and `DELETE /api/company/mcp-servers/:name`. The operations map contains remote names and owner-approved `read` or `change` modes. Omitting a bearer on update keeps it only at the same URL. Explicit null clears it. Configuration changes are saved only after a successful discovery. Successful remote catalogs are reused for up to one minute. Failures are cached briefly, and a failing call evicts the catalog. Programs recheck the grant at each step and validate the current input schema. When a server declares an output schema, the program uses its validated structured result. An MCP refusal, invalid result or connection failure stops the chain. Inspect `structuredContent.completed`, `operation`, `reason` and `inspectBeforeRetry`. A successful schema check does not prove the factual truth of remote data.
+
+For example, an assistant can send `{"code":"return {people: call('list_agents'), pending: call('list_requests')};"}` to `execute`. Code runs in a fresh JavaScript sandbox. The synchronous `call(name, args)` returns parsed JSON or the tool's text. A program can make up to 16 calls and return a JSON value up to 64 Ki characters. The sandbox gives it no filesystem, network or credentials.
+
+The catalog marks operations available in a program as `read` or `change`. On a company turn, include `changes: true` to combine ordinary task or notebook edits. Direct clients supply a fresh `requestKey` UUID per edit program and reuse it on retry. The key also protects a retry sent as a new request through the company proxy while the job is running. Without an explicit key, the proxy supplies its own invocation ID. The server keeps the result for a transport retry of that invocation. Each operation has the same role restrictions as an individual call. Earlier changes persist if a later step fails. The error lists completed operations. Assistant keys use individual calls for changes.
+
 | Tool | Arguments | Does what this call does |
 | --- | --- | --- |
 | `who_am_i` | none | `GET /api/assistant/me` |

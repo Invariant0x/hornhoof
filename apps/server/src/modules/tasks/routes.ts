@@ -26,9 +26,10 @@ import { departmentNames, visibleDecisions, type Decisions } from './decisions.j
 import { resolveStuck } from './stuck.js';
 import { answer, cancel, closeTask, createTask } from './engine.js';
 import { comment } from './comments.js';
-import { CLOSED, refuse, requestSubject, taskSpot, type Task } from './state.js';
+import { CLOSED, refuse, requestSubject, taskSpot, type Task, type Wake } from './state.js';
 import { editTask } from '../tracker/edit.js';
 import { mayPlan, placeOwner } from '../tracker/responsible.js';
+import { forAnAgent } from '../tracker/responsible-requests.js';
 import { setUrgent } from './urgency.js';
 import { actsAsCeo, requireDecision } from '../../auth/decisions.js';
 import { delegationOf, lockedFor } from '../conversation/decision-context.js';
@@ -84,6 +85,8 @@ const TaskPatch = z.strictObject({
   why: z.string().trim().max(300).optional(),
   goal: z.uuid().nullable().optional(),
   responsible: z.uuid().optional(),
+  /* A department head who answers for the task in place of a person. */
+  responsibleAgent: z.uuid().optional(),
   due: z.iso.datetime({ offset: true }).nullable().optional(),
   pipeline: z.uuid().nullable().optional(),
   stage: z.uuid().nullable().optional(),
@@ -119,12 +122,12 @@ export async function answerRequest(ctx: Ctx, me: Person, id: string, body: z.in
   if (!found) throw refuse(404, 'request_unknown', 'There is no such request.');
   const [task] = await db.select().from(tasks).where(eq(tasks.id, found.taskId));
   if (!task) throw refuse(404, 'request_unknown', 'There is no such request.');
-  if (found.kind === 'stuck' && found.audience === 'internal') {
+  if (forAnAgent(found)) {
     const jobId = me.decision?.jobId;
     const done = viaOrchestrator(me) && me.via && jobId
       ? await resolveStuck(ctx, { id: jobId, companyId: me.companyId, agentId: me.via }, id, body)
       : null;
-    if (!done) throw refuse(409, 'task_invalid', 'An internal stuck request is answered by its current head or orchestrator, not a person.');
+    if (!done) throw refuse(409, 'task_invalid', 'An internal request is answered by its current head or orchestrator, not a person.');
     await wakeAll(ctx, done.wakes);
     return requestAnswer(done.request);
   }
@@ -419,9 +422,11 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
     const { id } = IdParams.parse(req.params);
     const body = TaskPatch.parse(req.body);
     const task = await changed(me, id);
+    const wakes: Wake[] = [];
     const row = await editTask(ctx, actorOf(me), task, {
-      title: body.title, brief: body.brief, why: body.why, priority: body.priority, goalId: body.goal, responsiblePersonId: body.responsible, dueAt: dateOf(body.due), pipelineId: body.pipeline, pipelineStageId: body.stage,
-    }, { version: body.version, revision: body.revision });
+      title: body.title, brief: body.brief, why: body.why, priority: body.priority, goalId: body.goal, responsiblePersonId: body.responsible, responsibleAgentId: body.responsibleAgent, dueAt: dateOf(body.due), pipelineId: body.pipeline, pipelineStageId: body.stage,
+    }, { version: body.version, revision: body.revision }, wakes);
+    await wakeAll(ctx, wakes);
     return { task: await detail(me, row) };
   });
 

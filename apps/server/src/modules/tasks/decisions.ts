@@ -95,7 +95,8 @@ async function mergesFor(ctx: Pick<Ctx, 'db'>, me: Person, everyone: readonly Ca
   return found.rows.map(row => ({ id: row.id, label: row.label, after: row.after ? new Date(row.after).toISOString() : null, open: row.open, agentId: orchestrator?.id ?? '', ownerPersonId: owner }));
 }
 
-export const openPersonRequests = () => and(eq(requests.status, 'open'), or(ne(requests.kind, 'stuck'), eq(requests.audience, 'human')));
+/* A question for a head that answers for its task is no person's either. */
+export const openPersonRequests = () => and(eq(requests.status, 'open'), or(eq(requests.audience, 'human'), and(ne(requests.kind, 'stuck'), isNull(requests.triageAgentId))));
 
 /* Everything waiting for people that this person may see, each with whether they may take it. */
 export async function visibleDecisions(ctx: Pick<Ctx, 'db' | 'startedAt' | 'hub'>, me: Person): Promise<Decisions> {
