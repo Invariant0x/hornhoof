@@ -1,11 +1,20 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { lateTickMs, LEASE_MS, queryTimeoutMs, RENEWAL_MAX_MS, renewalTimeoutMs, TICK_MS } from '../src/modules/keeper/lease.js';
 import { LeaseHolder } from '../src/modules/keeper/lease-holder.js';
-import { leaseSql, leaseStore } from '../src/modules/keeper/lease-store.js';
-import { slowPostgres } from './slow-postgres.js';
+import { keeperSql, leaseStore } from '../src/modules/keeper/lease-store.js';
+import { slowPostgres, type SlowPostgres, type Waiting } from './slow-postgres.js';
 
 /* The lease on a busy disk, as on a-host on 29.11 while a dump ran: a renewal's commit waited for the disk longer than the
-   2 s a statement of the lease had, the keeper gave it up and started over, and after 10 s the lease was fenced. */
+   2 s a statement of the lease had, the keeper gave it up and started over, and after 10 s the lease was fenced.
+   The clock is fake and the fake Postgres answers only when the test lets it, so what comes first is decided here and
+   never by how fast the machine runs. */
+
+/* What a renewal may take on a disk that writes quickly, none measured yet, and on one whose fsync p99 is 2 s. */
+const FAST = 4_500;
+const SLOW_P99 = 2_000;
+const SLOW = 7_500;
+/* The pause between two ticks of the keeper. */
+const A_TICK = 1_000;
 
 /* What each statement of the lease returns here. */
 const rowFor = (text: string): Record<string, string> => {
@@ -15,66 +24,174 @@ const rowFor = (text: string): Record<string, string> => {
   return { '?column?': '1' };
 };
 const RENEW = /UPDATE net_local\.lease SET kind/;
-const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const ENDING = /AS ended/;
+const TERM = { number: 7, machine: 'machine-a', split: false };
+
+/* The keeper's lease session: each statement may take what the disk's fsync p99 gives it, as keeper.ts opens it. */
+const session = (url: string, p99: number | null) => keeperSql(url, { timeoutMs: () => queryTimeoutMs(p99) });
+
+/* Ends the fake server's sessions before the keeper's own, so a statement it still holds fails and close() does not wait for it. */
+function closing(pg: SlowPostgres, ...sessions: { close(): Promise<void> }[]): void {
+  onTestFinished(async () => {
+    pg.close();
+    for (const sql of sessions) await sql.close();
+  });
+}
+
+/* A promise, and whether it has ended yet. */
+function watched<T>(work: Promise<T>): { work: Promise<T>; ended: () => boolean } {
+  let ended = false;
+  work.then(() => { ended = true; }, () => { ended = true; });
+  return { work, ended: () => ended };
+}
+
+/* Moves the fake clock on by ms, then gives what that set going one real turn of the event loop. */
+async function after(ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  await new Promise<void>(resolve => setImmediate(resolve));
+}
+
+/* What the fake server holds next, or null once the work ended without it: work that went wrong ends the test instead of
+   keeping it waiting. */
+const heldBefore = (pg: SlowPostgres, work: Promise<unknown>): Promise<Waiting | null> => Promise.race([pg.next(), work.then(() => null, () => null)]);
+
+const renewLines = (lines: string[]): string[] => lines.filter(line => line.startsWith('Could not renew'));
 
 describe('the lease on a disk that commits slowly', () => {
-  it('keeps the lease through a renewal whose commit waits 3 s for the disk', async () => {
-    const pg = await slowPostgres({ answer: text => ({ ms: RENEW.test(text) ? 3000 : 0, row: rowFor(text) }) });
-    const [sql, background] = [leaseSql(pg.url, () => null), leaseSql(pg.url, () => null)];
-    onTestFinished(async () => {
-      await sql.close();
-      await background.close();
-    });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps the lease through a renewal whose commit waits 3 s for the disk, longer than a statement had', async () => {
+    const pg = await slowPostgres({ hold: what => RENEW.test(what), row: rowFor });
+    const [sql, background] = [session(pg.url, null), session(pg.url, null)];
+    closing(pg, sql, background);
     const lines: string[] = [];
     const holder = new LeaseHolder({ lease: leaseStore(sql, { machineId: 'machine-a', backgroundSql: background }), updaterBusy: () => false, log: line => lines.push(line) });
     await holder.tick();
     const taken = holder.standing()!;
     expect(taken.term.number).toBe(7);
-    await pause(TICK_MS);
-    const began = Date.now();
-    await holder.tick();
-    expect(lines.filter(line => line.startsWith('Could not renew'))).toEqual([]);
-    expect(Date.now() - began).toBeGreaterThanOrEqual(2900);
-    expect(holder.standing()!.until).toBeGreaterThanOrEqual(taken.until + TICK_MS);
+
+    await after(A_TICK);
+    const tick = watched(holder.tick());
+    const commit = await heldBefore(pg, tick.work);
+    expect(commit?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(3_000);
+    expect(tick.ended(), 'a commit 3 s long is waited for').toBe(false);
+    commit!.go();
+    await tick.work;
+    expect(renewLines(lines)).toEqual([]);
+    expect(holder.standing()!.until).toBe(taken.until + A_TICK);
     expect(pg.statements.filter(text => RENEW.test(text))).toHaveLength(1);
-  }, 20_000);
+  });
 
-  it('gives a renewal that has to connect again one deadline for the connect and the commit, so the tick after it is never late', async () => {
-    const term = { number: 7, machine: 'machine-a', split: false };
+  it('waits for a renewal on a slow disk as long as the next tick still comes in time, and gives it up just then', async () => {
+    const pg = await slowPostgres({ hold: what => RENEW.test(what), row: rowFor });
+    const [sql, background] = [session(pg.url, SLOW_P99), session(pg.url, SLOW_P99)];
+    closing(pg, sql, background);
+    const lines: string[] = [];
+    const holder = new LeaseHolder({
+      lease: leaseStore(sql, { machineId: 'machine-a', backgroundSql: background }), updaterBusy: () => false, log: line => lines.push(line), fsyncP99: () => SLOW_P99,
+    });
+    await holder.tick();
+    const taken = holder.standing()!;
+
+    await after(A_TICK);
+    const kept = watched(holder.tick());
+    const first = await heldBefore(pg, kept.work);
+    expect(first?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(SLOW - 500);
+    expect(kept.ended(), 'a commit shorter than the renewal\'s time is waited for').toBe(false);
+    first!.go();
+    await kept.work;
+    expect(renewLines(lines)).toEqual([]);
+    expect(holder.standing()!.until).toBe(taken.until + A_TICK);
+
+    await after(A_TICK);
+    const given = watched(holder.tick());
+    const second = await heldBefore(pg, given.work);
+    expect(second?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(SLOW - 1);
+    expect(given.ended(), 'a renewal is not given up before its time').toBe(false);
+    await after(1);
+    expect(given.ended(), 'a renewal is given up once its time is up').toBe(true);
+    expect(renewLines(lines)).toEqual([expect.stringMatching(/timeout/i)]);
+    expect(pg.statements.filter(text => RENEW.test(text))).toHaveLength(2);
+  });
+
+  it('gives a renewal that has to connect again one time for the connect and the commit', async () => {
     const until = new Date(Date.now() + LEASE_MS);
-    const within = renewalTimeoutMs(null);
-    const late = await slowPostgres({ connectMs: 2500, answer: () => ({ ms: 2500, row: { '?column?': '1' } }) });
-    const lateSql = leaseSql(late.url, () => null);
-    onTestFinished(() => lateSql.close());
-    const began = Date.now();
-    await expect(leaseStore(lateSql, { machineId: 'machine-a' }).renew(term, 'normal', until, false, 'alone', within)).rejects.toThrow(/timeout/i);
-    expect(Date.now() - began).toBeLessThan(within + 300);
+    const holding = (what: string): boolean => what === 'connect' || RENEW.test(what);
 
-    const inTime = await slowPostgres({ connectMs: 2500, answer: () => ({ ms: 1500, row: { '?column?': '1' } }) });
-    const inTimeSql = leaseSql(inTime.url, () => null);
-    onTestFinished(() => inTimeSql.close());
-    expect(await leaseStore(inTimeSql, { machineId: 'machine-a' }).renew(term, 'normal', until, false, 'alone', within)).toBe(true);
-  }, 20_000);
+    const inTime = await slowPostgres({ hold: holding, row: rowFor });
+    const inTimeSql = session(inTime.url, null);
+    closing(inTime, inTimeSql);
+    const kept = watched(leaseStore(inTimeSql, { machineId: 'machine-a' }).renew(TERM, 'normal', until, false, 'alone', FAST));
+    const connect = await heldBefore(inTime, kept.work);
+    expect(connect?.what ?? 'nothing: the work ended first').toBe('connect');
+    await after(2_500);
+    expect(kept.ended(), 'a connect longer than a statement had is waited for').toBe(false);
+    connect!.go();
+    const commit = await heldBefore(inTime, kept.work);
+    expect(commit?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(1_500);
+    commit!.go();
+    await expect(kept.work).resolves.toBe(true);
 
-  it('counts the sessions a renewal ends, and a statement it waits behind, in the renewal\'s time', async () => {
-    const term = { number: 7, machine: 'machine-a', split: false };
+    const late = await slowPostgres({ hold: holding, row: rowFor });
+    const lateSql = session(late.url, null);
+    closing(late, lateSql);
+    const given = watched(leaseStore(lateSql, { machineId: 'machine-a' }).renew(TERM, 'normal', until, false, 'alone', FAST));
+    const lateConnect = await heldBefore(late, given.work);
+    expect(lateConnect?.what ?? 'nothing: the work ended first').toBe('connect');
+    await after(2_500);
+    lateConnect!.go();
+    expect((await heldBefore(late, given.work))?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(FAST - 2_500 - 1);
+    expect(given.ended(), 'a renewal is not given up before its time').toBe(false);
+    await after(1);
+    expect(given.ended(), 'the connect and the commit share the renewal\'s time').toBe(true);
+    await expect(given.work).rejects.toThrow(/timeout/i);
+  });
+
+  it('counts the sessions a renewal ends in the renewal\'s time', async () => {
     const until = new Date(Date.now() + LEASE_MS);
-    const within = renewalTimeoutMs(null);
-    const slow = await slowPostgres({ answer: text => ({ ms: /current_database\(\) AS name/.test(text) ? 0 : 3000, row: rowFor(text) }) });
-    const sql = leaseSql(slow.url, () => null);
-    onTestFinished(() => sql.close());
+    const pg = await slowPostgres({ hold: what => RENEW.test(what) || ENDING.test(what), row: rowFor });
+    const sql = session(pg.url, null);
+    closing(pg, sql);
+    const ending = watched(leaseStore(sql, { machineId: 'machine-a' }).renew(TERM, 'maintenance', until, true, 'alone', FAST));
+    const commit = await heldBefore(pg, ending.work);
+    expect(commit?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(3_000);
+    commit!.go();
+    expect((await heldBefore(pg, ending.work))?.what ?? 'nothing: the work ended first').toMatch(ENDING);
+    await after(FAST - 3_000 - 1);
+    expect(ending.ended(), 'a renewal is not given up before its time').toBe(false);
+    await after(1);
+    expect(ending.ended(), 'ending the sessions has only what is left of the renewal\'s time').toBe(true);
+    await expect(ending.work).rejects.toThrow(/timeout/i);
+  });
+
+  it('refuses a renewal whose time runs out while it waits behind another statement, and never sends it', async () => {
+    const until = new Date(Date.now() + LEASE_MS);
+    const pg = await slowPostgres({ hold: what => /ALTER SYSTEM/.test(what), row: rowFor });
+    const sql = session(pg.url, null);
+    closing(pg, sql);
     const store = leaseStore(sql, { machineId: 'machine-a' });
-    const ending = Date.now();
-    await expect(store.renew(term, 'maintenance', until, true, 'alone', within)).rejects.toThrow(/timeout/i);
-    expect(Date.now() - ending).toBeLessThan(within + 300);
-
-    const ahead = store.commitOn().catch(() => undefined);
-    const behind = Date.now();
-    await expect(store.renew(term, 'normal', until, false, 'alone', 1000)).rejects.toThrow(/timeout/i);
-    expect(Date.now() - behind).toBeLessThan(1300);
-    await ahead;
-    expect(slow.statements.filter(text => RENEW.test(text))).toHaveLength(1);
-  }, 30_000);
+    const ahead = watched(store.commitOn());
+    expect((await heldBefore(pg, ahead.work))?.what ?? 'nothing: the work ended first').toMatch(/ALTER SYSTEM/);
+    const behind = watched(store.renew(TERM, 'normal', until, false, 'alone', 1_000));
+    await after(999);
+    expect(behind.ended(), 'a renewal is not refused before its time').toBe(false);
+    await after(1);
+    expect(behind.ended(), 'a renewal is refused once its time is up, though the statement ahead of it still runs').toBe(true);
+    expect(ahead.ended()).toBe(false);
+    await expect(behind.work).rejects.toThrow(/the time this statement was given ran out/);
+    expect(pg.statements.filter(text => RENEW.test(text))).toEqual([]);
+  });
 
   it('lets a statement of the lease wait as long as the next tick can still come in time, and no less than before', () => {
     for (const p99 of [null, 0, 10, 500, 1000, 1500, 2500, 5000, 60_000]) {
@@ -83,6 +200,6 @@ describe('the lease on a disk that commits slowly', () => {
       expect(ms, String(p99)).toBeGreaterThanOrEqual(queryTimeoutMs(p99));
       expect(ms, String(p99)).toBeLessThanOrEqual(RENEWAL_MAX_MS);
     }
-    expect([renewalTimeoutMs(null), renewalTimeoutMs(2000), renewalTimeoutMs(60_000)]).toEqual([4500, 7500, RENEWAL_MAX_MS]);
+    expect([TICK_MS, renewalTimeoutMs(null), renewalTimeoutMs(SLOW_P99), renewalTimeoutMs(60_000)]).toEqual([A_TICK, FAST, SLOW, RENEWAL_MAX_MS]);
   });
 });
