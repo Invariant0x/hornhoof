@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
+import { z } from 'zod';
 import { COPY_STATE, type UploadWhy } from './copy.js';
 import { reasonOf, writePrivately } from './machine-keys.js';
+import { UPLOAD_FAILS, type UploadFail } from './state.js';
 import { RETRY_UPLOAD_MS, UPLOAD_AGAIN_MS, UPLOAD_FILE, UPLOADS_DIR, WIPE_FILE, WIPED_FILE } from './uploads.js';
 
 const PACKED = '.tar.gz';
@@ -14,6 +17,35 @@ const STOPPED: Record<UploadWhy | 'none', string> = {
   ranked: `The company's other machines keep its copies now, so this machine keeps none any more: ${STOPS}`,
   none: `This machine holds the company's data no more: ${STOPS}`,
 };
+/* Why the leader could not load what this machine held, as the keeper says it. */
+const UNLOADED: Record<UploadFail, string> = {
+  schema: "its tables have a column the company server's tables have no more, as they are of an older version",
+  rows: "the rows of one of its tables did not go into the company server's table",
+  content: "what it sent cannot be read as the company's tables",
+  server: 'the company server could not make a database for it',
+  other: 'its load failed',
+};
+const UnloadedShape = z.object({ why: z.enum(UPLOAD_FAILS) });
+
+/* Why the leader says it could not load the upload, from the little it answers; a word it does not know is a load that
+   failed, and claims no reason. */
+async function unloadedWhy(body: Readable | undefined): Promise<UploadFail> {
+  if (!body) return 'other';
+  let text = '';
+  try {
+    for await (const chunk of body) {
+      text += String(chunk);
+      if (text.length > 1024) return 'other';
+    }
+    const said = UnloadedShape.safeParse(JSON.parse(text));
+    return said.success ? said.data.why : 'other';
+  } catch {
+    return 'other';
+  } finally {
+    body.destroy();
+  }
+}
+
 /* What the keeper's own folder holds of the time this machine kept a copy: how far its copy was, and the settings of
    the clients that reached the other data machines and offered this one to them. */
 const KEEPER_FILES = [COPY_STATE, 'frpc-peer.toml', 'frpc-visit.toml'];
@@ -24,14 +56,14 @@ export type LeavingOptions = {
   dir: string;
   /* Stops this machine's copy from taking anything more from the leader. */
   halt: () => Promise<void>;
-  /* Sends one packed upload to the keeper that leads, and gives its answer's status. */
-  put: (id: string, file: string, length: number) => Promise<number>;
+  /* Sends one packed upload to the keeper that leads, and gives its answer: the status, and the body to read or leave. */
+  put: (id: string, file: string, length: number) => Promise<{ status: number; body?: Readable }>;
   /* The address of the company's link, https and its host; null without one. A machine the company was installed on
      reaches the company there once it is wiped, as a worker. */
   server?: () => string | null;
   log: (line: string) => void;
   clock?: () => number;
-  /* How long after the leader took an upload it is offered again, and how long after anything else. */
+  /* How long after the leader took an upload, or could not load it, it is offered again, and how long after anything else. */
   againMs?: number;
   retryMs?: number;
 };
@@ -111,15 +143,20 @@ export class Leaving {
   }
 
   /* The same upload is offered until the leader's view says it has it: a leader that took it and could not load it
-     takes it again, and one that loaded it answers so and takes nothing twice. */
+     says so until another build of it takes it again, and one that loaded it answers so and takes nothing twice. */
   private async offer(id: string): Promise<void> {
     const last = this.offered?.id === id ? this.offered : null;
-    if (last && this.clock() - last.at < (last.status === 201 ? (this.opts.againMs ?? RETRY_UPLOAD_MS) : (this.opts.retryMs ?? UPLOAD_AGAIN_MS))) return;
+    if (last && this.clock() - last.at < (last.status === 201 || last.status === 422 ? (this.opts.againMs ?? RETRY_UPLOAD_MS) : (this.opts.retryMs ?? UPLOAD_AGAIN_MS))) return;
     const file = join(this.uploads(), `${id}${PACKED}`);
     let status: number | null = null;
     try {
-      status = await this.opts.put(id, file, statSync(file).size);
+      const answer = await this.opts.put(id, file, statSync(file).size);
+      status = answer.status;
+      /* The leader took it before and could not load it on the build it runs: it stays here, for a build that can. */
+      const why = status === 422 ? await unloadedWhy(answer.body) : null;
+      answer.body?.destroy();
       if (status === 201) this.sayOnce(`taken ${id}`, 'The company server took what this machine held.');
+      else if (why) this.sayOnce(`unloaded ${id} ${why}`, `The company server could not load what this machine held: ${UNLOADED[why]}. The upload stays here, and is offered again until a build of the company server loads it.`);
       else this.sayOnce(`refused ${id} ${status}`, `The company server did not take what this machine holds yet (${status}). It is offered again each minute.`);
     } catch (err) {
       this.sayOnce(`put ${id}`, `Could not send what this machine holds to the company server: ${reasonOf(err)}. It is sent again each minute.`);

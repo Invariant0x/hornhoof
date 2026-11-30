@@ -576,13 +576,13 @@ export class FollowKeeper {
     }
   }
 
-  /* What this machine holds goes to the keeper that leads, on a stream of its own, with its length said first. */
-  private async put(id: string, file: string, length: number): Promise<number> {
+  /* What this machine holds goes to the keeper that leads, on a stream of its own, with its length said first. The
+     answer's body is for the leaving to read or leave. */
+  private async put(id: string, file: string, length: number): Promise<{ status: number; body: Readable }> {
     const body = createReadStream(file);
     try {
       const answer = await this.worker.parts().link.stream('PUT', `${PEER_PATHS.upload}${id}`, body, length);
-      answer.body.destroy();
-      return answer.status;
+      return { status: answer.status, body: answer.body };
     } finally {
       body.destroy();
     }

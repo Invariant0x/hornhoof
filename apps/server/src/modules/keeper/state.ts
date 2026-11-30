@@ -13,6 +13,11 @@ export type Mode = (typeof MODES)[number];
 export const OFF_REASONS = ['leaving'] as const;
 export type OffReason = (typeof OFF_REASONS)[number];
 
+/* Why the leader could not load what a machine gave back, in a word of its own for each line its updater gives: a column
+   the leader's schema has none of, rows its table did not take, what is not the company's tables, or the leader itself. */
+export const UPLOAD_FAILS = ['schema', 'rows', 'content', 'server', 'other'] as const;
+export type UploadFail = (typeof UPLOAD_FAILS)[number];
+
 const KeeperStateShape = z.object({
   mode: z.enum(MODES),
   /* With off only: why it is meant to stay off. */
@@ -25,6 +30,9 @@ const KeeperStateShape = z.object({
   copies: z.array(z.object({ name: z.string(), state: z.enum(['sync', 'pace', 'behind', 'silent']) })).optional(),
   /* How fast the keeper that leads sent to each machine at its best in the last week, in Mbit/s, by the machine's id. */
   throughput: z.record(z.string(), z.object({ mbps: z.number().int().min(0), at: z.string() })).optional(),
+  /* The uploads the keeper that leads could not load on the build it runs: whose, by the machine's network id, why, and
+     since when. It takes none of them again until it runs another build. */
+  uploads: z.array(z.object({ machine: z.string(), why: z.enum(UPLOAD_FAILS).catch('other'), since: z.string() })).optional().catch(undefined),
   /* Whether this machine reaches hornhoof.org, as its keeper last saw it; true when left out. A machine that only
      reads and does not is cut off, and its agents are told to wrap up. */
   internet: z.boolean().optional(),

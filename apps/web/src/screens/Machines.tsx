@@ -732,6 +732,7 @@ function copyLines(t: Messages, language: Language, row: MachineRow, order: Orde
   return [
     data.copy && placeOf(row) !== 1 ? copyText(t, language, data.copy) : null,
     data.leftAt ? t.machines.copy.left(new Date(data.leftAt).toLocaleDateString(language)) : null,
+    data.upload ? t.machines.copy.unloaded(t.machines.unloadedWhy[data.upload.why] ?? t.machines.unloadedWhy.other, clock(language, data.upload.since) ?? '') : null,
   ].filter((line): line is string => line !== null);
 }
 
