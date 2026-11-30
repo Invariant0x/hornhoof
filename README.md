@@ -149,7 +149,7 @@ Works with **Claude Code**, **Codex** (ChatGPT plans), **Kimi Code**, the **GLM 
 - **Every device, watched.** One agent looks after the Wi-Fi and the router, another keeps the smart devices updated and tuned, and the department always knows the state of every device.
 - **Strangers on your network.** A device nobody recognises on the Wi-Fi gets found, and you decide what to do about it.
 - **The household runs itself.** One agent keeps the shopping list and supplies and drafts the orders, one tracks bills and subscriptions, one keeps the family calendar and chores.
-- **Nothing happens behind your back.** Anything that changes a real device, buys something or pays for it waits for a person to say yes.
+- **Nothing happens behind your back.** Agents make the reversible changes their rules allow and check them on the device. Paying and signing stay with a person, and nothing is deleted for good without your yes.
 - **Runs on what you have.** An old laptop or a home server carries the work.
 
 ![A home run by Hornhoof](.github/assets/home.gif)
@@ -171,7 +171,7 @@ Works with **Claude Code**, **Codex** (ChatGPT plans), **Kimi Code**, the **GLM 
 ## You decide, they do
 
 - **One list for everything that needs you.** Questions, design choices and approvals wait in one place, and you answer from any device, your phone too.
-- **You are asked only about what cannot be undone.** By default only an irreversible deletion waits for the CEO. A department can add its own rules, as the home departments do for devices and money.
+- **You are asked only about what cannot be undone.** By default only an irreversible deletion waits for the CEO, and a person makes every payment and signature. A department adds its own rules in its notebook.
 - **Work in turns.** A goal becomes a turn of tasks, and each turn ends in a numbered release.
 - **Releases go out by themselves, unless you want a say.** A department's release reaches your main branch once the checks on its exact commit are green, and work that nothing checked waits for a person's yes. Give the department a commit rule and each release waits for your yes on that commit, or turn on autonomous release and let green checks give it.
 
