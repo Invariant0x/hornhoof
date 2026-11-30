@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
-import { keepReason, rebuildable, treesOf, type CloneRun, type KeptWhy } from '../task-copies.js';
+import { keepReason, treesOf, type CloneRun, type KeptWhy } from '../task-copies.js';
 import { folderBytes } from './clean.js';
 import { DISK_GB } from './state.js';
 
@@ -62,8 +62,9 @@ async function entriesOf(agentDir: string, path: string): Promise<Entry[]> {
   return entries;
 }
 
-/* The repositories at the top of the folder, and what else is in it that the node did not write and that does not come
-   back by itself: the agent's own files, which no remote has. A link is one of them, never followed. */
+/* The repositories at the top of the folder, and what else is in it that the node did not write: the agent's own files,
+   which no remote has. A link is one of them, never followed. Outside a repository nothing comes back by itself, whatever
+   it is called: a build or dist folder here holds what the agent made, with no sources beside it to make it again. */
 async function folderParts(agentDir: string): Promise<{ clones: string[]; worktrees: string[]; own: string[] }> {
   const { own: nodeOwn, holders } = nodePaths(await placedSkills(agentDir));
   const clones: string[] = [], worktrees: string[] = [], own: string[] = [];
@@ -71,7 +72,7 @@ async function folderParts(agentDir: string): Promise<{ clones: string[]; worktr
     for (const entry of await entriesOf(agentDir, path)) {
       if (!path && entry.repo) (entry.repo === 'clone' ? clones : worktrees).push(entry.path);
       else if (holders.has(entry.path) && entry.folder) await look(entry.path);
-      else if (!(nodeOwn.has(entry.path) || (!path && entry.path.startsWith('.hh-')) || rebuildable(entry.path))) own.push(entry.folder ? `${entry.path}/` : entry.path);
+      else if (!(nodeOwn.has(entry.path) || (!path && entry.path.startsWith('.hh-')))) own.push(entry.folder ? `${entry.path}/` : entry.path);
     }
   };
   await look('');

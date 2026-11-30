@@ -139,6 +139,29 @@ describe("the check that everything in an agent's folder is on a remote", () => 
     expect(await folderStay(b.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop' });
   });
 
+  it('keeps a folder whose submodule holds a commit on no remote, though the pointer to it is pushed', async () => {
+    const { dir, agent } = node();
+    const { agentDir, clone } = agent('agent-a');
+    const lib = join(dir, 'lib.git');
+    git(dir, 'init', '-q', '--bare', '-b', 'main', lib);
+    const libSeed = join(dir, 'lib-seed');
+    git(dir, 'clone', '-q', lib, libSeed);
+    writeFileSync(join(libSeed, 'lib.txt'), 'lib\n');
+    git(libSeed, 'add', '.');
+    git(libSeed, 'commit', '-q', '-m', 'lib');
+    git(libSeed, 'push', '-q', 'origin', 'HEAD:main');
+    git(clone, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib');
+    git(clone, 'commit', '-q', '-m', 'with lib');
+    git(clone, 'push', '-q', 'origin', 'HEAD:main');
+    expect(await folderStay(agentDir, run(dir))).toBeNull();
+    writeFileSync(join(clone, 'lib', 'lib.txt'), 'only here\n');
+    git(join(clone, 'lib'), 'commit', '-qam', 'only here');
+    git(clone, 'commit', '-qam', 'lib moves on');
+    git(clone, 'push', '-q', 'origin', 'HEAD:main');
+    expect(git(clone, 'status', '--porcelain', '--ignore-submodules=none')).toBe('');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'unpushed', path: 'shop', reason: expect.stringContaining('submodule lib') });
+  });
+
   it('keeps a folder with an ignored file no remote has', async () => {
     const { dir, agent } = node();
     const { agentDir, clone, tree } = agent('agent-a');
@@ -157,6 +180,16 @@ describe("the check that everything in an agent's folder is on a remote", () => 
     const stay = await folderStay(agentDir, run(dir));
     expect(stay).toMatchObject({ why: 'uncommitted', path: '.' });
     expect(stay?.ignored?.toSorted()).toEqual(['.claude/settings.local.json', 'drafts/', 'notes.md']);
+  });
+
+  it('keeps a folder with files of the agent beside the clones in folders named like builds, as nothing there makes them again', async () => {
+    const { dir, agent } = node();
+    const { agentDir } = agent('agent-a');
+    fill(join(agentDir, 'build', 'report.pdf'), 1024);
+    fill(join(agentDir, 'dist', 'site', 'index.html'), 1024);
+    const stay = await folderStay(agentDir, run(dir));
+    expect(stay).toMatchObject({ why: 'uncommitted', path: '.' });
+    expect(stay?.ignored?.toSorted()).toEqual(['build/', 'dist/']);
   });
 
   it('keeps a folder with a skill the node did not place', async () => {
@@ -273,14 +306,18 @@ describe("the folders of agents who no longer work on a node, in the disk's care
     expect(copies.kept()).toEqual([{ agent: 'agent-a', path: 'shop', task: null, bytes: expect.any(Number), why: 'unpushed' }]);
   });
 
-  it('are not named twice when a closed task in them already stays', async () => {
+  it('are named once, as the folder with no task that Operations hears of, when a closed task in them stays too', async () => {
     const { dir, agent } = node();
     const { tree } = agent('agent-a');
     writeFileSync(join(tree, 'seven.txt'), 'more work\n');
     git(tree, 'commit', '-qam', 'not pushed');
-    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [], upTo: 7 }), idle: idle(['agent-a']) });
-    await copies.clean();
-    expect(copies.kept()).toEqual([{ agent: 'agent-a', path: 'shop-7', task: 7, bytes: expect.any(Number), why: 'unpushed' }]);
+    const away = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [], upTo: 7 }), idle: idle(['agent-a']) });
+    await away.clean();
+    expect(away.kept()).toEqual([{ agent: 'agent-a', path: 'shop', task: null, bytes: expect.any(Number), why: 'unpushed' }]);
+    /* While its agent still works here, the closed task's copy is named as before. */
+    const working = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [], upTo: 7 }), idle: idle([]) });
+    await working.clean();
+    expect(working.kept()).toEqual([{ agent: 'agent-a', path: 'shop-7', task: 7, bytes: expect.any(Number), why: 'unpushed' }]);
   });
 
   it('never go through a link, nor where git would run as root', async () => {

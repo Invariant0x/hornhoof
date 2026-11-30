@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { lstat, rm } from 'node:fs/promises';
-import { basename, join, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import type { TaskStates } from '@hornhoof/protocol';
 import { isRootUser, type JobUser } from './isolation.js';
 import { GitPreparationError, realGit, type Git } from './workspace.js';
@@ -90,8 +90,23 @@ const notPushed = (ahead: string) =>
 export type StayReason = { why: KeptWhy; reason: string; ignored?: string[] };
 
 /* Why a finished task's worktree must stay now, or null if everything in it is on a remote or rebuildable. A file git does
-   not know counts as a change, whatever the agent's own git settings say of showing such files. */
+   not know counts as a change, whatever the agent's own git settings say of showing such files. Each submodule in it, at
+   any depth, is looked at the same way and with all its refs: what it holds is on its own remote or nowhere, which the
+   worktree's status and commits do not show. */
 export async function keepReason(run: CloneRun, path: string, allRefs = false): Promise<StayReason | null> {
+  const own = await ownKeepReason(run, path, allRefs);
+  if (own) return own;
+  const submodules = (await run(['submodule', 'foreach', '--quiet', '--recursive', 'pwd'], path)).split('\n').map(line => line.trim()).filter(Boolean);
+  for (const submodule of submodules) {
+    const stay = await ownKeepReason(run, submodule, true);
+    if (!stay) continue;
+    const at = relative(path, submodule) || submodule;
+    return { ...stay, reason: `in its submodule ${at}, ${stay.reason}`, ...(stay.ignored ? { ignored: stay.ignored.map(entry => `${at}/${entry}`) } : {}) };
+  }
+  return null;
+}
+
+async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean): Promise<StayReason | null> {
   if (allRefs) {
     if (!(await run(['remote'], path)).trim()) {
       return { why: 'unpushed', reason: 'it has no remote' };

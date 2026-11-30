@@ -150,9 +150,11 @@ async function clonePass(pass: Pass, agent: string, agentDir: string, name: stri
   else if (pass.store) pass.targets.push(...(await treeNodeModules(trees, pass.git)));
 }
 
-/* Names a folder that is due to go but stays, unless a closed task's copy in it already says why. */
+/* Names a folder that is due to go but stays, with no task: the server tells Operations of such folders, not of the copies
+   of closed tasks. The folder's name stands for the closed tasks' copies in it that stay too, so none is named twice. */
 async function keepFolder(pass: Pass, agent: string, agentDir: string, stay: FolderStay, before: number): Promise<void> {
-  if (!shown(stay.why) || pass.stays.slice(before).some(kept => kept.agent === agent)) return;
+  if (!shown(stay.why)) return;
+  pass.stays.splice(before);
   const ignored = stay.ignored ? { ignored: stay.ignored.slice(0, DISK_IGNORED_MAX) } : {};
   pass.stays.push({ agent, path: stay.path, task: null, bytes: await folderBytes(agentDir).catch(() => 0), why: stay.why, ...ignored });
 }
