@@ -58,6 +58,13 @@ const readTasks = (file: string): TaskStates | null => {
   }
 };
 
+/* The folders of agents who work here no more, where the node can tell whose program runs: none without busy. What the
+   working copies take counts from the keeper's last report. */
+function idleFolders(turns: AgentTurns, env: NodeJS.ProcessEnv, busy: Options['busy'], keeper: () => DiskKeeper | null): IdleFolders | undefined {
+  if (!busy) return undefined;
+  return new IdleFolders({ turns, busy, room: copiesRoom(env), used: () => keeper()?.report?.parts.workingCopies ?? null });
+}
+
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
@@ -77,7 +84,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   let keeper: DiskKeeper | null = null;
   /* When each agent last had a turn here, in the node's own folder, so the folders of agents who work here no more go. */
   const turns = new AgentTurns(join(dir, 'disk-agents.json'), log);
-  const idle = busy ? new IdleFolders({ turns, busy, room: copiesRoom(env), used: () => keeper?.report?.parts.workingCopies ?? null }) : undefined;
+  const idle = idleFolders(turns, env, busy, () => keeper);
   keeper = new DiskKeeper({
     disk,
     settings: diskSettings(env),
@@ -126,7 +133,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     },
     /* An agent had a turn here, or a person opened its terminal, now; a job of no agent names none. */
     noteTurn(agent: string | null): void {
-      if (agent) turns.note(agent);
+      turns.note(agent);
     },
     stop(): void {
       clearTimeout(first);

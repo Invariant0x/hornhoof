@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AgentTurns, COPIES_GB, copiesRoom, folderStay, goneFolder, IDLE_MS, IDLE_OVER_MS, IdleFolders, removerAs, sweepGone } from '../src/disk/agent-folders.js';
+import { agentBusy, AgentTurns, COPIES_GB, copiesRoom, folderStay, goneFolder, IDLE_MS, IDLE_OVER_MS, IdleFolders, removerAs, sweepGone } from '../src/disk/agent-folders.js';
 import { startDiskCare } from '../src/disk/care.js';
 import { workingCopies } from '../src/disk/copies.js';
 import { agentGit, type CloneRun } from '../src/task-copies.js';
@@ -286,6 +286,22 @@ describe('the turns an agent had on a node', () => {
     turns.meet(['agent-a'], 1000);
     expect(turns.idleFor('agent-a', 1000)).toBe(0);
   });
+
+  it('note nothing for a job of no agent', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hh-disk-turns-')));
+    roots.push(dir);
+    const file = join(dir, 'disk-agents.json');
+    new AgentTurns(file).note(null, 1000);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("say an agent is busy while a job works in its folder or its program runs in a terminal, and only then", () => {
+    const jobs = [{ agent: 'agent-a' }, { agent: null }];
+    expect(agentBusy(jobs, null, 'agent-a')).toBe(true);
+    expect(agentBusy(jobs, ['agent-b'], 'agent-b')).toBe(true);
+    expect(agentBusy(jobs, ['agent-b'], 'agent-c')).toBe(false);
+    expect(agentBusy([], null, 'agent-c')).toBe(false);
+  });
 });
 
 describe("the folders of agents who no longer work on a node, in the disk's care", () => {
@@ -311,6 +327,9 @@ describe("the folders of agents who no longer work on a node, in the disk's care
     expect(await sweepGone(agents, fails)).toBe(0);
     await removerAs(null)(asked[1]!);
     expect(existsSync(asked[1]!)).toBe(false);
+    /* As a user: here the one the tests run as, which may remove what it owns. */
+    await removerAs({ uid: process.getuid!(), gid: process.getgid!() })(asked[0]!);
+    expect(existsSync(asked[0]!)).toBe(false);
   });
 
   /* The calls' folders (#2210) and the agents' go in one pass, each from its own place. */

@@ -64,6 +64,18 @@ async function entriesOf(agentDir: string, path: string): Promise<Entry[]> {
   return entries;
 }
 
+/* Whether anything of an agent runs on the node now: a turn in its folder, or its program in a terminal. */
+export function agentBusy(jobs: Iterable<{ agent: string | null }>, live: string[] | null, agent: string): boolean {
+  for (const job of jobs) if (job.agent === agent) return true;
+  return live?.includes(agent) ?? false;
+}
+
+/* Whether the node wrote this path of an agent's folder: one of its own files there, or at the top one it names .hh-*. */
+const nodeWrote = (path: string, top: boolean, nodeOwn: ReadonlySet<string>): boolean => nodeOwn.has(path) || (top && path.startsWith('.hh-'));
+
+/* An entry as the card names it: a folder with a slash after it. */
+const shownEntry = (entry: { path: string; folder: boolean }): string => (entry.folder ? `${entry.path}/` : entry.path);
+
 /* The repositories at the top of the folder, and what else is in it that the node did not write: the agent's own files,
    which no remote has. A link is one of them, never followed. Outside a repository nothing comes back by itself, whatever
    it is called: a build or dist folder here holds what the agent made, with no sources beside it to make it again. */
@@ -74,7 +86,7 @@ async function folderParts(agentDir: string): Promise<{ clones: string[]; worktr
     for (const entry of await entriesOf(agentDir, path)) {
       if (!path && entry.repo) (entry.repo === 'clone' ? clones : worktrees).push(entry.path);
       else if (holders.has(entry.path) && entry.folder) await look(entry.path);
-      else if (!(nodeOwn.has(entry.path) || (!path && entry.path.startsWith('.hh-')))) own.push(entry.folder ? `${entry.path}/` : entry.path);
+      else if (!nodeWrote(entry.path, !path, nodeOwn)) own.push(shownEntry(entry));
     }
   };
   await look('');
@@ -152,8 +164,9 @@ export class AgentTurns {
     }
   }
 
-  /* An agent had a turn, or its program or terminal was used, now. */
-  note(agent: string, at = Date.now()): void {
+  /* An agent had a turn, or its program or terminal was used, now; a job of no agent names none. */
+  note(agent: string | null, at = Date.now()): void {
+    if (!agent) return;
     this.last[agent] = at;
     this.save();
   }

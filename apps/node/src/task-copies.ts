@@ -147,13 +147,19 @@ async function nestedKeepReason(run: CloneRun, path: string, folders: string[]):
     const repos = await nestedRepos(join(path, folder));
     if (!repos) return { why: 'failed', reason: `it holds too much in ${folder} to tell whether a repository there has work of its own` };
     for (const repo of repos) {
-      const at = relative(path, repo);
-      if (!home || !real(repo)?.startsWith(home + sep)) return { why: 'failed', reason: `a repository in it leads outside it: ${at}` };
-      const stay = await keepReason(run, repo, true);
-      if (stay) return { ...stay, reason: `in the repository ${at} in what git ignores, ${stay.reason}`, ignored: [`${at}/`] };
+      const stay = await ignoredRepoReason(run, path, home, repo);
+      if (stay) return stay;
     }
   }
   return null;
+}
+
+/* Why one repository in what git ignores stays: it leads outside the repository around it, or keepReason says why. */
+async function ignoredRepoReason(run: CloneRun, path: string, home: string | null, repo: string): Promise<StayReason | null> {
+  const at = relative(path, repo);
+  if (!home || !real(repo)?.startsWith(home + sep)) return { why: 'failed', reason: `a repository in it leads outside it: ${at}` };
+  const stay = await keepReason(run, repo, true);
+  return stay && { ...stay, reason: `in the repository ${at} in what git ignores, ${stay.reason}`, ignored: [`${at}/`] };
 }
 
 /* Whether git is told to overlook changes of a file there: assume-unchanged (a small letter in ls-files -v) or skip-worktree
@@ -164,6 +170,13 @@ async function overlooked(run: CloneRun, path: string): Promise<boolean> {
     if (line.startsWith('S ') && (await lstat(join(path, line.slice(2))).catch(() => null))) return true;
   }
   return false;
+}
+
+/* Its commits that no branch of the remote has: none once they are pushed, or merged into a branch that is. */
+async function unpushedReason(run: CloneRun, path: string, allRefs: boolean): Promise<StayReason | null> {
+  const ahead = await run(['rev-list', '--count', allRefs ? '--all' : 'HEAD', '--not', '--remotes'], path);
+  if (ahead === '0') return null;
+  return { why: /^\d+$/.test(ahead) ? 'unpushed' : 'failed', reason: notPushed(ahead) };
 }
 
 async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean): Promise<StayReason | null> {
@@ -181,11 +194,8 @@ async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean): Pro
   if (await overlooked(run, path)) {
     return { why: 'uncommitted', reason: 'git is told to overlook changes of some of its files, which status does not show' };
   }
-  /* Its commits that no branch of the remote has: none once they are pushed, or merged into a branch that is. */
-  const ahead = await run(['rev-list', '--count', allRefs ? '--all' : 'HEAD', '--not', '--remotes'], path);
-  if (ahead !== '0') {
-    return { why: /^\d+$/.test(ahead) ? 'unpushed' : 'failed', reason: notPushed(ahead) };
-  }
+  const unpushed = await unpushedReason(run, path, allRefs);
+  if (unpushed) return unpushed;
   const listed = ownIgnored(await run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], path));
   const ignored = listed.filter(entry => !rebuildable(entry));
   if (ignored.length) {

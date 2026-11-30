@@ -27,6 +27,23 @@ type Kept = NonNullable<DiskReport['kept']>[number];
 type Place = { key: string; label: string; kept: Kept[] };
 type Responder = { id: string } | null;
 
+type MachineRow = { id: string; networkId: string | null };
+
+/* What one of the company's machines keeps, as its nodes say while one of them is online. */
+function machineKept(hub: Ctx['hub'], served: Awaited<ReturnType<typeof machineNodes>>, row: MachineRow): Kept[] {
+  const ids = served.filter(n => n.machineId === row.id).map(n => n.id);
+  const { online, load } = machineState(hub, ids, row.networkId ? builtinOf(row.networkId) : null);
+  return online ? (load?.disk?.kept ?? []) : [];
+}
+
+/* What the server's own node keeps, unless its machine is one of the company's, which say it themselves. */
+function ownKept(ctx: Pick<Ctx, 'hub' | 'config'>, rows: MachineRow[]): Kept[] {
+  const own = ownBuiltin(ctx.config);
+  const counted = own.kind === 'builtin' && rows.some(row => row.networkId === own.machine);
+  if (counted || !ctx.hub.isOnline(own)) return [];
+  return ctx.hub.loadOf(own)?.disk?.kept ?? [];
+}
+
 /* The folders each of the company's machines keeps for employees who work there no more, as its nodes say now. */
 async function placesKeeping(ctx: Pick<Ctx, 'db' | 'hub' | 'config'>, companyId: string): Promise<Place[]> {
   const served = await machineNodes(ctx.db, companyId);
@@ -34,16 +51,8 @@ async function placesKeeping(ctx: Pick<Ctx, 'db' | 'hub' | 'config'>, companyId:
     .select({ id: machines.id, hostname: machines.hostname, networkId: machines.networkId })
     .from(machines)
     .where(and(eq(machines.companyId, companyId), isNull(machines.revokedAt)));
-  const own = ownBuiltin(ctx.config);
-  const places = rows.map(row => {
-    const ids = served.filter(n => n.machineId === row.id).map(n => n.id);
-    const { online, load } = machineState(ctx.hub, ids, row.networkId ? builtinOf(row.networkId) : null);
-    return { key: `machine:${row.id}`, label: `machine ${row.hostname}`, kept: online ? (load?.disk?.kept ?? []) : [] };
-  });
-  /* The server's own node, unless its machine is one of those above. */
-  const counted = own.kind === 'builtin' && rows.some(row => row.networkId === own.machine);
-  const ownDisk = !counted && ctx.hub.isOnline(own) ? ctx.hub.loadOf(own)?.disk : undefined;
-  places.push({ key: 'builtin:own', label: 'the server machine', kept: ownDisk?.kept ?? [] });
+  const places: Place[] = rows.map(row => ({ key: `machine:${row.id}`, label: `machine ${row.hostname}`, kept: machineKept(ctx.hub, served, row) }));
+  places.push({ key: 'builtin:own', label: 'the server machine', kept: ownKept(ctx, rows) });
   return places.map(place => ({ ...place, kept: place.kept.filter(entry => entry.task === null) }));
 }
 

@@ -18,6 +18,7 @@ import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, ru
 import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
 import { machineLoad, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
+import { agentBusy } from './disk/agent-folders.js';
 import { startDiskCare } from './disk/care.js';
 import { CallRoom } from './call-room.js';
 import { removalWatch } from './removal.js';
@@ -222,12 +223,6 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
 
 /* The agent whose folder a job works in, or null for a job of none. */
 const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
-
-/* Whether anything of an agent runs on the node now: a turn in its folder, or its program in a terminal. */
-function agentBusy(jobs: Iterable<{ agent: string | null }>, live: string[] | null, agent: string): boolean {
-  for (const job of jobs) if (job.agent === agent) return true;
-  return live?.includes(agent) ?? false;
-}
 
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
 export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), machine = () => machineLoad({ dir }) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
