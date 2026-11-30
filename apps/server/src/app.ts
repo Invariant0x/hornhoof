@@ -344,8 +344,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   ctx.hub = new NodeHub({
     pingMs: deps.config.nodePingMs,
     onMessage: whileLeading(ctx.mode, (id, msg, transport) => receiveNodeMessage(ctx, id, msg, transport)),
-    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. */
-    onNumbered: async (id, stream, msg, transport) => ctx.mode.current() === 'lead' && (await handleNumbered(ctx, id, stream, msg, transport)),
+    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. One that comes on a
+       short way back to lead waits for it. */
+    onNumbered: async (id, stream, msg, transport) => (await ctx.mode.leads()) && (await handleNumbered(ctx, id, stream, msg, transport)),
     onTerminal: (id, msg) => ctx.terminals.fromNode(id, msg),
     onClose: whileLeading(ctx.mode, id => handleNodeClose(ctx, id)),
     onConnected: whileLeading(ctx.mode, (id, link, at) => nodeConnected(ctx, id, link, at)),
@@ -455,7 +456,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     () => clearInterval(holdersTimer),
   );
   app.addHook('onClose', async () => clearInterval(holdersTimer));
-  ctx.mode.whenLeaving(() => closeOpenSockets(app));
+  /* A keeper that takes its next term at once has the app back in lead within moments: the sockets stay for that. */
+  ctx.mode.whenGone(() => closeOpenSockets(app));
   app.addHook('onReady', async () => {
     ctx.mode.start();
     await ctx.mode.settled();

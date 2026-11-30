@@ -3,16 +3,22 @@ import { loggable, modeRefusal, type ModeRefusal } from '../../errors.js';
 import { FRESH_MS, freshState, type KeeperState, type Mode } from './state.js';
 
 const CHECK_EVERY_MS = 1000;
+/* How long the app waits, once it left lead for read, for lead to come back before what may wait goes: a keeper that
+   takes its next term at once is back well within it. */
+export const REJOIN_MS = 10_000;
 
 type Hook = { enter: () => unknown; leave: () => unknown };
 /* One stay in lead: the hooks it entered, which are the only ones it leaves, and whether it has ended. */
 type LeadStay = { entered: Hook[]; over: boolean };
+/* The app left lead for read a moment ago: until when it waits for lead to come back, and who waits with it. */
+type WayBack = { timer: NodeJS.Timeout; waiting: ((back: boolean) => void)[] };
 type AppModeOptions = {
   dir: string;
   fromKeeper: boolean;
   everyMs?: number;
   staleMs?: number;
   now?: () => number;
+  rejoinMs?: number;
   log: (line: string) => void;
 };
 
@@ -22,6 +28,8 @@ export class AppMode {
   private mode: Mode = 'off';
   private readonly hooks: Hook[] = [];
   private readonly atLeaving: (() => unknown)[] = [];
+  private readonly atGone: (() => unknown)[] = [];
+  private wayBack: WayBack | null = null;
   private readonly atChange: ((from: Mode, to: Mode) => unknown)[] = [];
   private stay: LeadStay = { entered: [], over: true };
   private timer: NodeJS.Timeout | null = null;
@@ -96,14 +104,55 @@ export class AppMode {
     this.atLeaving.push(now);
   }
 
+  /* For what may wait out a short way back to lead, as the open sockets: it runs once the app left lead for read and is
+     not back within rejoinMs, and at once when it left lead for maintenance or off, or turns to either on its way back. */
+  whenGone(work: () => unknown): void {
+    this.atGone.push(work);
+  }
+
+  /* Whether the app leads. Just after it left lead for read it waits, for what is left of rejoinMs, for lead to come
+     back, so work that came meanwhile is done then and not lost. */
+  async leads(): Promise<boolean> {
+    if (this.mode === 'lead') return true;
+    const way = this.wayBack;
+    if (!way) return false;
+    return new Promise<boolean>(done => way.waiting.push(done));
+  }
+
   private change(next: Mode): void {
     const was = this.mode;
     if (was === next) return;
     this.mode = next;
     this.opts.log(`Hornhoof now runs in ${next} mode.`);
     for (const hook of this.atChange) this.pending = this.pending.then(() => this.attempt('change', () => hook(was, next)));
-    if (next === 'lead') this.beginStay();
-    else if (was === 'lead') this.endStay();
+    if (next === 'lead') {
+      this.endWayBack(true);
+      this.beginStay();
+    } else if (was === 'lead') {
+      this.endStay();
+      if (next === 'read') this.beginWayBack();
+      else this.gone();
+    } else if (this.wayBack) this.gone();
+  }
+
+  private beginWayBack(): void {
+    const timer = setTimeout(() => this.gone(), this.opts.rejoinMs ?? REJOIN_MS);
+    timer.unref();
+    this.wayBack = { timer, waiting: [] };
+  }
+
+  /* back: lead came back in time. Whoever waited hears which. */
+  private endWayBack(back: boolean): void {
+    const way = this.wayBack;
+    if (!way) return;
+    this.wayBack = null;
+    clearTimeout(way.timer);
+    for (const done of way.waiting) done(back);
+  }
+
+  private gone(): void {
+    this.endWayBack(false);
+    for (const work of this.atGone) void this.attempt('gone', work);
   }
 
   private beginStay(): void {
@@ -136,7 +185,7 @@ export class AppMode {
   }
 
   /* A hook that throws costs one log line and stops neither the others nor the change. */
-  private async attempt(which: 'enter' | 'leave' | 'leaving' | 'change', work: () => unknown): Promise<void> {
+  private async attempt(which: 'enter' | 'leave' | 'leaving' | 'gone' | 'change', work: () => unknown): Promise<void> {
     try {
       await work();
     } catch (err) {
@@ -191,9 +240,9 @@ export function modeGate(mode: AppMode): (req: FastifyRequest) => Promise<void> 
 }
 
 /* Work that runs only while leading, judged when the call runs: a call queued in lead that comes up after the app left
-   it does nothing. */
+   it does nothing, unless lead comes back within a short way back, and then it is done. */
 export function whileLeading<A extends unknown[]>(mode: AppMode, work: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
   return async (...args) => {
-    if (mode.current() === 'lead') await work(...args);
+    if (await mode.leads()) await work(...args);
   };
 }
