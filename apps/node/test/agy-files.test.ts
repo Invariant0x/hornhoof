@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { AGY_OWN_FILES, agyFilesError, nodeWorkError, programStartCheck } from '../src/agy-files.js';
 import { ProgramNotStarted } from '../src/runner.js';
 
@@ -22,6 +25,30 @@ describe("agy's own files in the agents' home", () => {
     expect(error).toContain(at('.gemini/antigravity-cli/cache'));
     expect(error).not.toContain(at('.gemini/antigravity-cli/updater'));
     expect(error).toContain('chown -R 1000:1000');
+  });
+
+  it('never send Operations to change an owner through a folder of agy that is a link out of the home', () => {
+    /* lstat of the file goes through the link above it, and sees what it points at, which root owns. */
+    const ownerOf = (path: string) => (path === at('.gemini/antigravity-cli') ? { uid: 1000, gid: 1000, link: true } : path === at('.gemini/antigravity-cli/cache') ? { uid: 0, gid: 0 } : null);
+    const error = agyFilesError(home, user, ownerOf);
+    expect(error).toContain(`${at('.gemini/antigravity-cli')}.`);
+    expect(error).toContain('change no owner through it');
+    expect(error).not.toContain('chown');
+    expect(() => programStartCheck(home, 'antigravity', user, ownerOf)()).toThrow(/is a link/);
+  });
+
+  it('see a link above them on the disk itself', () => {
+    const root = mkdtempSync(join(tmpdir(), 'hh-agy-files-'));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const elsewhere = join(root, 'elsewhere'), agents = join(root, 'home');
+    mkdirSync(join(elsewhere, 'cache'), { recursive: true });
+    writeFileSync(join(elsewhere, 'jetski_state.pbtxt'), 'state\n');
+    mkdirSync(join(agents, '.gemini'), { recursive: true });
+    symlinkSync(elsewhere, join(agents, '.gemini', 'antigravity-cli'));
+    /* Another user than the one who made these files, as root is to the agents' user. */
+    const error = agyFilesError(agents, { uid: process.getuid!() + 1, gid: process.getgid!() + 1 });
+    expect(error).toContain(join(agents, '.gemini', 'antigravity-cli'));
+    expect(error).not.toContain('chown');
   });
 
   it('look at the four paths agy writes first, each by itself and not inside', () => {
