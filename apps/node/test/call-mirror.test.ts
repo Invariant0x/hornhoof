@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerMessage } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { expireMirrors, MIRROR_IDLE_MS, mirrorsFolder } from '../src/call-mirror.js';
+import { callsWaiting, expireMirrors, MIRROR_IDLE_MS, mirrorsFolder } from '../src/call-mirror.js';
 import { runJob, type ProviderAdapter, type RunInput, type RunResult } from '../src/runner.js';
 import { gitPreparationFailure, realGit, type Git } from '../src/workspace.js';
 import { deferred } from '../../../test-support/deferred.mjs';
@@ -108,7 +108,12 @@ describe("the clones of a batch of one-shot calls", () => {
   it('prepares 5 clones of one branch at once, from one mirror of the node that asked the host twice at most', async () => {
     const host = hosted(), { dir, lines, batch } = node(), { adapter, seen } = program();
     const links: boolean[] = [];
-    const { run, remote } = watched(host.url);
+    const watching = watched(host.url), { remote } = watching;
+    /* The host answers the first download once all five calls wait: those that came after it began share the next one. */
+    const run: Git = async (args, opts) => {
+      if (remote.length === 0 && args.includes(host.url)) await eventually(() => callsWaiting(mirrorsFolder(dir), host.url) === 5);
+      return watching.run(args, opts);
+    };
     const done = await batch(FIVE, {
       ...adapter,
       oneCall: async input => {
@@ -233,7 +238,7 @@ describe("the clones of a batch of one-shot calls", () => {
     const host = hosted(), { dir, quiet } = node(), { adapter, seen } = program();
     const slow = slowHost(host.url), stops = [new AbortController(), new AbortController()];
     const running = ['call-1', 'call-2'].map((id, i) => runJob(adapter, call(id, host.url), dir, { ...quiet, git: slow.run, signal: stops[i]!.signal }));
-    await eventually(() => slow.asked() === 1);
+    await eventually(() => slow.asked() === 1 && callsWaiting(mirrorsFolder(dir), host.url) === 2);
     stops[0]!.abort();
     expect(await running[0]).toMatchObject({ ok: false, error: 'cancelled' });
     expect(slow.calledOff).toEqual([]);
@@ -246,7 +251,7 @@ describe("the clones of a batch of one-shot calls", () => {
     const host = hosted(), { dir, quiet, batch } = node(), { adapter, seen } = program();
     const slow = slowHost(host.url), stop = new AbortController();
     const running = ['call-1', 'call-2'].map(id => runJob(adapter, call(id, host.url), dir, { ...quiet, git: slow.run, signal: stop.signal }));
-    await eventually(() => slow.asked() === 1);
+    await eventually(() => slow.asked() === 1 && callsWaiting(mirrorsFolder(dir), host.url) === 2);
     stop.abort();
     for (const one of await Promise.all(running)) expect(one).toMatchObject({ ok: false, error: 'cancelled' });
     await eventually(() => slow.calledOff.length === 1);

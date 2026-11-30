@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { CLONE_TAGS, CLONED } from './call-mirror.js';
 import { folderBytes } from './disk/clean.js';
 import { dropDependencies } from './disk/dependencies.js';
 import { treesOf, type CloneRun } from './task-copies.js';
@@ -25,13 +26,16 @@ async function repositoriesIn(folder: string): Promise<string[]> {
 const nameIn = (folder: string, path: string) => (path === folder ? '.' : `./${relative(folder, path)}`);
 const firstLine = (err: unknown) => (err instanceof Error ? err.message : String(err)).split('\n')[0]!;
 
-/* What a worktree holds that is on no remote: changes, or commits on its branches or where it stands. A tag that came with
-   the clone is no work. */
+/* What a worktree holds that is on no remote: changes, untracked files whatever git is set to show, or commits where it
+   stands or that any ref holds, a tag or a note too. A tag that came with the clone is no work: a clone the call prepared says
+   which those are; in another, as one a node before this one made, no tag counts. */
 async function heldIn(git: CloneRun, tree: string): Promise<string | null> {
-  if (await git(['status', '--porcelain', '--ignore-submodules=none'], tree)) return 'has changes that are not committed';
+  if (await git(['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], tree)) return 'has changes that are not committed';
   /* A repository with no commit yet has no HEAD to count from. */
   const head = await git(['rev-parse', '--verify', '--quiet', 'HEAD'], tree).catch(() => '');
-  const ahead = await git(['rev-list', '--count', ...(head ? ['HEAD'] : []), '--branches', '--not', '--remotes'], tree);
+  const cloned = await git(['rev-parse', '--verify', '--quiet', CLONED], tree).catch(() => '');
+  const refs = cloned ? ['--all', '--not', '--remotes', `--glob=${CLONE_TAGS}/*`, CLONED] : ['--exclude=refs/tags/*', '--all', '--not', '--remotes'];
+  const ahead = await git(['rev-list', '--count', ...(head ? ['HEAD'] : []), ...refs], tree);
   if (ahead === '0') return null;
   return `has ${ahead === '1' ? '1 commit that is' : `${ahead} commits that are`} not on the remote`;
 }
@@ -41,6 +45,14 @@ async function heldByRepository(git: CloneRun, folder: string, repository: strin
   const trees = treesOf(await git(['worktree', 'list', '--porcelain', '-z'], repository)).filter(tree => !tree.prunable && !seen.has(tree.path));
   for (const { path } of trees) {
     seen.add(path);
+    const held = await heldIn(git, path);
+    if (held) return `${nameIn(folder, path)} ${held}`;
+  }
+  /* A submodule keeps commits of its own, which pushing the repository around it does not push. */
+  for (const path of (await git(['submodule', 'foreach', '--quiet', '--recursive', 'pwd'], repository)).split('\n').filter(Boolean)) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    if (await git(['stash', 'list'], path)) return `${nameIn(folder, path)} has stashed changes`;
     const held = await heldIn(git, path);
     if (held) return `${nameIn(folder, path)} ${held}`;
   }

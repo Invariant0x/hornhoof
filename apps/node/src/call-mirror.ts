@@ -69,15 +69,16 @@ async function twice<T>(step: () => Promise<T>, { signal, pauseMs, log, clear }:
 
 /* A download into a mirror, and the calls and later downloads that wait for it. */
 type Download = { done: Promise<void>; stop: AbortController; waiting: number; forget: () => void };
-/* turns: what runs in the mirror, one after another. queued and running: its downloads, by the token they go with. */
-type Mirror = { turns: Promise<unknown>; busy: number; queued: Map<string, Download>; running: Map<string, Download> };
+/* turns: what runs in the mirror, one after another. queued and running: its downloads, by the token they go with. calls: how
+   many calls wait for one of them. */
+type Mirror = { turns: Promise<unknown>; busy: number; queued: Map<string, Download>; running: Map<string, Download>; calls: number };
 
 const mirrors = new Map<string, Mirror>();
 
 function mirrorAt(path: string): Mirror {
   const known = mirrors.get(path);
   if (known) return known;
-  const mirror: Mirror = { turns: Promise.resolve(), busy: 0, queued: new Map(), running: new Map() };
+  const mirror: Mirror = { turns: Promise.resolve(), busy: 0, queued: new Map(), running: new Map(), calls: 0 };
   mirrors.set(path, mirror);
   return mirror;
 }
@@ -188,7 +189,28 @@ async function update({ path, repo, owner, git, fs, retryPauseMs, log }: Prepari
 }
 
 /* A download goes with one call's token, and only calls with that token share it. */
-const download = (preparing: Preparing) => waitFor(nextDownload(preparing.mirror, preparing.repo.token, signal => update(preparing, signal)), preparing.signal);
+async function download(preparing: Preparing): Promise<void> {
+  preparing.mirror.calls += 1;
+  try {
+    await waitFor(nextDownload(preparing.mirror, preparing.repo.token, signal => update(preparing, signal)), preparing.signal);
+  } finally {
+    preparing.mirror.calls -= 1;
+  }
+}
+
+const mirrorPath = (root: string, url: string) => join(root, `${createHash('sha256').update(url).digest('hex')}.git`);
+
+/* How many calls wait for a download into the node's mirror of a repository, as a test waits for a batch to gather. */
+export const callsWaiting = (root: string, url: string) => mirrors.get(mirrorPath(root, url))?.calls ?? 0;
+
+/* What a call's clone held when it came: where it stood, and the host's tags, apart from the tags of the clone, so a tag the
+   call makes later is its own work and one that came with the clone is not (call-folder.ts). */
+export const CLONED = 'refs/hh/cloned', CLONE_TAGS = 'refs/hh/clone-tags';
+async function markCloned(target: string, workDir: string, repo: Repo, owner: Owner, git: Git, signal: AbortSignal): Promise<void> {
+  const run = (args: string[]) => git(args, { cwd: target, user: owner.user, env: gitRunEnv(owner, gitEnv({ url: repo.url, token: '' }), workDir), signal });
+  await run(['update-ref', CLONED, 'HEAD']);
+  await run(['fetch', '--quiet', '--no-tags', '.', `+refs/tags/*:${CLONE_TAGS}/*`]);
+}
 
 /* One object file of a repository, a pack before a loose one, by its path among the objects. */
 function anObject(objects: string): string | null {
@@ -239,11 +261,16 @@ export async function prepareCallRepo(workDir: string, repo: Repo, owner: Owner,
   const target = join(workDir, repoFolder(repo.url));
   const pointed = () => prepareRepo(workDir, repo, owner, git, signal);
   if (existsSync(target)) return pointed();
-  if (!root) return twice(pointed, { signal, log, pauseMs: retryPauseMs, clear: () => fs.remove(target) });
-  const path = join(root, `${createHash('sha256').update(repo.url).digest('hex')}.git`);
+  if (!root) {
+    const env = await twice(pointed, { signal, log, pauseMs: retryPauseMs, clear: () => fs.remove(target) });
+    await markCloned(target, workDir, repo, owner, git, signal);
+    return env;
+  }
+  const path = mirrorPath(root, repo.url);
   const preparing: Preparing = { workDir, repo, owner, path, mirror: mirrorAt(path), jobId, fs, git, signal, log, retryPauseMs };
   await download(preparing);
   await cloneFromMirror(preparing, target);
+  await markCloned(target, workDir, repo, owner, git, signal);
   return pointed();
 }
 

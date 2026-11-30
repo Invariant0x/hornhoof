@@ -126,6 +126,38 @@ describe('the folder of a one-shot call that ended', () => {
     expect(lines).toEqual(kept(at, './shop has 1 commit that is not on the remote'));
   });
 
+  it('stays with a commit only a tag of its own holds', async () => {
+    const { lines, at, there } = await ran(clone => {
+      commit(clone, 'answer.txt');
+      git(clone, 'tag', 'answer');
+      git(clone, 'reset', '-q', '--hard', 'HEAD~1');
+    });
+    expect(there).toBe(true);
+    expect(lines).toEqual(kept(at, './shop has 1 commit that is not on the remote'));
+  });
+
+  it('stays with a file git is set not to show', async () => {
+    const { lines, at, there } = await ran(clone => {
+      git(clone, 'config', 'status.showUntrackedFiles', 'no');
+      writeFileSync(join(clone, 'draft.txt'), 'draft');
+    });
+    expect(there).toBe(true);
+    expect(lines).toEqual(kept(at, './shop has changes that are not committed'));
+  });
+
+  it('stays with a commit of a submodule, though the repository around it was pushed', async () => {
+    const lib = hosted();
+    const { lines, at, there } = await ran(clone => {
+      git(clone, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib.url, 'lib');
+      commit(join(clone, 'lib'), 'fix.txt');
+      git(clone, 'add', 'lib');
+      git(clone, 'commit', '-q', '-m', 'lib');
+      git(clone, 'push', '-q', 'origin', 'HEAD:refs/heads/call-1');
+    });
+    expect(there).toBe(true);
+    expect(lines).toEqual(kept(at, './shop/lib has 1 commit that is not on the remote'));
+  });
+
   it('stays with a commit made on no branch', async () => {
     const { lines, at, there } = await ran(clone => {
       git(clone, 'checkout', '-q', '--detach');
