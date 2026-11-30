@@ -11,11 +11,16 @@ const MIN = 60_000;
 const NEXT = 'From Hornhoof: the next message.';
 
 type Open = Extract<NodeMessage, { type: 'turn.open' }>;
+/* Each test calls its waiting turn off as it ends, so a turn that still waits never holds the cleanup, as on a node from
+   before the fix, where it would wait its whole time. */
+const calls: AbortController[] = [];
 
 /* Hornhoof's next turn comes to the node, which waits to type it. */
 function nextTurn(c: Awaited<ReturnType<typeof atWork>>) {
   const outcome: { result: Awaited<ReturnType<typeof c.host.run>> | null } = { result: null };
-  const next = job('receipt', NEXT, { jobId: 'job-next', workDir: c.workDir, sessionId: SESSION, timeoutMs: 2 * 3_600_000 });
+  const call = new AbortController();
+  calls.push(call);
+  const next = job('receipt', NEXT, { jobId: 'job-next', workDir: c.workDir, sessionId: SESSION, timeoutMs: 2 * 3_600_000, signal: call.signal });
   const turn = c.host.run({ ...next, home: c.home });
   void turn.then(result => { outcome.result = result; });
   /* What the turn tells Hornhoof of its work. */
@@ -48,6 +53,7 @@ async function later(c: { pass(ms: number): Promise<void> }, ms: number) {
 
 describe('a turn of Hornhoof that waits behind a program at work on words no turn was opened for', () => {
   afterEach(async () => {
+    for (const call of calls.splice(0)) call.abort();
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
