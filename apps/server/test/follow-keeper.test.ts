@@ -542,6 +542,24 @@ describe('the keeper of a machine that keeps a copy', () => {
     expect(existsSync(join(f.config.dir, COPY_STATE))).toBe(false);
     for (const line of f.lines) expect(line).not.toContain(TEST_SECRET);
   });
+
+  it('goes on giving its app its word while what it held travels to the leader for long, sends it once at a time, and says why it leaves as the leader says', async () => {
+    const c = await company();
+    const sent: string[] = [];
+    const f = await follower(c, { leaving: { againMs: 50, retryMs: 20, put: async id => (sent.push(id), new Promise<number>(() => undefined)) } });
+    const uploads = join(f.config.controlDir, UPLOADS_DIR);
+    mkdirSync(uploads, { recursive: true });
+    writeFileSync(join(uploads, 'held.tar.gz'), 'everything the copy held');
+    writeFileSync(join(uploads, 'held.done'), '');
+    /* The ranking gave its copy to other machines: its owner still sees the whole company. */
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
+    await until(() => sent.length === 1);
+    const at = readKeeperState(f.config.controlDir)!.at;
+    await until(() => readKeeperState(f.config.controlDir)!.at !== at);
+    expect(readKeeperState(f.config.controlDir)).toMatchObject({ mode: 'off', off: 'leaving' });
+    expect(sent).toEqual(['held']);
+    expect(f.lines).toContain("The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server.");
+  });
 });
 
 /* These start no company: each moves the intervals of its own follower on a fake clock. */

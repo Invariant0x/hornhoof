@@ -105,6 +105,30 @@ describe('the keeper of a machine that stops holding the data', () => {
     expect(s.asked()).not.toBe(id);
   });
 
+  it('says why it stops holding the data as the leader says it, and claims no reason the leader did not give', async () => {
+    const said = async (why?: 'scope' | 'ranked') => {
+      const s = stand();
+      await s.leaving.step('waiting', why);
+      return s.lines;
+    };
+    expect(await said('scope')).toEqual(["This machine's owner does not see the whole company any more: its copy stops, and what it holds goes to the company server."]);
+    expect(await said('ranked')).toEqual(["The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server."]);
+    expect(await said()).toEqual(["This machine holds the company's data no more: its copy stops, and what it holds goes to the company server."]);
+  });
+
+  it('offers the upload it made again after a restart, and asks the updater for no other', async () => {
+    const s = stand();
+    await s.leaving.step('waiting');
+    const id = s.updater();
+    s.state.answer = new Error('the stream to the leader stopped moving');
+    await s.leaving.step('waiting');
+    /* The keeper starts again: the same upload is offered from the start, and nothing new is packed. */
+    const again = new Leaving({ controlDir: s.controlDir, dir: s.dir, halt: async () => undefined, put: async (upload, file, length) => (s.state.puts.push({ id: upload, bytes: readFileSync(file, 'utf8'), length }), 201), log: () => undefined, clock: () => s.state.now });
+    await again.step('waiting');
+    expect(s.state.puts.map(put => put.id)).toEqual([id, id]);
+    expect([s.asked(), s.uploads()]).toEqual([null, [`${id}.done`, `${id}.tar.gz`]]);
+  });
+
   it('asks again for an upload the updater could not make', async () => {
     const s = stand();
     await s.leaving.step('waiting');

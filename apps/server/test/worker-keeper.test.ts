@@ -89,6 +89,14 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     expect((await c.app.inject({ url: '/api/keeper' })).statusCode).toBe(404);
   });
 
+  it("says once it reaches the company's server, so a word that none answered does not stand alone", async () => {
+    const c = await company();
+    const w = await worker(c);
+    await until(() => w.status().leader !== null);
+    await until(() => w.lines.some(line => line.startsWith("The company's server is in reach")));
+    expect(w.lines.filter(line => line.startsWith("The company's server is in reach"))).toEqual([expect.stringMatching(/^The company's server is in reach (directly|through hornhoof\.org)\.$/)]);
+  });
+
   it('says the company moves when the leader is lost, by itself and to anyone', async () => {
     const c = await company();
     const w = await worker(c);
