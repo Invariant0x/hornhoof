@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { Limits, RunningAgent, SubView } from '../src/types';
 import { LimitCell, LimitMeters } from '../src/ui/PlanLimits';
-import { limitState, stateOf, windowUsage } from '../src/ui/subscription';
+import { limitState, limitStateNow, stateOf, windowUsage } from '../src/ui/subscription';
 import { ME, RUNNING_AGENTS, SUBS } from './api-mock';
 import { lists, openAll, openCards, rowOf, waitFor } from './subscriptions-helpers';
 
@@ -57,12 +57,14 @@ describe('a plan that keeps its limits by model group', () => {
     }
   });
 
-  it('is ready while one group has room, and at its limit only while every group is, until the first starts over', () => {
+  it('has room while one group has room, and is at its limit only while every group is, until the first starts over, staying online', () => {
     const now = Date.parse('2099-11-19T20:00:00.000Z');
-    expect(stateOf(AGY, now)).toBe('ready');
+    expect(limitStateNow(AGY, AGY.limits, now).reached).toBe(false);
     const geminiOut = { ...GEMINI, status: 'rejected' as const, windows: [{ name: 'seven_day', utilization: 1, resetsAt: '2099-11-23T00:00:00.000Z' }] };
     const allOut: Limits = { ...GROUPED, groups: [geminiOut, OTHERS] };
-    expect(stateOf({ ...AGY, limits: allOut }, now)).toBe('limit');
+    expect(limitStateNow(AGY, allOut, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
+    /* A limit is no state of the plan: it stays online, and its limits and card say it waits. */
+    expect(stateOf({ ...AGY, limits: allOut })).toBe('ready');
     expect(limitState(allOut, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
     /* A plan with one limit for all reads as before. */
     expect(limitState({ status: 'rejected', windows: OTHERS.windows }, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
@@ -72,7 +74,7 @@ describe('a plan that keeps its limits by model group', () => {
     serve(AGY);
     render(<Subscriptions me={ME} />);
     const row = await waitFor(() => rowOf('Antigravity'));
-    expect(within(row).getByText('Ready')).toBeInTheDocument();
+    expect(within(row).getByText('Online')).toBeInTheDocument();
     const five = [...row.querySelectorAll('td')].find(td => td.textContent?.includes('Gemini Models: 10%'));
     expect(five?.textContent).toMatch(/^Gemini Models: 10%, resets in /);
     expect(five?.textContent).not.toContain('Claude and GPT models');
@@ -128,10 +130,9 @@ describe('a plan that keeps its limits by model group', () => {
     expect(container.textContent).toMatch(/^Gemini Models: 10%, /);
     expect(container.querySelectorAll('.bar')).toHaveLength(1);
     rerender(<LimitCell sub={plan} name="seven_day" now={Date.parse('2099-11-22T08:01:00.000Z')} />);
-    expect(container.textContent).toMatch(/^Gemini Models: Unknown/);
+    expect(container.textContent).toBe('Gemini Models: 10%, 6\u00a0min ago');
     expect(container.textContent).not.toContain('Claude and GPT models');
-    expect(container.querySelector('.cell-na')).toBeInTheDocument();
-    expect(container.querySelectorAll('.bar')).toHaveLength(0);
+    expect(container.querySelectorAll('.bar')).toHaveLength(1);
   });
 
   it('says on the card and in the list which window a group does not have, and which one is not known yet', async () => {
@@ -153,11 +154,10 @@ describe('a plan that keeps its limits by model group', () => {
   });
 
   it('sorts grouped plans by their main model group usage to match the list cell', () => {
-    const now = Date.parse('2099-11-19T20:00:00.000Z');
-    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour', now)).toBe(0.1);
-    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'seven_day', now)).toBe(0.06);
-    expect(windowUsage({ ...SUBS[0]!, kind: 'api_key' }, 'five_hour', now)).toBeNull();
-    expect(windowUsage({ ...SUBS[0]!, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.42, resetsAt: '2099-11-19T22:00:00.000Z' }] }, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour', now)).toBe(0.42);
+    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour')).toBe(0.1);
+    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'seven_day')).toBe(0.06);
+    expect(windowUsage({ ...SUBS[0]!, kind: 'api_key' }, 'five_hour')).toBeNull();
+    expect(windowUsage({ ...SUBS[0]!, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.42, resetsAt: '2099-11-19T22:00:00.000Z' }] }, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour')).toBe(0.42);
   });
 
   it("shows an employee the group of its own model with bars, and every group for a model of none known", () => {

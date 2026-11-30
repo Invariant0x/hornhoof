@@ -58,7 +58,7 @@ async function archive(db: Db | Tx, task: Scope, author: Owner, kind: string, fi
   if (existing && existing.sha256 === sha256) return { field, id: existing.id, name, size: bytes.length, sha256 };
   const [row] = await db.select(only(tasks, 'number')).from(tasks).where(eq(tasks.id, task.id));
   await checkRoom({ db, config }, task.companyId, { id: task.id, number: row!.number }, bytes.length);
-  const kept = await filesFor(config).putBytes(db, bytes);
+  const kept = await filesFor(config).putBytes(db, bytes, { taskId: task.id, agentId: author.agentId });
   const [file] = await db.insert(attachments).values({ companyId: task.companyId, taskId: task.id, ...author, name, mediaType: 'text/plain', sha256: kept.sha256, size: bytes.length }).returning({ id: attachments.id });
   return { field, id: file!.id, name, size: bytes.length, sha256 };
 }

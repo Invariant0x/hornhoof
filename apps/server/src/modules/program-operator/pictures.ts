@@ -35,7 +35,7 @@ async function keepLook(tx: Tx, inside: Ctx, row: Case, view: ProgramView, png: 
 type Tx = Parameters<Parameters<Ctx['db']['transaction']>[0]>[0];
 
 export async function storeCasePicture(tx: Tx, files: Ctx['files'], row: Case, png: Buffer): Promise<void> {
-  const kept = await files.putBytes(tx, png);
+  const kept = await files.putBytes(tx, png, { agentId: row.agentId });
   const [picture] = await tx.insert(attachments).values({ companyId: row.companyId, jobId: row.jobId, agentId: row.agentId, operatorCaseId: row.id, mediaType: 'image/png', sha256: kept.sha256, size: kept.size }).returning({ id: attachments.id });
   await tx.update(programOperatorCases).set({ pictureId: picture!.id }).where(eq(programOperatorCases.id, row.id));
 }

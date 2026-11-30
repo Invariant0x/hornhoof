@@ -38,7 +38,7 @@ export async function recordPhoneFrame(ctx: Ctx, node: NodeIdentity, frame: Phon
       let attachmentId: string | null = null;
       if (bytes) {
         await checkRoom({ db: tx, config: ctx.config }, phone.companyId, held.task, bytes.length);
-        const kept = await ctx.files.putBytes(tx, bytes);
+        const kept = await ctx.files.putBytes(tx, bytes, { taskId: held.session.taskId, agentId: held.session.agentId });
         const [attachment] = await tx.insert(attachments).values({ companyId: phone.companyId, jobId: held.session.jobId, agentId: held.session.agentId, taskId: held.session.taskId, name: null, sha256: kept.sha256, size: kept.size, mediaType: 'image/jpeg' }).returning({ id: attachments.id });
         attachmentId = attachment!.id;
       }
