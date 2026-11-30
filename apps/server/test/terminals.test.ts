@@ -306,18 +306,22 @@ describe("an agent's live terminal", () => {
     const { app, url, ceo, builtin } = await live();
     const logged = vi.spyOn(app.ctx.log, 'info');
     const lines = () => logged.mock.calls.filter(call => (call as unknown[])[1] === 'A terminal view closed.').map(call => (call as unknown[])[0]);
+    /* The server has heard a view close once it holds no more sockets than before it, whether or not it logged a line: a
+       wait for the line itself would never end where none is written. */
+    const others = app.websocketServer.clients.size;
+    const heardClose = () => until(() => app.websocketServer.clients.size === others);
     const exited = await watch(url, ceo);
     const open = await next(builtin, 'term.open');
     builtin.send({ type: 'term.data', termId: open.termId, data: 'secret words of the program' });
     await until(() => exited.frames.some(frame => frame.type === 'data'));
     builtin.send({ type: 'term.exit', termId: open.termId });
     await exited.closed;
-    await until(() => lines().length === 1);
-    expect(lines()[0]).toEqual({ agent: expect.any(String), code: 1000, reason: 'exit', by: 'node', secondsSinceNodeFrame: expect.any(Number) });
+    await heardClose();
+    expect(lines()).toEqual([{ agent: expect.any(String), code: 1000, reason: 'exit', by: 'node', secondsSinceNodeFrame: expect.any(Number) }]);
     const left = await watch(url, ceo);
     await next(builtin, 'term.open');
     left.ws.close(4000, 'x'.repeat(100));
-    await until(() => lines().length === 2);
+    await heardClose();
     expect(lines()[1]).toEqual({ agent: expect.any(String), code: 4000, reason: 'x'.repeat(64), by: 'browser_or_network', secondsSinceNodeFrame: null });
     expect(JSON.stringify(logged.mock.calls)).not.toContain('secret words');
   });
