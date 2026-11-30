@@ -1,0 +1,104 @@
+/* One-shot calls and a machine that updates (#2295, 3): a call that cannot go out as its machine updates waits for it and
+   goes once it is back, up to a limit, instead of ending at once as if no machine were online. A call of a turn that still
+   runs on a machine that waits for its update goes in, as that turn holds the wait anyway. Made-up machines and people. */
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ServerMessage } from '@hornhoof/protocol';
+import { and, eq } from 'drizzle-orm';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { hashToken } from '../src/crypto/tokens.js';
+import { jobs, oneShotCalls } from '../src/db/schema.js';
+import { sendWaitingCalls } from '../src/modules/calls/calls.js';
+import { nodeIdentity } from '../src/modules/nodes/hub.js';
+import { connectNode, mcp, nextOf, until, type FakeNode } from './helpers.js';
+import { ownDatabases } from './helpers-db.js';
+import { company, idle } from './test-runs-company.js';
+
+ownDatabases();
+
+type JobRun = Extract<ServerMessage, { type: 'job.run' }>;
+
+/* A company with Bruno's turn running on #1 on his plan's machine, its tools, and the machine's updater asking to update. */
+async function stand() {
+  const c = await company({ HORNHOOF_CONTROL_DIR: mkdtempSync(join(tmpdir(), 'hh-calls-update-')) });
+  const mac = await c.machine(c.ceo, 'dev-mac');
+  const token = 'tool-token-calls-update-0123456789abcdef';
+  const [turn] = await c.db.insert(jobs).values({ companyId: c.task.companyId, subscriptionId: mac.subscriptionId, nodeId: mac.nodeId, agentId: c.bruno.id, taskId: c.task.id, kind: 'conversation', prompt: 'go', timeoutMs: 900000, status: 'running', startedAt: new Date(), toolTokenHash: hashToken(token) }).returning();
+  const client = await mcp(c.app, token);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const res = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    return { text: res.content[0]!.text, error: res.isError === true };
+  };
+  const ask = async () => (await c.app.inject({ method: 'POST', url: '/api/nodes/update', headers: { authorization: `Bearer ${mac.key}` }, payload: {} })).json();
+  const callJobs = async (judge: boolean) =>
+    (await c.db.select({ job: jobs }).from(oneShotCalls).innerJoin(jobs, eq(jobs.id, oneShotCalls.jobId)).where(and(eq(oneShotCalls.taskId, c.task.id), eq(oneShotCalls.judge, judge)))).map(r => r.job);
+  return { c, mac, turn: turn!, call, ask, callJobs };
+}
+
+/* The node runs a call and answers. */
+function answer(node: FakeNode, run: JobRun, result: string) {
+  node.send({ type: 'job.done', jobId: run.jobId, ok: true, sessionId: null, result, tail: '', error: null });
+}
+
+/* A batch with a judge whose one call runs on the machine; the turn that started it ended, and the machine waits for its
+   update, held by that call. Once the call answers, its judge is due while the machine waits. */
+async function judgeDue(s: Awaited<ReturnType<typeof stand>>) {
+  await s.call('start_calls', { brief: 'Check the links.', judge: 'Keep only the broken links that are real.' });
+  const run = await nextOf(s.mac.node, 'job.run');
+  s.mac.node.send({ type: 'job.started', jobId: run.jobId });
+  await until(async () => (await s.callJobs(false))[0]?.status === 'running');
+  await s.c.db.update(jobs).set({ status: 'done', finishedAt: new Date() }).where(eq(jobs.id, s.turn.id));
+  expect(await s.ask()).toMatchObject({ ready: false, drain: { state: 'waiting' } });
+  answer(s.mac.node, run, 'The link to the shop is broken.');
+  await until(async () => (await s.callJobs(true)).length === 1);
+  return (await s.callJobs(true))[0]!;
+}
+
+describe('one-shot calls and a machine that updates', () => {
+  it('go in to a machine that waits for its update while the turn that started them runs there', async () => {
+    const s = await stand();
+    expect(await s.ask()).toMatchObject({ ready: false, drain: { state: 'waiting', turnsLeft: 1 } });
+    expect(await s.call('start_calls', { brief: 'Count the words.' })).toMatchObject({ error: false });
+    expect(await s.callJobs(false)).toEqual([expect.objectContaining({ status: 'queued', error: null })]);
+    expect(await nextOf(s.mac.node, 'job.run')).toMatchObject({ call: true, prompt: expect.stringContaining('Count the words.') });
+  });
+
+  it('wait for a machine that restarts for its update, and go to it once it is back', async () => {
+    const s = await stand();
+    const judge = await judgeDue(s);
+    expect(judge).toMatchObject({ status: 'queued', error: null });
+    expect(await s.ask()).toMatchObject({ ready: true, drain: { state: 'restarting' } });
+    s.mac.node.close();
+    await until(() => !s.c.app.ctx.hub.isOnline(nodeIdentity(s.mac.nodeId)));
+    expect(await s.callJobs(true)).toEqual([expect.objectContaining({ status: 'queued', error: null })]);
+    const back = await connectNode(s.c.url, s.mac.key);
+    onTestFinished(() => back.close());
+    back.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], load: idle(), tests: [], work: true, boot: { startedAt: new Date().toISOString(), machineUpAt: '2026-11-30T08:00:00.000Z', container: 'node-dev-mac' } });
+    const run = await nextOf(back, 'job.run');
+    expect(run).toMatchObject({ jobId: judge.id, call: true, prompt: expect.stringContaining('Keep only the broken links that are real.') });
+    expect(await s.callJobs(true)).toEqual([expect.objectContaining({ status: 'queued', error: null })]);
+    answer(back, run, 'The link to the shop is broken.\nVERDICT: {"pass": false, "reason": "one link is broken"}');
+    await until(async () => (await s.c.wokeWith(s.c.bruno.id)) !== null);
+    expect(await s.c.wokeWith(s.c.bruno.id)).toMatch(/The judge's verdict: did not pass: one link is broken\./);
+  });
+
+  it('end, saying how long they waited, when their machine is not back from its update within the limit', async () => {
+    const s = await stand();
+    const judge = await judgeDue(s);
+    expect(judge).toMatchObject({ status: 'queued', error: null });
+    expect(await s.ask()).toMatchObject({ ready: true, drain: { state: 'restarting' } });
+    s.mac.node.close();
+    await until(() => !s.c.app.ctx.hub.isOnline(nodeIdentity(s.mac.nodeId)));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.setSystemTime(Date.now() + 54 * 60_000);
+    await sendWaitingCalls(s.c.app.ctx);
+    expect(await s.callJobs(true)).toEqual([expect.objectContaining({ status: 'queued', error: null })]);
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    await sendWaitingCalls(s.c.app.ctx);
+    expect(await s.callJobs(true)).toEqual([expect.objectContaining({ status: 'failed', error: 'machine_offline', tail: expect.stringMatching(/^It waited 55 min for the machine of your plan to come back from its update\./) })]);
+    await until(async () => (await s.c.wokeWith(s.c.bruno.id)) !== null);
+    expect(await s.c.wokeWith(s.c.bruno.id)).toMatch(/The judge failed \(machine_offline\)\.[\s\S]*It waited 55 min for the machine of your plan/);
+  });
+});
