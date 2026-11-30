@@ -57,11 +57,15 @@ export async function keepUndelivered(ctx: Pick<Ctx, 'db' | 'bus' | 'templates'>
 /* The refusals that say why a message did not go: its recipient could not take it, or its task could not carry it. */
 const REFUSALS: ReadonlySet<ErrorReason> = new Set(['agent_not_ready', 'task_unknown', 'task_invalid', 'task_not_yours', 'task_paused']);
 
+/* What a sender does while its recipient's plan holds turns back, which no second try changes. */
+const PLAN_HOLDS: ReadonlySet<string> = new Set(['plan_at_limit', 'plan_budget']);
+const planWay = (reason: string): string => (PLAN_HOLDS.has(reason) ? '\nIts plan cannot run it now: do not send this again yet. Put the words in a comment on a task it sees.' : '');
+
 /* An employee's message that was refused, kept where failures reads it: its sender hears the refusal with the code, the
    recipient and the task added, all of it cleaned. Any other error goes on as it came. */
 export async function refusedMessage(ctx: Pick<Ctx, 'db' | 'bus' | 'templates'>, sender: Sender, to: { recipient: string; task?: number | string }, error: unknown): Promise<unknown> {
   if (!(error instanceof ApiError) || !error.reason || !REFUSALS.has(error.reason)) return error;
   const reason = typeof error.details?.undelivered === 'string' ? error.details.undelivered : error.reason;
   const line = await keepUndelivered(ctx, sender, { reason, recipient: to.recipient, task: to.task ?? null });
-  return new ApiError(error.status, error.code, cleanDiagnostic(`${error.message}\n${line}`), error.reason, { ...error.details, undelivered: reason });
+  return new ApiError(error.status, error.code, cleanDiagnostic(`${error.message}${planWay(reason)}\n${line}`), error.reason, { ...error.details, undelivered: reason });
 }

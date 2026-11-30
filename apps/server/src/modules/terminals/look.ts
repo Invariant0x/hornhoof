@@ -63,7 +63,7 @@ export function keepLooking(ctx: Ctx, socket: WebSocket, { termId, node, company
     if (!close || !open) return;
     open = false;
     closeOnNode(ctx, termId, node, final(close));
-    socket.close(close[0], close[1]);
+    ctx.terminals.end(socket, close);
   };
   const ping = () => {
     if (!wantsPing || !open) return;

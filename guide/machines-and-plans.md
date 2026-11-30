@@ -132,6 +132,8 @@ The command's code never reaches an agent, its terminal or its conversation. A c
 
 A plan at its usage limit holds its agents' turns until the limit starts over, and their tasks go on after it. An agent's turn is one round of its work: [Tasks and turns](tasks-and-turns.md#what-is-a-turn) explains it.
 
+A task given to an employee who cannot start it, because it is switched off, has no plan, its plan is at its limit or past its "Tasks may use" share, or its machine is away, goes at once to a free employee of the same role, unless the department runs slots. An employee who is only busy with another turn keeps it.
+
 When an employee's turn on a task ends without moving the task while the employee's plan is at its limit, the task can go to another employee. It goes only when all of this holds:
 
 - The task was given to this employee, is open or in work, goes through stages and is still at Architecture or Development, with nothing handed in for checking yet.

@@ -5,15 +5,18 @@ import { Text } from '../tasks/long-text.js';
 import type { Ctx } from '../../app.js';
 import { offlineMachine } from '../nodes/offline.js';
 import { worksIn } from '../departments/inside.js';
-import { ApiError } from '../../errors.js';
+import { ApiError, loggable } from '../../errors.js';
 import { agentEvents, agents, departments, jobs, requests, taskEvents, tasks } from '../../db/schema.js';
 import type { Db } from '../../db/client.js';
+import { notConfirmed } from '../../db/confirm.js';
+import { hasCode } from '../../db/errors.js';
 import { idOnly, only } from '../../db/selections.js';
 import { answerBy, wrote } from '../conversation/prompt.js';
 import { agentState } from '../conversation/state.js';
 import { carrierOf, enqueueTurn, reconnecting } from '../conversation/queue.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
-import { GONE_ALONG, STOPPED_ON_PURPOSE } from '../conversation/constants.js';
+import { GONE_ALONG } from '../conversation/constants.js';
+import { NO_FAILURE } from '../tasks/failure-records.js';
 import { keepUndelivered, NOT_DELIVERED, UndeliveredRecord, undeliveredLine } from '../conversation/undelivered.js';
 import { deptName } from '../departments/templates.js';
 import type { WithEvent } from '../events/store.js';
@@ -133,7 +136,7 @@ type Agent = typeof agents.$inferSelect;
    from its branch, or it moves to a plan of the department that is online. */
 async function cannotRun(ctx: Pick<Ctx, 'db' | 'hub'>, me: Agent, target: Agent, reason: string | null): Promise<string> {
   const offline = reason === 'machine_offline' ? await offlineMachine(ctx, target.subscriptionId) : null;
-  if (!offline) return `${target.name} cannot run now. Tell your head: a person who runs the department gives ${target.name} a plan of the department that serves it, or the plan's owner signs it in.`;
+  if (!offline) return `${target.name} cannot run now. Tell your head: a person who runs the department gives ${target.name} a plan of the department that serves it, or the plan's owner signs it in. Do not send these words again before then: put them in a comment on a task ${target.name} sees.`;
   /* Which machine it is stays inside the department, as on the cards. */
   const machine = (await worksIn(ctx.db, me, target.departmentId)) ? `${offline.hostname}, the machine of its plan, is offline` : 'the machine of its plan is offline';
   return `${target.name} cannot run now: ${machine}. The work it pushed stays in the repository: an employee who is on can go on from its branch, and a person who runs the department can move ${target.name} to a plan of the department that is online.`;
@@ -164,9 +167,19 @@ const GROUPS_MAX = 30;
 
 const say = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], ...(isError ? { isError } : {}) });
 
-function taskMessageFailure(error: unknown): ReturnType<typeof say> {
+/* A statement the limits ended, a lock not had and a transaction the database turned back pass like a lost session. */
+const BROKE_OFF_CODES = ['57014', '55P03', '40001', '40P01'];
+const brokeOff = (error: unknown) => notConfirmed(error) || BROKE_OFF_CODES.some(code => hasCode(error, code));
+
+/* A send the database broke off leaves nobody knowing whether the words went: it is kept where failures reads it, and the
+   sender hears that the same words sent again from this turn go once. */
+async function sendFailure(ctx: Ctx, job: ToolJob, employee: string, task: number | string | undefined, error: unknown) {
   if (error instanceof ApiError) return say(error.message, true);
-  throw error;
+  if (!brokeOff(error)) throw error;
+  ctx.log.warn({ error: loggable(error) }, 'The database broke off a message an agent sent.');
+  const undelivered = { reason: 'database_unconfirmed', recipient: employee, task: task ?? null };
+  const line = await keepUndelivered(ctx, { companyId: job.companyId, agentId: job.agentId, jobId: job.id }, undelivered).catch(() => undeliveredLine(undelivered));
+  return say(cleanDiagnostic(`The database broke off before Hornhoof could confirm that the message went. Send the same words again now, in this turn: they go once.\n${line}`), true);
 }
 const json = (value: unknown) => say(JSON.stringify(value));
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
@@ -291,7 +304,7 @@ async function partiesOf(ctx: Pick<Ctx, 'db'>, job: ToolJob, employee: string, r
   if (!(await reachable(me, target)))
     return target.kind === 'assistant'
       ? { reason: 'personal_assistant', text: `${target.name} is a person's own assistant and works only for that person. Write to the orchestrator instead.` }
-      : { reason: 'other_department', text: `${target.name} works in another department. Ask your head, who has the orchestrator pass it on.` };
+      : { reason: 'other_department', text: `${target.name} works in another department. Do not send it again: write to the orchestrator, who passes it on, or put the words in a comment on a task ${target.name} sees.` };
   if (target.switchedOffAt) return { reason: 'switched_off', text: `${target.name} is switched off and takes no work until a person switches it on.` };
   return { me, target };
 }
@@ -376,7 +389,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
         description:
           'Every agent of the company as it is now: department, role, whether it is on and ready (and why not), until when its plan is at its limit, whether its machine is getting ready for an update (machineDrain: its turns wait, it has not hung), whether its machine reported a shortage of memory, so its program does not start there now (memoryWait: its turns wait and start by themselves with the next report of the machine without one, it has not hung), whether a turn runs and since when, ' +
           'turns waiting, the open tasks it holds with when each last moved, its last activity, how its last turn ended, program state and signs of life, failures, waiting retries, and whether a safe program restart is allowed with the reason when it is not. ' +
-          "Each task's waitsFor lists only open prerequisite numbers in that task's department; externalWait gives its reason, times, optional subscription requirement, and a review flag for unclassified waits on fallback or an overdue subscription check, and waitingForPerson marks an open person request. Count a task as waiting for department work only when waitsFor is nonempty and neither a live externalWait nor waitingForPerson holds it. " +
+          "Each task's waitsFor lists only open prerequisite numbers in that task's department; externalWait gives its reason, times, optional subscription requirement, and a review flag for unclassified waits on fallback or an overdue subscription check, and waitingForPerson marks an open person request. paused marks a task someone stopped: a message about it is refused until it is resumed. Count a task as waiting for department work only when waitsFor is nonempty and neither a live externalWait nor waitingForPerson holds it. " +
           'The words of work you may not open, as task shows it, come with no credential and no private path in them.',
       },
       async () => {
@@ -462,7 +475,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
           .from(jobs)
           .innerJoin(agents, eq(agents.id, jobs.agentId))
           .leftJoin(tasks, eq(tasks.id, jobs.taskId))
-          .where(and(eq(jobs.companyId, job.companyId), employeesWork(db, job.companyId), eq(jobs.status, 'failed'), or(isNull(jobs.error), notInArray(jobs.error, [...STOPPED_ON_PURPOSE, ...ENDED_UNSENT])), gte(jobs.finishedAt, hoursAgo(hours))))
+          .where(and(eq(jobs.companyId, job.companyId), employeesWork(db, job.companyId), eq(jobs.status, 'failed'), or(isNull(jobs.error), notInArray(jobs.error, [...NO_FAILURE, ...ENDED_UNSENT])), gte(jobs.finishedAt, hoursAgo(hours))))
           .orderBy(desc(jobs.finishedAt))
           .limit(FAILED_MAX);
         const stuck = await db
@@ -630,7 +643,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
         }).then(sent => messageSent(ctx, job.companyId, { me, target }, sent, () => {
         back.told();
         return waitsOf(state);
-      }), taskMessageFailure);
+      }), (error: unknown) => sendFailure(ctx, job, employee, ref, error));
     },
   );
 }

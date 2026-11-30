@@ -9,7 +9,7 @@ import { jobs, subscriptions, taskEvents, tasks } from '../../db/schema.js';
 import { repoAt } from '../departments/repository.js';
 import { identityOf, keyOf, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
 import { captureReview } from './review-context.js';
-import { pathInScope, ReviewSha } from './review-schema.js';
+import { outOfScope, ReviewSha } from './review-schema.js';
 import { AUTHOR_CHECK_PASSED, routeOf, skippedAuthorReview, type Route } from './route-records.js';
 import { loadTask, refuse, type Task, type Tx } from './state.js';
 import { headOf, integrationTarget } from './turn-integration.js';
@@ -52,7 +52,8 @@ async function pinCheck(ctx: Ctx, task: Task, route: Route, agentId: string) {
   const mainCommit = target.branch === target.repo.branch ? baseCommit : await headOf(ctx, target.repo, target.repo.branch);
   if (!baseCommit || !mainCommit) throw refuse(409, 'repo_invalid', 'The current turn or main branch could not be pinned.');
   const review = await captureReview(ctx, { ...task, executorAgentId: agentId }, { baseCommit });
-  if (!review.source?.paths.every(path => pathInScope(path, route.paths))) throw refuse(403, 'task_not_yours', 'The candidate changes paths outside its approved scope.');
+  const outside = review.source ? outOfScope(review.source.paths, route.paths) : '';
+  if (!review.source || outside !== null) throw refuse(403, 'task_not_yours', `The candidate changes paths outside its approved scope${outside ? `: ${outside}` : ''}.`);
   const verifyCherryPick = !task.small && !docsOnly(review.source.paths);
   const repoUrlHash = hashToken(found.repo.url);
   return AuthorCheckRun.parse({

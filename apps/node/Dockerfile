@@ -98,12 +98,13 @@ ARG SHELLCHECK_VERSION=0.11.0
 ARG SHELLCHECK_AMD64_SHA256=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
 ARG SHELLCHECK_ARM64_SHA256=68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc
 COPY --from=browser /opt/browser-packages /opt/browser-packages
-# procps gives agents ps and free, python-is-python3 the python that scripts call, and python3-pil Pillow for image checks.
+# procps gives agents ps and free, psmisc pstree, python-is-python3 the python that scripts call, python3-pil and
+# python3-numpy images for checks and visuals, and ffmpeg their video.
 # zip packs what unzip unpacks; python3-yaml, python3-pip and python3-pytest give Python scripts YAML, pip and the usual test runner.
 # tini runs first in the container and ends the processes left without a parent, which the node never waits for.
 # fonts-noto-core gives browsers Noto Sans Arabic, so right-to-left screenshots show joined Arabic letters.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git ca-certificates curl gpg ripgrep jq file tmux tini procps util-linux unzip zip binutils patch iproute2 time python3 python3-venv python-is-python3 python3-pil python3-yaml python3-pip python3-pytest fonts-noto-core $(cat /opt/browser-packages) \
+  && apt-get install -y --no-install-recommends git ca-certificates curl gpg ripgrep jq file tmux tini procps psmisc util-linux unzip zip binutils patch iproute2 time python3 python3-venv python-is-python3 python3-pil python3-numpy ffmpeg python3-yaml python3-pip python3-pytest fonts-noto-core $(cat /opt/browser-packages) \
   && install -d /usr/share/keyrings \
   && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/postgresql-pgdg.asc \
   && GNUPGHOME="$(mktemp -d)" && export GNUPGHOME \
@@ -123,6 +124,8 @@ RUN apt-get update \
   && python3 -c 'import yaml' \
   && python3 -m pip --version \
   && python3 -m pytest --version \
+  && pstree --version \
+  && ffmpeg -version \
   && /usr/bin/time --version \
   && strings --version \
   && patch --version \
@@ -167,6 +170,13 @@ ENV NODE_PATH=/usr/local/lib/node_modules
 COPY --from=browser /opt/ms-playwright /opt/ms-playwright
 COPY --from=browser /usr/local/lib/node_modules/playwright /usr/local/lib/node_modules/playwright
 RUN chmod 755 /usr/local/lib/node_modules/playwright/cli.js && ln -s ../lib/node_modules/playwright/cli.js /usr/local/bin/playwright
+# Python scripts drive the same browsers: the Python package is the node's own Playwright version, and the build fails when
+# the two would want other browser builds. imageio-ffmpeg carries video helpers that visual scripts import.
+COPY --from=manifests /playwright-version /tmp/playwright-version
+RUN pip install --no-cache-dir --break-system-packages "playwright==$(cat /tmp/playwright-version)" greenlet==3.5.6 pyee==13.0.1 typing-extensions==4.16.0 imageio-ffmpeg==0.6.0 \
+  && rm -f /tmp/playwright-version \
+  && python3 -c 'import imageio_ffmpeg, numpy, PIL, playwright.sync_api' \
+  && python3 -c 'import json, pathlib, playwright; read = lambda p: {b["name"]: b["revision"] for b in json.load(open(p))["browsers"] if b["name"] in ("chromium", "firefox", "webkit")}; ours = read("/usr/local/lib/node_modules/playwright/node_modules/playwright-core/browsers.json"); theirs = read(pathlib.Path(playwright.__file__).parent / "driver/package/browsers.json"); assert ours == theirs, (ours, theirs)'
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=deps /app/node_modules node_modules

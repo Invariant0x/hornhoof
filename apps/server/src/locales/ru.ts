@@ -69,6 +69,7 @@ export const ru: ServerWords = {
     waitSet: (setter, until) => `поставил ${setter}, до ${until}`,
     queueStill: agent => `${agent}: очередь стоит`,
     runSilent: (_work, run, part) => `Прогон ${run}, часть ${part} молчит`,
+    runQueued: (_work, run) => `Прогон ${run} ждет машину`,
     updateWaits: machine => `${machine}: обновление ждёт`,
     updateCalledOff: 'обновление отменено',
   },

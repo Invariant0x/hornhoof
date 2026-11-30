@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, lt, notExists, notInArray, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, notInArray, or, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { FastifyRequest } from 'fastify';
 import type { Ctx } from '../../app.js';
@@ -9,6 +9,7 @@ import { agentInbox, agents, jobs, computerRuns, machineAccess, machines, people
 import { idOnly, only } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { askerOf, KEEPER_MARK } from '../network/via.js';
+import { GONE_ALONG } from '../conversation/constants.js';
 import { taskByRef } from '../tasks/lookup.js';
 import { CLOSED } from '../tasks/state.js';
 
@@ -21,6 +22,15 @@ const orchestratorOnly = (): Access => ({ scope: 'orchestrator', employees: [] }
 const isEmployee = (kind: AgentKind): boolean => kind === 'head' || kind === 'worker';
 
 type RunAgent = { id: string; kind: AgentKind; taskId: string | null; jobId: string | null };
+
+/* Whether a task's waiting turn went out inside the turn: marked gone while it ran, as an agent runs one turn at a time. */
+function carriedBy(tx: Db, companyId: string, agentId: string, jobId: string): SQL {
+  const carrier = alias(jobs, 'carrier'), gone = alias(jobs, 'gone');
+  return exists(tx.select(idOnly(gone)).from(gone).innerJoin(carrier, eq(carrier.id, jobId)).where(and(
+    eq(gone.agentId, agentId), eq(gone.companyId, companyId), eq(gone.taskId, tasks.id), eq(gone.status, 'done'), eq(gone.result, GONE_ALONG),
+    gte(gone.startedAt, carrier.startedAt), or(isNull(carrier.finishedAt), lte(gone.startedAt, carrier.finishedAt)),
+  )));
+}
 
 async function allows(tx: Db, companyId: string, access: Access, agent: RunAgent): Promise<boolean> {
   if (agent.kind === 'orchestrator') return true;
@@ -35,7 +45,8 @@ async function allows(tx: Db, companyId: string, access: Access, agent: RunAgent
       eq(agentInbox.taskId, tasks.id), inArray(agentInbox.status, ['read', 'done']),
     )))
     : undefined;
-  const source = or(agent.taskId ? eq(tasks.id, agent.taskId) : undefined, inbox);
+  const carried = agent.jobId ? carriedBy(tx, companyId, agent.id, agent.jobId) : undefined;
+  const source = or(agent.taskId ? eq(tasks.id, agent.taskId) : undefined, inbox, carried);
   if (!source) return false;
   const [task] = await tx.select(idOnly(tasks)).from(tasks).where(and(eq(tasks.companyId, companyId), inArray(tasks.id, granted), notInArray(tasks.status, [...CLOSED]), source)).limit(1);
   return task !== undefined;
