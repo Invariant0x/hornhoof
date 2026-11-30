@@ -1390,6 +1390,14 @@ export const ru: Messages = {
     filesAreaSize: gb => `${gb} ГБ`,
     filesAreaTake: 'Занимают',
     filesAreaFree: 'Свободно на диске',
+    departments: 'Отделы',
+    departmentsNote: 'Файлы их задач хранятся здесь в первую очередь, а ходы их сотрудников идут сюда на ноды их планов.',
+    departmentLabel: (host, department) => `${host} работает на отдел ${department}`,
+    /* A list of names, not a count: one department is named alone, any more, 21 too, together. */
+    withoutMachine: (n, names) =>
+      n === 1
+        ? `У отдела ${names} нет своей машины, поэтому его файлы и работа идут на другие машины компании. Отметьте его в карточке машины, которая работает на него.`
+        : `У отделов ${names} нет своих машин, поэтому их файлы и работа идут на другие машины компании. Отметьте каждый в карточке машины, которая работает на него.`,
     otherBuild: 'Другая сборка',
     otherBuildNote: (here, server) => `Ее ноды не той сборки, что у сервера (здесь ${here}, у сервера ${server}). Чтобы обновить их, выполните на ней команду установки еще раз без --join.`,
     olderBuild: 'старая',
