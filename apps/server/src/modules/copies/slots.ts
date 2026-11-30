@@ -3,7 +3,7 @@ import type { Db } from '../../db/client.js';
 import type { UploadState } from '../../db/schema.js';
 import type { CopyOrder } from '../keeper/copy.js';
 import { queryOf } from '../merge/leader.js';
-import { machineSource } from '../merge/source.js';
+import { KEEP_STAMP_SQL, machineSource } from '../merge/source.js';
 import { findThisMachine } from '../network/store.js';
 import { weakPath } from './path.js';
 import { copyRetryAsked } from './retry.js';
@@ -38,6 +38,20 @@ export function replicationOf(db: Db): Replication {
 /* What every slot of a machine's copy starts with, whatever the attempt: the first 16 hex characters of its network id. */
 export const slotPrefix = (networkId: string): string => `copy_${networkId.slice(0, 16).toLowerCase()}_`;
 
+/* How far the leader is with the old database a copy that was made again still holds: until it is merged, or left
+   out, the copy keeps it. A merge that has no row yet gets one within the minute. One merged from a working copy, as
+   its version was older than the leader's, stays on its machine under a name of the moment it was merged (keepOld):
+   the machine hears that it waits, so a keeper from before that name drops nothing. */
+async function oldOf(q: ReturnType<typeof queryOf>, row: { id: string; copyOld?: number | null; copyOldLed?: number | null }): Promise<Pick<CopyOrder, 'old' | 'keepOld'>> {
+  if (!row.copyOld) return { old: null };
+  const [merge] = await q<{ status: string; keep: string | null }>(
+    `SELECT status, CASE WHEN counts ->> 'upgraded' = 'true' THEN ${KEEP_STAMP_SQL} END AS keep FROM net.merges WHERE source = $1`,
+    [machineSource({ id: row.id, copyOld: row.copyOld, copyOldLed: row.copyOldLed })],
+  );
+  if (merge?.keep) return { old: 'waiting', keepOld: merge.keep };
+  return { old: merge?.status === 'merged' ? 'merged' : merge?.status === 'done' ? 'done' : 'waiting' };
+}
+
 /* What the leader tells a machine that keeps a copy: whether its slot is there and whole, how big the leader's database
    is, to count the copy's progress against, and how many migrations the leader's schema has, so a copy made with
    another schema makes itself again. slot: null while the copy named none. A machine that stopped holding the data is
@@ -55,17 +69,14 @@ export async function copyOrder(
   const slot = !row.copyName ? null : !found ? 'missing' : found.walStatus === 'lost' ? 'lost' : 'ok';
   const [sized] = await q<{ size: number }>('SELECT pg_database_size(current_database())::float8 AS size');
   const [counted] = await q<{ n: number }>('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations');
-  /* How far the leader is with the old database a copy that was made again still holds: until it is merged, or left
-     out, the copy keeps it. A merge that has no row yet gets one within the minute. */
-  const [merge] = row.copyOld ? await q<{ status: string }>('SELECT status FROM net.merges WHERE source = $1', [machineSource({ id: row.id, copyOld: row.copyOld, copyOldLed: row.copyOldLed })]) : [];
-  const old = !row.copyOld ? null : merge?.status === 'merged' ? 'merged' : merge?.status === 'done' ? 'done' : 'waiting';
+  const old = await oldOf(q, row);
   const upload = !row.uploadState ? null : row.uploadState === 'kept' ? 'wipe' : row.uploadState;
   const attempt = /_(\d+)$/.exec(row.copyName ?? '')?.[1];
   const leader = ctx.config.machineId ?? undefined;
   /* A copy that is not whole yet is not kept over a path measured too weak for it. */
   const weak = row.copyState === 'ready' ? null : weakPath(row, sized ? Number(sized.size) : null);
   return {
-    slot, leaderSize: sized ? Number(sized.size) : null, migrations: counted?.n ?? null, old, upload, lastAttempt: attempt ? Number(attempt) : null,
+    slot, leaderSize: sized ? Number(sized.size) : null, migrations: counted?.n ?? null, ...old, upload, lastAttempt: attempt ? Number(attempt) : null,
     applied: await appliedOf(ctx, row.id),
     ...(copyRetryAsked(ctx, row.id) ? { retry: true as const } : {}),
     ...(weak ? { weak } : {}),

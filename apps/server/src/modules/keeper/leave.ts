@@ -16,6 +16,8 @@ export type LeavingOptions = {
   dir: string;
   /* Stops this machine's copy from taking anything more from the leader. */
   halt: () => Promise<void>;
+  /* The old databases of the company this machine keeps, which only a person removes. */
+  kept: () => Promise<string[]>;
   /* Sends one packed upload to the keeper that leads, and gives its answer's status. */
   put: (id: string, file: string, length: number) => Promise<number>;
   /* The address of the company's link, https and its host; null without one. A machine the company was installed on
@@ -31,7 +33,7 @@ export type LeavingOptions = {
 /* What the keeper of a machine does once its owner sees the whole company no more, so that the machine may hold the
    company's data no longer: it stops its copy, asks its updater for everything the copy holds and gives that to the
    leader, and only when the leader says it has that merged and saved asks its updater to wipe the machine. Until then
-   nothing the machine holds is removed. */
+   nothing the machine holds is removed, and none of it while it keeps an old database only a person removes. */
 export class Leaving {
   private halted = false;
   private readonly said = new Set<string>();
@@ -58,7 +60,7 @@ export class Leaving {
     if (!(await this.halt())) return;
     if (owed === 'waiting') return this.give();
     this.dropUpload();
-    if (owed === 'wipe') this.askWipe();
+    if (owed === 'wipe') await this.askWipe();
   }
 
   /* Nothing is read from a copy that still changes. */
@@ -129,11 +131,27 @@ export class Leaving {
     }
   }
 
+  /* The wipe would take an old database only a person removes: it waits while one is here, and while that cannot be
+     told. */
+  private async noneKept(): Promise<boolean> {
+    let names: string[];
+    try {
+      names = await this.opts.kept();
+    } catch (err) {
+      this.sayOnce('kept unknown', `Could not tell whether this machine keeps an old database of the company, so it is not wiped yet: ${reasonOf(err)}`);
+      return false;
+    }
+    if (names.length === 0) return true;
+    this.sayOnce('kept', `This machine keeps an old database of the company, ${names.join(', ')}, which only a person removes: it is not wiped while that is here.`);
+    return false;
+  }
+
   /* The leader keeps everything this machine held, merged and saved: what the keeper's own folder holds of the copy
      goes, and the updater is asked for the rest. Asked once: the updater keeps the request until every step is done. */
-  private askWipe(): void {
+  private async askWipe(): Promise<void> {
     const { controlDir, dir } = this.opts;
     if (existsSync(join(controlDir, WIPE_FILE)) || existsSync(join(controlDir, WIPED_FILE))) return;
+    if (!(await this.noneKept())) return;
     try {
       for (const name of KEEPER_FILES) rmSync(join(dir, name), { force: true });
       const server = this.opts.server?.() ?? null;

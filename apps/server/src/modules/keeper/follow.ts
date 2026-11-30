@@ -217,6 +217,7 @@ export class FollowKeeper {
       controlDir: config.controlDir,
       dir: config.dir,
       halt: () => this.maker.halt(),
+      kept: () => this.maker.keptDatabases(),
       put: (id, file, length) => this.put(id, file, length),
       server: () => this.linkOrigin(),
       log,

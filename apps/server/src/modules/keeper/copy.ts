@@ -100,7 +100,12 @@ export type CopyOrder = {
   retry?: true;
   /* The path from the leader to this machine is measured too weak for a copy that is not whole: slow or late. */
   weak?: 'slow' | 'late';
+  /* The leader merged the old database from a working copy, as its version was older: it stays on this machine, under
+     the name of this moment, and only a person removes it. */
+  keepOld?: string;
 };
+/* Whether the leader merged the old database, as its word says. */
+const mergedThere = (order: CopyOrder | null): boolean => order !== null && (order.keepOld !== undefined || order.old === 'merged' || order.old === 'done');
 
 type Closable = Sql & { close(): Promise<void> };
 const SchemaAttempt = z.object({ attempt: z.number().int().min(1), since: z.iso.datetime() });
@@ -134,6 +139,8 @@ const Kept = z.object({
   /* The step of the swap that runs, the stamp the old database goes by, and when the app was told to stand still. */
   swap: z.enum(['off', 'disable', 'rename', 'enable', 'drop_sub', 'drop_db', 'read']).nullable().default(null),
   stamp: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
+  /* The old database of this swap stays on the machine. */
+  stays: z.boolean().default(false),
   swapAt: z.string().nullable().default(null),
   /* How many attempts in a row were given up since the copy was last whole for an hour: the next waits the longer, and
      the one at the limit parks the copy. */
@@ -754,11 +761,25 @@ export class CopyMaker {
     }
     const { led } = this.kept.old;
     this.said = { state: 'ready', progress: null, error: null, at, name: this.name(), old: { attempt: this.kept.old.attempt, ...(led === undefined ? {} : { led }) } };
-    /* A database that led goes only once its bundle is recorded too. */
-    if ((order?.old === 'merged' || order?.old === 'done') && (led === undefined || this.opts.saver?.done() === true)) {
-      const now = new Date(this.now());
-      this.keep({ swap: 'off', stamp: stampOf(now), swapAt: now.toISOString() });
-    }
+    this.startSwap(order, led);
+  }
+
+  private saved(): boolean {
+    return this.opts.saver?.done() === true;
+  }
+
+  /* The old database makes way once the leader merged it: it goes then, unless the leader said to keep it, under the
+     name it gave. A database that led makes way only once its bundle is recorded too. */
+  private startSwap(order: CopyOrder | null, led: number | undefined): void {
+    if (!mergedThere(order) || (led !== undefined && !this.saved())) return;
+    const now = new Date(this.now());
+    this.keep({ swap: 'off', stamp: order!.keepOld ?? stampOf(now), stays: order!.keepOld !== undefined, swapAt: now.toISOString() });
+  }
+
+  /* The old databases of the company this machine still has under a name of a moment. */
+  async keptDatabases(): Promise<string[]> {
+    const { rows } = await this.opts.admin.query<{ name: string }>("SELECT datname AS name FROM pg_database WHERE datname ~ '^hornhoof_old_[0-9]{8}t[0-9]{6}$' ORDER BY datname");
+    return rows.map(row => row.name);
   }
 
   /* How long the next attempt waits after the ones given up in a row: ten minutes, twice as long after each, two hours at
@@ -941,23 +962,30 @@ export class CopyMaker {
       if (await this.exists(old)) await this.release(this.on(old), true);
       return this.keep({ swap: 'drop_db' });
     }
-    if (step === 'drop_db') {
-      if (await this.exists(old)) {
-        /* A database that once led the company stays, and the copy says so. */
-        /* A database that led goes only as the old one of a remake whose bundle is recorded and whose merge the leader made. */
-        const saved = this.kept.old?.led !== undefined && this.opts.saver?.done() === true;
-        if (!saved && (await this.led(this.on(old)))) {
-          this.said = this.stopped('led', this.said.at);
-          return;
-        }
-        await this.close();
-        await admin.query(`DROP DATABASE ${ident(old)} WITH (FORCE)`);
-      }
-      return this.keep({ swap: 'read' });
-    }
+    if (step === 'drop_db') return this.dropOld(old);
     /* The role's rights are per database, so they are made in full on the one that is read now. */
     await ensureReplica(() => this.opts.db(FIRST_DB), this.opts.password);
     if (this.kept.old?.led !== undefined) this.opts.saver?.forget();
-    this.keep({ swap: null, stamp: null, swapAt: null, old: null, database: FIRST_DB, phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0 });
+    this.keep({ swap: null, stamp: null, stays: false, swapAt: null, old: null, database: FIRST_DB, phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0 });
+  }
+
+  /* The old database goes, once the new copy took its place, unless it is one that stays. */
+  private async dropOld(old: string): Promise<void> {
+    if (this.kept.stays) {
+      /* No connection of this keeper's stands in the way of whoever removes it later. */
+      await this.close();
+      this.opts.log(`This machine's old database of the company stays here as ${old}: the company server merged it after bringing it up to its own schema, and nothing removes it without a person.`);
+    } else if (await this.exists(old)) {
+      /* A database that led goes only as the old one of a remake whose bundle is recorded and whose merge the leader
+         made; any other that once led the company stays, and the copy says so. */
+      const saved = this.kept.old?.led !== undefined && this.saved();
+      if (!saved && (await this.led(this.on(old)))) {
+        this.said = this.stopped('led', this.said.at);
+        return;
+      }
+      await this.close();
+      await this.opts.admin.query(`DROP DATABASE ${ident(old)} WITH (FORCE)`);
+    }
+    this.keep({ swap: 'read' });
   }
 }
