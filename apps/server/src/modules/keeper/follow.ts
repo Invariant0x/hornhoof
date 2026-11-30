@@ -143,6 +143,9 @@ export class FollowKeeper {
   private view: KeeperView | null = null;
   private timer: NodeJS.Timeout | null = null;
   private working: Promise<void> | null = null;
+  /* The step of giving up the data that runs now: what the machine held may take long to reach the leader. */
+  private leavingNow: Promise<void> | null = null;
+  private leavingFails = false;
   private replicaAt: number | null = null;
   private replicaFails = false;
   private wordFails = false;
@@ -378,6 +381,8 @@ export class FollowKeeper {
     this.timer = null;
     await this.working;
     await Promise.all([this.tunnel?.stop(), this.server?.close().catch(() => undefined), this.door.close(), this.peerDoor.stop(), this.worker.stop(), this.maker.stop()]);
+    /* An upload on its way ends with the sessions it went on. */
+    await this.leavingNow;
     await this.copySql.close().catch(() => undefined);
   }
 
@@ -523,7 +528,7 @@ export class FollowKeeper {
     const owed = this.view?.copy?.upload ?? null;
     if (owed) {
       this.giveWord('off', 'leaving');
-      await this.leaving.step(owed);
+      this.leave(owed);
       return;
     }
     await this.waitForNone();
@@ -539,6 +544,23 @@ export class FollowKeeper {
     const mode = this.maker.mode();
     this.giveWord(mode === 'read' && this.updating.holds() ? 'maintenance' : mode);
     await this.keepReplica();
+  }
+
+  /* One step of giving up the data at a time, beside the looks: what the machine held may take an hour to reach the
+     leader over the relay, and meanwhile the keeper goes on giving its app its word. A step that fails is said once an
+     outage, and the next look takes another. */
+  private leave(owed: 'waiting' | 'received' | 'wipe'): void {
+    if (this.leavingNow) return;
+    this.leavingNow = this.leaving
+      .step(owed, this.view?.copy?.uploadWhy)
+      .then(
+        () => void (this.leavingFails = false),
+        (err: unknown) => {
+          if (!this.leavingFails) this.opts.log(`The keeper could not give up this machine's copy yet: ${reasonOf(err)}`);
+          this.leavingFails = true;
+        },
+      )
+      .finally(() => { this.leavingNow = null; });
   }
 
   /* The bundle of this machine's database that led goes to the keeper that leads, as it travels, with its length said

@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { COPY_STATE } from './copy.js';
+import { COPY_STATE, type UploadWhy } from './copy.js';
 import { reasonOf, writePrivately } from './machine-keys.js';
 import { RETRY_UPLOAD_MS, UPLOAD_AGAIN_MS, UPLOAD_FILE, UPLOADS_DIR, WIPE_FILE, WIPED_FILE } from './uploads.js';
 
 const PACKED = '.tar.gz';
+/* What the keeper says as its copy stops, by why the leader says the machine gives up the data; with no reason given, as
+   by a leader of a build before, it claims none. */
+const STOPS = "its copy stops, and what it holds goes to the company server.";
+const STOPPED: Record<UploadWhy | 'none', string> = {
+  scope: `This machine's owner does not see the whole company any more: ${STOPS}`,
+  ranked: `The company's other machines keep its copies now, so this machine keeps none any more: ${STOPS}`,
+  none: `This machine holds the company's data no more: ${STOPS}`,
+};
 /* What the keeper's own folder holds of the time this machine kept a copy: how far its copy was, and the settings of
    the clients that reached the other data machines and offered this one to them. */
 const KEEPER_FILES = [COPY_STATE, 'frpc-peer.toml', 'frpc-visit.toml'];
@@ -28,8 +36,8 @@ export type LeavingOptions = {
   retryMs?: number;
 };
 
-/* What the keeper of a machine does once its owner sees the whole company no more, so that the machine may hold the
-   company's data no longer: it stops its copy, asks its updater for everything the copy holds and gives that to the
+/* What the keeper of a machine does once it may hold the company's data no longer, as its owner sees the whole company
+   no more or the ranking gave its copy to other machines: it stops its copy, asks its updater for everything the copy holds and gives that to the
    leader, and only when the leader says it has that merged and saved asks its updater to wipe the machine. Until then
    nothing the machine holds is removed. */
 export class Leaving {
@@ -53,21 +61,21 @@ export class Leaving {
   }
 
   /* One step, by what the leader says this machine still owes: what it holds, nothing while the leader reads that, or
-     its wipe. */
-  async step(owed: 'waiting' | 'received' | 'wipe'): Promise<void> {
-    if (!(await this.halt())) return;
+     its wipe; and why, as the leader says it. */
+  async step(owed: 'waiting' | 'received' | 'wipe', why?: UploadWhy): Promise<void> {
+    if (!(await this.halt(why))) return;
     if (owed === 'waiting') return this.give();
     this.dropUpload();
     if (owed === 'wipe') this.askWipe();
   }
 
   /* Nothing is read from a copy that still changes. */
-  private async halt(): Promise<boolean> {
+  private async halt(why: UploadWhy | undefined): Promise<boolean> {
     if (this.halted) return true;
     try {
       await this.opts.halt();
       this.halted = true;
-      this.opts.log("This machine's owner does not see the whole company any more: its copy stops, and what it holds goes to the company server.");
+      this.opts.log(STOPPED[why ?? 'none']);
     } catch (err) {
       this.sayOnce('halt', `Could not stop this machine's copy yet: ${reasonOf(err)}`);
     }
