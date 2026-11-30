@@ -50,6 +50,8 @@ export const sameNode = (a: NodeIdentity, b: NodeIdentity) => keyOf(a) === keyOf
    own built-in node by it, is this app's own. */
 export const identityOfKey = (key: string, own: NodeIdentity): NodeIdentity => (key === 'builtin' ? own : key.startsWith('builtin:') ? builtinOf(key.slice('builtin:'.length)) : nodeIdentity(key));
 
+/* A machine away longer than this counts as gone: its turns end or are only kept for it, and prove nothing. */
+export const MACHINE_AWAY_MS = 5 * 60_000;
 /* A node that misses this many pings in a row is dropped. */
 const MISSED_PINGS = 3;
 /* Every live node reports its load every 20 s; one silent for three minutes is gone even if a relay answers pings. */

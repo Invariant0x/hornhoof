@@ -203,7 +203,7 @@ test('Subscriptions & API: Ready stays on one line in its column, en 1280', asyn
   await open(page, { ...SCREENS[0]!, rows: ready.length }, 'en', 'dark', 'ltr');
   expect(await asTable(page)).toBe(true);
   await expect(page.locator('.dt > tbody > tr.rm td.k-status .status.ready')).toHaveCount(3);
-  for (const status of await statuses(page)) if (status.text === 'Ready') expect(status, 'Ready is one frame on one line').toEqual({ text: 'Ready', frames: 1, lines: 1 });
+  for (const status of await statuses(page)) if (status.text === 'Online') expect(status, 'Online is one frame on one line').toEqual({ text: 'Online', frames: 1, lines: 1 });
   for (const cell of await page.locator('.dt > tbody > tr.rm td.k-status').all()) {
     const [frame, box] = await Promise.all([cell.locator('.status').evaluate(el => el.getBoundingClientRect().width), cell.evaluate(el => el.clientWidth)]);
     expect(frame, 'the frame stands inside its cell').toBeLessThanOrEqual(box);

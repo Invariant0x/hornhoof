@@ -884,14 +884,14 @@ export const en = {
     skip: 'Skip for now',
     columns: { subscription: 'Subscription', place: 'Place', machine: 'Machines', status: 'Status', actions: 'Actions' },
     machinesOf: (name: string) => `Machines of ${name}`,
-    /* A plan's state on one of its several machines, after the machine's name. */
-    waitsThere: { needs_login: 'waiting for the login', needs_setup: 'waiting for the first setup', offline: 'subscription disconnected' },
+    /* A plan's state on one of its machines, after the machine's name. */
+    onMachine: { online: 'online', offline: 'offline', needs_login: 'sign-in needed', needs_setup: 'setup needed' },
     keyEnding: (provider: string, last4: string) => `${provider} key ending ${last4}`,
     /* A key's name in the list and its card, where its sign says it is a key. */
     keyShort: (provider: string, last4: string) => `${provider} ••••${last4}`,
     noMachine: 'No machine yet',
     builtin: 'Built-in node',
-    states: { waiting_machine: 'Waiting for the machine', needs_login: 'Waiting for the login', needs_setup: 'Waiting for the first setup', ready: 'Ready', offline: 'Subscription disconnected', builtin_offline: 'Built-in node offline' },
+    states: { waiting_machine: 'No machine', needs_login: 'Sign-in needed', needs_setup: 'Setup needed', ready: 'Online', offline: 'Offline' },
     orchestrator: 'Orchestrator',
     limits: 'Limits',
     minutes: (n: number) => `${n} ${plural('en', n, { one: 'minute', other: 'minutes' })}`,
@@ -902,6 +902,13 @@ export const en = {
     resetsIn: (duration: string) => `resets in ${duration}`,
     /* A limit's cell in the list: its used share, then when it resets. */
     usedAndReset: (share: string, reset: string) => `${share}, ${reset}`,
+    /* A limit's cell when its last reading is old: the share it had, then how long ago it was read. */
+    usedAgo: (share: string, age: string) => `${share}, ${age}`,
+    ago: { minutes: (n: number) => `${n} min ago`, hours: (n: number) => `${n} h ago`, days: (n: number) => `${n} d ago` },
+    /* The tooltip of an old reading: its full date and time. */
+    readAt: (at: string) => `Last reading ${at}`,
+    /* A limit never read yet, as its cell's dash says. */
+    noReading: 'No reading yet',
     /* The limits of one group of a plan's models, by the name its provider gives the group, as Gemini Models. */
     groupLimits: (group: string) => `Limits: ${group}`,
     /* A limit's cell in the list for a plan that keeps its limits by model group: the group, then what it used. */
@@ -909,8 +916,6 @@ export const en = {
     resetUnknown: 'Reset time unknown',
     limitReached: (duration: string | null) => (duration ? `Limit reached, resets in ${duration}` : 'Limit reached'),
     notOnPlan: 'Not on this plan',
-    unknown: (at: string | null) => at ? `Unknown, last data from ${at}` : 'Unknown, no limit data received yet',
-    offlineLimit: (at: string | null) => at ? `Subscription disconnected, last data from ${at}` : 'Subscription disconnected, no limit data yet',
     noPlanLimits: 'Pay as you go, no plan limits',
     share: 'Tasks may use',
     turnLimit: 'Concurrent turns per machine',
@@ -1234,7 +1239,7 @@ export const en = {
     firewallNote: 'If the company server runs on a Mac with its firewall on, the Mac may ask once whether Docker (com.docker.backend, or ssh with Colima) may take incoming connections: allow it, or this machine reaches the server only through hornhoof.org.',
     online: 'Online',
     lastSeen: (ago: string) => `Last seen ${ago}`,
-    noConnection: 'No current connection',
+    noConnection: 'Offline',
     lastSeenNow: 'Last seen a moment ago',
     /* A machine's part in holding the company's data: its copy, its place, why it holds none, and who holds the company. */
     copy: {

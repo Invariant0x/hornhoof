@@ -255,8 +255,8 @@ describe('Machines', () => {
   });
 
   it.each([
-    ['en', 'Ivan, limit reached until ', 'Ivan, waiting for the login', 'No plans on this machine yet'],
-    ['ru', 'Ivan, лимит исчерпан до ', 'Ivan, ждет входа', 'На этой машине пока нет подписок'],
+    ['en', 'Ivan, limit reached until ', 'Ivan, sign-in needed', 'No plans on this machine yet'],
+    ['ru', 'Ivan, лимит исчерпан до ', 'Ivan, нужен вход', 'На этой машине пока нет подписок'],
   ])('lists plans with their local states and empty text in %s', async (language, limited, login, empty) => {
     localStorage.setItem('hh-lang', language);
     const limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };
@@ -346,6 +346,19 @@ describe('Machines', () => {
     expect(now.querySelectorAll('.segs i.here')).toHaveLength(1);
     expect(within(now).getByRole('region', { name: 'Test runs' })).toHaveTextContent('Tests of task 12, part 1 of 2');
     expect(within(card('build-box')).getByText('Nothing, the machine is offline.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'Offline', 'Last seen 5 minutes ago'],
+    ['ru', 'Не в сети', 'Была в сети 5 минут назад'],
+  ])('says in %s that a machine is offline in its row, with when it was last seen in the hint', async (language, state, seen) => {
+    localStorage.setItem('hh-lang', language);
+    fixedAt();
+    lists();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const row = await screen.findByRole('row', { name: 'build-box' });
+    expect(within(row).getByText(state)).toHaveAttribute('title', seen);
+    expect(row).not.toHaveTextContent(seen);
   });
 
   it('says unknown for what an offline or older machine has not told', async () => {
@@ -1286,7 +1299,7 @@ describe('Machines', () => {
     expect(screen.getByText('Showing 2 of 3')).toBeInTheDocument();
     await userEvent.click(within(provider).getByRole('button', { name: /Kimi.*1/ }));
     expect(screen.getByText('Showing 3 of 3')).toBeInTheDocument();
-    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^No current connection/ }));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Offline/ }));
     expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Tests' })).getByRole('button', { name: /^Lent to test runs/ }));
     expect(screen.getByText('Showing 0 of 3')).toBeInTheDocument();
