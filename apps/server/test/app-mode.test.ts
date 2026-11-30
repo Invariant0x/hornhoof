@@ -777,9 +777,8 @@ describe('the app behind a keeper', () => {
     await until(async () => (await open()).length === 1);
     const [live] = await open();
     /* A connection of a run before, which died with it. */
-    const { id: _live, ...place } = live!;
     const stale = randomUUID();
-    await db.insert(nodeConnections).values({ ...place, id: stale, connectedAt: new Date(live!.connectedAt.getTime() - 60_000) });
+    await db.insert(nodeConnections).values({ ...live!, id: stale, connectedAt: new Date(live!.connectedAt.getTime() - 60_000) });
     say('read');
     await reaches('read');
     say('lead');
