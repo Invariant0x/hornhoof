@@ -232,7 +232,8 @@ function publicRoutes(app: FastifyInstance, { config, db, mode }: Ctx): void {
   app.get('/robots.txt', async (_req, reply) => reply.type('text/plain; charset=utf-8').send('User-agent: *\nDisallow: /\n'));
 }
 
-/* A node or a terminal connected while leading sends nothing more once the app stops leading; 1012 tells it to come back. */
+/* A node or a terminal connected while leading sends nothing more once the app is gone from lead: at once when it left
+   lead with no way back, else once the short way back did not bring it back. 1012 tells it to come back. */
 function closeOpenSockets(app: FastifyInstance): void {
   for (const client of app.websocketServer.clients) client.close(1012, 'Hornhoof takes no changes now.');
 }
@@ -345,8 +346,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   ctx.hub = new NodeHub({
     pingMs: deps.config.nodePingMs,
     onMessage: whileLeading(ctx.mode, (id, msg, transport) => receiveNodeMessage(ctx, id, msg, transport)),
-    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. */
-    onNumbered: async (id, stream, msg, transport) => ctx.mode.current() === 'lead' && (await handleNumbered(ctx, id, stream, msg, transport)),
+    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. One that comes on a
+       short way back to lead waits for it. */
+    onNumbered: async (id, stream, msg, transport) => (await ctx.mode.leads()) && (await handleNumbered(ctx, id, stream, msg, transport)),
     onTerminal: (id, msg) => ctx.terminals.fromNode(id, msg),
     onClose: whileLeading(ctx.mode, id => handleNodeClose(ctx, id)),
     onConnected: whileLeading(ctx.mode, (id, link, at) => nodeConnected(ctx, id, link, at)),
@@ -456,7 +458,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     () => clearInterval(holdersTimer),
   );
   app.addHook('onClose', async () => clearInterval(holdersTimer));
-  ctx.mode.whenLeaving(() => closeOpenSockets(app));
+  /* A keeper that takes its next term at once, with no other machine able to lead meanwhile, has the app back in lead
+     within moments: the sockets stay for that, and only for that. */
+  ctx.mode.whenGone(() => closeOpenSockets(app));
   app.addHook('onReady', async () => {
     ctx.mode.start();
     await ctx.mode.settled();

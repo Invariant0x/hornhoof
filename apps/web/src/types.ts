@@ -753,6 +753,9 @@ export type MachineAwayCard = {
 /* A machine whose database copy is still waiting for its schema. */
 export type CopySchemaFailureCard = { id: string; hostname: string; since: string; attempt: number };
 export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: 'failed' | 'slow' | 'late' };
+/* A merge that has waited long or failed often, and keeps the journal of the database from being pruned meanwhile: what
+   it brings back, since when, how often it was tried, and what its last try said. */
+export type MergeStuckCard = { id: string; label: string; since: string; tries: number; error: string | null };
 
 /* A machine short of disk space, whose node takes no new checks or builds since: for its owner and the CEO, gone by itself
    once the node has room again or is off the line. */
@@ -780,6 +783,8 @@ export type Decisions = {
   machinesAway?: MachineAwayCard[];
   copySchemaFailures?: CopySchemaFailureCard[];
   copyGaveUp?: CopyGaveUpCard[];
+  /* A server from before it told of them sends none. */
+  mergesStuck?: MergeStuckCard[];
   /* A server from before nodes said how full their disk is sends none. */
   machinesLow?: MachineLowCard[];
   githubLimits?: GitHubLimitCard[];
@@ -946,6 +951,8 @@ export type MachineView = {
   online: boolean;
   programsOnline?: boolean;
   lastSeenAt: string | null;
+  /* When its last report came, once none came for longer than the server waits: Operations hears of it. Older servers omit it. */
+  silentSince?: string | null;
   /* The plans that run on it, with their state there; none: it only lends itself to test runs. */
   plans: { id: string; provider: ProviderId; status: PlanStatus; online: boolean }[];
   /* What its nodes said last about how busy it is; none while no node of it is connected. */
@@ -1094,7 +1101,7 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
    what the disk they lie on has free, null before its keeper said. */
 export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
 
-export type BuiltinView = { online: boolean; load: NodeLoad | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null };
+export type BuiltinView = { online: boolean; load: NodeLoad | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
 
 export type JobView = {
   id: string;

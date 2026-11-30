@@ -268,7 +268,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (!machine) return reply.code(204).send();
     const installed = await db.transaction(async tx => {
       const [row] = await tx.select().from(machines).where(eq(machines.id, machine.id)).for('update');
-      const now = new Date();
+      const now = new Date(ctx.clock());
       await countOnline(tx, machine.id, row?.reportAt ?? null, now);
       /* A failure at the build it was told to install, or at the one it downloaded, is remembered, so it is not told
          again at once. */
