@@ -72,8 +72,24 @@ async function inLine(ctx: Ctx, companyId: string, agentId: string, prompt: stri
   );
 }
 
-/* One turn of Operations for each merge that holds the prune and was not told of yet. */
-async function tellOfEach(ctx: Ctx, companyId: string, cards: StuckMergeCard[], sent: Set<string>): Promise<void> {
+/* What this app last told each company's screens, and the merges Operations heard of. */
+function memoryOf(ctx: Ctx): { last: Map<string, string>; sent: Set<string> } {
+  const last = told.get(ctx) ?? new Map<string, string>();
+  told.set(ctx, last);
+  const sent = alerted.get(ctx) ?? new Set<string>();
+  alerted.set(ctx, sent);
+  return { last, sent };
+}
+
+/* A company's screens ask again only when what holds the prune is not what they heard last. */
+function tellScreens(ctx: Ctx, last: Map<string, string>, companyId: string, state: string): void {
+  if ((last.get(companyId) ?? '') === state) return;
+  last.set(companyId, state);
+  ctx.bus.publish(companyId, { type: 'requests', machines: true });
+}
+
+/* The company's Operations hears of each merge it was not told of yet, one turn each. */
+async function tellOperations(ctx: Ctx, companyId: string, cards: StuckMergeCard[], sent: Set<string>): Promise<void> {
   const due = cards.filter(card => !sent.has(card.id));
   if (!due.length) return;
   const responder = await operationsResponder(ctx, companyId);
@@ -164,17 +180,11 @@ async function tellOfKept(ctx: Ctx, companyId: string): Promise<void> {
 export async function tellOfStuckMerges(ctx: Ctx, now: Date, journalMax = JOURNAL_HELD_MAX_BYTES): Promise<void> {
   const cards = await stuckMerges(ctx, now);
   const state = cards.map(card => `${card.id} ${card.tries} ${card.error ?? ''}`).join();
-  const last = told.get(ctx) ?? new Map<string, string>();
-  told.set(ctx, last);
-  const sent = alerted.get(ctx) ?? new Set<string>();
-  alerted.set(ctx, sent);
+  const { last, sent } = memoryOf(ctx);
   for (const id of [...sent]) if (!cards.some(card => card.id === id)) sent.delete(id);
   for (const { id: companyId } of await ctx.db.select(idOnly(companies)).from(companies)) {
-    if ((last.get(companyId) ?? '') !== state) {
-      last.set(companyId, state);
-      ctx.bus.publish(companyId, { type: 'requests', machines: true });
-    }
-    await tellOfEach(ctx, companyId, cards, sent);
+    tellScreens(ctx, last, companyId, state);
+    await tellOperations(ctx, companyId, cards, sent);
     await tellOfGrownJournal(ctx, companyId, cards, now, journalMax);
     await tellOfKept(ctx, companyId);
   }
