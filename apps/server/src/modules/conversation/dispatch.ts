@@ -23,6 +23,7 @@ import { textHash } from '../templates/load.js';
 import { openTaskNumbers } from '../tasks/open-numbers.js';
 import { addressed } from './prompt.js';
 import { effortOfTurn } from './turn-effort.js';
+import { scratchGone } from './scratch-gone.js';
 import { repositoryScope } from '../testruns/describe.js';
 import { cancelUnsentDelivery } from '../program-operator/deliveries.js';
 import type { OperatorDelivery } from '@hornhoof/protocol/program-operator';
@@ -100,7 +101,8 @@ export async function sendTurn(ctx: Ctx, { agent, sub, due, mail }: ReadyTurn, q
   const said = withOriginal(asked, originalPrompt);
   /* A turn that types nothing only starts the program, for a person to talk to it: what was said before goes with its
      instructions instead. Where the agent works it reads with its briefing tool, so no message carries it. */
-  const composed = catchUp ? `${catchUp}\n\n${said}` : said;
+  const gone = await scratchGone(db, agentId, place.nodeId);
+  const composed = [catchUp, gone, said].filter(Boolean).join('\n\n');
   /* An assistant's own agent reads its program's message as the program built it: its rules say who it is from. A new
      session reads the program's whole conversation, when the program sent it, in place of the new words and the catch-up.
      A session that goes on may have begun anew on its machine, which only the node sees: the conversation goes beside the

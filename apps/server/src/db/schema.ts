@@ -683,6 +683,8 @@ export const nodes = pgTable(
     account: jsonb('account').$type<Account>(),
     /* How it came up, as it said last: what tells why the turns it ran are gone when it says it again. */
     boot: jsonb('boot').$type<Boot & { stopped?: NodeExit }>(),
+    /* Since when it runs in the container it said last, when it had said another one before: what was in its /tmp is gone. */
+    containerSince: timestamp('container_since', { withTimezone: true }),
     /* Since when it waits for an update: it takes no new turn until it is back from it. Empty when it does not wait. */
     updateWaitSince: timestamp('update_wait_since', { withTimezone: true }),
     createdAt: createdAt(),
@@ -892,6 +894,9 @@ export const jobs = pgTable(
     failure: jsonb('failure').$type<Failure>(),
     notBefore: timestamp('not_before', { withTimezone: true }),
     restartedAt: timestamp('restarted_at', { withTimezone: true }),
+    /* A one-shot call that could not go out as its machine updates: since when it waits for the machine to come back. It
+       is on no node meanwhile; none once it went out. */
+    waitsForMachine: timestamp('waits_for_machine', { withTimezone: true }),
     timeoutMs: integer('timeout_ms').notNull(),
     kind: text('kind', { enum: JOB_KINDS }).notNull().default('test'),
     /* The job's Hornhoof tools present this token; it works only while the job runs. */
@@ -926,6 +931,7 @@ export const jobs = pgTable(
     index('jobs_agent_conversation_ended').on(t.companyId, t.agentId, sql`coalesce(${t.finishedAt}, ${t.createdAt})`, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} in ('done', 'failed')`),
     index('jobs_agent_conversation_retry_waiting').on(t.companyId, t.agentId, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} = 'queued' and ${t.notBefore} is not null and ${t.continueOf} is not null`),
     index('jobs_agent_conversation_obsolete').on(t.companyId, t.agentId, sql`coalesce(${t.finishedAt}, ${t.createdAt})`, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} = 'obsolete'`),
+    index('jobs_calls_waiting_for_machine').on(t.waitsForMachine).where(sql`${t.waitsForMachine} is not null`),
     check('jobs_builtin_machine', sql`builtin_machine ~ '^[0-9a-f]{32}([0-9a-f]{32})?$'`),
   ],
 );
@@ -957,6 +963,8 @@ export const oneShotCalls = pgTable(
     stage: text('stage'),
     brief: text('brief').notNull(),
     input: text('input'),
+    /* The branch of the task's repository the call works in a fresh clone of; none for an empty folder. */
+    branch: text('branch'),
     wantsVerdict: boolean('wants_verdict').notNull().default(false),
     verdict: jsonb('verdict').$type<CallVerdict>(),
     /* The judge's brief, on each call of a batch that has one. */

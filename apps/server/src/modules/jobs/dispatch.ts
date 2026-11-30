@@ -41,6 +41,8 @@ type JobToSend = {
   operatorSourceDelivery?: OperatorDelivery;
   /* A one-shot call, which the node runs once in its program's one-call mode. */
   call?: boolean;
+  /* It is a call of a turn that runs on that node: a node that waits for an update takes it, as it waits for the turn. */
+  withTurn?: boolean;
 };
 
 /* What goes along only when the job has it. */
@@ -66,7 +68,7 @@ const ownModel = (sub: { provider: ProviderId; models: { id: string }[] | null }
 export async function dispatchJob(ctx: Ctx, job: JobToSend): Promise<boolean> {
   const [sub] = await ctx.db.select().from(subscriptions).where(eq(subscriptions.id, job.subscriptionId));
   const node = sub && identityOf(sub, job.nodeId, job.builtinMachine ?? null, ownBuiltin(ctx.config));
-  if (!sub || sub.removedAt || !node || nodeHeldFrom(ctx, node, job.role, job.leader)) return false;
+  if (!sub || sub.removedAt || !node || nodeHeldFrom(ctx, node, job.role, job.leader, job.withTurn)) return false;
   const secret = sub.kind === 'api_key' ? secretOf(ctx, sub) : null;
   const api = sub.kind === 'api_key' ? apiEndpoint(sub.provider, { baseUrl: sub.baseUrl, protocol: sub.apiProtocol }) : null;
   return ctx.hub.send(node, {
