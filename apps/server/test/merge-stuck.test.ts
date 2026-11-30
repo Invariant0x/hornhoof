@@ -1,7 +1,9 @@
 import { asc, eq, sql } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { hashToken } from '../src/crypto/tokens.js';
 import { agents, companies, departments, jobs, subscriptions } from '../src/db/schema.js';
 import { STUCK_MS, STUCK_TRIES, stuckMerges, stuckWords, tellOfStuckMerges } from '../src/modules/merge/stuck.js';
+import { aclCompany } from './agent-view-company.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
 const CUT = 'The merge stopped: Connection terminated unexpectedly';
@@ -55,6 +57,23 @@ describe('a merge that holds the prune of the journal', () => {
     const res = await s.app.inject({ method: 'GET', url: '/api/requests', ...as(s.ceo) });
     expect(res.statusCode).toBe(200);
     expect(res.json().mergesStuck).toEqual(stuck);
+  });
+
+  it('goes on no screen but the CEO\'s own: not to his delegate, a head, a person with the whole company, a person he looks at, nor the orchestrator acting for him', async () => {
+    const c = await aclCompany();
+    await c.db.execute(sql`INSERT INTO net.merges (source, label, status, tries, error) VALUES ('kept:hornhoof_before_t9', 'the database kept as hornhoof_before_t9', 'pending', ${STUCK_TRIES}, ${CUT})`);
+    const cards = async (request: { url?: string; token?: string; bearer?: string }) => {
+      const res = await c.app.inject({ method: 'GET', url: request.url ?? '/api/requests', ...(request.bearer ? { headers: { authorization: `Bearer ${request.bearer}` } } : as(request.token!)) });
+      expect(res.statusCode).toBe(200);
+      return res.json().mergesStuck;
+    };
+    expect((await cards({ token: c.tokens.ceo })).map(({ label }: { label: string }) => label)).toEqual(['the database kept as hornhoof_before_t9']);
+    for (const token of [c.tokens.clara, c.tokens.olga, c.tokens.wes, c.tokens.bob]) expect(await cards({ token })).toEqual([]);
+    expect(await cards({ url: `/api/requests?person=${c.ids.wes}`, token: c.tokens.ceo })).toEqual([]);
+    const [sub] = await c.db.select().from(subscriptions);
+    const bearer = 'orchestrator-turn-token';
+    await c.db.insert(jobs).values({ companyId: c.companyId, subscriptionId: sub!.id, agentId: c.orchestrator.id, kind: 'conversation', prompt: '', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken(bearer) });
+    expect(await cards({ bearer })).toEqual([]);
   });
 
   it("goes on the CEO's screen by the server's own clock", async () => {
