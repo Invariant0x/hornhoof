@@ -29,6 +29,13 @@ export function readState(dir: string): NodeState | null {
   return parsed.success ? parsed.data : null;
 }
 
+/* The front of the node's own computer, which the installer names for a node it puts on that front's network: the node
+   goes there, whatever address its container has. node.json keeps the address it joined through, which an installer that
+   knows no such name puts it back on. */
+export function atFront(state: NodeState | null, front = process.env.HORNHOOF_FRONT_URL): NodeState | null {
+  return state && front && /^https?:\/\/\S+$/.test(front) && URL.canParse(front) ? { ...state, server: front } : state;
+}
+
 export function writeState(dir: string, state: NodeState): void {
   writePrivate(join(dir, 'node.json'), State.parse(state));
 }

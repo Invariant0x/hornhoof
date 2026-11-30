@@ -618,6 +618,7 @@ start_node() {
   fi
   say "Starting $name."
   host_env "$name"
+  node_network "$name"
   prepare_node_stop "$name" "${5:-node_update}"
   if "${DOCKER[@]}" inspect --format '{{.Id}}' "$name" > /dev/null 2>&1; then
     old=$(next_old_node "$name")
@@ -637,7 +638,7 @@ start_node() {
   # agents' programs, so the node runs outside it; Docker skips the option where AppArmor is off, as on a Mac.
   "${DOCKER[@]}" run -d --name "$name" --label "$LABEL=$id" --label "$SERVER_LABEL=$SERVER" --restart unless-stopped --cap-drop ALL \
     --user 0:0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID --cap-add SYS_PTRACE \
-    --security-opt no-new-privileges --security-opt apparmor=unconfined --shm-size 2g -v "$name:/data" ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} \
+    --security-opt no-new-privileges --security-opt apparmor=unconfined --shm-size 2g -v "$name:/data" ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} \
     ${HOST_ENV[@]+"${HOST_ENV[@]}"} "$IMAGE" > /dev/null || started=''
   if [ -z "$started" ] || ! node_healthy "$name"; then
     restore_old_node "$name" "$old"
@@ -658,8 +659,9 @@ wait_for_node() {
   keep_hosts "$name"
   [ -z "$URGENT" ] || return 0
   [ "$("${DOCKER[@]}" inspect --format '{{.State.Running}}' "$name" 2> /dev/null)" != false ] || return 0
+  node_network "$name"
   "${DOCKER[@]}" run --rm --cap-drop ALL --user 0:0 --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$name:/data:ro" \
-    ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} "$IMAGE" wait-update || code=$?
+    ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} "$IMAGE" wait-update || code=$?
   [ "$code" -ne 0 ] || return 0
   LEFT="$LEFT $name"
   if [ "$code" -eq 3 ]; then
@@ -835,6 +837,33 @@ login_node() {
   wait "$watcher" 2> /dev/null || true
 }
 
+# front_network <port>: the network the front on this computer that publishes <port> shares with its company's nodes;
+# nothing when no front publishes it, or that front has none, as one of a build from before.
+front_network() {
+  local front said project
+  front=$("${DOCKER[@]}" ps -q --filter label=com.docker.compose.service=front --filter "publish=$1" 2> /dev/null | head -n 1 || true)
+  [ -n "$front" ] || return 0
+  # shellcheck disable=SC2016 # the dollars are the template's own
+  said=$("${DOCKER[@]}" inspect --format '{{index .Config.Labels "com.docker.compose.project"}}{{range $name, $_ := .NetworkSettings.Networks}} {{$name}}{{end}}' "$front" 2> /dev/null || true)
+  project=${said%% *}
+  case " $said " in *" ${project}_nodes "*) printf '%s_nodes' "$project" ;; esac
+}
+
+# node_network <name>: how the node reaches this computer's front, in NODE_NET, for its container and for the one that
+# asks whether it is free. A node that goes to the front of this computer joins the network that front shares with its
+# nodes, and reaches it there by its name, so no host firewall rule for its container's address stands between them. It
+# keeps the address it joined through in its settings. Nothing for any other node.
+NODE_NET=()
+node_network() {
+  local port network
+  NODE_NET=()
+  [ -n "$LOCAL_SERVER" ] && [ "$1" != "$KEPT_ADDRESS" ] || return 0
+  case "$NODE_SERVER" in http://host.docker.internal:*) ;; *) return 0 ;; esac
+  port=${NODE_SERVER#http://host.docker.internal:}
+  network=$(front_network "${port%%/*}")
+  [ -z "$network" ] || NODE_NET=(--network "$network" -e HORNHOOF_FRONT_URL=http://front:8080)
+}
+
 # local_front <port>: the nodes started from here on reach the company at this machine's own front door, as a container
 # reaches its host. They keep the company's address on their label, so the next run still finds them by it.
 local_front() {
@@ -868,14 +897,19 @@ front_of_core() {
 
 # move_node <name>: a node from before the machine had the core still names the company's own address. It is only
 # moved when it is restarted anyway, and keeps its key and what it has to say; one that cannot be moved goes on as it was.
+# The node move_node could not point at this computer's own address, which therefore stays off its front's network.
+KEPT_ADDRESS=''
 move_node() {
   local name=$1 own
+  KEPT_ADDRESS=''
   [ -n "$LOCAL_SERVER" ] || return 0
   own=$("${DOCKER[@]}" exec "$name" cat /data/node.json 2> /dev/null | sed -n 's/^ *"server": *"\([^"]*\)".*/\1/p' || true)
   if [ -z "$own" ] || [ "$own" = "$NODE_SERVER" ]; then return 0; fi
   printf '%s\n' "$NODE_SERVER" |
-    "${DOCKER[@]}" run --rm -i --network none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$name:/data" "$IMAGE" set-server ||
-    say "Could not point $name at this machine's own address, so it goes on through $own."
+    "${DOCKER[@]}" run --rm -i --network none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$name:/data" "$IMAGE" set-server || {
+      KEPT_ADDRESS=$name
+      say "Could not point $name at this machine's own address, so it goes on through $own."
+    }
 }
 
 # The settings of the core this computer has for the company the join named; nothing when it has none.
@@ -1650,11 +1684,13 @@ WANT_WEB=''
 # Subnets this project's existing Docker networks hold right now, and whether this run chose new ones over them.
 LIVE_DEFAULT_SUBNET=''
 LIVE_INTERNAL_SUBNET=''
+LIVE_NODES_SUBNET=''
 OWN_BRIDGES=''
 OTHER_DOCKER_CIDRS=''
 SUBNET_MOVED=''
 CHOSEN_DEFAULT_SUBNET=''
 CHOSEN_INTERNAL_SUBNET=''
+CHOSEN_NODES_SUBNET=''
 
 # Whoever made a lock more than 2 minutes ago is gone. It goes by the id just read, so a lock made meanwhile stays.
 remove_stale_port_lock() {
@@ -1735,6 +1771,7 @@ inspect_docker_networks() {
   local project=$1 ids lines id name proj bridge internal cfg entries item cidr
   LIVE_DEFAULT_SUBNET=''
   LIVE_INTERNAL_SUBNET=''
+  LIVE_NODES_SUBNET=''
   OWN_BRIDGES=''
   OTHER_DOCKER_CIDRS=''
   ids=$("${DOCKER[@]}" network ls -q 2> /dev/null) || true
@@ -1743,14 +1780,16 @@ inspect_docker_networks() {
   lines=$("${DOCKER[@]}" network inspect --format '{{.Id}}|{{.Name}}|{{with .Labels}}{{with index . "com.docker.compose.project"}}{{.}}{{end}}{{end}}|{{with .Options}}{{with index . "com.docker.network.bridge.name"}}{{.}}{{end}}{{end}}|{{.Internal}}|{{range .IPAM.Config}}{{with index . "Subnet"}}{{.}}{{end}},{{with index . "Gateway"}}{{.}}{{end}};{{end}}' $ids 2> /dev/null || true)
   while IFS='|' read -r id name proj bridge internal cfg; do
     [ -n "$id$name" ] || continue
-    if [ -n "$project" ] && { [ "$proj" = "$project" ] || [ "$name" = "${project}_default" ] || [ "$name" = "${project}_internal" ]; }; then
+    if [ -n "$project" ] && { [ "$proj" = "$project" ] || [ "$name" = "${project}_default" ] || [ "$name" = "${project}_internal" ] || [ "$name" = "${project}_nodes" ]; }; then
       [ -z "$id" ] || OWN_BRIDGES="$OWN_BRIDGES br-${id:0:12}"
       [ -z "$bridge" ] || OWN_BRIDGES="$OWN_BRIDGES $bridge"
       entries=$(printf '%s' "$cfg" | tr ';' '\n')
       while IFS= read -r item; do
         cidr=${item%%,*}
         case "$cidr" in *.*/*) ;; *) continue ;; esac
-        if [ "$name" = "${project}_internal" ] || [ "$internal" = true ]; then
+        if [ "$name" = "${project}_nodes" ]; then
+          [ -n "$LIVE_NODES_SUBNET" ] || LIVE_NODES_SUBNET=$cidr
+        elif [ "$name" = "${project}_internal" ] || [ "$internal" = true ]; then
           [ -n "$LIVE_INTERNAL_SUBNET" ] || LIVE_INTERNAL_SUBNET=$cidr
         else
           [ -n "$LIVE_DEFAULT_SUBNET" ] || LIVE_DEFAULT_SUBNET=$cidr
@@ -1870,7 +1909,7 @@ reserved_other_cidrs() {
   other_lines "$1" | while IFS= read -r line; do printf '%s\n' "$(line_ports "$line")"; done
   for env in "$BASE_DIR/.env" "$BASE_DIR"-*/.env "$(dirname "$BASE_DIR")"/hornhoof-*/.env; do
     if [ -r "$env" ] && [ "$env" != "$SERVER_DIR/.env" ]; then
-      printf '%s %s\n' "$(value_in "$env" HORNHOOF_SUBNET)" "$(value_in "$env" HORNHOOF_INTERNAL_SUBNET)"
+      printf '%s %s %s\n' "$(value_in "$env" HORNHOOF_SUBNET)" "$(value_in "$env" HORNHOOF_INTERNAL_SUBNET)" "$(value_in "$env" HORNHOOF_NODES_SUBNET)"
     fi
   done
   printf '%s\n' "$REFUSED_SUBNETS"
@@ -1999,15 +2038,21 @@ manual_subnet_heal_command() {
   printf 'install.sh server in %s' "$SERVER_DIR"
 }
 
+# The computer's addresses as the keeper and the updater know them, which a container cannot read for itself.
+known_addresses() {
+  local addr_file="${HORNHOOF_CONTROL_DIR:-/control}/addresses.json"
+  env_value HORNHOOF_ADDRESSES | tr ',' '\n'
+  if [ -r "$addr_file" ]; then grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$addr_file" 2> /dev/null || true; fi
+}
+
 warn_updater_subnet_overlap() {
-  local project=$1 def_sub=$2 int_sub=$3 addr_file="${HORNHOOF_CONTROL_DIR:-/control}/addresses.json" hits sub host cmd
+  local project=$1 def_sub=$2 int_sub=$3 nodes_sub=$4 hits sub host cmd
   hits=$(
     {
-      env_value HORNHOOF_ADDRESSES | tr ',' '\n'
-      if [ -r "$addr_file" ]; then grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$addr_file" 2> /dev/null || true; fi
+      known_addresses
       printf -- '---\n'
       raw_host_network_cidrs
-    } | awk -v def_sub="$def_sub" -v int_sub="$int_sub" -v live_def="$LIVE_DEFAULT_SUBNET" -v live_int="$LIVE_INTERNAL_SUBNET" '
+    } | awk -v def_sub="$def_sub" -v int_sub="$int_sub" -v nodes_sub="$nodes_sub" -v live_def="$LIVE_DEFAULT_SUBNET" -v live_int="$LIVE_INTERNAL_SUBNET" -v live_nodes="$LIVE_NODES_SUBNET" '
       function parse_range(tok,    slash, ip_part, p, n, oct, i, v, ip, size) {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", tok)
         if (tok == "" || tok == "default") return 0
@@ -2042,12 +2087,13 @@ warn_updater_subnet_overlap() {
       BEGIN {
         has_ld = parse_range(live_def); ld_s = R_START; ld_e = R_END
         has_li = parse_range(live_int); li_s = R_START; li_e = R_END
+        has_ln = parse_range(live_nodes); ln_s = R_START; ln_e = R_END
       }
       $0 == "---" { raw_mode = 1; next }
       {
         for (f = 1; f <= NF; f++) {
           if (!parse_range($f)) continue
-          if (raw_mode && ((has_ld && R_START == ld_s && R_END == ld_e) || (has_li && R_START == li_s && R_END == li_e))) continue
+          if (raw_mode && ((has_ld && R_START == ld_s && R_END == ld_e) || (has_li && R_START == li_s && R_END == li_e) || (has_ln && R_START == ln_s && R_END == ln_e))) continue
           h_tok[++nh] = $f
           h_start[nh] = R_START
           h_end[nh] = R_END
@@ -2067,6 +2113,7 @@ warn_updater_subnet_overlap() {
       END {
         check_sub(def_sub)
         check_sub(int_sub)
+        check_sub(nodes_sub)
       }
     '
   ) || true
@@ -2078,8 +2125,20 @@ warn_updater_subnet_overlap() {
   done <<< "$hits"
 }
 
+NO_SUBNET="No free Docker subnet for Hornhoof that avoids this computer's networks and other Docker projects. Free a private network range, then run this command again."
+
+# choose_nodes_subnet <kept> <force keep> <blocked> [<taken>...]: the subnet of the network the project's nodes share with
+# its front, in CHOSEN_NODES_SUBNET: the one it has while that one stays free, else the first free outside every blocked
+# range and the subnets this run took already.
+choose_nodes_subnet() {
+  local kept=$1 force=$2 blocked=$3 pair
+  shift 3
+  pair=$(printf '%s\n' "$blocked" "$@" | select_subnet_pair "$kept" '' "$force") || fail "$NO_SUBNET"
+  CHOSEN_NODES_SUBNET=${pair%% *}
+}
+
 choose_subnets() {
-  local subnets_list=$1 own_sub kept_def kept_int pair def_sub int_sub project
+  local subnets_list=$1 own_sub kept_def kept_int kept_nodes pair def_sub int_sub project
   project=$(env_value COMPOSE_PROJECT_NAME)
   [ -n "$project" ] || project=$(basename "$SERVER_DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
   inspect_docker_networks "$project"
@@ -2090,8 +2149,11 @@ choose_subnets() {
   kept_int=$(env_value HORNHOOF_INTERNAL_SUBNET)
   [ -n "$kept_int" ] || kept_int=${own_sub##* }
   [ -n "$kept_int" ] || kept_int=$LIVE_INTERNAL_SUBNET
+  kept_nodes=$(env_value HORNHOOF_NODES_SUBNET)
+  [ -n "$kept_nodes" ] || kept_nodes=$LIVE_NODES_SUBNET
   case " $REFUSED_SUBNETS " in *" $kept_def "*) kept_def='' ;; esac
   case " $REFUSED_SUBNETS " in *" $kept_int "*) kept_int='' ;; esac
+  case " $REFUSED_SUBNETS " in *" $kept_nodes "*) kept_nodes='' ;; esac
 
   if [ -n "$FROM_UPDATER" ]; then
     # The updater runs on the project's live network, so an update keeps the live subnets when they exist and logs a clear
@@ -2100,11 +2162,18 @@ choose_subnets() {
       {
         printf '%s\n' "$OTHER_DOCKER_CIDRS"
         reserved_other_cidrs "$subnets_list"
+        printf '%s\n' "$kept_nodes"
       } | select_subnet_pair "$kept_def" "$kept_int" 1
     ) || fail "No free Docker subnet for Hornhoof that avoids other Docker projects."
     CHOSEN_DEFAULT_SUBNET=${pair%% *}
     CHOSEN_INTERNAL_SUBNET=${pair#* }
-    warn_updater_subnet_overlap "$project" "$CHOSEN_DEFAULT_SUBNET" "$CHOSEN_INTERNAL_SUBNET"
+    # A network the project has none of yet also stays clear of the addresses the computer is known by.
+    choose_nodes_subnet "$kept_nodes" 1 "$(
+      printf '%s\n' "$OTHER_DOCKER_CIDRS"
+      reserved_other_cidrs "$subnets_list"
+      known_addresses
+    )" "$CHOSEN_DEFAULT_SUBNET" "$CHOSEN_INTERNAL_SUBNET"
+    warn_updater_subnet_overlap "$project" "$CHOSEN_DEFAULT_SUBNET" "$CHOSEN_INTERNAL_SUBNET" "$CHOSEN_NODES_SUBNET"
     return 0
   fi
 
@@ -2114,12 +2183,19 @@ choose_subnets() {
       printf '%s\n' "$OTHER_DOCKER_CIDRS"
       host_network_cidrs
       reserved_other_cidrs "$subnets_list"
+      printf '%s\n' "$kept_nodes"
     } | select_subnet_pair "$kept_def" "$kept_int"
-  ) || fail "No free Docker subnet for Hornhoof that avoids this computer's networks and other Docker projects. Free a private network range, then run this command again."
+  ) || fail "$NO_SUBNET"
   def_sub=${pair%% *}
   int_sub=${pair#* }
+  choose_nodes_subnet "$kept_nodes" '' "$(
+    printf '%s\n' "$OTHER_DOCKER_CIDRS"
+    host_network_cidrs
+    reserved_other_cidrs "$subnets_list"
+  )" "$def_sub" "$int_sub"
   if { [ -n "$LIVE_DEFAULT_SUBNET" ] && [ "$LIVE_DEFAULT_SUBNET" != "$def_sub" ]; } ||
-    { [ -n "$LIVE_INTERNAL_SUBNET" ] && [ "$LIVE_INTERNAL_SUBNET" != "$int_sub" ]; }; then
+    { [ -n "$LIVE_INTERNAL_SUBNET" ] && [ "$LIVE_INTERNAL_SUBNET" != "$int_sub" ]; } ||
+    { [ -n "$LIVE_NODES_SUBNET" ] && [ "$LIVE_NODES_SUBNET" != "$CHOSEN_NODES_SUBNET" ]; }; then
     SUBNET_MOVED=1
   fi
   # Networks made before compose.yaml named their subnets have none in .env. Compose takes them for changed and cannot
@@ -2169,6 +2245,7 @@ record_ports() {
   set_env HORNHOOF_PEER_PORT "$3"
   set_env HORNHOOF_SUBNET "$5"
   set_env HORNHOOF_INTERNAL_SUBNET "$6"
+  set_env HORNHOOF_NODES_SUBNET "$CHOSEN_NODES_SUBNET"
   # People get the company's link at setup, so the server starts at its address on this computer. Another address of
   # its own, such as a domain, goes into PUBLIC_URL later. A machine that only joined has no address of the company's.
   if [ -z "$ENV_BEFORE" ] && [ -z "$WORKER" ]; then set_env PUBLIC_URL "http://localhost:$2"; fi
@@ -2244,6 +2321,8 @@ subnet_overlap_error() {
 retry_subnet_overlap() {
   [ -z "$FROM_UPDATER" ] || return 1
   REFUSED_SUBNETS="$REFUSED_SUBNETS $(env_value HORNHOOF_SUBNET) $(env_value HORNHOOF_INTERNAL_SUBNET)"
+  # A nodes' network that is there already cannot be the one Docker would not make.
+  [ -n "$LIVE_NODES_SUBNET" ] || REFUSED_SUBNETS="$REFUSED_SUBNETS $(env_value HORNHOOF_NODES_SUBNET)"
   say "The chosen Docker subnet overlaps an existing route on this computer, so Hornhoof takes another one."
   compose_step "$@" down || true
   reserve_ports

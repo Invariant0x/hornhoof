@@ -202,12 +202,27 @@ services_run() {
   # shellcheck disable=SC2086 # service names, one word each
   now_running $chosen
 }
+# The fronts that run on this computer live in $PORTS/fronts as "project|web port|networks", written by every up that
+# starts one: the networks compose.yaml puts front on, with the project's name before each.
+front_networks() { awk '/^ *#/ { next } /^  front:/ { f = 1; next } /^  [a-z]/ { f = 0 } f && /^    networks:/ { n = 1; next } f && n && /^      - / { print $2; next } { n = 0 }' compose.yaml 2> /dev/null; }
+front_stops() {
+  [ -f "$PORTS/fronts" ] || return 0
+  awk -F'|' -v p="$1" '$1 != p' "$PORTS/fronts" > "$PORTS/fronts.new" && mv "$PORTS/fronts.new" "$PORTS/fronts"
+}
+front_starts() {
+  local project=$1 port nets='' net
+  port=$(grep '^HORNHOOF_PORT=' .env 2> /dev/null | tail -1 | cut -d= -f2-)
+  for net in $(front_networks); do nets="$nets ${project}_$net"; done
+  front_stops "$project"
+  printf '%s|%s|%s\n' "$project" "${port:-8080}" "${nets# }" >> "$PORTS/fronts"
+}
 subnets_overlap_fail() {
   local project cidr flag
   project=$(grep '^COMPOSE_PROJECT_NAME=' .env 2> /dev/null | tail -1 | cut -d= -f2-)
   [ -n "$project" ] || project=$(basename "$PWD")
   for cidr in ${STUB_SUBNET_OVERLAP:-}; do
-    grep -Fqx "HORNHOOF_SUBNET=$cidr" .env 2> /dev/null || grep -Fqx "HORNHOOF_INTERNAL_SUBNET=$cidr" .env 2> /dev/null || continue
+    grep -Fqx "HORNHOOF_SUBNET=$cidr" .env 2> /dev/null || grep -Fqx "HORNHOOF_INTERNAL_SUBNET=$cidr" .env 2> /dev/null ||
+      grep -Fqx "HORNHOOF_NODES_SUBNET=$cidr" .env 2> /dev/null || continue
     flag="$STUB_STATE/subnet-failed-$(printf '%s' "$cidr" | tr '/.' '__')"
     [ ! -f "$flag" ] || continue
     touch "$flag"
@@ -226,8 +241,15 @@ compose_networks_up() {
   if [ "$role" != worker ] || grep -Fq 'HORNHOOF_INTERNAL_SUBNET' compose.yaml 2> /dev/null; then
     ensure_compose_network "$project" internal HORNHOOF_INTERNAL_SUBNET true
   fi
+  # Compose makes the networks of the services an up starts alone.
+  case " $(up_services "$@") " in
+    '  ' | *' front '*)
+      if grep -Fq 'HORNHOOF_NODES_SUBNET' compose.yaml 2> /dev/null; then ensure_compose_network "$project" nodes HORNHOOF_NODES_SUBNET false; fi
+      front_starts "$project" ;;
+  esac
 }
 compose_networks_down() {
+  front_stops "$(grep '^COMPOSE_PROJECT_NAME=' .env 2> /dev/null | tail -1 | cut -d= -f2-)"
   [ -f "$PORTS/networks" ] || [ -n "${STUB_DOCKER_NETWORKS:-}" ] || return 0
   init_networks
   local project kept=''
@@ -323,6 +345,13 @@ case "$1" in
     fi ;;
   # STUB_STOPPED words are containers that exist and do not run.
   inspect)
+    # A front by the id "front-<project>": its project and the networks it is on, as the installer asks.
+    case "${!#}" in
+      front-*)
+        target=${!#}
+        awk -F'|' -v p="${target#front-}" '$1 == p { print $1, $3; found = 1 } END { exit !found }' "$PORTS/fronts" 2> /dev/null
+        exit $? ;;
+    esac
     # STUB_NODE_ENV: the settings a node was started with, one per line.
     case "${3:-}" in *.Config.Env*) printf '%b' "${STUB_NODE_ENV:-}"; exit 0 ;; esac
     # STUB_EXTRA_HOSTS words are "name=host:address", one --add-host a container was started with, one line each.
@@ -397,6 +426,10 @@ case "$1" in
     fi
     # STUB_SERVERS and STUB_CORES words are "project:folder:port", the Hornhoof cores anyone on this computer runs.
     case "$*" in
+      *com.docker.compose.service=front*)
+        for w in "$@"; do case "$w" in publish=*) port=${w#publish=} ;; esac; done
+        [ ! -f "$PORTS/fronts" ] || awk -F'|' -v p="${port:-}" '$2 == p { print "front-" $1 }' "$PORTS/fronts"
+        exit 0 ;;
       *com.docker.compose.service=app*) for s in ${STUB_SERVERS:-}; do IFS=: read -r p d _ <<< "$s"; echo "$p|$d|ghcr.io/invariant0x/hornhoof:latest|app-$p"; done; exit 0 ;;
       *com.docker.compose.service=keeper*) for s in ${STUB_CORES:-}; do IFS=: read -r p d _ <<< "$s"; echo "$p|$d|ghcr.io/invariant0x/hornhoof:latest|keeper-$p"; done; exit 0 ;;
       *com.docker.compose.project=*) for s in ${STUB_SERVERS:-} ${STUB_CORES:-}; do IFS=: read -r p d _ <<< "$s"; case "$* " in *"com.docker.compose.project=$p "*) echo "$d" ;; esac; done; exit 0 ;;
