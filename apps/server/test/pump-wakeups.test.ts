@@ -222,6 +222,8 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
       /* A hook of entering lead that has not ended: the hook that waits for the wakes' pumps comes in after it. */
       let entered!: () => void;
       const entering = new Promise<void>(resolve => { entered = resolve; });
+      /* Opened at the end whatever the test found, so the app's close, which waits for its way into lead, never hangs. */
+      onTestFinished(() => entered());
       c.ctx.mode.whenLead(() => entering, () => undefined);
       await pump(c.ctx, c.agent.id);
       inAnHour(c.planned().at(-1));
