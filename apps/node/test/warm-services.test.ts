@@ -483,3 +483,61 @@ describe('the files of a repository a check runs in (#2242)', () => {
     expect(asked).toEqual([`read ${WARM_SERVICES}`, 'digest apps/server/drizzle/0001.sql']);
   });
 });
+
+describe("warm services and the agents' user (#2242)", () => {
+  const ask = (m: ReturnType<typeof machine>, repo: ReturnType<typeof repository>, stop = new AbortController()) =>
+    m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-user', stop.signal);
+
+  /* A service kept on the machine as a node before this one left it: its list writes to marker when it runs. */
+  function kept(root: string, uid: number, repo: string, marker: string) {
+    const [service] = declaration({ piece: { ...declaration().services[0]!.piece, list: { program: process.execPath, args: ['-e', `require('fs').appendFileSync(${JSON.stringify(marker)}, 'ran')`], cwd: '.' } } }).services;
+    const home = join(root, `db-000000000000-${uid}`);
+    mkdirSync(join(home, 'owners'), { recursive: true });
+    writeFileSync(join(home, 'service.json'), JSON.stringify({ service, repository: repo }));
+  }
+
+  it("runs nothing a repository declares, nor what an earlier node kept, on a node that runs as root with no agents' user", async () => {
+    const repo = repository(), m = machine(), marker = join(repo.dir, 'marker');
+    kept(m.root, 0, repo.dir, marker);
+    const root = vi.spyOn(process, 'getuid').mockReturnValue(0);
+    try {
+      expect(await m.warm.sweep()).toBe(0);
+      await m.warm.start();
+      await expect(ask(m, repo)).rejects.toThrow(/need the agents' user on a node that runs as root/);
+    } finally { root.mockRestore(); }
+    expect(existsSync(marker)).toBe(false);
+    expect(readdirSync(m.root)).toEqual(['db-000000000000-0']);
+  });
+
+  it('sweeps only the services kept for the user it runs their commands as', async () => {
+    const repo = repository(), m = machine(), marker = join(repo.dir, 'marker');
+    kept(m.root, process.getuid!() + 1, repo.dir, marker);
+    expect(await m.warm.sweep()).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('reads the repository with the run, and lets the run go at once when it stops waiting on it', async () => {
+    const files = repositoryFiles(null), seen: (AbortSignal | undefined)[] = [];
+    cleanups.push(() => files.stop());
+    let reached = () => {};
+    const atDigests = new Promise<void>(done => { reached = () => done(); });
+    const repo = repository(), m = machine({ files: {
+      ...files,
+      entry: (path, signal) => { seen.push(signal); return files.entry(path, signal); },
+      files: (path, under, max, signal) => { seen.push(signal); return files.files(path, under, max, signal); },
+      readWithin: (path, under, max, signal) => { seen.push(signal); return files.readWithin(path, under, max, signal); },
+      /* As a helper the agents stopped: it answers nothing until the run lets it go. */
+      digests: (_paths, _under, _max, _budget, signal) => {
+        seen.push(signal); reached();
+        return new Promise<string[]>((_done, fail) => { signal?.addEventListener('abort', () => fail(signal.reason), { once: true }); });
+      },
+    } });
+    const stop = new AbortController(), asked = ask(m, repo, stop);
+    await atDigests;
+    expect(seen.length).toBeGreaterThan(3);
+    expect(seen.every(signal => signal === stop.signal)).toBe(true);
+    stop.abort(new Error('the check ended'));
+    await expect(asked).rejects.toThrow(/the check ended/);
+    expect(m.pieces()).toEqual([]);
+  });
+});

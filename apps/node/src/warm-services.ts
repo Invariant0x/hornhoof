@@ -23,8 +23,11 @@ const SWEEP_MS = 5 * 60_000;
 const PROBE_MS = 100;
 const RESTART_MS = 500;
 const STOP_MS = 5_000;
-/* The most the node reads of one input of a build. */
+/* The most the node reads of one input of a build, and of all of them (#2242). */
 const INPUT_BYTES = 64 * 1024 * 1024;
+const INPUTS_BYTES = 256 * 1024 * 1024;
+/* A node that runs as root with no agents' user runs nothing a repository declares (#2242). */
+const NO_AGENT_USER = "Warm services need the agents' user on a node that runs as root: what a repository declares never runs as root.";
 const PIECE = /^hh_[0-9a-f]{12}$/;
 const OUTPUT_BYTES = 64 * 1024;
 
@@ -91,9 +94,9 @@ const why = (ran: Ran) => ran.stderr.trim().slice(-500) || `exit ${ran.code}`;
 
 /* The files of the build's inputs, by their path in the repository: a glob is read only below the folders before it, and
    one that names a file with no pattern is that file. */
-async function inputFiles(files: RepositoryFiles, repository: string, globs: readonly string[]): Promise<string[]> {
+async function inputFiles(files: RepositoryFiles, repository: string, globs: readonly string[], signal: AbortSignal): Promise<string[]> {
   const listed: string[] = [];
-  for (const base of new Set(globs.map(globBase))) listed.push(...await files.files(join(repository, base), repository, WALK_ENTRIES));
+  for (const base of new Set(globs.map(globBase))) listed.push(...await files.files(join(repository, base), repository, WALK_ENTRIES, signal));
   const found = listed.map(path => relative(repository, path).split(sep).join('/')).filter(file => globs.some(glob => matchesGlob(file, glob)));
   return [...new Set(found)].sort();
 }
@@ -116,7 +119,19 @@ export class WarmServices {
     this.files = options.files ?? repositoryFiles(this.serviceUser);
   }
 
+  /* A node that runs as root with no agents' user to run them as runs no command a repository declares and reads no
+     repository: they are the agents' own, and nothing of theirs runs as root, not even what an earlier node kept (#2242). */
+  private inert(): boolean {
+    return process.getuid?.() === 0 && !this.serviceUser;
+  }
+
+  /* The user whose services this node keeps, as their folders are named. */
+  private ownUid(): number {
+    return this.options.user?.uid ?? process.getuid?.() ?? 0;
+  }
+
   async start(): Promise<void> {
+    if (this.inert()) return;
     await this.sweep().catch(error => this.log(`warm services: sweep failed: ${String(error)}`));
     const every = this.options.sweepMs ?? SWEEP_MS;
     if (every > 0 && !this.timer) {
@@ -127,9 +142,21 @@ export class WarmServices {
 
   /* The pieces a check in cwd of this command gets, one of each service it needs, and their variables; null when it needs none. */
   async pieceFor(cwd: string, command: readonly string[], owner: string, signal: AbortSignal): Promise<WarmPiece | null> {
-    const repository = await declaringRepository(this.files, cwd);
+    if (this.inert()) throw new Error(NO_AGENT_USER);
+    /* A helper of the run's own reads its repository and goes as the run's pieces are made: what one repository holds up
+       holds up no other run, and the run's signal ends its reads at once (#2242). */
+    const files = this.options.files ?? repositoryFiles(this.serviceUser);
+    try {
+      return await this.piecesIn(files, cwd, command, owner, signal);
+    } finally {
+      if (files !== this.options.files) files.stop();
+    }
+  }
+
+  private async piecesIn(files: RepositoryFiles, cwd: string, command: readonly string[], owner: string, signal: AbortSignal): Promise<WarmPiece | null> {
+    const repository = await declaringRepository(files, cwd, signal);
     if (!repository) return null;
-    const needed = await servicesNeeded(this.files, await readWarmServices(this.files, repository), repository, cwd, command);
+    const needed = await servicesNeeded(files, await readWarmServices(files, repository, signal), repository, cwd, command, signal);
     if (!needed.length) return null;
     const made: { kept: Kept; piece: string }[] = [];
     const drop = async () => {
@@ -142,7 +169,7 @@ export class WarmServices {
       for (const service of needed) {
         const kept = this.keep(service, repository);
         await this.up(kept, signal);
-        const digest = await this.built(kept, signal);
+        const digest = await this.built(kept, files, signal);
         const piece = `hh_${randomBytes(6).toString('hex')}`;
         this.own(kept, piece, owner);
         made.push({ kept, piece });
@@ -157,9 +184,12 @@ export class WarmServices {
 
   /* Drops each piece no live process owns, of every service kept on the machine; the number it dropped. */
   async sweep(): Promise<number> {
-    if (!existsSync(this.options.root)) return 0;
+    if (this.inert() || !existsSync(this.options.root)) return 0;
     let dropped = 0;
+    const mine = `-${this.ownUid()}`;
     for (const name of readdirSync(this.options.root)) {
+      /* Only what is kept for the user this node runs commands as: one kept for another is not this node's to run. */
+      if (!name.endsWith(mine)) continue;
       const kept = await this.read(join(this.options.root, name));
       if (!kept) continue;
       const listed = await this.run(kept, kept.service.piece.list, {}, STEP_MS);
@@ -211,8 +241,7 @@ export class WarmServices {
 
   /* The service's folder on the machine, and the repository its commands run in from now. */
   private keep(service: WarmService, repository: string): Kept {
-    const user = this.options.user;
-    const home = join(this.options.root, `${service.id}-${keyOf(service)}-${user?.uid ?? process.getuid?.() ?? 0}`), state = join(home, 'service');
+    const home = join(this.options.root, `${service.id}-${keyOf(service)}-${this.ownUid()}`), state = join(home, 'service');
     mkdirSync(join(home, 'owners'), { recursive: true, mode: 0o700 });
     if (!existsSync(state)) {
       mkdirSync(state, { mode: 0o700 });
@@ -239,7 +268,8 @@ export class WarmServices {
   private async read(home: string): Promise<Kept | null> {
     try {
       const { service, repository } = JSON.parse(readFileSync(join(home, 'service.json'), 'utf8')) as Pick<Kept, 'service' | 'repository'>;
-      if (!await this.files.entry(repository)) return null;
+      /* The sweep and a restart wait on no repository for longer than a step. */
+      if (!await this.files.entry(repository, AbortSignal.timeout(STEP_MS))) return null;
       this.allowStateAccess(home);
       return { service, home, state: join(home, 'service'), repository };
     } catch { return null; }
@@ -380,11 +410,11 @@ export class WarmServices {
   }
 
   /* The digest of the build's inputs in the run's repository, built once for the machine. */
-  private async built(kept: Kept, signal: AbortSignal): Promise<string> {
+  private async built(kept: Kept, files: RepositoryFiles, signal: AbortSignal): Promise<string> {
     const build = kept.service.build;
     if (!build) return '';
-    const inputs = await inputFiles(this.files, kept.repository, build.inputs);
-    const sums = await this.files.digests(inputs.map(file => join(kept.repository, file)), kept.repository, INPUT_BYTES);
+    const inputs = await inputFiles(files, kept.repository, build.inputs, signal);
+    const sums = await files.digests(inputs.map(file => join(kept.repository, file)), kept.repository, INPUT_BYTES, INPUTS_BYTES, signal);
     const digest = digestOf(inputs.map((file, i) => `${file}\0${sums[i]}`).join('\0'));
     await this.buildFor(kept, digest, signal);
     return digest;

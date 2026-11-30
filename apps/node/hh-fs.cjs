@@ -97,11 +97,21 @@ const OPS = {
     const parts = [];
     return readBelow(path, under, max, part => parts.push(Buffer.from(part))) ? Buffer.concat(parts).toString('utf8') : null;
   },
-  digests: ({ paths, under, max }) => paths.map(path => {
-    const hash = createHash('sha256');
-    if (!readBelow(path, under, max, part => hash.update(part))) throw new Error(`${path} is gone.`);
-    return hash.digest('hex');
-  }),
+  /* Each file's SHA-256, and no more than budget bytes of them all: a build's inputs are read whole, so many files each
+     within max are not read for hours (#2242). */
+  digests: ({ paths, under, max, budget }) => {
+    let left = typeof budget === 'number' ? budget : Infinity;
+    return paths.map(path => {
+      const hash = createHash('sha256');
+      const read = readBelow(path, under, max, part => {
+        left -= part.length;
+        if (left < 0) throw new Error(`The files read below ${under} are larger than ${budget} bytes together.`);
+        hash.update(part);
+      });
+      if (!read) throw new Error(`${path} is gone.`);
+      return hash.digest('hex');
+    });
+  },
   mkdir: ({ path }) => void mkdirSync(path, { recursive: true }),
   read: ({ path }) => {
     try {

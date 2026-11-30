@@ -160,21 +160,43 @@ function startHelper(user: JobUser | null, gone: (ended: Helper) => void): Helpe
   return helper;
 }
 
-/* One long-lived helper of a user, or of the node's own, started when first asked and again after it ends. */
+/* Why a request was let go: what its signal says. */
+const stopped = (path: string, signal: AbortSignal) => {
+  const reason: unknown = signal.reason;
+  return new Error(`Reading ${path} stopped: ${reason instanceof Error ? reason.message : String(reason ?? 'it was aborted')}`);
+};
+
+/* One long-lived helper of a user, or of the node's own, started when first asked and again after it ends. A helper let go,
+   as when what asked stops waiting, is killed with all it was asked: it answers one request at a time, so what waits behind
+   one that does not end waits as long, and the agents can stop the helper of their own user (#2242). */
 function helperOf(user: JobUser | null) {
   let current: Helper | null = null;
   let next = 0;
+  const letGo = (helper: Helper, why: Error) => {
+    if (current === helper) current = null;
+    helper.child.kill('SIGKILL');
+    for (const [id, waiting] of helper.pending) {
+      helper.pending.delete(id);
+      waiting.reject(why);
+    }
+  };
   return {
-    ask: (op: string, path: string, more: Record<string, unknown> = {}) =>
+    ask: (op: string, path: string, more: Record<string, unknown> = {}, signal?: AbortSignal) =>
       new Promise<unknown>((resolve, reject) => {
-        current ??= startHelper(user, ended => { if (current === ended) current = null; });
+        if (signal?.aborted) {
+          reject(stopped(path, signal));
+          return;
+        }
+        const helper = (current ??= startHelper(user, ended => { if (current === ended) current = null; }));
         const id = next++;
-        current.pending.set(id, { resolve, reject });
-        current.child.stdin.write(JSON.stringify({ id, op, path, ...more }) + '\n');
+        const letItGo = () => letGo(helper, stopped(path, signal!));
+        signal?.addEventListener('abort', letItGo, { once: true });
+        const settled = () => signal?.removeEventListener('abort', letItGo);
+        helper.pending.set(id, { resolve: data => { settled(); resolve(data); }, reject: err => { settled(); reject(err); } });
+        helper.child.stdin.write(JSON.stringify({ id, op, path, ...more }) + '\n');
       }),
     stop() {
-      current?.child.kill();
-      current = null;
+      if (current) letGo(current, new Error('The file helper was stopped.'));
     },
   };
 }
@@ -206,17 +228,18 @@ export function agentFs(user: JobUser): AgentFs {
 /* What the node reads of a repository a check runs in (#2242): its agents' files, who can put a link, a pipe or a device
    anywhere in them. A helper reads them as the agents' user, never the node itself, so no file the agents may not read
    reaches them and nothing there holds the node up. It follows no link below the folder it is given, reads plain files
-   only, and no more of one than max bytes. */
+   only, and no more of one than max bytes. Each request ends when its signal does: the helper goes, and the next request
+   starts another. */
 export type RepositoryFiles = {
   /* What stands at the path itself, a link not followed; null for nothing, or what the user cannot reach. */
-  entry(path: string): Promise<Entry | null>;
+  entry(path: string, signal?: AbortSignal): Promise<Entry | null>;
   /* The plain files below the path, or the path itself when it is one, none of .git or node_modules; none at all behind a
      link or outside under. Fails past max files and folders. */
-  files(path: string, under: string, max: number): Promise<string[]>;
+  files(path: string, under: string, max: number, signal?: AbortSignal): Promise<string[]>;
   /* The text of a plain file below under, or null when there is none. */
-  readWithin(path: string, under: string, max: number): Promise<string | null>;
-  /* The SHA-256 of each file, each as readWithin reads it. */
-  digests(paths: readonly string[], under: string, max: number): Promise<string[]>;
+  readWithin(path: string, under: string, max: number, signal?: AbortSignal): Promise<string | null>;
+  /* The SHA-256 of each file, each as readWithin reads it, and of no more than budget bytes of them all. */
+  digests(paths: readonly string[], under: string, max: number, budget?: number, signal?: AbortSignal): Promise<string[]>;
   stop(): void;
 };
 
@@ -225,10 +248,10 @@ export function repositoryFiles(user: JobUser | null): RepositoryFiles {
   const { ask, stop } = helperOf(user);
   const strings = (data: unknown) => data as string[];
   return {
-    entry: async path => entryOf(await ask('reach', path)),
-    files: async (path, under, max) => strings(await ask('files', path, { under, max })),
-    readWithin: async (path, under, max) => textOf(await ask('readWithin', path, { under, max })),
-    digests: async (paths, under, max) => strings(await ask('digests', under, { paths, under, max })),
+    entry: async (path, signal) => entryOf(await ask('reach', path, {}, signal)),
+    files: async (path, under, max, signal) => strings(await ask('files', path, { under, max }, signal)),
+    readWithin: async (path, under, max, signal) => textOf(await ask('readWithin', path, { under, max }, signal)),
+    digests: async (paths, under, max, budget, signal) => strings(await ask('digests', under, { paths, under, max, ...(budget === undefined ? {} : { budget }) }, signal)),
     stop,
   };
 }

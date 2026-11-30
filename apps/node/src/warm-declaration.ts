@@ -33,10 +33,10 @@ export const WarmServices = z.strictObject({ version: z.literal(1), services: z.
 export type WarmServices = z.infer<typeof WarmServices>;
 
 /* The repository a check runs in, as the folder above its own that declares the services, or none. */
-export async function declaringRepository(files: RepositoryFiles, cwd: string): Promise<string | null> {
+export async function declaringRepository(files: RepositoryFiles, cwd: string, signal?: AbortSignal): Promise<string | null> {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    if (await files.entry(join(dir, WARM_SERVICES))) return dir;
-    if (await files.entry(join(dir, '.git')) || dirname(dir) === dir) return null;
+    if (await files.entry(join(dir, WARM_SERVICES), signal)) return dir;
+    if (await files.entry(join(dir, '.git'), signal) || dirname(dir) === dir) return null;
   }
 }
 
@@ -44,8 +44,8 @@ export async function declaringRepository(files: RepositoryFiles, cwd: string): 
 const DECLARATION_BYTES = 256 * 1024;
 export const WALK_ENTRIES = 200_000;
 
-export async function readWarmServices(files: RepositoryFiles, repository: string): Promise<WarmServices> {
-  const text = await files.readWithin(join(repository, WARM_SERVICES), repository, DECLARATION_BYTES);
+export async function readWarmServices(files: RepositoryFiles, repository: string, signal?: AbortSignal): Promise<WarmServices> {
+  const text = await files.readWithin(join(repository, WARM_SERVICES), repository, DECLARATION_BYTES, signal);
   if (text === null) throw new Error(`${WARM_SERVICES} is gone.`);
   const parsed = WarmServices.safeParse(JSON.parse(text));
   if (!parsed.success) throw new Error(`${WARM_SERVICES} is not valid: ${parsed.error.issues[0]?.message ?? 'unknown problem'}.`);
@@ -123,13 +123,13 @@ function testWords(words: readonly string[]): string[] {
 /* The repository's files the words pick, as Vitest reads a word: the file or folder it names, else each file below the run's
    folder whose path from there has it. A word that is neither, as the value of an option not known here, picks none.
    unseen: a word names something none of whose files the node lists, as what is behind a link or outside the repository. */
-async function pickedFiles(files: RepositoryFiles, repository: string, folder: string, named: readonly string[]): Promise<{ picked: string[]; unseen: boolean }> {
-  const below = (path: string) => files.files(path, repository, WALK_ENTRIES);
+async function pickedFiles(files: RepositoryFiles, repository: string, folder: string, named: readonly string[], signal?: AbortSignal): Promise<{ picked: string[]; unseen: boolean }> {
+  const below = (path: string) => files.files(path, repository, WALK_ENTRIES, signal);
   const picked: string[] = [];
   let all: string[] | undefined, unseen = false;
   for (const word of named) {
     const path = resolve(folder, word), part = word.toLowerCase();
-    if (await files.entry(path)) {
+    if (await files.entry(path, signal)) {
       const found = await below(path);
       unseen ||= !found.length;
       picked.push(...found);
@@ -150,12 +150,12 @@ function usesService(service: WarmService, here: string, files: readonly string[
 }
 
 /* The services of the declaration a check needs: none for a program none of them names. */
-export async function servicesNeeded(files: RepositoryFiles, declaration: WarmServices, repository: string, cwd: string, command: readonly string[]): Promise<WarmService[]> {
+export async function servicesNeeded(files: RepositoryFiles, declaration: WarmServices, repository: string, cwd: string, command: readonly string[], signal?: AbortSignal): Promise<WarmService[]> {
   const run = program(command);
   if (!run) return [];
   const asked = declaration.services.filter(service => service.uses.programs.includes(run.name));
   if (!asked.length) return [];
   const { root, named, loose } = picks(run.rest), folder = resolve(cwd, root);
-  const { picked, unseen } = await pickedFiles(files, repository, folder, named), here = toPosix(relative(repository, folder));
+  const { picked, unseen } = await pickedFiles(files, repository, folder, named, signal), here = toPosix(relative(repository, folder));
   return asked.filter(service => usesService(service, here, picked, loose || unseen));
 }

@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { agentFs, ownFs, repositoryFiles, type AgentFs, type RepositoryFiles } from '../src/agent-fs.js';
 
 const me = { uid: process.getuid!(), gid: process.getgid!() };
@@ -168,7 +168,7 @@ const loaded = (): RepositoryFiles => ({
   entry: async path => OPS.reach!({ path }),
   files: async (path, under, max) => OPS.files!({ path, under, max }),
   readWithin: async (path, under, max) => OPS.readWithin!({ path, under, max }),
-  digests: async (paths, under, max) => OPS.digests!({ paths, under, max }),
+  digests: async (paths, under, max, budget) => OPS.digests!({ paths, under, max, budget }),
   stop() {},
 });
 
@@ -220,6 +220,14 @@ describe.each([
     await expect(files.digests([join(root, 'a/link.txt')], root, 100)).rejects.toThrow(/is a link/);
   });
 
+  it('reads no more of the files of one digest than their budget together, each within its own limit', async () => {
+    files = make();
+    const { root } = tree();
+    const both = [join(root, 'a/d.txt'), join(root, 'a/b/c.txt')];
+    expect(await files.digests(both, root, 100, 16)).toHaveLength(2);
+    await expect(files.digests(both, root, 100, 15)).rejects.toThrow(/larger than 15 bytes together/);
+  });
+
   it('says what stands at a path, and nothing where it cannot reach', async () => {
     files = make();
     const { root } = tree();
@@ -250,5 +258,32 @@ describe.each([
     expect(await files.entry(join(root, 'a'))).toBe('dir');
     files.stop();
     expect(await files.entry(join(root, 'a/d.txt'))).toBe('file');
+  });
+});
+
+describe.each([
+  ["of the node's own user", () => repositoryFiles(null)],
+  ["of the agents' user", () => repositoryFiles(me)],
+])('a repository helper %s, once what asked stops waiting (#2242)', (_name, make) => {
+  /* Where a promise stands once what is already due has run: no clock decides it. */
+  const standing = async (asked: Promise<unknown>) => {
+    let state = 'waiting';
+    void asked.then(() => { state = 'answered'; }, () => { state = 'failed'; });
+    await new Promise(done => setImmediate(done));
+    return state;
+  };
+
+  it('fails what was asked of it at once, as the agents can stop it, and answers the next request with another', async () => {
+    const files = make();
+    onTestFinished(() => files.stop());
+    const root = mkdtempSync(join(tmpdir(), 'hh-repo-stop-'));
+    expect(await files.entry(root)).toBe('dir');
+    const stop = new AbortController();
+    const asked = files.entry(root, stop.signal);
+    stop.abort(new Error('the check ended'));
+    expect(await standing(asked)).toBe('failed');
+    await expect(asked).rejects.toThrow(/stopped: the check ended/);
+    expect(await files.entry(root)).toBe('dir');
+    await expect(files.entry(root, stop.signal)).rejects.toThrow(/stopped: the check ended/);
   });
 });
