@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, gte, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { jobs } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
@@ -14,6 +14,11 @@ import { operationsResponder } from './machine-low-signal.js';
    of Operations can hear, the next report tries again. */
 
 const told = new WeakMap<object, Set<string>>();
+
+/* The most turns the troubles of one machine start in a day. Its keeper's report says what it likes, as the machine's
+   owner may make it, and each turn is paid for: past this many, its troubles wait for the next day (#2258). */
+export const MACHINE_TURNS_A_DAY = 6;
+const DAY_MS = 86_400_000;
 
 const at = (seconds: number) => new Date(seconds * 1000).toISOString();
 
@@ -60,6 +65,22 @@ async function sentBefore(ctx: Ctx, companyId: string, start: string): Promise<b
   return Boolean(job);
 }
 
+/* How many turns of this machine's troubles Operations got in the day before now. */
+async function toldToday(ctx: Ctx, companyId: string, agentId: string, machineId: string): Promise<number> {
+  const prompt = sql`coalesce(${jobs.requestedPrompt}, ${jobs.prompt})`;
+  const [row] = await ctx.db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(jobs)
+    .where(and(
+      eq(jobs.companyId, companyId),
+      eq(jobs.agentId, agentId),
+      gte(jobs.createdAt, new Date(ctx.clock() - DAY_MS)),
+      sql`starts_with(${prompt}, 'Hornhoof: service ')`,
+      sql`strpos(${prompt}, ${`on machine ${machineId}.`}) > 0`,
+    ));
+  return row?.count ?? 0;
+}
+
 type Reporting = { id: string; companyId: string; hostname: string };
 
 /* The troubles of this report Operations has not been told yet, of the machine as its row has it. */
@@ -73,8 +94,9 @@ export async function tellOfServices(ctx: Ctx, machine: Reporting | undefined, t
   const responder = await operationsResponder(ctx, companyId);
   if (!responder) return;
   for (const { trouble, start, rest } of fresh) {
-    await onAgent(ctx, responder.id, async () => {
+    const room = await onAgent(ctx, responder.id, async () => {
       if (!(await sentBefore(ctx, companyId, start))) {
+        if (await toldToday(ctx, companyId, responder.id, machine.id) >= MACHINE_TURNS_A_DAY) return false;
         const prompt = `${start} ${rest}`;
         await insertTurn(ctx, {
           companyId,
@@ -89,7 +111,9 @@ export async function tellOfServices(ctx: Ctx, machine: Reporting | undefined, t
         });
       }
       heard.add(start);
+      return true;
     });
+    if (!room) break;
   }
   await pump(ctx, responder.id);
 }

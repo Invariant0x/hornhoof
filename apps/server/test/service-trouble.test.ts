@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import type { Ctx } from '../src/app.js';
 import { agents, departments, jobs, machines } from '../src/db/schema.js';
+import { MACHINE_TURNS_A_DAY } from '../src/modules/nodes/service-signal.js';
 import { aclCompany } from './agent-view-company.js';
 
 /* What a machine's updater says of services it had to start again comes with its keeper's report, and Operations hears
@@ -55,6 +56,18 @@ describe('a service of a machine its updater had to start again', () => {
     signals = await w.signals();
     expect(signals).toHaveLength(3);
     expect(signals[2]).toContain('It stayed unhealthy.');
+  });
+
+  it('starts no more turns of one machine than a day holds, whatever troubles its report makes up, and more the next day', async () => {
+    const w = await world();
+    /* A keeper its owner made say a new trouble at every report. */
+    for (let report = 0; report < 4; report++) await w.report(Array.from({ length: 5 }, (_, n) => trouble({ since: SINCE + report * 100 + n })));
+    expect(await w.signals()).toHaveLength(MACHINE_TURNS_A_DAY);
+    w.app.ctx.clock = () => Date.now() + 86_400_000 + 60_000;
+    await w.report([trouble({ since: SINCE + 9_999 })]);
+    const signals = await w.signals();
+    expect(signals).toHaveLength(MACHINE_TURNS_A_DAY + 1);
+    expect(signals.at(-1)).toContain(`in trouble since ${at(SINCE + 9_999)} on machine ${w.machine.id}.`);
   });
 
   it('tells Operations of a service written down as stopped, until when, and again for a later time', async () => {
