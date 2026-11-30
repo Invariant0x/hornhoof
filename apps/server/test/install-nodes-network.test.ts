@@ -162,6 +162,21 @@ describe('the network a computer\'s nodes share with their front', () => {
     expect(computer.networks()).toContainEqual(expect.objectContaining({ name: 'hornhoof-qwerty_nodes', subnet }));
   });
 
+  it("keeps the network an update makes clear of the computer's own routes, which only a container on the computer's network sees", () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const folder = olderCore(computer);
+    /* A VPN of the computer's own: a network over its range would take the computer's traffic there to the nodes. */
+    const vpn = '10.200.2.0/23';
+    const run = coreUpdate(computer, folder, {
+      HORNHOOF_HOST_OS: 'linux', HORNHOOF_UPDATER_REF: 'ghcr.io/invariant0x/hornhoof-updater:next', STUB_HOST_ROUTE: `${vpn} dev tun0 scope link`,
+    });
+    expect(run.code, run.out).toBe(0);
+    expect(run.calls).toContain('docker run --rm --pull never --network host --entrypoint ip ghcr.io/invariant0x/hornhoof-updater:next -4 route show');
+    const subnet = computer.dotEnv('hornhoof-qwerty').HORNHOOF_NODES_SUBNET!;
+    expect(cidrsOverlap(subnet, vpn)).toBe(false);
+    disjoint(SUBNETS.map(key => computer.dotEnv('hornhoof-qwerty')[key]!));
+  });
+
   it('keeps the subnet it has, and remakes no network, when the installer runs again', () => {
     const computer = makeComputer(LAN_ADDR_A, `${LAN_ROUTE_A}\n10.200.2.0/24 dev wg0 proto kernel scope link src 10.200.2.5`);
     const join_ = () => computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });

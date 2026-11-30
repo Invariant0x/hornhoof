@@ -559,6 +559,10 @@ case "$1" in
       fi
     fi
     case "$*" in
+      # STUB_HOST_ROUTE: the computer's own routes, as a container on its network reads them.
+      *' --network host --entrypoint ip '*' route show'*)
+        [ -z "${STUB_HOST_ROUTE:-}" ] || printf '%s\n' "$STUB_HOST_ROUTE"
+        exit 0 ;;
       # STUB_REGISTRY=fail: the write fails; STUB_REGISTRY=unreadable: the read does.
       *'cat > /ports/registry.new'*)
         if [ "${STUB_REGISTRY:-}" = fail ]; then echo "docker: Error response from daemon: failed to create task" >&2; exit 1; fi

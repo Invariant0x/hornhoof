@@ -1889,6 +1889,20 @@ parse_ifconfig_cidrs() {
   '
 }
 
+# The ranges of `ip -4 route show` on stdin, but for the default route and those of loopback, container ends and this
+# project's own bridges.
+route_cidrs() {
+  awk -v own_bridges="$OWN_BRIDGES" '
+    BEGIN { for (i = 1; i <= split(own_bridges, b, " "); i++) if (b[i] != "") skip[b[i]] = 1 }
+    $1 != "default" && $1 != "" {
+      dev = ""
+      for (i = 2; i < NF; i++) if ($i == "dev") { dev = $(i + 1); break }
+      if (dev == "lo" || dev ~ /^veth/ || (dev in skip)) next
+      print $1
+    }
+  '
+}
+
 raw_host_network_cidrs() {
   local iface ip
   if [ "$OS" = linux ]; then
@@ -1902,15 +1916,7 @@ raw_host_network_cidrs() {
           print $4
         }
       ' || true
-      ip -4 route show 2> /dev/null | awk -v own_bridges="$OWN_BRIDGES" '
-        BEGIN { for (i = 1; i <= split(own_bridges, b, " "); i++) if (b[i] != "") skip[b[i]] = 1 }
-        $1 != "default" && $1 != "" {
-          dev = ""
-          for (i = 2; i < NF; i++) if ($i == "dev") { dev = $(i + 1); break }
-          if (dev == "lo" || dev ~ /^veth/ || (dev in skip)) next
-          print $1
-        }
-      ' || true
+      ip -4 route show 2> /dev/null | route_cidrs || true
     elif command -v ifconfig > /dev/null 2>&1; then
       ifconfig 2> /dev/null | parse_ifconfig_cidrs || true
     fi
@@ -1942,6 +1948,16 @@ raw_host_network_cidrs() {
 host_network_cidrs() {
   [ -z "$FROM_UPDATER" ] || return 0
   raw_host_network_cidrs
+}
+
+# The computer's own routes where the updater runs this, whose container sees only its own: a container of the updater's
+# image on the computer's network reads them. On Linux only, where Docker's networks are the computer's own: a network
+# made over a range a VPN or the LAN routes would take the computer's traffic for that range to the nodes on it. Nothing
+# when they cannot be read.
+updater_host_cidrs() {
+  local image=${UPDATER_REF:-$(env_value HORNHOOF_UPDATER_REF)}
+  [ -n "$FROM_UPDATER" ] && [ "${HORNHOOF_HOST_OS:-$(env_value HORNHOOF_HOST_OS)}" = linux ] && [ -n "$image" ] || return 0
+  docker run --rm --pull never --network host --entrypoint ip "$image" -4 route show 2> /dev/null | route_cidrs || true
 }
 
 reserved_other_cidrs() {
@@ -2209,11 +2225,12 @@ choose_subnets() {
     CHOSEN_INTERNAL_SUBNET=${pair#* }
     # The subnet of the nodes' network the project has stays, as compose cannot make that network again under its nodes.
     # One the settings name for a network an earlier run never made is kept only while it is free: another network may
-    # hold it by now. A network the project has none of yet also stays clear of the addresses the computer is known by.
+    # hold it by now. A network the project has none of yet also stays clear of the addresses and routes of the computer.
     choose_nodes_subnet "$kept_nodes" "${LIVE_NODES_SUBNET:+1}" "$(
       printf '%s\n' "$OTHER_DOCKER_CIDRS"
       reserved_other_cidrs "$subnets_list"
       known_addresses
+      [ -n "$LIVE_NODES_SUBNET" ] || updater_host_cidrs
     )" "$CHOSEN_DEFAULT_SUBNET" "$CHOSEN_INTERNAL_SUBNET"
     warn_updater_subnet_overlap "$project" "$CHOSEN_DEFAULT_SUBNET" "$CHOSEN_INTERNAL_SUBNET" "$CHOSEN_NODES_SUBNET"
     return 0
