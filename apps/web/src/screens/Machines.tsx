@@ -92,14 +92,20 @@ function useLinkTls(me: Me): TlsView | null {
   return tls;
 }
 
+const secondsSince = (iso: string) => Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+
+/* How long ago something was that is at least a minute old, in the largest unit that says it. */
+function ago(language: Language, s: number): string {
+  const rtf = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
+  if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+  if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+  return rtf.format(-Math.round(s / 86400), 'day');
+}
+
 function lastSeen(t: Messages, language: Language, iso: string | null): string {
   if (!iso) return t.machines.notSeen;
-  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
-  if (s < 60) return t.machines.lastSeenNow;
-  const rtf = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
-  if (s < 3600) return t.machines.lastSeen(rtf.format(-Math.round(s / 60), 'minute'));
-  if (s < 86400) return t.machines.lastSeen(rtf.format(-Math.round(s / 3600), 'hour'));
-  return t.machines.lastSeen(rtf.format(-Math.round(s / 86400), 'day'));
+  const s = secondsSince(iso);
+  return s < 60 ? t.machines.lastSeenNow : t.machines.lastSeen(ago(language, s));
 }
 
 /* The company's machines as one: how many are online, and the processors and memory of those that are. */
@@ -252,7 +258,7 @@ function machineColumns(t: Messages, language: Language, priority: boolean): Tab
   const place: TableColumn<MachineRow>[] = priority ? [{ key: 'priority', label: t.cards.priority, direction: 1, className: 'k-prio', lead: true, value: placeOf, cell: m => <PriorityCell row={m} /> }] : [];
   return [
     ...place,
-    { key: 'name', label: t.tables.machine, direction: 1, value: m => m.hostname, cell: m => <><span className="nm"><b>{m.hostname}</b></span>{m.server && <Leader />}<DrainMark drain={m.drain} /><OffChecks row={m} /><OtherBuild row={m} /><NotBack row={m} /><BrowserIssue row={m} /><CheckIssue row={m} /><LowDisk row={m} /></> },
+    { key: 'name', label: t.tables.machine, direction: 1, value: m => m.hostname, cell: m => <><span className="nm"><b>{m.hostname}</b></span>{m.server && <Leader />}<DrainMark drain={m.drain} /><OffChecks row={m} /><OtherBuild row={m} /><NotBack row={m} /><BrowserIssue row={m} /><CheckIssue row={m} /><LowDisk row={m} /><NoReport row={m} /></> },
     { key: 'owner', label: t.machines.owner, direction: 1, value: m => m.owner?.name ?? null, cell: m => m.owner?.name },
     { key: 'status', label: t.tables.status, direction: 1, value: m => m.online ? 0 : 1, className: 'k-status', cell: m => m.online ? <span className="status ready">{t.machines.online}</span> : <span className="status offline" title={lastSeen(t, language, m.lastSeenAt)}>{t.machines.noConnection}</span> },
     { key: 'load', label: t.machines.load, direction: -1, value: load, cell: m => load(m) === null ? t.machines.unknown : <span className="cell-load"><Bar used={load(m)! / 100} /><b><bdi>{t.machines.percent(load(m)!)}</bdi></b></span> },
@@ -324,6 +330,13 @@ function OtherBuild({ row }: { row: MachineRow }) {
 function OffChecks({ row }: { row: MachineRow }) {
   const t = useT();
   return row.lendsTests === false ? <span className="badge off" title={t.machines.offChecksNote}>{t.machines.offChecks}</span> : null;
+}
+
+/* The mark of a machine whose reports stopped, with how long ago the last one came, in its row and its card. */
+function NoReport({ row }: { row: MachineRow }) {
+  const t = useT();
+  const { language } = useLanguage();
+  return row.silentSince ? <span className="badge old">{t.machines.noReport(ago(language, secondsSince(row.silentSince)))}</span> : null;
 }
 
 function CheckIssue({ row }: { row: MachineRow }) {
@@ -939,7 +952,7 @@ function MachineTop({ row }: { row: MachineRow }) {
   return (
     <CardTop mark={<MachineMark />} name={row.hostname}>
       <span className={`status ${row.online ? 'ready' : 'offline'}`}>{row.online ? t.machines.online : t.machines.noConnection}</span>
-      {row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><LowDisk row={row} /><OtherBuild row={row} /><NotBack row={row} /><BrowserIssue row={row} /><CheckIssue row={row} />
+      {row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><LowDisk row={row} /><OtherBuild row={row} /><NotBack row={row} /><BrowserIssue row={row} /><CheckIssue row={row} /><NoReport row={row} />
       {line && <span className="cv-seen">{line}</span>}
     </CardTop>
   );

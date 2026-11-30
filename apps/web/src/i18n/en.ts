@@ -1248,6 +1248,7 @@ export const en = {
     lastSeen: (ago: string) => `Last seen ${ago}`,
     noConnection: 'Offline',
     lastSeenNow: 'Last seen a moment ago',
+    noReport: (ago: string) => `No report, last one ${ago}`,
     /* A machine's part in holding the company's data: its copy, its place, why it holds none, and who holds the company. */
     copy: {
       making: (percent: number) => `Copy: being made, ${percent}%`,
@@ -2166,6 +2167,10 @@ export const en = {
     copyGaveUpLate: (at: string) => `The connection between this machine and the company server answers too late to carry a copy, so none is made over it (${at}).`,
     copyGaveUpDo: 'Check the machine and its connection to the internet, then press "Try again" on its card in Machines.',
     copyGaveUpPathDo: 'It goes on by itself once the connection is measured fast enough. Until then the machine holds no copy.',
+    mergeStuck: (merge: string) => `Bringing back ${merge} does not go through, and the database's history is not cleaned meanwhile`,
+    mergeStuckSince: (at: string, tries: number) => `Waiting since ${at}, ${plural('en', tries, { one: `tried ${tries} time`, other: `tried ${tries} times` })}. Until it goes through, the history of changes in the database is kept whole and keeps growing.`,
+    mergeStuckError: (error: string) => `The last try said: ${error}`,
+    mergeStuckDo: 'Operations is notified to find out why. Nothing it brings back is dropped: only you can decide to give it up.',
     machineAway: (host: string, owner: string | null) => (owner ? `Machine ${host} (${owner}) is offline` : `Machine ${host} is offline`),
     machineAwaySince: (at: string, agents: number) => `Offline since ${at}. Agents on it: ${agents}.`,
     machineAwayKinds: { orchestrator: 'orchestrator', head: 'head' },

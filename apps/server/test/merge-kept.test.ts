@@ -443,6 +443,20 @@ describe('the databases a restore set aside', () => {
     expect(await s.merger.pending()).toBe(false);
   });
 
+  it('merges on a later try once the two shapes are the same again, as each try compares them anew', async () => {
+    const s = await stand();
+    const kept = await s.keep('hornhoof_before_t1');
+    await kept.client.exec('ALTER TABLE teams ADD COLUMN nickname text');
+    await s.merger.discover();
+    await s.merger.tick();
+    expect((await s.merges())[0]).toMatchObject({ status: 'pending', error: 'The two databases are of different versions.', tries: 1 });
+    /* Nothing of the version the merge met first is kept: the next try asks both catalogs again. */
+    await kept.client.exec('ALTER TABLE teams DROP COLUMN nickname');
+    s.later(RETRY_MAX_MS);
+    await s.merger.tick();
+    expect((await s.merges())[0]).toMatchObject({ status: 'merged', error: null, tries: 2 });
+  });
+
   it('says what is not complete yet, and stays applied', async () => {
     const s = await stand();
     const kept = await s.keep('hornhoof_before_t1');
