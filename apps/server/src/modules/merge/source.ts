@@ -25,6 +25,14 @@ export const machineSource = (row: { id: string; copyOld: number; copyOldLed?: n
   `machine:${row.id}:${row.copyOldLed ? `led-${row.copyOldLed}` : row.copyOld}`;
 /* The copy's own database, which a machine reads until its new copy has taken that place, and the role that only reads. */
 const COPY_DB = 'hornhoof';
+/* A source is read in one transaction that stands idle while the leader applies what it read, and its reads of a
+   database of weeks may each run long: no statement or idle limit of the server's or the role's own ends it, whatever
+   their files say. The socket asks the end it is joined to now and then whether it is still there, so a connection a
+   network dropped without a word fails as one instead of hanging the merge. For a copy on another machine that end is
+   the keeper's door here: the peer's own silence is caught by the keeper's session with that machine, which ends the
+   door's sockets once it hears nothing. Nothing here bounds a read the peer keeps answering slowly or never. */
+const SOURCE_SETTINGS = '-c default_transaction_read_only=on -c statement_timeout=0 -c idle_in_transaction_session_timeout=0';
+const KEEP_ALIVE = { keepAlive: true, keepAliveInitialDelayMillis: 10_000 } as const;
 
 /* The app's own address with another database in its path. The settings the app's address carries for its own sessions
    are left out: in pg a database named in the address wins over a database option, so the name is never passed beside
@@ -41,7 +49,7 @@ export function sourceUrl(databaseUrl: string, database: string): string {
 export async function keptSource(config: Config, database: string, label: string): Promise<MergeSource> {
   if (!setAside(database)) throw new Error('The merge source is not the kept database.');
   if (!config.databaseUrl) throw new Error('This Hornhoof has no database address, so it cannot read a kept database.');
-  const client = new pg.Client({ connectionString: sourceUrl(config.databaseUrl, database), application_name: 'hornhoof-merge', options: '-c default_transaction_read_only=on' });
+  const client = new pg.Client({ connectionString: sourceUrl(config.databaseUrl, database), application_name: 'hornhoof-merge', options: SOURCE_SETTINGS, ...KEEP_ALIVE });
   keepErrors(client);
   await client.connect();
   try {
@@ -65,7 +73,7 @@ export async function keptSource(config: Config, database: string, label: string
 /* The old database of a copy on another machine, read through the door this server's keeper opened to it: the door's
    port on the keeper, and the role that reads and never writes. host: the keeper, unless a test stands in for it. */
 export async function peerSource(port: number, password: string, label: string, host = 'keeper'): Promise<MergeSource> {
-  const client = new pg.Client({ host, port, database: COPY_DB, user: REPLICA_ROLE, password, application_name: 'hornhoof-merge', options: '-c default_transaction_read_only=on' });
+  const client = new pg.Client({ host, port, database: COPY_DB, user: REPLICA_ROLE, password, application_name: 'hornhoof-merge', options: SOURCE_SETTINGS, ...KEEP_ALIVE });
   keepErrors(client);
   await client.connect();
   try {
