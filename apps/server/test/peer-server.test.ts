@@ -690,7 +690,9 @@ describe('PeerServer', () => {
     sent.end(bytes);
     expect(await statusOf(sent)).toBe(201);
     const name = `${u.networkId}-${id}.tar.gz`;
-    expect(u.files()).toEqual([name]);
+    /* Beside it, the build that took it. */
+    expect(u.files()).toEqual([`${u.networkId}-${id}.taken`, name]);
+    expect(readFileSync(join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${id}.taken`), 'utf8')).toBe('build-one');
     const file = join(u.controlDir, UPLOADS_DIR, name);
     expect(readFileSync(file).equals(bytes)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -753,7 +755,7 @@ describe('PeerServer', () => {
     /* A part an earlier keeper left is no upload, and goes when the keeper starts; an upload whose load is asked stays. */
     writeFileSync(join(u.controlDir, UPLOADS_DIR, 'left-over.tar.gz.part'), 'half');
     u.taker.start();
-    expect(u.files()).toEqual([`${u.networkId}-${id}.tar.gz`]);
+    expect(u.files()).toEqual([`${u.networkId}-${id}.taken`, `${u.networkId}-${id}.tar.gz`]);
     /* One a keeper took and asked no load of is none either. */
     rmSync(join(u.controlDir, LOAD_FILE));
     u.taker.start();

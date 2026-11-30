@@ -544,20 +544,29 @@ describe('the keeper of a machine that keeps a copy', () => {
     for (const line of f.lines) expect(line).not.toContain(TEST_SECRET);
   });
 
-  it('goes on giving its app its word while what it held travels to the leader, sends it once at a time, and says why it leaves as the leader says', async () => {
+  it('says why it leaves as the leader says it', async () => {
+    const c = await company();
+    const f = await follower(c, { leaving: { put: async () => ({ status: 409 }) } });
+    /* The ranking gave its copy to other machines: its owner still sees the whole company. */
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
+    await until(() => existsSync(join(f.config.controlDir, UPLOAD_FILE)));
+    expect(f.lines).toContain("The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server.");
+  });
+
+  it('goes on giving its app its word while what it held travels to the leader, and sends it once at a time', async () => {
     const c = await company();
     const sent: string[] = [];
     let arrive: (status: number) => void = () => undefined;
-    const put = async (id: string): Promise<number> => {
+    const put = async (id: string): Promise<{ status: number }> => {
       sent.push(id);
-      return new Promise<number>(resolve => { arrive = resolve; });
+      return new Promise<{ status: number }>(resolve => {
+        arrive = status => resolve({ status });
+      });
     };
     const f = await follower(c, { leaving: { put } });
-    /* The ranking gave its copy to other machines: its owner still sees the whole company. */
     await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
     const request = join(f.config.controlDir, UPLOAD_FILE);
     await until(() => existsSync(request));
-    expect(f.lines).toContain("The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server.");
     /* The updater's part. */
     const { id } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
     const uploads = join(f.config.controlDir, UPLOADS_DIR);
