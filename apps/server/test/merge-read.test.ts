@@ -74,6 +74,26 @@ describe('reading both sides of a merge', () => {
     expect((await lastChange(queryOf(fork)))!.getTime()).toBe(change!.at.getTime());
   });
 
+  it('reads the ids of a journal a page at a time, rows of the same microsecond too, so no statement reads it whole', async () => {
+    const sides = await twoSides();
+    await company(sides.leader.db);
+    const q = queryOf(sides.leader);
+    /* Two rows of one transaction may carry the same time to the microsecond: a page goes on after the id as well. */
+    await sides.leader.client.exec(`UPDATE net.journal SET at = (SELECT min(at) FROM net.journal) WHERE id IN (SELECT id FROM net.journal ORDER BY id LIMIT 3)`);
+    const whole = await journalIds(q, null);
+    expect(whole.size).toBeGreaterThan(4);
+    const asked: string[] = [];
+    const counting: Query = async <T>(text: string, params?: unknown[]) => {
+      asked.push(text);
+      return q<T>(text, params);
+    };
+    const paged = await journalIds(counting, null, 2);
+    expect([...paged].sort()).toEqual([...whole].sort());
+    expect(asked.length).toBe(Math.floor(whole.size / 2) + 1);
+    const from = [...whole.values()].sort((a, b) => a.getTime() - b.getTime())[2]!;
+    expect([...(await journalIds(q, from, 2)).keys()].sort()).toEqual([...(await journalIds(q, from)).keys()].sort());
+  });
+
   it('reads keys, matches and pages', async () => {
     const sides = await twoSides();
     const c = await company(sides.leader.db);

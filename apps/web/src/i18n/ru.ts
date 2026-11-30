@@ -1239,6 +1239,7 @@ export const ru: Messages = {
     lastSeen: ago => `Была в сети ${ago}`,
     noConnection: 'Не в сети',
     lastSeenNow: 'Была в сети только что',
+    noReport: ago => `Нет отчета, последний был ${ago}`,
     copy: {
       making: percent => `Копия: создается, ${percent}%`,
       remaking: percent => `Копия: создается заново, ${percent}%`,
@@ -2160,6 +2161,10 @@ export const ru: Messages = {
     copyGaveUpLate: at => `Связь этой машины с сервером компании отвечает слишком поздно для копии, поэтому по ней копия не делается (${at}).`,
     copyGaveUpDo: 'Проверьте машину и ее выход в интернет, затем нажмите «Попробовать снова» на ее карточке в разделе «Машины».',
     copyGaveUpPathDo: 'Копия начнется сама, когда связь измерят достаточно быстрой. До тех пор на машине нет копии.',
+    mergeStuck: merge => `Не удается вернуть данные (${merge}), и пока история базы не очищается`,
+    mergeStuckSince: (at, tries) => `Ждет с ${at}, ${plural('ru', tries, { one: `${tries} попытка`, few: `${tries} попытки`, many: `${tries} попыток`, other: `${tries} попытки` })}. Пока слияние не пройдет, история изменений в базе хранится целиком и растет.`,
+    mergeStuckError: error => `Последняя попытка: ${error}`,
+    mergeStuckDo: 'Отдел операций получил сигнал и выясняет причину. Ничего из возвращаемого не удаляется: отказаться от этих данных можете только вы.',
     machineAway: (host: string, owner: string | null) => (owner ? `Машина ${host} (${owner}) не на связи` : `Машина ${host} не на связи`),
     machineAwaySince: (at: string, agents: number) => `Не на связи с ${at}. Агентов на ней: ${agents}.`,
     machineAwayKinds: { orchestrator: 'оркестратор', head: 'руководитель' },
