@@ -84,14 +84,19 @@ describe('useStream', () => {
     try {
       const stream = fakeStream();
       const heard = vi.fn();
-      vi.stubGlobal('fetch', vi.fn<() => Promise<Response>>().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(new Response('{"build":"b1"}')));
+      const refused = new TypeError('Failed to fetch');
+      vi.stubGlobal('fetch', vi.fn<() => Promise<Response>>().mockRejectedValueOnce(refused).mockRejectedValueOnce(refused).mockResolvedValue(new Response('{"build":"b1"}')));
       const { unmount } = render(<Listener onMessage={heard} />);
       act(() => {
         stream.sources()[0]!.readyState = 2;
         stream.sources()[0]!.fire('error');
       });
-      /* The look at the server fails: it is away, and the stream is closed for good until it opens again. */
+      /* Two looks at the server fail: it is away, and the stream is closed for good until it opens again. */
       await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      await act(async () => {
+        connection.tryNow();
+        await vi.advanceTimersByTimeAsync(0);
+      });
       expect(connection.snapshot().away).toBe('lost');
       expect(stream.sources()).toHaveLength(1);
       /* The next look answers, well before the stream's own second. */
