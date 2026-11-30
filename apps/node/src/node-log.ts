@@ -58,15 +58,21 @@ function byteTail(text: string): string {
   return bytes.subarray(start).toString('utf8');
 }
 
-function cleanLog(text: string, secrets: string[], state: Redaction): string {
+function maskLog(text: string, secrets: string[], state: Redaction): string {
   const plain = stripVTControlCharacters(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
   let clean = redact(plain, secrets).replace(/\r\n?/g, '\n').split('\n').map(line => secretLine(line, state)).join('\n');
   for (const [pattern, replacement] of CREDENTIALS) clean = clean.replace(pattern, replacement);
-  const lines = clean.replace(/(?:\[hidden\]\n)+\[hidden\]/g, HIDDEN).split('\n').slice(-NODE_LOG_LINES).join('\n');
-  return byteTail(lines);
+  return clean.replace(/(?:\[hidden\]\n)+\[hidden\]/g, HIDDEN);
+}
+
+function cleanLog(text: string, secrets: string[], state: Redaction): string {
+  return byteTail(maskLog(text, secrets, state).split('\n').slice(-NODE_LOG_LINES).join('\n'));
 }
 
 export const nodeLog = (text: string, secrets: string[]): string => cleanLog(text, secrets, redaction());
+
+/* The same masks over a whole log, with no tail cut: for a log the node keeps of a container of its own (kept-logs.ts). */
+export const maskedNodeLog = (text: string, secrets: string[]): string => maskLog(text, secrets, redaction());
 
 /* Credentials may span callbacks. Keep their context until a closing quote/key marker or unfolded header arrives. */
 export function nodeLogStream(): (text: string, secrets: string[]) => string {
