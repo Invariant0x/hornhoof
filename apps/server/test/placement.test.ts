@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { agents, companies, departments, jobs, machineDepartments, machines, nodes as nodeRows, subscriptions, tasks } from '../src/db/schema.js';
+import { agents, companies, departments, jobs, machineDepartments, machines, nodes as nodeRows, people, personAccess, subscriptions, tasks } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
-import { as, connectNode, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
+import { as, connectNode, invitePerson, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 
 type Run = { type: 'job.run'; jobId: string; prompt: string; sessionId: string | null };
 
@@ -315,6 +315,25 @@ describe("a department's employees on the machines that work for it", () => {
     await write(app, ceo, bruno.id, 'Stay where you are');
     expect((await nextRun(mac)).prompt).toContain('Stay where you are');
     expect(lap.queued()).toBe(0);
+  });
+
+  it("places an employee as before while the owner of its department's machine does not have that department, and on it once they do", async () => {
+    const { app, db, ceo, nodes, mac, lap, bruno, acme, worksFor } = await planOnTwoMachines();
+    await db.update(agents).set({ nodeId: nodes.mac.nodeId }).where(eq(agents.id, bruno.id));
+    const [design] = await db.insert(departments).values({ companyId: acme.id, templateKey: 'design', roleCode: 'DES' }).returning();
+    await invitePerson(app, ceo, { name: 'Lia', email: 'lia@acme.com', access: { departments: [design!.id] } });
+    const [lia] = await db.select({ id: people.id }).from(people).where(eq(people.name, 'Lia'));
+    await db.update(machines).set({ personId: lia!.id }).where(eq(machines.hostname, 'dev-laptop'));
+    /* A tick of Development on Lia's laptop from before she came to see Design only. */
+    await worksFor('dev-laptop');
+    await write(app, ceo, bruno.id, 'Stay where you are');
+    finish(mac, await nextRun(mac), 'bruno-on-mac');
+    expect(lap.queued()).toBe(0);
+    await until(async () => !(await state(app, ceo, bruno.id)).busy);
+    await db.insert(personAccess).values({ personId: lia!.id, departmentId: (await db.select().from(agents).where(eq(agents.id, bruno.id)))[0]!.departmentId });
+    await write(app, ceo, bruno.id, 'Now on the laptop');
+    expect((await nextRun(lap)).prompt).toContain('Now on the laptop');
+    expect(mac.queued()).toBe(0);
   });
 
   it('starts a new employee of a department on its machine, though another of the plan holds fewer', async () => {

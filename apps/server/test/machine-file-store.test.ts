@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { orchestratorHeaders } from '../src/auth/internal.js';
-import { agents, departments, machines, people } from '../src/db/schema.js';
+import { agents, departments, machineDepartments, machines, people, personAccess, teams } from '../src/db/schema.js';
 import { DEFAULT_AREA_BYTES } from '../src/modules/files/area.js';
 import { as, invitePerson } from './helpers.js';
 import { backupCompany, GIB, MACHINE_ID } from './helpers-backups.js';
@@ -11,7 +11,7 @@ import { backupCompany, GIB, MACHINE_ID } from './helpers-backups.js';
 
 type Store = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null } | null;
 type Dept = { id: string; name: string | null; templateKey: string | null };
-type Listed = { machines: { id: string; fileStore: Store; departments: string[] }[]; builtin: { fileStore?: Store } | null; departments: Dept[]; withoutMachine: Dept[] };
+type Listed = { machines: { id: string; fileStore: Store; departments: string[]; departmentsIdle?: string[] }[]; builtin: { fileStore?: Store } | null; departments: Dept[]; withoutMachine: Dept[] };
 
 async function stand() {
   const c = await backupCompany();
@@ -143,7 +143,13 @@ describe('the departments each machine works for', () => {
     const [annRow] = await s.db.select({ id: people.id }).from(people).where(eq(people.name, 'Ann'));
     const anns = await s.worker('anns', { personId: annRow!.id });
     const ceos = await s.worker('ceos');
-    expect((await s.set(anns, { departments: [marketing] })).statusCode).toBe(200);
+    /* Not even the CEO ticks a department the machine's owner does not have: such a tick would never count. */
+    const lacking = await s.set(anns, { departments: [marketing] });
+    expect([lacking.statusCode, lacking.json().error.reason, lacking.json().error.message]).toEqual([
+      409, 'machine_owner_lacks_department', "The machine's owner does not see this department. Give them the department or choose another machine.",
+    ]);
+    /* A tick from before Ann came to lack Marketing. */
+    await s.db.insert(machineDepartments).values({ machineId: anns, departmentId: marketing, companyId: s.acme.id });
     /* Ann names Sales only: Marketing, which she does not have, stays, and she sees only hers. */
     const mine = await s.set(anns, { departments: [sales] }, as(ann));
     expect([mine.statusCode, mine.json().departments]).toEqual([200, [sales]]);
@@ -155,6 +161,49 @@ describe('the departments each machine works for', () => {
     expect((await s.set(ceos, { departments: [sales] }, as(ann))).statusCode).toBe(403);
     const hers = await s.list(ann);
     expect([named(hers.departments, [sales, marketing]), hers.withoutMachine]).toEqual([['Sales'], []]);
+  });
+
+  it('lets only someone who has the department itself tick it: a team of it or a product of it is not enough', async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const [product] = await s.db.insert(departments).values({ companyId: s.acme.id, name: 'Sales app', roleCode: 'SAP', parentId: sales }).returning();
+    const [team] = await s.db.insert(teams).values({ companyId: s.acme.id, departmentId: sales, name: 'Sales north' }).returning();
+    const person = async (name: string, access: { departments: string[]; teams: string[] }) => {
+      const token = await invitePerson(s.app, s.ceo, { name, email: `${name.toLowerCase()}@acme.com`, access });
+      const [row] = await s.db.select({ id: people.id }).from(people).where(eq(people.name, name));
+      return { token, machine: await s.worker(name.toLowerCase(), { personId: row!.id }) };
+    };
+    for (const one of [await person('Tom', { departments: [], teams: [team!.id] }), await person('Pat', { departments: [product!.id], teams: [] })]) {
+      const refused = await s.set(one.machine, { departments: [sales] }, as(one.token));
+      expect([refused.statusCode, refused.json().error.reason]).toEqual([403, 'not_your_department']);
+      expect(named((await s.list(one.token)).departments, [sales])).toEqual([]);
+      /* Nor does the CEO tick it there: its owner sees a part of Sales, not Sales. */
+      expect((await s.set(one.machine, { departments: [sales] })).json().error.reason).toBe('machine_owner_lacks_department');
+    }
+    const sam = await person('Sam', { departments: [sales], teams: [] });
+    expect((await s.set(sam.machine, { departments: [sales] }, as(sam.token))).json().departments).toEqual([sales]);
+  });
+
+  it("shows a tick that no longer counts once the machine's owner lost the department, and counts it again once they have it back", async () => {
+    const s = await stand();
+    const [sales, marketing] = [await department(s, 'Sales'), await department(s, 'Marketing')];
+    await invitePerson(s.app, s.ceo, { name: 'Ann', email: 'ann@acme.com', access: { departments: [sales, marketing] } });
+    const [annRow] = await s.db.select({ id: people.id }).from(people).where(eq(people.name, 'Ann'));
+    const anns = await s.worker('anns', { personId: annRow!.id });
+    expect((await s.set(anns, { departments: [sales, marketing] })).statusCode).toBe(200);
+    const card = async () => (await s.list()).machines.find(m => m.id === anns)!;
+    expect([(await card()).departments.sort(), (await card()).departmentsIdle, named((await s.list()).withoutMachine, [sales, marketing])]).toEqual([[sales, marketing].sort(), [], []]);
+    /* Ann keeps Marketing only: her machine works for Sales no more, and Sales has no machine again. */
+    await s.db.delete(personAccess).where(eq(personAccess.departmentId, sales));
+    expect([(await card()).departments.sort(), (await card()).departmentsIdle, named((await s.list()).withoutMachine, [sales, marketing])]).toEqual([[sales, marketing].sort(), [sales], ['Sales']]);
+    /* Changing the ticks of her machine leaves the one that does not count as it is. */
+    expect((await s.set(anns, { departments: [sales] })).json().departments).toEqual([sales]);
+    expect((await card()).departmentsIdle).toEqual([sales]);
+    await s.db.insert(personAccess).values({ personId: annRow!.id, departmentId: sales });
+    expect([(await card()).departmentsIdle, named((await s.list()).withoutMachine, [sales, marketing])]).toEqual([[], ['Marketing']]);
+    /* One whose owner is no longer active counts for nothing either. */
+    await s.db.update(people).set({ status: 'disabled' }).where(eq(people.id, annRow!.id));
+    expect(named((await s.list()).withoutMachine, [sales, marketing])).toEqual(['Sales', 'Marketing']);
   });
 
   it("names a department whose machines keep none of its files: one with no keeper, or the one the store's backup keeps apart", async () => {

@@ -134,6 +134,29 @@ describe('the departments a machine works for', () => {
     expect(screen.queryByText(/no machine of its own/)).not.toBeInTheDocument();
   });
 
+  it.each(LANGUAGES)("shows a tick that does not count, and why, in $name", async ({ id }) => {
+    localStorage.setItem('hh-lang', id);
+    const t = { en, ru }[id];
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({ departmentsIdle: ['d1'] }), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [SALES] }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const mine = await openSettings('dev-laptop');
+    expect(within(mine).getByRole('checkbox', { name: t.machines.departmentLabel('dev-laptop', 'Sales') })).toBeChecked();
+    expect(within(mine).getByText(t.machines.departmentIdle('Sales'))).toBeInTheDocument();
+    expect(within(mine).queryByText(t.machines.departmentIdle(t.templates.marketing.name))).not.toBeInTheDocument();
+  });
+
+  it.each(LANGUAGES)("says why a department cannot be ticked on a machine whose owner does not see it, in $name", async ({ id }) => {
+    localStorage.setItem('hh-lang', id);
+    const t = { en, ru }[id];
+    const refused = { error: { code: 'conflict', message: "The machine's owner does not see this department. Give them the department or choose another machine.", reason: 'machine_owner_lacks_department' } };
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [409, refused] });
+    const user = userEvent.setup();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const mine = await openSettings('dev-laptop');
+    await user.click(within(mine).getByRole('checkbox', { name: t.machines.departmentLabel('dev-laptop', t.templates.marketing.name) }));
+    expect(await screen.findByText(t.errors.machine_owner_lacks_department)).toHaveAttribute('role', 'alert');
+  });
+
   it('ticks the departments a machine works for on its card, and reads the machines again', async () => {
     const calls = lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [200, { lendsTests: true, departments: ['d1', 'd2'] }] });
     const user = userEvent.setup();
