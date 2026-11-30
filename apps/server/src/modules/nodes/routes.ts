@@ -7,8 +7,8 @@ import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { seesAgentId, viewerOf } from '../../auth/agent-view.js';
 import { requirePerson } from '../../auth/session.js';
-import { departmentsHad } from '../../auth/departments.js';
-import { departmentsOfMachines, departmentsWithoutMachine, setMachineDepartments } from '../departments/machines.js';
+import { departmentsListed } from '../../auth/departments.js';
+import { departmentsOfMachines, departmentsWithoutMachine, idleTicks, lackedByOwner, setMachineDepartments } from '../departments/machines.js';
 import type { Db } from '../../db/client.js';
 import { hashToken, newToken } from '../../crypto/tokens.js';
 import { agents, companies, machines, nodeCodes, nodes, people, subscriptions, tasks, testParts, testRuns, type Provider } from '../../db/schema.js';
@@ -354,10 +354,12 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const knownCopyAgents = copyAgentIds.length
       ? new Map((await db.select({ id: agents.id, name: agents.name }).from(agents).where(and(eq(agents.companyId, me.companyId), inArray(agents.id, copyAgentIds)))).map(r => [r.id, r.name]))
       : new Map<string, string>();
-    /* The departments each machine works for, those this person may tick on a card of theirs, and those of the company
-       that no machine keeping files works for, for someone who sees it all. */
+    /* The departments each machine is ticked for, those of them that count for nothing as its owner does not have them,
+       those this person may tick on a card of theirs, and those of the company that no machine keeping files works for,
+       for someone who sees it all. */
     const worksFor = await departmentsOfMachines(db, me.companyId);
-    const tickable = (await departmentsHad(db, me)).map(d => ({ id: d.id, name: d.name, templateKey: d.templateKey }));
+    const idle = await idleTicks(db, me.companyId);
+    const tickable = (await departmentsListed(db, me)).map(d => ({ id: d.id, name: d.name, templateKey: d.templateKey }));
     const keeping = async () => (await seats(db, await ctx.files.machineId(db))).filter(seat => seat.fit).map(seat => seat.id);
     const unserved = me.scopeKind === 'company' ? await departmentsWithoutMachine(db, me.companyId, await keeping()) : [];
     const copyNamesOf = (copies: { agent: string }[] | undefined) => {
@@ -408,6 +410,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           folders: machineFolders(hub, on(m.id), cardBuiltin(held !== null, m, serverMachine, own)),
           lendsTests: m.lendsTests,
           departments: (worksFor.get(m.id) ?? []).filter(dept => tickable.some(d => d.id === dept)),
+          departmentsIdle: (idle.get(m.id) ?? []).filter(dept => tickable.some(d => d.id === dept)),
           /* Where the company opens on that machine, and how the machine reaches the server; none without the core. */
           core: m.networkId ? { webPort: m.webPort, path: m.path } : null,
           needsCore: needsCore(m),
@@ -530,9 +533,17 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       /* More room on another person's machine is the CEO's to give; less, anyone who may change the machine gives. */
       if (areaOf(limit) > areaOf(machine.fileStoreLimitBytes) && machine.personId !== me.id && !me.isOwner) throw notCeo();
     }
-    /* A machine works for the departments of the company the person has, and keeps the others it worked for. */
-    const named = chosen === undefined ? [] : (await departmentsHad(db, me)).map(d => d.id);
+    /* A machine works for the departments of the company the person has themselves, and keeps the others it worked for.
+       One more goes only to a machine whose owner has it too, or its tick would count for nothing; one ticked already
+       stays as it is, counting or not. */
+    const named = chosen === undefined ? [] : (await departmentsListed(db, me)).map(d => d.id);
     if (chosen?.some(dept => !named.includes(dept))) throw new ApiError(403, 'forbidden', 'This department is not one you have.', 'not_your_department');
+    if (chosen !== undefined) {
+      const ticked = (await departmentsOfMachines(db, me.companyId)).get(id) ?? [];
+      if ((await lackedByOwner(db, id, chosen.filter(dept => !ticked.includes(dept)))).length) {
+        throw new ApiError(409, 'conflict', "The machine's owner does not see this department. Give them the department or choose another machine.", 'machine_owner_lacks_department');
+      }
+    }
     const [now] = Object.keys({ ...ticks, ...area }).length
       ? await db.update(machines).set({ ...ticks, ...area }).where(eq(machines.id, id)).returning(said)
       : await db.select(said).from(machines).where(eq(machines.id, id));
