@@ -49,6 +49,24 @@ export async function forkWanted(db: Ctx['db']): Promise<{ id: string; database:
 type MergeRow = { id: string; source: string; label: string; status: 'pending' | 'applied' | 'merged' | 'removing' | 'done'; fork: string | null; tries: number; tried_at: string | Date | null; machine: string | null; created_at: string | Date };
 type CopyMachine = { id: string; hostname: string; network_id: string | null; revoked_at: unknown; copy_old: number | null; role: string | null };
 
+/* A machine that still holds data for the company: one gone from it, or that stopped holding data, never shows its old
+   copy again. */
+const holdsData = (machine: CopyMachine | undefined): boolean => !!machine && !machine.revoked_at && machine.role === 'data';
+const LEFT = (machine: CopyMachine | undefined): string => `${machine?.hostname || 'The machine'} left before its old copy was read.`;
+
+/* What the merge of an old database of the machine this app runs on shows: done, with the proof, or why it waits. */
+type Verdict = { done: string } | { waits: string };
+const PERSON = 'the merge waits for a person to decide.';
+
+/* The merge that brings back the database a restore set aside, as it stands: done when it brought it back, waited for
+   while it may still, and for a person when it brought nothing of it back. Nothing shows while there is no such merge. */
+function keptVerdict(set: string, kept: { label: string; status: MergeRow['status']; merged: boolean } | undefined): Verdict | null {
+  if (!kept) return null;
+  if (kept.merged) return { done: `${set}, and its own merge "${kept.label}" brought it back.` };
+  if (kept.status === 'pending' || kept.status === 'applied') return { waits: `${set}, and its own merge "${kept.label}" has not brought it back yet: this merge waits for it.` };
+  return { waits: `${set}, and its own merge "${kept.label}" brought nothing of it back: ${PERSON}` };
+}
+
 /* Runs the merges of the databases that came back, one at a time, while the app leads: it finds the databases restores
    set aside, applies each merge and then checks it, and drops a database once it is merged or left out and saved as a
    bundle. A merge that fails is tried again, each time after twice as long. */
@@ -281,29 +299,9 @@ export class Merger {
     const own = (await findThisMachine(this.ctx.db, this.ctx.config))?.id;
     const now = this.now();
     const due = waiting.filter(found => !found.tried_at || now.getTime() - new Date(found.tried_at).getTime() >= Math.min(MERGE_EVERY_MS * 2 ** Math.min(found.tries - 1, 20), RETRY_MAX_MS));
-    let row: MergeRow | undefined;
-    let port: number | undefined;
-    for (const found of due) {
-      if (!MACHINE_SOURCE.test(found.source)) {
-        row = found;
-        break;
-      }
-      if (own && found.machine === own) {
-        /* One that cannot be looked at now leaves the merges after it to go on. */
-        await this.ownOld(found).catch((err: unknown) => this.ctx.log.warn({ merge: found.id, error: loggable(err) }, 'Could not look at a merge of an old database of the machine this app runs on. It waits.'));
-        continue;
-      }
-      const at = await this.machineOf(found);
-      if (!at.machine || at.machine.revoked_at || at.machine.role !== 'data') {
-        await q("UPDATE net.merges SET status = 'done', done_at = now(), error = $2 WHERE id = $1::uuid", [found.id, `${at.machine?.hostname || 'The machine'} left before its old copy was read.`]);
-        continue;
-      }
-      if (at.port === undefined) continue;
-      row = found;
-      port = at.port;
-      break;
-    }
-    if (!row) return;
+    const picked = await this.pick(due, own);
+    if (!picked) return;
+    const { row, port } = picked;
     await q('UPDATE net.merges SET tried_at = $2::timestamptz, tries = tries + 1 WHERE id = $1::uuid', [row.id, now]);
     try {
       /* What a machine uploaded is a copy as much as one read on its machine. */
@@ -322,6 +320,26 @@ export class Merger {
     }
   }
 
+  /* The first of the merges due that can be tried now, with the keeper's door it goes through. On the way, one of an
+     old database of the machine this app runs on is looked at, and one whose machine left ends unread. */
+  private async pick(due: MergeRow[], own: string | undefined): Promise<{ row: MergeRow; port?: number } | undefined> {
+    for (const found of due) {
+      if (!MACHINE_SOURCE.test(found.source)) return { row: found };
+      if (own && found.machine === own) {
+        /* One that cannot be looked at now leaves the merges after it to go on. */
+        await this.ownOld(found).catch((err: unknown) => this.ctx.log.warn({ merge: found.id, error: loggable(err) }, 'Could not look at a merge of an old database of the machine this app runs on. It waits.'));
+        continue;
+      }
+      const at = await this.machineOf(found);
+      if (!holdsData(at.machine)) {
+        await queryOf(this.ctx.db)("UPDATE net.merges SET status = 'done', done_at = now(), error = $2 WHERE id = $1::uuid", [found.id, LEFT(at.machine)]);
+        continue;
+      }
+      if (at.port !== undefined) return { row: found, port: at.port };
+    }
+    return undefined;
+  }
+
   /* The merge of an old database of the machine this app runs on. Only a takeover the CEO chose promotes a database
      that led: a planned switch takes a copy whose subscription follows the leader, and another takeover one that proves
      it replicated past the old leader's end (keeper/taking.ts), which a database that led never does. So when the first
@@ -333,40 +351,44 @@ export class Merger {
      machine that took the server otherwise, waits for a person, and says why. Nothing is dropped either way. */
   private async ownOld(row: MergeRow): Promise<void> {
     const q = queryOf(this.ctx.db);
+    const verdict = await this.ownVerdict(row);
+    if ('done' in verdict) {
+      await q("UPDATE net.merges SET status = 'done', done_at = now(), error = $2 WHERE id = $1::uuid", [row.id, verdict.done]);
+      this.ctx.log.info({ merge: row.id }, `A merge of an old database of the machine this app runs on is done: ${verdict.done}`);
+      return;
+    }
+    await q('UPDATE net.merges SET error = $2 WHERE id = $1::uuid AND error IS DISTINCT FROM $2', [row.id, verdict.waits]);
+  }
+
+  /* What shows of the merge of an old database of the machine this app runs on, read and changing nothing. */
+  private async ownVerdict(row: MergeRow): Promise<Verdict> {
+    const q = queryOf(this.ctx.db);
     const now = this.now();
     const [took] = await q<{ at: string | Date; kind: string }>('SELECT at, kind FROM net.handovers WHERE to_machine_id = $1::uuid AND at >= $2::timestamptz ORDER BY at LIMIT 1', [row.machine, row.created_at]);
     const [named] = await q<{ hostname: string | null }>('SELECT hostname FROM public.machines WHERE id = $1::uuid', [row.machine]);
     const name = named?.hostname || 'This machine';
-    const person = 'the merge waits for a person to decide.';
-    let done: string | null = null;
-    let waits = `${name} leads now, and nothing shows that this database is the one it leads on, or one a restore set aside and merged back: ${person}`;
-    if (took && took.kind !== 'ceo') {
-      waits = `${name} took the server ${timeWords(new Date(took.at), now)} with its copy that followed the leader, not with this database: nothing shows where this database's rows went, so ${person}`;
-    } else if (took) {
-      /* A restore since the merge began and before the takeover may have brought this merge back after it ended. */
-      const [between] = await q<{ at: string | Date }>('SELECT at FROM net.restores WHERE at >= $1::timestamptz AND at < $2::timestamptz ORDER BY at LIMIT 1', [row.created_at, took.at]);
-      /* A restore stamped the very moment the machine took the server may have set its database aside: it counts. */
-      const [restore] = between ? [] : await q<{ at: string | Date; kept: string | null }>('SELECT at, kept FROM net.restores WHERE at >= $1::timestamptz ORDER BY at LIMIT 1', [took.at]);
-      if (between) waits = `A restore of ${timeWords(new Date(between.at), now)} came after this merge began and before ${name} took the server: nothing shows that the database it took the server with holds this one's rows, so ${person}`;
-      else if (!restore) done = `${name} leads on this database itself since ${timeWords(new Date(took.at), now)}, as the CEO chose: its rows are the company server's rows.`;
-      else if (restore.kept) {
-        /* Gone unread: discover() runs first, so a database not on this server any more is already marked so. */
-        const [kept] = await q<{ label: string; status: MergeRow['status']; merged: boolean }>(
-          'SELECT label, status, merged_at IS NOT NULL AS merged FROM net.merges WHERE source = $1',
-          [`${KEPT}${restore.kept}`],
-        );
-        const set = `A restore of ${timeWords(new Date(restore.at), now)} set this database aside as ${restore.kept}`;
-        if (kept?.merged) done = `${set}, and its own merge "${kept.label}" brought it back.`;
-        else if (kept?.status === 'pending' || kept?.status === 'applied') waits = `${set}, and its own merge "${kept.label}" has not brought it back yet: this merge waits for it.`;
-        else if (kept) waits = `${set}, and its own merge "${kept.label}" brought nothing of it back: ${person}`;
-      }
-    }
-    if (done) {
-      await q("UPDATE net.merges SET status = 'done', done_at = now(), error = $2 WHERE id = $1::uuid", [row.id, done]);
-      this.ctx.log.info({ merge: row.id }, `A merge of an old database of the machine this app runs on is done: ${done}`);
-      return;
-    }
-    await q('UPDATE net.merges SET error = $2 WHERE id = $1::uuid AND error IS DISTINCT FROM $2', [row.id, waits]);
+    const unproven: Verdict = { waits: `${name} leads now, and nothing shows that this database is the one it leads on, or one a restore set aside and merged back: ${PERSON}` };
+    if (!took) return unproven;
+    if (took.kind !== 'ceo') return { waits: `${name} took the server ${timeWords(new Date(took.at), now)} with its copy that followed the leader, not with this database: nothing shows where this database's rows went, so ${PERSON}` };
+    return (await this.sinceTakeover(row, name, took.at, now)) ?? unproven;
+  }
+
+  /* After a takeover the CEO chose, what the restores since the merge began show: nothing when no proof of either way. */
+  private async sinceTakeover(row: MergeRow, name: string, tookAt: string | Date, now: Date): Promise<Verdict | null> {
+    const q = queryOf(this.ctx.db);
+    /* A restore since the merge began and before the takeover may have brought this merge back after it ended. */
+    const [between] = await q<{ at: string | Date }>('SELECT at FROM net.restores WHERE at >= $1::timestamptz AND at < $2::timestamptz ORDER BY at LIMIT 1', [row.created_at, tookAt]);
+    if (between) return { waits: `A restore of ${timeWords(new Date(between.at), now)} came after this merge began and before ${name} took the server: nothing shows that the database it took the server with holds this one's rows, so ${PERSON}` };
+    /* A restore stamped the very moment the machine took the server may have set its database aside: it counts. */
+    const [restore] = await q<{ at: string | Date; kept: string | null }>('SELECT at, kept FROM net.restores WHERE at >= $1::timestamptz ORDER BY at LIMIT 1', [tookAt]);
+    if (!restore) return { done: `${name} leads on this database itself since ${timeWords(new Date(tookAt), now)}, as the CEO chose: its rows are the company server's rows.` };
+    if (!restore.kept) return null;
+    /* Gone unread: discover() runs first, so a database not on this server any more is already marked so. */
+    const [kept] = await q<{ label: string; status: MergeRow['status']; merged: boolean }>(
+      'SELECT label, status, merged_at IS NOT NULL AS merged FROM net.merges WHERE source = $1',
+      [`${KEPT}${restore.kept}`],
+    );
+    return keptVerdict(`A restore of ${timeWords(new Date(restore.at), now)} set this database aside as ${restore.kept}`, kept);
   }
 
   /* A copy that never wrote is merged by its ids alone, and one that holds only what the CEO left out is left out
