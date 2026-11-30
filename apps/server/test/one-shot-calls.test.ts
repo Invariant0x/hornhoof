@@ -2,7 +2,7 @@ import type { ServerMessage } from '@hornhoof/protocol';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { jobs, oneShotCalls, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
+import { jobs, oneShotCalls, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
 import { startTimers } from '../src/modules/agents/timers.js';
 import { callEnded, retryCallBatches, startCalls } from '../src/modules/calls/calls.js';
 import { AppMode } from '../src/modules/keeper/app-mode.js';
@@ -73,6 +73,12 @@ describe('one-shot calls', () => {
     const c = await company();
     const mac = await c.machine(c.ceo, 'dev-mac');
     const call = await callerOn(c, c.bruno, mac);
+    /* The company is made once in this file, with the kept wake of its task #1. A loaded machine can spend more than the
+       30 s after which the timers take a kept wake as left behind before it comes to this test: the wake is made 31 s older,
+       as such a run leaves it. The server's clock stands where the wake was kept, so only this test's own calls decide
+       whether Bruno is woken. */
+    const [kept] = await c.db.update(pendingWakes).set({ createdAt: sql`${pendingWakes.createdAt} - interval '31 seconds'` }).where(eq(pendingWakes.taskId, c.task.id)).returning({ at: pendingWakes.createdAt });
+    c.app.ctx.clock = () => kept!.at.getTime();
     await call('start_calls', { brief: 'Check the status.' });
     const { jobId } = await nextOf(mac.node, 'job.run');
     await c.db.update(jobs).set({ status: 'done', result: 'All clear.' }).where(eq(jobs.id, jobId));

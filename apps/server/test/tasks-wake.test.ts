@@ -279,6 +279,19 @@ describe('the turns a task move needs', () => {
     expect(await wakeLeftBehind(c.ctx, later())).toBe(0);
   });
 
+  /* The timers sweep with no time of their own: the 30 s count on the server's clock, never on the machine's, which a
+     loaded run moves on. */
+  it("are left behind by the server's clock when the sweep is given no time", async () => {
+    const c = await company();
+    const task = await c.memberTask();
+    const [kept] = await c.db.update(pendingWakes).set({ createdAt: new Date(Date.now() - 60_000) }).where(eq(pendingWakes.taskId, task.id)).returning({ at: pendingWakes.createdAt });
+    c.ctx.clock = () => kept!.at.getTime() + 10_000;
+    expect(await wakeLeftBehind(c.ctx)).toBe(0);
+    c.ctx.clock = () => kept!.at.getTime() + 31_000;
+    expect(await wakeLeftBehind(c.ctx)).toBe(1);
+    expect((await c.turnsOf(c.bruno.id)).map(j => j.taskId)).toEqual([task.id]);
+  });
+
   it('are forgotten once they are queued', async () => {
     const c = await company();
     const task = await c.memberTask();
