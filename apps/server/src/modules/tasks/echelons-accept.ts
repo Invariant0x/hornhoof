@@ -17,13 +17,13 @@ import { requireTaskHead } from './echelons-update.js';
 import { giver, refuse, type Moved, type Task, type Tx } from './state.js';
 import { move } from './transitions.js';
 import { heldLineage } from '../testruns/compare.js';
-import { headOf, integrationTarget, requireInTurn, requireSameTurn, type IntegrationTarget } from './turn-integration.js';
+import { headOf, integrationTarget, patchBringing, requireInTurn, requireSameTurn, type IntegrationTarget } from './turn-integration.js';
 import { ReviewSha } from './review-schema.js';
 
 export const AcceptanceInput = z.object({ candidateId: z.uuid(), revision: z.number().int().positive(), integrationCommit: ReviewSha }).strict();
 export type AcceptanceInput = z.infer<typeof AcceptanceInput>;
 
-type Reader = Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'readCommit' | 'readCompare'>>;
+type Reader = Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'readCommit' | 'readCompare' | 'readMerged' | 'readGitAncestry'>>;
 
 export function requiredStagesComplete(route: Route): boolean {
   /* Keep the record of accepted work readable. New acceptance always checks any author-based skip. */
@@ -142,12 +142,21 @@ async function intoMain(ctx: Reader, task: Task, target: IntegrationTarget, cand
   return { branch: target.branch, commit: input.integrationCommit, approval, autoProof, observedAt: new Date().toISOString() };
 }
 
+/* Read-only proof that a recorded patch of the department, already in main, brought the candidate through the integration
+   commit: the result joins the released turn of the patch, whatever the open turn's branch holds. None otherwise. */
+async function intoPatch(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput) {
+  const patch = await patchBringing(ctx, target.repo, target.turn.departmentId!, task, candidate.commit, input.integrationCommit);
+  if (!patch) return null;
+  return { turn: patch.turn, integration: { branch: target.repo.branch, commit: input.integrationCommit, approval: patch.release.approvalRequestId, autoProof: null, observedAt: new Date().toISOString(), release: patch.release.id } };
+}
+
 async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput) {
   if (!ctx.config || !ctx.readCommit) throw refuse(409, 'repo_invalid', 'The repository integration cannot be verified.');
   const target = await integrationTarget(ctx, task);
   if (!target) throw refuse(409, 'repo_invalid', 'The result has no repository to verify.');
   const turn = target.turn;
-  return { turn, integration: turn ? await intoTurn(ctx, task, { ...target, turn }, candidate, input) : await intoMain(ctx, task, target, candidate, input) };
+  if (!turn) return { turn, integration: await intoMain(ctx, task, target, candidate, input) };
+  return await intoPatch(ctx, task, { ...target, turn }, candidate, input) ?? { turn, integration: await intoTurn(ctx, task, { ...target, turn }, candidate, input) };
 }
 
 export async function acceptCandidate(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, value: AcceptanceInput | undefined): Promise<Moved> {
@@ -170,7 +179,7 @@ export async function acceptCandidate(ctx: Reader, task: Task, route: Route, age
   const row = await move(ctx, task, { status: 'done', assigneeAgentId: null, closedAt: new Date(), silent: 0, ...(turn ? { turnId: turn.id } : {}) }, {
     kind: 'report', actor: { agentId }, text: summary, data: { done: true, acceptedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, integration } }, returned: true,
   }, async tx => {
-    if (turn) await requireSameTurn(tx, task, turn, candidate.commit);
+    if (turn?.status === 'open') await requireSameTurn(tx, task, turn, candidate.commit);
     await requireTaskHead({ db: tx }, task, agentId);
     await requireAuthorReviewSkip({ db: tx, config: ctx.config }, task, route, candidate);
     await requireTestsReport(tx, task, route, candidate);

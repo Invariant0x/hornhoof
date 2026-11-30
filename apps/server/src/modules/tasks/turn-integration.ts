@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
-import { companies, turnReleases, turns } from '../../db/schema.js';
+import type { Db } from '../../db/client.js';
+import { companies, taskEvents, tasks, turnReleases, turns } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { repoAt } from '../departments/repository.js';
@@ -9,7 +10,7 @@ import { refuse, type Task, type Tx } from './state.js';
 import { heldLineage } from '../testruns/compare.js';
 import { githubName, GitHubRateLimited, resetTime, withRepoCompany, type RateLimit } from '../testruns/github-limit.js';
 import { ensureOpenTurn, openTurnOf } from './turn-department.js';
-import { newerVersion, versionsNewestFirst } from './turn-tags.js';
+import { newerVersion, patchOf, versionsNewestFirst } from './turn-tags.js';
 
 /* Where an accepted result goes, and how it joins a release. The open turn of a top-level department gathers the results
    accepted into its branch turn-<number>; its release takes that branch to main. A product, or a part of a department, that
@@ -186,16 +187,65 @@ async function tagsSince(ctx: Reader, repo: Repo, baseVersion: string): Promise<
   return versionsNewestFirst(read.tags).filter(([version]) => newerVersion(version, baseVersion));
 }
 
+/* The last turn of the department that a version tag released, the one its patches are of. */
+export async function lastReleasedTurn(db: Db | Tx, companyId: string, departmentId: string): Promise<Turn | null> {
+  const [turn] = await db.select().from(turns).where(and(eq(turns.companyId, companyId), eq(turns.departmentId, departmentId), eq(turns.status, 'closed'), isNotNull(turns.version)))
+    .orderBy(desc(turns.closedAt), desc(turns.number)).limit(1);
+  return turn ?? null;
+}
+
+/* The commits of the results accepted into a turn, as their reports keep them. */
+async function resultCommits(db: Db, turn: Turn): Promise<string[]> {
+  const rows = await db.select({ commit: sql<string | null>`coalesce(${taskEvents.data}->'acceptedCandidate'->>'commit', ${taskEvents.data}->'integration'->>'commit')` })
+    .from(taskEvents).innerJoin(tasks, eq(tasks.id, taskEvents.taskId)).where(and(eq(tasks.turnId, turn.id), eq(taskEvents.kind, 'report')));
+  return [...new Set(rows.flatMap(row => (row.commit && SHA.test(row.commit) ? [row.commit] : [])))];
+}
+
+/* Whether a tag newer than where the open turn started is a patch of the department's last release (patch-releases.ts):
+   vX.N.k on a commit that holds that release, and brings no result of the open turn, which only that turn's release takes.
+   Such a tag releases nothing of the open turn and is nothing to tell anybody of. */
+export async function isPatchTag(ctx: Reader, repo: Repo, open: Turn, version: string, commit: string): Promise<boolean> {
+  const released = await lastReleasedTurn(ctx.db, open.companyId, open.departmentId!);
+  if (!released?.commit || !patchOf(released.version!, version) || !(await branchHolds(ctx, repo, commit, released.commit))) return false;
+  for (const result of await resultCommits(ctx.db, open)) {
+    if (await branchHolds(ctx, repo, commit, result) && !(await branchHolds(ctx, repo, released.commit, result))) return false;
+  }
+  return true;
+}
+
+type Patched = { turn: Turn; release: Release };
+
+/* Whether main holds the patch, which brought the candidate through the commit integration. */
+async function broughtThrough(ctx: Reader, repo: Repo, release: Release, main: string, candidate: string, integration: string): Promise<boolean> {
+  return await branchHolds(ctx, repo, main, release.commit) && await branchHolds(ctx, repo, release.commit, integration) && await branchHolds(ctx, repo, integration, candidate);
+}
+
+/* The recorded patch of the department that brought a task's checked candidate to main through the commit integration, with
+   the released turn it is on; none where no such patch has reached main. A record of a released turn that lists the candidate
+   of a task still to be accepted is a patch's: the release of the turn itself lists results accepted already. */
+export async function patchBringing(ctx: Reader, repo: Repo, departmentId: string, task: Pick<Task, 'id' | 'companyId'>, candidate: string, integration: string): Promise<Patched | null> {
+  const records = await ctx.db.select({ turn: turns, release: turnReleases }).from(turnReleases).innerJoin(turns, eq(turns.id, turnReleases.turnId))
+    .where(and(eq(turnReleases.companyId, task.companyId), eq(turns.departmentId, departmentId), eq(turns.status, 'closed'),
+      sql`${turnReleases.tasks} @> ${JSON.stringify([{ taskId: task.id, commit: candidate }])}::jsonb`))
+    .orderBy(desc(turnReleases.createdAt));
+  const main = records.length ? await headOf(ctx, repo, repo.branch) : null;
+  if (!main) return null;
+  for (const record of records) if (await broughtThrough(ctx, repo, record.release, main, candidate, integration)) return record;
+  return null;
+}
+
 /* The newest version tag of the turn's line, newer than where the turn started, when no release recorded before main moved
-   stands behind it: main was tagged by hand, so the tag released nothing and the turn stays open. None when the newest such
-   tag is a recorded release, whose turn closes on the next minute, or when the tags cannot be read. */
+   stands behind it and it is no patch of the last release: main was tagged by hand, so the tag released nothing and the turn
+   stays open. None when the newest such tag is a recorded release, whose turn closes on the next minute, or when the tags
+   cannot be read. */
 async function tagByHand(ctx: Reader, repo: Repo, turn: Turn): Promise<{ version: string; commit: string } | null> {
   const tags = turn.baseVersion ? await tagsSince(ctx, repo, turn.baseVersion) : [];
   const onLine = async (commit: string) => !turn.baseCommit || branchHolds(ctx, repo, commit, turn.baseCommit);
   for (const [version, commit] of tags) {
     if (!(await onLine(commit))) continue;
     const records = await ctx.db.select().from(turnReleases).where(eq(turnReleases.turnId, turn.id)).orderBy(desc(turnReleases.createdAt));
-    return (await recordOfTag(ctx, repo, records, commit)) ? null : { version, commit };
+    if (await recordOfTag(ctx, repo, records, commit)) return null;
+    if (!(await isPatchTag(ctx, repo, turn, version, commit))) return { version, commit };
   }
   return null;
 }

@@ -14,7 +14,7 @@ import { uncheckedLine, uncheckedLines, type UncheckedItem } from './unchecked.j
 import { recordTurnSummary } from './wait-goals.js';
 import { nextTurnNumber } from './numbers.js';
 import { recordWaitNotice } from './wait-notices.js';
-import { branchHolds, BranchProofUnavailable, ensureTurnBranch, headOf, integrationTarget, recordOfTag, type BranchProofReader, type IntegrationTarget } from './turn-integration.js';
+import { branchHolds, BranchProofUnavailable, ensureTurnBranch, headOf, integrationTarget, isPatchTag, recordOfTag, type BranchProofReader, type IntegrationTarget } from './turn-integration.js';
 import { newerVersion, versionsNewestFirst } from './turn-tags.js';
 import { openTurnOf } from './turn-department.js';
 import { repoAt } from '../departments/repository.js';
@@ -31,16 +31,17 @@ import { startCi, type CiStarted } from './release-dispatch.js';
    from independent checkers or, for turnkey work, from the holder's own review, security check and tests.
    Main then goes to R by fast-forward and R
    is tagged vX.Y.Z; the minute round closes the turn on that tag, and what the release left out goes into the next turn,
-   whose branch starts from the head of this one. */
+   whose branch starts from the head of this one. A patch of a release is recorded on the turn it released
+   (patch-releases.ts). */
 
 type Turn = typeof turns.$inferSelect;
 type Release = typeof turnReleases.$inferSelect;
-type Reader = BranchProofReader & Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'readCommit' | 'readCi' | 'dispatchCi' | 'readTags' | 'readBranches' | 'createBranch' | 'log' | 'files'>>;
+export type Reader = BranchProofReader & Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'readCommit' | 'readRepoFile' | 'readCi' | 'dispatchCi' | 'readTags' | 'readBranches' | 'createBranch' | 'log' | 'files'>>;
 type Repo = IntegrationTarget['repo'];
 
-const lockCompany = (tx: Tx, companyId: string) => tx.select(idOnly(companies)).from(companies).where(eq(companies.id, companyId)).for('no key update');
+export const lockCompany = (tx: Tx, companyId: string) => tx.select(idOnly(companies)).from(companies).where(eq(companies.id, companyId)).for('no key update');
 
-const needsPerson = (task: Task, commit: string, why: string) =>
+export const needsPerson = (task: Task, commit: string, why: string) =>
   refuse(403, 'decision_not_allowed', `The department requires approval of exactly ${commit}. Use ask_person with that commit on #${task.number}.${why}`);
 
 /* A release that brings what no check covers reaches main only once a person approved a card that named exactly that,
@@ -70,7 +71,7 @@ async function liveCheckers(db: Ctx['db'] | Tx, released: ReleasedTask[]): Promi
 
 /* The entry of the autonomous release log that approves R: the release task, its holder, R and main under it, what the
    repository's CI said of R, and the checkers that passed what R brings, the holders of its turnkey work among them. */
-async function logAutonomous(tx: Tx, turn: Turn, task: Task, agentId: string, commit: string, base: string, ci: CiResult, released: ReleasedTask[]): Promise<string | null> {
+export async function logAutonomous(tx: Tx, turn: Turn, task: Task, agentId: string, commit: string, base: string, ci: CiResult, released: ReleasedTask[]): Promise<string | null> {
   const checkers = await liveCheckers(tx, released);
   const [holder] = await tx.select(only(agents, 'name')).from(agents).where(eq(agents.id, agentId));
   if (!checkers || !holder) return null;
@@ -84,7 +85,7 @@ async function logAutonomous(tx: Tx, turn: Turn, task: Task, agentId: string, co
 }
 
 /* The commits of a comparison, however many files it lists, or null where they could not all be read. */
-async function commitsBetween(ctx: Reader, repo: Repo, base: string, head: string) {
+export async function commitsBetween(ctx: Reader, repo: Repo, base: string, head: string) {
   try {
     const compared = await ctx.readCompare?.(repo, { base, head }, 10_000);
     return (compared && heldLineage(compared, base, head)?.commits) ?? null;
@@ -97,7 +98,7 @@ async function commitsBetween(ctx: Reader, repo: Repo, base: string, head: strin
    from before holders named it; workStart the head of the turn branch, or main's, as the server read it when the work started,
    none where it could not or the work started before the server noted it. */
 type Turnkey = { report: string; live: boolean; start: string | null; workStart: string | null };
-type Accepted = { task: Task; commit: string; candidate: EchelonCandidate | null; verdicts: string[]; checkersLive: boolean; turnkey: Turnkey | null };
+export type Accepted = { task: Task; commit: string; candidate: EchelonCandidate | null; verdicts: string[]; checkersLive: boolean; turnkey: Turnkey | null };
 
 /* What each result of the turn was accepted as, and the passing verdicts of its last checkers on that exact commit. Turnkey work
    has no checker: its holder did it whole with its own review, security check and tests, and closed it with the report that
@@ -110,17 +111,23 @@ async function acceptedResults(db: Ctx['db'], turn: Turn): Promise<Accepted[]> {
     const accepted = report?.data.acceptedCandidate as { candidateId?: string; commit?: string } | undefined;
     const integration = report?.data.integration as { commit?: string } | undefined;
     const [route] = await db.select().from(taskRoutes).where(eq(taskRoutes.taskId, task.id));
-    const stages = (route?.state.stages ?? []).filter(step => (step.stage === 'review' || step.stage === 'security') && step.status === 'complete');
     const candidate = accepted?.candidateId ? await candidateOf(db, task, accepted.candidateId) : null;
     const commit = accepted?.commit ?? integration?.commit ?? '';
-    const verdicts = candidate ? await passingVerdicts(db, task, candidate) : [];
-    const owners = stages.map(step => step.ownerAgentId).filter((id): id is string => !!id);
-    const live = owners.length ? await db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, owners), isNull(agents.removedAt), isNull(agents.switchedOffAt))) : [];
-    const checkersLive = !!candidate && stages.length > 0 && live.length === new Set(owners).size && owners.every(id => id !== candidate.producedBy.agentId);
     const turnkey = route?.state.resultKind === 'turnkey' && report ? await turnkeyOf(db, report) : null;
-    out.push({ task, commit, candidate, verdicts, checkersLive, turnkey });
+    out.push({ task, commit, candidate, ...await checkedBy(db, task, route, candidate), turnkey });
   }
   return out;
+}
+
+/* The passing verdicts on a candidate's exact commit, and whether every checker of its route that passed it is at work and none
+   of them its author. */
+export async function checkedBy(db: Ctx['db'], task: Task, route: typeof taskRoutes.$inferSelect | undefined, candidate: EchelonCandidate | null) {
+  const stages = (route?.state.stages ?? []).filter(step => (step.stage === 'review' || step.stage === 'security') && step.status === 'complete');
+  const verdicts = candidate ? await passingVerdicts(db, task, candidate) : [];
+  const owners = stages.map(step => step.ownerAgentId).filter((id): id is string => !!id);
+  const live = owners.length ? await db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, owners), isNull(agents.removedAt), isNull(agents.switchedOffAt))) : [];
+  const checkersLive = !!candidate && stages.length > 0 && live.length === new Set(owners).size && owners.every(id => id !== candidate.producedBy.agentId);
+  return { verdicts, checkersLive };
 }
 
 type Closing = Pick<typeof taskEvents.$inferSelect, 'id' | 'agentId' | 'data'>;
@@ -158,7 +165,7 @@ async function heldBy(ctx: Reader, repo: Repo, commit: string, results: Accepted
    exact commit, or turnkey work its holder checked itself. A merge made on the turn branch outside all of them, a commit no
    result brought, other work with no checked candidate, a checker or turnkey holder off since, or a comparison that could not
    be read whole, is not covered. Only a covered release may be approved by itself. */
-async function coverage(ctx: Reader, repo: Repo, base: string, commit: string, results: Accepted[]): Promise<UncheckedItem[]> {
+export async function coverage(ctx: Reader, repo: Repo, base: string, commit: string, results: Accepted[]): Promise<UncheckedItem[]> {
   const brought = await commitsBetween(ctx, repo, base, commit);
   if (!brought) return [{ kind: 'unread', base, commit }];
   const uncovered: UncheckedItem[] = [];
@@ -237,7 +244,7 @@ export async function uncheckedInRelease(ctx: Reader, task: Pick<Task, 'companyI
   }
 }
 
-type ReleaseAt = { task: Task; turn: Turn; repo: Repo; commit: string; uncovered: UncheckedItem[] };
+export type ReleaseAt = { task: Task; turn: Turn; repo: Repo; commit: string; uncovered: UncheckedItem[] };
 type ReleaseApproval = { approvalRequestId: string | null; canLog: boolean };
 
 /* A person saw what nobody checked: the newest approval of R whose card Hornhoof wrote exactly that on, beside Approve. */
@@ -250,7 +257,7 @@ async function seenApproval(db: Ctx['db'] | Tx, { task, turn, repo, commit, unco
 
 /* What lets R go to main: where it brings what no check covers, a person's approval of a card that named exactly that; else a
    person's approval of R, a department that asks none, or autonomous release, which logs it. Read again, held, as it is recorded. */
-async function releaseApproval(db: Ctx['db'] | Tx, at: ReleaseAt, hold = false): Promise<ReleaseApproval> {
+export async function releaseApproval(db: Ctx['db'] | Tx, at: ReleaseAt, hold = false): Promise<ReleaseApproval> {
   if (at.uncovered.length) return seenApproval(db, at, hold);
   const { task, turn, commit } = at;
   const approvalRequestId = await exactCommitApproval(db, task.companyId, task.id, commit);
@@ -294,10 +301,10 @@ function heldWithin(at: Map<string, Compared>, from: string[]): Set<string> {
 export type ReleaseInput = { task: number; commit: string };
 
 /* The CI result as the columns of a record keep it: the number of checks only where it was green. */
-const ciColumns = (ci: CiResult) => ({ ciState: ci.state, ciChecks: ci.state === 'green' ? ci.checks : null });
+export const ciColumns = (ci: CiResult) => ({ ciState: ci.state, ciChecks: ci.state === 'green' ? ci.checks : null });
 
 /* The release task the asking holder holds and may record on: a refusal where it is no task of theirs, is closed or paused. */
-async function holderTask(ctx: Reader, agentId: string, companyId: string, ref: number): Promise<Task> {
+export async function holderTask(ctx: Reader, agentId: string, companyId: string, ref: number): Promise<Task> {
   const task = await taskByRef(ctx, companyId, ref);
   if (!task) throw refuse(404, 'task_unknown', `There is no task #${ref}.`);
   if (task.assigneeAgentId !== agentId) throw refuse(403, 'task_not_yours', `#${task.number} is not yours: only the holder of the release task records the release.`);
@@ -307,7 +314,7 @@ async function holderTask(ctx: Reader, agentId: string, companyId: string, ref: 
 }
 
 /* Where the task's department releases its open turn, for the agent of that department: a refusal for any other. */
-async function releaseTarget(ctx: Reader, task: Task, agentId: string): Promise<IntegrationTarget & { turn: Turn }> {
+export async function releaseTarget(ctx: Reader, task: Task, agentId: string): Promise<IntegrationTarget & { turn: Turn }> {
   const [agent] = await ctx.db.select().from(agents).where(eq(agents.id, agentId));
   const target = await integrationTarget(ctx, task);
   if (!target?.turn) throw refuse(409, 'repo_invalid', `#${task.number} is of no department that releases turns: its results go to their main line straight.`);
@@ -316,11 +323,21 @@ async function releaseTarget(ctx: Reader, task: Task, agentId: string): Promise<
 }
 
 /* The record the minute round made of this commit while it waited for CI, which a holder asking again is answered with. */
-async function recordedByRound(ctx: Reader, companyId: string, turnId: string, commit: string): Promise<Release | undefined> {
+export async function recordedByRound(ctx: Reader, companyId: string, turnId: string, commit: string): Promise<Release | undefined> {
   const [round] = await ctx.db.select({ release: ciDispatches.releaseId }).from(ciDispatches).where(and(eq(ciDispatches.companyId, companyId), eq(ciDispatches.commit, commit), eq(ciDispatches.state, 'recorded')));
   if (!round?.release) return undefined;
   const [kept] = await ctx.db.select().from(turnReleases).where(and(eq(turnReleases.id, round.release), eq(turnReleases.turnId, turnId)));
   return kept;
+}
+
+/* Main's head, which commit is released over: main does not hold commit yet, and can go to it by fast-forward. A refusal
+   otherwise, naming the branch main is to be taken into. */
+export async function mainBefore(ctx: Reader, repo: Repo, commit: string, branch: string): Promise<string> {
+  const base = await headOf(ctx, repo, repo.branch);
+  if (!base) throw refuse(409, 'repo_invalid', `${repo.branch} could not be read. Try again.`);
+  if (base === commit || await branchHolds(ctx, repo, base, commit)) throw refuse(409, 'task_invalid', `${repo.branch} already holds ${commit}: a release is recorded before main moves.`);
+  if (!(await branchHolds(ctx, repo, commit, base))) throw refuse(409, 'task_invalid', `${commit} does not hold ${repo.branch} at ${base}, so main cannot go to it by fast-forward. Take ${repo.branch} into ${branch} first.`);
+  return base;
 }
 
 /* The record of a release, asked by the holder of its release task in the turn's department before main moves. */
@@ -330,10 +347,7 @@ export async function recordRelease(ctx: Reader, agentId: string, companyId: str
   const turn = target.turn;
   const head = await headOf(ctx, target.repo, target.branch);
   if (!head || !(await branchHolds(ctx, target.repo, head, input.commit))) throw refuse(409, 'task_changed', `${target.branch} does not hold ${input.commit}${head ? `: it is at ${head}` : ', or it could not be read'}. A release is a commit of the turn branch.`);
-  const base = await headOf(ctx, target.repo, target.repo.branch);
-  if (!base) throw refuse(409, 'repo_invalid', `${target.repo.branch} could not be read. Try again.`);
-  if (base === input.commit || await branchHolds(ctx, target.repo, base, input.commit)) throw refuse(409, 'task_invalid', `${target.repo.branch} already holds ${input.commit}: a release is recorded before main moves.`);
-  if (!(await branchHolds(ctx, target.repo, input.commit, base))) throw refuse(409, 'task_invalid', `${input.commit} does not hold ${target.repo.branch} at ${base}, so main cannot go to it by fast-forward. Take ${target.repo.branch} into ${target.branch} first.`);
+  const base = await mainBefore(ctx, target.repo, input.commit, target.branch);
   const { results, held, uncovered } = await broughtBy(ctx, turn, target.repo, base, input.commit);
   const released: ReleasedTask[] = held.map(r => ({ taskId: r.task.id, number: r.task.number, commit: r.commit, verdicts: r.verdicts, ...(r.turnkey ? { report: r.turnkey.report } : {}) }));
   const left = results.filter(r => !held.includes(r)).map(r => r.task.number);
@@ -362,7 +376,7 @@ export async function recordRelease(ctx: Reader, agentId: string, companyId: str
 
 /* The answer to a release asked for on a commit no CI run is on yet: the server started CI, and nothing is recorded. The minute
    round records the release when CI is green on that exact commit, and the holder hears of it. */
-const startedView = (started: CiStarted, turn: Turn, commit: string, branch: string) => ({
+export const startedView = (started: CiStarted, turn: Turn, commit: string, branch: string) => ({
   recorded: false, turn: turn.number, commit,
   ci: { state: 'started', workflow: started.workflow, run: started.run, url: started.url },
   next: `CI ${started.again ? 'was started on this commit already' : 'started'}${started.run ? `, run ${started.run}` : ''}; the release records when it's green. `
@@ -386,7 +400,7 @@ const nextTag = (line: Line): string =>
       : 'the first version tag of this repository, which has none yet';
 
 /* What the repository's CI said of the commit as it was recorded; none for a record of before releases relied on CI. */
-const ciView = (record: Release) => (record.ciState === 'green' ? { state: 'green', checks: record.ciChecks } : record.ciState ? { state: record.ciState } : null);
+export const ciView = (record: Release) => (record.ciState === 'green' ? { state: 'green', checks: record.ciChecks } : record.ciState ? { state: record.ciState } : null);
 
 const releaseView = (turn: Turn, record: Release, released: ReleasedTask[], left: number[], line: Line) => ({
   release: record.id, turn: turn.number, commit: record.commit, baseCommit: record.baseCommitSha, ci: ciView(record), approvalRequestId: record.approvalRequestId, autonomousReleaseId: record.autonomousReleaseId,
@@ -396,9 +410,10 @@ const releaseView = (turn: Turn, record: Release, released: ReleasedTask[], left
 
 /* One department's open turn on the tags of its own repository, its own line of versions: the first look takes the newest tag
    as where the turn starts; a newer tag of a release recorded before main moved, on its exact commit and from where the turn
-   started, closes it. A newer tag of its line that no standing record names releases nothing: the turn stays open, and its head
-   and the CEO hear of it once. A repository that had no version tag as the turn started comes out with its first one, such
-   as v1.4.0 or v2026.11.0: before the first look took any tag, a tag on the commit of a release recorded in the turn closes it. */
+   started, closes it. A newer tag of its line that no standing record names releases nothing: the turn stays open, and unless
+   it is a patch of the last release, its head and the CEO hear of it once. A repository that had no version tag as the turn
+   started comes out with its first one, such as v1.4.0 or v2026.11.0: before the first look took any tag, a tag on the commit
+   of a release recorded in the turn closes it. */
 async function releaseOne(ctx: Reader, turn: Turn, repo: Repo): Promise<void> {
   if (!ctx.readTags) return;
   const before = (await ctx.db.select(idOnly(tasks)).from(tasks).where(eq(tasks.turnId, turn.id))).map(row => row.id).sort();
@@ -417,7 +432,7 @@ async function releaseOne(ctx: Reader, turn: Turn, repo: Repo): Promise<void> {
     if (turn.baseCommit && !(await branchHolds(ctx, repo, commit, turn.baseCommit))) continue;
     const record = await recordOfTag(ctx, repo, records, commit);
     if (!record) {
-      await tellOfTag(ctx, turn, name, commit, 'unrecorded');
+      if (!(await isPatchTag(ctx, repo, turn, name, commit))) await tellOfTag(ctx, turn, name, commit, 'unrecorded');
       continue;
     }
     const head = await headOf(ctx, repo, `turn-${turn.number}`);

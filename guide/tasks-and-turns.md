@@ -126,6 +126,10 @@ When one of those tasks is cancelled, whoever made the waiting task is told.
 
 The head records the department's release, the main branch moves to its commit, and the version tag closes the turn. What the release left out goes into the next turn.
 
+## What about a fix between releases?
+
+A patch, such as 1.7.1 after 1.7.0, belongs to the turn that released 1.7.0, and the open turn goes on as it was. The head records it with `release_turn` before main moves, naming its branch `release-1.7.1`. Hornhoof checks that the commit says 1.7.1 in `package.json`, goes on from the tag `v1.7.0` and from main, and brings nothing of the open turn. It takes only work that passed all its checks, merges, and the commit that moves the version and adds its release notes to `CHANGELOG.md`. Anything else is refused, and no approval lets it through. The repository's CI and the commit rule apply as for a turn. After main moves, the tag `v1.7.1` closes nothing, and each task of the patch is accepted with its report.
+
 ## How do I see how a turn went?
 
 Open a department, then "Speed", then "Report", and pick any turn that ran. You see that department's time from issue to acceptance, its critical path apart from the sum of agent hours, time by stage, waits by reason, returns, failures, interrupted turns, numbers by kind of task, quality after release and test time by package and file. Each number comes with its change in percent to the department's previous turn that ran and to its starting turn: turn 7 when that is a finished turn of the department, or else the department's first finished turn.

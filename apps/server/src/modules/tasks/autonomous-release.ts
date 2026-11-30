@@ -99,7 +99,7 @@ async function verifiedCi(ctx: Reader, repo: RepoAddress, commit: string): Promi
   return ciResult(await readCiOf(ctx, repo, commit));
 }
 
-async function repoDepartmentIds(db: QueryDb, companyId: string, repositoryOwnerId: string): Promise<string[]> {
+export async function repoDepartmentIds(db: QueryDb, companyId: string, repositoryOwnerId: string): Promise<string[]> {
   const children = await db
     .select({ id: departments.id, repoUrl: departments.repoUrl })
     .from(departments)

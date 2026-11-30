@@ -22,6 +22,9 @@ export type Repository = {
   cut: Set<string>;
   /* Comparisons whose files GitHub capped at 300: they prove the line and its commits, never the files. */
   capped?: Set<string>;
+  /* The files a comparison changes, one file of the work by default, and what a commit keeps in each file the server reads. */
+  paths?: Record<string, string[]>;
+  files?: Record<string, Record<string, string>>;
   /* What the repository's CI says of each commit, by default green with three checks, and the commits the server asked it of. */
   ci?: CiAt | ((commit: string) => CiAt);
   asked?: string[];
@@ -75,7 +78,11 @@ export function serveEach(ctx: Ctx, repoAt: (url: string) => Repository): void {
     /* A comparison cut short reads as GitHub's: too many commits to page through. */
     if (repo.cut.has(key)) return { complete: false, reason: 'incomplete-comparison' };
     if (repo.capped?.has(key)) return { complete: false, reason: 'too-many-files', lineage: { baseSha: want.base, headSha: want.head, commits } };
-    return { complete: true, baseSha: want.base, headSha: want.head, paths: ['logic/totals.ts'], diff: '@@ -1 +1 @@\n-old\n+new', commits };
+    return { complete: true, baseSha: want.base, headSha: want.head, paths: repo.paths?.[key] ?? ['logic/totals.ts'], diff: '@@ -1 +1 @@\n-old\n+new', commits };
+  };
+  ctx.readRepoFile = async (at, path, commit) => {
+    const text = repoAt(at.url).files?.[commit]?.[path];
+    return text === undefined ? { problem: `${path} is not in ${commit}.` } : { text };
   };
   ctx.readMerged = async (at, want) => contains(repoAt(at.url), want.base, want.head);
   ctx.readTags = async at => ({ tags: { ...repoAt(at.url).tags } });
