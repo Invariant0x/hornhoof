@@ -332,7 +332,7 @@ describe("a department's employees on the machines that work for it", () => {
     expect([mac.queued(), lap.queued()]).toEqual([1, 0]);
     finish(mac, await nextRun(mac), 'bruno-on-mac');
     await until(async () => !(await state(app, ceo, bruno.id)).busy);
-    await db.insert(personAccess).values({ personId: lia!.id, departmentId: (await db.select().from(agents).where(eq(agents.id, bruno.id)))[0]!.departmentId });
+    await db.insert(personAccess).values({ companyId: acme.id, personId: lia!.id, departmentId: (await db.select().from(agents).where(eq(agents.id, bruno.id)))[0]!.departmentId });
     await write(app, ceo, bruno.id, 'Now on the laptop');
     expect((await nextRun(lap)).prompt).toContain('Now on the laptop');
     expect(mac.queued()).toBe(0);

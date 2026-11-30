@@ -855,6 +855,9 @@ describe("the files of a department's tasks", () => {
     const sales = await department(s, 'Sales');
     await invitePerson(s.app, s.ceo, { name: 'Ann', email: 'ann@acme.com', access: { departments: [sales.id] } });
     const [ann] = await s.db.select({ id: people.id }).from(people).where(eq(people.name, 'Ann'));
+    /* The store's backup stays on a machine of its own, so it never moves onto desk once desk works for no department. */
+    const vault = await s.worker('vault');
+    await s.db.execute(sql`INSERT INTO net.file_backup_settings (machine_id) VALUES (${vault})`);
     const desk = await s.worker('desk', { personId: ann!.id });
     const away = await s.worker('away', { path: 'relay' });
     await worksFor(s, desk, sales.id);

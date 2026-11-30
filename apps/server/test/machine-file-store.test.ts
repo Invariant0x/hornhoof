@@ -212,7 +212,7 @@ describe('the departments each machine works for', () => {
     /* Changing the ticks of her machine leaves the one that does not count as it is. */
     expect((await s.set(anns, { departments: [sales] })).json().departments).toEqual([sales]);
     expect((await card()).departmentsIdle).toEqual([sales]);
-    await s.db.insert(personAccess).values({ personId: annRow!.id, departmentId: sales });
+    await s.db.insert(personAccess).values({ companyId: s.acme.id, personId: annRow!.id, departmentId: sales });
     expect([(await card()).departmentsIdle, named((await s.list()).withoutMachine, [sales, marketing])]).toEqual([[], ['Marketing']]);
     /* One whose owner is no longer active counts for nothing either. */
     await s.db.update(people).set({ status: 'disabled' }).where(eq(people.id, annRow!.id));
