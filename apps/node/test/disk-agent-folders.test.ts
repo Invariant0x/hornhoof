@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AgentTurns, COPIES_GB, copiesRoom, folderStay, IDLE_MS, IDLE_OVER_MS, IdleFolders } from '../src/disk/agent-folders.js';
+import { AgentTurns, COPIES_GB, copiesRoom, folderStay, goneFolder, IDLE_MS, IDLE_OVER_MS, IdleFolders, removerAs, sweepGone } from '../src/disk/agent-folders.js';
 import { startDiskCare } from '../src/disk/care.js';
 import { workingCopies } from '../src/disk/copies.js';
 import { agentGit, type CloneRun } from '../src/task-copies.js';
@@ -162,6 +162,40 @@ describe("the check that everything in an agent's folder is on a remote", () => 
     expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'unpushed', path: 'shop', reason: expect.stringContaining('submodule lib') });
   });
 
+  it("keeps a folder with a change git is told to overlook, whatever the repository's file system monitor says", async () => {
+    const { dir, agent } = node();
+    const a = agent('agent-a');
+    writeFileSync(join(a.clone, '.gitignore'), 'node_modules/\ncoverage/\nlocal-change\n');
+    git(a.clone, 'update-index', '--assume-unchanged', '.gitignore');
+    expect(git(a.clone, 'status', '--porcelain')).toBe('');
+    expect(await folderStay(a.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop' });
+    const b = agent('agent-b');
+    git(b.clone, 'update-index', '--skip-worktree', '.gitignore');
+    writeFileSync(join(b.clone, '.gitignore'), 'node_modules/\ncoverage/\nchanged\n');
+    expect(git(b.clone, 'status', '--porcelain')).toBe('');
+    expect(await folderStay(b.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop' });
+    const c = agent('agent-c');
+    const asked = join(dir, 'monitor-asked');
+    const monitor = join(dir, 'monitor');
+    writeFileSync(monitor, `#!/bin/sh\ntouch '${asked}'\nprintf '/\\0'\n`, { mode: 0o755 });
+    git(c.clone, 'config', 'core.fsmonitor', monitor);
+    writeFileSync(join(c.clone, '.gitignore'), 'node_modules/\ncoverage/\nchanged by the agent\n');
+    expect(await folderStay(c.agentDir, run(dir))).toMatchObject({ why: 'uncommitted', path: 'shop' });
+    expect(existsSync(asked)).toBe(false);
+  });
+
+  it('keeps a folder with a repository of its own commits inside what git ignores as rebuilt', async () => {
+    const { dir, agent } = node();
+    const { agentDir, clone } = agent('agent-a');
+    const nested = join(clone, 'node_modules', 'own-fork');
+    mkdirSync(nested, { recursive: true });
+    git(nested, 'init', '-q', '-b', 'main');
+    writeFileSync(join(nested, 'fix.js'), 'fixed\n');
+    git(nested, 'add', '.');
+    git(nested, 'commit', '-q', '-m', 'only here');
+    expect(await folderStay(agentDir, run(dir))).toMatchObject({ why: 'unpushed', path: 'shop', ignored: ['node_modules/own-fork/'] });
+  });
+
   it('keeps a folder with an ignored file no remote has', async () => {
     const { dir, agent } = node();
     const { agentDir, clone, tree } = agent('agent-a');
@@ -256,6 +290,42 @@ describe('the turns an agent had on a node', () => {
 
 describe("the folders of agents who no longer work on a node, in the disk's care", () => {
   const idle = (gone: string[], busy: string[] = []) => ({ due: (agent: string) => gone.includes(agent), busy: (agent: string) => busy.includes(agent) });
+
+  it("are taken away by the remover the node is given, the agents' user's where the node is root, never by the node itself", async () => {
+    const { dir, agent } = node();
+    agent('agent-a');
+    const agents = join(dir, 'work', 'agents');
+    mkdirSync(join(agents, '.gone-agent-z-1', 'left'), { recursive: true });
+    const asked: string[] = [];
+    const remove = async (path: string) => void asked.push(path);
+    await sweepGone(agents, remove);
+    const gone = await goneFolder(agents, 'agent-a', run(dir), idle(['agent-a']), remove);
+    expect(gone).toEqual({ removed: true, bytes: expect.any(Number) });
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toBe(join(agents, '.gone-agent-z-1'));
+    expect(asked[1]).toMatch(new RegExp(`^${agents}/\\.gone-agent-a-\\d+$`));
+    for (const path of asked) expect(existsSync(path)).toBe(true);
+    const fails = async () => {
+      throw new Error('rm: cannot remove');
+    };
+    expect(await sweepGone(agents, fails)).toBe(0);
+    await removerAs(null)(asked[1]!);
+    expect(existsSync(asked[1]!)).toBe(false);
+  });
+
+  it('take nothing while work/agents is a link, which only an agent puts there', async () => {
+    const { dir } = node();
+    const outside = join(dir, 'outside');
+    mkdirSync(join(outside, 'victim'), { recursive: true });
+    mkdirSync(join(outside, '.gone-x'));
+    writeFileSync(join(outside, '.gone-x', 'file'), 'kept\n');
+    mkdirSync(join(dir, 'work'), { recursive: true });
+    symlinkSync(outside, join(dir, 'work', 'agents'));
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [], upTo: 7 }), idle: idle(['victim']) });
+    expect(await copies.clean()).toBe(0);
+    expect(existsSync(join(outside, 'victim'))).toBe(true);
+    expect(readFileSync(join(outside, '.gone-x', 'file'), 'utf8')).toBe('kept\n');
+  });
 
   it('go whole once everything in them is on a remote, and the bytes they took count', async () => {
     const { dir, agent } = node();

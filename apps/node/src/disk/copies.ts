@@ -3,7 +3,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { DISK_IGNORED_MAX, type TaskStates } from '@hornhoof/protocol';
 import { closedCopies, standaloneClosedCopy, taskOfTree, treesOf, type ClosedCopy, type CloneRun, type Tree } from '../task-copies.js';
-import { goneFolder, sweepGone, type FolderStay, type Idle } from './agent-folders.js';
+import { goneFolder, plainFolder, removerAs, sweepGone, type FolderStay, type Idle, type Remove } from './agent-folders.js';
 import { folderBytes, type Cleaner, type ListedCopy, type Stay } from './clean.js';
 import { runDedupeForOwner, type DedupeTarget } from './dedupe.js';
 import { dropDependencies } from './dependencies.js';
@@ -78,6 +78,8 @@ async function treeNodeModules(trees: Tree[], git: CloneRun): Promise<DedupeTarg
 /* What one cleaning of the working copies found and freed so far. */
 type Pass = {
   git: CloneRun;
+  /* Takes a copy or a folder away as the agents' user. */
+  remove: Remove;
   states: TaskStates | null;
   store: string | null;
   idle: Idle | undefined;
@@ -111,7 +113,7 @@ async function closedPass(pass: Pass, states: TaskStates, agent: string, agentDi
   const measure = async (path: string) => {
     sizes.set(path, await folderBytes(path).catch(() => 0));
   };
-  const standalone = await standaloneClosedCopy(clone, agentDir, states, pass.git, measure);
+  const standalone = await standaloneClosedCopy(clone, agentDir, states, pass.git, measure, pass.remove);
   if (standalone) {
     await recordOutcome(pass, agent, agentDir, standalone, sizes);
     if (standalone.removed) return true;
@@ -166,7 +168,7 @@ async function agentsInOrder(agents: string, idle: Idle | undefined): Promise<st
 }
 
 async function agentPass(pass: Pass, agents: string, agent: string): Promise<void> {
-  const gone = pass.idle ? await goneFolder(agents, agent, pass.git, pass.idle) : null;
+  const gone = pass.idle ? await goneFolder(agents, agent, pass.git, pass.idle, pass.remove) : null;
   if (gone?.removed) {
     pass.freed += gone.bytes;
     pass.removedAny = true;
@@ -184,7 +186,8 @@ async function agentPass(pass: Pass, agents: string, agent: string): Promise<voi
    folder of an agent who has had no turn on the node for long enough goes once nothing of it runs here and everything in it
    is on a remote; one that stays loses its installed dependencies and is named for the card the same way. Remaining active
    working copies are measured largest-first for the machine card, and their ignored node_modules are hard-linked into the
-   per-UID shared store so multiple clones do not duplicate packages. An agent's folder that is a link is never followed. */
+   per-UID shared store so multiple clones do not duplicate packages. An agent's folder that is a link is never followed, and
+   while work/agents itself is one, which only an agent puts there, nothing in it goes. What goes the agents' user removes. */
 export function workingCopies({ dir, git, tasks, store = null, owner = { user: null, home: null }, aggressive, idle }: Options): Cleaner & { kept(): KeptCopy[]; copies(): ListedCopy[] } {
   const agents = join(dir, 'work', 'agents');
   let kept: KeptCopy[] = [];
@@ -195,8 +198,9 @@ export function workingCopies({ dir, git, tasks, store = null, owner = { user: n
     kept: () => [...kept],
     copies: () => [...listed],
     async clean() {
-      if (!git) return 0;
-      const pass: Pass = { git, states: tasks(), store, idle, freed: await sweepGone(agents), removedAny: false, stays: [], found: [], seen: new Set(), targets: [] };
+      if (!git || !plainFolder(agents)) return 0;
+      const remove = removerAs(owner.user);
+      const pass: Pass = { git, remove, states: tasks(), store, idle, freed: await sweepGone(agents, remove), removedAny: false, stays: [], found: [], seen: new Set(), targets: [] };
       for (const agent of await agentsInOrder(agents, idle)) await agentPass(pass, agents, agent);
       if (pass.states) kept = pass.stays.sort((a, b) => b.bytes - a.bytes);
       listed = pass.found.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));

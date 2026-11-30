@@ -1,6 +1,8 @@
-import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
+import type { JobUser } from '../isolation.js';
 import { keepReason, treesOf, type CloneRun, type KeptWhy } from '../task-copies.js';
 import { folderBytes } from './clean.js';
 import { DISK_GB } from './state.js';
@@ -232,34 +234,61 @@ export class IdleFolders implements Idle {
 
 const free = (idle: Idle, agent: string) => idle.due(agent) && !idle.busy(agent);
 
+/* Takes a path in the agents' folder away whole. */
+export type Remove = (path: string) => Promise<void>;
+
+/* How long the agents' user has to take one folder away. */
+const REMOVE_MS = 10 * 60_000;
+
+/* Where the node runs as root, the agents' user takes away what is in their folder: they can put a link anywhere in it, and
+   root walking it could be led out of it, so the agents' user can take no more than is theirs already. rm stays on one file
+   system, so a mount in the folder keeps what it holds. A node that is not root runs as the agents' user itself. */
+export function removerAs(user: JobUser | null): Remove {
+  if (!user) return path => rm(path, { recursive: true, force: true });
+  return path =>
+    new Promise((resolve, reject) => {
+      const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin' };
+      execFile('rm', ['-rf', '--one-file-system', '--', path], { uid: user.uid, gid: user.gid, env, timeout: REMOVE_MS }, err => (err ? reject(err) : resolve()));
+    });
+}
+
+/* Whether the agents' folder is a folder of its own, and not a link the agents put in its place to lead the node elsewhere. */
+export function plainFolder(path: string): boolean {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /* What the folder of an agent who works no more on the node came to: it went, with what it took; it stays, with why; or it
    was not due. */
 export type GoneFolder = { removed: true; bytes: number } | { removed: false; stay: FolderStay | null } | null;
 
 /* Takes away the whole folder of an agent who has had no turn on the node for long enough, once nothing of it runs here and
    everything in it is on a remote, checked once more after it is measured. It is moved aside in one step right after the
-   last look, so a turn that comes next starts in a new folder, and then removed. */
-export async function goneFolder(agents: string, agent: string, run: CloneRun, idle: Idle): Promise<GoneFolder> {
+   last look, so a turn that comes next starts in a new folder, and then removed. What could not be removed yet stays aside
+   for the next pass. */
+export async function goneFolder(agents: string, agent: string, run: CloneRun, idle: Idle, remove: Remove): Promise<GoneFolder> {
   if (!free(idle, agent)) return null;
   const agentDir = join(agents, agent);
   const first = await folderStay(agentDir, run);
   if (first) return { removed: false, stay: first };
   const bytes = await folderBytes(agentDir).catch(() => 0);
   const stay = await folderStay(agentDir, run);
-  if (stay || !free(idle, agent)) return { removed: false, stay };
+  if (stay || !free(idle, agent) || !plainFolder(agents)) return { removed: false, stay };
   const aside = join(agents, `.gone-${agent}-${Date.now()}`);
   renameSync(agentDir, aside);
-  await rm(aside, { recursive: true, force: true });
-  return { removed: true, bytes };
+  return { removed: true, bytes: await remove(aside).then(() => bytes, () => 0) };
 }
 
-/* Removes what a pass that stopped halfway left moved aside, and says how many bytes that freed. */
-export async function sweepGone(agents: string): Promise<number> {
+/* Removes what a pass that stopped halfway, or could not remove, left moved aside, and says how many bytes that freed. */
+export async function sweepGone(agents: string, remove: Remove): Promise<number> {
   let freed = 0;
   for (const name of (await readdir(agents).catch(() => [] as string[])).filter(entry => entry.startsWith('.gone-'))) {
     const path = join(agents, name);
-    freed += await folderBytes(path).catch(() => 0);
-    await rm(path, { recursive: true, force: true });
+    const bytes = await folderBytes(path).catch(() => 0);
+    freed += await remove(path).then(() => bytes, () => 0);
   }
   return freed;
 }
