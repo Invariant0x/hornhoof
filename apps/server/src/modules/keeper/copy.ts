@@ -785,6 +785,10 @@ export class CopyMaker {
     const known = elsewhere ? null : this.broken(order, 0);
     const stopped = sub && !known ? await this.stoppedFor(sql, sub) : 0;
     if (!sub || !sub.enabled || stopped > 0) this.haltedAt = this.now();
+    /* A copy that held every table for an hour, with its changes coming in all along, has not been failing: the attempts
+       given up before it count no more. An hour that ends while they stand still clears nothing, or a copy that breaks
+       again and again would never be parked. */
+    if (this.kept.given > 0 && this.kept.readyAt !== null && this.now() - Math.max(Date.parse(this.kept.readyAt), this.haltedAt ?? 0) >= STABLE_MS) this.keep({ given: 0 });
     const why = elsewhere ? (elsewhere.moved ? MOVED : null) : (known ?? this.broken(order, sub ? stopped : ENABLE_FOR_MS));
     if (why) return this.broke(why, order);
     if (!sub || stopped > 0) {
@@ -792,9 +796,6 @@ export class CopyMaker {
       this.said = this.stopped(free !== null && free < DISK_FULL ? 'disk_full' : 'apply', at);
       return;
     }
-    /* A copy that held every table and followed for an hour with no stop has not been failing: the attempts given up
-       before it count no more. An hour that ends while its changes stand still clears nothing. */
-    if (this.kept.given > 0 && this.kept.readyAt !== null && this.now() - Math.max(Date.parse(this.kept.readyAt), this.haltedAt ?? 0) >= STABLE_MS) this.keep({ given: 0 });
     if (!this.kept.old) {
       this.said = { state: 'ready', progress: null, error: null, at, name: this.name(), old: null };
       return;
