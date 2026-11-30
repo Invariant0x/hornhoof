@@ -240,6 +240,27 @@ describe('a test run', () => {
     expect(JSON.parse((await call('test_run', { run: 1 })).text)).toMatchObject({ parts: [{ status: 'passed', machine: 'dev-mac', ranAgain: ['ann-pc restarted and lost it'] }] });
   });
 
+  /* #2295: Hornhoof's update cuts the machine check slot a part runs in, and its node ends the part as stopped, which nobody
+     asked for; a stop a person or the author asked for stays a stop (above). */
+  it('runs a part again that its node stopped though nobody asked, as when Hornhoof restarted for its update, and says so', async () => {
+    const c = await company();
+    const ivan = await c.machine(c.ceo, 'dev-mac');
+    const { call } = await c.turn(c.bruno);
+    await call('run_tests', { branch: 'main', command: 'make test' });
+    const cut = await nextOf(ivan.node, 'tests.run');
+    ivan.node.send(done(cut, { ok: false, exitCode: null, error: 'cancelled', log: 'Stopped.\n' }));
+    await nextOf(ivan.node, 'tests.ack');
+    const [part] = await c.db.select().from(testParts);
+    expect(part).toMatchObject({ part: 1, status: expect.stringMatching(/^(queued|running)$/) });
+    expect(part!.id).not.toBe(cut.partId);
+    expect(await c.wokeWith(c.bruno.id)).toBeNull();
+    const again = await nextOf(ivan.node, 'tests.run');
+    expect(again).toMatchObject({ partId: part!.id, command: 'make test' });
+    ivan.node.send(done(again));
+    await until(async () => (await c.wokeWith(c.bruno.id)) !== null);
+    expect(await c.wokeWith(c.bruno.id)).toMatch(/Test run 1 passed[\s\S]*It ran again after dev-mac stopped it though nobody asked\./);
+  });
+
   it('keeps a part through a 60-second disconnect and accepts its result after return', async () => {
     const c = await company();
     const ivan = await c.machine(c.ceo, 'dev-mac');
