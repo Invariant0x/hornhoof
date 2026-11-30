@@ -236,8 +236,9 @@ const LEFT_BEHIND_MS = 30_000;
 /* A sweep still running, so the next one does not queue its turns a second time. */
 const sweeping = new WeakSet<Ctx>();
 
-/* Queues the turns that moves kept and nobody queued, as after a server stopped between the two. */
-export async function wakeLeftBehind(ctx: Ctx, now = new Date()): Promise<number> {
+/* Queues the turns that moves kept and nobody queued, as after a server stopped between the two. With no time given, it
+   counts by the server's clock. */
+export async function wakeLeftBehind(ctx: Ctx, now = new Date(ctx.clock())): Promise<number> {
   if (sweeping.has(ctx)) return 0;
   sweeping.add(ctx);
   try {
