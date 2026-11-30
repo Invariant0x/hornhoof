@@ -112,6 +112,7 @@ async function stand(over: { diskFree?: number; reportedAgoMs?: number; mac?: (c
   onTestFinished(() => void [control, files].forEach(folder => rmSync(folder, { recursive: true, force: true })));
   const { app, db } = await appOn(client, { HORNHOOF_CONTROL_DIR: control, HORNHOOF_MACHINE_ID: SERVER_NET, FILES_DIR: files });
   writeKeeperState(control, { mode: 'lead', at: new Date().toISOString(), link: null, doors: { [MAC_NET]: PORT } });
+  await app.ready();
   const benches = workbenches();
   const peers = { open: (_port: number, label: string): Promise<MergeSource> => pgliteSource(mac.client, label) };
   const merger = new Merger(app.ctx, { list: async () => [], open: async () => Promise.reject(new Error('no kept database here')), drop: async () => undefined }, { peers, workbenches: benches.all });
@@ -124,7 +125,8 @@ async function stand(over: { diskFree?: number; reportedAgoMs?: number; mac?: (c
     },
     merge: async () => (await query<{ status: string; error: string | null; counts: Record<string, unknown> | null }>(db, sql`SELECT status, error, counts FROM net.merges`))[0]!,
     titles: async () => (await query<{ title: string }>(db, sql`SELECT title FROM public.tasks ORDER BY number`)).map(row => row.title),
-    departmentsOf: async () => (await query<{ code: string }>(db, sql`SELECT role_code AS code FROM public.departments ORDER BY position`)).map(row => row.code),
+    /* The departments but Operations, which a server that starts gives each company that lacks it. */
+    departmentsOf: async () => (await query<{ code: string }>(db, sql`SELECT role_code AS code FROM public.departments WHERE role_code <> 'OPS' ORDER BY position`)).map(row => row.code),
     /* What the Mac's database says of its own version and of its company's tasks. */
     macSays: async () => (await mac.client.query<{ migrations: number; added: number; tasks: number }>(
       `SELECT (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS migrations,
