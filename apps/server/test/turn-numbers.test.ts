@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { companies, departments, taskEvents, tasks, turns } from '../src/db/schema.js';
 import { nextTurnNumber } from '../src/modules/tasks/numbers.js';
+import { findingTurnReport } from '../src/modules/tasks/review-findings.js';
 import { ensureOpenTurn } from '../src/modules/tasks/turn-department.js';
 import { createRoute } from '../src/modules/tasks/echelons-store.js';
 import { developmentStages } from './templates-once.js';
@@ -125,6 +126,21 @@ describe('a turn named by its number', () => {
     expect([await read(c.dev.id), await read(c.sales.id)].map(r => [r.turn.title, r.reviewFindings.current.status])).toEqual([['Dev five', 'recorded'], ['Sales five', 'unavailable']]);
     const screen = async (department: string) => (await c.get(c.ceoToken, `/api/departments/${department}/pipeline?turn=5`)).json().report.turn.title as string;
     expect([await screen(c.dev.id), await screen(c.sales.id)]).toEqual(['Dev five', 'Sales five']);
+  });
+
+  it('reads no findings as one turn where removed departments both had the number', async () => {
+    const c = await company();
+    const removed = async (title: string, minutes: number) => {
+      const turn = await seed(c, c.design.id, 9, 'closed', minutes, title);
+      await c.db.update(turns).set({ departmentId: null }).where(eq(turns.id, turn.id));
+      return turn;
+    };
+    const one = await removed('Design nine', 0);
+    await c.db.insert(tasks).values({ companyId: c.companyId, number: 91, turnId: one.id, departmentId: null, title: 'Gone work', brief: '', body: '', status: 'done', closedAt: new Date() });
+    expect(await findingTurnReport(c.db, c.companyId, null, 9)).toMatchObject({ status: 'recorded' });
+    await removed('Sales nine', 1);
+    await expect(findingTurnReport(c.db, c.companyId, null, 9)).rejects.toMatchObject({ status: 409 });
+    expect(await findingTurnReport(c.db, c.companyId, c.dev.id, 9)).toMatchObject({ status: 'recorded' });
   });
 });
 

@@ -122,9 +122,12 @@ function submittedForVerdict(source: Event, verdict: Event): boolean {
   return candidate.success && candidate.data.id === verdict.data.candidateId;
 }
 
-/* A turn is named by its department and number; a closed turn of a department that was removed has none. */
+/* A turn is named by its department and number; a closed turn of a department that was removed has none, so the turns of
+   two removed departments can share a number, which then names no one turn and is refused rather than read as one. */
 export async function findingTurnReport(db: Reader, companyId: string, departmentId: string | null, number: number): Promise<TurnFindingReport> {
   const department = departmentId ? eq(turns.departmentId, departmentId) : isNull(turns.departmentId);
+  const named = await db.select(idOnly(turns)).from(turns).where(and(eq(turns.companyId, companyId), department, eq(turns.number, number)));
+  if (named.length > 1) throw refuse(409, 'turn_unknown', `Turn ${number} is not one turn: several departments that were removed had it.`);
   const rows = await db.select(idOnly(tasks)).from(tasks).innerJoin(turns, eq(turns.id, tasks.turnId)).where(and(eq(tasks.companyId, companyId), department, eq(turns.number, number)));
   const events = await reviewEvents(db, rows.map(row => row.id));
   if (hasUnattestedVerdict(events)) return { status: 'unavailable', reason: 'finding-provenance-unavailable', uniqueReported: null, uniqueConfirmed: null, review: null, security: null, cleanup: null, byVendor: [], issues: [] };
