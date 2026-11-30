@@ -56,6 +56,28 @@ function machine(options: Partial<ConstructorParameters<typeof WarmServices>[0]>
 
 const signal = () => new AbortController().signal;
 
+/* A process of the machine that is not this node, alive until the test ends; born: when the system says it was, as the
+   node reads it where the system tells. */
+function otherProcess(): number {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  cleanups.push(() => { child.kill('SIGKILL'); });
+  return child.pid!;
+}
+const born = (pid: number) => { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]!; };
+const noProc = !existsSync('/proc/self/stat');
+
+/* A machine whose service ran once and was left down, with its folder of the node's records. */
+async function ranBefore(readyMs = 30_000) {
+  const repo = repository(), m = machine({ readyMs: 30_000 });
+  await (await m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-before', signal()))!.drop();
+  const home = dirname(m.state());
+  await m.warm.close({ stopServices: true });
+  const warm = new WarmServices({ root: m.root, user: null, sweepMs: 0, readyMs });
+  cleanups.push(() => warm.close({ stopServices: true }));
+  const run = (signalled = signal()) => warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-after', signalled);
+  return { ...m, home, run };
+}
+
 describe('warm test services (#2091)', () => {
   it.skipIf(process.getuid?.() !== 0)('runs with a separate job uid and keeps supervisor records private', async () => {
     const repo = repository();
@@ -167,8 +189,59 @@ describe('warm test services (#2091)', () => {
   it('fails a run whose service does not answer in time, and makes no piece of it', async () => {
     const never = { program: process.execPath, args: ['-e', 'process.exit(1)'], cwd: '.' };
     const repo = repository(declaration({ ready: never })), m = machine({ readyMs: 300 });
-    await expect(m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal())).rejects.toThrow(/db did not answer within 0\.3 s/);
+    await expect(m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal())).rejects.toThrow(/db did not answer within 0\.3 s\. Its ready check: exit 1\./);
     expect(m.pieces()).toEqual([]);
+  });
+
+  it('says why a service did not answer: what its ready check said, and what it wrote as it started', async () => {
+    const start = { program: process.execPath, args: ['-e', 'console.error("no database program here"); process.exit(1)'], cwd: '.' };
+    const ready = { program: process.execPath, args: ['-e', 'console.error("nothing listens"); process.exit(2)'], cwd: '.' };
+    const repo = repository(declaration({ start, ready })), m = machine({ readyMs: 3_000 });
+    await expect(m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal()))
+      .rejects.toThrow(/db did not answer within 3 s\. Its ready check: nothing listens\. Its log ends: [\s\S]*no database program here/);
+  });
+
+  it('says a service whose program is not there could not start', async () => {
+    const repo = repository(declaration({ start: { program: 'hh-no-such-program', args: [], cwd: '.' } })), m = machine({ readyMs: 1_000 });
+    await expect(m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal()))
+      .rejects.toThrow(/db did not answer within 1 s\..*It could not start: spawn hh-no-such-program ENOENT\./);
+  });
+
+  /* #2230: a node in a container made anew gets the id of the node before it, whose lock stays in the machine's folder. */
+  it('starts a service whose start lock names its own id, left by the node before it', async () => {
+    const m = await ranBefore();
+    writeFileSync(join(m.home, 'supervisor'), String(process.pid));
+    expect((await m.run())?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect(m.lines('starts')).toHaveLength(2);
+  });
+
+  it.skipIf(noProc)('starts a service whose start lock names an id another process has since taken', async () => {
+    const m = await ranBefore(), other = otherProcess();
+    writeFileSync(join(m.home, 'supervisor'), `${other} 1`);
+    expect((await m.run())?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect(m.lines('starts')).toHaveLength(2);
+  });
+
+  const locks: [string, (pid: number) => string][] = [['an id alone, as a node before this one writes it', pid => String(pid)]];
+  if (!noProc) locks.push(['its id and birth', pid => `${pid} ${born(pid)}`]);
+  it.each(locks)('leaves the start to a live process whose lock holds %s, and names it', async (_what, written) => {
+    const m = await ranBefore(500), other = otherProcess(), lock = join(m.home, 'supervisor');
+    writeFileSync(lock, written(other));
+    await expect(m.run()).rejects.toThrow(new RegExp(`db did not answer within 0\\.5 s\\..*Process ${other} holds its start`));
+    expect(m.lines('starts')).toHaveLength(1);
+    expect(readFileSync(lock, 'utf8')).toBe(written(other));
+  });
+
+  it('waits for a live process that holds a build, and builds what a lock of its own id left unbuilt', async () => {
+    const m = await ranBefore(), builds = join(m.home, 'builds');
+    const done = readdirSync(builds).find(name => name.endsWith('.done'))!, lock = join(builds, done.replace(/done$/, 'lock'));
+    rmSync(join(builds, done));
+    writeFileSync(lock, String(otherProcess()));
+    await expect(m.run(AbortSignal.timeout(3_000))).rejects.toThrow();
+    expect(m.lines('builds')).toHaveLength(1);
+    writeFileSync(lock, String(process.pid));
+    expect((await m.run(AbortSignal.timeout(20_000)))?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect(m.lines('builds')).toHaveLength(2);
   });
 
   it('sweeps the piece of a run whose node was killed, and keeps live pieces and what is not its own', async () => {
@@ -187,6 +260,17 @@ describe('warm test services (#2091)', () => {
     expect(await m.warm.sweep()).toBe(1);
     expect(m.pieces()).toEqual([live!.env.FAKE_PIECE]);
     expect(m.lines('dropped')).toEqual([orphan]);
+  });
+
+  it.skipIf(noProc)('sweeps the piece of an owner whose id another process has since taken', async () => {
+    const repo = repository(), m = machine();
+    const piece = await m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal());
+    const record = join(dirname(m.state()), 'owners', piece!.env.FAKE_PIECE!), other = otherProcess();
+    writeFileSync(record, JSON.stringify({ pid: other, born: born(other), owner: 'lease-1' }));
+    expect(await m.warm.sweep()).toBe(0);
+    writeFileSync(record, JSON.stringify({ pid: other, born: '1', owner: 'lease-1' }));
+    expect(await m.warm.sweep()).toBe(1);
+    expect(m.pieces()).toEqual([]);
   });
 
   it('sweeps on start what a node before it left on the machine', async () => {

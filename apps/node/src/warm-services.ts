@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, chownSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
 import type { Command } from '@hornhoof/protocol';
 import type { JobUser } from './isolation.js';
-import { declaringRepository, readWarmServices, servicesNeeded, type WarmService } from './warm-declaration.js';
+import { declaringRepository, filesBelow, globBase, readWarmServices, servicesNeeded, type WarmService } from './warm-declaration.js';
 
 /* The test services repositories declare, kept warm once for the machine, and a piece of each for one run (#2091). The
    machine keeps a folder for each service, as its declaration names it; whichever node finds it down starts it, and the one
@@ -28,7 +28,8 @@ type Ran = { code: number | null; stdout: string; stderr: string };
 /* Where a service is kept on the machine: home, the node's own records of it, and state within it, the service's own folder,
    which its commands write as the agent's user; and the repository its commands run in, the one that asked for it last. */
 type Kept = { service: WarmService; home: string; state: string; repository: string };
-type Started = { child: ChildProcess; stopping: boolean; since: number };
+type Started = { child: ChildProcess; stopping: boolean; since: number; failed?: string };
+type Holder = { pid: number; born: string | undefined };
 
 const RESTART_MAX_MS = 30_000;
 const digestOf = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -42,45 +43,54 @@ function alive(pid: number): boolean {
 
 const withPlaces = (args: readonly string[], places: Record<string, string>) => args.map(arg => arg.replace(/\{(state|digest|piece)\}/g, (all, name: string) => places[name] ?? all));
 
-/* A file no other process may take while its owner lives, or null while one does. */
+/* When the system says a process was born, in its ticks since the machine started, or '' where it does not tell. An id comes
+   back, as to the node of a container made anew; an id and a birth are one process. */
+function bornAt(pid: number): string {
+  try { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] ?? ''; }
+  catch { return ''; }
+}
+
+/* Whether the process a record names is still there; by its id alone where its birth is not recorded or not told. */
+function runs(pid: number, born: string | undefined): boolean {
+  if (!alive(pid)) return false;
+  const now = bornAt(pid);
+  return !born || !now || born === now;
+}
+
+/* The process a lock names. */
+function holderOf(path: string): Holder {
+  const [pid, born] = readFileSync(path, 'utf8').trim().split(' ');
+  return { pid: Number(pid), born };
+}
+
+/* A lock no other process may take while the one it names lives; false while one does. A process asks only for what it does
+   not hold, so a lock that names its own id was left by an earlier process with that id (#2230). */
 function claim(path: string): boolean {
   for (let tries = 0; tries < 2; tries++) {
     try {
       const fd = openSync(path, 'wx', 0o600);
-      writeFileSync(fd, String(process.pid)); closeSync(fd);
+      writeFileSync(fd, `${process.pid} ${bornAt(process.pid)}`); closeSync(fd);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const owner = Number(readFileSync(path, 'utf8').trim());
-      if (owner && alive(owner)) return false;
+      const held = holderOf(path);
+      if (held.pid && held.pid !== process.pid && runs(held.pid, held.born)) return false;
       rmSync(path, { force: true });
     }
   }
   return false;
 }
 
+/* Why a declared command failed: the end of what it said, or its code. */
+const why = (ran: Ran) => ran.stderr.trim().slice(-500) || `exit ${ran.code}`;
+
 /* The files of the build's inputs, by their path in the repository: a glob is read only below the folders before it, and
    one that names a file with no pattern is that file. */
 function inputFiles(repository: string, globs: readonly string[]): string[] {
-  const found = new Set<string>();
-  const take = (path: string) => {
-    const rel = relative(repository, path).split(sep).join('/');
-    if (globs.some(glob => matchesGlob(rel, glob))) found.add(rel);
-  };
-  const walk = (dir: string) => {
-    if (!existsSync(dir)) return;
-    if (!statSync(dir).isDirectory()) { take(dir); return; }
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === '.git' || entry.name === 'node_modules') continue;
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) take(path);
-    }
-  };
-  for (const base of new Set(globs.map(glob => glob.split('/').filter((_p, i, all) => !all.slice(0, i + 1).some(part => /[*?[{]/.test(part))).join('/')))) walk(join(repository, base));
-  return [...found].sort();
+  const found = [...new Set(globs.map(globBase))].flatMap(base => filesBelow(join(repository, base)))
+    .map(path => relative(repository, path).split(sep).join('/')).filter(file => globs.some(glob => matchesGlob(file, glob)));
+  return [...new Set(found)].sort();
 }
-
 
 export class WarmServices {
   private readonly started = new Map<string, Started>();
@@ -223,15 +233,15 @@ export class WarmServices {
   }
 
   private own(kept: Kept, piece: string, owner: string): void {
-    writeFileSync(join(kept.home, 'owners', piece), JSON.stringify({ pid: process.pid, owner }));
+    writeFileSync(join(kept.home, 'owners', piece), JSON.stringify({ pid: process.pid, born: bornAt(process.pid), owner }));
     const pieces = this.owned.get(owner) ?? new Set<string>();
     pieces.add(`${kept.home}\0${piece}`); this.owned.set(owner, pieces);
   }
 
   private ownerLives(kept: Kept, piece: string): boolean {
     try {
-      const { pid, owner } = JSON.parse(readFileSync(join(kept.home, 'owners', piece), 'utf8')) as { pid: number; owner: string };
-      if (pid !== process.pid) return alive(pid);
+      const { pid, born, owner } = JSON.parse(readFileSync(join(kept.home, 'owners', piece), 'utf8')) as { pid: number; born?: string; owner: string };
+      if (pid !== process.pid) return runs(pid, born);
       return this.owned.get(owner)?.has(`${kept.home}\0${piece}`) ?? false;
     } catch { return false; }
   }
@@ -241,13 +251,13 @@ export class WarmServices {
     pieces?.delete(`${kept.home}\0${piece}`);
     if (pieces && !pieces.size) this.owned.delete(owner);
     const ran = await this.run(kept, kept.service.piece.drop, { piece }, STEP_MS);
-    if (ran.code !== 0) throw new Error(`${kept.service.id} could not drop ${piece}: ${ran.stderr.trim().slice(-500) || `exit ${ran.code}`}.`);
+    if (ran.code !== 0) throw new Error(`${kept.service.id} could not drop ${piece}: ${why(ran)}.`);
     rmSync(join(kept.home, 'owners', piece), { force: true });
   }
 
   private async create(kept: Kept, digest: string, piece: string, signal: AbortSignal): Promise<Record<string, string>> {
     const ran = await this.run(kept, kept.service.piece.create, { digest, piece }, STEP_MS, signal);
-    if (ran.code !== 0) throw new Error(`${kept.service.id} could not make a piece: ${ran.stderr.trim().slice(-500) || `exit ${ran.code}`}.`);
+    if (ran.code !== 0) throw new Error(`${kept.service.id} could not make a piece: ${why(ran)}.`);
     const env: Record<string, string> = {};
     for (const line of ran.stdout.split('\n').filter(Boolean)) {
       const at = line.indexOf('='), name = line.slice(0, at);
@@ -267,22 +277,35 @@ export class WarmServices {
   }
 
   private async bringUp(kept: Kept, signal: AbortSignal): Promise<void> {
-    if (!kept.service.start || await this.answers(kept)) return;
+    if (!kept.service.start) return;
+    let said = await this.ready(kept);
+    if (said.code === 0) return;
     const launched = !this.started.has(kept.home) && claim(join(kept.home, 'supervisor'));
     if (launched) this.launch(kept);
     const readyMs = this.options.readyMs ?? READY_MS, until = Date.now() + readyMs;
     while (Date.now() < until) {
       signal.throwIfAborted();
-      if (await this.answers(kept)) return;
+      said = await this.ready(kept);
+      if (said.code === 0) return;
       await pause(PROBE_MS);
     }
+    const silence = this.silence(kept);
     /* One that never answers is not left running for nothing: the next run starts it again. */
     if (launched) await this.stopService(kept.home);
-    throw new Error(`${kept.service.id} did not answer within ${readyMs / 1000} s.`);
+    throw new Error(`${kept.service.id} did not answer within ${readyMs / 1000} s. Its ready check: ${why(said)}. ${silence}`);
   }
 
-  private async answers(kept: Kept): Promise<boolean> {
-    return (await this.run(kept, kept.service.ready!, {}, STEP_MS)).code === 0;
+  private ready(kept: Kept): Promise<Ran> {
+    return this.run(kept, kept.service.ready!, {}, STEP_MS);
+  }
+
+  /* Where to look when a service does not answer: what it wrote, when this process starts it, else who holds its start. */
+  private silence(kept: Kept): string {
+    const started = this.started.get(kept.home);
+    if (started?.failed) return `It could not start: ${started.failed}.`;
+    if (started) return `Its log ends: ${readFileSync(join(kept.home, 'service.log'), 'utf8').trim().slice(-500) || 'nothing'}`;
+    const lock = join(kept.home, 'supervisor');
+    return existsSync(lock) ? `Process ${holderOf(lock).pid} holds its start.` : 'No process holds its start.';
   }
 
   /* Starts the service for the machine and starts it again whenever it ends, until this process closes. */
@@ -293,7 +316,7 @@ export class WarmServices {
     closeSync(log);
     const started: Started = { child, stopping: false, since: Date.now() };
     this.started.set(kept.home, started);
-    child.once('error', error => this.log(`warm services: ${kept.service.id} could not start: ${error.message}`));
+    child.once('error', error => { started.failed = error.message; this.log(`warm services: ${kept.service.id} could not start: ${error.message}`); });
     child.once('exit', () => {
       if (started.stopping || this.closed) return;
       /* One that keeps ending at once is started again less and less often, up to twice a minute. */
@@ -329,7 +352,7 @@ export class WarmServices {
       if (!claim(lock)) continue;
       try {
         const ran = await this.run(kept, kept.service.build!.command, { digest }, BUILD_MS, signal);
-        if (ran.code !== 0) throw new Error(`${kept.service.id} could not be built: ${ran.stderr.trim().slice(-500) || `exit ${ran.code}`}.`);
+        if (ran.code !== 0) throw new Error(`${kept.service.id} could not be built: ${why(ran)}.`);
         writeFileSync(done, '');
       } finally { rmSync(lock, { force: true }); }
     }

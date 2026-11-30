@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { Command, RepositoryPath } from '@hornhoof/protocol';
 import { z } from 'zod';
@@ -23,7 +23,7 @@ export const WarmService = z.strictObject({
   /* One run's own piece, {piece}, made from the build of the run's own inputs. create prints the variables the run gets, one
      NAME=value a line, of those env names; list prints the pieces there are, one a line. */
   piece: z.strictObject({ create: Command, drop: Command, list: Command, env: z.array(EnvName).min(1).max(16) }),
-  /* The runs that need it: of one of these programs, with a test file of these, or with none in a folder that has them. */
+  /* The runs that need it: of one of these programs, that take a test file of these, or name none in a folder that has them. */
   uses: z.strictObject({ programs: z.array(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)).min(1).max(64), files: Globs.min(1), without: Globs.optional() }),
 });
 export type WarmService = z.infer<typeof WarmService>;
@@ -61,29 +61,79 @@ function program(command: readonly string[]): { name: string; rest: readonly str
   return null;
 }
 
-const inRepository = (path: string) => path !== '' && !path.startsWith('..') && !path.startsWith(sep);
 const toPosix = (path: string) => path.split(sep).join('/');
 const matches = (path: string, globs: readonly string[] | undefined) => (globs ?? []).some(glob => matchesGlob(path, glob));
 /* Where a glob's files are: the folders before its first pattern. */
-const globBase = (glob: string) => glob.split('/').filter((_part, i, parts) => !parts.slice(0, i + 1).some(part => /[*?[{]/.test(part))).join('/');
+export const globBase = (glob: string) => glob.split('/').filter((_part, i, parts) => !parts.slice(0, i + 1).some(part => /[*?[{]/.test(part))).join('/');
 
-/* Whether a run in cwd of these words needs the service. A word that names a file counts for it when it is one of the
-   service's test files, and against it when it is not; a word that only filters, as a part of a name does, cannot show the
-   run keeps off the service's files, so it needs it. With no file named, a run in a folder that has some of them needs it. */
-function usesService(service: WarmService, repository: string, cwd: string, words: readonly string[]): boolean {
-  const here = toPosix(relative(repository, cwd));
-  const named = words.filter(word => !word.startsWith('-') && !['run', 'watch', 'test', 'related'].includes(word));
-  if (!named.length) return service.uses.files.some(glob => { const base = globBase(glob); return here === '' || base === here || base.startsWith(`${here}/`) || here.startsWith(`${base}/`); });
-  return named.some(word => {
-    const path = toPosix(relative(repository, resolve(cwd, word)));
-    if (!inRepository(path) || !existsSync(join(repository, path))) return true;
-    return matches(path, service.uses.files) && !matches(path, service.uses.without);
+/* Every file below a path, or the path itself when it is a file; none of .git or node_modules. */
+export function filesBelow(path: string): string[] {
+  const found = statSync(path, { throwIfNoEntry: false });
+  if (!found) return [];
+  if (!found.isDirectory()) return [path];
+  return readdirSync(path, { withFileTypes: true }).flatMap(entry => {
+    if (entry.name === '.git' || entry.name === 'node_modules') return [];
+    const below = join(path, entry.name);
+    if (entry.isDirectory()) return filesBelow(below);
+    return entry.isFile() ? [below] : [];
   });
+}
+
+/* A test program's options that name the folder its files are in, and those whose next word is their own value, as a test's
+   name, a config, a project or a count: never a file the run takes. */
+const ROOTS = new Set(['--root', '-r', '--dir']);
+const VALUED = new Set(['-t', '--testNamePattern', '-g', '--grep', '-k', '-c', '--config', '-p', '--project', '--reporter', '--reporters', '--outputFile', '--output',
+  '--exclude', '--environment', '--mode', '--pool', '--shard', '-j', '--workers', '--maxWorkers', '--maxConcurrency', '--bail', '--retry', '--retries', '--timeout', '--testTimeout', '--hookTimeout',
+  '-m', '--maxfail', '--tb']);
+const SUBCOMMANDS = new Set(['run', 'watch', 'dev', 'test', 'related', 'list', 'bench']);
+
+/* The folder an option of a run names, '' for the run's own, and the words that pick test files in it, each without the line
+   it picks. A related run's words are sources, whose tests only the program knows. */
+function picks(words: readonly string[]): { root: string; named: string[] } {
+  const named: string[] = [];
+  let root = '';
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (!word.startsWith('-')) { named.push(word); continue; }
+    const [option, joined] = word.split('=', 2) as [string, string?];
+    if (ROOTS.has(option)) root = joined ?? words[++i] ?? '';
+    else if (joined === undefined && VALUED.has(option)) i++;
+  }
+  return { root, named: testWords(named) };
+}
+
+/* Of a run's words that are no options, those that pick test files: past its subcommand, each without its line. */
+function testWords(words: readonly string[]): string[] {
+  const related = words[0] === 'related';
+  const rest = SUBCOMMANDS.has(words[0] ?? '') ? words.slice(1) : words;
+  return related ? [] : rest.map(word => word.replace(/(?::\d+)+$/, ''));
+}
+
+/* The repository's files the words pick, as Vitest reads a word: the file or folder it names, else each file below the run's
+   folder whose path from there has it. A word that is neither, as the value of an option not known here, picks none. */
+function pickedFiles(repository: string, folder: string, named: readonly string[]): string[] {
+  const below = (path: string) => relative(repository, path).startsWith('..') ? [] : filesBelow(path);
+  let all: string[] | undefined;
+  return named.flatMap(word => {
+    const path = resolve(folder, word), part = word.toLowerCase();
+    if (existsSync(path)) return below(path);
+    return (all ??= below(folder)).filter(file => toPosix(relative(folder, file)).toLowerCase().includes(part));
+  }).map(file => toPosix(relative(repository, file)));
+}
+
+/* Whether a run needs the service: it takes one of the service's test files, or, with no file picked, its folder, here, has some. */
+function usesService(service: WarmService, here: string, files: readonly string[]): boolean {
+  if (!files.length) return service.uses.files.some(glob => { const base = globBase(glob); return here === '' || base === here || base.startsWith(`${here}/`) || here.startsWith(`${base}/`); });
+  return files.some(file => matches(file, service.uses.files) && !matches(file, service.uses.without));
 }
 
 /* The services of the declaration a check needs: none for a program none of them names. */
 export function servicesNeeded(declaration: WarmServices, repository: string, cwd: string, command: readonly string[]): WarmService[] {
   const run = program(command);
   if (!run) return [];
-  return declaration.services.filter(service => service.uses.programs.includes(run.name) && usesService(service, repository, cwd, run.rest));
+  const asked = declaration.services.filter(service => service.uses.programs.includes(run.name));
+  if (!asked.length) return [];
+  const { root, named } = picks(run.rest), folder = resolve(cwd, root);
+  const files = pickedFiles(repository, folder, named), here = toPosix(relative(repository, folder));
+  return asked.filter(service => usesService(service, here, files));
 }
