@@ -37,8 +37,11 @@ describe("the workers of the web app's browser tests", () => {
     expect(await workersOf('playwright.config.ts', '')).toBeUndefined();
   });
 
+  /* Also a config that names its own count, as two, keeps to half of a part of two cores. */
   it.each(CONFIGS)('stay within the part in %s', async path => {
-    const workers = await workersOf(path, '4');
-    expect(typeof workers === 'number' && workers >= 1 && workers <= 2, `workers ${String(workers)}`).toBe(true);
+    for (const [cores, most] of [['4', 2], ['2', 1]] as const) {
+      const workers = await workersOf(path, cores);
+      expect(typeof workers === 'number' && workers >= 1 && workers <= most, `workers ${String(workers)} of ${cores} cores`).toBe(true);
+    }
   });
 });
