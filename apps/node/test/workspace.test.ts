@@ -1,12 +1,15 @@
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import type { ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { runJob, type ProviderAdapter, type RunInput, type RunResult } from '../src/runner.js';
-import { ASKPASS, gitPreparationFailure, prepareRepo, type Git } from '../src/workspace.js';
+import { ASKPASS, GIT_SILENCE_MS, gitPreparationFailure, gitRunner, prepareRepo, realGit, type Git, type GitOptions } from '../src/workspace.js';
+import { deferred } from '../../../test-support/deferred.mjs';
+import { eventually } from '../../../test-support/eventually.mjs';
 import { listenIn } from '../../../test-support/ports.mjs';
 
 const AGENT = '7d3c2a10-0000-4000-8000-000000000001';
@@ -39,7 +42,7 @@ const NOTED = ['config', '--local', '--get', 'hornhoof.username'];
 const originAnswer = (args: string[], origin: string): string => args.join(' ') === 'remote get-url origin' ? origin : '';
 
 function fakeGit(origin = REPO.url) {
-  const calls: { args: string[]; cwd: string; env: NodeJS.ProcessEnv; user: unknown }[] = [];
+  const calls: ({ args: string[] } & GitOptions)[] = [];
   const git: Git = async (args, opts) => {
     calls.push({ args, ...opts });
     if (args[0] === 'clone') mkdirSync(join(args.at(-1)!, '.git'), { recursive: true });
@@ -86,7 +89,9 @@ describe("an agent's folder and its repository", () => {
     const folder = join(dir, 'work', 'agents', AGENT);
     expect(done.ok).toBe(true);
     /* With no author named, it looks only whether it set one before. */
-    expect(calls.map(c => c.args)).toEqual([['clone', '--quiet', '--branch', 'release', '--', REPO.url, join(folder, 'shop')], NOTED]);
+    expect(calls.map(c => c.args)).toEqual([['clone', '--progress', '--branch', 'release', '--', REPO.url, join(folder, 'shop')], NOTED]);
+    /* The clone may take as long as it goes on; the turn's stop calls it off. */
+    expect(calls.map(c => [c.watched ?? false, c.signal instanceof AbortSignal])).toEqual([[true, true], [false, false]]);
     expect(calls.flatMap(c => c.args).join(' ')).not.toContain(TOKEN);
     expect(calls[0]!.env).toMatchObject({ GIT_ASKPASS: ASKPASS, HH_GIT_PASSWORD: TOKEN, HH_GIT_HOST: 'github.com', GIT_TERMINAL_PROMPT: '0' });
     expect(calls[0]!.env.NODE_KEY).toBeUndefined();
@@ -284,5 +289,130 @@ describe('with real git', () => {
     writeFileSync(join(work, 'shop', 'draft.txt'), 'work in progress');
     await prepareRepo(work, repo, { user: null, home: null });
     expect(existsSync(join(work, 'shop', 'draft.txt'))).toBe(true);
+  });
+});
+
+const MINUTE = 60_000;
+
+/* A git process the test drives: what it prints, how it ends, and the signals it was sent. */
+function drivenGit() {
+  const stdout = new PassThrough(), stderr = new PassThrough();
+  const signals: NodeJS.Signals[] = [];
+  let end!: (how: { code: number | null; signal: NodeJS.Signals | null }) => void;
+  const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(done => { end = done; });
+  const git = gitRunner(() => ({ stdout, stderr, signal: name => void signals.push(name), ended }));
+  const run = (over: Partial<GitOptions> = {}, args = ['clone', '--progress', '--', 'https://github.com/acme/shop.git', 'shop']) => {
+    const result = git(args, { cwd: '/', env: {}, user: null, ...over });
+    return { result, failure: result.then(() => '', (err: unknown) => (err as Error).message) };
+  };
+  const print = async (text: string) => {
+    stderr.write(text);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  return { run, print, end, signals };
+}
+
+function fakeTime(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+}
+
+describe("the node's git", () => {
+  it('lets a long clone go on while it prints its progress', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { result } = driven.run({ watched: true });
+    for (let percent = 10; percent <= 60; percent += 10) {
+      await vi.advanceTimersByTimeAsync(GIT_SILENCE_MS - MINUTE);
+      await driven.print(`Receiving objects:  ${percent}% (${percent}/100)\r`);
+    }
+    expect(driven.signals).toEqual([]);
+    driven.end({ code: 0, signal: null });
+    await expect(result).resolves.toBe('');
+  });
+
+  it('stops a clone that says nothing for 10 minutes, with how long it ran and its last lines', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { failure } = driven.run({ watched: true });
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    await driven.print("Cloning into 'shop'...\nReceiving objects:  10% (1/10)\rReceiving objects:  45% (4/10)\r");
+    await vi.advanceTimersByTimeAsync(GIT_SILENCE_MS - 1);
+    expect(driven.signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(driven.signals).toEqual(['SIGTERM']);
+    driven.end({ code: null, signal: 'SIGTERM' });
+    expect(await failure).toBe("Git clone preparation failed (no output for 10 min, so it was stopped by SIGTERM after 12 min): Cloning into 'shop'...\nReceiving objects:  45% (4/10)");
+    /* It ends the processes that did not leave on the first signal. */
+    expect(driven.signals).toEqual(['SIGTERM', 'SIGKILL']);
+  });
+
+  it('kills a stopped git that does not leave', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { failure } = driven.run({ watched: true });
+    await vi.advanceTimersByTimeAsync(GIT_SILENCE_MS + MINUTE);
+    expect(driven.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    driven.end({ code: null, signal: 'SIGKILL' });
+    expect(await failure).toContain('git printed nothing');
+  });
+
+  it('keeps the 5 minute limit for a command that prepares nothing, whatever it prints', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { failure } = driven.run({}, ['status', '--porcelain']);
+    await vi.advanceTimersByTimeAsync(4 * MINUTE);
+    await driven.print('still looking\n');
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(driven.signals).toEqual(['SIGTERM']);
+    driven.end({ code: null, signal: 'SIGTERM' });
+    expect(await failure).toBe('Git status preparation failed (stopped by SIGTERM at its 5 min limit): still looking');
+  });
+
+  it('says the signal and how long git ran when something else kills it', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { failure } = driven.run({ watched: true });
+    await vi.advanceTimersByTimeAsync(5 * MINUTE + 2_000);
+    driven.end({ code: null, signal: 'SIGKILL' });
+    expect(await failure).toBe('Git clone preparation failed (killed by SIGKILL after 5 min 2 s, no exit code): git printed nothing.');
+    expect(driven.signals).toEqual([]);
+  });
+
+  it('hides the token in what git printed, also where it comes in pieces', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { failure } = driven.run({ watched: true, env: { HH_GIT_PASSWORD: TOKEN } });
+    await driven.print(`fatal: bad token ${TOKEN.slice(0, 7)}`);
+    await driven.print(`${TOKEN.slice(7)} was refused\n`);
+    driven.end({ code: 128, signal: null });
+    expect(await failure).toBe('Git clone preparation failed (exit code 128 after 0 s): fatal: bad token [hidden] was refused');
+  });
+
+  it('gives the exit code and what a real git said', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-git-'));
+    const failed = realGit(['clone', '--progress', '--', join(dir, 'none.git'), join(dir, 'shop')], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, user: null, watched: true });
+    await expect(failed).rejects.toThrow(/^Git clone preparation failed \(exit code 128 after \d+ s\): [^]*none\.git' does not exist/);
+  });
+
+  it.runIf(process.platform === 'linux')('calls off a clone with every process git started for it', async () => {
+    const asked = deferred();
+    const server = createServer(() => { asked.resolve(); });
+    const port = await listenIn(server, '127.0.0.1');
+    onTestFinished(() => { server.closeAllConnections(); server.close(); });
+    const url = `http://127.0.0.1:${port}/hanging.git`;
+    /* Every process whose command line names the address. */
+    const processes = () => readdirSync('/proc').filter(name => /^\d+$/.test(name)).filter(pid => {
+      try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(url) && !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'hh-git-'));
+    const stop = new AbortController();
+    const cloning = realGit(['clone', '--progress', '--', url, join(dir, 'shop')], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, user: null, watched: true, signal: stop.signal });
+    await asked.promise;
+    expect(processes().length).toBeGreaterThan(1);
+    stop.abort();
+    await expect(cloning).rejects.toThrow(/called off, stopped by SIGTERM/);
+    await eventually(() => processes().length === 0);
+    expect(existsSync(join(dir, 'shop'))).toBe(false);
   });
 });

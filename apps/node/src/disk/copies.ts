@@ -2,6 +2,9 @@ import { realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { DISK_IGNORED_MAX, type TaskStates } from '@hornhoof/protocol';
+import { agentFs, ownFs } from '../agent-fs.js';
+import { leftCallFolders } from '../call-folder.js';
+import { expireMirrors } from '../call-mirror.js';
 import { closedCopies, standaloneClosedCopy, taskOfTree, treesOf, type ClosedCopy, type CloneRun, type Tree } from '../task-copies.js';
 import { folderBytes, type Cleaner, type ListedCopy, type Stay } from './clean.js';
 import { runDedupeForOwner, type DedupeTarget } from './dedupe.js';
@@ -24,9 +27,23 @@ type Options = {
   owner?: StoreOwner;
   /* When true (disk below threshold), unreferenced CAS entries are pruned immediately instead of waiting for retention. */
   aggressive?: () => boolean;
+  /* The one-shot calls the node runs now, whose folders stay; none given, no call's folder goes here. */
+  runningCalls?: () => ReadonlySet<string>;
+  /* The node's log, which names a call's folder that stays for its work. */
+  log?: (line: string) => void;
 };
 
 const DEPENDENCIES = /(^|\/)node_modules\/$/;
+
+/* Removes as the user whose folders these are, so a link left among them takes the node nowhere that user cannot go. */
+const removeAs = ({ user }: StoreOwner) => async (path: string) => {
+  const fs = user ? agentFs(user) : ownFs;
+  try {
+    await fs.remove(path);
+  } finally {
+    fs.stop();
+  }
+};
 
 const real = (path: string): string | null => {
   try {
@@ -74,9 +91,13 @@ async function treeNodeModules(trees: Tree[], git: CloneRun): Promise<DedupeTarg
    finished and cancelled tasks go once everything in them is on the remote, in every clone of every agent and between turns
    too. One that stays for work on no remote loses only its installed dependencies, and is named for the card. Remaining active
    working copies are measured largest-first for the machine card, and their ignored node_modules are hard-linked into the
-   per-UID shared store so multiple clones do not duplicate packages. An agent's folder that is a link is never followed. */
-export function workingCopies({ dir, git, tasks, store = null, owner = { user: null, home: null }, aggressive }: Options): Cleaner & { kept(): KeptCopy[]; copies(): ListedCopy[] } {
+   per-UID shared store so multiple clones do not duplicate packages. An agent's folder that is a link is never followed.
+   The folders of one-shot calls that run no longer go by the rule of a call's end, and so do repository mirrors no call
+   used for a week. */
+export function workingCopies({ dir, git, tasks, store = null, owner = { user: null, home: null }, aggressive, runningCalls, log = () => {} }: Options): Cleaner & { kept(): KeptCopy[]; copies(): ListedCopy[] } {
   const agents = join(dir, 'work', 'agents');
+  const remove = removeAs(owner);
+  const leftCalls = git ? leftCallFolders(dir, git, remove, log) : null;
   let kept: KeptCopy[] = [];
   let listed: ListedCopy[] = [];
   return {
@@ -87,7 +108,7 @@ export function workingCopies({ dir, git, tasks, store = null, owner = { user: n
     async clean() {
       if (!git) return 0;
       const states = tasks();
-      let freed = 0;
+      let freed = (await expireMirrors(dir, remove)) + (runningCalls && leftCalls ? await leftCalls(runningCalls) : 0);
       let removedAny = false;
       const stays: KeptCopy[] = [];
       const foundCopies: ListedCopy[] = [];
