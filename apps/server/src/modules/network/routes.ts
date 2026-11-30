@@ -319,7 +319,8 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
     notifySchemaChange(ctx, installed.companyId, installed.schemaChanged);
     /* The screens load the machine again when its pinned key changes. */
     if (installed.looked && installed.companyId) ctx.bus.publish(installed.companyId, { type: 'computer' });
-    await tellOfServices(ctx, installed.after, services);
+    /* The report is kept whatever becomes of the signal: a keeper takes an error for a report that did not come. */
+    await tellOfServices(ctx, installed.after, services).catch((err: unknown) => req.log.error({ err }, 'Operations could not be told of the services a machine reported.'));
     return reply.code(204).send();
   });
 

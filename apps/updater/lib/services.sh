@@ -6,6 +6,11 @@
 # of the control folder. After RESTARTS_MOST restarts that did not hold, it is tried once every RESTART_BACKOFF only,
 # and the company hears that too.
 #
+# The database is the one service it never starts once it stands stopped: Docker starts again a database that fails by
+# itself, so one that stands stopped was stopped by someone, maybe to copy or move its files, and a database started on
+# files half copied is broken. That is said, and the company hears of it. One that keeps restarting or stays unhealthy
+# is restarted all the same: it runs on its files anyway.
+#
 # Only what this updater stops itself, and what is written down as stopped until a time, is stopped on purpose:
 # everything while an update changes the build or the machine takes the data on, and the app and the node while a restore
 # swaps the database. A line "<service> <seconds since 1970>" of stopped-services in the server folder, a week ahead at
@@ -109,6 +114,10 @@ SERVICES_LOOK='
             elif $condition == "stale" or $condition == "unmade" then
               if $incident.told then .
               else .incidents[$name] |= (.told = true | .known = true) | .said += ["\($name) \($incident.why), so only an update or an install starts it."] end
+            elif $condition == "down" and $name == "db" then
+              if $incident.told then .
+              else .incidents[$name] |= (.told = true | .known = true)
+                | .said += ["db \($incident.why). The updater does not start the database: whoever stopped it may work on its files, and starts it."] end
             else
               (if $incident.restarts >= $most and $incident.gaveUp == null and $now - $incident.tried >= $grace then
                   .incidents[$name].gaveUp = $now

@@ -151,9 +151,16 @@ describe('the updater, for a service of the install that stopped or hangs', () =
     expect(starts(s)).toEqual([]);
     await looks(s, [1800], [unhealthy('db')]);
     expect(starts(s)).toEqual(['docker restart db1']);
-    const down = stand(ENV);
-    await looks(down, [0, 120], [stopped('db')]);
-    expect(starts(down)).toEqual(['docker start db1']);
+  });
+
+  /* Docker starts again a database that fails by itself: one that stands stopped was stopped by someone, maybe to copy
+     its files, and a database started on files half copied is broken. */
+  it('never starts a database that stands stopped, says so once and tells the company', async () => {
+    const s = stand(ENV);
+    const said = await looks(s, [0, 120, 600, 7200], [stopped('db', { exit: 0 })]);
+    expect(starts(s)).toEqual([]);
+    expect(count(said, 'db stopped with code 0. The updater does not start the database: whoever stopped it may work on its files, and starts it.')).toBe(1);
+    expect(told(s).find(i => i.service === 'db')).toEqual({ service: 'db', since: NOW, state: 'down', exit: 0, restarts: 0, gaveUp: null, recovered: null, until: null });
   });
 
   /* The keeper holds the app off on purpose, as while a machine owes the company what it held: its health fails all
@@ -237,8 +244,8 @@ describe('the updater, for a service of the install that stopped or hangs', () =
   });
 
   /* The command that stopped a keeper went through that keeper, so nothing could take it back. The app and the database
-     may be what a running command works on: they wait for its end. */
-  it('starts a keeper a command on the computer stopped, even while it runs; the app and the database wait for its end', async () => {
+     may be what a running command works on: the app waits for its end, and a database that stands stopped stays so. */
+  it('starts a keeper a command on the computer stopped, even while it runs; the app waits for its end', async () => {
     const s = stand(ENV);
     const mark = join(s.computerControl, 'computer', 'c1.started');
     mkdirSync(join(s.computerControl, 'computer'), { recursive: true });
@@ -251,7 +258,7 @@ describe('the updater, for a service of the install that stopped or hangs', () =
     await looks(s, [150, 269], [stopped('app'), stopped('db')]);
     expect(starts(s)).toEqual([]);
     await looks(s, [270], [stopped('app'), stopped('db')]);
-    expect(starts(s).sort()).toEqual(['docker start app1', 'docker start db1']);
+    expect(starts(s)).toEqual(['docker start app1']);
   });
 
   const writeDown = (s: Stand, ...lines: string[]) => writeFileSync(join(s.server, 'stopped-services'), `${lines.join('\n')}\n`);

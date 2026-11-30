@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, isNull, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { jobs } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
@@ -21,6 +21,10 @@ export const MACHINE_TURNS_A_DAY = 6;
 const DAY_MS = 86_400_000;
 
 const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+/* The notice names the machine for people, and its words also head the turn the model reads: a name its owner gave it
+   goes there only while it is a host name's letters, and as no name else (#2258). */
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
 const HAPPENED: Record<Exclude<ServiceTrouble['state'], 'held'>, (exit: number | null) => string> = {
   down: exit => `It stopped with code ${exit ?? 'unknown'}.`,
@@ -47,20 +51,26 @@ function signalOf(machine: { id: string }, trouble: ServiceTrouble): { start: st
       rest: `${HAPPENED[state](exit)} Its updater now tries once an hour; restarts so far: ${restarts}. Look at the machine with your Operations tools and mend it.`,
     };
   }
+  const start = `Hornhoof: service ${service} in trouble since ${at(since)} ${where}`;
+  /* A database that stands stopped was stopped by someone, who may work on its files: its updater leaves it. */
+  if (service === 'db' && state === 'down') {
+    return {
+      start,
+      rest: `${HAPPENED.down(exit)} Its updater does not start a database that stands stopped, as whoever stopped it may be working on its files. Find out with your Operations tools who stopped it and why before it is started.`,
+    };
+  }
   const next = state === 'stale' || state === 'unmade'
     ? 'Only an update or an install starts it.'
     : `Its updater starts it again; restarts so far: ${restarts}.`;
-  return {
-    start: `Hornhoof: service ${service} in trouble since ${at(since)} ${where}`,
-    rest: `${HAPPENED[state](exit)} ${next} Find out with your Operations tools why it happened.`,
-  };
+  return { start, rest: `${HAPPENED[state](exit)} ${next} Find out with your Operations tools why it happened.` };
 }
 
-async function sentBefore(ctx: Ctx, companyId: string, start: string): Promise<boolean> {
+/* Whether Operations' responder had this signal already: from Hornhoof, not a message somebody wrote. */
+async function sentBefore(ctx: Ctx, companyId: string, agentId: string, start: string): Promise<boolean> {
   const [job] = await ctx.db
     .select(idOnly(jobs))
     .from(jobs)
-    .where(and(eq(jobs.companyId, companyId), sql`starts_with(coalesce(${jobs.requestedPrompt}, ${jobs.prompt}), ${start})`))
+    .where(and(eq(jobs.companyId, companyId), eq(jobs.agentId, agentId), isNull(jobs.createdBy), sql`starts_with(coalesce(${jobs.requestedPrompt}, ${jobs.prompt}), ${start})`))
     .limit(1);
   return Boolean(job);
 }
@@ -95,7 +105,7 @@ export async function tellOfServices(ctx: Ctx, machine: Reporting | undefined, t
   if (!responder) return;
   for (const { trouble, start, rest } of fresh) {
     const room = await onAgent(ctx, responder.id, async () => {
-      if (!(await sentBefore(ctx, companyId, start))) {
+      if (!(await sentBefore(ctx, companyId, responder.id, start))) {
         if (await toldToday(ctx, companyId, responder.id, machine.id) >= MACHINE_TURNS_A_DAY) return false;
         const prompt = `${start} ${rest}`;
         await insertTurn(ctx, {
@@ -106,7 +116,7 @@ export async function tellOfServices(ctx: Ctx, machine: Reporting | undefined, t
           message: {
             personId: null,
             text: prompt,
-            notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.serviceTrouble(machine.hostname, trouble.service)) },
+            notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.serviceTrouble(HOST_NAME.test(machine.hostname) ? machine.hostname : words.notices.machineNoName, trouble.service)) },
           },
         });
       }
