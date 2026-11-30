@@ -5,6 +5,7 @@ kind: member
 tier: standard
 effort: xhigh
 perProduct: false
+ownUnit: true
 default: false
 order: 110
 schema: observer
