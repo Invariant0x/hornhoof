@@ -145,7 +145,7 @@ describe('the departments each machine works for', () => {
     const ceos = await s.worker('ceos');
     /* Not even the CEO ticks a department the machine's owner does not have: such a tick would never count. */
     const lacking = await s.set(anns, { departments: [marketing] });
-    expect([lacking.statusCode, lacking.json().error.reason, lacking.json().error.message]).toEqual([
+    expect([lacking.statusCode, lacking.json().error?.reason, lacking.json().error?.message]).toEqual([
       409, 'machine_owner_lacks_department', "The machine's owner does not see this department. Give them the department or choose another machine.",
     ]);
     /* A tick from before Ann came to lack Marketing. */
@@ -188,10 +188,10 @@ describe('the departments each machine works for', () => {
     };
     for (const one of [await person('Tom', { departments: [], teams: [team!.id] }), await person('Pat', { departments: [product!.id], teams: [] })]) {
       const refused = await s.set(one.machine, { departments: [sales] }, as(one.token));
-      expect([refused.statusCode, refused.json().error.reason]).toEqual([403, 'not_your_department']);
+      expect([refused.statusCode, refused.json().error?.reason]).toEqual([403, 'not_your_department']);
       expect(named((await s.list(one.token)).departments, [sales])).toEqual([]);
       /* Nor does the CEO tick it there: its owner sees a part of Sales, not Sales. */
-      expect((await s.set(one.machine, { departments: [sales] })).json().error.reason).toBe('machine_owner_lacks_department');
+      expect((await s.set(one.machine, { departments: [sales] })).json().error?.reason).toBe('machine_owner_lacks_department');
     }
     const sam = await person('Sam', { departments: [sales], teams: [] });
     expect((await s.set(sam.machine, { departments: [sales] }, as(sam.token))).json().departments).toEqual([sales]);

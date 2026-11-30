@@ -327,8 +327,10 @@ describe("a department's employees on the machines that work for it", () => {
     /* A tick of Development on Lia's laptop from before she came to see Design only. */
     await worksFor('dev-laptop');
     await write(app, ceo, bruno.id, 'Stay where you are');
+    /* Wherever the turn goes, it is looked for there once it went. */
+    await until(() => mac.queued() + lap.queued() === 1);
+    expect([mac.queued(), lap.queued()]).toEqual([1, 0]);
     finish(mac, await nextRun(mac), 'bruno-on-mac');
-    expect(lap.queued()).toBe(0);
     await until(async () => !(await state(app, ceo, bruno.id)).busy);
     await db.insert(personAccess).values({ personId: lia!.id, departmentId: (await db.select().from(agents).where(eq(agents.id, bruno.id)))[0]!.departmentId });
     await write(app, ceo, bruno.id, 'Now on the laptop');
