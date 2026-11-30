@@ -83,7 +83,7 @@ export function builtinAdapters(dir: string, tools: string, { isRoot = isRootUse
     const adapter = adapterFor(job.provider, { home, tools, user, api: job.api ?? null });
     return {
       ...adapter,
-      owner: { user, home, prepare: path => void prepareFolder(path, user, ops) },
+      owner: { user, home, prepare: path => void prepareFolder(path, user, ops), ...(user && job.call ? { perJobUser: true } : {}) },
       run: input => {
         prepareFolder(input.workDir, user, ops);
         return adapter.run(input);

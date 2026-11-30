@@ -6,6 +6,7 @@ import {
   companyPhones,
   computerRuns,
   machineAccess,
+  machineDepartments,
   machineOnline,
   machines,
   machineTickets,
@@ -108,6 +109,12 @@ async function repointOnlineAndAccess(tx: Db, fromId: string, toId: string): Pro
     ON CONFLICT (machine_id) DO NOTHING
   `);
   await tx.delete(machineAccess).where(eq(machineAccess.machineId, fromId));
+  await tx.execute(sql`
+    INSERT INTO machine_departments (machine_id, department_id, company_id, created_at)
+    SELECT ${toId}::uuid, department_id, company_id, created_at FROM machine_departments WHERE machine_id = ${fromId}::uuid
+    ON CONFLICT (machine_id, department_id) DO NOTHING
+  `);
+  await tx.delete(machineDepartments).where(eq(machineDepartments.machineId, fromId));
 }
 
 async function repointNetTables(tx: Db, fromId: string, toId: string): Promise<void> {
