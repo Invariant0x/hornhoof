@@ -1,8 +1,10 @@
-import { execFile, type ExecFileException } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
 import { repoFolder, type ExternalGitOutcome, type Workspace } from '@hornhoof/protocol';
 import type { JobUser } from './isolation.js';
+import { signalProcessGroup } from './process-group.js';
 import { secretPrefixLength } from './redact.js';
 
 type Repo = NonNullable<Workspace['repo']>;
@@ -10,9 +12,27 @@ type Repo = NonNullable<Workspace['repo']>;
 /* In the node's image: prints the token from HH_GIT_PASSWORD when git asks for a password. The token never sits in a
    command line, an address or the clone's settings. The name has no KEY, SECRET or TOKEN in it, so Codex passes it on. */
 export const ASKPASS = '/app/git-askpass';
+/* How long a git command that prepares nothing may run. */
 const GIT_TIMEOUT_MS = 5 * 60_000;
+/* How long a command that prepares a repository may print nothing before it counts as hung. */
+export const GIT_SILENCE_MS = 10 * 60_000;
+/* How long a stopped git has to take away what it half made, before it is killed. */
+const GIT_LEAVE_MS = 60_000;
+const OUTPUT_MAX = 1 << 20;
+const STDERR_MAX = 8192;
 
-export type Git = (args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; user: JobUser | null }) => Promise<string>;
+/* signal: calls the command off. watched: the command prepares a repository and reports its progress, so it may run as long
+   as it goes on: it has no time limit and stops only when it prints nothing for GIT_SILENCE_MS, or by its signal. */
+export type GitOptions = { cwd: string; env: NodeJS.ProcessEnv; user: JobUser | null; signal?: AbortSignal; watched?: boolean };
+export type Git = (args: string[], opts: GitOptions) => Promise<string>;
+
+/* A git process: what it prints, how it ends, and the way to signal it with every process it started. */
+export type GitProcess = {
+  stdout: Readable;
+  stderr: Readable;
+  signal(name: NodeJS.Signals): void;
+  ended: Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>;
+};
 
 type ChildOutcome = Extract<ExternalGitOutcome, { kind: 'child' }>;
 
@@ -46,29 +66,173 @@ export class GitCredentialMask {
 /* Evidence from an owned preparation child, not a retry decision or proof that
    the whole check slot and cache have settled. The runner supplies that receipt. */
 export class GitPreparationError extends Error {
-  constructor(readonly outcome: ChildOutcome, readonly network: boolean, action: string) {
-    super(`Git ${action} preparation failed: ${outcome.stderr || outcome.osCode || 'The child did not complete successfully.'}`);
+  constructor(readonly outcome: ChildOutcome, readonly network: boolean, action: string, ending = endingOf(outcome)) {
+    super(`Git ${action} preparation failed${ending ? ` (${ending})` : ''}: ${outcome.stderr || outcome.osCode || 'git printed nothing.'}`);
     this.name = 'GitPreparationError';
   }
 }
 
-export function gitPreparationFailure(outcome: ChildOutcome, network: boolean, secrets: string[], action = 'command'): GitPreparationError {
+/* How a git process ended, as far as its outcome says. */
+function endingOf({ exitCode, signal }: ChildOutcome, after = ''): string {
+  if (signal) return `killed by ${signal}${after}, no exit code`;
+  return exitCode === null ? '' : `exit code ${exitCode}${after}`;
+}
+
+/* ending: how the process ended, in words, where the node knows more than the outcome says, such as how long it ran. */
+export function gitPreparationFailure(outcome: ChildOutcome, network: boolean, secrets: string[], action = 'command', ending?: string): GitPreparationError {
   const mask = new GitCredentialMask(secrets);
   const text = (mask.push(outcome.stderr) + mask.flush()).replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[hidden]@').trim();
-  return new GitPreparationError({ ...outcome, stderr: text.slice(-8192), stderrTruncated: outcome.stderrTruncated || text.length > 8192 }, network, action);
+  return new GitPreparationError({ ...outcome, stderr: text.slice(-STDERR_MAX), stderrTruncated: outcome.stderrTruncated || text.length > STDERR_MAX }, network, action, ending);
 }
 
-function childFailure(error: ExecFileException, stderr: string): ChildOutcome {
-  return { kind: 'child', exitCode: typeof error.code === 'number' ? error.code : null, signal: error.signal ?? null, osCode: typeof error.code === 'string' ? error.code : null, stderr, stderrTruncated: false };
+const took = (ms: number) => {
+  const s = Math.floor(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
+};
+
+/* The command git was asked for, past its own flags and settings. */
+const actionOf = (args: string[]) => args.find((arg, i) => !arg.startsWith('-') && !['-c', '-C'].includes(args[i - 1] ?? '')) ?? 'command';
+
+/* Progress writes one line over and over: only what it says last stays. */
+const lastProgress = (text: string) => text.replace(/[^\r\n]*\r(?=[^\n])/g, '');
+
+/* Why the node stopped a git process itself. */
+type Stopped = 'silent' | 'slow' | 'called off' | 'too much output';
+
+function stoppedEnding(why: Stopped, after: string): string {
+  if (why === 'silent') return `no output for ${took(GIT_SILENCE_MS)}, so it was stopped by SIGTERM${after}`;
+  if (why === 'slow') return `stopped by SIGTERM at its ${took(GIT_TIMEOUT_MS)} limit`;
+  if (why === 'called off') return `called off, stopped by SIGTERM${after}`;
+  return `printed more than the node reads, so it was stopped by SIGTERM${after}`;
 }
 
-export const realGit: Git = (args, { cwd, env, user }) =>
-  new Promise((resolve, reject) => {
-    execFile('/usr/bin/git', args, { cwd, env, uid: user?.uid, gid: user?.gid, timeout: GIT_TIMEOUT_MS, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
-      if (err) reject(gitPreparationFailure(childFailure(err, String(stderr)), ['clone', 'fetch', 'ls-remote'].includes(args[0] ?? ''), [env.HH_GIT_PASSWORD ?? ''], args[0]));
-      else resolve(String(stdout).trim());
+/* git runs in a process group of its own, so a stop reaches the helpers it starts to reach a repository too. */
+function startGit(args: string[], { cwd, env, user }: GitOptions): GitProcess {
+  const child = spawn('/usr/bin/git', args, { cwd, env, uid: user?.uid, gid: user?.gid, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let error: Error | undefined;
+  return {
+    stdout: child.stdout,
+    stderr: child.stderr,
+    signal: name => {
+      if (child.pid === undefined) return;
+      try {
+        signalProcessGroup(child.pid, name);
+      } catch {
+        /* A node that may not signal the whole group signals git itself; a failure there ends the process as an error. */
+        child.kill(name);
+      }
+    },
+    ended: new Promise(done => {
+      child.once('error', err => { error = err; });
+      child.once('close', (code, signal) => done({ code: code !== null && code >= 0 ? code : null, signal, error }));
+    }),
+  };
+}
+
+/* What a git process prints: its output whole, up to what the node reads, and the end of what it says on stderr, the token
+   hidden and a line of progress as it last stood. */
+function printout(secret: string) {
+  const mask = new GitCredentialMask([secret]);
+  const out: Buffer[] = [];
+  let size = 0, stderr = '', stderrTruncated = false;
+  const keep = (text: string) => {
+    const all = lastProgress(stderr + text);
+    stderrTruncated ||= all.length > STDERR_MAX;
+    stderr = all.slice(-STDERR_MAX);
+  };
+  return {
+    /* False once there is more than the node reads. */
+    output(chunk: Buffer): boolean {
+      size += chunk.length;
+      if (size > OUTPUT_MAX) return false;
+      out.push(chunk);
+      return true;
+    },
+    said: (text: string) => keep(mask.push(text)),
+    whole: () => Buffer.concat(out).toString('utf8').trim(),
+    rest() {
+      keep(mask.flush());
+      return { stderr, stderrTruncated };
+    },
+  };
+}
+
+/* The way the node stops a git process: it asks git to leave, and kills what has not left. end: says why it stopped git, if
+   it did, and takes what git started and did not take with it. */
+function stopper(child: GitProcess) {
+  let stopped: Stopped | null = null;
+  let leave: NodeJS.Timeout | undefined;
+  return {
+    stop(why: Stopped): void {
+      if (stopped) return;
+      stopped = why;
+      child.signal('SIGTERM');
+      leave = setTimeout(() => child.signal('SIGKILL'), GIT_LEAVE_MS);
+    },
+    end(): Stopped | null {
+      clearTimeout(leave);
+      if (stopped) child.signal('SIGKILL');
+      return stopped;
+    },
+  };
+}
+
+/* A command's limit: its whole time, or, where it prepares a repository, how long it says nothing. */
+function timeLimit(watched: boolean, stop: (why: Stopped) => void) {
+  let timer: NodeJS.Timeout | undefined;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stop(watched ? 'silent' : 'slow'), watched ? GIT_SILENCE_MS : GIT_TIMEOUT_MS);
+  };
+  wait();
+  return {
+    heard: () => {
+      if (watched) wait();
+    },
+    end: () => clearTimeout(timer),
+  };
+}
+
+type Ended = Awaited<GitProcess['ended']>;
+
+/* The failure of a git process, with how it ended and how long it ran. */
+function runFailure(args: string[], secret: string, { code, signal, error }: Ended, stopped: Stopped | null, said: Pick<ChildOutcome, 'stderr' | 'stderrTruncated'>, ms: number): GitPreparationError {
+  const outcome: ChildOutcome = { kind: 'child', exitCode: code, signal, osCode: (error as NodeJS.ErrnoException | undefined)?.code ?? null, ...said };
+  const after = ` after ${took(ms)}`, action = actionOf(args);
+  const ending = stopped ? stoppedEnding(stopped, after) : endingOf(outcome, after);
+  return gitPreparationFailure(outcome, ['clone', 'fetch', 'ls-remote'].includes(action), [secret], action, ending);
+}
+
+/* Runs git, and says how it ended where it failed. start: begins the process; tests pass one they drive. */
+export function gitRunner(start: (args: string[], opts: GitOptions) => GitProcess = startGit): Git {
+  return (args, opts) =>
+    new Promise((resolve, reject) => {
+      opts.signal?.throwIfAborted();
+      const began = Date.now(), secret = opts.env.HH_GIT_PASSWORD ?? '';
+      const child = start(args, opts);
+      const printed = printout(secret), stopping = stopper(child);
+      const limit = timeLimit(opts.watched === true, why => stopping.stop(why));
+      const calledOff = () => stopping.stop('called off');
+      opts.signal?.addEventListener('abort', calledOff, { once: true });
+      child.stdout.on('data', (chunk: Buffer) => {
+        limit.heard();
+        if (!printed.output(chunk)) stopping.stop('too much output');
+      });
+      child.stderr.setEncoding('utf8').on('data', (text: string) => {
+        limit.heard();
+        printed.said(text);
+      });
+      void child.ended.then(ended => {
+        limit.end();
+        opts.signal?.removeEventListener('abort', calledOff);
+        const stopped = stopping.end();
+        if (!stopped && !ended.error && ended.code === 0) resolve(printed.whole());
+        else reject(runFailure(args, secret, ended, stopped, printed.rest(), Date.now() - began));
+      });
     });
-  });
+}
+
+export const realGit: Git = gitRunner();
 
 /* What the agent's program gets for the turn, so its own git commands reach the repository too. The helper answers only
    the repository's host, so a clone from anywhere else never gets the token. */
@@ -77,6 +241,10 @@ export function gitEnv(repo: Pick<Repo, 'url' | 'token'>): Record<string, string
 }
 
 type Owner = { user: JobUser | null; home: string | null };
+
+/* The environment of the node's git in an agent's folder: nothing of the node's own but where programs are. */
+export const gitRunEnv = (owner: Owner, repoEnv: Record<string, string>, workDir: string): NodeJS.ProcessEnv =>
+  ({ PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: owner.home ?? process.env.HOME ?? workDir, ...repoEnv });
 
 /* The commit a clone or worktree of the agent stands at, read as the agent's user, or null when it names none. */
 export async function headOf(dir: string, owner: Owner, git: Git = realGit): Promise<string | null> {
@@ -104,14 +272,14 @@ async function setRepoAuthor(author: Repo['author'], run: (args: string[]) => Pr
 
 /* The repository's clone inside the agent's folder: cloned once, then left to the agent, pointed at the address
    Hornhoof has now. A folder of the same name that is no clone stays untouched and the turn fails. */
-export async function prepareRepo(workDir: string, repo: Repo, owner: Owner, git: Git = realGit): Promise<Record<string, string>> {
+export async function prepareRepo(workDir: string, repo: Repo, owner: Owner, git: Git = realGit, signal?: AbortSignal): Promise<Record<string, string>> {
   const name = repoFolder(repo.url);
   const target = join(workDir, name);
   const env = gitEnv(repo);
-  const run = (args: string[], cwd: string) =>
-    git(args, { cwd, user: owner.user, env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: owner.home ?? process.env.HOME ?? workDir, ...env } });
+  const run = (args: string[], cwd: string, how: Pick<GitOptions, 'watched' | 'signal'> = {}) =>
+    git(args, { cwd, user: owner.user, env: gitRunEnv(owner, env, workDir), ...how });
   if (!existsSync(target)) {
-    await run(['clone', '--quiet', '--branch', repo.branch, '--', repo.url, target], workDir);
+    await run(['clone', '--progress', '--branch', repo.branch, '--', repo.url, target], workDir, { watched: true, signal });
   } else if (!existsSync(join(target, '.git'))) {
     throw new Error(`./${name} in the agent's folder is not a clone of ${repo.url}. Move it away so Hornhoof can clone the repository there.`);
   } else if ((await run(['remote', 'get-url', 'origin'], target)) !== repo.url) {

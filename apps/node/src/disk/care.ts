@@ -39,6 +39,8 @@ type Options = {
   disk: () => Disk | null | Promise<Disk | null>;
   /* Fresh open, paused, and blocked task numbers from Hornhoof, so finished copies go before the threshold without a turn. */
   readTasks?: () => Promise<TaskStates | null>;
+  /* The one-shot calls the node runs now: the folders of the others, such as those a restart left, go. */
+  runningCalls?: () => ReadonlySet<string>;
   everyMs?: number;
   firstMs?: number;
 };
@@ -55,7 +57,7 @@ const readTasks = (file: string): TaskStates | null => {
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
-export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS }: Options) {
+export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS }: Options) {
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -74,7 +76,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     settings: diskSettings(env),
     cleaners: [
       checkTemp(dir, checking),
-      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false }),
+      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, runningCalls, log }),
       recordings(dir),
     ],
     docker: () => readDockerDisk(dir),
