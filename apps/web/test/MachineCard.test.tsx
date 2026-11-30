@@ -120,7 +120,7 @@ describe("the blocks of a machine's card", () => {
     const use = block(card, 'Company use');
     expect(within(use).getByRole('checkbox', { name: "Lend dev-laptop to the company's test runs" })).toBeChecked();
     expect(within(use).getByRole('checkbox', { name: "Keep the company's backups on dev-laptop" })).toBeChecked();
-    expect(within(use).getByText('Backups held: 2')).toBeInTheDocument();
+    expect(within(use).getByText('2 held')).toBeInTheDocument();
     const machine = block(card, 'Machine');
     await userEvent.setup().click(within(machine).getByRole('button', { name: 'Disconnect dev-laptop' }));
     expect(within(machine).getByText(/^Disconnect dev-laptop\?/)).toBeInTheDocument();
@@ -244,7 +244,7 @@ describe('a button that waits for a machine that is not connected', () => {
   it('says beside the plans to choose from that the plan waits for the machine', async () => {
     show('en', { ...LAPTOP, online: false, load: null, plans: [] } as MachineView);
     const card = inTab(await open(), 'Plans');
-    await userEvent.setup().click(within(card).getByRole('button', { name: 'Add your plan to dev-laptop' }));
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Add my plan to dev-laptop' }));
     expect(within(block(card, 'Plans on this machine')).getByRole('status')).toHaveTextContent('The plan is added once the command has run on this machine and the machine is connected.');
   });
 

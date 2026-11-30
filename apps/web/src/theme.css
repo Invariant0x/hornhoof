@@ -3151,6 +3151,7 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .pl-value { font-family: var(--f-display); font-size: 15px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; text-align: end; }
 .pl-value.na { font-family: var(--f-body); font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .pl-limit > :is(.pl-bar, .pl-reset) { grid-column: 1 / -1; }
+.pl-bar { min-block-size: 4px; }
 .pl-reset { font-size: 12px; line-height: 1.35; color: var(--muted); }
 .pl-limit.full > :is(.pl-value, .pl-reset) { color: var(--amber-ink); }
 .pl-none { margin: 0; font-size: 12.5px; color: var(--muted); }
@@ -3251,6 +3252,8 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .cb-body { container: block / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; min-inline-size: 0; padding: 12px 16px; font-size: 13.5px; }
 .cb-body > p { margin: 0; overflow-wrap: anywhere; }
 .cb-lead .cb-body { gap: 8px; }
+/* A button of a block's body stands as wide as its words, as the one that makes a plan's command again does. */
+.cb-body > :is(.act, .btn) { justify-self: start; }
 .cb-rows { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 13.5px; }
 .cb-rows > dt { display: flex; align-items: center; min-inline-size: 0; min-block-size: 44px; color: var(--muted); overflow-wrap: anywhere; }
 .cb-rows > dt > label { min-inline-size: 0; }

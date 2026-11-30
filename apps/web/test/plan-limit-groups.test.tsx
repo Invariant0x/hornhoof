@@ -27,9 +27,11 @@ const GROUPED: Limits = { status: 'rejected', windows: OTHERS.windows, complete:
 const AGY: SubView = { ...SUBS[0]!, id: 's-agy', provider: 'antigravity', label: 'Antigravity', agents: [], limits: GROUPED };
 const serve = (sub: SubView) => lists({ 'GET /api/subscriptions': [200, { subscriptions: [sub] }] });
 const agentOn = (id: string, model: string): RunningAgent => ({ ...RUNNING_AGENTS[0]!, id, name: id, model });
+/* The windows of a group in the head of a card (#2223), each named by its group and itself. */
+const headWindows = (card: HTMLElement, group: string) => [...card.querySelectorAll<HTMLElement>('.pl-limit')].filter(window_ => window_.querySelector('dt')!.textContent!.startsWith(`${group}: `));
 
 describe('a plan that keeps its limits by model group', () => {
-  it('shows each group on its card with its usage, reset, visible bar track and full fill at 100%', async () => {
+  it('shows each window of each group in the head of its card, with its usage, reset, bar and warning at 100%', async () => {
     const zeroAndFull: SubView = {
       ...AGY,
       limits: {
@@ -45,15 +47,14 @@ describe('a plan that keeps its limits by model group', () => {
     await openAll();
     const card = rowOf('Antigravity');
     expect(within(card).queryByRole('heading', { name: 'Limits' })).toBeNull();
-    for (const [group, shares, maxBars] of [['Gemini Models', ['0%', '10%'], 0], ['Claude and GPT models', ['100%', '100%'], 2]] as const) {
-      const part = within(card).getByRole('heading', { name: `Limits: ${group}` }).closest('section')!;
-      const gauges = [...part.querySelectorAll('.gauge')];
-      expect(gauges.map(g => g.querySelector('.g-l')!.textContent)).toEqual(['5\u00a0hours', '7\u00a0days']);
-      expect(gauges.map(g => g.querySelector('.g-f b')!.textContent)).toEqual(shares);
-      for (const g of gauges) expect(g.querySelector('.g-s')!.textContent).toMatch(/^resets in /);
-      expect(part.querySelectorAll('.bar')).toHaveLength(2);
-      expect(part.querySelectorAll('.bar.max')).toHaveLength(maxBars);
-      expect([...part.querySelectorAll<HTMLElement>('.bar i')].map(fill => fill.style.width)).toEqual(shares);
+    for (const [group, shares, full] of [['Gemini Models', ['0%', '10%'], 0], ['Claude and GPT models', ['100%', '100%'], 2]] as const) {
+      const windows = headWindows(card, group);
+      expect(windows.map(w => w.querySelector('dt')!.textContent)).toEqual([`${group}: 5\u00a0hours`, `${group}: 7\u00a0days`]);
+      expect(windows.map(w => w.querySelector('.pl-value')!.textContent)).toEqual(shares);
+      for (const w of windows) expect(w.querySelector('.pl-reset')!.textContent).toMatch(full ? /^Limit reached, resets in / : /^resets in /);
+      expect(windows.filter(w => w.querySelector('.cb-bar'))).toHaveLength(2);
+      expect(windows.filter(w => w.classList.contains('full') && w.querySelector('.cb-bar.warn'))).toHaveLength(full);
+      expect(windows.map(w => w.querySelector('.cb-bar > i')!.getAttribute('style'))).toEqual(shares.map(share => `inline-size: ${share};`));
     }
   });
 
@@ -148,9 +149,9 @@ describe('a plan that keeps its limits by model group', () => {
     expect(five?.querySelectorAll('.bar')).toHaveLength(0);
     openCards();
     const card = rowOf('Antigravity');
-    const fiveHours = (group: string) => within(card).getByRole('heading', { name: `Limits: ${group}` }).closest('section')!.querySelector('.gauge .g-f b')!.textContent;
+    const fiveHours = (group: string) => headWindows(card, group)[0]!.querySelector('.pl-value')!.textContent;
     expect(fiveHours('Gemini Models')).toBe('Not on this plan');
-    expect(fiveHours('Claude and GPT models')).not.toBe('Not on this plan');
+    expect(fiveHours('Claude and GPT models')).toBe('\u2013');
   });
 
   it('sorts grouped plans by their main model group usage to match the list cell', () => {

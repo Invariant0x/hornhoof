@@ -5,14 +5,14 @@ import { Subscriptions } from '../src/screens/Subscriptions';
 import type { JobView, PlanFallback, SubView } from '../src/types';
 import { ME, mockApi, SUBS } from './api-mock';
 import { decl } from './css';
-import { waitFor, userEvent, lists, rowOf, openAll } from './subscriptions-helpers';
+import { waitFor, userEvent, lists, rowOf, openAll, planTab } from './subscriptions-helpers';
 
 vi.mock('../src/ui/AgentTerminal', () => ({
   AgentTerminal: ({ path }: { path: string }) => <div data-testid="live-terminal" data-path={path} />,
 }));
 
-/* The lower part of a working plan's card (#1444, Design's variant B of #1432): its settings and its fallback plans in
-   bands across the card, then one foot of the card's actions with one filled button and Remove apart at its end. */
+/* The Settings tab of a plan's card (#2223, over #1444): the account with its buttons in its title, the fallback plans,
+   and what tasks may use, each a block of the card's one pattern. */
 
 afterEach(() => localStorage.clear());
 
@@ -22,74 +22,65 @@ const LONG = [
   { id: 'review', name: 'Model for reviewing technical descriptions before they reach a customer' },
 ];
 const NAMED: PlanFallback[] = [{ subscription: 's-codex', model: null }, { subscription: 's-key', model: null }];
-const footButtons = (card: HTMLElement) => [...card.querySelectorAll<HTMLButtonElement>('.plan-card-actions .form-foot button')];
-const filled = (card: HTMLElement) => footButtons(card).filter(b => !b.classList.contains('ghost')).map(b => b.textContent);
+const settings = () => planTab(rowOf('Claude'), 'Settings');
+const block = (card: HTMLElement, name: string) => within(card).getByRole('region', { name });
+const titleButtons = (part: HTMLElement) => [...part.querySelectorAll<HTMLButtonElement>('.cb-head .cb-acts > button')];
 const active = () => document.activeElement as HTMLElement | null;
 
-describe("a working plan's card, lower part", () => {
-  it('puts the settings, the fallback plans and the actions in their own bands, below the blocks of the card', async () => {
+describe("a plan's card, its settings", () => {
+  it('stands in three blocks of the Settings tab: the account, the fallback plans and the tasks across the card', async () => {
     lists();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
-    const side = card.querySelector('.blk-side')!;
-    expect(side.querySelector('.plan-settings, .plan-fallbacks, .plan-card-actions, button')).toBeNull();
-    const bands = [...card.querySelectorAll('.blocks > :is(.plan-settings, .plan-fallbacks, .plan-card-actions)')].map(b => b.className);
-    expect(bands).toEqual(['plan-settings', 'plan-fallbacks', 'plan-card-actions']);
-    expect(within(card.querySelector<HTMLElement>('.plan-settings')!).getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
-    expect(within(card.querySelector<HTMLElement>('.plan-fallbacks')!).getByRole('heading', { name: 'Fallback plans' })).toBeInTheDocument();
+    const card = settings();
+    expect(within(card).getAllByRole('region').map(region => region.querySelector('h4')?.textContent)).toEqual(['Account', 'Fallback plans', 'Tasks']);
+    expect(block(card, 'Tasks')).toHaveClass('wide');
+    expect(within(block(card, 'Account')).queryByRole('combobox')).toBeNull();
     /* Tasks may use stands beside its field, as a label of it. */
-    expect(within(card).getByLabelText('Share of Claude for tasks')).toHaveRole('combobox');
-    expect(card.querySelector('.plan-settings label')).toHaveTextContent('Tasks may use');
+    expect(within(block(card, 'Tasks')).getByLabelText('Share of Claude for tasks')).toHaveRole('combobox');
+    expect(block(card, 'Tasks').querySelector('label')).toHaveTextContent('Tasks may use');
   });
 
-  it('lays the settings in the grid of the facts: each name in a dt, its field in the dd beside it, Save beside the number', async () => {
+  it('writes each setting as a row of its name and its field, in two halves, Save beside the number', async () => {
     lists();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
-    const grid = card.querySelector<HTMLElement>('.plan-settings > dl.facts')!;
-    expect(grid).toHaveClass('plan-facts');
-    expect([...grid.children].map(c => c.tagName)).toEqual(['DT', 'DD', 'DT', 'DD']);
-    const [shareName, shareValue, limitName, limitValue] = [...grid.children] as HTMLElement[];
-    const share = within(grid).getByRole('combobox', { name: 'Share of Claude for tasks' });
-    const limit = within(grid).getByRole('spinbutton', { name: 'Concurrent turns per machine' });
-    const save = within(grid).getByRole('button', { name: 'Save' });
-    expect(shareName!.querySelector('label')).toHaveTextContent('Tasks may use');
-    expect(shareName!.querySelector('label')).toHaveAttribute('for', share.id);
-    expect(shareValue).toContainElement(share);
-    expect(limitName!.querySelector('label')).toHaveTextContent('Concurrent turns per machine');
-    expect(limitName!.querySelector('label')).toHaveAttribute('for', limit.id);
-    expect(limitValue).toContainElement(limit);
-    /* Save is the number's neighbour in one form, its row of the value column, and what is wrong comes after both. */
+    const tasks = block(settings(), 'Tasks');
+    expect(tasks.querySelectorAll('.cb-halves > dl.cb-rows')).toHaveLength(2);
+    const share = within(tasks).getByRole('combobox', { name: 'Share of Claude for tasks' });
+    const limit = within(tasks).getByRole('spinbutton', { name: 'Concurrent turns per machine' });
+    const save = within(tasks).getByRole('button', { name: 'Save' });
+    const names = [...tasks.querySelectorAll('dt label')];
+    expect(names.map(name => name.textContent)).toEqual(['Tasks may use', 'Concurrent turns per machine']);
+    expect(names.map(name => name.getAttribute('for'))).toEqual([share.id, limit.id]);
+    /* Save is the number's neighbour in one form, and what is wrong comes after both. */
     expect(save.parentElement).toBe(limit.parentElement);
     expect(limit.nextElementSibling).toBe(save);
-    expect(decl('.plan-facts > dd', 'grid-template-columns')).toBe('subgrid');
-    expect(decl('.plan-facts .plan-limit', 'grid-template-columns')).toBe('subgrid');
-    expect(decl('.plan-facts .plan-limit > .bad', 'grid-column')).toBe('1 / -1');
-    expect(decl('.plan-settings .plan-facts', 'grid-template-columns')).toBe('var(--facts-label) minmax(0, max-content) auto');
+    expect(decl('.cb-block .plan-limit > .bad', 'flex')).toBe('1 1 100%');
   });
 
-  it('fills Run a test alone; the other actions are secondary and Remove, apart, ends the foot', async () => {
+  it("puts Run a test first in the account's title and Remove apart at its end", async () => {
     lists();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
-    const buttons = footButtons(card);
-    expect(buttons.map(b => b.textContent)).toEqual(['Run a test', 'Use for the orchestrator', 'Sign in', 'Remove']);
-    expect(filled(card)).toEqual(['Run a test']);
-    const remove = buttons.at(-1)!;
-    expect(remove).toHaveClass('btn', 'ghost', 'danger', 'plan-remove');
-    expect(remove).toHaveAccessibleName('Remove Claude');
+    const account = block(settings(), 'Account');
+    const buttons = titleButtons(account);
+    expect(buttons.map(b => b.textContent)).toEqual(['Run a test', 'Remove']);
+    expect(buttons[0]).toHaveClass('btn');
+    expect(buttons.at(-1)).toHaveClass('act', 'danger');
+    expect(buttons.at(-1)).toHaveAccessibleName('Remove Claude');
+    /* What belongs to a row stands at its end: giving the orchestrator the plan, and signing in with another account. */
+    expect(within(account).getByRole('button', { name: 'Use Claude for the orchestrator' })).toHaveClass('cb-end');
   });
 
-  it('fills the first action before Remove when Run a test is not shown, and never two', async () => {
+  it('gives the filled action to the block above the employees while the plan does not work, and keeps Remove in the account', async () => {
     lists({ 'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, online: false }, ...SUBS.slice(1)] }] });
     render(<Subscriptions me={ME} />);
     await openAll();
     const card = rowOf('Claude');
-    expect(footButtons(card).map(b => b.textContent)).toEqual(['Use for the orchestrator', 'Sign in', 'Remove']);
-    expect(filled(card)).toEqual(['Use for the orchestrator']);
+    const fix = card.querySelector<HTMLElement>('.cb-lead')!;
+    expect(within(fix).getAllByRole('button').filter(b => b.classList.contains('btn')).map(b => b.textContent)).toEqual(['Sign in']);
+    expect(titleButtons(block(settings(), 'Account')).map(b => b.textContent)).toEqual(['Remove']);
   });
 
   it('keeps Remove secondary when it is the only action', async () => {
@@ -97,26 +88,24 @@ describe("a working plan's card, lower part", () => {
     lists({ 'GET /api/subscriptions': [200, { subscriptions: [theirs, ...SUBS.slice(1)] }] });
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
-    expect(footButtons(card).map(b => b.textContent)).toEqual(['Remove']);
-    expect(filled(card)).toEqual([]);
+    const buttons = titleButtons(block(settings(), 'Account'));
+    expect(buttons.map(b => b.textContent)).toEqual(['Remove']);
+    expect(buttons[0]).not.toHaveClass('btn');
   });
 
-  it('asks before removing in place of the foot, and gives the focus back to Remove on cancel', async () => {
+  it('asks before removing under the rows of the account, and gives the focus back to Remove on cancel', async () => {
     const calls = lists();
     const user = userEvent.setup();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
-    const foot = card.querySelector<HTMLElement>('.plan-card-actions')!;
-    await user.click(within(foot).getByRole('button', { name: 'Remove Claude' }));
-    expect(foot.querySelector('.form-foot')).toBeNull();
-    expect(within(foot).getByText('Remove Claude? Its login will be deleted from the machine.')).toBeInTheDocument();
-    /* The question takes the focus Remove had, on its safe answer. */
+    const account = block(settings(), 'Account');
+    await user.click(within(account).getByRole('button', { name: 'Remove Claude' }));
+    expect(within(account).getByText('Remove Claude? Its login will be deleted from the machine.')).toBeInTheDocument();
+    /* The question takes the focus, on its safe answer. */
     expect(active()).toHaveTextContent('Cancel');
-    await user.click(within(foot).getByRole('button', { name: 'Cancel' }));
+    await user.click(within(account).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(active()).toHaveAccessibleName('Remove Claude'));
-    expect(foot.querySelector('.form-foot')).not.toBeNull();
+    expect(within(account).queryByText(/^Remove Claude\?/)).toBeNull();
     expect(calls.some(c => c.method === 'DELETE')).toBe(false);
   });
 
@@ -125,7 +114,7 @@ describe("a working plan's card, lower part", () => {
     const calls = lists({ 'POST /api/subscriptions/s-claude/test': [201, { job }], 'GET /api/jobs/j1': [200, { job }] });
     render(<Subscriptions me={ME} />);
     await openAll();
-    const run = within(rowOf('Claude')).getByRole('button', { name: 'Run a test on Claude' });
+    const run = within(settings()).getByRole('button', { name: 'Run a test on Claude' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     onTestFinished(() => { vi.useRealTimers(); });
     run.focus();
@@ -135,9 +124,8 @@ describe("a working plan's card, lower part", () => {
     expect(active()).toBe(run);
     await act(async () => { fireEvent.click(run); });
     expect(calls.filter(c => c.path === '/api/subscriptions/s-claude/test')).toHaveLength(1);
-    /* What it says while it runs stands above the foot. */
-    const foot = rowOf('Claude').querySelector('.plan-card-actions')!;
-    expect(foot.firstElementChild).toHaveTextContent('Checking. This can take up to two minutes.');
+    /* What it says while it runs stands in the account's block. */
+    expect(block(rowOf('Claude'), 'Account')).toHaveTextContent('Checking. This can take up to two minutes.');
   });
 });
 
@@ -148,7 +136,7 @@ describe("a working plan's fallback plans", () => {
     lists({ 'GET /api/subscriptions': [200, { subscriptions: withNamed(NAMED) }] });
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
+    const card = settings();
     const entries = [...card.querySelectorAll<HTMLElement>('ol.fallback-list > li.entry')];
     expect(entries.map(e => e.querySelector('.fallback-position')?.textContent)).toEqual(['1', '2']);
     expect(entries.map(e => e.querySelector('.fallback-name')?.textContent)).toEqual(['Codex, Ivan', 'Orchestrator (Anthropic)']);
@@ -156,15 +144,15 @@ describe("a working plan's fallback plans", () => {
     expect(within(entries[1]!).getByRole('combobox', { name: 'Model on Orchestrator (Anthropic)' })).toHaveValue('');
     /* The value the field shows is the chosen model's whole name, which wraps. */
     expect(entries[1]!.querySelector('.model-value')).toHaveTextContent("The role's model");
-    expect(card.querySelector('.plan-fallbacks .part-note')).toHaveTextContent('When this plan reaches its limit');
+    expect(card.querySelector('.plan-fallbacks .cb-note')).toHaveTextContent('At its limit, employees move to the first of these with room.');
   });
 
   it('says once that any plan of the company with room serves, when none is named', async () => {
     lists();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const band = rowOf('Claude').querySelector<HTMLElement>('.plan-fallbacks')!;
-    expect([...band.querySelectorAll('.part-note')].map(p => p.textContent)).toEqual(['Any plan of the company with room for the employee']);
+    const band = settings().querySelector<HTMLElement>('.plan-fallbacks')!;
+    expect([...band.querySelectorAll('.cb-note')].map(p => p.textContent)).toEqual(['Any plan of the company with room for the employee']);
     expect(band.querySelector('ol')).toBeNull();
   });
 
@@ -173,7 +161,7 @@ describe("a working plan's fallback plans", () => {
     const user = userEvent.setup();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
+    const card = settings();
     const add = within(card).getByRole('button', { name: 'Add a fallback plan for Claude, Ivan' });
     expect(add).toHaveTextContent('Add a fallback plan');
     expect(add).toHaveAttribute('aria-expanded', 'false');
@@ -195,7 +183,7 @@ describe("a working plan's fallback plans", () => {
     const user = userEvent.setup();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
+    const card = settings();
     expect(within(card).queryByRole('combobox', { name: 'Model on Orchestrator (Anthropic)' })).toBeNull();
     const field = within(card).getByRole('button', { name: 'Model on Orchestrator (Anthropic)' });
     expect(field).toHaveAttribute('aria-expanded', 'false');
@@ -219,7 +207,7 @@ describe("a working plan's fallback plans", () => {
     const user = userEvent.setup();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
+    const card = settings();
     await user.click(within(card).getByRole('button', { name: 'Move Codex, Ivan lower' }));
     await waitFor(() => expect([...card.querySelectorAll('.fallback-name')].map(n => n.textContent)).toEqual(['Orchestrator (Anthropic)', 'Codex, Ivan']));
     expect(calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
@@ -242,7 +230,7 @@ describe("a working plan's fallback plans", () => {
     const user = userEvent.setup();
     render(<Subscriptions me={ME} />);
     await openAll();
-    const card = rowOf('Claude');
+    const card = settings();
     await user.click(within(card).getByRole('button', { name: 'Remove Orchestrator (Anthropic) from the fallback plans' }));
     await waitFor(() => expect(saved).toEqual(one));
     await waitFor(() => expect(active()).toHaveAccessibleName('Model on Codex, Ivan'));
@@ -256,7 +244,7 @@ describe("a working plan's fallback plans", () => {
     lists({ 'GET /api/subscriptions': [200, { subscriptions: withNamed(NAMED) }] });
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
     await openAll();
-    const card = rowOf('Claude');
+    const card = planTab(rowOf('Claude'), 'Настройки');
     expect([...card.querySelectorAll('.fallback-model label')].map(l => l.textContent)).toEqual(['Модель', 'Модель']);
     expect(within(card).getByRole('button', { name: 'Добавить запасной тариф для Claude, Ivan' })).toHaveAttribute('aria-expanded', 'false');
   });

@@ -340,9 +340,9 @@ function TasksBlock(props: PlanProps) {
 /* One action of a plan: its words, its name that says which plan, and whether it is busy now, as a test that runs. */
 type Action = { key: string; text: string; label: string; run: () => unknown; busy?: boolean };
 
-/* A test of the plan, while one of its machines is on the line. */
+/* A test of a ready plan, while one of its machines is on the line. */
 function testAction(t: Messages, { sub: s, controls: c }: PlanProps): Action | null {
-  return s.online ? { key: 'test', text: t.subs.runTest, label: t.subs.runTestLabel(subName(t, s)), run: () => c.runTest(s), busy: c.test?.phase === 'running' } : null;
+  return s.online && s.status === 'ready' ? { key: 'test', text: t.subs.runTest, label: t.subs.runTestLabel(subName(t, s)), run: () => c.runTest(s), busy: c.test?.phase === 'running' } : null;
 }
 
 function signInAction(t: Messages, { sub: s, me, controls: c }: PlanProps): Action | null {
@@ -384,10 +384,10 @@ function useRemoveQuestion(asking: boolean) {
   return { button, question };
 }
 
-/* The Orchestrator's row of a plan it does not run on, with the button that gives the plan to it. */
+/* The Orchestrator's row of a plan it does not run on, with the button that gives a ready plan to it. */
 function orchestratorRow(t: Messages, { sub: s, me, controls: c }: PlanProps): Row | null {
   if (s.isOrchestrator) return null;
-  const may = me.person.scopeKind === 'company' && s.place.kind === 'company';
+  const may = me.person.scopeKind === 'company' && s.place.kind === 'company' && s.status === 'ready';
   return ['orchestrator', t.subs.orchestrator, <>
     <span>{t.subs.orchestratorNotUsed}</span>
     {may && <button className="act cb-end" type="button" aria-label={t.subs.useForOrchestratorLabel(subName(t, s))} onClick={() => c.makeOrchestrator(s)}>{t.subs.useForOrchestrator}</button>}
@@ -412,7 +412,8 @@ function accountRow(t: Messages, s: SubView): Row {
 /* Where the plan is signed in, with the ways to sign it in again while it works; the block above the employees offers
    them while it does not. */
 function signInRow(t: Messages, language: Language, props: PlanProps): Row | null {
-  const words = signinWords(t, language, props.sub);
+  /* A plan that waits for its sign-in says where only once it has one. */
+  const words = props.sub.status === 'ready' ? signinWords(t, language, props.sub) : null;
   const actions = broken(props.sub) ? [] : those(signInAction(t, props), keyAction(t, props));
   if (!words && !actions.length) return null;
   return ['signin', t.subs.signInRow, <>

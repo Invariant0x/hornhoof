@@ -110,7 +110,8 @@ function HeadLimit({ sub, name, label, limits, now }: HeadWindow) {
     <dl className={full ? 'pl-limit full' : 'pl-limit'}>
       <dt>{label}</dt>
       <dd className={used === null ? 'pl-value na' : 'pl-value'}>{used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>}</dd>
-      <dd className="pl-bar"><Meter used={used ?? 0} warn={full} /></dd>
+      {/* A window with no known share keeps its bar's room, so the lines of the windows stay level. */}
+      <dd className="pl-bar">{used !== null && <Meter used={used} warn={full} />}</dd>
       {w && <dd className="pl-reset"><HeadReset at={w.resetsAt} old={old} full={full} now={now} /></dd>}
     </dl>
   );
