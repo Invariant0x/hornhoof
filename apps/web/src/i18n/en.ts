@@ -1222,6 +1222,8 @@ export const en = {
     addPlan: 'Add my plan',
     addPlanLabel: (host: string) => `Add my plan to ${host}`,
     addPlanAsk: (host: string) => `Which of your plans should run on ${host} too?`,
+    planRunsOnline: 'The plan is added once the command has run on this machine and the machine is connected.',
+    moveRunsOnline: 'Runs once this machine is connected. The request waits for a day.',
     addPlanTo: (name: string, host: string) => `Add ${name} to ${host}`,
     runOn: (host: string) => `Run this in a terminal on ${host}. It starts the plan there and opens its sign-in link. The plan keeps running on its other machines too.`,
     openHere: 'Open here',

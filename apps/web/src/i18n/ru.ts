@@ -1217,6 +1217,8 @@ export const ru: Messages = {
     addPlan: 'Добавить мою подписку',
     addPlanLabel: host => `Добавить мою подписку на ${host}`,
     addPlanAsk: host => `Какая из ваших подписок должна работать и на ${host}?`,
+    planRunsOnline: 'Подписка добавится, когда на этой машине выполнят команду и она будет в сети.',
+    moveRunsOnline: 'Выполнится, когда машина будет в сети. Запрос ждет сутки.',
     addPlanTo: (name, host) => `Добавить ${name} на ${host}`,
     openHere: 'Открыть здесь',
     access: 'Доступ к машине',

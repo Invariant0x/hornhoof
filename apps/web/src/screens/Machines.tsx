@@ -474,21 +474,31 @@ function AddCommand({ machine, shown, controls }: { machine: MachineView; shown:
   return (
     <div className="add-plan">
       <CommandBox command={shown.command} run={t.machines.runOn(machine.hostname)} />
+      {!machine.online && <Waits words={t.machines.planRunsOnline} />}
       <CommandLifetime expiresAt={shown.expiresAt} />
       <div className="entry-actions"><button className="btn ghost" type="button" onClick={() => controls.cancelAdd(machine.id, shown.id)}>{t.subs.cancelCommand}</button></div>
     </div>
   );
 }
 
+/* What a button does on a machine that is not connected, said beside it, so a press there does not go without a word
+   (#2249). It is no problem of the card, so it is not drawn as one. */
+function Waits({ words }: { words: string }) {
+  return <p className="cb-note" role="status">{words}</p>;
+}
+
 /* Which of the person's plans should run on the machine too, asked in the Plans block. */
 function PlanAsk({ machine, addable, controls }: { machine: MachineView; addable: SubView[]; controls: MachineControls }) {
   const t = useT();
   return (
-    <div className="ask">
-      <span>{t.machines.addPlanAsk(machine.hostname)}</span>
-      {addable.map(s => <button key={s.id} className="btn small" type="button" aria-label={t.machines.addPlanTo(subName(t, s), machine.hostname)} onClick={() => controls.addPlan(machine, s)}>{subName(t, s)}</button>)}
-      <button className="btn small ghost" type="button" onClick={() => controls.setPicking(null)}>{t.common.cancel}</button>
-    </div>
+    <>
+      <div className="ask">
+        <span>{t.machines.addPlanAsk(machine.hostname)}</span>
+        {addable.map(s => <button key={s.id} className="btn small" type="button" aria-label={t.machines.addPlanTo(subName(t, s), machine.hostname)} onClick={() => controls.addPlan(machine, s)}>{subName(t, s)}</button>)}
+        <button className="btn small ghost" type="button" onClick={() => controls.setPicking(null)}>{t.common.cancel}</button>
+      </div>
+      {!machine.online && <Waits words={t.machines.planRunsOnline} />}
+    </>
   );
 }
 
@@ -742,8 +752,11 @@ function useMove(row: MachineRow, data: DataView | null, moving: Moving, refresh
     ? <button ref={question.hereButton} className="act" type="button" onClick={() => question.setAsking(true)}>{words.here}</button>
     : undefined;
   const ask = words.ask(row.hostname);
+  /* A move asked of a machine that is not connected waits for it, a day at the most. */
+  const waits = !row.online && ((offered && question.asking) || target?.state === 'preparing');
   const body = <>
     {moveLines(t, language, row, data, target).map(line => <p key={line} className="cb-line">{line}</p>)}
+    {waits && <Waits words={t.machines.moveRunsOnline} />}
     {offered && question.asking && (
       <div className="ask">
         <span className="entry-main">{ask}</span>
