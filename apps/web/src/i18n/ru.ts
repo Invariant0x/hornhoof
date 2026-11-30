@@ -1083,7 +1083,7 @@ export const ru: Messages = {
   },
   cards: {
     aboutMachine: 'О машине', aboutPlan: 'О подписке', resources: 'Ресурсы',
-    serverBlock: 'Сервер и копия данных', systemBlock: 'Система, программы и доступ', ownerBlock: 'Настройки и действия', copyPart: 'Копия данных',
+    serverBlock: 'Сервер и копия данных', systemBlock: 'Система и программы', ownerBlock: 'Настройки и действия', copyPart: 'Копия данных',
     priority: 'Приоритет', serverHere: 'Здесь работает сервер компании',
     ownerAccount: 'Владелец и аккаунт', ownerKey: 'Владелец и ключ', account: 'Аккаунт', key: 'Ключ',
     keyEnds: last => `заканчивается на ${last}`,

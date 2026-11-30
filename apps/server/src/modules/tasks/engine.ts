@@ -10,7 +10,6 @@ import { nudgeTrackerKeepers } from '../tracker/nudge.js';
 import { writeEdit, type TaskEdit } from '../tracker/edit.js';
 import { holdPlace } from '../tracker/pipelines.js';
 import { responsibleRoute } from '../tracker/responsible-requests.js';
-import { decisionPerson } from './decision-people.js';
 import { submitAtTests, testsReport, type Verification } from './echelons-tests.js';
 import { requireBaseOnLine } from './echelons-main.js';
 import { acceptCandidate, type AcceptanceInput } from './echelons-accept.js';
@@ -916,10 +915,9 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
   await checkPictures(ctx.db, task.companyId, agentId, pictures);
   let request: Request | undefined;
   let wakes: Wake[] = [];
-  /* Unless a person is named, a question about the task goes to whoever answers for it: a head, or a person other than the
-     one its department's rule names anyway. */
+  /* Unless a person is named, a question about a task a department head answers for goes to that head. Where a person
+     answers for it, the department's own rule picks who decides, as before. */
   const routed: ReturnType<typeof responsibleRoute> = q.recipientPersonId ? {} : responsibleRoute(task, q.kind, topicOf(q));
-  if (routed.recipientPersonId && routed.recipientPersonId === await decisionPerson(ctx, task.companyId, { source: 'request', kind: q.kind, topic: topicOf(q), spot: taskSpot(task) })) delete routed.recipientPersonId;
   const head = routed.triageAgentId && routed.triageAgentId !== agentId ? routed.triageAgentId : undefined;
   const row = await move(ctx, task, { status: 'waiting', silent: 0 }, { kind: 'asked', actor: { agentId }, text: q.text.trim(), data: { kind: q.kind, commit: q.commit ?? null } }, async tx => {
     [request] = await tx
@@ -935,7 +933,7 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
         options,
         link: q.link ?? null,
         decisionTopic: topicOf(q),
-        recipientPersonId: q.recipientPersonId ?? routed.recipientPersonId,
+        recipientPersonId: q.recipientPersonId,
         ...(head ? { audience: 'internal' as const, triageAgentId: head } : {}),
         ...approvalColumns(q.approval),
         ...goalColumns(q.goal),

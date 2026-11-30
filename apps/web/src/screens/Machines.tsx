@@ -765,8 +765,8 @@ function CopiesLine({ copies }: { copies: CopiesView }) {
   </>;
 }
 
-/* The second block: whose machine it is and what system it runs, where the company opens on it, its agent programs
-   and its computer access. */
+/* The second block: whose machine it is and what system it runs, where the company opens on it and its agent programs.
+   Its computer access stands at the top of the card, beside its load, where no tab hides it. */
 function SystemBlock({ row, editable, controls }: { row: MachineRow; editable: boolean; controls: MachineControls }) {
   const t = useT();
   const m = row.source;
@@ -776,7 +776,6 @@ function SystemBlock({ row, editable, controls }: { row: MachineRow; editable: b
     <CardBlock title={t.cards.systemBlock}>
       {facts.length > 0 && <Facts items={facts} />}
       <ProgramVersions id={row.id} online={row.programsOnline ?? row.online} programs={row.programs} canUpdate={editable} onUpdated={controls.refresh} />
-      {row.access && <MachineAccessBlock view={row.access} onChanged={() => void controls.refresh()} />}
     </CardBlock>
   );
 }
@@ -847,6 +846,7 @@ function MachineDetails({ row, subs, me, now, order, controls }: { row: MachineR
       <div className="mc-now">
         <LoadLine row={row} />
         <RunningNow title={t.machines.runningNow} label={t.machines.runningOn(row.hostname)} agents={row.running.agents} parts={row.running.parts} online={row.online} me={me} />
+        {row.access && <MachineAccessBlock view={row.access} onChanged={() => void controls.refresh()} />}
       </div>
       <CardTabs label={words.label(row.hostname)} tabs={tabs} open={open} onOpen={tab => controls.openTab(row.id, tab)} marked={words.marked}>
         {panels[open]}

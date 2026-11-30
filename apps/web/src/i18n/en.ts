@@ -1079,7 +1079,7 @@ export const en = {
   cards: {
     aboutMachine: 'About the machine', aboutPlan: 'About the plan', resources: 'Resources',
     /* The blocks of the lower part of a machine's card, and the part of its copy. */
-    serverBlock: 'Server and data copy', systemBlock: 'System, programs and access', ownerBlock: 'Settings and actions', copyPart: 'Data copy',
+    serverBlock: 'Server and data copy', systemBlock: 'System and programs', ownerBlock: 'Settings and actions', copyPart: 'Data copy',
     priority: 'Priority', serverHere: 'The company server runs here',
     ownerAccount: 'Owner and account', ownerKey: 'Owner and key', account: 'Account', key: 'Key',
     keyEnds: (last: string) => `ends in ${last}`,
