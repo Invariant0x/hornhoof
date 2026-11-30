@@ -1409,6 +1409,29 @@ describe('the maker of a copy', () => {
     expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its changes stopped coming in and would not start again."]);
   });
 
+  it('starts the count of attempts over only after an hour the copy followed with no stop, while the old database waits', async () => {
+    const s = stand();
+    const maker = await besideOld(s, { given: 3 });
+    /* Its changes stop as the hour whole ends: that hour clears nothing, and the attempt given up is the fourth. */
+    s.later(61 * 60_000);
+    await stopsForGood(s, maker, WAITING);
+    expect(s.kept()).toMatchObject({ given: 4, parked: { why: 'failed', attempts: 4 }, old: { attempt: 1 } });
+    /* A stop within the hour starts it again: the count clears an hour after the copy followed again. */
+    const t = stand();
+    const again = await besideOld(t, { given: 3 });
+    const sub = t.databases.get('hornhoof_next')!.subs.get(NEXT)!;
+    t.later(30 * 60_000);
+    sub.enabled = false;
+    await again.tick({ ...WAITING });
+    sub.enabled = true;
+    t.later(31 * 60_000);
+    await again.tick({ ...WAITING });
+    expect(t.kept()).toMatchObject({ phase: 'ready', given: 3 });
+    t.later(30 * 60_000);
+    await again.tick({ ...WAITING });
+    expect(t.kept()).toMatchObject({ phase: 'ready', given: 0, old: { attempt: 1 } });
+  });
+
   it('counts no attempt a server update ended, whether the copy was whole beside an old one, alone, or being made', async () => {
     const updated: CopyOrder = { ...ORDER, migrations: 109 };
     const beside = stand();
