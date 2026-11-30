@@ -3,10 +3,13 @@ import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueRe
 
 export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string };
 export type CheckLease = { id: string; signal: AbortSignal; release(): void };
-type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortController; state: 'queued' | 'running'; resolve(lease: CheckLease): void; reject(reason: unknown): void; detach(): void };
+/* again: a place in the queue claimed again once the node was back, which the server may have ended while it was away. */
+type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortController; state: 'queued' | 'running'; again?: boolean; resolve(lease: CheckLease): void; reject(reason: unknown): void; detach(): void };
 
 /* A connection that drops for a moment takes no lease with it (#1060): the leases wait as long as the server keeps them,
-   and are claimed again once the node is back. One away longer loses them, and what runs under them stops. */
+   and are claimed again once the node is back. One away longer loses them, and what runs under them stops. A place that
+   still waits in the queue holds nothing on the machine: it waits through any time away, as the server restarting for
+   its update is, and is claimed again as a new place once back (#2295). */
 export class CheckClient {
   private connected = false;
   private refusal: string | null = null;
@@ -42,34 +45,54 @@ export class CheckClient {
   stop(): void {
     this.connected = false;
     clearTimeout(this.away);
-    this.gone();
+    this.gone(true);
   }
 
   private back(): void {
     clearTimeout(this.away); this.away = undefined;
     for (const id of this.letGo) if (this.sendRelease(id)) this.letGo.delete(id);
-    for (const [id, entry] of this.entries) if (!entry.stop.signal.aborted) this.publish(id, entry, { ...entry.frame, resume: true } as CheckQueueRequest);
+    for (const [id, entry] of this.entries) {
+      if (entry.stop.signal.aborted) continue;
+      if (entry.state === 'running') { this.publish(id, entry, { ...entry.frame, resume: true } as CheckQueueRequest); continue; }
+      entry.again = true;
+      this.publish(id, entry, entry.frame);
+    }
   }
 
-  private gone(): void {
+  private gone(all = false): void {
     this.away = undefined;
-    for (const [id, entry] of this.entries) this.lost(id, entry);
+    for (const [id, entry] of this.entries) if (all || entry.state === 'running') this.lost(id, entry);
+  }
+
+  /* The server ended a place claimed again while it was away: the place is claimed once more, under a new name. */
+  private claimAgain(id: string, entry: Pending): void {
+    this.entries.delete(id);
+    const next = randomUUID();
+    entry.frame = this.request(next, entry.options); entry.again = false;
+    this.entries.set(next, entry);
+    this.publish(next, entry, entry.frame);
   }
 
   async acquire(options: SlotOptions = {}): Promise<CheckLease> {
-    options.signal?.throwIfAborted();
-    if (this.refusal) await this.recheckRefusal?.();
-    options.signal?.throwIfAborted();
-    if (this.refusal) throw new Error(this.refusal);
-    if (!this.connected) throw new Error('Machine check queue is offline.');
+    await this.admit(options);
     const id = randomUUID(), frame = this.request(id, options);
     return new Promise((resolve, reject) => {
-      const abort = () => { this.release(id); reject(options.signal?.reason); };
+      /* By the name the place has now, which a place claimed again has changed. */
+      const abort = () => { this.release(entry.frame.id); reject(options.signal?.reason); };
       const entry: Pending = { options, frame, stop: new AbortController(), state: 'queued', resolve, reject, detach: () => options.signal?.removeEventListener('abort', abort) };
       this.entries.set(id, entry);
       options.signal?.addEventListener('abort', abort, { once: true });
       this.publish(id, entry, frame);
     });
+  }
+
+  /* A new claim goes out only while the node may claim and is connected. */
+  private async admit(options: SlotOptions): Promise<void> {
+    options.signal?.throwIfAborted();
+    if (this.refusal) await this.recheckRefusal?.();
+    options.signal?.throwIfAborted();
+    if (this.refusal) throw new Error(this.refusal);
+    if (!this.connected) throw new Error('Machine check queue is offline.');
   }
 
   private request(id: string, options: SlotOptions): CheckQueueRequest {
@@ -84,7 +107,12 @@ export class CheckClient {
   receive(reply: CheckQueueReply): void {
     const entry = this.entries.get(reply.id);
     if (!entry) return;
-    if (reply.state === 'ended') { this.lost(reply.id, entry); return; }
+    if (reply.state === 'ended') {
+      if (entry.state === 'queued' && entry.again) this.claimAgain(reply.id, entry);
+      else this.lost(reply.id, entry);
+      return;
+    }
+    entry.again = false;
     if (entry.state === 'running') return;
     if (reply.state === 'queued') { this.position(reply.id, entry, reply.position); return; }
     entry.state = 'running'; entry.detach();
