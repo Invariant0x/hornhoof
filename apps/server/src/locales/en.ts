@@ -71,6 +71,7 @@ export const en = {
   notices: {
     lowDisk: (machine: string) => `${machine}: low on disk space`,
     nodeNotBack: (machine: string) => `${machine}: a node has not come back after an update`,
+    noTakeover: (machines: string) => `${machines}: connection too slow to take the server over`,
     marked: { read: 'read', done: 'done' },
     machineNoName: 'a machine with no name',
     releaseCi: 'release CI',

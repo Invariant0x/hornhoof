@@ -36,19 +36,24 @@ const RETRY_MAX_MS = 7_200_000;
    between two cuts. A link that cuts this often loads the leader with a new slot and a new snapshot each time, and
    holds its log back for the copy, so the attempt is given up. */
 export const MAX_CUTS = 30;
-/* How many attempts in a row may be given up before the copy is parked: no more are made, and its slots on the leader
-   are dropped, until someone asks for a new one. */
+/* How many attempts in a row may be given up before the copy is parked: no more are made for a while, and its slots on
+   the leader are dropped. */
 export const MAX_GIVEN = 4;
 /* How long a copy must have been whole before the attempts given up ahead of it stop counting. */
 export const STABLE_MS = 3_600_000;
-/* How long a copy given up for failing stands before it is tried again by itself, the first time. */
+/* How long a copy given up for failing stands before it is tried again by itself: twice as long after each further
+   attempt given up, a day at most. */
 export const PARKED_MS = 3_600_000;
+const PARKED_MAX_MS = 86_400_000;
 /* An attempt whose first copy takes no more table through and whose database grows by less than this in this long is
    given up, though nothing stopped it: a table that starts again and again from its first row, because a link breaks
    it each time, holds a slot and a snapshot of the leader for as long as it goes on. */
 export const STALL_MS = 7_200_000;
 export const STALL_BYTES = 8 * 2 ** 20;
 const OTHER_VERSION = 'the company server runs another version of the database';
+const SLOT_LOST = 'the company server no longer keeps what this copy had still to read';
+const STOPPED = 'its changes stopped coming in and would not start again';
+const MOVED = 'the company server moved to a machine that does not hold a place for this copy';
 /* How long the app gets to read that it is off before the databases change places. */
 const OFF_FOR_MS = 2_000;
 const FIRST_DB = 'hornhoof';
@@ -81,8 +86,8 @@ export const PASSFILE_THERE = 'SELECT (pg_stat_file($1, true)).size IS NOT NULL 
 export type CopyReport = {
   schema?: SchemaAttempt; state: CopyState; progress: number | null; error: CopyError | null; at: string | null; name: string | null; old: { attempt: number; led?: number } | null; left?: string[];
   saving?: { waiting: SavingWait; since: string };
-  /* A copy that was given up for good: since when, after how many attempts in a row, and why: it failed again and again,
-     or the path from the leader to this machine is too slow or too late for it. */
+  /* A copy that was given up: since when, after how many attempts in a row, and why: it failed again and again, or the
+     path from the leader to this machine is too slow or too late for it. */
   gaveUp?: { since: string; attempts: number; why: ParkedWhy };
 };
 /* What the leader says of the copy in its view. slot: its slot there. leaderSize: the size of the leader's database.
@@ -137,9 +142,12 @@ const Kept = z.object({
   swap: z.enum(['off', 'disable', 'rename', 'enable', 'drop_sub', 'drop_db', 'read']).nullable().default(null),
   stamp: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
   swapAt: z.string().nullable().default(null),
-  /* How many attempts in a row were given up since the copy was last whole for an hour: the next waits the longer, and
-     the one at the limit parks the copy. */
+  /* How many attempts in a row were given up since the copy was last whole for an hour, those an update of the server
+     ended left out: the next waits the longer, and the one at the limit parks the copy. */
   given: z.number().int().min(0).default(0),
+  /* The leader's count of migrations an attempt was last ended for without counting it: an update ends one for nothing,
+     and the same count a second time is no update. */
+  updated: z.number().int().nullable().default(null),
   /* How many times this attempt's subscription was stopped by an error and enabled again. */
   cuts: z.number().int().min(0).default(0),
   /* The most a first copy had reached, as tables through and bytes, and when: an attempt that goes no further for two
@@ -147,7 +155,7 @@ const Kept = z.object({
   best: z.object({ ready: z.number().int().min(0), size: z.number().min(0), at: z.string() }).nullable().default(null),
   /* When the copy last held every table, which starts the hour that clears the attempts given up before. */
   readyAt: z.string().nullable().default(null),
-  /* The copy was given up for good: since when, and after how many attempts. Nothing more is made until it is asked for. */
+  /* The copy was given up: since when, and after how many attempts. Nothing more is made until it is tried again. */
   parked: z.object({ since: z.string(), attempts: z.number().int().min(0), why: ParkedWhy.default('failed') }).nullable().default(null),
 });
 type Kept = z.infer<typeof Kept>;
@@ -190,6 +198,9 @@ export function copyName(networkId: string, attempt: number): string {
 /* A moment as the name of a database holds it: YYYYMMDDtHHMMSS, in UTC. */
 export const stampOf = (at: Date): string => at.toISOString().replace(/[-:]/g, '').replace('T', 't').slice(0, 15);
 
+/* How long a copy given up for failing after this many attempts in a row stands before it is tried again. */
+const parkedFor = (attempts: number): number => Math.min(PARKED_MS * 2 ** Math.max(0, attempts - MAX_GIVEN), PARKED_MAX_MS);
+
 /* Makes this machine's copy of the company's database and keeps it: the leader's schema, loaded by the updater, then a
    subscription to the leader's publication, which copies every row and follows every change from then on. A copy that
    broke is made again in a database beside the old one, which goes on being read until the new one holds everything
@@ -228,7 +239,7 @@ export class CopyMaker {
 
   /* What its app may do: read once the copy holds every table, also while a new copy is made beside it; nothing before
      that, and nothing while the two databases change places. A copy that is parked takes nothing more, so what it
-     holds only grows older: its app reads nothing until the copy is asked for again. */
+     holds only grows older: its app reads nothing until the copy is tried again. */
   mode(): 'off' | 'read' {
     if (this.kept.parked) return 'off';
     if (this.kept.swap) return ['off', 'disable', 'rename'].includes(this.kept.swap) ? 'off' : 'read';
@@ -559,7 +570,8 @@ export class CopyMaker {
      read from a file in the database's own folder, so no statement holds it. A subscription of that name already
      there counts as made. */
   private async subscribe(sql: Sql, order: CopyOrder | null): Promise<void> {
-    if (await this.otherSchema(sql, order)) return this.schemaChanged();
+    const other = await this.otherSchema(sql, order);
+    if (other !== null) return this.schemaChanged(other);
     if (!(await this.subscription(sql))) {
       await sql.query(`ALTER SYSTEM SET wal_receiver_status_interval = '1s'`);
       await sql.query('SELECT pg_reload_conf()');
@@ -621,19 +633,28 @@ export class CopyMaker {
     /* The leader's schema changed while its rows were copied, as with an update that added a column: a subscription
        enabled again would stop on the first row of that table, so it is not, and the next attempt loads the schema the
        leader has now. */
-    if (!elsewhere && (await this.otherSchema(sql, order))) return this.schemaChanged();
+    const other = elsewhere ? null : await this.otherSchema(sql, order);
+    if (other !== null) return this.schemaChanged(other);
     const tables = await this.tables(sql, sub.oid);
     const stopped = await this.stoppedFor(sql, sub);
-    if (elsewhere ? elsewhere.moved : order?.slot === 'lost' || stopped >= ENABLE_FOR_MS || this.kept.cuts >= MAX_CUTS) return this.giveUp();
+    const why = elsewhere ? (elsewhere.moved ? MOVED : null) : this.stuck(order, stopped);
+    if (why) return this.giveUp(why);
     if (tables.total > 0 && tables.ready === tables.total) {
       this.keep({ phase: 'ready', cuts: 0, readyAt: new Date(this.now()).toISOString() });
       return this.ready(sql, order);
     }
     const size = Number((await this.one<{ size: number }>(sql, 'SELECT pg_database_size(current_database())::float8 AS size'))?.size ?? 0);
-    if (this.stalled(tables.ready, size)) return this.giveUp();
+    if (this.stalled(tables.ready, size)) return this.giveUp('its first copy got no further for two hours');
     const progress = order?.leaderSize ? Math.min(99, Math.floor((size * 100) / order.leaderSize)) : 0;
     /* While it is made again, the copy that is read says how far it reaches. */
     this.said = { ...this.making(progress, this.kept.old ? await this.oldPulse() : null), ...(await this.leftSlots(sql, sub.oid)) };
+  }
+
+  /* Why a first copy cannot be made whole any more, or nothing. */
+  private stuck(order: CopyOrder | null, stopped: number): string | null {
+    if (order?.slot === 'lost') return SLOT_LOST;
+    if (stopped >= ENABLE_FOR_MS) return STOPPED;
+    return this.kept.cuts >= MAX_CUTS ? `its subscription was stopped ${MAX_CUTS} times` : null;
   }
 
   /* Whether the first copy went no further for STALL_MS: no table more through, and the database no bigger by STALL_BYTES.
@@ -688,9 +709,9 @@ export class CopyMaker {
      listed it for two views in a row after it did; its subscription stopped and no enabling held; or the leader's
      schema is of another count of migrations than the one this copy was made with. */
   private broken(order: CopyOrder | null, stopped: number): string | null {
-    if (order?.slot === 'lost') return 'the company server no longer keeps what this copy had still to read';
+    if (order?.slot === 'lost') return SLOT_LOST;
     if (this.kept.missing >= MISSING_VIEWS) return 'the company server no longer lists this copy';
-    if (stopped >= ENABLE_FOR_MS) return 'its changes stopped coming in and would not start again';
+    if (stopped >= ENABLE_FOR_MS) return STOPPED;
     if (order && order.migrations !== null && this.kept.migrations !== null && order.migrations !== this.kept.migrations) return OTHER_VERSION;
     return null;
   }
@@ -702,18 +723,37 @@ export class CopyMaker {
     return counted?.n ?? null;
   }
 
-  /* Whether the leader's schema has another count of migrations than this copy's. */
-  private async otherSchema(sql: Sql, order: CopyOrder | null): Promise<boolean> {
-    if (order?.migrations == null) return false;
+  /* The leader's count of migrations, when its schema has another than this copy's; null when not. */
+  private async otherSchema(sql: Sql, order: CopyOrder | null): Promise<number | null> {
+    if (order?.migrations == null) return null;
     const own = await this.ownMigrations(sql);
-    return own !== null && own !== order.migrations;
+    return own !== null && own !== order.migrations ? order.migrations : null;
   }
 
-  /* An attempt made with the leader's schema of before is given up, and the next asks for the schema now: at once the
-     first time, as any other attempt given up after that. */
-  private schemaChanged(): void {
+  /* An attempt made with the leader's schema of before ends, and the next asks for the schema now. */
+  private schemaChanged(count: number): void {
+    if (count === this.kept.updated) return this.giveUp(OTHER_VERSION);
     this.opts.log("This copy was being made with the company server's schema of before the server's update: it is made again with the schema the server has now.");
-    this.giveUp(true);
+    this.startOver(count);
+  }
+
+  /* An attempt an update of the server ended counts for none: the next begins at once, with the schema the server has
+     now. */
+  private startOver(updated: number): void {
+    this.keep({ attempt: this.kept.attempt + 1, phase: 'drop', notBefore: null, seen: false, missing: 0, cuts: 0, updated });
+    this.disabledSince = null;
+    this.said = this.making(0);
+  }
+
+  /* A copy that follows broke. An update of the server counts for no failed attempt, once for each of its counts of
+     migrations. */
+  private broke(why: string, order: CopyOrder | null): void {
+    const count = why === OTHER_VERSION ? (order?.migrations ?? null) : null;
+    const updated = count === this.kept.updated ? null : count;
+    if (!this.kept.old) return this.remake(why, updated);
+    if (updated === null) return this.giveUp(why);
+    this.opts.log("The company server runs another version of the database now: this machine's copy is made again with it. This counts as no failed attempt.");
+    this.startOver(updated);
   }
 
   /* The copy follows. One whose subscription stopped says why, as far as it can tell: no room left, or a change that
@@ -721,7 +761,7 @@ export class CopyMaker {
      the leader has read it. */
   private async ready(sql: Sql, order: CopyOrder | null): Promise<void> {
     /* A copy that held every table for an hour has not been failing: the attempts given up before it count no more. */
-    if (this.kept.given > 0 && !this.kept.old && this.kept.readyAt !== null && this.now() - Date.parse(this.kept.readyAt) >= STABLE_MS) this.keep({ given: 0 });
+    if (this.kept.given > 0 && this.kept.readyAt !== null && this.now() - Date.parse(this.kept.readyAt) >= STABLE_MS) this.keep({ given: 0 });
     /* The server moved in a planned switch, and the new leader made this copy a slot: written down first, then joined. */
     const joining = this.kept.old ? null : this.joinOf(order);
     if (joining) {
@@ -743,8 +783,8 @@ export class CopyMaker {
        the leader's update takes nothing from a database of another version. */
     const known = elsewhere ? null : this.broken(order, 0);
     const stopped = sub && !known ? await this.stoppedFor(sql, sub) : 0;
-    const why = elsewhere ? (elsewhere.moved ? 'the company server moved to a machine that does not hold a place for this copy' : null) : (known ?? this.broken(order, sub ? stopped : ENABLE_FOR_MS));
-    if (why) return this.kept.old ? this.giveUp(why === OTHER_VERSION) : this.remake(why);
+    const why = elsewhere ? (elsewhere.moved ? MOVED : null) : (known ?? this.broken(order, sub ? stopped : ENABLE_FOR_MS));
+    if (why) return this.broke(why, order);
     if (!sub || stopped > 0) {
       const free = this.opts.diskFree();
       this.said = this.stopped(free !== null && free < DISK_FULL ? 'disk_full' : 'apply', at);
@@ -764,10 +804,9 @@ export class CopyMaker {
   }
 
   /* How long the next attempt waits after the ones given up in a row: ten minutes, twice as long after each, two hours at
-     most; soon: none, when no attempt was given up before. */
-  private wait(soon: boolean): number {
-    const { given } = this.kept;
-    return soon && given === 0 ? 0 : Math.min(RETRY_MS * 2 ** given, RETRY_MAX_MS);
+     most. */
+  private wait(): number {
+    return Math.min(RETRY_MS * 2 ** this.kept.given, RETRY_MAX_MS);
   }
 
   /* The attempt that was just given up was the last the copy gets: the count of them in a row, when it is at the limit. */
@@ -776,29 +815,31 @@ export class CopyMaker {
   }
 
   /* A copy that broke is made again beside the old one: the next attempt, in a database of its own. Written down
-     first; the old subscription is parted from its slot on the next ticks, so the leader drops that slot. It counts as
-     an attempt given up, so one that breaks again and again waits longer each time, and is parked at the limit. */
-  private remake(why: string): void {
-    const parked = this.parking();
+     first; the old subscription is parted from its slot on the next ticks, so the leader drops that slot. Unless an
+     update of the server broke it, it counts as an attempt given up, so one that breaks again and again waits longer
+     each time, and is parked at the limit. The first one that counts waits no time. */
+  private remake(why: string, updated: number | null): void {
+    const counted = updated === null;
+    const parked = counted ? this.parking() : null;
     this.opts.log(`This machine's copy is made again: ${why}. The old one is read until the new one is whole.`);
-    const wait = this.wait(true);
+    const wait = counted && this.kept.given > 0 ? this.wait() : 0;
     this.keep({
       old: { attempt: this.kept.attempt, migrations: this.kept.migrations }, attempt: this.kept.attempt + 1, database: NEXT_DB, phase: 'detach', migrations: null,
-      notBefore: wait === 0 || parked ? null : new Date(this.now() + wait).toISOString(), seen: false, missing: 0, given: this.kept.given + 1, cuts: 0, best: null, readyAt: null, parked,
+      notBefore: wait === 0 || parked ? null : new Date(this.now() + wait).toISOString(), seen: false, missing: 0, given: this.kept.given + Number(counted), cuts: 0, best: null, readyAt: null, parked, updated: updated ?? this.kept.updated,
     });
     this.disabledSince = null;
     this.said = parked ? this.parkedReport() : this.making(null);
     if (parked) this.parkLine(parked.attempts);
   }
 
-  /* An attempt is given up whole before the next begins: the next number and the phase are written down first, so a
-     keeper that starts in the middle goes on with what is left. The next asks for its schema ten minutes later, twice
-     as long after each attempt given up in a row, two hours at most; soon: at once, when none was given up before. The
-     one that is at the limit is the last: the copy is parked, with its slots dropped as any given up. */
-  private giveUp(soon = false): void {
+  /* An attempt is given up whole before the next begins, and why is said: the next number and the phase are written down
+     first, so a keeper that starts in the middle goes on with what is left. The next asks for its schema ten minutes
+     later, twice as long after each attempt given up in a row, two hours at most. At the limit the copy is parked, with
+     its slots dropped as any given up. */
+  private giveUp(why: string): void {
     const parked = this.parking();
-    const wait = this.wait(soon);
-    this.keep({ attempt: this.kept.attempt + 1, phase: 'drop', notBefore: wait === 0 || parked ? null : new Date(this.now() + wait).toISOString(), seen: false, missing: 0, given: this.kept.given + 1, cuts: 0, parked });
+    this.opts.log(`This attempt at the copy of the company's database is given up: ${why}.`);
+    this.keep({ attempt: this.kept.attempt + 1, phase: 'drop', notBefore: parked ? null : new Date(this.now() + this.wait()).toISOString(), seen: false, missing: 0, given: this.kept.given + 1, cuts: 0, parked });
     this.disabledSince = null;
     if (parked) this.parkLine(parked.attempts);
     this.said = parked ? this.parkedReport() : this.making(0);
@@ -819,26 +860,37 @@ export class CopyMaker {
 
   private parkLine(attempts: number): void {
     this.opts.log(
-      `This machine's copy of the company's database could not be made in ${attempts} attempts in a row, so this machine gives up this copy. Nothing more is made until it is asked for, and what it held on the company server is dropped.`,
+      `This machine's copy of the company's database could not be made in ${attempts} attempts in a row, so this machine gives up this copy for now. It tries again by itself in ${parkedFor(attempts) / 3_600_000} h, or at once when the CEO asks. What it held on the company server is dropped.`,
     );
   }
 
-  /* A copy that was given up makes nothing, until the CEO asks for it again by hand: then the attempt begins in the empty
-     database that was made for it, with the count of attempts given up in a row starting over. */
+  /* A copy that was given up makes nothing until it is tried again: then the attempt begins in the empty database that
+     was made for it. When the CEO asks for it by hand, the count of attempts given up in a row starts over. */
   private parked(order: CopyOrder | null): void {
-    /* One parked for its path goes on by itself once the leader no longer says the path is too weak. */
-    const pathMended = this.kept.parked?.why !== 'failed' && order !== null && order.weak === undefined;
-    if (!order?.retry && !pathMended) {
+    const again = this.again(order);
+    if (!again) {
       this.said = this.parkedReport();
       return;
     }
-    this.opts.log(order?.retry ? "The CEO asked for this machine's copy of the company's database again: it is made anew." : "The path from the company server to this machine carries a copy now: it is made.");
+    this.opts.log(again);
     this.keep({ phase: 'schema', parked: null, given: order?.retry ? 0 : this.kept.given, cuts: 0, best: null, readyAt: null, notBefore: null, schema: null, seen: false, missing: 0 });
     this.disabledSince = null;
     this.said = this.making(0);
   }
 
-  /* What a parked copy says: stopped, for good, and the old database that still waits to be merged. */
+  /* Why a copy that was given up is tried again now, or nothing: never without a word of the leader's; when the CEO asks;
+     else by itself, over no path the leader measures weak: one given up for its path once the path carries a copy, and
+     one given up for failing once its pause is over. */
+  private again(order: CopyOrder | null): string | null {
+    if (!order) return null;
+    if (order.retry) return "The CEO asked for this machine's copy of the company's database again: it is made anew.";
+    if (order.weak !== undefined) return null;
+    const { parked } = this.kept;
+    if (parked?.why !== 'failed') return 'The path from the company server to this machine carries a copy now: it is made.';
+    return this.now() - Date.parse(parked.since) >= parkedFor(parked.attempts) ? "This machine's copy of the company's database is tried again, after the pause since it was given up." : null;
+  }
+
+  /* What a parked copy says: stopped, and the old database that still waits to be merged. */
   private parkedReport(): CopyReport {
     const { old, parked } = this.kept;
     return {

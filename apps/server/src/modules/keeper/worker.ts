@@ -153,6 +153,10 @@ const Copy = z.object({
      a server of the build before names none of them. */
   leader: z.string().optional(), join: z.string().nullable().optional(),
   applied: z.object({ term: z.number().int().min(0), lsn: z.string().regex(/^[0-9A-Fa-f]{1,8}\/[0-9A-Fa-f]{1,8}$/) }).nullable().optional(),
+  /* The CEO's word to make a copy again that was given up, and a path the leader measures too weak for one. A word of
+     another shape is no word, and takes nothing else of the order away. */
+  retry: z.literal(true).optional().catch(undefined),
+  weak: z.enum(['slow', 'late']).optional().catch(undefined),
 });
 /* dataSecret: a server of the build before says none, which reads as none. hidden: one from before hidden names says
    nothing of it. */

@@ -14,6 +14,7 @@ import { onAgent } from '../conversation/line.js';
 import { STOPPED_ON_PURPOSE } from '../conversation/constants.js';
 import { dropOldConnections, serverStarted } from '../nodes/connections.js';
 import { tellOfCopySchemaFailures } from '../copies/schema-failures.js';
+import { tellOfNoTakeover } from '../copies/takeover-signal.js';
 import { tellOfMachinesAway } from '../nodes/machine-away.js';
 import { tellOfMachinesLow } from '../nodes/machine-low-signal.js';
 import { tellOfNodesNotBack } from '../nodes/not-back-signal.js';
@@ -167,6 +168,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => tellOfMachinesAway(ctx, now).catch(failed('telling of machines away failed')),
     () => tellOfMachinesLow(ctx).catch(failed('telling of machines short of disk space failed')),
     () => tellOfNodesNotBack(ctx).catch(failed('telling of nodes not back from an update failed')),
+    () => tellOfNoTakeover(ctx).catch(failed('telling of copies none of which can take the server failed')),
   ], MINUTE_ROUND_CONCURRENCY);
 }
 

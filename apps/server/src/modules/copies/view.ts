@@ -8,6 +8,7 @@ import { queryOf } from '../merge/leader.js';
 import { findThisMachine } from '../network/store.js';
 import { gaveUpOf, savingOf } from './measured.js';
 import { candidates } from './order.js';
+import { weakForCommits } from './path.js';
 import { REPORT_FRESH_MS, unfit, type Unfit } from './qualify.js';
 
 /* A copy this far behind the leader's last pulse is said to be behind, in whole minutes. */
@@ -29,9 +30,10 @@ export type CopyLine =
    as the ranking stored it. pin: the place the CEO gave it by hand, or 'none' when he keeps it from the server. unfit:
    why it cannot take the server. copy: how its copy does; none for the leader. leftAt: when it stopped holding the
    data. led: until when it ran the server, for the machine the server last moved from, once its copy is up to date
-   again. */
+   again. slowPath: its copy is whole, over a path too weak for commits to wait on it, so it cannot take the server by
+   itself. */
 export type DataView = {
-  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led: { until: string } | null;
+  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led: { until: string } | null; slowPath?: true;
 };
 
 /* Who holds the company: the leader's name, the machines that keep a copy, three while one is handed over, the one
@@ -43,6 +45,11 @@ type Row = typeof machines.$inferSelect;
 type Read = { rows: Row[]; leader: Row | null; lines: Map<string, CopyLine>; sync: string | null };
 
 const pinOf = (pin: string | null): DataView['pin'] => (pin === 'none' ? 'none' : pin && /^[1-9][0-9]{0,2}$/.test(pin) ? Number(pin) : null);
+
+/* The lines of a copy that holds every table. */
+const WHOLE: ReadonlySet<CopyLine['line']> = new Set<CopyLine['line']>(['ready', 'catching_up', 'behind', 'asleep']);
+
+const slowMark = (row: Row, line: CopyLine | null): Pick<DataView, 'slowPath'> => (line && WHOLE.has(line.line) && weakForCommits(row) ? { slowPath: true } : {});
 
 /* Every live machine with the line of its copy. A copy is up to date only on the word of the keeper that leads, which
    reads its own Postgres: a word that is old or missing makes none so. */
@@ -112,7 +119,8 @@ async function viewsOf(ctx: Ctx, { rows, lines }: Read, now: Date): Promise<Map<
       /* A machine with a place needs no reason; any other says the first thing that keeps it from holding a copy, one
          that holds the data too, so no card shows a dash with nothing said of it. */
       const reason = row.serverOrder === null && candidate ? unfit(candidate, fit) : null;
-      return [row.id, { number: row.serverOrder, why: row.serverWhy, pin: pinOf(row.serverPin), unfit: reason, copy: lines.get(row.id) ?? null, leftAt: row.dataLeftAt?.toISOString() ?? null, led: ledOf(row, lines.get(row.id) ?? null, old) }];
+      const line = lines.get(row.id) ?? null;
+      return [row.id, { number: row.serverOrder, why: row.serverWhy, pin: pinOf(row.serverPin), unfit: reason, copy: line, leftAt: row.dataLeftAt?.toISOString() ?? null, led: ledOf(row, line, old), ...slowMark(row, line) }];
     }),
   );
 }

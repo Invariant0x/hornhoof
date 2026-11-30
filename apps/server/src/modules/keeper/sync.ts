@@ -2,9 +2,10 @@ import { replicatedBoundary } from './replica-proof.js';
 import type { ReplicationProof } from './beats.js';
 import type { Route, SyncFailure, SyncPost, SyncRecord, SyncResult } from '../link/relay.js';
 import { moveTarget } from '../copies/move.js';
+import { weakForCommits } from '../copies/path.js';
 import type { Sql } from './lease-store.js';
 import { reasonOf } from './machine-keys.js';
-import { dropReason, lsnAtLeast, nextSyncStep, PACE_MS, SAMPLE_EVERY_MS, SILENT_REPLY_MS, SLOW_FOR_MS, SLOW_WAIT_MS, type CopySample, type DropReason, type Flag, type SyncAction, type SyncMemory, type SyncSample } from './sync-step.js';
+import { lsnAtLeast, nextSyncStep, PACE_MS, SAMPLE_EVERY_MS, SILENT_REPLY_MS, SLOW_FOR_MS, SLOW_WAIT_MS, whyDrop, type CopySample, type DropReason, type Flag, type SyncAction, type SyncMemory, type SyncSample } from './sync-step.js';
 
 /* How often the relay is asked who holds the company's route, while a copy exists or something of one is left. */
 const ROUTE_EVERY_MS = 5_000;
@@ -20,7 +21,7 @@ const BYTES_OVER_MS = 5_000;
    copy. Each of set, clear and checkpoint ends only once Postgres has done it. pulse: the row every copy reads the
    leader's clock from. moveTarget: the network id of the machine the server is asked to move to, or none. */
 export type SyncCatalog = {
-  machines(): Promise<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean }[]>;
+  machines(): Promise<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean; linkMbps?: number | null; linkRttMs?: number | null }[]>;
   replication(): Promise<{ name: string; confirmed: string | null; pid: number | null; replyTime: string | null; syncState: string | null }[]>;
   setting(): Promise<string | null>;
   position(): Promise<string>;
@@ -48,8 +49,8 @@ export function pgCatalog(sql: Sql, slow: Sql, machineId: string): SyncCatalog {
     machines: async () => {
       knowsCopies ||= (await one<{ there: boolean }>(sql, HAS_COPIES))?.there === true;
       if (!knowsCopies) return [];
-      const { rows } = await sql.query<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean }>(
-        `SELECT id::text AS machine, network_id AS "networkId", server_order AS number, copy_name AS "copyName", copy_state IS NOT DISTINCT FROM 'ready' AS ready
+      const { rows } = await sql.query<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean; linkMbps: number | null; linkRttMs: number | null }>(
+        `SELECT id::text AS machine, network_id AS "networkId", server_order AS number, copy_name AS "copyName", copy_state IS NOT DISTINCT FROM 'ready' AS ready, link_mbps AS "linkMbps", link_rtt_ms AS "linkRttMs"
            FROM public.machines WHERE role = 'data' AND revoked_at IS NULL AND network_id IS NOT NULL AND network_id <> $1 ORDER BY server_order NULLS LAST, id`,
         [machineId],
       );
@@ -247,11 +248,11 @@ export class SyncController {
     }
   }
 
-  /* Resets pace tracking when a silent or slow named copy is dropped so PACE_FOR_MS is required again, and logs the
-     drop reason once without addresses or keys. */
+  /* Resets pace tracking when a named copy is dropped so PACE_FOR_MS is required again, and logs the drop reason once
+     without addresses or keys. */
   private noteDrop(sample: SyncSample, action: SyncAction): void {
     const named = sample.setting === null ? null : (sample.others.find(copy => copy.name === sample.setting) ?? null);
-    const reason = named ? dropReason(named, sample) : null;
+    const reason = named ? whyDrop(named, sample) : null;
     if (named && reason) {
       this.paceSince.delete(named.name);
       if (!sameDrop(this.dropped, named.name, reason)) {
@@ -318,6 +319,7 @@ export class SyncController {
         replyAgeMs,
         confirmed,
         syncState: found?.syncState ?? null,
+        weak: weakForCommits(machine),
       });
     }
     for (const name of [...this.replies.keys()]) if (!others.some(copy => copy.name === name)) this.replies.delete(name);
@@ -420,13 +422,15 @@ function sameDrop(last: { name: string; reason: DropReason } | null, name: strin
   return last !== null && last.name === name && last.reason === reason;
 }
 
+const DROPPED: Record<DropReason, string> = {
+  slow: `commits waited over ${SLOW_WAIT_MS} ms for ${SLOW_FOR_MS} ms with under 1 MiB sent`,
+  silent: `no replication reply for over ${SILENT_REPLY_MS} ms`,
+  weak: 'its path is measured too slow or too late for commits to wait on it',
+};
+
 function dropLine(name: string, reason: DropReason): string {
   const label = /^[a-z0-9_]{1,63}$/.test(name) ? name : 'the named copy';
-  const detail =
-    reason === 'slow'
-      ? `commits waited over ${SLOW_WAIT_MS} ms for ${SLOW_FOR_MS} ms with under 1 MiB sent`
-      : `no replication reply for over ${SILENT_REPLY_MS} ms`;
-  return `Stopping synchronous wait on ${label}: ${detail}.`;
+  return `Stopping synchronous wait on ${label}: ${DROPPED[reason]}.`;
 }
 
 function syncReason(failed: SyncFailure): string {
