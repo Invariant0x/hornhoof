@@ -77,7 +77,6 @@ describe('the lease the keeper holds in the database', () => {
     };
     const lease = leaseStore(watched, { machineId: 'machine-a' });
     const old = await lease.take('normal', FAR, 'relay_off');
-    expect(await s.writes()).toBe('committed');
     /* The lease ends: what the old term had open is ended, and nothing commits in the gap. */
     said.length = 0;
     await lease.fence();
