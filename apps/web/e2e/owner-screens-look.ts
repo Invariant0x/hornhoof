@@ -2,8 +2,10 @@ import type { Locator, Page } from '@playwright/test';
 
 /* Design's rules for the screens a person who runs a department keeps (#989, #996), as what breaks them in a part as
    drawn: an empty list when all hold. danger: the names of the buttons that remove or turn off, which the part shows in
-   pink at rest, last of their group; groups: the selector of the button groups that end at the end edge of their line. */
-export type Words = { danger: string[]; groups: string };
+   pink at rest, last of their group; groups: the selector of the button groups that end at the end edge of their line;
+   target: the least side of a button or of a box's line, 32 px on a machine's or plan's card with a mouse (#2223),
+   44 px unless said. */
+export type Words = { danger: string[]; groups: string; target?: number };
 
 export async function fieldsetFrameOffences(part: Locator): Promise<string[]> {
   return part.evaluate(root =>
@@ -53,18 +55,20 @@ export async function offences(part: Locator, words: Words): Promise<string[]> {
     };
     const rtl = css(root).direction === 'rtl';
 
-    /* 1. Every control is a target of 44px: a button from 44 by 44, a field or a list exactly 44 high, a box's whole
-       line from 44. A field in a frame with its button (a key, a search) is that frame. */
+    /* 1. Every control is a target: a button from the target by the target, a field or a list exactly 44 high, a box's
+       whole line from the target. A field in a frame with its button (a key, a search) is that frame. A tab of a card is
+       44 whatever the target, as its own rule says. */
+    const least = words.target ?? 44;
     const framed = '.keybox, .search';
     const wide = (el: Element) => Math.round(rect(el).width);
     for (const b of root.querySelectorAll('button'))
-      if (shown(b) && !b.closest(framed) && (tall(b) < 44 || wide(b) < 44)) out.push(`1: ${name(b)} is ${wide(b)}x${tall(b)}px`);
+      if (shown(b) && !b.closest(framed) && (tall(b) < least || wide(b) < least)) out.push(`1: ${name(b)} is ${wide(b)}x${tall(b)}px`);
     for (const f of root.querySelectorAll('input:not([type=checkbox]):not([type=radio]), select'))
       if (shown(f) && !f.closest(framed) && tall(f) !== 44) out.push(`1: ${name(f)} is ${tall(f)}px high`);
     for (const frame of root.querySelectorAll(framed)) if (shown(frame) && (tall(frame) < 44 || tall(frame) > 46)) out.push(`1: ${name(frame)} is ${tall(frame)}px high`);
     for (const box of root.querySelectorAll('input[type=checkbox]')) {
       const line = box.closest('label');
-      if (shown(box) && (!line || tall(line) < 44)) out.push(`1: the line of ${name(line ?? box)} is ${line ? tall(line) : 0}px high`);
+      if (shown(box) && (!line || tall(line) < least)) out.push(`1: the line of ${name(line ?? box)} is ${line ? tall(line) : 0}px high`);
     }
 
     /* 2. A group of buttons ends at the end edge of its line. */
