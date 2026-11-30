@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { Db } from '../../db/client.js';
-import { companies, taskEvents, tasks, turnReleases, turns } from '../../db/schema.js';
+import { agents, autonomousReleases, companies, departments, taskEvents, tasks, turnReleases, turns, type ReleasedTask } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { repoAt } from '../departments/repository.js';
+import { commitApprovalNaming, commitApprovalRequired, exactCommitApproval } from './commit-approval.js';
 import { refuse, type Task, type Tx } from './state.js';
 import { heldLineage } from '../testruns/compare.js';
 import { githubName, GitHubRateLimited, resetTime, withRepoCompany, type RateLimit } from '../testruns/github-limit.js';
@@ -201,19 +202,54 @@ async function resultCommits(db: Db, turn: Turn): Promise<string[]> {
   return [...new Set(rows.flatMap(row => (row.commit && SHA.test(row.commit) ? [row.commit] : [])))];
 }
 
-/* Whether a tag newer than where the open turn started is a patch of the department's last release (patch-releases.ts):
-   vX.N.k on a commit that holds that release, and brings no result of the open turn, which only that turn's release takes.
-   Such a tag releases nothing of the open turn and is nothing to tell anybody of. */
-export async function isPatchTag(ctx: Reader, repo: Repo, open: Turn, version: string, commit: string): Promise<boolean> {
+export type Patched = { turn: Turn; release: Release };
+
+/* The patch of the department's last release a tag newer than where the open turn started is, with the turn it is of: vX.N.k
+   on a commit that holds that release, that a record of that turn names (patch-releases.ts), and that brings no result of the
+   open turn, which only that turn's release takes. None for any other tag, as one made by hand on commits no record names. */
+export async function patchOfTag(ctx: Reader, repo: Repo, open: Turn, version: string, commit: string): Promise<Patched | null> {
   const released = await lastReleasedTurn(ctx.db, open.companyId, open.departmentId!);
-  if (!released?.commit || !patchOf(released.version!, version) || !(await branchHolds(ctx, repo, commit, released.commit))) return false;
+  if (!released?.commit || !patchOf(released.version!, version) || !(await branchHolds(ctx, repo, commit, released.commit))) return null;
+  const records = await ctx.db.select().from(turnReleases).where(eq(turnReleases.turnId, released.id)).orderBy(desc(turnReleases.createdAt));
+  const release = await recordOfTag(ctx, repo, records, commit);
+  if (!release) return null;
   for (const result of await resultCommits(ctx.db, open)) {
-    if (await branchHolds(ctx, repo, commit, result) && !(await branchHolds(ctx, repo, released.commit, result))) return false;
+    if (await branchHolds(ctx, repo, commit, result) && !(await branchHolds(ctx, repo, released.commit, result))) return null;
   }
-  return true;
+  return { turn: released, release };
 }
 
-type Patched = { turn: Turn; release: Release };
+/* Who passed the results of a release: checkers by their verdicts on the exact commits, and holders of turnkey work by the
+   reports they closed it with after their own checks, at stage turnkey. Each still at work, or null. */
+export async function liveCheckers(db: Ctx['db'] | Tx, released: ReleasedTask[]): Promise<{ id: string; name: string; stage: string }[] | null> {
+  const events = (ids: string[], kind: 'verdict' | 'report') => ids.map(Number).filter(Number.isSafeInteger).map(id => [id, kind] as const);
+  const kinds = new Map([...events(released.flatMap(r => r.verdicts), 'verdict'), ...events(released.flatMap(r => r.report ? [r.report] : []), 'report')]);
+  if (!kinds.size) return null;
+  const rows = await db.select({ id: taskEvents.id, kind: taskEvents.kind, agentId: agents.id, name: agents.name, removedAt: agents.removedAt, switchedOffAt: agents.switchedOffAt, stage: sql<string>`coalesce(${taskEvents.data}->>'stage', 'review')` })
+    .from(taskEvents).innerJoin(agents, eq(agents.id, taskEvents.agentId)).where(inArray(taskEvents.id, [...kinds.keys()])).orderBy(asc(taskEvents.id));
+  if (rows.length !== kinds.size || rows.some(row => kinds.get(row.id) !== row.kind || row.removedAt || row.switchedOffAt)) return null;
+  return rows.map(row => ({ id: row.agentId, name: row.name, stage: row.kind === 'report' ? 'turnkey' : row.stage }));
+}
+
+/* The approval a record relied on still stands: of its commit, and where it brought what no check covers, of the card Hornhoof
+   named exactly that on. */
+const approvalStands = (tx: Tx, turn: Turn, record: Release, taskId: string, requestId: string): Promise<string | null> => record.covered
+  ? exactCommitApproval(tx, turn.companyId, taskId, record.commit, requestId)
+  : commitApprovalNaming(tx, turn.companyId, taskId, record.commit, record.uncovered, requestId);
+
+/* The approval the record relied on still stands. A record never stands or falls by a run of Hornhoof's machines or by the
+   repository's CI read again: what the host said of the commit was read as the release was recorded. A record that kept
+   neither a CI result nor a run is none. A release recorded without approval still follows the department's commit rule. */
+export async function recordStands(tx: Tx, turn: Turn, record: Release): Promise<boolean> {
+  if (!record.runId && !record.ciState) return false;
+  if (record.approvalRequestId) return Boolean(record.taskId && await approvalStands(tx, turn, record, record.taskId, record.approvalRequestId));
+  if (!record.autonomousReleaseId) return !(await commitApprovalRequired(tx, turn.companyId, turn.departmentId, true));
+  if (!record.covered) return false;
+  const [department] = await tx.select({ on: departments.autonomousRelease }).from(departments).where(eq(departments.id, turn.departmentId!)).for('share');
+  const [entry] = await tx.select(idOnly(autonomousReleases)).from(autonomousReleases).where(and(eq(autonomousReleases.id, record.autonomousReleaseId), eq(autonomousReleases.commitSha, record.commit)));
+  return !!department?.on && !!entry && (await liveCheckers(tx, record.tasks)) !== null;
+}
+
 
 /* Whether main holds the patch, which brought the candidate through the commit integration. */
 async function broughtThrough(ctx: Reader, repo: Repo, release: Release, main: string, candidate: string, integration: string): Promise<boolean> {
@@ -235,7 +271,7 @@ export async function patchBringing(ctx: Reader, repo: Repo, departmentId: strin
 }
 
 /* The newest version tag of the turn's line, newer than where the turn started, when no release recorded before main moved
-   stands behind it and it is no patch of the last release: main was tagged by hand, so the tag released nothing and the turn
+   stands behind it and no record names it a patch of the last release: main was tagged by hand, so the tag released nothing and the turn
    stays open. None when the newest such tag is a recorded release, whose turn closes on the next minute, or when the tags
    cannot be read. */
 async function tagByHand(ctx: Reader, repo: Repo, turn: Turn): Promise<{ version: string; commit: string } | null> {
@@ -245,7 +281,7 @@ async function tagByHand(ctx: Reader, repo: Repo, turn: Turn): Promise<{ version
     if (!(await onLine(commit))) continue;
     const records = await ctx.db.select().from(turnReleases).where(eq(turnReleases.turnId, turn.id)).orderBy(desc(turnReleases.createdAt));
     if (await recordOfTag(ctx, repo, records, commit)) return null;
-    if (!(await isPatchTag(ctx, repo, turn, version, commit))) return { version, commit };
+    if (!(await patchOfTag(ctx, repo, turn, version, commit))) return { version, commit };
   }
   return null;
 }

@@ -17,7 +17,7 @@ import { appendOutgoing } from '../events/store.js';
 import { carriesFile, encodedHint } from '../tasks/attachments.js';
 import { isAutonomousReleaseEnabled, tryAutonomousCommitApproval } from '../tasks/autonomous-release.js';
 import { commitApprovalRequired } from '../tasks/commit-approval.js';
-import { uncheckedInRelease } from '../tasks/releases.js';
+import { uncheckedToApprove } from '../tasks/patch-releases.js';
 import { decisionPerson } from '../tasks/decision-people.js';
 import { ask, type Ask } from '../tasks/engine.js';
 import { comment } from '../tasks/comments.js';
@@ -120,7 +120,7 @@ async function commitLetGo(ctx: Ctx, job: ToolJob, task: Task, commit: string, a
 
 async function requestCommitApproval(ctx: Ctx, job: ToolJob, task: Task, commit: string, asked: Asked) {
   if (carriesFile(asked.text)) throw refuse(400, 'task_invalid', encodedHint(task.number));
-  const unchecked = await uncheckedInRelease(ctx, task, commit);
+  const unchecked = await uncheckedToApprove(ctx, task, commit);
   const letGo = unchecked?.length ? null : await commitLetGo(ctx, job, task, commit, asked);
   if (letGo) return letGo;
   const said = await proofSaid(ctx, task, commit);

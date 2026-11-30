@@ -14,7 +14,7 @@ import { uncheckedLine, uncheckedLines, type UncheckedItem } from './unchecked.j
 import { recordTurnSummary } from './wait-goals.js';
 import { nextTurnNumber } from './numbers.js';
 import { recordWaitNotice } from './wait-notices.js';
-import { branchHolds, BranchProofUnavailable, ensureTurnBranch, headOf, integrationTarget, isPatchTag, recordOfTag, type BranchProofReader, type IntegrationTarget } from './turn-integration.js';
+import { branchHolds, BranchProofUnavailable, ensureTurnBranch, headOf, integrationTarget, liveCheckers, patchOfTag, recordOfTag, recordStands, type BranchProofReader, type IntegrationTarget } from './turn-integration.js';
 import { newerVersion, versionsNewestFirst } from './turn-tags.js';
 import { openTurnOf } from './turn-department.js';
 import { repoAt } from '../departments/repository.js';
@@ -55,18 +55,6 @@ async function autonomousOn(db: Ctx['db'] | Tx, departmentId: string, repo: Repo
   const query = db.select({ on: departments.autonomousRelease }).from(departments).where(eq(departments.id, departmentId));
   const [department] = hold ? await query.for('share') : await query;
   return !!department?.on && repo.branch === 'main';
-}
-
-/* Who passed the results of a release: checkers by their verdicts on the exact commits, and holders of turnkey work by the
-   reports they closed it with after their own checks, at stage turnkey. Each still at work, or null. */
-async function liveCheckers(db: Ctx['db'] | Tx, released: ReleasedTask[]): Promise<{ id: string; name: string; stage: string }[] | null> {
-  const events = (ids: string[], kind: 'verdict' | 'report') => ids.map(Number).filter(Number.isSafeInteger).map(id => [id, kind] as const);
-  const kinds = new Map([...events(released.flatMap(r => r.verdicts), 'verdict'), ...events(released.flatMap(r => r.report ? [r.report] : []), 'report')]);
-  if (!kinds.size) return null;
-  const rows = await db.select({ id: taskEvents.id, kind: taskEvents.kind, agentId: agents.id, name: agents.name, removedAt: agents.removedAt, switchedOffAt: agents.switchedOffAt, stage: sql<string>`coalesce(${taskEvents.data}->>'stage', 'review')` })
-    .from(taskEvents).innerJoin(agents, eq(agents.id, taskEvents.agentId)).where(inArray(taskEvents.id, [...kinds.keys()])).orderBy(asc(taskEvents.id));
-  if (rows.length !== kinds.size || rows.some(row => kinds.get(row.id) !== row.kind || row.removedAt || row.switchedOffAt)) return null;
-  return rows.map(row => ({ id: row.agentId, name: row.name, stage: row.kind === 'report' ? 'turnkey' : row.stage }));
 }
 
 /* The entry of the autonomous release log that approves R: the release task, its holder, R and main under it, what the
@@ -216,7 +204,7 @@ async function broughtBy(ctx: Reader, turn: Turn, repo: Repo, base: string, comm
 
 /* The repository and the open turn of the department of task, where it releases turns: none for a product or a part of a
    department that keeps a repository of its own, or a department with no open turn. It opens none. */
-async function openRelease(ctx: Reader, task: Pick<Task, 'companyId' | 'productId' | 'departmentId'>): Promise<{ repo: Repo; turn: Turn } | null> {
+export async function openRelease(ctx: Reader, task: Pick<Task, 'companyId' | 'productId' | 'departmentId'>): Promise<{ repo: Repo; turn: Turn } | null> {
   const found = ctx.config ? await repoAt({ db: ctx.db, config: ctx.config }, [task.productId, task.departmentId]) : null;
   if (!found || found.department.parentId) return null;
   const turn = await openTurnOf(ctx.db, task.companyId, found.department.id);
@@ -472,28 +460,12 @@ async function tellOfTag(ctx: Reader, turn: Turn, version: string, commit: strin
   ctx.log?.warn({ companyId: turn.companyId, turn: turn.number, version, commit, why }, `${version} released nothing of Turn ${turn.number}: ${cause}.`);
 }
 
-/* A newer tag no record names is told of, unless it is a patch of the last release, which releases nothing of the turn. */
+/* A newer tag no record of the turn names is told of, unless it is a patch of the last release recorded on its commit, which
+   releases nothing of the turn; and a patch whose record no longer stands is told of as one whose approval fell. */
 async function tellOfUnrecorded(ctx: Reader, repo: Repo, turn: Turn, version: string, commit: string): Promise<void> {
-  if (!(await isPatchTag(ctx, repo, turn, version, commit))) await tellOfTag(ctx, turn, version, commit, 'unrecorded');
-}
-
-/* The approval a record relied on still stands: of its commit, and where it brought what no check covers, of the card Hornhoof
-   named exactly that on. */
-const approvalStands = (tx: Tx, turn: Turn, record: Release, taskId: string, requestId: string): Promise<string | null> => record.covered
-  ? exactCommitApproval(tx, turn.companyId, taskId, record.commit, requestId)
-  : commitApprovalNaming(tx, turn.companyId, taskId, record.commit, record.uncovered, requestId);
-
-/* The approval the record relied on still stands. A record never stands or falls by a run of Hornhoof's machines or by the
-   repository's CI read again: what the host said of the commit was read as the release was recorded. A record that kept
-   neither a CI result nor a run is none. A release recorded without approval still follows the department's commit rule. */
-async function recordStands(tx: Tx, turn: Turn, record: Release): Promise<boolean> {
-  if (!record.runId && !record.ciState) return false;
-  if (record.approvalRequestId) return Boolean(record.taskId && await approvalStands(tx, turn, record, record.taskId, record.approvalRequestId));
-  if (!record.autonomousReleaseId) return !(await commitApprovalRequired(tx, turn.companyId, turn.departmentId, true));
-  if (!record.covered) return false;
-  const [department] = await tx.select({ on: departments.autonomousRelease }).from(departments).where(eq(departments.id, turn.departmentId!)).for('share');
-  const [entry] = await tx.select(idOnly(autonomousReleases)).from(autonomousReleases).where(and(eq(autonomousReleases.id, record.autonomousReleaseId), eq(autonomousReleases.commitSha, record.commit)));
-  return !!department?.on && !!entry && (await liveCheckers(tx, record.tasks)) !== null;
+  const patch = await patchOfTag(ctx, repo, turn, version, commit);
+  if (!patch) await tellOfTag(ctx, turn, version, commit, 'unrecorded');
+  else if (!(await ctx.db.transaction(tx => recordStands(tx, patch.turn, patch.release)))) await tellOfTag(ctx, turn, version, commit, 'stale');
 }
 
 /* The tag closes the turn: it keeps the version and commit, the results of its record stay in it, and every other result of it,

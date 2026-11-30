@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { hashToken } from '../src/crypto/tokens.js';
 import { agents, departments, jobs, tasks, teams, turns } from '../src/db/schema.js';
 import { answer, ask, createTask, report, startWork, type Ask } from '../src/modules/tasks/engine.js';
-import { uncheckedInRelease } from '../src/modules/tasks/releases.js';
+import { uncheckedToApprove } from '../src/modules/tasks/patch-releases.js';
 import type { Task } from '../src/modules/tasks/state.js';
 import type { Ctx } from '../src/app.js';
 import { testsFixture } from './development-echelons-verification.js';
@@ -119,7 +119,7 @@ export async function readyInTurn() {
 /* An approval card of a release commit, as ask_person and request_approval open it: Hornhoof names on it, apart from its
    words, what the release brings that no check covers, which the release takes only the approval of a card naming. */
 export async function approvalCard(ctx: Ctx, task: Task, question: string, commit: string): Promise<Ask> {
-  const unchecked = await uncheckedInRelease(ctx, task, commit);
+  const unchecked = await uncheckedToApprove(ctx, task, commit);
   return { kind: 'approval', text: question, commit, ...(unchecked?.length ? { unchecked } : {}) };
 }
 

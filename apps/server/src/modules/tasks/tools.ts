@@ -29,8 +29,8 @@ import { agentSeesTask as sees, taskLines, type TaskDetail } from './views.js';
 import { checksTask } from './look-checker.js';
 import { taskByRef } from './lookup.js';
 import { editTurn, giveTasks, turnName, turnRows, type Scope } from './turns.js';
-import { recordPatchRelease } from './patch-releases.js';
-import { recordRelease, uncheckedInRelease } from './releases.js';
+import { recordPatchRelease, uncheckedToApprove } from './patch-releases.js';
+import { recordRelease } from './releases.js';
 import type { UncheckedItem } from './unchecked.js';
 import { topDepartment } from './turn-department.js';
 import { setUrgent } from './urgency.js';
@@ -130,7 +130,7 @@ const uncheckedCard = (unchecked?: UncheckedItem[] | null): { unchecked?: Unchec
 
 /* What the release of the commit an approval is asked of brings that no check covers; a choice names no commit. */
 const uncheckedAsked = (ctx: Ctx, task: Task, commit?: string, options?: unknown[]): Promise<UncheckedItem[] | null> =>
-  commit && !options?.length ? uncheckedInRelease(ctx, task, commit) : Promise.resolve(null);
+  commit && !options?.length ? uncheckedToApprove(ctx, task, commit) : Promise.resolve(null);
 
 /* An approval of a commit that the department's rule or autonomous release lets go, where it does. A release that brings
    what no check covers always goes to a person, who sees that on the card. */

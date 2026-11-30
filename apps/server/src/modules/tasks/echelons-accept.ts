@@ -17,7 +17,7 @@ import { requireTaskHead } from './echelons-update.js';
 import { giver, refuse, type Moved, type Task, type Tx } from './state.js';
 import { move } from './transitions.js';
 import { heldLineage } from '../testruns/compare.js';
-import { headOf, integrationTarget, patchBringing, requireInTurn, requireSameTurn, type IntegrationTarget } from './turn-integration.js';
+import { headOf, integrationTarget, patchBringing, recordStands, requireInTurn, requireSameTurn, type IntegrationTarget, type Patched } from './turn-integration.js';
 import { ReviewSha } from './review-schema.js';
 
 export const AcceptanceInput = z.object({ candidateId: z.uuid(), revision: z.number().int().positive(), integrationCommit: ReviewSha }).strict();
@@ -142,12 +142,21 @@ async function intoMain(ctx: Reader, task: Task, target: IntegrationTarget, cand
   return { branch: target.branch, commit: input.integrationCommit, approval, autoProof, observedAt: new Date().toISOString() };
 }
 
+/* The record of the patch that brought the result still stands, as the tag of a turn closes it only while its record does: its
+   approval, or autonomous release with its log and the checkers of what it brings, is not gone since. */
+async function requirePatchStands(tx: Tx, patch: Patched): Promise<void> {
+  if (await recordStands(tx, patch.turn, patch.release)) return;
+  throw refuse(409, 'task_invalid', `The record of the patch ${patch.release.commit} that brought this result no longer stands: the approval or the autonomous release it relied on, or a checker of what it brings, is gone since, so it accepts nothing. Tell the head of the department, who finds out what changed.`);
+}
+
 /* Read-only proof that a recorded patch of the department, already in main, brought the candidate through the integration
-   commit: the result joins the released turn of the patch, whatever the open turn's branch holds. None otherwise. */
+   commit: the result joins the released turn of the patch, whatever the open turn's branch holds. None otherwise. A patch
+   whose record no longer stands accepts nothing. */
 async function intoPatch(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput) {
   const patch = await patchBringing(ctx, target.repo, target.turn.departmentId!, task, candidate.commit, input.integrationCommit);
   if (!patch) return null;
-  return { turn: patch.turn, joining: null, integration: { branch: target.repo.branch, commit: input.integrationCommit, approval: patch.release.approvalRequestId, autoProof: null, observedAt: new Date().toISOString(), release: patch.release.id } };
+  await ctx.db.transaction(tx => requirePatchStands(tx, patch));
+  return { turn: patch.turn, joining: null, patch, integration: { branch: target.repo.branch, commit: input.integrationCommit, approval: patch.release.approvalRequestId, autoProof: null, observedAt: new Date().toISOString(), release: patch.release.id } };
 }
 
 async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput) {
@@ -155,8 +164,8 @@ async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCa
   const target = await integrationTarget(ctx, task);
   if (!target) throw refuse(409, 'repo_invalid', 'The result has no repository to verify.');
   const turn = target.turn;
-  if (!turn) return { turn, joining: null, integration: await intoMain(ctx, task, target, candidate, input) };
-  return await intoPatch(ctx, task, { ...target, turn }, candidate, input) ?? { turn, joining: turn, integration: await intoTurn(ctx, task, { ...target, turn }, candidate, input) };
+  if (!turn) return { turn, joining: null, patch: null, integration: await intoMain(ctx, task, target, candidate, input) };
+  return await intoPatch(ctx, task, { ...target, turn }, candidate, input) ?? { turn, joining: turn, patch: null, integration: await intoTurn(ctx, task, { ...target, turn }, candidate, input) };
 }
 
 export async function acceptCandidate(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, value: AcceptanceInput | undefined): Promise<Moved> {
@@ -175,12 +184,13 @@ export async function acceptCandidate(ctx: Reader, task: Task, route: Route, age
   await requireAuthorReviewSkip(ctx, task, route, candidate);
   await requireTestsReport(ctx.db, task, route, candidate);
   /* turn is the one the result joins; joining the open one it was read into, which a release must not close meanwhile. */
-  const { turn, joining, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, input.data);
+  const { turn, joining, patch, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, input.data);
   const wakes = giver(task, 'done', agentId, summary);
   const row = await move(ctx, task, { status: 'done', assigneeAgentId: null, closedAt: new Date(), silent: 0, ...(turn ? { turnId: turn.id } : {}) }, {
     kind: 'report', actor: { agentId }, text: summary, data: { done: true, acceptedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, integration } }, returned: true,
   }, async tx => {
     if (joining) await requireSameTurn(tx, task, joining, candidate.commit);
+    if (patch) await requirePatchStands(tx, patch);
     await requireTaskHead({ db: tx }, task, agentId);
     await requireAuthorReviewSkip({ db: tx, config: ctx.config }, task, route, candidate);
     await requireTestsReport(tx, task, route, candidate);

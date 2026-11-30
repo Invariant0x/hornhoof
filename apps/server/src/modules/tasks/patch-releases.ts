@@ -11,26 +11,28 @@ import { note } from './events.js';
 import { requireCi, type CiResult } from './release-ci.js';
 import { startCi } from './release-dispatch.js';
 import {
-  checkedBy, ciColumns, ciView, commitsBetween, coverage, holderTask, lockCompany, logAutonomous, mainBefore, needsPerson, recordedByRound,
-  releaseApproval, releaseTarget, startedView, type Accepted, type Reader, type Release, type ReleaseAt, type ReleaseInput,
+  checkedBy, ciColumns, ciView, commitsBetween, coverage, holderTask, lockCompany, logAutonomous, mainBefore, needsPerson, openRelease, recordedByRound,
+  releaseApproval, releaseTarget, startedView, uncheckedInRelease, type Accepted, type Reader, type Release, type ReleaseAt, type ReleaseInput,
 } from './releases.js';
 import type { Route } from './route-records.js';
 import { refuse, type Task, type Tx } from './state.js';
 import { openTurnOf } from './turn-department.js';
-import { branchHolds, headOf, lastReleasedTurn, type IntegrationTarget } from './turn-integration.js';
+import { branchHolds, BranchProofUnavailable, headOf, lastReleasedTurn, type IntegrationTarget } from './turn-integration.js';
 import { patchOf } from './turn-tags.js';
 import { uncheckedLines, type UncheckedItem } from './unchecked.js';
 import { isVersionCommit } from './version-commit.js';
 
 /* A patch X.N.k of the department's last release, Turn N tagged vX.N.0. Its holder records it before main moves, on branch
    release-X.N.k, as a turn's release is recorded: the same CI, approval and record, kept on Turn N. It brings work of the
-   department's tasks that passed all their stages, merges and the version commit, and nothing else: nothing from the open
-   turn's branch, and no approval lets in a commit no check covers. Its tag closes nothing and the open turn stays open
-   (turn-integration.ts); each task it brought is closed with report on a commit of it, and joins Turn N. */
+   department's tasks that passed all their stages, the merges that brought it and the version commit, and nothing else:
+   nothing from the open turn's branch, and no approval lets in a commit no check covers. A merge that brought no checked
+   candidate goes in only with a person's approval of a card naming it, as for a turn. Its tag closes nothing and the open
+   turn stays open (turn-integration.ts); each task it brought is closed with report on a commit of it, and joins Turn N. */
 
 type Turn = typeof turns.$inferSelect;
 type Repo = IntegrationTarget['repo'];
 type Compared = { sha: string; parents: string[] };
+type Asker = Pick<Task, 'companyId' | 'productId' | 'departmentId'>;
 export type PatchInput = ReleaseInput & { branch: string };
 /* Where a patch goes: its release branch as the repository has it, the open turn it leaves open, the released turn it is of,
    its version and main under it. */
@@ -80,8 +82,8 @@ async function requireOnRelease(ctx: Reader, repo: Repo, released: Turn, commit:
 
 /* Where the patch goes: after the department's last release, on its own branch, whose commit names that version, holds the
    release and goes over main. A refusal otherwise. */
-async function patchPlace(ctx: Reader, task: Task, target: IntegrationTarget & { turn: Turn }, { commit, branch }: PatchInput): Promise<Place> {
-  const released = await lastReleasedTurn(ctx.db, task.companyId, target.turn.departmentId!);
+async function patchPlace(ctx: Reader, companyId: string, target: { repo: Repo; turn: Turn }, { commit, branch }: Pick<PatchInput, 'commit' | 'branch'>): Promise<Place> {
+  const released = await lastReleasedTurn(ctx.db, companyId, target.turn.departmentId!);
   if (!released) throw refuse(409, 'task_invalid', `No turn of your department was released yet, so there is nothing to patch: record the release of Turn ${target.turn.number} without branch.`);
   const version = patchVersion(released, branch);
   const { repo } = target;
@@ -136,26 +138,33 @@ async function readyResults(ctx: Reader, { open }: Place, brought: Set<string>):
   return results;
 }
 
-/* What no check covers of the patch, but its merges and its version commit. */
-async function patchGaps(ctx: Reader, place: Place, commit: string, results: Ready[], brought: Compared[]): Promise<UncheckedItem[]> {
-  const gaps: UncheckedItem[] = [];
+/* What no check covers of the patch: gaps no approval lets in, and merges that brought no checked candidate, which only a
+   person's approval of a card naming them lets in, as for a turn. A merge that brought checked candidates, as a release
+   branch takes one with "Merge #N", and the version commit are covered. */
+type Gaps = { gaps: UncheckedItem[]; merges: UncheckedItem[] };
+
+async function patchGaps(ctx: Reader, place: Place, commit: string, results: Ready[], brought: Compared[]): Promise<Gaps> {
+  const candidates = new Set(results.map(result => result.candidate.commit));
+  const found: Gaps = { gaps: [], merges: [] };
   for (const item of await coverage(ctx, place.repo, place.base, commit, results)) {
-    if (item.kind === 'merge') continue;
-    const own = item.kind === 'commit' ? brought.find(c => c.sha === item.commit) : undefined;
-    if (!own || !(await isVersionCommit(ctx, place.repo, own, place.version))) gaps.push(item);
+    const own = item.kind === 'commit' || item.kind === 'merge' ? brought.find(c => c.sha === item.commit) : undefined;
+    if (item.kind === 'merge') {
+      if (!own?.parents.slice(1).every(parent => candidates.has(parent))) found.merges.push(item);
+    } else if (!own || !(await isVersionCommit(ctx, place.repo, own, place.version))) found.gaps.push(item);
   }
-  return gaps;
+  return found;
 }
 
-/* The work the patch brings over main, each of it checked. A refusal names every commit that is not. */
-async function patchWork(ctx: Reader, place: Place, commit: string): Promise<Ready[]> {
+/* The work the patch brings over main, each of it checked, and its merges no checked candidate brought. A refusal names every
+   commit no check covers and no approval lets in. */
+async function patchWork(ctx: Reader, place: Place, commit: string): Promise<{ results: Ready[]; uncovered: UncheckedItem[] }> {
   const brought = await commitsBetween(ctx, place.repo, place.base, commit);
   if (!brought) throw refuse(409, 'repo_invalid', `The commits between ${place.repo.branch} at ${place.base} and ${commit} could not all be read. Try again.`);
   await requireNoOpenWork(ctx, place, commit, brought);
   const results = await readyResults(ctx, place, new Set(brought.map(c => c.sha)));
-  const gaps = await patchGaps(ctx, place, commit, results, brought);
-  if (!gaps.length) return results;
-  throw refuse(409, 'task_invalid', `A patch brings only work of tasks that passed all their stages, merges and the version commit, and no approval lets in more: ${uncheckedLines(gaps).join(' ')} Take that work through the stages of its task, or build ${place.branch} again without it.`);
+  const { gaps, merges } = await patchGaps(ctx, place, commit, results, brought);
+  if (!gaps.length) return { results, uncovered: merges };
+  throw refuse(409, 'task_invalid', `A patch brings only work of tasks that passed all their stages, the merges that brought it and the version commit, and no approval lets in more: ${uncheckedLines(gaps).join(' ')} Take that work through the stages of its task, or build ${place.branch} again without it.`);
 }
 
 const releasedOf = ({ task, commit, verdicts }: Ready): ReleasedTask => ({ taskId: task.id, number: task.number, commit, verdicts });
@@ -181,7 +190,7 @@ async function keepPatch(ctx: Reader, at: ReleaseAt, place: Place, ci: CiResult,
     const { approvalRequestId, canLog } = await releaseApproval(tx, at, true);
     const autonomousReleaseId = canLog ? await logAutonomous(tx, turn, task, agentId, commit, place.base, ci, released) : null;
     if (canLog && !autonomousReleaseId) throw needsPerson(task, commit, ' A checker of what it brings is no longer at work.');
-    const [row] = await tx.insert(turnReleases).values({ companyId: task.companyId, turnId: turn.id, commit, baseCommitSha: place.base, ...ciColumns(ci), tasks: released, taskId: task.id, approvalRequestId, autonomousReleaseId, requestedByAgentId: agentId, covered: true, uncovered: [] }).returning();
+    const [row] = await tx.insert(turnReleases).values({ companyId: task.companyId, turnId: turn.id, commit, baseCommitSha: place.base, ...ciColumns(ci), tasks: released, taskId: task.id, approvalRequestId, autonomousReleaseId, requestedByAgentId: agentId, covered: at.uncovered.length === 0, uncovered: uncheckedLines(at.uncovered) }).returning();
     const by = autonomousReleaseId ? ', approved by autonomous release' : '';
     await note(tx, task, { kind: 'comment', actor: { agentId }, text: `Recorded patch v${place.version} of Turn ${turn.number}: main ${place.base} goes to ${commit}${by}.`, data: { release: row!.id } });
     return row!;
@@ -198,13 +207,35 @@ const patchView = ({ repo, version, released, open }: Place, record: Release) =>
 export async function recordPatchRelease(ctx: Reader, agentId: string, companyId: string, input: PatchInput) {
   const task = await holderTask(ctx, agentId, companyId, input.task);
   const target = await releaseTarget(ctx, task, agentId);
-  const place = await patchPlace(ctx, task, target, input);
+  const place = await patchPlace(ctx, task.companyId, target, input);
   const kept = await recordedByRound(ctx, companyId, place.released.id, input.commit);
   if (kept) return patchView(place, kept);
-  const results = await patchWork(ctx, place, input.commit);
-  const at: ReleaseAt = { task, turn: place.released, repo: place.repo, commit: input.commit, uncovered: [] };
+  const { results, uncovered } = await patchWork(ctx, place, input.commit);
+  const at: ReleaseAt = { task, turn: place.released, repo: place.repo, commit: input.commit, uncovered };
   await releaseApproval(ctx.db, at);
   const ci = await requireCi(ctx, place.repo, input.commit);
   if (ci.state === 'absent') return startedView(await startCi(ctx, { task, turnId: place.released.id, agentId, repo: place.repo, branch: place.branch, commit: input.commit, head: place.head }), place.released, input.commit, place.branch);
   return patchView(place, await keepPatch(ctx, at, place, ci, results, agentId));
+}
+
+/* What a patch asks a person to approve, as the card of its commit names it: its merges no checked candidate brought. None
+   where the commit is no patch of the department's last release on the branch release-X.N.k its package.json names, and where
+   it brings what no approval lets in, which release_turn refuses whatever a person says. */
+async function uncheckedInPatch(ctx: Reader, task: Asker, commit: string): Promise<UncheckedItem[] | null> {
+  const at = await openRelease(ctx, task);
+  const read = at ? await ctx.readRepoFile?.(at.repo, 'package.json', commit, 10_000) : null;
+  const version = read && !('problem' in read) ? versionNamed(read.text) : null;
+  if (!at || typeof version !== 'string') return null;
+  try {
+    const place = await patchPlace(ctx, task.companyId, at, { commit, branch: `release-${version}` });
+    return (await patchWork(ctx, place, commit)).uncovered;
+  } catch (error) {
+    if ((error instanceof ApiError && error.status === 409) || error instanceof BranchProofUnavailable) return null;
+    throw error;
+  }
+}
+
+/* What the card of an approval of the commit names that no check covers: of the release of the open turn, else of a patch. */
+export async function uncheckedToApprove(ctx: Reader, task: Asker, commit: string): Promise<UncheckedItem[] | null> {
+  return await uncheckedInRelease(ctx, task, commit) ?? uncheckedInPatch(ctx, task, commit);
 }

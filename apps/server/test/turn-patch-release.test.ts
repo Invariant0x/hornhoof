@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { approvalPolicies, taskEvents, taskRoutes, tasks, turnReleases, turns, waitNotices } from '../src/db/schema.js';
+import { approvalPolicies, departments, taskEvents, taskRoutes, tasks, turnReleases, turns, waitNotices } from '../src/db/schema.js';
 import { loadTask, report, submit, verdict } from '../src/modules/tasks/engine.js';
 import { BASE, HEAD } from './development-echelons-fixture.js';
 import { verified } from './development-echelons-verification.js';
@@ -38,12 +38,12 @@ type Commit = { sha: string; parents: string[] };
 /* Turn N released as v1.7.0, the next turn open, and a patch task whose checked candidate FIX passed every stage on
    release-1.7.1, with the version commit on top of it. line replaces what release-1.7.1 brings over R, its last commit the
    version commit. */
-async function patching(options: { line?: Commit[]; ready?: boolean; versioned?: Record<string, string> } = {}) {
+async function patching(options: { line?: Commit[] | ((R: string) => Commit[]); ready?: boolean; versioned?: Record<string, string> } = {}) {
   const f = await released({ approval: false });
   await f.round();
   const next = await f.open();
   const { task } = await f.create({ title: 'Patch the totals' });
-  const line = options.line ?? [{ sha: FIX, parents: [f.R] }, { sha: VERSIONED, parents: [FIX] }];
+  const line = typeof options.line === 'function' ? options.line(f.R) : options.line ?? [{ sha: FIX, parents: [f.R] }, { sha: VERSIONED, parents: [FIX] }];
   f.repo.heads[`task-${task.number}`] = FIX;
   f.repo.heads[BRANCH] = VERSIONED;
   f.repo.holds[FIX] = [f.R, BASE];
@@ -73,18 +73,47 @@ async function patching(options: { line?: Commit[]; ready?: boolean; versioned?:
   };
   const patches = async () => (await f.db.select().from(turnReleases).where(eq(turnReleases.turnId, f.turn.id))).filter(row => row.commit !== f.R);
   const letters = async () => (await f.db.select().from(waitNotices)).filter(n => n.dedupKey.startsWith('release_tag:'));
-  return { ...f, next, patch: task, record, accept, ship, patches, letters };
+  const requireApproval = () => f.db.insert(approvalPolicies).values({ companyId: f.task.companyId, departmentId: f.task.departmentId!, channel: 'commit', mode: 'every' });
+  const autonomous = async () => {
+    await requireApproval();
+    await f.db.update(departments).set({ autonomousRelease: true }).where(eq(departments.id, f.task.departmentId!));
+  };
+  return { ...f, next, patch: task, record, accept, ship, patches, letters, requireApproval, autonomous };
 }
 
 type Refusal = { status: number; message: string };
 const refusal = (moving: Promise<unknown>) => moving.then(() => null, (err: Refusal) => err);
 
 describe('a patch X.N.k belongs to Turn N, which its tag leaves released', () => {
-  it('writes no letter on a patch tag, and counts nothing of the open turn as released', async () => {
+  it('writes no letter on the tag of a recorded patch, and counts nothing of the open turn as released', async () => {
     const f = await patching();
+    expect((await f.record()).isError).toBe(false);
     await f.ship();
     expect(await f.letters()).toEqual([]);
     expect(await f.open()).toMatchObject({ id: f.next.id, status: 'open', baseVersion: 'v1.7.0' });
+  });
+
+  /* The texts of the letters on release tags, each to the head of the department, whom alone they reach while the open turn
+     holds no task. */
+  const headLetters = async (f: Awaited<ReturnType<typeof patching>>) => (await f.letters()).map(n => ({ to: n.agentId, text: n.message.text }));
+
+  it('writes the letter on a patch tag no record names, as main moved by hand', async () => {
+    const f = await patching();
+    await f.ship();
+    expect(await headLetters(f)).toEqual([{ to: f.head.id, text: expect.stringContaining('no release of it was recorded before main moved') as unknown }]);
+    expect(await f.open()).toMatchObject({ id: f.next.id, status: 'open' });
+  });
+
+  it('writes the letter on the tag of a patch whose record no longer stands, and accepts nothing through it', async () => {
+    const f = await patching();
+    expect((await f.record()).isError).toBe(false);
+    /* Recorded where the department asked no approval of a commit; it asks one of every commit before main moves. */
+    await f.requireApproval();
+    await f.ship();
+    expect(await headLetters(f)).toEqual([{ to: f.head.id, text: expect.stringContaining('the approval its release record relied on no longer stands') as unknown }]);
+    const refused = await refusal(f.accept());
+    expect(refused).toMatchObject({ status: 409, message: expect.stringContaining('no longer stands') as unknown });
+    expect(await loadTask(f.db, f.patch.id)).toMatchObject({ turnId: null, status: expect.not.stringMatching(/done/) as unknown });
   });
 
   /* A result accepted into the open turn, held by the commit of the tag. */
@@ -95,8 +124,9 @@ describe('a patch X.N.k belongs to Turn N, which its tag leaves released', () =>
     f.repo.holds[VERSIONED] = [OPEN_WORK, ...f.repo.holds[VERSIONED]!];
   }
 
-  it.each(['v1.7.1', 'v1.8.0'])('writes the letter on a tag %s with no record that carries work of the open turn', async tag => {
+  it.each(['v1.7.1', 'v1.8.0'])('writes the letter on a tag %s on a recorded patch that carries work of the open turn', async tag => {
     const f = await patching();
+    expect((await f.record()).isError).toBe(false);
     await openResult(f);
     f.repo.heads.main = VERSIONED;
     f.repo.tags[tag] = VERSIONED;
@@ -139,9 +169,28 @@ describe('release_turn records a patch of the last release before main moves', (
     expect(await f.open()).toMatchObject({ id: f.next.id, status: 'open' });
   });
 
-  it('takes a merge no task brought, as it takes the version commit', async () => {
-    const f = await patching({ line: [{ sha: FIX, parents: [HEAD] }, { sha: MERGE, parents: [FIX, HEAD] }, { sha: VERSIONED, parents: [MERGE] }] });
+  it('takes the merge that brought the checked candidate by autonomous release, as 0.45.12 was built, with no person', async () => {
+    const f = await patching({ line: R => [{ sha: FIX, parents: [R] }, { sha: MERGE, parents: [R, FIX] }, { sha: VERSIONED, parents: [MERGE] }] });
+    await f.autonomous();
     expect(await f.record()).toMatchObject({ isError: false });
+    expect(await f.patches()).toEqual([expect.objectContaining({ commit: VERSIONED, covered: true, uncovered: [], approvalRequestId: null, autonomousReleaseId: expect.any(String) as unknown })]);
+    await f.ship();
+    expect(await f.letters()).toEqual([]);
+    expect((await f.accept()).task).toMatchObject({ status: 'done', turnId: f.turn.id });
+  });
+
+  it('takes a merge that brought no checked candidate only with a person approving the card that names it', async () => {
+    const f = await patching({ line: [{ sha: FIX, parents: [HEAD] }, { sha: MERGE, parents: [FIX, HEAD] }, { sha: VERSIONED, parents: [MERGE] }] });
+    await f.autonomous();
+    const unseen = await f.record();
+    expect(unseen.isError).toBe(true);
+    for (const word of ['ask_person', `${MERGE} is a merge made outside every checked candidate.`]) expect(unseen.text).toContain(word);
+    expect(await f.patches()).toEqual([]);
+    const asked = await f.approve(VERSIONED);
+    expect(await f.record()).toMatchObject({ isError: false });
+    expect(await f.patches()).toEqual([expect.objectContaining({ covered: false, uncovered: [`${MERGE} is a merge made outside every checked candidate.`], approvalRequestId: asked.id, autonomousReleaseId: null })]);
+    await f.ship();
+    expect(await f.letters()).toEqual([]);
   });
 
   it('refuses a patch before any turn of the department was released', async () => {
@@ -166,7 +215,7 @@ describe('release_turn records a patch of the last release before main moves', (
     ['an open turn branch that cannot be read', {}, f => {
       const read = f.ctx.readCommit!;
       f.ctx.readCommit = async (...args) => ('branch' in args[1] && args[1].branch === `turn-${f.next.number}` ? { problem: 'GitHub did not answer.' } : read(...args));
-    }, ['turn-', 'could not be read']],
+    }, ['the branch of the open turn, could not be read']],
   ])('refuses %s, and records nothing', async (_what, args, change, words) => {
     const f = await patching();
     change(f);
@@ -224,7 +273,10 @@ describe('release_turn records a patch of the last release before main moves', (
   it('refuses a version commit that changes other files too', async () => {
     const f = await patching();
     f.repo.paths![`${FIX}..${VERSIONED}`] = [...VERSION_FILES, 'apps/server/src/main.ts'];
-    expect(await f.record()).toMatchObject({ isError: true, text: expect.stringContaining(VERSIONED) as unknown });
+    const answer = await f.record();
+    expect(answer.isError).toBe(true);
+    for (const word of ['passed all their stages', `${VERSIONED} came in with no accepted candidate.`]) expect(answer.text).toContain(word);
+    expect(await f.patches()).toEqual([]);
   });
 
   it('asks the approval of exactly the commit where the department requires it', async () => {
