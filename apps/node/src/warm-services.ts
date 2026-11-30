@@ -66,10 +66,11 @@ function holderOf(path: string): Holder {
 /* A lock no other process may take while the one it names lives; false while one does. A process asks only for what it does
    not hold, so a lock that names its own id was left by an earlier process with that id (#2230). */
 function claim(path: string): boolean {
+  const mine = `${process.pid} ${bornAt(process.pid)}`;
   for (let tries = 0; tries < 2; tries++) {
     try {
       const fd = openSync(path, 'wx', 0o600);
-      writeFileSync(fd, `${process.pid} ${bornAt(process.pid)}`); closeSync(fd);
+      writeFileSync(fd, mine); closeSync(fd);
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
@@ -304,8 +305,7 @@ export class WarmServices {
     const started = this.started.get(kept.home);
     if (started?.failed) return `It could not start: ${started.failed}.`;
     if (started) return `Its log ends: ${readFileSync(join(kept.home, 'service.log'), 'utf8').trim().slice(-500) || 'nothing'}`;
-    const lock = join(kept.home, 'supervisor');
-    return existsSync(lock) ? `Process ${holderOf(lock).pid} holds its start.` : 'No process holds its start.';
+    try { return `Process ${holderOf(join(kept.home, 'supervisor')).pid} holds its start.`; } catch { return 'No process holds its start.'; }
   }
 
   /* Starts the service for the machine and starts it again whenever it ends, until this process closes. */

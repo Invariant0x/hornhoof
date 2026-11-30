@@ -15,7 +15,8 @@ const declared = WarmServices.parse({ version: 1, services: [db] });
 const repo = mkdtempSync(join(tmpdir(), 'hh-warm-declared-'));
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
 for (const file of ['apps/server/test/a.test.ts', 'apps/server/test/pure/b.test.ts', 'apps/node/test/c.test.ts',
-  'apps/server/test/postgres/p.pg.spec.ts', 'apps/server/vitest.postgres.config.ts', 'apps/server/src/x.ts', 'apps/web/test/w.test.tsx']) {
+  'apps/server/test/postgres/p.pg.spec.ts', 'apps/server/vitest.postgres.config.ts', 'apps/server/src/x.ts', 'apps/web/test/w.test.tsx',
+  'apps/server/drizzle/0000_init.sql']) {
   mkdirSync(join(repo, file, '..'), { recursive: true });
   writeFileSync(join(repo, file), '');
 }
@@ -61,6 +62,11 @@ describe('the checks that need a declared service', () => {
     ['a root named by an option', '', vitest('-r', 'apps/web'), []],
     ['a file below such a root', '', vitest('--root=apps/server', 'test/a.test.ts'), ['db']],
     ['the sources of a related run', 'apps/server', ['vitest', 'related', 'src/x.ts', '--run'], ['db', 'pg']],
+    ['a time limit in its long spelling, beside a config of pg specs', 'apps/server', vitest('--config', 'vitest.postgres.config.ts', '--test-timeout', '0'), ['db', 'pg']],
+    ['a test name in its long spelling', 'apps/server', vitest('test/a.test.ts', '--test-name-pattern', 'pg'), ['db']],
+    ['a value of an option not known here, which may pick any file', 'apps/server', vitest('--config', 'vitest.postgres.config.ts', '--sequence.seed', 'a'), ['db', 'pg']],
+    ['a file after an option known to take no value', 'apps/server', vitest('--silent', 'test/a.test.ts'), ['db']],
+    ['a file after an option of no value by its no-', 'apps/server', vitest('--no-file-parallelism', 'test/a.test.ts'), ['db']],
   ])('%s', (_what, cwd, words, ids) => {
     expect(servicesNeeded(both, repo, join(repo, cwd), words).map(service => service.id)).toEqual(ids);
   });

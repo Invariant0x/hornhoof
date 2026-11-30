@@ -80,26 +80,39 @@ export function filesBelow(path: string): string[] {
 }
 
 /* A test program's options that name the folder its files are in, and those whose next word is their own value, as a test's
-   name, a config, a project or a count: never a file the run takes. */
+   name, a config, a project or a count, in either spelling: never a file the run takes. */
 const ROOTS = new Set(['--root', '-r', '--dir']);
-const VALUED = new Set(['-t', '--testNamePattern', '-g', '--grep', '-k', '-c', '--config', '-p', '--project', '--reporter', '--reporters', '--outputFile', '--output',
-  '--exclude', '--environment', '--mode', '--pool', '--shard', '-j', '--workers', '--maxWorkers', '--maxConcurrency', '--bail', '--retry', '--retries', '--timeout', '--testTimeout', '--hookTimeout',
-  '-m', '--maxfail', '--tb']);
+const VALUED = new Set(['-t', '--testNamePattern', '--test-name-pattern', '-g', '--grep', '-k', '-c', '--config', '-p', '--project', '--reporter', '--reporters',
+  '--outputFile', '--output-file', '--output', '--exclude', '--environment', '--mode', '--pool', '--shard', '-j', '--workers', '--maxWorkers', '--max-workers',
+  '--maxConcurrency', '--max-concurrency', '--bail', '--retry', '--retries', '--timeout', '--testTimeout', '--test-timeout', '--hookTimeout', '--hook-timeout',
+  '--teardownTimeout', '--teardown-timeout', '-m', '--maxfail', '--tb']);
+/* Options known to take no value, so the word after one is the run's own. */
+const FLAGS = new Set(['--run', '--watch', '-w', '--silent', '--coverage', '--update', '-u', '--passWithNoTests', '--allowOnly', '--globals', '--isolate', '--ui',
+  '--typecheck', '--logHeapUsage', '--hideSkippedTests', '--clearScreen', '--standalone', '--fileParallelism', '--printConsoleTrace', '--includeTaskLocation',
+  '--expandSnapshotDiff', '-x', '-q', '-s', '-v', '-vv', '--lf', '--ff']);
 const SUBCOMMANDS = new Set(['run', 'watch', 'dev', 'test', 'related', 'list', 'bench']);
 
 /* The folder an option of a run names, '' for the run's own, and the words that pick test files in it, each without the line
-   it picks. A related run's words are sources, whose tests only the program knows. */
-function picks(words: readonly string[]): { root: string; named: string[] } {
+   it picks. A related run's words are sources, whose tests only the program knows. A word after an option not known here
+   may be that option's value as well as a file, as 0 of --sequence.seed 0 is: it picks no file, and leaves the run loose, one
+   that may take any test file of its folder (#2229). */
+function picks(words: readonly string[]): { root: string; named: string[]; loose: boolean } {
   const named: string[] = [];
-  let root = '';
+  let root = '', loose = false, unknown = false;
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!;
-    if (!word.startsWith('-')) { named.push(word); continue; }
+    if (!word.startsWith('-')) {
+      if (unknown) loose = true; else named.push(word);
+      unknown = false;
+      continue;
+    }
     const [option, joined] = word.split('=', 2) as [string, string?];
+    unknown = false;
     if (ROOTS.has(option)) root = joined ?? words[++i] ?? '';
     else if (joined === undefined && VALUED.has(option)) i++;
+    else unknown = joined === undefined && option !== '--' && !FLAGS.has(option) && !option.startsWith('--no-');
   }
-  return { root, named: testWords(named) };
+  return { root, named: testWords(named), loose };
 }
 
 /* Of a run's words that are no options, those that pick test files: past its subcommand, each without its line. */
@@ -121,10 +134,12 @@ function pickedFiles(repository: string, folder: string, named: readonly string[
   }).map(file => toPosix(relative(repository, file)));
 }
 
-/* Whether a run needs the service: it takes one of the service's test files, or, with no file picked, its folder, here, has some. */
-function usesService(service: WarmService, here: string, files: readonly string[]): boolean {
-  if (!files.length) return service.uses.files.some(glob => { const base = globBase(glob); return here === '' || base === here || base.startsWith(`${here}/`) || here.startsWith(`${base}/`); });
-  return files.some(file => matches(file, service.uses.files) && !matches(file, service.uses.without));
+/* Whether a run needs the service: it takes one of the service's test files; or, with no file picked or loose, its folder,
+   here, has some. A run that may take more than its words pick is never left without a service those files need. */
+function usesService(service: WarmService, here: string, files: readonly string[], loose: boolean): boolean {
+  const there = () => service.uses.files.some(glob => { const base = globBase(glob); return here === '' || base === here || base.startsWith(`${here}/`) || here.startsWith(`${base}/`); });
+  if (!files.length) return there();
+  return files.some(file => matches(file, service.uses.files) && !matches(file, service.uses.without)) || (loose && there());
 }
 
 /* The services of the declaration a check needs: none for a program none of them names. */
@@ -133,7 +148,7 @@ export function servicesNeeded(declaration: WarmServices, repository: string, cw
   if (!run) return [];
   const asked = declaration.services.filter(service => service.uses.programs.includes(run.name));
   if (!asked.length) return [];
-  const { root, named } = picks(run.rest), folder = resolve(cwd, root);
+  const { root, named, loose } = picks(run.rest), folder = resolve(cwd, root);
   const files = pickedFiles(repository, folder, named), here = toPosix(relative(repository, folder));
-  return asked.filter(service => usesService(service, here, files));
+  return asked.filter(service => usesService(service, here, files, loose));
 }

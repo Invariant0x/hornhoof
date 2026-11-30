@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { WARM_SERVICES, type WarmServices as Declaration } from '../src/warm-declaration.js';
 import { WarmServices } from '../src/warm-services.js';
 import { eventually } from '../../../test-support/eventually.mjs';
@@ -56,6 +56,27 @@ function machine(options: Partial<ConstructorParameters<typeof WarmServices>[0]>
 
 const signal = () => new AbortController().signal;
 
+/* The test learns each time the code looks whether a file is there, as a build's waiter does before each try of its lock. */
+const looks = vi.hoisted(() => ({ path: '', seen: 0, heard: (() => {}) as (seen: number) => void }));
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, existsSync: (path: import('node:fs').PathLike) => {
+    const there = fs.existsSync(path);
+    if (looks.path && String(path) === looks.path) looks.heard(++looks.seen);
+    return there;
+  } };
+});
+/* Until the code has looked for a file so many times. */
+function looked(path: string, times: number): Promise<void> {
+  Object.assign(looks, { path, seen: 0 });
+  onTestFinished(() => { Object.assign(looks, { path: '', heard: () => {} }); });
+  return new Promise(resolve => { looks.heard = seen => { if (seen === times) resolve(); }; });
+}
+/* Until a thing is so, as the code makes it in its own time: no limit but the run's own. */
+async function until(so: () => boolean): Promise<void> {
+  while (!so()) await new Promise(resolve => setTimeout(resolve, 20));
+}
+
 /* A process of the machine that is not this node, alive until the test ends; born: when the system says it was, as the
    node reads it where the system tells. */
 function otherProcess(): number {
@@ -67,12 +88,12 @@ const born = (pid: number) => { const stat = readFileSync(`/proc/${pid}/stat`, '
 const noProc = !existsSync('/proc/self/stat');
 
 /* A machine whose service ran once and was left down, with its folder of the node's records. */
-async function ranBefore(readyMs = 30_000) {
-  const repo = repository(), m = machine({ readyMs: 30_000 });
+async function ranBefore(readyMs?: number) {
+  const repo = repository(), m = machine();
   await (await m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-before', signal()))!.drop();
   const home = dirname(m.state());
   await m.warm.close({ stopServices: true });
-  const warm = new WarmServices({ root: m.root, user: null, sweepMs: 0, readyMs });
+  const warm = new WarmServices({ root: m.root, user: null, sweepMs: 0, ...(readyMs ? { readyMs } : {}) });
   cleanups.push(() => warm.close({ stopServices: true }));
   const run = (signalled = signal()) => warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-after', signalled);
   return { ...m, home, run };
@@ -194,11 +215,18 @@ describe('warm test services (#2091)', () => {
   });
 
   it('says why a service did not answer: what its ready check said, and what it wrote as it started', async () => {
+    /* The node's clock stands until the service has written why it could not start; then its wait for an answer ends. */
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const start = { program: process.execPath, args: ['-e', 'console.error("no database program here"); process.exit(1)'], cwd: '.' };
     const ready = { program: process.execPath, args: ['-e', 'console.error("nothing listens"); process.exit(2)'], cwd: '.' };
     const repo = repository(declaration({ start, ready })), m = machine({ readyMs: 3_000 });
-    await expect(m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal()))
-      .rejects.toThrow(/db did not answer within 3 s\. Its ready check: nothing listens\. Its log ends: [\s\S]*no database program here/);
+    const run = m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal());
+    run.catch(() => {});
+    const log = () => { const [home] = readdirSync(m.root).filter(entry => entry.startsWith('db-')); return home ? join(m.root, home, 'service.log') : ''; };
+    await until(() => existsSync(log()) && readFileSync(log(), 'utf8').includes('no database program here'));
+    vi.setSystemTime(Date.now() + 3_000);
+    await expect(run).rejects.toThrow(/db did not answer within 3 s\. Its ready check: nothing listens\. Its log ends: [\s\S]*no database program here/);
   });
 
   it('says a service whose program is not there could not start', async () => {
@@ -236,11 +264,17 @@ describe('warm test services (#2091)', () => {
     const m = await ranBefore(), builds = join(m.home, 'builds');
     const done = readdirSync(builds).find(name => name.endsWith('.done'))!, lock = join(builds, done.replace(/done$/, 'lock'));
     rmSync(join(builds, done));
-    writeFileSync(lock, String(otherProcess()));
-    await expect(m.run(AbortSignal.timeout(3_000))).rejects.toThrow();
+    const other = otherProcess();
+    writeFileSync(lock, String(other));
+    /* The run looks for the build twice only once the live holder's lock has turned it away. */
+    const turnedAway = looked(join(builds, done), 2);
+    const run = m.run();
+    await turnedAway;
     expect(m.lines('builds')).toHaveLength(1);
+    expect(readFileSync(lock, 'utf8')).toBe(String(other));
+    /* The same lock under this node's own id is one an earlier node left: the waiting run takes it and builds. */
     writeFileSync(lock, String(process.pid));
-    expect((await m.run(AbortSignal.timeout(20_000)))?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect((await run)?.env.FAKE_PIECE).toMatch(/^hh_/);
     expect(m.lines('builds')).toHaveLength(2);
   });
 
