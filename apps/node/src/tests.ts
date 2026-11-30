@@ -403,12 +403,16 @@ function partWorkers(options: Pick<Options, 'cpus' | 'load' | 'memFree' | 'env'>
   return String(vitestWorkers(partShare({ cpus, load, memFree })));
 }
 
+/* The part's share of the machine's cores, which Hornhoof gave it, goes to Vitest and, as HH_PART_CORES, to any tool the
+   repository sets by it, as Playwright, which on its own takes half of all the machine's cores. */
 function workerEnv(msg: TestRun, options: Options): Record<string, string> {
   if (msg.vitestWorkers !== undefined) {
     const workers = String(msg.vitestWorkers);
-    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers };
+    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers, HH_PART_CORES: workers };
   }
-  return msg.kind === 'work' ? {} : { VITEST_MAX_WORKERS: partWorkers(options) };
+  if (msg.kind === 'work') return {};
+  const workers = partWorkers(options);
+  return { VITEST_MAX_WORKERS: workers, HH_PART_CORES: workers };
 }
 
 function commandEnv(base: NodeJS.ProcessEnv, msg: TestRun, inbox: string, outbox: string, workers: Record<string, string>): NodeJS.ProcessEnv {
