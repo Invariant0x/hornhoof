@@ -1,9 +1,12 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { PassThrough } from 'node:stream';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { KEPT_LOG_BYTES, keepLog, keptLogPart, keptLogs, pruneKeptLogs } from '../src/kept-logs.js';
+import { command } from '../src/main.js';
 import { nodeLog } from '../src/node-log.js';
+import { writeState } from '../src/state.js';
 
 /* #2298: before the updater replaces a node's container, the tail of that container's log is kept in the node's own volume,
    masked as the node's live log is, and the logs tool reads it there through the node. The clock is the test's: every
@@ -105,5 +108,42 @@ describe("the log of a node's container the updater replaces", () => {
   it('takes no container name that could lead out of its folder', () => {
     const logs = folder();
     for (const container of ['../node', 'a/b', '', 'x'.repeat(200)]) expect(() => keepLog(logs, { container, text: 'Log.', secrets: [], now: T0 })).toThrow();
+  });
+});
+
+/* The updater pipes the old container's log into the node image's keep-log, with the node's volume as its data folder. */
+describe('hornhoof-node keep-log', () => {
+  function nodeFolder(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-keep-log-'));
+    folders.push(dir);
+    writeState(dir, { server: 'http://127.0.0.1:1', subscriptionId: 's1', provider: 'claude', key: KEY });
+    process.env.HORNHOOF_DATA = dir;
+    onTestFinished(() => void delete process.env.HORNHOOF_DATA);
+    return dir;
+  }
+  const io = (input: string) => {
+    const stdin = new PassThrough();
+    stdin.end(input);
+    let said = '';
+    const stderr = new PassThrough();
+    stderr.on('data', chunk => (said += chunk));
+    return { io: { stdin, stdout: new PassThrough(), stderr }, said: () => said };
+  };
+
+  it("keeps what comes on its input as the log of the container it names, in the node's folder, with the node's key hidden", async () => {
+    const dir = nodeFolder();
+    expect(await command(['keep-log', NAME], io(`Node started.\nNode key ${KEY}\nNode stopped.`).io)).toBe(0);
+    const [log, ...more] = keptLogs(join(dir, 'logs'), Date.now());
+    expect(more).toEqual([]);
+    expect(log!.container).toBe(NAME);
+    expect(readFileSync(log!.file, 'utf8')).toBe('Node started.\nNode key [hidden]\nNode stopped.');
+  });
+
+  it('keeps nothing for a name that is no container of its own, and says so', async () => {
+    const dir = nodeFolder();
+    const t = io('Node started.');
+    expect(await command(['keep-log', '../escape'], t.io)).toBe(1);
+    expect(t.said()).toContain('Could not keep');
+    expect(keptLogs(join(dir, 'logs'), Date.now())).toEqual([]);
   });
 });
