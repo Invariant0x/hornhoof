@@ -164,6 +164,9 @@ for (const look of LOOKS) {
     for (const row of look.width === 375 ? [[0, 1], [2, 3]] : [[0, 1, 2, 3]]) {
       expect(Math.max(...row.map(i => tops[i]!)) - Math.min(...row.map(i => tops[i]!))).toBeLessThanOrEqual(1);
     }
+    /* A window's last line stands close under its bar, in a row or one under the other. */
+    const gaps = await windows.evaluateAll(all => all.map(el => el.querySelector('.pl-reset')!.getBoundingClientRect().top - el.querySelector('.cb-bar')!.getBoundingClientRect().bottom));
+    expect(gaps.filter(gap => gap < 0 || gap > 6)).toEqual([]);
     /* One group at its limit leaves the plan ready: Gemini's turns go on. */
     await expect(card.locator('.cv-ident .status')).toHaveText(t.subs.states.ready);
     expect(await whole(card, '.pl')).toEqual([]);

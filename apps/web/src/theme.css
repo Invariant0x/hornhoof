@@ -3144,9 +3144,10 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .cv-title small { display: block; font-size: 12px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
 .cv-seen { font-size: 13px; color: var(--muted); }
 /* Each window of a plan's limits: its name and its share on one line, its bar, and when it starts over. */
-.pl { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 240px); gap: 24px; min-inline-size: 0; }
+.pl { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 240px); gap: 4px 24px; min-inline-size: 0; }
 /* A window's name, bar and last line share their rows with the windows beside it, so the bars stand on one line
-   however many lines a name takes. */
+   however many lines a name takes. The rows keep one gap here and inside a window: a wider one outside would push
+   the last line away from its bar. */
 .pl-limit { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: subgrid; grid-row: span 3; gap: 4px 12px; align-items: baseline; min-inline-size: 0; margin: 0; font-size: 12.5px; }
 .pl-limit > * { min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
 .pl-limit > dt { color: var(--muted); }
@@ -3160,7 +3161,8 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .pl-line { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pl-line > .warn { color: var(--amber-ink); }
 @media (max-width: 760px) {
-  .pl { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; inline-size: 100%; }
+  .pl { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; inline-size: 100%; }
+  .pl-limit:nth-child(n + 3) { margin-block-start: 12px; }
 }
 .cb-bar { display: block; inline-size: 100%; block-size: 4px; overflow: hidden; background: var(--idle); }
 .cb-bar > i { display: block; block-size: 100%; background: var(--cyan); }
@@ -3314,8 +3316,9 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
   inline-size: 7px; block-size: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none;
 }
 .cb-select > select { box-sizing: border-box; inline-size: 100%; block-size: 44px; padding-block: 0; padding-inline: 12px 36px; background-image: none; font-size: 14px; }
-/* The share's select and the number of turns beside it take the same ring; a refused number keeps its own. */
-.cb-select > select:focus-visible, .cb-block .plan-limit > input:not([aria-invalid]):focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
+/* The share's select and the number of turns beside it take the same ring; a refused number's stronger rule keeps its
+   pink frame. */
+.cb-select > select:focus-visible, .plan-limit > input:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
 .cb-select.cb-place { flex: 0 1 96px; }
 .cb-block .field.plan-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; inline-size: 100%; margin: 0; }
 .cb-block .plan-limit > input { flex: 1 1 64px; box-sizing: border-box; inline-size: auto; min-inline-size: 0; block-size: 44px; padding-inline: 12px; font-size: 14px; }
