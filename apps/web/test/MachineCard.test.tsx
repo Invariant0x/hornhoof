@@ -222,12 +222,23 @@ describe("the tabs of a machine's card (#2190)", () => {
     expect(block(card, 'Company use')).toBeInTheDocument();
   });
 
-  it('count no employees and mark the connection while the machine is offline', async () => {
+  /* The server still names those placed on an offline machine: the tab shows them with Open, as the card did before its
+     tabs, and says the machine is offline only when nobody is there. */
+  it('count no employees and mark the connection while the machine is offline, and still show who is placed there', async () => {
     show('en', { ...LAPTOP, online: false, load: null } as MachineView);
     const card = await open();
     const tabs = within(card).getAllByRole('tab');
     expect(tabs.map(tab => tab.textContent)).toEqual(['Employees', 'Resources', 'Plans', 'Settings', 'Connection']);
     expect(within(card).getByRole('tab', { name: 'Connection, needs attention' })).toBeInTheDocument();
+    const panel = within(card).getByRole('tabpanel');
+    expect(within(panel).getByRole('button', { name: 'Open Bruno' })).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Open Vera' })).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent('Nothing, the machine is offline.');
+  });
+
+  it('says the machine is offline in its Employees tab while nobody is placed there', async () => {
+    show('en', { ...LAPTOP, online: false, load: null, running: { agents: [], parts: [] } } as MachineView);
+    const card = await open();
     expect(within(card).getByRole('tabpanel')).toHaveTextContent('Nothing, the machine is offline.');
   });
 

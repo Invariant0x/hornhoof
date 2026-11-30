@@ -231,13 +231,13 @@ function ResourcesPanel({ row, subs }: { row: MachineRow; subs: SubView[] }) {
   </Blocks>;
 }
 
-/* The Employees tab: those whose program runs on the machine and the parts of runs it takes; nothing while it is offline. */
+/* The Employees tab: those whose program runs on the machine and the parts of runs it takes, also while it is offline, as
+   the server still names them; the empty block says it is offline only when nobody is there. */
 function EmployeesPanel({ row, me }: { row: MachineRow; me: Me }) {
   const t = useT();
   const { agents, parts } = row.running;
-  if (!row.online) return <EmptyBlock title={t.running.offlineNothing} hint={t.running.offlineHint} />;
-  if (!agents.length && !parts.length) return <EmptyBlock title={t.machines.nothing} hint={t.running.nothingHint} />;
-  return <RunningNow agents={agents} parts={parts} me={me} marks />;
+  if (agents.length || parts.length) return <RunningNow agents={agents} parts={parts} me={me} marks />;
+  return row.online ? <EmptyBlock title={t.machines.nothing} hint={t.running.nothingHint} /> : <EmptyBlock title={t.running.offlineNothing} hint={t.running.offlineHint} />;
 }
 
 type RowPlan = MachineView['plans'][number];
@@ -249,7 +249,7 @@ function planRow(t: Messages, plan: RowPlan, sub: SubView | undefined, online: b
   return [
     plan.id,
     <span className="cb-mark-name"><ProviderMark provider={plan.provider} /><span>{name}</span></span>,
-    <><span className={`status ${state}`}>{t.subs.states[state]}</span>{sub && <LimitSummary sub={sub} now={now} />}{sub?.owner.name && <span className="muted">{sub.owner.name}</span>}</>,
+    <><span className={`status ${state}`}>{t.subs.states[state]}</span>{sub && <LimitSummary sub={sub} now={now} ready={state === 'ready'} />}{sub?.owner.name && <span className="muted">{sub.owner.name}</span>}</>,
   ];
 }
 
@@ -433,16 +433,16 @@ function AreaSelect({ row, store, controls }: { row: MachineRow; store: Store; c
   );
 }
 
-/* The area of the machine's disk the company's files may take, and what they take there, with the disk's free room while
-   the machine is online. Its owner, or someone who sees the whole company, sets it on a computer someone joined; the CEO,
-   on the server's own. */
+/* The area of the machine's disk the company's files may take, and what they take there, with the disk's free room as the
+   machine last said it, also while it is offline. Its owner, or someone who sees the whole company, sets it on a computer
+   someone joined; the CEO, on the server's own. */
 function filesRows(t: Messages, language: Language, row: MachineRow, store: Store, editable: boolean, controls: MachineControls): Row[] {
   const gb = (bytes: number) => gigabytes(language, bytes);
   const room = editable ? <AreaSelect row={row} store={store} controls={controls} />
     : <span>{store.areaBytes === 0 ? t.machines.filesAreaNone : t.machines.filesAreaSize(gb(store.areaBytes))}</span>;
   const used = gb(store.usedBytes);
   const area = gb(store.areaBytes);
-  const taken = row.online && store.diskFree !== null ? t.machines.filesUsedFree(used, area, gb(store.diskFree)) : t.machines.filesUsedOf(used, area);
+  const taken = store.diskFree !== null ? t.machines.filesUsedFree(used, area, gb(store.diskFree)) : t.machines.filesUsedOf(used, area);
   return [['room', t.machines.filesRoom, room], ['used', t.machines.filesUsed, <bdi>{taken}</bdi>]];
 }
 

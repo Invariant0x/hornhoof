@@ -137,9 +137,10 @@ export function PlanHeadLimits({ sub, now }: { sub: SubView; now: number }) {
 }
 
 /* A plan's limits in one line, as the row of a plan on a machine's card says them: each main window with its share, the
-   age of an old reading, and until when the plan waits while it is at its end. Nothing for an API connection, or while no
-   share is known. */
-export function LimitSummary({ sub, now }: { sub: SubView; now: number }) {
+   age of an old reading, and until when the plan waits while it is at its end, of whichever window, with no share known
+   too. ready: the plan works on the machine; an offline one, or one that waits for a person, says no limit, as its state
+   says more. Nothing for an API connection, or while there is nothing to say. */
+export function LimitSummary({ sub, now, ready }: { sub: SubView; now: number; ready: boolean }) {
   const t = useT();
   const { language } = useLanguage();
   if (sub.kind === 'api_key') return null;
@@ -149,14 +150,15 @@ export function LimitSummary({ sub, now }: { sub: SubView; now: number }) {
     const { used, at } = windowUse(limits, name);
     return used === null ? [] : [{ name, used, at }];
   });
-  if (!shares.length) return null;
   const old = shares.map(share => readBefore(sub, share.at, now)).find(Boolean);
   const state = limitStateNow(sub, sub.limits, now);
+  const until = ready && state.reached;
+  if (!shares.length && !until) return null;
   return (
     <span className="pl-line">
-      <bdi>{shares.map(share => `${windowName(t, share.name)} ${percent(share.used)}%`).join(', ')}</bdi>
+      {shares.length > 0 && <bdi>{shares.map(share => `${windowName(t, share.name)} ${percent(share.used)}%`).join(', ')}</bdi>}
       {old && <Age at={old} now={now} />}
-      {state.reached && <span className="warn">{t.cards.limitUntil(clock(language, state.resetsAt))}</span>}
+      {until && <span className="warn">{t.cards.limitUntil(clock(language, state.resetsAt))}</span>}
     </span>
   );
 }

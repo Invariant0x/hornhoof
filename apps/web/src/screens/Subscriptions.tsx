@@ -322,7 +322,8 @@ function turnsRow(t: Messages, id: string, { sub: s, me, controls }: PlanProps):
   return ['turns', <label htmlFor={id}>{t.subs.turnLimit}</label>, <PlanTurnLimit key={s.id} id={id} value={s.turnLimit ?? 4} save={limit => controls.setTurnLimit(s, limit)} />];
 }
 
-/* The Tasks block: what tasks may spend of a personal plan beside how many turns it runs, on one line where both fit. */
+/* The Tasks block: what tasks may spend of a personal plan that works beside how many turns it runs, on one line where
+   both fit; a plan that does not work sets its turns alone. */
 function TasksBlock(props: PlanProps) {
   const t = useT();
   const share = useId();
@@ -330,7 +331,7 @@ function TasksBlock(props: PlanProps) {
   const limit = turnsRow(t, turns, props);
   return (
     <Block wide title={t.shell.tabs.tasks}>
-      {props.sub.kind === 'personal'
+      {props.sub.kind === 'personal' && works(props.sub, props.controls.note)
         ? <Halves><Rows rows={[shareRow(t, share, props)]} /><Rows rows={[limit]} /></Halves>
         : <Rows rows={[limit]} />}
     </Block>
@@ -340,9 +341,9 @@ function TasksBlock(props: PlanProps) {
 /* One action of a plan: its words, its name that says which plan, and whether it is busy now, as a test that runs. */
 type Action = { key: string; text: string; label: string; run: () => unknown; busy?: boolean };
 
-/* A test of a ready plan, while one of its machines is on the line. */
+/* A test of a plan that works, while one of its machines is on the line. */
 function testAction(t: Messages, { sub: s, controls: c }: PlanProps): Action | null {
-  return s.online && s.status === 'ready' ? { key: 'test', text: t.subs.runTest, label: t.subs.runTestLabel(subName(t, s)), run: () => c.runTest(s), busy: c.test?.phase === 'running' } : null;
+  return s.online && works(s, c.note) ? { key: 'test', text: t.subs.runTest, label: t.subs.runTestLabel(subName(t, s)), run: () => c.runTest(s), busy: c.test?.phase === 'running' } : null;
 }
 
 function signInAction(t: Messages, { sub: s, me, controls: c }: PlanProps): Action | null {
@@ -358,7 +359,7 @@ function keyAction(t: Messages, { sub: s, me, controls: c }: PlanProps): Action 
 }
 
 function editAction(t: Messages, { sub: s, me, controls: c }: PlanProps): Action | null {
-  if (!changesApi(s, me) || c.editing) return null;
+  if (!changesApi(s, me) || c.editing || !works(s, c.note)) return null;
   return { key: 'edit', text: t.subs.editApi, label: t.subs.editApiLabel(subName(t, s)), run: () => c.setEditFor(s.id) };
 }
 
@@ -387,7 +388,7 @@ function useRemoveQuestion(asking: boolean) {
 /* The Orchestrator's row of a plan it does not run on, with the button that gives a ready plan to it. */
 function orchestratorRow(t: Messages, { sub: s, me, controls: c }: PlanProps): Row | null {
   if (s.isOrchestrator) return null;
-  const may = me.person.scopeKind === 'company' && s.place.kind === 'company' && s.status === 'ready';
+  const may = me.person.scopeKind === 'company' && s.place.kind === 'company' && works(s, c.note);
   return ['orchestrator', t.subs.orchestrator, <>
     <span>{t.subs.orchestratorNotUsed}</span>
     {may && <button className="act cb-end" type="button" aria-label={t.subs.useForOrchestratorLabel(subName(t, s))} onClick={() => c.makeOrchestrator(s)}>{t.subs.useForOrchestrator}</button>}
@@ -513,6 +514,10 @@ function RemoveAsk({ sub: s, controls: c }: Omit<PlanProps, 'me'>) {
 /* A plan works once it is ready and a machine of it is on the line. */
 const broken = (s: SubView): boolean => s.status !== 'ready' || !s.online;
 
+/* What a plan offers only while it is ready and its sign-in found no nodes too old for it, online or not: what tasks may
+   spend, its fallback plans, its test, the orchestrator, and an API connection's edit. */
+const works = (s: SubView, note: SignNote | null): boolean => s.status === 'ready' && !note?.command;
+
 /* Until it works, or while its sign-in has found nodes too old for it, its card says what to do above its employees. */
 const needsFix = (s: SubView, note: SignNote | null): boolean => broken(s) || Boolean(note?.command);
 
@@ -624,7 +629,7 @@ function SubscriptionDetails({ sub: s, me, controls, now }: PlanProps & { now: n
     settings: () => (
       <Blocks>
         <AccountBlock sub={s} me={me} controls={controls} />
-        <PlanFallbacks sub={s} plans={controls.plans} editable={owns(s, me) || changesApi(s, me)} onChange={list => controls.setFallbacks(s, list)} />
+        {works(s, controls.note) && <PlanFallbacks sub={s} plans={controls.plans} editable={owns(s, me) || changesApi(s, me)} onChange={list => controls.setFallbacks(s, list)} />}
         <TasksBlock sub={s} me={me} controls={controls} />
       </Blocks>
     ),

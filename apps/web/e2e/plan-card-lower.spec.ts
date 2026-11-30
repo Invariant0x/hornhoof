@@ -254,10 +254,15 @@ for (const look of EMPTY) {
 for (const width of [1440, 375]) {
   const look: Look = { lang: 'en', theme: 'light', width, dir: 'ltr' };
 
-  test(`offers no test while the plan is on no machine, and fills no other button, in ${lookName(look)}`, async ({ page }) => {
+  /* Offline, the plan runs no test, but it still goes to the orchestrator from its account and takes a pasted key above
+     its employees, as it did before its tabs (#2249). */
+  test(`offers no test while the plan is offline, still the orchestrator and Paste the key, and fills no other button, in ${lookName(look)}`, async ({ page }) => {
     const { card, errors } = await opened(page, look, { ...KIMI, online: false });
     await expect(titleButtons(card, en.cards.account)).toHaveText([en.subs.remove]);
     await expect(filledButtons(card)).toHaveCount(0);
+    await expect(blockOf(card, en.cards.account).getByRole('button', { name: en.subs.useForOrchestratorLabel('Kimi'), exact: true })).toBeVisible();
+    await card.getByRole('tab', { name: new RegExp(`^${en.cards.tabs.employees}`) }).click();
+    await expect(card.getByRole('button', { name: en.subs.pasteKeyLabel('Kimi'), exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 

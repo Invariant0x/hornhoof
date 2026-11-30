@@ -271,6 +271,24 @@ describe('Machines', () => {
     expect(within(inTab(card('build-box'), 'plans')).getByText(empty)).toBeInTheDocument();
   });
 
+  /* A plan at its limit says until when on the machine whatever window holds it, as the row did before the tabs (#2249),
+     and one that is offline there says only that. */
+  it('says until when the limit of a plan holds on the machine whatever its window, and nothing of it while offline', async () => {
+    const limits = { status: 'rejected', windows: [{ name: 'one_day', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };
+    const subscriptions = [{ ...SUBS[0]!, limits }, ...SUBS.slice(1)];
+    const claudeRow = (mac: HTMLElement) => [...mac.querySelectorAll('.cb-rows > dt')].find(name => name.textContent?.includes('Claude'))!.nextElementSibling!;
+    lists({ 'GET /api/subscriptions': [200, { subscriptions }] });
+    const { unmount } = render(<Machines me={ME} />);
+    expect(claudeRow(inTab(await openCard('dev-laptop'), 'plans'))).toHaveTextContent('limit reached until ');
+    unmount();
+    const away = MACHINES.map(m => m.id === 'm1' ? { ...m, plans: m.plans.map(plan => ({ ...plan, online: false })) } : m);
+    lists({ 'GET /api/subscriptions': [200, { subscriptions }], 'GET /api/machines': [200, { machines: away, builtin: BUILTIN }] });
+    render(<Machines me={ME} />);
+    const row = claudeRow(inTab(await openCard('dev-laptop'), 'plans'));
+    expect(row).toHaveTextContent('Offline');
+    expect(row).not.toHaveTextContent('limit reached');
+  });
+
   it('holds the pool and the table head while the machines come, both busy, and fills them once they came', async () => {
     let finish!: (reply: [number, unknown]) => void;
     lists({ 'GET /api/machines': () => new Promise(resolve => { finish = resolve; }) });
@@ -628,6 +646,15 @@ describe('Machines', () => {
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/api/machines').length).toBe(2));
     /* A machine without a keeper keeps none of them, and says nothing of them. */
     expect(within(settings('build-box')).queryByText('Room for company files')).not.toBeInTheDocument();
+  });
+
+  /* What the disk had free stays on the card while the machine is offline, as it did before the tabs (#2249). */
+  it("shows what the disk of an offline machine had free for the company's files, as it last said", async () => {
+    const store = { id: 'm1', limitBytes: null, areaBytes: 10 * GIB, usedBytes: 2 * GIB, diskFree: 40 * GIB };
+    const away = MACHINES.map(machine => (machine.id === 'm1' ? { ...machine, online: false, load: null, fileStore: store } : { ...machine, fileStore: null }));
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: away, builtin: BUILTIN }] });
+    render(<Machines me={ME} />);
+    expect(fact(await openSettings('dev-laptop'), 'In use')).toBe('2 of 10 GB, 40 GB free on disk');
   });
 
   it("shows the server's own room for the company's files on the built-in card, for the CEO alone to set", async () => {

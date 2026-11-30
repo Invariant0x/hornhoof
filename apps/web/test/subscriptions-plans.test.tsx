@@ -374,6 +374,20 @@ describe('the card of a plan that does not work', () => {
     expect(fix(card)).toBeNull();
   });
 
+  /* What only a working plan offers stays out of the card of one that does not work, as before its tabs (#2249): its
+     settings set the turns alone, with no share for tasks, no fallback plans, no test, no edit and no orchestrator. */
+  const working = /^(Run a test on |Edit |Use .+ for the orchestrator$)/;
+  it.each([['Codex, Ivan', codex], ['Kimi, Ivan', kimi]])('sets only the turns of %s while it does not work', async (name, sub) => {
+    mockApi(only(sub));
+    render(<Subscriptions me={ME} />);
+    const card = planTab(await show(name), 'Settings');
+    expect(within(card).getByRole('spinbutton', { name: /^Concurrent turns per machine$/ })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /^Save$/ })).toBeInTheDocument();
+    expect(within(card).queryByRole('combobox', { name: /^Share of / })).toBeNull();
+    expect(within(card).queryByRole('region', { name: 'Fallback plans' })).toBeNull();
+    expect(within(card).queryAllByRole('button', { name: working })).toEqual([]);
+  });
+
   it.each([
     ['en', 'Sign in to keep working', 'Sign-in can be checked when the subscription reconnects on dev-laptop.', 'Remove', 'Settings'],
     ['ru', 'Войдите, чтобы работа шла дальше', 'Вход можно проверить, когда подписка снова подключится на dev-laptop.', 'Удалить', 'Настройки'],
@@ -400,9 +414,9 @@ describe('the card of a plan that does not work', () => {
     expect(lines(block)).toEqual(['Ivan has not run the install command yet.']);
     expect(buttons(block)).toEqual(['Make a new command']);
     expect(decl('.cb-body > :is(.act, .btn)', 'justify-self')).toBe('start');
-    /* Its settings stand as on any card: what tasks may use of it, and its turns at once. */
+    /* Its settings set its turns at once alone: what tasks may use of it waits until it works (#2249). */
     const tasks = within(planTab(card, 'Settings')).getByRole('region', { name: 'Tasks' });
-    expect(within(tasks).getByRole('combobox', { name: 'Share of Kimi for tasks' })).toBeInTheDocument();
+    expect(within(tasks).queryByRole('combobox', { name: 'Share of Kimi for tasks' })).toBeNull();
     expect(within(tasks).getByRole('spinbutton', { name: 'Concurrent turns per machine' })).toHaveValue(4);
     expect(within(tasks).getByRole('button', { name: 'Save' })).toBeDisabled();
   });
@@ -455,6 +469,9 @@ describe('the card of a plan that does not work', () => {
     const card = await show('Codex, Ivan');
     expect(fix(card)).toBeNull();
     const account = within(planTab(card, 'Settings')).getByRole('region', { name: 'Account' });
+    expect(within(card).getByRole('combobox', { name: 'Share of Codex for tasks' })).toBeInTheDocument();
+    expect(within(card).getByRole('region', { name: 'Fallback plans' })).toBeInTheDocument();
+    expect(within(card).getAllByRole('button', { name: working }).map(b => b.getAttribute('aria-label'))).toEqual(['Run a test on Codex', 'Use Codex for the orchestrator']);
     await userEvent.click(within(account).getByRole('button', { name: 'Sign in to Codex' }));
     /* Beside the button that was pressed, and above the employees. */
     await waitFor(() => expect(within(account).getByText(commandCode(UPDATE))).toBeInTheDocument());
@@ -465,6 +482,11 @@ describe('the card of a plan that does not work', () => {
     expect(within(block).getByText(commandCode(UPDATE))).toBeInTheDocument();
     expect(buttons(block)).toEqual(['Sign in', 'Copy', 'Copy']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    /* Until its nodes are new enough the plan works no more: what only a working plan offers leaves its settings. */
+    planTab(card, 'Settings');
+    expect(within(card).queryByRole('combobox', { name: /^Share of / })).toBeNull();
+    expect(within(card).queryByRole('region', { name: 'Fallback plans' })).toBeNull();
+    expect(within(card).queryAllByRole('button', { name: working })).toEqual([]);
     /* The screen alone keeps it: opened again, the card is the working plan's. */
     unmount();
     render(<Subscriptions me={ME} />);
