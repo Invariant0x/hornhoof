@@ -46,6 +46,9 @@ export async function forkWanted(db: Ctx['db']): Promise<{ id: string; database:
   return row ? { id: row.fork, database: databaseOf(row.source)! } : null;
 }
 
+/* What the merge of a database a restore set aside does with it, as the merge of an old database it covers says. */
+const KEPT_WORDS: Record<MergeRow['status'], string> = { pending: 'brings it back', applied: 'brings it back', merged: 'brought it back', removing: 'leaves it out, as the CEO chose', done: 'is done' };
+
 type MergeRow = { id: string; source: string; label: string; status: 'pending' | 'applied' | 'merged' | 'removing' | 'done'; fork: string | null; tries: number; tried_at: string | Date | null; machine: string | null; created_at: string | Date };
 type CopyMachine = { id: string; hostname: string; network_id: string | null; revoked_at: unknown; copy_old: number | null; role: string | null };
 
@@ -338,8 +341,8 @@ export class Merger {
       const [restore] = await q<{ at: string | Date; kept: string | null }>('SELECT at, kept FROM net.restores WHERE at > $1::timestamptz ORDER BY at LIMIT 1', [took.at]);
       if (!restore) done = `${name} leads on this database itself since ${timeWords(new Date(took.at), now)}: its rows are the company server's rows.`;
       else if (restore.kept) {
-        const [kept] = await q<{ label: string; status: string }>('SELECT label, status FROM net.merges WHERE source = $1', [`${KEPT}${restore.kept}`]);
-        if (kept) done = `A restore of ${timeWords(new Date(restore.at), now)} set this database aside as ${restore.kept}, and its own merge "${kept.label}" ${kept.status === 'done' ? 'is done' : 'brings it back'}.`;
+        const [kept] = await q<{ label: string; status: MergeRow['status'] }>('SELECT label, status FROM net.merges WHERE source = $1', [`${KEPT}${restore.kept}`]);
+        if (kept) done = `A restore of ${timeWords(new Date(restore.at), now)} set this database aside as ${restore.kept}, and its own merge "${kept.label}" ${KEPT_WORDS[kept.status]}.`;
       }
     }
     if (done) {

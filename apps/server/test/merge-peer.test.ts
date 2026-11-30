@@ -41,8 +41,9 @@ const PORT = 45_678;
 const OLD_MACHINE = 'c1d2e3f4'.repeat(4);
 
 /* An app that leads on a company, with a machine that keeps a copy and says an old attempt's database waits on it. The
-   old database is a fork of the app's own as it is when the test asks for it. */
-async function stand(env: NodeJS.ProcessEnv = {}) {
+   old database is a fork of the app's own as it is when the test asks for it. kept: the databases restores set aside
+   that are there. */
+async function stand(env: NodeJS.ProcessEnv = {}, kept: string[] = []) {
   const opened = await openTestDb();
   onTestFinished(() => opened.client.close());
   const control = mkdtempSync(join(tmpdir(), 'hh-control-'));
@@ -67,7 +68,7 @@ async function stand(env: NodeJS.ProcessEnv = {}) {
       };
     },
   };
-  const merger = new Merger(app.ctx, { list: async () => [], open: async () => Promise.reject(new Error('no kept database here')), drop: async () => undefined }, { peers });
+  const merger = new Merger(app.ctx, { list: async () => kept, open: async () => Promise.reject(new Error('no kept database here')), drop: async () => undefined }, { peers });
   /* A copy of the leader as it is now. It never led: it holds no term and no lease of its own. first: what the test
      writes into it before that, as rows that reached it and the leader then lost. */
   const copied = async (first: (side: Side) => Promise<unknown> = async () => undefined): Promise<Side> => {
@@ -474,8 +475,8 @@ const KEPT_DB = 'hornhoof_before_20261129_174954';
 /* The app leads on the machine an old database's merge waits on: a copy whose database from when it led waited to be
    merged when the machine took the server from the one that led, and so became the database the machine leads on.
    Another machine keeps a copy with an old database of its own, whose door the keeper does not hold now. */
-async function leading() {
-  const s = await stand({ HORNHOOF_MACHINE_ID: OWN_ID });
+async function leading(kept: string[] = []) {
+  const s = await stand({ HORNHOOF_MACHINE_ID: OWN_ID }, kept);
   const [own] = await s.db.insert(machines).values({ companyId: s.acme.id, personId: s.machine.personId, machineKey: 'own-machine', hostname: 'a-host', role: 'data', networkId: OWN_ID, copyOld: 1, copyOldLed: 7, copyName: 'copy_55ee6677aabbccdd_2', copyState: 'ready' }).returning();
   const waited = new Date(Date.now() - 5 * DAY_MS).toISOString();
   await s.db.execute(sql`INSERT INTO net.merges (source, label, status, machine, created_at) VALUES (${`machine:${own!.id}:led-7`}, ${"a-host's database from when it led"}, 'pending', ${own!.id}, ${waited}::timestamptz)`);
@@ -508,7 +509,8 @@ describe('the old database of a copy on the machine that leads now', () => {
   });
 
   it.each(['pending', 'done'])('is done when a restore set that database aside and its own merge of it is %s', async status => {
-    const s = await leading();
+    /* The database a merge that waits brings back is still there; one whose merge is done went. */
+    const s = await leading(status === 'pending' ? [KEPT_DB] : []);
     await s.restored();
     await s.keptMerge(status);
     s.door(false);
