@@ -20,7 +20,7 @@ type AppModeOptions = {
    (tests, a compose file of an older build) leads. Work only a leader does registers with whenLead. */
 export class AppMode {
   private mode: Mode = 'off';
-  /* Why the keeper keeps the app off on purpose, by its last word; null with any other word. */
+  /* Why the keeper keeps the app off on purpose, by its last word while that is fresh; null with any other word. */
   private offReason: OffReason | null = null;
   private readonly hooks: Hook[] = [];
   private readonly atLeaving: (() => unknown)[] = [];
@@ -70,7 +70,11 @@ export class AppMode {
     const now = (this.opts.now ?? Date.now)();
     const word = this.opts.fromKeeper ? freshState(this.opts.dir, now, this.opts.staleMs) : null;
     if (word) this.heard(word);
-    else if (this.keeperWentSilent(now)) this.change('read');
+    else {
+      /* Off on purpose only while the keeper says so: one that stopped speaking may be gone, and a check should see it. */
+      this.offReason = null;
+      if (this.keeperWentSilent(now)) this.change('read');
+    }
     await this.pending;
   }
 

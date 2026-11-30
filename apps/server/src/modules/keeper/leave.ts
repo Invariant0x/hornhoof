@@ -6,9 +6,9 @@ import { reasonOf, writePrivately } from './machine-keys.js';
 import { RETRY_UPLOAD_MS, UPLOAD_AGAIN_MS, UPLOAD_FILE, UPLOADS_DIR, WIPE_FILE, WIPED_FILE } from './uploads.js';
 
 const PACKED = '.tar.gz';
-/* What the keeper says as its copy stops, by why the leader says the machine gives up the data; with no reason given, as
-   by a leader of a build before, it claims none. */
-const STOPS = "its copy stops, and what it holds goes to the company server.";
+/* What the keeper says as its copy stops, by why the leader says the machine gives up the data; with no reason given,
+   as by a leader of a build before, it claims none. */
+const STOPS = 'its copy stops, and what it holds goes to the company server.';
 const STOPPED: Record<UploadWhy | 'none', string> = {
   scope: `This machine's owner does not see the whole company any more: ${STOPS}`,
   ranked: `The company's other machines keep its copies now, so this machine keeps none any more: ${STOPS}`,
@@ -37,9 +37,9 @@ export type LeavingOptions = {
 };
 
 /* What the keeper of a machine does once it may hold the company's data no longer, as its owner sees the whole company
-   no more or the ranking gave its copy to other machines: it stops its copy, asks its updater for everything the copy holds and gives that to the
-   leader, and only when the leader says it has that merged and saved asks its updater to wipe the machine. Until then
-   nothing the machine holds is removed. */
+   no more or the ranking gave its copy to other machines: it stops its copy, asks its updater for everything the copy
+   holds and gives that to the leader, and only when the leader says it has that merged and saved asks its updater to
+   wipe the machine. Until then nothing the machine holds is removed. */
 export class Leaving {
   private halted = false;
   private readonly said = new Set<string>();
