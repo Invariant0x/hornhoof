@@ -160,10 +160,13 @@ function MachinesBody({ me, shown, load, builtin, pool, copies, held, columns, s
   </>;
 }
 
-/* A reading in words over its share, in the warning colour where it is the machine's problem. */
-function Reading({ words, used, warn }: { words: string; used: number; warn?: boolean }) {
-  return <span className="cb-meter"><bdi>{words}</bdi><Meter used={used} warn={warn} /></span>;
+/* A reading in words over its share, in the warning colour where it is the machine's problem; no bar where the whole it
+   is a share of reads as nothing. */
+function Reading({ words, used, warn }: { words: string; used: number | null; warn?: boolean }) {
+  return <span className="cb-meter"><bdi>{words}</bdi>{used !== null && <Meter used={used} warn={warn} />}</span>;
 }
+
+const usedShare = (free: number, total: number) => (total > 0 ? 1 - free / total : null);
 
 /* What the machine reads of itself now: its load, free memory and disk over their bars, and its processor. */
 function nowRows(t: Messages, language: Language, load: NodeLoad): Row[] {
@@ -175,7 +178,7 @@ function nowRows(t: Messages, language: Language, load: NodeLoad): Row[] {
   const processor = [load.cpuModel, t.machines.cores(load.cpus), fewer ? t.cards.hostCores(load.hostCpus!) : null].filter(Boolean).join(', ');
   return [
     ['load', t.machines.load, <Reading words={t.machines.loadOf(busy, load.cpus)} used={busy / 100} />],
-    ['memory', t.machines.memory, <Reading words={memory} used={load.memTotal > 0 ? 1 - load.memFree / load.memTotal : 0} />],
+    ['memory', t.machines.memory, <Reading words={memory} used={usedShare(load.memFree, load.memTotal)} />],
     ['disk', t.machines.disk, diskReading(t, language, load)],
     ['processor', t.machines.processor, <bdi>{processor}</bdi>],
   ];
@@ -185,7 +188,7 @@ function diskReading(t: Messages, language: Language, load: NodeLoad): ReactNode
   const { diskFree, diskTotal } = load;
   if (diskFree === undefined || diskTotal === undefined) return t.machines.unknown;
   const gb = (bytes: number) => diskGigabytes(language, bytes);
-  return <Reading words={t.machines.gbFree(gb(diskFree), gb(diskTotal))} used={diskTotal > 0 ? 1 - diskFree / diskTotal : 0} warn={Boolean(load.disk?.low)} />;
+  return <Reading words={t.machines.gbFree(gb(diskFree), gb(diskTotal))} used={usedShare(diskFree, diskTotal)} warn={Boolean(load.disk?.low)} />;
 }
 
 /* Whether Hornhoof on the machine was set smaller than the machine itself, in processors or memory. */
