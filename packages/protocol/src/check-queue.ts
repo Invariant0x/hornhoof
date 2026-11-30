@@ -23,9 +23,12 @@ export function checkCapacity(cpus: number, load: number): number {
 
 export const freeCores = (cpus: number, load: number): number => Math.max(0, Math.floor(cpus - load));
 
-/* Zero names an unbounded check. Its one-slot fallback is for hosts running only unbounded checks. */
+/* Zero names an unbounded check. Its one-slot fallback is for hosts running only unbounded checks.
+   A host that runs no check takes the next one, however many cores it names: the load counts the host's agents too,
+   and a queue that waited for that many free cores stood for hours with nothing running. */
 export function fitsCheck(cpus: number, load: number, held: Iterable<number>, next: number): boolean {
   const active = [...held];
+  if (!active.length) return true;
   if (!next && active.every(cores => !cores)) return active.length < checkCapacity(cpus, load);
   return active.reduce((used, cores) => used + (cores || CHECK_CORES), next || CHECK_CORES) <= freeCores(cpus, load);
 }

@@ -7,10 +7,14 @@ import { taskRoute } from './task-route';
 const DEV = { id: 'd2', name: 'Development' };
 const SALES = { id: 'd3', name: 'Sales' };
 
-const task = (over: Partial<TaskLine> & Pick<TaskLine, 'id' | 'number'>): TaskLine => ({
-  echelons: taskRoute('development'), title: `Task ${over.number}`, brief: '', status: 'working', department: DEV, product: null, assignee: null,
-  turn: 3, parentId: null, waitsFor: [], createdAt: '2026-11-14T08:00:00.000Z', updatedAt: '2026-11-14T09:00:00.000Z', ...over,
-});
+/* A task in turn u3 by default; in the turn u<number> when only the number is given. */
+const task = (over: Partial<TaskLine> & Pick<TaskLine, 'id' | 'number'>): TaskLine => {
+  const number = over.turn === undefined ? 3 : over.turn;
+  return {
+    echelons: taskRoute('development'), title: `Task ${over.number}`, brief: '', status: 'working', department: DEV, product: null, assignee: null,
+    turn: number, turnId: number === null ? null : `u${number}`, parentId: null, waitsFor: [], createdAt: '2026-11-14T08:00:00.000Z', updatedAt: '2026-11-14T09:00:00.000Z', ...over,
+  };
+};
 
 const turn = (over: Partial<TurnView> & Pick<TurnView, 'id' | 'number' | 'status'>): TurnView => ({
   title: `Turn ${over.number}`, goal: '', version: null, commit: null, baseVersion: null, departmentId: 'd2', releases: true, messages: [], taskId: null, startedAt: '2026-11-14T07:00:00.000Z',
@@ -86,6 +90,25 @@ describe('the department filter and the sections of Turns and releases', () => {
     expect(preparing.map(p => [p.turn.number, p.going.map(g => g.task.id), p.done.map(g => g.task.id)])).toEqual([[3, ['a'], ['r']]]);
     expect([outside.open.map(g => g.task.id), outside.closed.map(g => g.task.id)]).toEqual([['c', 'b'], []]);
     expect(released.map(r => [r.turn.number, r.trees.map(g => g.task.id)])).toEqual([[2, ['e']]]);
+  });
+
+  it('keeps the turns of departments apart though they share numbers, and puts them in order by time', () => {
+    const turns = [
+      turn({ id: 'd45', number: 45, status: 'closed', closedAt: '2026-11-10T00:00:00.000Z' }),
+      turn({ id: 's2', number: 2, status: 'closed', departmentId: 'd3', closedAt: '2026-11-12T00:00:00.000Z' }),
+      turn({ id: 'd46', number: 46, status: 'open', openedAt: '2026-11-13T00:00:00.000Z' }),
+      turn({ id: 's46', number: 46, status: 'open', departmentId: 'd3', openedAt: '2026-11-11T00:00:00.000Z' }),
+    ];
+    const tasks = [
+      task({ id: 'dev', number: 1, turn: 46, turnId: 'd46', status: 'done' }),
+      task({ id: 'sales', number: 2, turn: 46, turnId: 's46', status: 'done', department: SALES }),
+      task({ id: 'old', number: 3, turn: 45, turnId: 'd45', status: 'done' }),
+      task({ id: 'older', number: 4, turn: 2, turnId: 's2', status: 'done', department: SALES }),
+    ];
+    const { preparing, outside, released } = byRelease(tasks, turns);
+    expect(preparing.map(p => [p.turn.id, p.done.map(g => g.task.id)])).toEqual([['s46', ['sales']], ['d46', ['dev']]]);
+    expect(released.map(r => [r.turn.id, r.trees.map(g => g.task.id)])).toEqual([['s2', ['older']], ['d45', ['old']]]);
+    expect([...outside.open, ...outside.closed]).toEqual([]);
   });
 
   it('keeps an open turn of a releasing department with nothing in it yet, and leaves out a released one with nothing to show', () => {

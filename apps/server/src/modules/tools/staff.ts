@@ -20,7 +20,7 @@ export const StaffLine = z.object({
   role: Id,
   name: Name.optional(),
   product: z.uuid().optional(),
-  team: z.uuid().optional(),
+  team: z.uuid().optional().describe('The sub-unit to join. Left out, a role that serves every pipeline, such as the performance engineer, joins the sub-unit of that role, made if there is none; another role joins none.'),
   model: z.string().max(80).optional(),
   subscription: z.uuid().optional(),
   skills: z.object({ on: SkillIds.default([]), off: SkillIds.default([]) }).optional(),

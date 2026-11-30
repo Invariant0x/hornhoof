@@ -37,7 +37,9 @@ export type TaskLine = {
   department: Place;
   product: Place;
   assignee: AgentRef | null;
+  /* The turn it went into: its number in its department, and its id, as departments number their turns apart. */
   turn: number | null;
+  turnId: string | null;
   parentId: string | null;
   /* The numbers of the tasks it comes after that are not done yet: until they are, it waits. */
   waitsFor: number[];
@@ -192,6 +194,7 @@ const line = (t: Task, n: Names, sees: (t: Task) => boolean): TaskLine => ({
   assignee: n.agent(t.assigneeAgentId),
   executor: n.agent(t.executorAgentId),
   turn: n.turn(t.turnId),
+  turnId: t.turnId,
   parentId: t.parentId,
   waitsFor: n.after(t).filter(a => a.status !== 'done' && sees(a)).map(a => a.number),
   waits: shownWaits(n.waits(t), id => n.after(t).some(a => a.id === id && sees(a))),

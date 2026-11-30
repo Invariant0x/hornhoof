@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agents, invites, jobs, machines, nodes, pendingWakes, people, tasks } from '../src/db/schema.js';
+import { agents, invites, jobs, machines, nodes, pendingWakes, people, tasks, turns } from '../src/db/schema.js';
 import { idOnly } from '../src/db/selections.js';
 import { bodyOf, taskFor, titleOf } from '../src/modules/merge/task.js';
 import { ownDatabases } from './helpers.js';
@@ -34,6 +34,8 @@ describe('the task a merge leaves the orchestrator', () => {
     /* The same number given on each side, and work on the source's. */
     const there = await s.task(fork.db, 3, 'Three there');
     await s.task(s.db, 3, 'Three here');
+    /* And the same turn number of Development. */
+    for (const side of [fork.db, s.db]) await side.insert(turns).values({ ...s.on, departmentId: s.dev.id, number: 2, goal: 'Shipped', status: 'closed', closedAt: new Date('2026-11-03T14:30:00Z') });
     await fork.db.insert(jobs).values({ ...s.on, subscriptionId: s.plan.id, agentId: s.ana.id, nodeId: node!.id, prompt: 'Work', timeoutMs: 60_000, status: 'done', taskId: there.id, startedAt: new Date('2026-11-03T14:00:00Z'), finishedAt: new Date('2026-11-03T14:20:00Z'), toolTokenHash: 'h'.repeat(64) });
     const { id } = await s.merge(fork, { label: 'marat-mac' });
     /* The source is closed by the time the task is made: everything it needs is in the leader's own records. */
@@ -48,6 +50,7 @@ describe('the task a merge leaves the orchestrator', () => {
     expect(body).toContain(' UTC is brought back as far as its records prove.');
     expect(body).toContain('To settle: 2 for you; 0 proposed permanent deletions for the CEO.');
     expect(body).toContain('Task #4 here was #3 on marat-mac.');
+    expect(body).toContain('Turn 3 of Development here was 2 on marat-mac.');
     expect(body).toContain('Task #4 was worked on as task-3 on marat-mac until 3 Nov 14:20 UTC');
     expect(body).toContain('task #1 "Here": title: here "Here", there "There"');
     expect(body).toContain('task #2 "Two": body: here "Body here", there "Body there"');
