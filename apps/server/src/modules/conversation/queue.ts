@@ -43,35 +43,50 @@ const LIMIT_GRACE_MS = 5_000;
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 type Wake = { at: string; timer: NodeJS.Timeout };
 
-/* The pumps the wakes of one app began. */
-const wakePumps = new WeakMap<Ctx, Set<Promise<void>>>();
+type Wakes = { timers: Map<string, Wake>; pumping: Set<Promise<void>>; waited: boolean };
+
+/* The wakes of one app, the pumps they began, and whether the leaving of its stay in lead now waits for those. */
+const wakesByApp = new WeakMap<Ctx, Wakes>();
 
 /* The wakes of one app's pumps, which all end the moment the app leaves lead, and the pumps they began, which its leaving
-   waits for: an app that has left writes no turn after, as Operations may be taking a copy of its database. The minute
+   waits for: an app that has left writes no turn after, as Operations may be taking a copy of its database. A wake begins
+   a pump only once the hook that waits has entered this stay in lead: one registered while the app was still entering lead,
+   or by a stay that ended before it got there, has no leaving that would wait. Such a wake does nothing, and the minute
    round sets the wakes again once it leads. */
-function wakesOf(ctx: Ctx): { timers: Map<string, Wake>; pumping: Set<Promise<void>> } {
-  const known = resets.get(ctx), started = wakePumps.get(ctx);
-  if (known && started) return { timers: known, pumping: started };
-  const wakes = new Map<string, Wake>(), pumping = new Set<Promise<void>>();
-  resets.set(ctx, wakes);
-  wakePumps.set(ctx, pumping);
+function wakesOf(ctx: Ctx): Wakes {
+  const known = wakesByApp.get(ctx);
+  if (known) return known;
+  const wakes: Wakes = { timers: new Map<string, Wake>(), pumping: new Set<Promise<void>>(), waited: false };
+  resets.set(ctx, wakes.timers);
+  wakesByApp.set(ctx, wakes);
   ctx.mode.whenLeaving(() => {
-    for (const { timer } of wakes.values()) clearTimeout(timer);
-    wakes.clear();
+    wakes.waited = false;
+    for (const { timer } of wakes.timers.values()) clearTimeout(timer);
+    wakes.timers.clear();
   });
   /* A pump a wake began just before the app left may still write: the app has left only once it ends. */
-  ctx.mode.whenLead(() => undefined, () => Promise.allSettled([...pumping]));
-  return { timers: wakes, pumping };
+  ctx.mode.whenLead(
+    () => {
+      wakes.waited = true;
+    },
+    () => Promise.allSettled([...wakes.pumping]),
+  );
+  return wakes;
 }
 
 function pumpAt(ctx: Ctx, agentId: string, at: string, grace = LIMIT_GRACE_MS): void {
-  const { timers, pumping } = wakesOf(ctx);
+  const wakes = wakesOf(ctx);
+  const { timers, pumping } = wakes;
   if (timers.get(agentId)?.at === at) return;
   clearTimeout(timers.get(agentId)?.timer);
   /* A timer holds at most about 24 days: a longer wait wakes once then and sets itself again. */
   const wait = Date.parse(at) - Date.now() + grace;
-  /* Judged when it comes: a wake set by a pump that was still on its way as the app left lead does nothing. */
-  const wake = whileLeading(ctx.mode, async () => (wait > LONGEST_TIMER_MS ? pumpAt(ctx, agentId, at, grace) : pump(ctx, agentId)));
+  /* Judged when it comes: a wake set by a pump that was still on its way as the app left lead does nothing, and so does one
+     that comes before the leaving of this stay in lead would wait for it. */
+  const wake = whileLeading(ctx.mode, async () => {
+    if (!wakes.waited) return;
+    return wait > LONGEST_TIMER_MS ? pumpAt(ctx, agentId, at, grace) : pump(ctx, agentId);
+  });
   const timer = setTimeout(() => {
     timers.delete(agentId);
     const going = wake().catch(() => {});
