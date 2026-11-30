@@ -451,7 +451,10 @@ case "$1" in
     case "$*" in
       *label=hornhoof.network=*)
         for w in "$@"; do case "$w" in label=hornhoof.network=*) net=${w#label=hornhoof.network=} ;; esac; done
-        [ ! -f "$PORTS/node-nets" ] || awk -F'|' -v n="$net" '$1 == n { print $2 }' "$PORTS/node-nets"
+        [ -f "$PORTS/node-nets" ] || exit 0
+        for name in $(awk -F'|' -v n="$net" '$1 == n { print $2 }' "$PORTS/node-nets"); do
+          printf '%s|%s\n' "$name" "$(awk -F'|' -v c="$name" '$2 == c { printf "%s%s", sep, $1; sep = "," }' "$PORTS/attached" 2> /dev/null)"
+        done
         exit 0 ;;
     esac
     # STUB_BOUND_PORTS are the ports containers publish, so a test that names them need not name the containers. The app

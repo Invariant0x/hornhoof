@@ -865,21 +865,25 @@ front_network() {
 # The nodes install.sh starts on the front's network are no services of compose: a down leaves that network while one is
 # on it, and compose cannot make it again. nodes_off takes this project's nodes off it before a down that makes networks
 # again, and nodes_on puts those that are not on it back, once front runs.
-network_nodes() { "${DOCKER[@]}" ps -a --filter "label=hornhoof.network=$1" --format '{{.Names}}' 2> /dev/null || true; }
+network_nodes() { "${DOCKER[@]}" ps -a --filter "label=hornhoof.network=$1" --format '{{.Names}}|{{.Networks}}' 2> /dev/null || true; }
 
 nodes_off() {
-  local network name
+  local network name on
   network="$(server_project)_nodes"
-  for name in $(network_nodes "$network"); do "${DOCKER[@]}" network disconnect "$network" "$name" > /dev/null 2>&1 || true; done
+  while IFS='|' read -r name on; do
+    case ",$on," in *",$network,"*) "${DOCKER[@]}" network disconnect "$network" "$name" > /dev/null || true ;; esac
+  done < <(network_nodes "$network")
 }
 
 nodes_on() {
-  local network name said
+  local network name on
   network="$(server_project)_nodes"
-  for name in $(network_nodes "$network"); do
-    said=$("${DOCKER[@]}" network connect "$network" "$name" 2>&1) ||
-      case "$said" in *'already exists'*) ;; *) say "Could not put $name back on $network, so it may not reach the company until this command runs again: $said" ;; esac
-  done
+  while IFS='|' read -r name on; do
+    [ -n "$name" ] || continue
+    case ",$on," in *",$network,"*) continue ;; esac
+    "${DOCKER[@]}" network connect "$network" "$name" > /dev/null ||
+      say "Could not put $name back on $network, so it may not reach the company until this command runs again."
+  done < <(network_nodes "$network")
 }
 
 # node_network <name>: how the node reaches this computer's front, in NODE_NET, for its container and for the one that
