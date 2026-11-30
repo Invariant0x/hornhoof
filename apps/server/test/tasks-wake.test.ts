@@ -292,6 +292,15 @@ describe('the turns a task move needs', () => {
     expect((await c.turnsOf(c.bruno.id)).map(j => j.taskId)).toEqual([task.id]);
   });
 
+  it("are left behind by the server's clock when it runs ahead of the machine's", async () => {
+    const c = await company();
+    const task = await c.memberTask();
+    const [kept] = await c.db.select({ at: pendingWakes.createdAt }).from(pendingWakes).where(eq(pendingWakes.taskId, task.id));
+    c.ctx.clock = () => kept!.at.getTime() + 31_000;
+    expect(await wakeLeftBehind(c.ctx)).toBe(1);
+    expect((await c.turnsOf(c.bruno.id)).map(j => j.taskId)).toEqual([task.id]);
+  });
+
   it('are forgotten once they are queued', async () => {
     const c = await company();
     const task = await c.memberTask();

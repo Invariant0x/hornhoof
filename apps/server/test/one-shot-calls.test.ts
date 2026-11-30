@@ -71,14 +71,17 @@ describe('one-shot calls', () => {
 
   it('leaves a batch unclaimed and withholds timer drain success when its durable wake fails, then retries', async () => {
     const c = await company();
+    /* The app leads from its start, and its own timers sweep the kept wakes while the company is put back: whether they
+       wake Bruno on #1 then is real time's choice, so this test asks only of his turns that hold the calls' result. The
+       server's clock stands still from here. A wake kept exactly the 30 s before it, after which the timers take one as
+       left behind, is not left behind by that clock, nor by any sweep that began earlier and saw it younger still. */
+    const held = Date.now();
+    c.app.ctx.clock = () => held;
+    const [kept] = await c.db.insert(pendingWakes).values({ companyId: c.task.companyId, agentId: c.head.id, taskId: c.task.id, why: 'assigned', createdAt: new Date(held - 30_000) }).returning({ id: pendingWakes.id });
+    /* Every turn of Bruno's on #1 that waits and holds the calls' result. */
+    const result = async () => (await c.db.select({ prompt: jobs.prompt }).from(jobs).where(and(eq(jobs.agentId, c.bruno.id), eq(jobs.taskId, c.task.id), eq(jobs.status, 'queued')))).map(j => j.prompt ?? '').filter(p => /one-shot calls you started|All clear\./.test(p));
     const mac = await c.machine(c.ceo, 'dev-mac');
     const call = await callerOn(c, c.bruno, mac);
-    /* The company is made once in this file, with the kept wake of its task #1. A loaded machine can spend more than the
-       30 s after which the timers take a kept wake as left behind before it comes to this test: the wake is made 31 s older,
-       as such a run leaves it. The server's clock stands where the wake was kept, so only this test's own calls decide
-       whether Bruno is woken. */
-    const [kept] = await c.db.update(pendingWakes).set({ createdAt: sql`${pendingWakes.createdAt} - interval '31 seconds'` }).where(eq(pendingWakes.taskId, c.task.id)).returning({ at: pendingWakes.createdAt });
-    c.app.ctx.clock = () => kept!.at.getTime();
     await call('start_calls', { brief: 'Check the status.' });
     const { jobId } = await nextOf(mac.node, 'job.run');
     await c.db.update(jobs).set({ status: 'done', result: 'All clear.' }).where(eq(jobs.id, jobId));
@@ -93,7 +96,9 @@ describe('one-shot calls', () => {
       await mode.settled();
       await mode.stop();
       expect((await c.db.select().from(oneShotCalls).where(eq(oneShotCalls.jobId, jobId)))[0]!.told).toBe(false);
-      expect(await c.wokeWith(c.bruno.id)).toBeNull();
+      expect(await result()).toEqual([]);
+      /* The timers' sweep counted by the server's clock. */
+      expect(await c.db.select({ id: pendingWakes.id }).from(pendingWakes).where(eq(pendingWakes.id, kept!.id))).toEqual([kept]);
       expect(info).toHaveBeenCalledWith(expect.objectContaining({ event: 'timer_sweeps_drain_started' }), expect.any(String));
       expect(info).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'timer_sweeps_drained' }), expect.any(String));
     } finally {
