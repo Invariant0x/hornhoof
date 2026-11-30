@@ -13,7 +13,8 @@ export const LATE_MAX_MS = LEASE_MS - 1_000;
 export const TICK_MS = 1_000;
 /* What a tick keeps in hand for the timers that run it to fire late. */
 const TICK_SLACK_MS = 500;
-/* The longest any disk gives a renewal: as long as a tick may be late at most, less the pause and the slack. */
+/* The longest any disk gives a renewal: with the pause between two ticks and the slack, as long as a tick may be late
+   at most. */
 export const RENEWAL_MAX_MS = LATE_MAX_MS - TICK_MS - TICK_SLACK_MS;
 /* The wall clock going back more than this. A smaller step is the clock being corrected, and a tick survives it. */
 export const BACK_MS = 1_000;
@@ -52,19 +53,6 @@ export function lateTickMs(fsyncP99Ms: number | null): number {
    renewal promises runs from when it was sent, however late it commits. */
 export function renewalTimeoutMs(fsyncP99Ms: number | null): number {
   return lateTickMs(fsyncP99Ms) - TICK_MS - TICK_SLACK_MS;
-}
-
-/* What is left of a lease sent then, by whichever clock has less of it. */
-const leftOfLease = (sent: Clocks, now: Clocks): number => LEASE_MS - Math.max(now.wall - sent.wall, now.mono - sent.mono);
-
-/* What one attempt to renew may take, asked now under a lease sent then: what the disk gives a renewal, but while the
-   lease has room for another attempt after it, the pause before the next tick and one statement's time are left to
-   that one, so one slow answer does not use up the lease. An attempt that cannot leave that room gets no more than is
-   left of the lease, so none holds back the lease's end. */
-export function renewalAttemptMs(fsyncP99Ms: number | null, sent: Clocks, now: Clocks): number {
-  const left = leftOfLease(sent, now);
-  const leavingRoom = left - TICK_MS - QUERY_MS;
-  return Math.min(renewalTimeoutMs(fsyncP99Ms), leavingRoom >= QUERY_MS ? leavingRoom : left);
 }
 
 /* Where the next tick counts its lateness from after the keeper waited on the database: the answer, since a keeper that

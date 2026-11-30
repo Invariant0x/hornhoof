@@ -418,34 +418,34 @@ describe('a renewal that waits on a busy database', () => {
     k.db.hangs = false;
     await k.tickAfter(2020);
     expect([k.h.mode(), k.h.term()?.number, k.fences()]).toEqual(['lead', 1, 0]);
-    expect(k.asked).toEqual([[1000, 5280], [8300, 1700]]);
-    /* The renewal that committed stands for ten seconds from when it was asked. */
+    expect(k.asked).toEqual([[1000, 5280], [8300, 5280]]);
+    expect(k.h.standing()!.until).toBe(T0.wall + 8300 + LEASE_MS);
     await k.tickAfter(1000);
-    expect([k.h.mode(), k.asked.at(-1), k.fences()]).toEqual(['lead', [9300, 5280], 0]);
+    expect([k.h.mode(), k.asked.length, k.fences()]).toEqual(['lead', 3, 0]);
     expect(k.lines.filter(line => line.startsWith('The lease ended'))).toEqual([]);
   });
 
   it.each([
-    ['a quick disk', null, [[1000, 4500], [6500, 3500]]],
-    ['a slow disk', 2949, [[1000, 6000], [8000, 2000]]],
-  ] as const)('leaves at the end of the lease when every renewal runs out of time, after a second one inside it: %s', async (_name, fsyncP99Ms, attempts) => {
+    ['a quick disk', null, [[1000, 4500], [6500, 4500]], 12_000],
+    ['a slow disk', 2949, [[1000, 7500], [9500, 7500]], 18_000],
+  ] as const)('leaves once the lease ran out when every renewal runs out of time, after a second one inside it: %s', async (_name, fsyncP99Ms, attempts, endsAt) => {
     const k = await leading(fsyncP99Ms);
     k.db.hangs = true;
     await k.tickAfter(1000);
     expect(k.h.mode()).toBe('lead');
+    /* The second attempt was asked while the lease stood and answers after it ran out: nobody leads from then on. */
     await k.tickAfter(1000);
-    /* The second attempt ends with the lease, which leads no more from that moment. */
-    expect([k.since(), k.h.mode(), k.h.term(), k.fences()]).toEqual([LEASE_MS, 'read', null, 0]);
+    expect([k.h.mode(), k.h.term(), k.fences()]).toEqual(['read', null, 0]);
     await k.tickAfter(1000);
     expect(k.asked).toEqual(attempts);
-    expect([k.fences(), k.endedAt]).toEqual([1, [LEASE_MS + 1000]]);
+    expect([k.fences(), k.endedAt]).toEqual([1, [endsAt]]);
     expect(k.lines.at(-1)).toContain('The lease ended (no renewal for 10 s)');
   });
 
   it('counts no wait for its take as a late tick', async () => {
     const k = await leading(null, 5000);
     await k.tickAfter(2000);
-    expect([k.h.mode(), k.h.term()?.number, k.fences(), k.asked]).toEqual(['lead', 1, 0, [[7000, 3000]]]);
+    expect([k.h.mode(), k.h.term()?.number, k.fences(), k.asked]).toEqual(['lead', 1, 0, [[7000, 4500]]]);
   });
 
   it.each([
