@@ -1021,6 +1021,26 @@ async function firstSetup(adapter: ProviderAdapter, name: string, io: Io, urlFil
   }
 }
 
+/* The sign-in of a program that is not signed in yet; an exit code when it did not take. */
+async function signIn(adapter: ProviderAdapter, name: string, dir: string, io: Io, steps: Steps): Promise<number | null> {
+  if (await adapter.loggedIn()) return null;
+  /* The installer watches this file and opens the link in the person's browser. */
+  const urlFile = join(dir, 'login-url');
+  rmSync(urlFile, { force: true });
+  try {
+    await adapter.login({ input: io.stdin, output: io.stdout, urlFile, step: s => steps.step(s) });
+  } catch (err) {
+    io.stderr.write(`Sign-in to ${name} failed: ${message(err)}\n`);
+    steps.failed(SIGNIN_ERRORS.unfinished, message(err));
+    return 1;
+  }
+  steps.step('checking');
+  if (await adapter.loggedIn()) return null;
+  io.stderr.write(`${name} is still not signed in. Run the install command again to retry.\n`);
+  steps.failed(SIGNIN_ERRORS.notTaken, null);
+  return 1;
+}
+
 async function login(dir: string, io: Io): Promise<number> {
   const state = readState(dir);
   if (!state) {
@@ -1048,24 +1068,8 @@ async function login(dir: string, io: Io): Promise<number> {
   }
   /* The running node passes each step after the code on to Hornhoof, which shows it on the plan's card. */
   const steps = stepsFile(dir);
-  if (!(await adapter.loggedIn())) {
-    /* The installer watches this file and opens the link in the person's browser. */
-    const urlFile = join(dir, 'login-url');
-    rmSync(urlFile, { force: true });
-    try {
-      await adapter.login({ input: io.stdin, output: io.stdout, urlFile, step: s => steps.step(s) });
-    } catch (err) {
-      io.stderr.write(`Sign-in to ${name} failed: ${message(err)}\n`);
-      steps.failed(SIGNIN_ERRORS.unfinished, message(err));
-      return 1;
-    }
-    steps.step('checking');
-    if (!(await adapter.loggedIn())) {
-      io.stderr.write(`${name} is still not signed in. Run the install command again to retry.\n`);
-      steps.failed(SIGNIN_ERRORS.notTaken, null);
-      return 1;
-    }
-  }
+  const signedOut = await signIn(adapter, name, dir, io, steps);
+  if (signedOut !== null) return signedOut;
   const unfinished = await firstSetup(adapter, name, io, join(dir, 'login-url'), steps);
   if (unfinished !== null) return unfinished;
   steps.after('signed_in');
