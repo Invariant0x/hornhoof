@@ -118,7 +118,7 @@ const SCREENS: Screen[] = [
   {
     name: 'card',
     held: `/api/tasks/${FIRST.id}`,
-    /* The card opens from its row: its title, status and facts come with the row, and only its details are held. */
+    /* The card opens from its row: its title, brief, status and facts come with the row, and only its details are held. */
     open: async (page, lang) => {
       await tracker(page);
       await page.getByRole('button', { name: FIRST.title, exact: true }).click();
@@ -128,6 +128,7 @@ const SCREENS: Screen[] = [
     answer: route => route.fallback(),
     shown: (page, lang) => [
       page.locator('.acard .tp-heading'),
+      page.locator('.acard .tp-brief'),
       page.locator('.acard .tp-state'),
       page.locator('.acard').getByRole('group', { name: words(lang).tracker.card.facts, exact: true }),
     ],

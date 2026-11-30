@@ -86,6 +86,17 @@ describe('the simple task card', () => {
     expect(card.getAllByRole('button')).toHaveLength(4);
   });
 
+  it('draws the brief its row showed while the details are held, where the full card has it', async () => {
+    const user = userEvent.setup();
+    shell({ 'GET /api/tasks/t12': () => new Promise<never>(() => {}) });
+    const panel = within(await openTask(user));
+    const brief = panel.getByText('Take card payments.');
+    expect(panel.queryByRole('button', { name: 'Task actions' })).not.toBeInTheDocument();
+    expect(brief).toHaveClass('tp-brief');
+    expect(brief.previousElementSibling).toHaveClass('tp-title');
+    expect(brief.nextElementSibling).toHaveClass('tp-state');
+  });
+
   it('changes the named recipient of one question without editing the accountable person or executor', async () => {
     const user = userEvent.setup();
     const request = { ...REQUESTS[0]!, task: TASK_DETAIL, canReaddress: true, namedRecipient: 'p1' };

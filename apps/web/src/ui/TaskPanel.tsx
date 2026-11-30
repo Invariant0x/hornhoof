@@ -592,8 +592,8 @@ function GraphFromHere({ id, onGraph }: { id: string; onGraph: Leads['onGraph'] 
 
 const HELD_LINES = ['100%', '92%', '56%'];
 
-/* A task's card while the rest of it comes (style book 1.5, section 4): the title, the status and the facts its row showed are
-   drawn at once and stay; the details after them are held as a tail, with the ring and three idle lines. */
+/* A task's card while the rest of it comes (style book 1.5, section 4): the title, the brief, the status and the facts its
+   row came with are drawn at once and stay; the details after them are held as a tail, with the ring and three idle lines. */
 function HeldTask({ line, load, asksYou, onGraph }: { line: TaskLine; load: Load; asksYou: boolean; onGraph: Leads['onGraph'] }) {
   const t = useT();
   const words = t.tracker.card;
@@ -606,6 +606,7 @@ function HeldTask({ line, load, asksYou, onGraph }: { line: TaskLine; load: Load
         {(line.goal || line.parentId) && <nav className="tp-path" aria-hidden="true"><ol><li className="tp-path-held"><Idle w="12ch" /></li></ol></nav>}
         <p className="tp-kind">{line.parentId ? words.kinds.subtask : words.kinds.task}</p>
         <div className="tp-title"><h2 className="tp-heading" dir="auto">{line.title}</h2><span className="tp-menu-button" aria-hidden="true" /></div>
+        {line.brief && <p className="tp-brief" dir="auto">{line.brief}</p>}
         <p className="tp-state"><StatusPill state={STATE_CLASS[status]}>{t.tracker.groups[status]}</StatusPill></p>
         {line.why && <p className="tp-why" dir="auto">{line.why}</p>}
         {subtasks.length > 0 && <CardBar done={done} total={subtasks.length} label={t.tracker.list.subtasks(done, subtasks.length)} />}
