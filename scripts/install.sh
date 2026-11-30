@@ -685,7 +685,8 @@ move_nodes_when_free() {
     (
       code=0
       (SERVER=$server; wait_for_node "$name") > "$waits/$name.said" 2>&1 || code=$?
-      printf '%s\n' "$code" > "$waits/$name.code"
+      # Written whole before it has its name, so the loop below never reads it half written.
+      printf '%s\n' "$code" > "$waits/$name.part" && mv -f "$waits/$name.part" "$waits/$name.code"
     ) &
     pids="$pids $!"
     pending="$pending$name "
