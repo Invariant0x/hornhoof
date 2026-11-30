@@ -1,5 +1,5 @@
 import { useLanguage, useT } from '../i18n';
-import type { CopyGaveUpCard, CopySchemaFailureCard, MachineAwayCard } from '../types';
+import type { CopyGaveUpCard, CopySchemaFailureCard, MachineAwayCard, MergeStuckCard } from '../types';
 import { clock } from './subscription';
 
 /* A machine with agents on it that went away, in words for the person who can switch it on. Nothing here waits for an answer:
@@ -72,4 +72,25 @@ export function CopySchemaFailures({ cards }: { cards: CopySchemaFailureCard[] }
       {cards.map(card => <CopySchemaFailure key={card.id} card={card} />)}
     </>
   );
+}
+
+/* A merge that keeps the journal of the database from being pruned: which one, since when, what its last try said, and
+   that Operations looks into it. Nothing here gives it up: only the CEO decides to lose what it brings back. */
+function MergeStuck({ card }: { card: MergeStuckCard }) {
+  const t = useT();
+  const { language } = useLanguage();
+  const title = t.tasks.mergeStuck(card.label);
+  const since = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(card.since));
+  return (
+    <section className="machine-away" aria-label={title}>
+      <h3>{title}</h3>
+      <p>{t.tasks.mergeStuckSince(since, card.tries)}</p>
+      {card.error && <p>{t.tasks.mergeStuckError(card.error)}</p>}
+      <p>{t.tasks.mergeStuckDo}</p>
+    </section>
+  );
+}
+
+export function MergesStuck({ cards }: { cards: MergeStuckCard[] }) {
+  return <>{cards.map(card => <MergeStuck key={card.id} card={card} />)}</>;
 }
