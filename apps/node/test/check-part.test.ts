@@ -53,7 +53,7 @@ it('runs a nested hh-check in part 124/2 while another request waits on the load
   await independentQueued.promise;
   vi.setSystemTime(new Date('2026-11-18T09:23:48.526Z'));
   const env = spawn.mock.calls[0]![2].env as NodeJS.ProcessEnv;
-  expect(env).toMatchObject({ VITEST_MAX_WORKERS: '2', HH_VITEST_MAX_WORKERS: '2' });
+  expect(env).toMatchObject({ VITEST_MAX_WORKERS: '2', HH_VITEST_MAX_WORKERS: '2', HH_PART_CORES: '2' });
   const nested = checkCommand(['--', 'recorded-check'], env).then(code => ({ code }), error => ({ error: String(error) }));
   child.emit('exit', 7, null);
   expect(await nested).toEqual({ code: 7 });
