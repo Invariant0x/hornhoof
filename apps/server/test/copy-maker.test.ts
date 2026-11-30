@@ -1071,14 +1071,15 @@ describe('the maker of a copy', () => {
     }
     expect(s.kept()).toMatchObject({ attempt: 1, phase: 'sync', given: 0 });
     expect(maker.report()).toMatchObject({ state: 'making', name: NAME });
-    /* Nothing more gets through: ten minutes stopped, and the attempt is given up, as one that breaks each time it starts. */
+    /* Nothing more gets through: the attempt is given up, as one that breaks each time it starts. Its thirtieth cut comes
+       before ten minutes stopped do. */
     for (let minute = 0; minute <= 10; minute++) {
       sub.enabled = false;
       await maker.tick({ ...ORDER });
       s.later(60_000);
     }
     expect(s.kept()).toMatchObject({ attempt: 2, given: 1 });
-    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its changes stopped coming in and would not start again."]);
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its subscription was stopped 30 times."]);
   });
 
   it('frees the origins of tables whose first copy was broken off before it starts its subscription again', async () => {
