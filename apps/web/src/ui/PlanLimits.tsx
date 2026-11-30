@@ -93,7 +93,7 @@ function stops(limits: Limits | null, name: string, state: { reached: boolean; r
 function HeadReset({ at, old, full, now }: { at: string | null; old: string | null; full: boolean; now: number }) {
   const t = useT();
   if (old) return <Age at={old} now={now} />;
-  if (full) return <bdi>{t.subs.limitReached(resetDurationAt(t, at, now))}</bdi>;
+  if (full) return <bdi>{keepUnits(t.subs.limitReached(resetDurationAt(t, at, now)))}</bdi>;
   return <ResetTime at={at} now={now} />;
 }
 
