@@ -673,10 +673,10 @@ describe('external task wait', () => {
     await c.db.update(taskRoutes).set({ state: { ...route.state, stages: route.state.stages.map(step => step.stage === 'review' ? { ...step, ownerAgentId: rob!.id } : step) } }).where(eq(taskRoutes.taskId, task.id));
     const beforeGate = (await (await c.tools(rob!.id)).callTool({
       name: 'message_employee',
-      arguments: { employee: c.head.id, task: task.number, text: 'Not assigned this stage yet.' },
+      arguments: { employee: c.peer.id, task: task.number, text: 'Not assigned this stage yet.' },
     })) as { isError?: boolean; content: { text: string }[] };
     expect(beforeGate.isError).toBe(true);
-    expect(beforeGate.content[0]!.text).toBe(`#${task.number} is not with you. Send it without the task, naming #${task.number} in its words.\nNot delivered: reason task_not_yours, recipient ${c.head.id}, task #${task.number}.`);
+    expect(beforeGate.content[0]!.text).toBe(`#${task.number} is not with you. Send it without the task, naming #${task.number} in its words.\nNot delivered: reason task_not_yours, recipient ${c.peer.id}, task #${task.number}.`);
 
     /* While the holder waits, its own message to the head keeps its external wait intact. */
     await c.wait(task.number, 'Images', new Date(Date.now() + 3_600_000).toISOString());
@@ -706,9 +706,9 @@ describe('external task wait', () => {
       expect(res.isError, `${from} -> ${to}: ${res.content[0]?.text}`).toBeFalsy();
     }
 
-    const unassigned = (await (await c.tools(rob!.id)).callTool({ name: 'message_employee', arguments: { employee: c.head.id, task: task.number, text: 'Not my current stage.' } })) as { isError?: boolean };
+    const unassigned = (await (await c.tools(rob!.id)).callTool({ name: 'message_employee', arguments: { employee: c.worker.id, task: task.number, text: 'Not my current stage.' } })) as { isError?: boolean };
     expect(unassigned.isError).toBe(true);
-    for (const to of [c.worker.id, rob!.id, c.head.id] as const) {
+    for (const to of [c.worker.id, rob!.id] as const) {
       const res = (await (await c.tools(outsider!.id)).callTool({
         name: 'message_employee',
         arguments: { employee: to, task: task.number, text: 'Unrelated.' },
@@ -772,11 +772,9 @@ describe('external task wait', () => {
     /* Ordinary creators stay out; another department's head and unrelated workers gain nothing. */
     await c.db.update(tasks).set({ createdByAgentId: creator!.id }).where(eq(tasks.id, laidOut.id));
     for (const [from, to] of [
-      [creator!.id, c.head.id],
       [creator!.id, c.peer.id],
       [opsHead!.id, c.head.id],
       [opsHead!.id, c.peer.id],
-      [c.peer.id, c.head.id],
     ] as const) {
       const res = (await (await c.tools(from)).callTool({
         name: 'message_employee',

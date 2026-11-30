@@ -126,6 +126,7 @@ RUN apt-get update \
   && python3 -m pytest --version \
   && pstree --version \
   && ffmpeg -version \
+  && ffprobe -version \
   && /usr/bin/time --version \
   && strings --version \
   && patch --version \

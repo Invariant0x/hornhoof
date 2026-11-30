@@ -208,9 +208,27 @@ function notWithYou(task: Task, sender: Sender | undefined) {
 /* The recipient holds the task, or the sender acts on it or oversees it as orchestrator or head of its department. An
    employee also writes on any task to the orchestrator, which oversees them all, as when it answers what it was asked.
    A closed task is held by nobody, and the one who did it, its head and the orchestrator still write about it. */
-function requireMessageTask(task: Task, recipient: Sender | undefined, sender: Sender | undefined): void {
+function mayName(task: Task, recipient: Sender | undefined, sender: Sender | undefined): boolean {
   const toOrchestrator = Boolean(sender && recipient?.kind === 'orchestrator');
-  if (task.assigneeAgentId !== recipient?.id && !toOrchestrator && !senderMayWrite(task, sender)) throw notWithYou(task, sender);
+  return task.assigneeAgentId === recipient?.id || toOrchestrator || senderMayWrite(task, sender);
+}
+
+const headsSender = (head: Sender, sender: Sender): boolean => head.kind === 'head' && head.departmentId !== null && head.departmentId === sender.departmentId;
+
+type Letter = { task?: number | string; text: string; note: string };
+
+/* What goes of an employee's words. To its own head about a task it may not name, as one that moved on to someone else,
+   they go without the task and name it, so the news still arrives; the note tells the sender so. */
+export async function employeeLetter(ctx: Ctx, sender: Sender & { companyId: string }, recipient: Sender, ref: number | string | undefined, text: string): Promise<Letter> {
+  const asSent = { task: ref, text, note: '' };
+  if (ref === undefined || !headsSender(recipient, sender)) return asSent;
+  const task = await taskByRef(ctx, sender.companyId, ref);
+  if (!task || mayName(task, recipient, sender)) return asSent;
+  return { text: `About #${task.number}: ${text}`, note: ` #${task.number} is not with you, so the message went without the task.` };
+}
+
+function requireMessageTask(task: Task, recipient: Sender | undefined, sender: Sender | undefined): void {
+  if (!mayName(task, recipient, sender)) throw notWithYou(task, sender);
   if (OPEN.has(task.status) && task.paused) throw refuse(409, 'task_paused', `#${task.number} is paused, so a message about it wakes nobody. Send it without the task, or resume the task first.`);
 }
 

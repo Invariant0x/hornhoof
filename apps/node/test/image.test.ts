@@ -78,10 +78,10 @@ describe('the node image', () => {
     expect(layer).toMatch(/&& unzip -v(?:\s|$)/);
   });
 
-  it('carries pstree, ffmpeg and numpy, and fails the build when one does not run', () => {
+  it('carries pstree, ffmpeg with ffprobe and numpy, and fails the build when one does not run', () => {
     for (const name of ['psmisc', 'ffmpeg', 'python3-numpy']) expect(installed).toContain(name);
     const layer = runtime.slice(runtime.indexOf('RUN apt-get update'), runtime.indexOf('\nCOPY --from=quality'));
-    for (const command of ['pstree --version', 'ffmpeg -version']) expect(layer).toContain(`&& ${command} `);
+    for (const command of ['pstree --version', 'ffmpeg -version', 'ffprobe -version']) expect(layer).toContain(`&& ${command} `);
   });
 
   it("gives Python the node's own Playwright version and fails the build when its browser builds differ", () => {

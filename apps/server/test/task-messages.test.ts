@@ -116,7 +116,21 @@ describe('task messages reach their recipient', () => {
     /* One who neither did it nor oversees it still hears that it is not theirs. */
     const peer = await c.hire('Carl', 'worker', 'DEV-FE', c.dev.id);
     const stranger = await c.run(peer.id);
-    expect((await send(stranger.client, c.head.id, 'Me too.')).content[0]!.text).toContain(`#${task.number} is not with you.`);
+    expect((await send(stranger.client, c.agent.id, 'Me too.')).content[0]!.text).toContain(`#${task.number} is not with you.`);
+  });
+
+  it.each([{ paused: false }, { paused: true }])('delivers words to one\'s own head about a task that is not one\'s own, without the task and naming it: %j', async ({ paused }) => {
+    const c = await messaging();
+    const task = await c.task();
+    if (paused) await c.db.update(tasks).set({ paused: { at: new Date().toISOString(), by: { agentId: c.head.id }, root: task.id, reason: 'Later.' } }).where(eq(tasks.id, task.id));
+    const peer = await c.hire('Carl', 'worker', 'DEV-FE', c.dev.id);
+    const head = await c.run(c.head.id);
+    const stranger = await c.run(peer.id);
+    const sent = (await stranger.client.callTool({ name: 'message_employee', arguments: { employee: c.head.id, task: task.number, text: 'The registry is down.' } })) as { isError?: boolean; content: { text: string }[] };
+    expect([sent.isError, sent.content[0]!.text]).toEqual([undefined, `Sent to Hana. #${task.number} is not with you, so the message went without the task.`]);
+    const received = (await c.messages(c.head.id)).find(e => e.message?.direction === 'in')!;
+    expect(received).toMatchObject({ jobId: head.job.id, data: { text: `About #${task.number}: The registry is down.` } });
+    expect(received.data).not.toHaveProperty('task');
   });
 
   describe('a message that waits in line for the next turn', () => {
