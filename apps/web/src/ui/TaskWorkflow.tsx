@@ -48,8 +48,10 @@ export function WorkflowStages({ workflow, resolveOwner, departmentTask }: {
 }) {
   const t = useT();
   const labels = t.tasks.echelons;
-  /* A code the server sends and this screen has no words for reads as a plain phrase, never as the code. */
-  const reason = (value: string) => Object.hasOwn(labels.reasons, value) ? labels.reasons[value as keyof typeof labels.reasons] : labels.otherReason;
+  /* A known code reads in its own words; one this screen has no words for reads as a plain phrase, never as the code; words a
+     person or the server already wrote stay as they are. */
+  const reason = (value: string) =>
+    Object.hasOwn(labels.reasons, value) ? labels.reasons[value as keyof typeof labels.reasons] : /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(value) ? labels.otherReason : value;
   const calls = departmentTask?.calls?.filter(call => call.task === departmentTask.number);
   return <section className="fit">
     <h4>{workflow.resultKind === 'coordination' ? labels.coordination : workflow.resultKind === 'turnkey' ? labels.turnkey : labels.heading}</h4>

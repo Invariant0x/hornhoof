@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { agents, attachments, departments, machines } from '../src/db/schema.js';
+import { agents, attachments, departments, machineDepartments, machines } from '../src/db/schema.js';
 import { backupView, takeBackupReport } from '../src/modules/files/backup.js';
 import { fileStoreState } from '../src/modules/files/copies.js';
 import { fileView, takeReport } from '../src/modules/files/network.js';
@@ -325,6 +325,53 @@ describe("the store's backup on another machine", () => {
     /* A machine that keeps nothing of the backup any more neither fetches a content of it nor gives one back. */
     expect((await s.leader.give(one, old.sha256!, true)).status).toBe(403);
     expect(await s.leader.take(one, old.sha256!, Readable.from([randomBytes(4100)]), true)).toBe(403);
+  });
+
+  it('moves the backup off a machine that comes to work for a department to one that works for none, which takes each content before the first lets it go', async () => {
+    const s = await stand();
+    await s.worker('one');
+    await s.worker('two');
+    await s.worker('three');
+    await s.round(new Date());
+    const first = (await fileStoreState(s.app.ctx)).backup.machineId!;
+    const row = await s.sent(randomBytes(4000));
+    await s.round(new Date());
+    const before = s.holderOn(first);
+    await before.holder.lookOnce();
+    expect((await fileStoreState(s.app.ctx)).backup).toMatchObject({ machineId: first, apart: true, files: 1, waiting: 0 });
+    const [sales] = await s.db.insert(departments).values({ companyId: s.acme.id, name: 'Sales', roleCode: 'SAL' }).returning();
+    const [seller] = await s.db.insert(agents).values({ companyId: s.acme.id, departmentId: sales!.id, kind: 'worker', name: 'Seller', model: 'claude-opus-5-5' }).returning();
+    await s.db.insert(machineDepartments).values({ machineId: first, departmentId: sales!.id, companyId: s.acme.id });
+    await s.round(new Date());
+    const next = (await fileStoreState(s.app.ctx)).backup.machineId!;
+    expect(next).not.toBe(first);
+    /* Until the machine picked says it holds a content, the first keeps it, through any look of its own. */
+    expect((await fileStoreState(s.app.ctx)).backup).toMatchObject({ machineId: next, files: 0, waiting: 1 });
+    await before.holder.lookOnce();
+    expect([before.backedUp(row.sha256!), (await backupView(s.db, first, s.server.id)).clear]).toEqual([true, false]);
+    const after = s.holderOn(next);
+    await after.holder.lookOnce();
+    expect(after.backedUp(row.sha256!)).toBe(true);
+    expect((await fileStoreState(s.app.ctx)).backup).toMatchObject({ machineId: next, files: 1, waiting: 0 });
+    await before.holder.lookOnce();
+    expect(before.backedUp(row.sha256!)).toBe(false);
+    /* The department's files go to its machine now. */
+    const kept = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { agentId: seller!.id });
+    expect(await s.targetsOf(kept.sha256)).toContain(first);
+  });
+
+  it('keeps the backup on a machine that works for a department while no machine that works for none can take it', async () => {
+    const s = await stand();
+    await s.worker('one');
+    await s.worker('two');
+    await s.round(new Date());
+    const picked = (await fileStoreState(s.app.ctx)).backup.machineId!;
+    const [sales] = await s.db.insert(departments).values({ companyId: s.acme.id, name: 'Sales', roleCode: 'SAL' }).returning();
+    for (const machine of await s.db.select({ id: machines.id }).from(machines).where(eq(machines.role, 'worker'))) {
+      await s.db.insert(machineDepartments).values({ machineId: machine.id, departmentId: sales!.id, companyId: s.acme.id });
+    }
+    await s.round(new Date());
+    expect((await fileStoreState(s.app.ctx)).backup.machineId).toBe(picked);
   });
 });
 

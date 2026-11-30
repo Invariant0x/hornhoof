@@ -87,8 +87,7 @@ async function openMachines(page: Page, look: Look, id: string) {
   await page.evaluate(async () => { await document.fonts.ready; });
   const card = page.getByRole('article', { name: HOSTS[id]![0], exact: true });
   await expect(card).toBeVisible();
-  /* Computer access stands in the card's Settings tab (#2190). */
-  await card.getByRole('tab', { name: new RegExp(`^${messages[look.lang].cards.tabs.settings}`) }).click();
+  /* Computer access stands at the top of the card, beside its load, whatever tab is open (#2190). */
   return { card, sent, errors, t: messages[look.lang] };
 }
 

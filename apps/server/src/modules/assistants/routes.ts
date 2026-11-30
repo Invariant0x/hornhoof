@@ -127,7 +127,7 @@ export async function keepFor(ctx: Ctx, me: Person, query: unknown, body: unknow
   const { agentId, name } = FileQuery.parse(query);
   const agent = await addressee(ctx, me, agentId, await ownAgentOf(ctx, me.assistant!.id));
   const room = await checkPictureRoom(ctx, me.companyId, declared);
-  const taken = await received(ctx, body, room);
+  const taken = await received(ctx, body, room, undefined, { agentId: agent.id });
   if (!taken.size) throw new ApiError(400, 'validation', 'This file is empty.', 'file_empty');
   return { file: await keepMessageFile(ctx, me, agent.id, taken, name ?? '') };
 }

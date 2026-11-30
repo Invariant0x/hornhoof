@@ -15,6 +15,7 @@ import { note } from './events.js';
 import { fileBytes } from './file-bytes.js';
 import { idOnly } from '../../db/selections.js';
 import { StoreRefused } from '../files/store.js';
+import type { FileOwner } from '../departments/machines.js';
 
 type Row = Record<string, unknown>;
 /* What a mask does to one text: the hidden value, wherever it stands, becomes HIDDEN. */
@@ -172,9 +173,13 @@ async function eachBatch(q: Query, select: string, work: (rows: Row[]) => Promis
 
 const jsonOf = (columns: string[], alias: string): string => `jsonb_build_object(${columns.map(name => `'${name}', ${alias}.${quote(name)}`).join(', ')})`;
 
-/* The text files of the store, as the mask reads and rewrites them: a text that changes is kept as a new file, and the
-   one it was goes from the machines at once, unless a row still names it. */
-export type StoredTexts = { read: (sha256: string) => Promise<Buffer>; write: (bytes: Buffer) => Promise<{ sha256: string; size: number }> };
+/* The text files of the store, as the mask reads and rewrites them: a text that changes is kept as a new file, for the
+   task and the employee its row names, so it stays with their department's machines, and the one it was goes from the
+   machines at once, unless a row still names it. */
+export type StoredTexts = { read: (sha256: string) => Promise<Buffer>; write: (bytes: Buffer, owner?: FileOwner) => Promise<{ sha256: string; size: number }> };
+
+/* The task and the employee a row of a file names. */
+const ownerOf = (row: Row): FileOwner => ({ taskId: typeof row.task_id === 'string' ? row.task_id : null, agentId: typeof row.agent_id === 'string' ? row.agent_id : null });
 
 /* A file the store has no copy of any more, as on a machine that leads after another kept it, has nothing left to mask:
    it stops no value from being hidden everywhere else. */
@@ -192,7 +197,7 @@ async function maskStored(row: Row, mask: Mask, texts: StoredTexts | undefined):
   if (!Buffer.from(text, 'utf8').equals(bytes)) return null;
   const masked = mask(text);
   if (masked === text) return null;
-  const kept = await texts.write(Buffer.from(masked, 'utf8'));
+  const kept = await texts.write(Buffer.from(masked, 'utf8'), ownerOf(row));
   return { sha256: kept.sha256, size: kept.size };
 }
 
@@ -211,7 +216,7 @@ export async function maskCompanyRows(q: Query, facts: Facts, company: string, m
     const prose = proseColumns(t);
     const files = t.name === 'attachments';
     const has = (name: string) => (name === 'bytes' ? oldBytes : t.columns.some(column => column.name === name));
-    const wanted = [...new Set([...t.key, ...prose, ...(files ? ['media_type', ...['bytes', 'sha256'].filter(has)] : [])])];
+    const wanted = [...new Set([...t.key, ...prose, ...(files ? ['media_type', ...['bytes', 'sha256', 'task_id', 'agent_id'].filter(has)] : [])])];
     const only = files ? " AND (t.media_type LIKE 'text/%' OR t.media_type = 'application/json')" : '';
     await eachBatch(q, `SELECT ${jsonOf(wanted, 't')} AS row FROM public.${quote(t.name)} t WHERE ${scopeOf(t, company)!.rows}${only}`, async rows => {
       for (const row of rows) {
@@ -331,7 +336,7 @@ export async function hideSecretIn(db: Db, companyId: string, personId: string, 
 /* The store's text files as a transaction reads and writes them. */
 export const storedTexts = (ctx: Pick<Ctx, 'files'>, tx: Pick<Db, 'execute'>): StoredTexts => ({
   read: sha256 => ctx.files.bytes(tx, sha256),
-  write: bytes => ctx.files.putBytes(tx, bytes),
+  write: (bytes, owner) => ctx.files.putBytes(tx, bytes, owner),
 });
 
 const invalid = () => new ApiError(400, 'validation', `Select a secret of at least ${MIN_SECRET_LENGTH} characters in this task or its log.`);

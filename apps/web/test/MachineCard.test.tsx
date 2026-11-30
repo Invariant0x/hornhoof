@@ -27,8 +27,8 @@ const LAPTOP: MachineView = {
 const QUIET: ConnectionHistory = { summary: { drops: 0, averageMs: null, cause: null }, events: [] };
 
 const LOWER = {
-  en: ['Server and data copy', 'System, programs and access', 'Settings and actions', 'Connection to the server'],
-  ru: ['Сервер и копия данных', 'Система, программы и доступ', 'Настройки и действия', 'Связь с сервером'],
+  en: ['Server and data copy', 'System and programs', 'Settings and actions', 'Connection to the server'],
+  ru: ['Сервер и копия данных', 'Система и программы', 'Настройки и действия', 'Связь с сервером'],
 };
 
 function show(language: 'en' | 'ru' = 'en', machine: MachineView = LAPTOP, more: Parameters<typeof mockApi>[0] = {}) {
@@ -94,16 +94,18 @@ describe("the lower part of a machine's card", () => {
     expect(copy).toHaveTextContent('Copy: up to date');
   });
 
-  it('puts the owner, the system, the programs and the access in the second block', async () => {
+  it('puts the owner, the system and the programs in the second block, and the access at the top of the card', async () => {
     show();
-    const system = block(await settings(), 'System, programs and access');
+    const system = block(await settings(), 'System and programs');
     const fact = (label: string) => within(system).getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
     expect(fact('Owner')).toBe('Ivan');
     expect(fact('System')).toBe('macOS, arm64');
     expect(within(system).getByRole('heading', { name: 'Agent programs' })).toBeInTheDocument();
     expect(fact('Claude Code')).toBe('2.1.0');
     expect(within(system).getByRole('button', { name: 'Update programs' })).toBeInTheDocument();
-    const access = within(system).getByRole('region', { name: 'Computer access' });
+    expect(within(system).queryByRole('region', { name: 'Computer access' })).toBeNull();
+    const access = screen.getByRole('region', { name: 'Computer access' });
+    expect(access.closest('.mc-now')).not.toBeNull();
     expect(within(access).getByText('Access open')).toBeInTheDocument();
     expect(within(access).getByText('For the orchestrator')).toBeInTheDocument();
     expect(within(access).getByRole('button', { name: 'Close access' })).toBeInTheDocument();
@@ -170,7 +172,7 @@ describe("the lower part of a machine's card", () => {
     show('en', { ...MACHINES[1]!, owner: { id: 'p1', name: 'Ivan' }, online: true } as MachineView);
     const card = inTab(await open('build-box'), 'Settings');
     expect(within(card).queryByRole('region', { name: 'Server and data copy' })).toBeNull();
-    expect(block(card, 'System, programs and access')).toBeInTheDocument();
+    expect(block(card, 'System and programs')).toBeInTheDocument();
     expect(block(card, 'Settings and actions')).toBeInTheDocument();
   });
 });

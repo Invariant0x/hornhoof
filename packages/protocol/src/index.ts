@@ -137,7 +137,8 @@ export type Limits = z.infer<typeof Limits>;
 /* Nodes read plan limits every five minutes. Three missed readings make a snapshot stale. */
 const LIMITS_STALE_MS = 15 * 60_000;
 const blockingWindow = (w: Limits['windows'][number]) => w.utilization === null || w.utilization >= 1;
-const staleSnapshot = (updatedAt: string | Date | null, now: number) => {
+/* Whether a snapshot taken then is too old to say anything current. */
+export const limitsStale = (updatedAt: string | Date | null, now = Date.now()) => {
   const measuredAt = updatedAt instanceof Date ? updatedAt.getTime() : updatedAt ? Date.parse(updatedAt) : NaN;
   return !Number.isFinite(measuredAt) || now - measuredAt > LIMITS_STALE_MS;
 };
@@ -153,7 +154,7 @@ function livePart<T extends LimitPart>(part: T, now: number): T {
 /* The last snapshot as it applies now: expired windows are over, and a stale one says nothing current. */
 export function currentLimits(limits: Limits | null, updatedAt: string | Date | null, now = Date.now()): Limits | null {
   if (!limits) return null;
-  if (staleSnapshot(updatedAt, now)) return { status: 'allowed', windows: [], complete: false };
+  if (limitsStale(updatedAt, now)) return { status: 'allowed', windows: [], complete: false };
   const current = livePart(limits, now);
   return limits.groups ? { ...current, groups: limits.groups.map(g => livePart(g, now)) } : current;
 }
