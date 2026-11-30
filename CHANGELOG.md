@@ -5,6 +5,17 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.11] - 2026-11-30
+
+### Fixed
+
+- A node removes the folders of employees who left it, or stopped working there long ago, only once everything in them is pushed and handed in; a folder with work left in it stays, and Operations is told.
+
+### Added
+
+- A database merge that has been stuck for a long time is shown to people and to Operations, and its log is read page by page.
+- A company machine that stops sending reports shows a signal on the Machines screen and tells Operations.
+
 ## [0.45.10] - 2026-11-30
 
 ### Fixed
