@@ -2,7 +2,9 @@
    read as a page that is missing: a hop that is not Hornhoof answers 404 with a page of its own (the public link's relay does
    when no keeper holds the name), the front or the keeper answers 502 with no live server behind it, a restart refuses the
    browser's own request, and an update answers 503 "maintenance". Each tells the page the server is away, and the page asks
-   it again with a growing wait until the server answers, then asks every screen to fetch what it shows anew, with no reload. */
+   it again with a growing wait until the server answers, then asks every screen to fetch what it shows anew, with no reload.
+   It tells the person only once a second look in a row finds the server away, so one slow answer or one wrong page of a hop
+   passes unseen; an update, which is the server's own word, it tells at once (#2262). */
 
 import type { Away } from '@hornhoof/protocol/service-lines';
 import { askAgainAfter } from './backoff';
@@ -41,6 +43,8 @@ export function awayOf(status: number, data: unknown): Away | null {
   return status >= 500 && (said.reason === 'starting' || said.reason === 'no_leader') ? 'lost' : null;
 }
 
+/* So many looks in a row find the server away before the person is told. */
+const TOLD_AFTER = 2;
 /* A look that does not answer within this is a look that failed. */
 const LOOK_MS = 8_000;
 /* A failed request is a reason to look, no more often than this: a hop that keeps answering wrong for one path while the
@@ -53,6 +57,8 @@ let link: Link = { away: null };
 let phase: 'ok' | 'looking' | 'away' = 'ok';
 let kind: Away = 'lost';
 let tries = 0;
+/* The looks in a row, up to now, that found the server away. */
+let missed = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let lookedAt = Number.NEGATIVE_INFINITY;
 /* The look on its way, if any, by its number: the answer of one that was given up for a newer look counts for nothing. */
@@ -85,16 +91,17 @@ async function looked(): Promise<{ status: number; data: unknown } | null> {
 }
 
 function back(): void {
-  const wasShown = phase === 'away';
+  const wasMissed = missed > 0;
   phase = 'ok';
   tries = 0;
+  missed = 0;
   kind = 'lost';
   if (timer) clearTimeout(timer);
   timer = null;
   publish();
-  /* What the screens asked meanwhile was refused: they all ask again. A blip that never showed the layer left each failed
-     request to say so by itself. */
-  if (wasShown) for (const done of [...returns]) done();
+  /* What the screens asked while a look found no server may have been refused: they all ask again, told or not. A request
+     that failed while the server answered the look says so by itself. */
+  if (wasMissed) for (const done of [...returns]) done();
 }
 
 function wait(): void {
@@ -115,15 +122,16 @@ async function look(): Promise<void> {
   if (away === null) return back();
   /* Once an update was heard of, the layer keeps saying so through the restart that follows it. */
   if (away === 'updating') kind = 'updating';
-  phase = 'away';
+  missed++;
+  if (kind === 'updating' || missed >= TOLD_AFTER) phase = 'away';
   wait();
   publish();
 }
 
 /* A request met no server: the browser's own request failed, or the answer was a hop's or the front's or the keeper's for a
    server that is not there, or a refusal for an update. The page first looks, so a request that failed alone, or a change
-   refused while reads still go through, draws nothing. why: what the request heard, which the layer keeps saying through
-   the restart that follows an update. */
+   refused while reads still go through, draws nothing, and neither does one look that fails. why: what the request
+   heard, which the layer keeps saying through the restart that follows an update. */
 function lost(why: Away = 'lost'): void {
   if (why === 'updating' && phase !== 'ok') {
     kind = 'updating';
@@ -155,6 +163,7 @@ export const connection = {
     phase = 'ok';
     kind = 'lost';
     tries = 0;
+    missed = 0;
     lookedAt = Number.NEGATIVE_INFINITY;
     publish();
   },

@@ -1,9 +1,10 @@
 import type { ServerResponse } from 'node:http';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Ctx } from '../../app.js';
 import { canReach, type Access } from '../../auth/access.js';
 import { viewerOf } from '../../auth/agent-view.js';
 import { requirePerson, type Person } from '../../auth/session.js';
+import { ApiError, loggable } from '../../errors.js';
 import type { StreamMessage } from './bus.js';
 import { heardBy, heardInFull } from './stream-view.js';
 
@@ -21,12 +22,37 @@ function isFor(m: StreamMessage, me: Person, access: Access): boolean {
   return !ownersOnly(m) || m.owner === me.id;
 }
 
+/* Who ended a stream: the other side, which is the browser or a hop in front of it; the person's access, signed out or
+   disabled; a check of the person that failed, as of a database that did not answer; or the server as it closes. */
+type Ending = 'page_left' | 'access_ended' | 'check_failed' | 'server_closing';
+type End = (why: Ending, failure?: unknown) => void;
+
+/* The end of one stream, and one line of the log that says why, how long it was open and over which way the page came, so
+   that a page that showed no connection can be traced to its cause (#2262). */
+function ends(req: FastifyRequest, res: ServerResponse): End {
+  const since = Date.now();
+  const { socket } = req.raw;
+  let why: Ending = 'page_left';
+  let failed: unknown;
+  res.on('close', () => {
+    const broke = failed ?? socket.errored ?? undefined;
+    const said = { why, openMs: Date.now() - since, overLink: req.overLink, ...(broke ? { err: loggable(broke) } : {}) };
+    req.log[why === 'check_failed' ? 'warn' : 'info'](said, 'A stream closed.');
+  });
+  return (because, failure) => {
+    /* Looks overlap: the first one to end the stream says why. */
+    if (res.writableEnded) return;
+    [why, failed] = [because, failure];
+    res.end();
+  };
+}
+
 /* One Server-Sent Events stream per open page. What is said of an agent or its work goes only to people who see them. */
 export function streamRoutes(app: FastifyInstance, ctx: Ctx): void {
-  const open = new Set<ServerResponse>();
+  const open = new Set<End>();
   /* Before Fastify waits for requests to finish, since a stream never does. */
   app.addHook('preClose', async () => {
-    for (const res of open) res.end();
+    for (const end of open) end('server_closing');
   });
 
   app.get('/api/stream', async (req, reply) => {
@@ -36,7 +62,8 @@ export function streamRoutes(app: FastifyInstance, ctx: Ctx): void {
     reply.hijack();
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
     res.write(': connected\n\n');
-    open.add(res);
+    const end = ends(req, res);
+    open.add(end);
 
     const send = (m: StreamMessage) => {
       if (!res.writableEnded) res.write(`data: ${JSON.stringify(m)}\n\n`);
@@ -68,8 +95,9 @@ export function streamRoutes(app: FastifyInstance, ctx: Ctx): void {
         const seen = await viewerOf(ctx.db, person);
         if (mine > said) [me, viewer, said] = [person, seen, mine];
         return true;
-      } catch {
-        res.end();
+      } catch (err) {
+        if (err instanceof ApiError && err.statusCode === 401) end('access_ended');
+        else end('check_failed', err);
         return false;
       }
     };
@@ -83,7 +111,7 @@ export function streamRoutes(app: FastifyInstance, ctx: Ctx): void {
       clearInterval(ping);
       stopLooking();
       unsubscribe();
-      open.delete(res);
+      open.delete(end);
     });
   });
 }
