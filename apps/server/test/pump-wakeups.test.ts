@@ -186,6 +186,36 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
       expect(await c.jobOf(retry.id)).toMatchObject({ status: 'queued' });
     });
 
+    it('has left only once the pump a wake began just before ends, so that pump writes nothing after', async () => {
+      const c = await line('limit');
+      const retry = await c.waiting(new Date(Date.now() - 1000), { task: true });
+      await pump(c.ctx, c.agent.id);
+      inAnHour(c.planned().at(-1));
+      await planFree(c);
+      /* The pump the wake begins stops before it sends the turn, until the test lets it go on. */
+      let inPump = false, goOn!: () => void;
+      const gate = new Promise<void>(resolve => { goOn = resolve; });
+      const before = c.ctx.conversationEffects.beforeDispatch;
+      vi.spyOn(c.ctx.conversationEffects, 'beforeDispatch').mockImplementationOnce(async (...args) => {
+        inPump = true;
+        await gate;
+        return before(...args);
+      });
+      await pastTheReset();
+      while (!inPump) await settle();
+
+      let left = false;
+      const leaving = c.ctx.mode.stop().then(() => { left = true; });
+      await settle();
+      expect(left).toBe(false);
+      goOn();
+      await leaving;
+      /* What the pump wrote, it wrote before the app had left; after that, nothing changes. */
+      const once = await c.jobOf(retry.id);
+      await settle();
+      expect(await c.jobOf(retry.id)).toEqual(once);
+    });
+
     it('does nothing when a wake set by a pump that ran after leaving comes', async () => {
       const c = await line('limit');
       const retry = await c.waiting(new Date(Date.now() - 1000), { task: true });
