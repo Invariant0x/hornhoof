@@ -90,8 +90,8 @@ export const companies = pgTable('companies', {
   /* The ready-made template the CEO started from, so the orchestrator's greeting knows it. Null when the CEO started empty. */
   template: text('template', { enum: COMPANY_TEMPLATE_KEYS }),
   singleton: boolean('singleton').notNull().default(true).unique(),
-  /* Task and turn numbers the company gave before their rows were removed by hand: new ones go on after them, so a branch
-     task-N or turn-N never names two pieces of work. */
+  /* Task numbers the company gave before their rows were removed by hand: new ones go on after them, so a branch task-N
+     never names two pieces of work. The turn floor is read no more, as each department numbers its own turns. */
   taskNumbersUsed: integer('task_numbers_used').notNull().default(0),
   turnNumbersUsed: integer('turn_numbers_used').notNull().default(0),
   /* A company from before the tracker gets its open tasks' responsible people and a product manager in each department
@@ -1155,7 +1155,7 @@ export const proposals = pgTable('proposals', {
 ]);
 
 /* A release of one top-level department: its open turn gathers the results accepted into its branch turn-<number>, and the
-   tag of its recorded release closes it. Each department has one open at a time, numbered across the company. */
+   tag of its recorded release closes it. Each department has one open at a time and numbers its turns itself. */
 export const TURN_STATUSES = ['open', 'closed'] as const;
 /* id is the message's agent event; words kept before it was recorded have none. */
 export type TurnMessage = { id?: string; by: string; text: string; at: string };
@@ -1195,7 +1195,7 @@ export const turns = pgTable(
     closedBecause: text('closed_because'),
   },
   t => [
-    unique('turns_company_number').on(t.companyId, t.number),
+    unique('turns_department_number').on(t.companyId, t.departmentId, t.number),
     unique('turns_company_id').on(t.companyId, t.id),
     uniqueIndex('turns_one_open').on(t.companyId, t.departmentId).where(sql`status = 'open'`),
     check('turns_department', sql`${t.status} = 'closed' OR ${t.departmentId} IS NOT NULL`),
