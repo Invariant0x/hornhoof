@@ -250,7 +250,8 @@ describe('the keeper of a machine that keeps a copy', () => {
     await until(() => readKeeperState(f.config.controlDir) !== null);
     expect(readKeeperState(f.config.controlDir)?.off).toBeUndefined();
     await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting' }).where(eq(machines.id, f.machine));
-    await until(() => readKeeperState(f.config.controlDir)?.off === 'leaving');
+    /* The look that hears it gives its word first, then stops the copy and asks the updater for what it holds. */
+    await until(() => existsSync(join(f.config.controlDir, UPLOAD_FILE)));
     expect(readKeeperState(f.config.controlDir)).toMatchObject({ mode: 'off', off: 'leaving' });
   });
 
@@ -543,22 +544,41 @@ describe('the keeper of a machine that keeps a copy', () => {
     for (const line of f.lines) expect(line).not.toContain(TEST_SECRET);
   });
 
-  it('goes on giving its app its word while what it held travels to the leader for long, sends it once at a time, and says why it leaves as the leader says', async () => {
+  it('goes on giving its app its word while what it held travels to the leader, sends it once at a time, and says why it leaves as the leader says', async () => {
     const c = await company();
     const sent: string[] = [];
-    const f = await follower(c, { leaving: { againMs: 50, retryMs: 20, put: async id => (sent.push(id), new Promise<number>(() => undefined)) } });
-    const uploads = join(f.config.controlDir, UPLOADS_DIR);
-    mkdirSync(uploads, { recursive: true });
-    writeFileSync(join(uploads, 'held.tar.gz'), 'everything the copy held');
-    writeFileSync(join(uploads, 'held.done'), '');
+    let arrive: (status: number) => void = () => undefined;
+    const put = async (id: string): Promise<number> => {
+      sent.push(id);
+      return new Promise<number>(resolve => { arrive = resolve; });
+    };
+    const f = await follower(c, { leaving: { put } });
     /* The ranking gave its copy to other machines: its owner still sees the whole company. */
     await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
-    await until(() => sent.length === 1);
-    const at = readKeeperState(f.config.controlDir)!.at;
-    await until(() => readKeeperState(f.config.controlDir)!.at !== at);
-    expect(readKeeperState(f.config.controlDir)).toMatchObject({ mode: 'off', off: 'leaving' });
-    expect(sent).toEqual(['held']);
+    const request = join(f.config.controlDir, UPLOAD_FILE);
+    await until(() => existsSync(request));
     expect(f.lines).toContain("The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server.");
+    /* The updater's part. */
+    const { id } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
+    const uploads = join(f.config.controlDir, UPLOADS_DIR);
+    mkdirSync(uploads, { recursive: true });
+    writeFileSync(join(uploads, `${id}.tar.gz`), 'everything the copy held');
+    writeFileSync(join(uploads, `${id}.done`), '');
+    rmSync(request);
+    /* The test takes the keeper's looks from here. The first sends what the machine held, which travels until the test
+       says it arrived; the second comes while it travels. */
+    await untilState(() => !f.keeper['leavingNow']);
+    f.keeper['look']();
+    await untilState(() => sent.length === 1);
+    const before = readKeeperState(f.config.controlDir)!.at;
+    vi.setSystemTime(Date.now() + 1000);
+    f.keeper['look']();
+    const word = readKeeperState(f.config.controlDir);
+    const sentMeanwhile = [...sent];
+    arrive(201);
+    expect(word).toMatchObject({ mode: 'off', off: 'leaving' });
+    expect(word!.at).not.toBe(before);
+    expect(sentMeanwhile).toEqual([id]);
   });
 });
 

@@ -123,7 +123,11 @@ describe('the keeper of a machine that stops holding the data', () => {
     s.state.answer = new Error('the stream to the leader stopped moving');
     await s.leaving.step('waiting');
     /* The keeper starts again: the same upload is offered from the start, and nothing new is packed. */
-    const again = new Leaving({ controlDir: s.controlDir, dir: s.dir, halt: async () => undefined, put: async (upload, file, length) => (s.state.puts.push({ id: upload, bytes: readFileSync(file, 'utf8'), length }), 201), log: () => undefined, clock: () => s.state.now });
+    const put = async (upload: string, file: string, length: number): Promise<number> => {
+      s.state.puts.push({ id: upload, bytes: readFileSync(file, 'utf8'), length });
+      return 201;
+    };
+    const again = new Leaving({ controlDir: s.controlDir, dir: s.dir, halt: async () => undefined, put, log: () => undefined, clock: () => s.state.now });
     await again.step('waiting');
     expect(s.state.puts.map(put => put.id)).toEqual([id, id]);
     expect([s.asked(), s.uploads()]).toEqual([null, [`${id}.done`, `${id}.tar.gz`]]);
