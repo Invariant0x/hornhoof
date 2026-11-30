@@ -582,6 +582,27 @@ describe('the app behind a keeper', () => {
     expect(health.json()).toEqual({ ok: true });
   });
 
+  it('answers health as well while its keeper keeps it off on purpose, says why, and still serves nothing else', async () => {
+    const { app, config, dir, say, reaches } = await appWithKeeper();
+    writeKeeperState(dir, { ...stateOf('off', Date.now()), off: 'leaving' });
+    await until(async () => (await app.inject({ url: '/api/health' })).statusCode === 200);
+    const health = await app.inject({ url: '/api/health' });
+    expect(health.json()).toEqual({ ok: true, version: config.version, commit: config.commit, mode: 'off', off: 'leaving' });
+    const linked = await app.inject({ url: '/api/health', ...viaLink() });
+    expect([linked.statusCode, linked.json()]).toEqual([200, { ok: true }]);
+    const me = await app.inject({ url: '/api/me' });
+    expect([me.statusCode, me.json().error.reason]).toEqual([503, 'starting']);
+    /* The reason goes with the word it came in: a keeper that says another mode, or off with none, says no reason. */
+    say('read');
+    await reaches('read');
+    expect((await app.inject({ url: '/api/health' })).json()).toEqual({ ok: true, version: config.version, commit: config.commit, mode: 'read' });
+    writeKeeperState(dir, { ...stateOf('off', Date.now()), off: 'leaving' });
+    await until(async () => (await app.inject({ url: '/api/health' })).json().mode === 'off');
+    say('off');
+    await until(async () => (await app.inject({ url: '/api/health' })).statusCode === 503);
+    expect((await app.inject({ url: '/api/health' })).json()).toEqual({ ok: false, version: config.version, commit: config.commit, mode: 'off' });
+  });
+
   const refusesChanges = async (first: Mode, then: Mode, reason: string) => {
     const { app, say, reaches } = await appWithKeeper(first);
     const token = await setUpCompany(app);

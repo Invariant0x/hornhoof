@@ -244,6 +244,16 @@ describe('the keeper of a machine that keeps a copy', () => {
     expect(OWN_APP_AFTER_MS).toBe(60_000);
   });
 
+  it('keeps its app off on purpose while it owes the leader what it held, and says so to the app', async () => {
+    const c = await company();
+    const f = await follower(c);
+    await until(() => readKeeperState(f.config.controlDir) !== null);
+    expect(readKeeperState(f.config.controlDir)?.off).toBeUndefined();
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting' }).where(eq(machines.id, f.machine));
+    await until(() => readKeeperState(f.config.controlDir)?.off === 'leaving');
+    expect(readKeeperState(f.config.controlDir)).toMatchObject({ mode: 'off', off: 'leaving' });
+  });
+
   it("opens a door to the leader's database", async () => {
     const c = await company({ dbTarget: await tcpEcho('leader: ') });
     const f = await follower(c);
