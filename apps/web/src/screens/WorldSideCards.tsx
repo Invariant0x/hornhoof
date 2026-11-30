@@ -22,6 +22,7 @@ import { BriefingPanel } from '../ui/Briefing';
 import { DeptBranchesIfKept } from '../ui/DeptBranches';
 import { Edge } from '../ui/Edge';
 import { PersonIcon, ProviderMark } from '../ui/icons';
+import { cardModel, ModelLine } from '../ui/ModelLine';
 import { Repositories } from '../ui/RepoSettings';
 import { StaffCard } from '../ui/StaffCard';
 import { DeptSubUnits } from '../ui/SubUnits';
@@ -166,6 +167,7 @@ function AgentSideCard({
   const machine = agent?.machineId ? snapshot.machines.find(m => m.id === agent.machineId) : null;
   const currentTask = agent?.currentTask ?? resident?.currentTask ?? null;
   const history = cardDetail?.changes?.slice(0, 4) ?? [];
+  const runsWith = cardDetail ? cardModel(cardDetail) : null;
 
   return (
     <aside className="dv-drawer world-card" data-testid="world-side-card" data-card-kind="agent" aria-label={name}>
@@ -207,6 +209,12 @@ function AgentSideCard({
             <dt>{wc.subscription}</dt>
             <dd>{sub ? `${sub.label} (${PROVIDER_NAMES[sub.provider]})` : agent?.model || wc.unassigned}</dd>
           </div>
+          {runsWith && (
+            <div>
+              <dt>{t.agent.model}</dt>
+              <dd data-testid="world-card-model"><ModelLine shown={runsWith} /></dd>
+            </div>
+          )}
           <div>
             <dt>{wc.machine}</dt>
             <dd>{machine ? machine.hostname : resident?.machineHostname ?? wc.unassigned}</dd>

@@ -47,6 +47,9 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   pending_wakes: skip('work'),
   sign_in_attempts: skip('people'),
   link_tls: skip('access'),
+  /* Keep the leader's current remote grants. Replaying an old side must not
+     re-enable a disconnected endpoint or merge fields of two sealed grants. */
+  company_mcp_servers: skip('access'),
   wait_notices: skip('work'),
   harness_builds: skip('machines'),
   harness_products: skip('machines'),
@@ -120,6 +123,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 
   machines: rows('machines', { hereOnly: ['computer_closed'] }),
   computer_runs: rows('machines'),
+  machine_departments: rows('machines'),
 
   ...each(['requests', 'task_waits'], rows('protected', { task: 'task_id' })),
   ...each(['request_internal', 'proposals', 'approval_policies', 'wait_policies'], rows('protected')),

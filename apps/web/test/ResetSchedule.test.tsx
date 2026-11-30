@@ -28,8 +28,8 @@ async function renderSubs(subscriptions: SubView[], language: 'en' | 'ru' = 'en'
   });
 }
 
-async function renderLimits(limits: Limits, language: 'en' | 'ru' = 'en') {
-  await renderSubs([{ ...SUBS[0]!, limits }], language);
+async function renderLimits(limits: Limits, language: 'en' | 'ru' = 'en', readAt?: string) {
+  await renderSubs([{ ...SUBS[0]!, limits, ...(readAt && { limitsUpdatedAt: readAt }) }], language);
   fireEvent.click(screen.getByRole('button', { name: /^(Open the card of |Открыть карточку )Claude$/ }));
   return screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.gauges')!;
 }
@@ -112,14 +112,15 @@ describe('relative subscription reset times', () => {
         { name: 'five_hour', utilization: 0.1, resetsAt: at(DAY + 30_000) },
         { name: 'seven_day', utilization: 0.2, resetsAt: at(30_000) },
       ],
-    });
+    }, 'en', at(0));
     expect(list).toHaveTextContent('5 hours10%usedresets in 1 day');
     expect(list).toHaveTextContent('7 days20%usedresets in less than a minute');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000);
     });
     expect(list).toHaveTextContent('5 hours10%usedresets in 23 h 59 min');
-    expect(list).toHaveTextContent('7 daysUnknown, no limit data received yet');
+    /* The window started over since the reading: its last share stays, with the reading's age in place of the reset. */
+    expect(list).toHaveTextContent('7 days20%used1 min ago');
     expect(list).not.toHaveTextContent(/resets in -/);
     expect(list).not.toHaveTextContent(/restored/i);
   });

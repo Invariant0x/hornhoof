@@ -8,8 +8,8 @@ process.env.HORNHOOF_BROWSER_PORT ??= String(browserPort(process.pid, 4420));
 const port = process.env.HORNHOOF_BROWSER_PORT;
 const origin = `http://127.0.0.1:${port}`;
 
-/* The lower part of a machine's open card in the three browser engines, with the sizes of its pieces compared between
-   them afterwards. It uses prepared browser executables and owns a Vite server in this checkout. */
+/* A machine's open card, tab by tab, in the three browser engines, with the sizes of its pieces compared between them
+   afterwards. It uses prepared browser executables and owns a Vite server in this checkout. */
 export default defineConfig({
   testDir: '.',
   testMatch: 'machine-card.spec.ts',

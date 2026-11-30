@@ -2,6 +2,9 @@ import { realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { DISK_IGNORED_MAX, type TaskStates } from '@hornhoof/protocol';
+import { agentFs, ownFs } from '../agent-fs.js';
+import { leftCallFolders } from '../call-folder.js';
+import { expireMirrors } from '../call-mirror.js';
 import { closedCopies, standaloneClosedCopy, taskOfTree, treesOf, type ClosedCopy, type CloneRun, type Tree } from '../task-copies.js';
 import { goneFolder, plainFolder, removerAs, sweepGone, type FolderStay, type Idle, type Remove } from './agent-folders.js';
 import { folderBytes, type Cleaner, type ListedCopy, type Stay } from './clean.js';
@@ -29,9 +32,23 @@ type Options = {
   /* Which agents' whole folders may go: those with no turn on the node for long enough and nothing running here. None:
      only the worktrees of closed tasks go. */
   idle?: Idle;
+  /* The one-shot calls the node runs now, whose folders stay; none given, no call's folder goes here. */
+  runningCalls?: () => ReadonlySet<string>;
+  /* The node's log, which names a call's folder that stays for its work. */
+  log?: (line: string) => void;
 };
 
 const DEPENDENCIES = /(^|\/)node_modules\/$/;
+
+/* Removes as the user whose folders these are, so a link left among them takes the node nowhere that user cannot go. */
+const removeAs = ({ user }: StoreOwner) => async (path: string) => {
+  const fs = user ? agentFs(user) : ownFs;
+  try {
+    await fs.remove(path);
+  } finally {
+    fs.stop();
+  }
+};
 
 const real = (path: string): string | null => {
   try {
@@ -180,6 +197,15 @@ async function agentPass(pass: Pass, agents: string, agent: string): Promise<voi
   if (gone?.stay) await keepFolder(pass, agent, agentDir, gone.stay, before);
 }
 
+/* What one-shot calls left on the node and no call needs: repository mirrors unused for a week, and, where the node says
+   which calls it runs, the folders of the others. Says how many bytes that freed. */
+function leftByCalls({ dir, git, owner = { user: null, home: null }, runningCalls, log = () => {} }: Options): () => Promise<number> {
+  if (!git) return async () => 0;
+  const remove = removeAs(owner);
+  const folders = leftCallFolders(dir, git, remove, log);
+  return async () => (await expireMirrors(dir, remove)) + (runningCalls ? await folders(runningCalls) : 0);
+}
+
 /* The working copies of the agents on a node, in work/agents/<agent>: each clone's worktrees (and standalone task clones) of
    finished and cancelled tasks go once everything in them is on the remote, in every clone of every agent and between turns
    too. One that stays for work on no remote loses only its installed dependencies, and is named for the card. The whole
@@ -187,9 +213,12 @@ async function agentPass(pass: Pass, agents: string, agent: string): Promise<voi
    is on a remote; one that stays loses its installed dependencies and is named for the card the same way. Remaining active
    working copies are measured largest-first for the machine card, and their ignored node_modules are hard-linked into the
    per-UID shared store so multiple clones do not duplicate packages. An agent's folder that is a link is never followed, and
-   while work/agents itself is one, which only an agent puts there, nothing in it goes. What goes the agents' user removes. */
-export function workingCopies({ dir, git, tasks, store = null, owner = { user: null, home: null }, aggressive, idle }: Options): Cleaner & { kept(): KeptCopy[]; copies(): ListedCopy[] } {
+   while work/agents itself is one, which only an agent puts there, nothing in it goes. What goes the agents' user removes.
+   What one-shot calls left in work/calls goes here too, in the same pass: those folders are the calls', not an agent's. */
+export function workingCopies(options: Options): Cleaner & { kept(): KeptCopy[]; copies(): ListedCopy[] } {
+  const { dir, git, tasks, store = null, owner = { user: null, home: null }, aggressive, idle } = options;
   const agents = join(dir, 'work', 'agents');
+  const clearCalls = leftByCalls(options);
   let kept: KeptCopy[] = [];
   let listed: ListedCopy[] = [];
   return {
@@ -198,9 +227,12 @@ export function workingCopies({ dir, git, tasks, store = null, owner = { user: n
     kept: () => [...kept],
     copies: () => [...listed],
     async clean() {
-      if (!git || !plainFolder(agents)) return 0;
+      if (!git) return 0;
+      /* The calls' folders are apart from the agents', so they go even while work/agents is a link. */
+      const calls = await clearCalls();
+      if (!plainFolder(agents)) return calls;
       const remove = removerAs(owner.user);
-      const pass: Pass = { git, remove, states: tasks(), store, idle, freed: await sweepGone(agents, remove), removedAny: false, stays: [], found: [], seen: new Set(), targets: [] };
+      const pass: Pass = { git, remove, states: tasks(), store, idle, freed: calls + (await sweepGone(agents, remove)), removedAny: false, stays: [], found: [], seen: new Set(), targets: [] };
       for (const agent of await agentsInOrder(agents, idle)) await agentPass(pass, agents, agent);
       if (pass.states) kept = pass.stays.sort((a, b) => b.bytes - a.bytes);
       listed = pass.found.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));

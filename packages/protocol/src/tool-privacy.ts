@@ -7,6 +7,7 @@ export const PRIVATE_TOOLS = {
   entry: { name: 'vault_entry', _meta: { sensitive: true, secretInput: ['password', 'code'], secretOutput: ['password', 'code'] } },
   save: { name: 'vault_save', _meta: { sensitive: true, secretInput: ['password', 'code'], secretOutput: [] } },
   phone: { name: 'phone_action', _meta: { secretExecution: true, secretInput: [], secretOutput: ['typing'] } },
+  execute: { name: 'execute', _meta: { delegatesTool: true } },
   delegate: { name: 'use_tool', _meta: { delegatesTool: true } },
 } as const;
 

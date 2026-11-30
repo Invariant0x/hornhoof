@@ -4,6 +4,7 @@ import type { Language, Messages } from '../src/i18n';
 import type { FileStoreView } from '../src/screens/FileCopies';
 import type { MachineView, SubView } from '../src/types';
 import { ME, serveApi, serveOwnerKey } from './api';
+import { openCardTab } from './machine-card-tabs';
 
 /* The company's files on the machines (#2021, #2053, #2056): the part of a machine's card with the room it gives them,
    what they take there and what its disk has free, its room picked from a list; and the card in Company settings with
@@ -54,11 +55,12 @@ async function open(page: Page, look: Look, path: string): Promise<Messages> {
   return t;
 }
 
-/* The machine's card opened on Machines, and its part with the company's files. */
+/* The machine's card opened on Machines, and its part with the company's files, in the card's Settings tab (#2190). */
 async function filesPart(page: Page, t: Messages): Promise<{ card: Locator; part: Locator; room: Locator }> {
   await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.machines, exact: true }).click();
   await page.getByRole('button', { name: t.tables.openCard(HOST), exact: true }).click();
   const card = page.getByRole('article', { name: HOST });
+  await openCardTab(card, t, 'settings');
   const part = card.getByRole('region', { name: t.machines.filesArea, exact: true });
   const room = part.getByRole('combobox', { name: t.machines.filesAreaLabel(HOST), exact: true });
   await expect(room).toBeVisible();

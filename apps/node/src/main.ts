@@ -403,7 +403,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   const workAtStart = await checkWork().catch(err => message(err));
   if (workAtStart) log(`This machine cannot write its work folder: ${workAtStart}`);
   let workError: string | null | undefined = workAtStart === null ? null : undefined;
-  const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
+  /* A list of runtimes the start left incomplete is completed later, and Hornhoof hears of it with the status. */
+  const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser, () => tellStatus()).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
   const partUser = new TestPartUser();
   const authorChecks = new AuthorChecks(dir, testUser, partUser, emit);
   const testMessages = new NodeTestMessages({ dir, describe: describeEnvironment, capabilities: testCapabilities, stopped: () => stopped, testing, unconfirmed: { has: partId => outbox.doneParts().includes(partId) }, run: testOne, harness: syncOne, emit });
@@ -458,7 +459,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       send?.({ type: 'tasks.read' });
     });
   };
-  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent) });
+  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent), runningCalls: () => new Set(running.keys()) });
   const load = (): NodeLoad => {
     const { oomKills, ...now } = machine();
     const disk = diskCare.report();

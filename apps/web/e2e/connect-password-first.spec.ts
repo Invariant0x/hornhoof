@@ -8,6 +8,7 @@ import { ru } from '../src/i18n/ru';
 import type { MachineView, ShownCommand, SubView } from '../src/types';
 import { ME, serveApi, serveOwnerKey } from './api';
 import { open as openAgentWindow } from './agent-window-steps';
+import { openCardTab } from './machine-card-tabs';
 
 const HOST = 'test-laptop';
 const PASSWORD = 'fixture password';
@@ -84,6 +85,8 @@ async function open(page: Page, flow: Flow, t: Messages): Promise<Locator> {
   if (flow.id === 'add-my-plan') {
     await page.getByRole('button', { name: t.tables.openCard(HOST), exact: true }).click();
     const card = page.getByRole('article', { name: HOST, exact: true });
+    /* Add my plan stands in the card's Plans tab (#2190). */
+    await openCardTab(card, t, 'plans');
     await card.getByRole('button', { name: t.machines.addPlanLabel(HOST), exact: true }).click();
     await card.getByRole('button', { name: t.machines.addPlanTo('Claude', HOST), exact: true }).click();
     return card.locator('.add-plan');

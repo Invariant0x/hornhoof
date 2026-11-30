@@ -396,11 +396,20 @@ function providerChanged(agent: AgentRow, next: AgentRow, before: PlanRow | unde
   return next.subscriptionId !== agent.subscriptionId && before?.provider !== after?.provider;
 }
 
+/* The plan runs the model: its Default, one it lists, or any when it lists none Hornhoof knows. */
+const runsModel = (plan: PlanRow, model: string): boolean => {
+  const models = modelsFor(plan.provider, plan.models);
+  return !model || !models.length || models.some(m => m.id === model);
+};
+
 function patchModel(agent: AgentRow, next: AgentRow, body: PatchBody, plans: { before: PlanRow | undefined; after: PlanRow | undefined }, tier: Role['tier'] | undefined): void {
   const { before, after } = plans;
   /* Another provider's programs do not know this model, so the employee starts on the one its role asks for on the new
      plan, by name, and on that program's Default when it has no role or the plan runs no model Hornhoof knows. */
   if (providerChanged(agent, next, before, after)) next.model = tier && after && body.model === undefined ? modelOnPlan(tier, after) : '';
+  /* A plan of the same program that does not run the model it had starts it on that plan's Default, so no turn launches on a
+     model the program refuses. */
+  else if (next.subscriptionId !== agent.subscriptionId && after && body.model === undefined && !runsModel(after, next.model)) next.model = '';
   if (body.model !== undefined && body.model !== '') {
     if (!after) throw invalid('Pick a subscription before a model.', 'model_unknown');
     const models = modelsFor(after.provider, after.models);

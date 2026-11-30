@@ -54,6 +54,7 @@ import { setupRoutes } from './modules/setup/routes.js';
 import { subscriptionRoutes } from './modules/subscriptions/routes.js';
 import { signinRoutes } from './modules/subscriptions/signin.js';
 import { loadTemplates, type Templates } from './modules/templates/load.js';
+import { companyMcpRoutes } from './modules/mcp-servers/routes.js';
 import { mcpRoutes } from './modules/tools/mcp.js';
 import { UpdateCheck } from './modules/updates/check.js';
 import { UpdaterControl } from './modules/updates/control.js';
@@ -502,6 +503,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   jobRoutes(app, ctx);
   streamRoutes(app, ctx);
   mcpRoutes(app, ctx);
+  companyMcpRoutes(app, ctx);
   conversationRoutes(app, ctx);
   notebookRoutes(app, ctx);
   briefingRoutes(app, ctx);

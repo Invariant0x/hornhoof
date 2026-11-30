@@ -43,6 +43,8 @@ type Options = {
   /* Whether anything of an agent runs on the node now: a turn, or its program in a terminal. Without it no agent's whole
      folder goes, only the worktrees of closed tasks. */
   busy?: (agent: string) => boolean;
+  /* The one-shot calls the node runs now: the folders of the others, such as those a restart left, go. */
+  runningCalls?: () => ReadonlySet<string>;
   everyMs?: number;
   firstMs?: number;
 };
@@ -59,7 +61,7 @@ const readTasks = (file: string): TaskStates | null => {
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
-export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS }: Options) {
+export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS }: Options) {
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -81,7 +83,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     settings: diskSettings(env),
     cleaners: [
       checkTemp(dir, checking),
-      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle }),
+      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
       recordings(dir),
     ],
     docker: () => readDockerDisk(dir),

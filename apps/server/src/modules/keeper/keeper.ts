@@ -43,7 +43,7 @@ import { keepSize, KEEP_SIZE_EVERY_MS, SLOTS_EVERY_MS, sweepSlots } from './slot
 import { SyncController, type SyncControllerOptions } from './sync.js';
 import { KEEPER_DIR, reasonOf } from './machine-keys.js';
 import type { LeaseStore, Sql } from './lease-store.js';
-import type { Clocks } from './lease.js';
+import { TICK_MS, type Clocks } from './lease.js';
 import { writeKeeperState, type KeeperState, type Mode } from './state.js';
 import { updaterBusy, updaterRunning } from './updater-status.js';
 
@@ -192,7 +192,7 @@ export type TakingPart = {
 type LinkWord = NonNullable<KeeperState['link']>;
 type ToServe = Awaited<ReturnType<typeof servedCertificate>>;
 
-const EVERY_MS = 1000;
+const EVERY_MS = TICK_MS;
 const LINK_EVERY_MS = 3000;
 const GUARD_EVERY_MS = 10_000;
 const BACKUP_KEYS_RETRY_MS = 60_000;

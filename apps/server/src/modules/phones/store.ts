@@ -21,6 +21,9 @@ export const phoneComputerUnavailable = () => new ApiError(503, 'unavailable', "
 export const phoneNotConnected = () => new ApiError(503, 'unavailable', 'The phone is not connected to its computer: adb there does not list it. Plug it in by USB, or turn on Wireless debugging on it and add it again with its address.', 'phone_not_connected');
 export const phoneGone = () => new ApiError(409, 'conflict', 'You do not hold an active session on this phone.', 'phone_session_gone');
 export const phoneInvalid = () => new ApiError(400, 'validation', 'Check the phone name, computer and address.', 'phone_invalid');
+/* A phone is borrowed for a task, whose recording it keeps: a turn with no task names one. */
+export const phoneTaskNeeded = (ref: string | number | undefined) =>
+  new ApiError(400, 'validation', `${ref === undefined || ref === '' ? 'This turn has no task' : `There is no task ${ref}`}. Name the task you borrow the phone for in task, by its number or id.`, 'phone_task_needed');
 const alreadyHeld = () => new ApiError(409, 'conflict', 'This phone is already registered and busy. End its session before changing its connection.', 'phone_busy');
 
 export const ProbePhone = z.strictObject({ machineId: z.uuid(), endpoint: PhoneEndpoint, pairing: PhonePairing.optional() });

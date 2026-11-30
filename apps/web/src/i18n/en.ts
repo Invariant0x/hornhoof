@@ -331,6 +331,32 @@ export const en = {
     keyKeep: 'Leave it empty to keep the saved key.',
   },
   /* The Integrations group: one card for each outside tool, with its name, what it gives, whether it is connected and what to do. */
+  mcpServers: {
+    title: 'MCP servers',
+    about: 'Choose which agents can use operations from another service.',
+    connect: 'Connect a server',
+    name: 'Connection name',
+    nameHint: 'Use a short name such as orders. Use lowercase Latin letters, digits and hyphens.',
+    url: 'Server URL',
+    token: 'Access token',
+    tokenHint: 'Optional. Leave blank to keep the saved token for this URL.',
+    find: 'Find operations',
+    agents: 'Agents with access',
+    operations: 'Allowed operations',
+    filter: 'Find an operation',
+    off: 'No access',
+    read: 'Read',
+    change: 'Make changes',
+    save: 'Save connection',
+    cancel: 'Cancel',
+    edit: 'Edit',
+    remove: 'Disconnect',
+    confirm: 'Confirm disconnect',
+    empty: 'The server offered no operations.',
+    previous: 'Previous',
+    next: 'Next',
+    noMatch: 'No operations match.',
+  },
   integrations: {
     intro: 'Outside tools the employees of every department work with. Each one is connected for the whole company.',
     connected: 'Connected',
@@ -858,14 +884,14 @@ export const en = {
     skip: 'Skip for now',
     columns: { subscription: 'Subscription', place: 'Place', machine: 'Machines', status: 'Status', actions: 'Actions' },
     machinesOf: (name: string) => `Machines of ${name}`,
-    /* A plan's state on one of its several machines, after the machine's name. */
-    waitsThere: { needs_login: 'waiting for the login', needs_setup: 'waiting for the first setup', offline: 'subscription disconnected' },
+    /* A plan's state on one of its machines, after the machine's name. */
+    onMachine: { online: 'online', offline: 'offline', needs_login: 'sign-in needed', needs_setup: 'setup needed' },
     keyEnding: (provider: string, last4: string) => `${provider} key ending ${last4}`,
     /* A key's name in the list and its card, where its sign says it is a key. */
     keyShort: (provider: string, last4: string) => `${provider} ••••${last4}`,
     noMachine: 'No machine yet',
     builtin: 'Built-in node',
-    states: { waiting_machine: 'Waiting for the machine', needs_login: 'Waiting for the login', needs_setup: 'Waiting for the first setup', ready: 'Ready', offline: 'Subscription disconnected', builtin_offline: 'Built-in node offline' },
+    states: { waiting_machine: 'No machine', needs_login: 'Sign-in needed', needs_setup: 'Setup needed', ready: 'Online', offline: 'Offline' },
     orchestrator: 'Orchestrator',
     limits: 'Limits',
     minutes: (n: number) => `${n} ${plural('en', n, { one: 'minute', other: 'minutes' })}`,
@@ -876,6 +902,13 @@ export const en = {
     resetsIn: (duration: string) => `resets in ${duration}`,
     /* A limit's cell in the list: its used share, then when it resets. */
     usedAndReset: (share: string, reset: string) => `${share}, ${reset}`,
+    /* A limit's cell when its last reading is old: the share it had, then how long ago it was read. */
+    usedAgo: (share: string, age: string) => `${share}, ${age}`,
+    ago: { minutes: (n: number) => `${n} min ago`, hours: (n: number) => `${n} h ago`, days: (n: number) => `${n} d ago` },
+    /* The tooltip of an old reading: its full date and time. */
+    readAt: (at: string) => `Last reading ${at}`,
+    /* A limit never read yet, as its cell's dash says. */
+    noReading: 'No reading yet',
     /* The limits of one group of a plan's models, by the name its provider gives the group, as Gemini Models. */
     groupLimits: (group: string) => `Limits: ${group}`,
     /* A limit's cell in the list for a plan that keeps its limits by model group: the group, then what it used. */
@@ -883,8 +916,6 @@ export const en = {
     resetUnknown: 'Reset time unknown',
     limitReached: (duration: string | null) => (duration ? `Limit reached, resets in ${duration}` : 'Limit reached'),
     notOnPlan: 'Not on this plan',
-    unknown: (at: string | null) => at ? `Unknown, last data from ${at}` : 'Unknown, no limit data received yet',
-    offlineLimit: (at: string | null) => at ? `Subscription disconnected, last data from ${at}` : 'Subscription disconnected, no limit data yet',
     noPlanLimits: 'Pay as you go, no plan limits',
     share: 'Tasks may use',
     turnLimit: 'Concurrent turns per machine',
@@ -1048,7 +1079,7 @@ export const en = {
   cards: {
     aboutMachine: 'About the machine', aboutPlan: 'About the plan', resources: 'Resources',
     /* The blocks of the lower part of a machine's card, and the part of its copy. */
-    serverBlock: 'Server and data copy', systemBlock: 'System, programs and access', ownerBlock: 'Settings and actions', copyPart: 'Data copy',
+    serverBlock: 'Server and data copy', systemBlock: 'System and programs', ownerBlock: 'Settings and actions', copyPart: 'Data copy',
     priority: 'Priority', serverHere: 'The company server runs here',
     ownerAccount: 'Owner and account', ownerKey: 'Owner and key', account: 'Account', key: 'Key',
     keyEnds: (last: string) => `ends in ${last}`,
@@ -1058,6 +1089,12 @@ export const en = {
     coresWord: (n: number): string => plural('en', n, { one: 'core', other: 'cores' }),
     ofGb: (gb: string) => `of ${gb} GB`, gbFree: 'GB free', used: 'used',
     plansOn: 'Plans on this machine', noPlans: 'No plans on this machine yet', ready: 'ready',
+    /* The tabs of a machine's card under what runs on it; marked: a tab that holds a problem, as a screen reader says it. */
+    tabs: {
+      label: (host: string) => `More about ${host}`,
+      resources: 'Resources', plans: 'Plans', settings: 'Settings', connections: 'Connection',
+      marked: (tab: string) => `${tab}, needs attention`,
+    },
     machinesOf: 'Machines of this plan', builtinSmall: 'comes with the server',
     agentsOn: 'Agents on it', noAgents: 'No agents on it yet', noAgentsHint: 'Agents show up here when they run on this plan.',
     until: (at: string) => `until ${at}`,
@@ -1128,6 +1165,7 @@ export const en = {
     cores: (n: number) => `${n} ${plural('en', n, { one: 'core', other: 'cores' })}`,
     coresOf: (n: number, all: number) => `${n} of ${all} ${plural('en', all, { one: 'core', other: 'cores' })}`,
     gbFree: (free: string, total: string) => `${free} of ${total} GB free`,
+    loadOf: (n: number, cores: number) => `${n}% of ${cores} ${plural('en', cores, { one: 'core', other: 'cores' })}`,
     machineHas: (gb: string) => `the machine has ${gb} GB`,
     /* What the node can use is less than its machine has: Docker on a Mac gets only the share its owner gave it. */
     smallerMac: 'Docker on this Mac is set smaller than the Mac, so Hornhoof uses only part of it.',
@@ -1201,7 +1239,7 @@ export const en = {
     firewallNote: 'If the company server runs on a Mac with its firewall on, the Mac may ask once whether Docker (com.docker.backend, or ssh with Colima) may take incoming connections: allow it, or this machine reaches the server only through hornhoof.org.',
     online: 'Online',
     lastSeen: (ago: string) => `Last seen ${ago}`,
-    noConnection: 'No current connection',
+    noConnection: 'Offline',
     lastSeenNow: 'Last seen a moment ago',
     /* A machine's part in holding the company's data: its copy, its place, why it holds none, and who holds the company. */
     copy: {
@@ -1360,6 +1398,15 @@ export const en = {
     filesAreaSize: (gb: string) => `${gb} GB`,
     filesAreaTake: 'They take',
     filesAreaFree: 'Free on its disk',
+    /* The departments a machine works for: their tasks' files are kept on it first, and their employees work on it. */
+    departments: 'Departments',
+    departmentsNote: "The files of their tasks are kept here first, and their employees' turns go to their plans here.",
+    departmentLabel: (host: string, department: string) => `${host} works for ${department}`,
+    withoutMachine: (n: number, names: string) =>
+      plural('en', n, {
+        one: `The department ${names} has no machine of its own, so its files and work go to the company's other machines. Tick it on the card of a machine that works for it.`,
+        other: `The departments ${names} have no machine of their own, so their files and work go to the company's other machines. Tick each on the card of a machine that works for it.`,
+      }),
     /* Its nodes are of another build than the one the server's nodes are: here is a list of theirs, or olderBuild for
        nodes from before builds. */
     otherBuild: 'Other build',
@@ -1655,6 +1702,7 @@ export const en = {
       st: { work: 'Working', stall: (d: string) => 'Stalled ' + d, person: (d: string) => 'Waits for an answer ' + d, after: (n: number) => 'Waits for #' + n, doneSal: 'Handed in', review: (d: string) => 'Checking ' + d, done: (branch: string) => `Merged into ${branch}` },
       dur: (m: number) => { m = Math.max(0, Math.round(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? h + ' h ' + r + ' min' : h + ' h') : r + ' min'; },
       cWho: 'Who',
+      cRole: 'Role',
       cNow: 'Now',
       cBranch: 'Branch',
       cLast: 'Last move',
@@ -2015,7 +2063,9 @@ export const en = {
       documentReady: 'Checked, waits for the head to accept it',
       phases: { active: 'In progress', waiting: 'Waiting for an owner', escalated: 'With the head for a decision', ready: 'Ready to merge', done: 'Completed', cancelled: 'Cancelled' },
       statuses: { pending: 'Pending', active: 'In progress', complete: 'Completed', skipped: 'Skipped' },
-      reasons: { small_task: 'Small task', no_declared_risk: 'Not required', eligible_owner_required: 'An eligible owner is needed', requested_by_head: 'The head asked for it', wrong_goal: 'Not what the task asked for', tests_failed: 'The tests failed' },
+      reasons: { small_task: 'Small task', same_executor: 'Same executor', no_department_checker: 'No checker in the department', author_check_passed: "The author's own check passed", no_declared_risk: 'Not required', eligible_owner_required: 'An eligible owner is needed', requested_by_head: 'The head asked for it', wrong_goal: 'Not what the task asked for', tests_failed: 'The tests failed' },
+      /* A reason this screen has no words for yet. */
+      otherReason: 'For another reason',
       owner: (name: string) => `Owner: ${name}`,
       someone: 'another employee',
     },
@@ -2836,6 +2886,11 @@ export const en = {
       departmentLead: 'Department head',
       companyLead: 'Orchestrator',
       changeDecider: 'Change who decides',
+      /* Of a task: who answers for it, changed in place, a person or a department head. */
+      changeResponsible: 'Change who is responsible',
+      responsiblePeople: 'People',
+      responsibleHeads: 'Department heads',
+      headOf: (name: string, department: string) => `${name}, head of ${department}`,
       whoDecides: 'Who decides',
       decisionPerson: (name: string) => `Decides: ${name}`,
       /* Where a task waits while every slot of its department's turn is busy. */
@@ -3176,6 +3231,10 @@ export const en = {
     models_redirect: 'The API answered with a redirect, which Hornhoof does not follow. Give the address it answers at itself.',
     models_too_large: "The API's list of models is too long to read. Add the models by hand.",
     models_timeout: 'The API did not answer in time.',
+    mcp_address: 'Use HTTPS or an internal origin allowed by the server administrator.',
+    mcp_denied: 'Check the access token and permitted server address.',
+    mcp_unavailable: 'The MCP server could not provide its tools. Check the URL and try again.',
+    mcp_tool_missing: 'An operation is no longer available. Find operations again.',
     models_unreachable: 'Hornhoof could not reach an API at this address.',
     models_bad_answer: "The API's answer is not a list of models. Add the models by hand.",
     models_refused: 'The API refused. Check the key and the address.',

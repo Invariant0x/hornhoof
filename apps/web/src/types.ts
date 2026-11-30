@@ -536,6 +536,8 @@ export type TaskLine = {
      it exists, by when, its time, and the pipeline and stage it stands on. An older server sends none. */
   goal?: { id: string; number: number; title: string } | null;
   responsible?: PersonRef | null;
+  /* A department head who answers for it in place of a person. An older server sends none. */
+  responsibleAgent?: AgentRef | null;
   /* The person whose request started the tree the task is in; none for work agents started themselves. */
   askedBy?: PersonRef | null;
   /* Where it waits for a turn with a free slot: how many turns ahead (the next is 1), its place in its department's queue and the
@@ -927,6 +929,10 @@ export type MoveView = {
   progress: number | null;
 };
 
+/* A top-level department as the Machines screen names it: one a person may tick on a machine's card, or one no machine
+   works for. */
+export type MachineDepartment = { id: string; name: string | null; templateKey: TemplateKey | null };
+
 export type MachineView = {
   id: string;
   hostname: string;
@@ -951,6 +957,8 @@ export type MachineView = {
   copyNames?: Record<string, string>;
   /* Takes the company's test runs when it is the freest machine. */
   lendsTests: boolean;
+  /* The departments it works for, of those this person has. Older servers omit it. */
+  departments?: string[];
   running: Running;
   /* Older servers omit program snapshots. */
   programs?: ProgramInfo[] | null;
@@ -1038,6 +1046,9 @@ export type RunningAgent = {
   provider: ProviderId;
   /* The model the employee runs on; omitted by older servers. */
   model?: string;
+  /* Its name as people read it, and the level its turns think at; null when unknown, omitted by older servers. */
+  modelName?: string | null;
+  effort?: string | null;
   since: string | null;
   task: { number: number; title: string } | null;
   withCeo: boolean;

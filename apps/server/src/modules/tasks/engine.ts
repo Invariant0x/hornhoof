@@ -9,6 +9,7 @@ import { newTrackerFields, type TrackerFields, type TrackerInput } from '../trac
 import { nudgeTrackerKeepers } from '../tracker/nudge.js';
 import { writeEdit, type TaskEdit } from '../tracker/edit.js';
 import { holdPlace } from '../tracker/pipelines.js';
+import { responsibleRoute } from '../tracker/responsible-requests.js';
 import { submitAtTests, testsReport, type Verification } from './echelons-tests.js';
 import { requireBaseOnLine } from './echelons-main.js';
 import { acceptCandidate, type AcceptanceInput } from './echelons-accept.js';
@@ -914,6 +915,10 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
   await checkPictures(ctx.db, task.companyId, agentId, pictures);
   let request: Request | undefined;
   let wakes: Wake[] = [];
+  /* Unless a person is named, a question about a task a department head answers for goes to that head. Where a person
+     answers for it, the department's own rule picks who decides, as before. */
+  const routed: ReturnType<typeof responsibleRoute> = q.recipientPersonId ? {} : responsibleRoute(task, q.kind, topicOf(q));
+  const head = routed.triageAgentId && routed.triageAgentId !== agentId ? routed.triageAgentId : undefined;
   const row = await move(ctx, task, { status: 'waiting', silent: 0 }, { kind: 'asked', actor: { agentId }, text: q.text.trim(), data: { kind: q.kind, commit: q.commit ?? null } }, async tx => {
     [request] = await tx
       .insert(requests)
@@ -929,6 +934,7 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
         link: q.link ?? null,
         decisionTopic: topicOf(q),
         recipientPersonId: q.recipientPersonId,
+        ...(head ? { audience: 'internal' as const, triageAgentId: head } : {}),
         ...approvalColumns(q.approval),
         ...goalColumns(q.goal),
       })
@@ -936,7 +942,7 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
     const wait = await bindRequest(tx, task, request!, { agentId }, q.plan);
     if (q.goal) await alertGoal(tx, task, request!, wait);
     await q.onCreated?.(tx, request!);
-    wakes = await explaining(tx, task, agentId, request!.id);
+    wakes = head ? [{ agentId: head, taskId, why: 'explain', text: request!.id }] : await explaining(tx, task, agentId, request!.id);
     await keepWakes(tx, task.companyId, wakes);
     if (!pictures.length) return;
     const shown = await tx
@@ -1253,7 +1259,7 @@ const openForPeople = (db: Live['db'], agentId: string) =>
     .select({ id: requests.id, companyId: requests.companyId, kind: requests.kind, decisionTopic: requests.decisionTopic, recipientPersonId: requests.recipientPersonId, departmentId: tasks.departmentId, productId: tasks.productId, text: requests.text, taskId: tasks.id, number: tasks.number, createdAt: requests.createdAt })
     .from(requests)
     .innerJoin(tasks, eq(tasks.id, requests.taskId))
-    .where(and(eq(requests.agentId, agentId), eq(requests.status, 'open'), notInArray(tasks.status, [...CLOSED]), inArray(requests.kind, ['question', 'stuck']), or(ne(requests.kind, 'stuck'), eq(requests.audience, 'human'))))
+    .where(and(eq(requests.agentId, agentId), eq(requests.status, 'open'), notInArray(tasks.status, [...CLOSED]), inArray(requests.kind, ['question', 'stuck']), or(eq(requests.audience, 'human'), and(ne(requests.kind, 'stuck'), isNull(requests.triageAgentId)))))
     .orderBy(asc(requests.createdAt));
 type OpenForPeople = Awaited<ReturnType<typeof openForPeople>>[number];
 

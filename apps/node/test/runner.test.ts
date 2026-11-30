@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -407,15 +408,21 @@ describe('a one-shot call', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hh-node-'));
     const adapter = callAdapter();
     const cloned: string[][] = [];
-    const git = async (args: string[], { cwd }: { cwd: string }) => {
+    const git = async (args: string[]) => {
       cloned.push(args);
-      if (args[0] === 'clone') mkdirSync(join(cwd, 'shop'), { recursive: true });
+      /* A clone leaves its folder, the call's with its .git, a mirror's under the name it was given. */
+      if (args[0] === 'clone') mkdirSync(join(args.at(-1)!, args.includes('--bare') ? '.' : '.git'), { recursive: true });
       return args[0] === 'remote' ? 'https://github.com/acme/shop.git' : '';
     };
     const repo = { url: 'https://github.com/acme/shop.git', branch: 'feature-x', token: '' };
     const done = await runJob(adapter, job({ jobId: 'call-2', call: true, workspace: { key: '00000000-0000-4000-8000-000000000002', repo } }), dir, { git, prepareRepoBrowser: async () => {} });
     expect(done.ok).toBe(true);
-    expect(cloned[0]).toEqual(['clone', '--quiet', '--branch', 'feature-x', '--', repo.url, join(dir, 'work', 'calls', 'call-2', 'shop')]);
+    const mirror = join(dir, 'work', '.git-mirrors', `${createHash('sha256').update(repo.url).digest('hex')}.git`);
+    const target = join(dir, 'work', 'calls', 'call-2', 'shop');
+    expect(cloned.filter(args => args[0] === 'clone')).toEqual([
+      ['clone', '--bare', '--progress', '--template=', '--', repo.url, `${mirror}.new`],
+      ['clone', '--progress', '--no-checkout', '--branch', 'feature-x', '--', mirror, target],
+    ]);
     expect(adapter.calls[0]!.files).toEqual(['shop']);
     expect(adapter.calls[0]!.input.agentKey).toBeNull();
     expect(existsSync(join(dir, 'work', 'calls', 'call-2'))).toBe(false);

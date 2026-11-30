@@ -5,6 +5,61 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.7] - 2026-11-30
+
+### Fixed
+
+- One-shot calls no longer fail while preparing their repository copy: large copies are no longer cut off by git's time limit, calls of one batch share one download, a copy that fails names git's error, and finished calls' folders are removed only when nothing in them is left unpushed.
+
+### Changed
+
+- A product manager sweeps the tracker once a day and checks it against what really happened, and stays out of a sub-unit; a role's own sub-unit is made only once, even when two hires happen together.
+
+## [0.45.6] - 2026-11-30
+
+### Fixed
+
+- The map's hint line no longer draws over an open employee card, whether the card was opened from the trunk or from an employee's chip.
+- A machine's test checks start their database again after the node restarts, and a check asks only for the services its own test files need, so a name filter or a file and line no longer pulls in Postgres.
+
+## [0.45.5] - 2026-11-30
+
+### Fixed
+
+- A plan and a machine show one status each, online or offline, from the node's live check, and a turn running on a plan proves it online. The 5 hours and 7 days limits always show a number, with a short note of its age when the last reading is old, and the Machines column shows only machine names.
+
+### Changed
+
+- A department's task files are kept on that department's machines, with copies on other machines, and a department's key reaches only a machine whose owner sees the whole company.
+
+## [0.45.4] - 2026-11-30
+
+### Fixed
+
+- The server keeps leading when its disk is slow: a lease renewal waits for its commit as long as the next tick allows, instead of giving up after two seconds and losing the lead.
+
+## [0.45.3] - 2026-11-29
+
+### Fixed
+
+- A long prompt reaches Claude Code and Codex on standard input, and Kimi Code in a file, instead of failing to start over the system's argument limit.
+- An employee moved to a plan that cannot run its model runs on that plan's Default instead of being refused at every start.
+- Borrowing a phone outside a task asks to name the task instead of reporting the phone as invalid.
+- A node that could not list its test programs at start completes the list later by itself.
+- An employee's card in the department tree wraps its Now line, keeps it selectable as normal text, and names every reason a workflow stage was skipped in words.
+
+### Added
+
+- Owners can connect outside tool servers (MCP) in the company settings and grant their actions to chosen employees, who find and run them through search and execute.
+- The person responsible for a task can be changed in its card, to another person or to a department head. Open questions about the task move to the new responsible, and a head answers them in its own conversation.
+
+### Changed
+
+- Executors attach a finished picture, video, document or other file to its task and delete their own drafts afterwards.
+- The cards of plans and machines and an employee's card on the map show the model each employee runs on and its effort, in words.
+- A machine's card shows its load and who works on it at the top, and the rest in tabs: Resources, Plans, Settings and Connection. A problem marks its tab.
+- A plan's settings sit in the same label and value grid as its owner and account, with Save beside the turn limit.
+
 ## [0.45.2] - 2026-11-29
 
 ### Fixed

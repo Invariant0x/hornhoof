@@ -46,7 +46,7 @@ describe('subscription search and filters', () => {
     await userEvent.click(within(provider).getByRole('button', { name: /Codex.*1/ }));
     expect(screen.getByText('Showing 3 of 4')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Owner' })).getByRole('button', { name: /^Ivan/ }));
-    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Waiting for the login/ }));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Sign-in needed/ }));
     expect(screen.getByText('Showing 1 of 4')).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Codex' })).toBeInTheDocument();
   });
@@ -361,9 +361,12 @@ describe('the card of a plan that does not work', () => {
     const limit = within(settings).getByRole('spinbutton', { name: /^Concurrent turns per machine$/ });
     const save = within(settings).getByRole('button', { name: /^Save$/ });
     const form = limit.closest('form')!;
+    const grid = settings.querySelector('dl.facts')!;
     expect(card.querySelector('.blk-fix')?.nextElementSibling).toBe(settings);
-    expect([...settings.children]).toEqual([heading, form]);
-    expect([...form.children]).toEqual([limit.closest('.field'), save]);
+    expect([...settings.children]).toEqual([heading, grid]);
+    expect([...grid.children].map(c => c.tagName)).toEqual(['DT', 'DD']);
+    expect(grid.lastElementChild).toBe(form.parentElement);
+    expect([...form.children]).toEqual([limit, save]);
     expect([...form.querySelectorAll('input, select, textarea, button')]).toEqual([limit, save]);
     expect(limit).toHaveValue(4);
     expect(save).toBeDisabled();
@@ -537,7 +540,7 @@ describe('the card of a plan that does not work', () => {
     mockApi(only(claude));
     render(<Subscriptions me={ME} />);
     await openAll();
-    expect(screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.stline')).toHaveTextContent(/^Ready$/);
+    expect(screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.stline')).toHaveTextContent(/^Online$/);
   });
 
   it("asks before removing a working plan's key from its card, then sends DELETE", async () => {

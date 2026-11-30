@@ -553,7 +553,9 @@ class TaskTools {
           const ways = options?.map(o => ({ label: o.label, image: o.image ?? null }));
           const { text, told } = await questionWords(this.ctx, task, question, commit, unchecked);
           const moved = await ask(this.ctx, this.job.agentId, task.id, { kind, text, ...(commit ? { commit, approval: { channel: 'commit', kind: 'commit', amount: null } } : {}), ...uncheckedCard(unchecked), images, options: ways, link: link ?? null, topic, ...(recipient ? { recipientPersonId: recipient } : {}), ...(plan ? { plan } : {}) });
-          await recordQuestion(this.ctx, this.job, task, { kind, text, topic: commit ? 'release' : topic, ...(recipient ? { recipient } : {}) });
+          const asked = moved.request.recipientPersonId ?? recipient;
+          if (moved.request.triageAgentId) return { text: `Asked. #${task.number} waits for the answer of the head responsible for it; you will be woken with it.${told}`, moved };
+          await recordQuestion(this.ctx, this.job, task, { kind, text, topic: commit ? 'release' : topic, ...(asked ? { recipient: asked } : {}) });
           return { text: `Asked. #${task.number} waits for a person's answer; you will be woken with it.${told}`, moved };
         }),
     );

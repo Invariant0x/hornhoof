@@ -37,6 +37,7 @@ import { notStep } from '../tools/steps.js';
 import { releaseJobPhones } from '../phones/queue.js';
 import { callEnded, oneShotStageNote } from '../calls/calls.js';
 import { uncheckedLines, type UncheckedItem } from './unchecked.js';
+import { forAnAgent } from '../tracker/responsible-requests.js';
 import { slotsApply } from './slots.js';
 
 type Agent = typeof agents.$inferSelect;
@@ -266,6 +267,12 @@ async function explanationText(ctx: Ctx, w: Wake, request: typeof requests.$infe
       ? `Read the task, then close this request yourself with "answer_request" and request ${request.id}, with answer or retry true. Do not ask a person.`
       : `Read the task, then answer it with "comment" on #${task.number}. Do not ask a person.`;
     text = `Hornhoof stopped waking ${asker} on ${ref} (internal stuck request ${request.id}). Hornhoof noted: ${request.text}\n\n${action}`;
+  } else if (forAnAgent(request)) {
+    /* A question about a task this head answers for comes to it, not to people. */
+    if (request.triageAgentId !== w.agentId) return null;
+    const ways = request.options.length ? `\n\nThe ways ${asker} offers:\n${request.options.map((o, i) => `${i + 1}. ${o.label}`).join('\n')}` : '';
+    text = `${asker} asks on ${ref}, which you answer for (request ${request.id}, a ${request.kind}):\n\n${quote(request.text)}${ways}\n\n` +
+      `Read the task, then answer it with "comment" on #${task.number}: your words go to ${asker} as the answer. Do not ask a person.`;
   } else {
     const what = request.kind === 'stuck'
       ? `Hornhoof stopped waking ${asker} on ${ref} and waits for people to say how it goes on (request ${request.id}). Hornhoof noted: ${request.text}`
