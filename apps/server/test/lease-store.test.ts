@@ -4,7 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { PUBLIC_REVOKES, readerRole } from '../src/db/agent-sql.js';
 import { isLeaseRefused } from '../src/db/net.js';
 import { companies } from '../src/db/schema.js';
-import { keeperSql, leaseOfMachine, leaseStore, UNNAMED_MACHINE } from '../src/modules/keeper/lease-store.js';
+import { keeperSql, leaseOfMachine, leaseStore, UNNAMED_MACHINE, type Sql } from '../src/modules/keeper/lease-store.js';
 import { createTestSql, ownDatabases, until } from './helpers.js';
 
 /* These tests take and end leases, switch triggers off and change roles, which a truncate does not undo. */
@@ -60,6 +60,34 @@ describe('the lease the keeper holds in the database', () => {
     expect((await s.leaseRow()).ended).toBe(true);
     expect(await s.writes()).toBe('refused');
     await s.lease.take('normal', FAR);
+    expect(await s.writes()).toBe('committed');
+  });
+
+  /* The same machine takes its next term at once after its lease ended, as a keeper that kept its link does. */
+  it("cuts off the old term's writes when the same machine takes its next term at once", async () => {
+    const s = await store();
+    const said: string[] = [];
+    const kind = (text: string): string =>
+      text.includes('pg_terminate_backend') ? 'end sessions' : text.startsWith("UPDATE net_local.lease SET until = '-infinity'") ? 'fence' : text.startsWith('WITH seen AS') ? 'take' : text.startsWith('SELECT COALESCE(GREATEST') ? 'seen' : 'other';
+    const watched: Sql = {
+      query: <R,>(text: string, params?: unknown[]) => {
+        said.push(kind(text));
+        return s.run.query<R>(text, params);
+      },
+    };
+    const lease = leaseStore(watched, { machineId: 'machine-a' });
+    const old = await lease.take('normal', FAR, 'relay_off');
+    /* The lease ends: what the old term had open is ended, and nothing commits in the gap. */
+    said.length = 0;
+    await lease.fence();
+    expect(said).toEqual(['fence', 'end sessions']);
+    expect(await s.writes()).toBe('refused');
+    /* The next term, of the same machine: the sessions are ended once more before it stands, so nothing opened under
+       the old term or in the gap commits under the new one. */
+    said.length = 0;
+    const next = await lease.take('normal', FAR, 'relay_off', { number: old.number + 1, machine: 'machine-a', split: false });
+    expect(said).toEqual(['seen', 'fence', 'end sessions', 'take']);
+    expect(await s.leaseRow()).toEqual({ term_number: String(next.number), term_machine: 'machine-a', kind: 'normal', sync: 'relay_off', ended: false });
     expect(await s.writes()).toBe('committed');
   });
 
