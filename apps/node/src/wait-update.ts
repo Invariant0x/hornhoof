@@ -1,6 +1,6 @@
 import { MachineDrain } from '@hornhoof/protocol';
 import { z } from 'zod';
-import { readState } from './state.js';
+import { atFront, readState } from './state.js';
 
 /* The server is from before nodes wait for their work, so the installer leaves the node and its turns as they are. */
 const SERVER_TOO_OLD = 3;
@@ -53,7 +53,7 @@ async function ask(server: string, key: string): Promise<Asked> {
    the node. Anything else leaves the node running. The server holds the node while this asks, and lets go of it soon
    after this stops. */
 export async function waitUpdate(dir: string, io: Io, sleep = (ms: number) => new Promise(r => setTimeout(r, ms))): Promise<number> {
-  const state = readState(dir);
+  const state = atFront(readState(dir));
   if (!state) {
     io.stderr.write('This node has no key.\n');
     return 1;
