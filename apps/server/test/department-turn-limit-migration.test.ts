@@ -1,8 +1,10 @@
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { expect, it, onTestFinished } from 'vitest';
-import { freshPglite } from './helpers-db.js';
+import { freshPglite, ownDatabases } from './helpers-db.js';
 import { migrationsBefore, migrationsThrough } from './migrations-before.js';
+
+ownDatabases();
 
 const COMPANY = '00000000-0000-4000-8000-000000000e01';
 const OWNER = '00000000-0000-4000-8000-000000000e02';

@@ -68,7 +68,13 @@ export async function holdsTurnForRoom(db: Reader, subscriptionId: string, agent
   const [machine] = node.kind === 'node' ? await db.select({ id: nodes.machineId }).from(nodes).where(eq(nodes.id, node.nodeId)) : [];
   const machineId = node.kind === 'builtin' ? node.machine : machine?.id;
   if (!machineId) return true;
-  const [agent] = agentId ? await db.select({ departmentId: agents.departmentId }).from(agents).where(eq(agents.id, agentId)) : [];
-  const running = await runningByMachine(db, subscriptionId, agent?.departmentId ?? null, own);
+  const running = await runningByMachine(db, subscriptionId, await groupOf(db, agentId), own);
   return running(node, machineId) >= limit;
+}
+
+/* The department whose turns an agent's turn counts with; null for the orchestrator and employees of none. */
+async function groupOf(db: Reader, agentId: string | null): Promise<string | null> {
+  if (!agentId) return null;
+  const [agent] = await db.select({ departmentId: agents.departmentId }).from(agents).where(eq(agents.id, agentId));
+  return agent?.departmentId ?? null;
 }
