@@ -153,27 +153,29 @@ describe('the pool of machines', () => {
   it('shows the orchestrator every machine with its load, the parts it runs and why each waiting part waits', async () => {
     const c = await company();
     const ivan = await c.machine(c.ceo, 'dev-mac');
-    await c.machine(c.ann, 'ann-pc', idle({ load: 7.6 }));
+    /* Loaded by its own agents, it runs no part, so it takes one all the same. */
+    const ann = await c.machine(c.ann, 'ann-pc', idle({ load: 7.6 }));
     const { call } = await c.turn(c.bruno);
-    await call('run_tests', { branch: 'main', command: 'npm test -- --shard={part}/{parts}', parts: 2 });
+    await call('run_tests', { branch: 'main', command: 'npm test -- --shard={part}/{parts}', parts: 3 });
     const first = await nextOf(ivan.node, 'tests.run');
+    await nextOf(ann.node, 'tests.run');
     const [orchestrator] = await c.db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
     const boss = await c.turn(orchestrator!, null);
 
     const pool = JSON.parse((await boss.call('pool')).text);
     expect(pool.machines).toEqual([
-      expect.objectContaining({ name: 'dev-mac', owner: 'Ivan', kind: 'computer', online: true, lent: true, loaded: false, load: expect.objectContaining({ cpus: 8 }), parts: [expect.objectContaining({ run: 1, kind: 'tests', task: c.task.number, part: 1, parts: 2, agent: 'Bruno', command: 'npm test -- --shard=1/2', ranAgain: [] })] }),
-      expect.objectContaining({ name: 'ann-pc', owner: 'Ann', online: true, lent: true, loaded: true, parts: [] }),
+      expect.objectContaining({ name: 'dev-mac', owner: 'Ivan', kind: 'computer', online: true, lent: true, loaded: false, load: expect.objectContaining({ cpus: 8 }), parts: [expect.objectContaining({ run: 1, kind: 'tests', task: c.task.number, part: 1, parts: 3, agent: 'Bruno', command: 'npm test -- --shard=1/3', ranAgain: [] })] }),
+      expect.objectContaining({ name: 'ann-pc', owner: 'Ann', online: true, lent: true, loaded: true, parts: [expect.objectContaining({ part: 2, parts: 3 })] }),
     ]);
     expect(pool.builtin).toMatchObject({ online: false, parts: [] });
-    expect(pool.waiting).toEqual([expect.objectContaining({ run: 1, kind: 'tests', task: c.task.number, part: 2, parts: 2, agent: 'Bruno', why: "The node's test user is busy: dev-mac. Short of free cores (needs 1): ann-pc." })]);
+    expect(pool.waiting).toEqual([expect.objectContaining({ run: 1, kind: 'tests', task: c.task.number, part: 3, parts: 3, agent: 'Bruno', why: "The node's test user is busy: dev-mac, ann-pc." })]);
 
-    /* Once the first part is done, the second goes out, and nothing waits. */
+    /* Once the first part is done, the third goes out, and nothing waits. */
     ivan.node.send(done(first));
     await nextOf(ivan.node, 'tests.run');
     const after = JSON.parse((await boss.call('pool')).text);
     expect(after.waiting).toEqual([]);
-    expect(after.machines[0].parts).toEqual([expect.objectContaining({ part: 2 })]);
+    expect(after.machines[0].parts).toEqual([expect.objectContaining({ part: 3 })]);
   });
 
   it('says a part waits for a lent machine, for one its department reaches, for one that runs work, or for free memory', async () => {

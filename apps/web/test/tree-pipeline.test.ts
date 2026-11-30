@@ -6,7 +6,7 @@ import { changeText, changeTone, comparedTurns, metricLabel, msText, valueText }
 
 const row = (over: Partial<PipelineRow>): PipelineRow => ({ section: 'time', key: 'wholeTurn', unit: 'seconds', value: 60, previous: null, baseline: null, vsPrevious: null, vsBaseline: null, ...over });
 const turn = (number: number): PipelineTurn => ({ number, title: `Turn ${number}`, status: 'closed', openedAt: '2026-11-04T14:16:00.000Z', closedAt: '2026-11-04T21:00:00.000Z', source: 'closed' });
-const head = (previous: number | null, baseline: number | null): PipelineHead => ({ turn: turn(9), previous: previous === null ? null : turn(previous), baseline: baseline === null ? null : turn(baseline), turns: [9, 8, 7] });
+const head = (previous: number | null, baseline: number | null): PipelineHead => ({ departmentId: 'd2', turn: turn(9), previous: previous === null ? null : turn(previous), baseline: baseline === null ? null : turn(baseline), turns: [9, 8, 7] });
 
 describe('metricLabel', () => {
   it.each([
