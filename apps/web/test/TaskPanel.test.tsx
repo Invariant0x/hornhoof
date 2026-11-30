@@ -97,6 +97,16 @@ describe('the simple task card', () => {
     expect(brief.nextElementSibling).toHaveClass('tp-state');
   });
 
+  it('holds the room of an initiator its row did not name, as tall as a person stands, and calls none unrecorded', async () => {
+    const user = userEvent.setup();
+    shell({ 'GET /api/tasks/t12': () => new Promise<never>(() => {}) });
+    const initiator = within(await openTask(user)).getByRole('definition', { name: 'Initiator' });
+    expect(initiator).not.toHaveTextContent('Not recorded');
+    expect(initiator.querySelector('.tr-mark.tr-avatar.ph-mark')).toHaveAttribute('aria-hidden', 'true');
+    expect(initiator.querySelector('.ph')).toBeInTheDocument();
+    expect(decl('.tr-mark.ph-mark', 'background')).toBe('var(--idle)');
+  });
+
   it('changes the named recipient of one question without editing the accountable person or executor', async () => {
     const user = userEvent.setup();
     const request = { ...REQUESTS[0]!, task: TASK_DETAIL, canReaddress: true, namedRecipient: 'p1' };

@@ -2617,6 +2617,8 @@ button.tr-node:focus-visible { outline: 2px solid var(--cyan-ink); outline-offse
 .tp-card-facts dt { color: var(--muted); overflow-wrap: break-word; }
 .tp-card-facts dd { margin: 0; min-inline-size: 0; overflow-wrap: anywhere; }
 .tp-card-facts dd > .tr-mark { margin-inline-end: 6px; vertical-align: middle; }
+/* The mark of a person still to come, in the idle tone. */
+.tr-mark.ph-mark { background: var(--idle); }
 .gbtn { --cut: calc(5px * var(--cut-k)); display: inline-flex; align-items: center; gap: .35em; max-inline-size: 100%; min-block-size: 32px; margin: 0; padding: 5px 12px; box-sizing: border-box; border: 1px solid var(--line2); background: var(--surface2); color: var(--ink); font: 600 13px var(--f-display); text-align: start; overflow-wrap: anywhere; cursor: pointer; clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
 .gbtn:hover { border-color: var(--cyan); color: var(--cyan-ink); }
 .gbtn:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: -2px; }

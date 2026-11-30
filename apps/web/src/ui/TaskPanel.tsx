@@ -239,12 +239,19 @@ function ResponsiblePicker({ task, org, onChanged }: { task: TaskWithCreator & {
   </details>;
 }
 
-function TaskPeople({ task, org, onChanged }: { task: TaskWithCreator; org?: Org | null; onChanged?: () => void }) {
+/* The room of a person the row did not name, as tall as their mark and name will stand. */
+function HeldPerson() {
+  return <><span className="tr-mark tr-avatar ph-mark" aria-hidden="true" /><Idle w="12ch" /></>;
+}
+
+/* held: only the row the card opened from is read, and it names no creator, so an initiator it leaves out is still to come. */
+function TaskPeople({ task, org, onChanged, held }: { task: TaskWithCreator; org?: Org | null; onChanged?: () => void; held?: boolean }) {
   const t = useT();
   const words = t.tracker.card;
   const { version, revision } = task;
+  const initiator = task.askedBy ?? task.createdBy;
   return <>
-    <Fact name={words.askedBy}><Answers person={task.askedBy ?? task.createdBy} empty={words.notRecorded} /></Fact>
+    <Fact name={words.askedBy}>{held && !initiator ? <HeldPerson /> : <Answers person={initiator} empty={words.notRecorded} />}</Fact>
     <Fact name={words.responsible}>
       {task.responsibleAgent ? <bdi>{task.responsibleAgent.name}</bdi> : <Answers person={task.responsible} empty={departmentLead(task, words, org)} />}
       {task.mayEdit && onChanged && typeof version === 'number' && typeof revision === 'number' && <ResponsiblePicker key={`${version}:${revision}`} task={{ ...task, version, revision }} org={org ?? null} onChanged={onChanged} />}
@@ -254,7 +261,7 @@ function TaskPeople({ task, org, onChanged }: { task: TaskWithCreator; org?: Org
 }
 
 /* Who answers for it and who does it, its pipeline and its due day with how long it is in its status, a name beside each. */
-function CardFacts({ task, status, org, onChanged }: { task: TaskWithCreator; org?: Org | null; status: ReturnType<typeof humanStatus>; onChanged?: () => void }) {
+function CardFacts({ task, status, org, onChanged, held }: { task: TaskWithCreator; org?: Org | null; status: ReturnType<typeof humanStatus>; onChanged?: () => void; held?: boolean }) {
   const t = useT();
   const { language } = useLanguage();
   const { pipelines } = usePipelines(!!task.pipelineId);
@@ -266,7 +273,7 @@ function CardFacts({ task, status, org, onChanged }: { task: TaskWithCreator; or
   return (
     <div role="group" aria-label={words.facts}>
       <dl className="tp-card-facts">
-        <TaskPeople task={task} org={org} onChanged={onChanged} />
+        <TaskPeople task={task} org={org} onChanged={onChanged} held={held} />
         <QueueFact task={task} />
         {pipeline && <Fact name={words.pipeline}>{stage ? words.pipelineStage(pipeline.name, stage.name) : pipeline.name}</Fact>}
         {due ? <Fact name={words.due}><DueDay due={due} />{inStatus && ` · ${inStatus}`}</Fact> : inStatus && <Fact name={words.time}>{inStatus}</Fact>}
@@ -611,7 +618,7 @@ function HeldTask({ line, load, asksYou, onGraph }: { line: TaskLine; load: Load
         {line.why && <p className="tp-why" dir="auto">{line.why}</p>}
         {subtasks.length > 0 && <CardBar done={done} total={subtasks.length} label={t.tracker.list.subtasks(done, subtasks.length)} />}
       </header>
-      <CardFacts task={line} status={status} />
+      <CardFacts task={line} status={status} held />
       <GraphFromHere id={line.id} onGraph={onGraph} />
       <Hold load={load} className="tp-tail">
         <div className="tp-held">
