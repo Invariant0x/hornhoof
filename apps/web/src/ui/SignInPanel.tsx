@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { SIGNIN_ERRORS, type SigninError } from '@hornhoof/protocol/signin';
 import { useT, type Messages } from '../i18n';
-import { useStream } from '../live';
+import { keepStream, useStream } from '../live';
 import { AgentTerminal } from './AgentTerminal';
 
 /* What a sign-in that did not finish says, in the person's language: its program's code and last line when it ended
@@ -33,6 +33,8 @@ export function SignInPanel({ subId, program, nodeId, hostname, onEnd, onStop, c
   useEffect(() => {
     box.current?.scrollIntoView?.({ block: 'nearest' });
   }, []);
+  /* Its owner finishes the sign-in on the provider's page, in another tab, and only the stream says how it ended. */
+  useEffect(() => keepStream(), []);
   useStream(m => {
     if (m.type !== 'subscription.signin' || m.subscriptionId !== subId || m.nodeId !== nodeId) return;
     onEnd(m.ok ? null : signInError(t, m));

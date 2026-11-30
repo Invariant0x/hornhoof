@@ -94,14 +94,21 @@ describe('a test run', () => {
     expect((await nextOf(ivan.node, 'tests.run')).command).toBe('make test');
   });
 
-  it('gives no new part to a loaded machine, and gives it one once its load drops', async () => {
+  /* Loaded by its own agents, a computer that runs no part takes one all the same; the next part waits for its load. */
+  it('gives no second part to a loaded computer, and gives it one once its load drops', async () => {
     const c = await company();
-    const ivan = await c.machine(c.ceo, 'dev-mac', idle({ load: 7.6 }));
+    const host = { host: 'linux', hostCpus: 8, hostLoad: 7.6, hostMemFree: 12 * GIB, hostMemory: 16 * GIB };
+    const one = await c.planless(c.ceo, 'container-one', idle(host));
+    const two = await c.planless(c.ceo, 'container-two', idle(host));
     const { call } = await c.turn(c.bruno);
-    expect((await call('run_tests', { branch: 'main', command: 'make test' })).text).toMatch(/waits for a free machine/);
-    expect(await gets(c.app.ctx, ivan.node, 'tests.run')).toBe(false);
-    ivan.node.send({ type: 'load', ...idle({ load: 2 }) });
-    expect((await nextOf(ivan.node, 'tests.run')).command).toBe('make test');
+    expect((await call('run_tests', { branch: 'main', command: 'make first' })).text).not.toMatch(/waits for a free machine/);
+    const [first] = await c.db.select().from(testParts);
+    const [busy, free] = first!.nodeId === one.nodeId ? [one, two] : [two, one];
+    expect((await nextOf(busy.node, 'tests.run')).command).toBe('make first');
+    expect((await call('run_tests', { branch: 'main', command: 'make second' })).text).toMatch(/waits for a free machine/);
+    expect(await gets(c.app.ctx, free.node, 'tests.run')).toBe(false);
+    free.node.send({ type: 'load', ...idle({ ...host, hostLoad: 2 }) });
+    expect((await nextOf(free.node, 'tests.run')).command).toBe('make second');
   });
 
   it('leaves out a machine its owner took back, and one whose owner does not reach the repository', async () => {

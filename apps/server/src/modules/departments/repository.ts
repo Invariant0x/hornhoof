@@ -28,6 +28,8 @@ export async function turnPlaces(db: Pick<Ctx['db'], 'select'>, agent: { product
 
 /* One repository under two spellings of its address, with or without the ending .git or /. */
 const bare = (url: string) => url.replace(/\/+$/, '').replace(/\.git$/i, '');
+/* The same repository under any spelling, case aside as the hosts of repositories read it. */
+export const sameRepository = (a: string, b: string): boolean => bare(a).toLowerCase() === bare(b).toLowerCase();
 
 /* A department's agents clone its repository and those of its products side by side in their folders, each into the folder
    its address ends in, so two repositories of one department under one such name would share a folder: the second would
