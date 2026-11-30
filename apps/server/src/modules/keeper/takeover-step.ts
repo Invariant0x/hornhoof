@@ -1,7 +1,7 @@
 import type { Term } from '../../db/net.js';
 import type { Route, SyncRecord } from '../link/relay.js';
 import type { Stance } from './beats.js';
-import { withinLease, type Clocks } from './lease.js';
+import { LEASE_MS, withinLease, type Clocks } from './lease.js';
 import { TermShape } from './sql-words.js';
 
 /* What the keepers decide when the machine that leads stops answering, each as a pure function of what the keeper
@@ -26,6 +26,8 @@ export const ASK_AGAIN_MS = 2_000;
 export const TAKE_MS = 30_000;
 /* The CEO's word to go on from a copy holds this long. */
 export const CEO_KEEP_MS = 600_000;
+/* A link client kept running from a lease that ended runs on this long without a new term, a lease: then it stops. */
+export const KEPT_MS = LEASE_MS;
 
 /* One look at hornhoof.org: the route of the company's name and the relay's health. sent: when it went out. replied:
    when both answers were there. Null: no poll could be sent or answered this tick. */
@@ -101,14 +103,19 @@ export function nextWatchStep(s: WatchSample, asked: boolean): { action: WatchAc
    about the company's name, its client the maker of its generation, held or empty. registering: the generation it
    saw when it started its own registration. client: its own link client's id. tunnel: its link client runs. flag:
    its sync controller has a flag to lead under. gaveUp: the machine whose client registered the name last says now,
-   in a beat, that it follows: it took the name and gave the server up. */
+   in a beat, that it follows: it took the name and gave the server up. kept: its link client ran on from the lease
+   that ended, with the registration it held then. The route's relayStarted is the start of the relay that answered it. */
 export type EntrySample = {
   now: Clocks; needed: boolean; self: string; ownTerm: Term | null; latest: Term | null;
   b: { networkId: string; answered: number | null; answer: { stance: Stance; sent: Clocks } | null } | null;
   asked: number | null; window: Window;
-  route: { state: 'held' | 'empty'; client: string | null; generation: number; sent: Clocks } | null;
+  route: { state: 'held' | 'empty'; client: string | null; generation: number; sent: Clocks; relayStarted?: number } | null;
   registering: number | null; client: string; tunnel: boolean; flag: boolean; gaveUp: boolean;
+  kept?: Kept | null;
 };
+/* The registration a keeper's own client held the company's name at while it led, as its sync controller last read it:
+   the route's generation and the start of the relay. term: the term it held last. since: when the lease ended. */
+export type Kept = { generation: number; relayStarted: number; term: Term; since: number };
 type EntryAction =
   | { do: 'wait'; why: string } | { do: 'take'; sent: Clocks; term: Term } | { do: 'ask'; term: Term }
   | { do: 'register'; generation: number | null } | { do: 'stop' } | { do: 'follow' };
@@ -134,6 +141,7 @@ export function nextEntryStep(s: EntrySample): EntryAction {
   if (theirs && s.route!.state === 'held') return { do: 'follow' };
   const said = s.b?.answer ?? null;
   if (said?.stance.kind === 'lead') return { do: 'follow' };
+  if (s.kept) return keptStep(s, s.kept, next);
   if (theirs && !s.gaveUp) return { do: 'wait', why: 'the machine that took the name last' };
   const fresh = said && withinLease(said.sent, s.now) ? said : null;
   const promised = fresh?.stance.kind === 'follow' ? fresh.stance.term : null;
@@ -155,6 +163,23 @@ export function nextEntryStep(s: EntrySample): EntryAction {
   const free = s.route?.state === 'empty' && (s.route.client === s.client || (theirs && s.gaveUp));
   if (free && windowOpenMs(s.window, s.now.mono) >= EMPTY_MS && relayBackMs(s.window, s.now.mono) >= RELAY_BACK_MS) return { do: 'register', generation: s.route!.generation };
   return { do: 'wait', why: "the relay's window" };
+}
+
+const sameTerm = (a: Term | null, b: Term): boolean => a !== null && a.number === b.number && a.machine === b.machine && a.split === b.split;
+
+/* A keeper whose link client ran on from its lease leads again on the registration it kept: hornhoof.org, asked after
+   the lease ended, shows the name held by its own client at the very generation it held while it led, under the same
+   start of the relay, and its database stands under the term it held last. Each registration of the name moves its
+   generation on, and no other machine leads without one: a copy takes the server over, also on the CEO's word, only
+   on a name that is free. So nobody led between the two terms. Anything else, and no new term within a lease, stops
+   the client: from there the keeper comes back in as one whose client stopped. */
+function keptStep(s: EntrySample, kept: Kept, next: Term): EntryAction {
+  if (s.now.mono - kept.since >= KEPT_MS) return { do: 'stop' };
+  const route = s.route;
+  if (!route || route.sent.mono < kept.since || !withinLease(route.sent, s.now)) return { do: 'wait', why: 'hornhoof.org' };
+  const same = route.state === 'held' && route.client === s.client && route.generation === kept.generation && route.relayStarted === kept.relayStarted && sameTerm(s.ownTerm, kept.term);
+  if (!same) return { do: 'stop' };
+  return s.flag ? { do: 'take', sent: route.sent, term: next } : { do: 'wait', why: 'the sync controller' };
 }
 
 /* What a copy answers a keeper that asks it for the next term: it grants the term only to the machine whose term it

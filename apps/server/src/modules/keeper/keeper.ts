@@ -405,8 +405,9 @@ export class Keeper {
       ? new Reentry({
           self: opts.config.machineId ?? '',
           needed: () => this.neededNow,
-          /* With a lease, in the middle of a switch either way, there is nothing to come back to. */
-          idle: () => this.holder.standing() !== null || this.taking || (this.hander?.holds() ?? false),
+          /* With a lease, in the middle of a switch either way, there is nothing to come back to. A lease that ran out
+             and is not fenced yet counts as held: the fence comes at the next tick, and the way back starts from it. */
+          idle: () => this.holder.holding() || this.taking || (this.hander?.holds() ?? false),
           ownTerm: proofs.ownTerm,
           beats: this.beating,
           b: () => this.recordNamed(),
@@ -745,7 +746,8 @@ export class Keeper {
       commit: config.commit,
       identity: this.identity,
       mode: () => this.mode(),
-      keepsPeerTunnel: () => this.hander?.keepsPeerTunnel?.() ?? false,
+      /* Also while the way back goes by the registration this keeper kept from its lease: that lasts moments. */
+      keepsPeerTunnel: () => (this.hander?.keepsPeerTunnel?.() ?? false) || (this.reentry?.keeps() ?? false),
       settings,
       ports,
       host,
@@ -938,10 +940,23 @@ export class Keeper {
      machine that holds the latest changes may take the company's name over meanwhile. Where none could, the company
      stays reached here while this machine takes its next term. */
   private leaseEnded(): void {
-    /* Where a lease takes proofs, the link's client stops with the lease and stays stopped until the way back in. */
-    this.entryTunnel = false;
+    const kept = this.keptRegistration();
+    /* Where a lease takes proofs, the link's client runs on while it holds the name at the registration it held under
+       the lease: the way back goes by that first, and stops the client should the name not be as it was. Else the
+       client stops with the lease and stays stopped until the way back in. */
+    if (kept) this.reentry!.keep(kept);
+    else this.entryTunnel = false;
     if (!this.sole() && (this.sync?.listed() ?? 0) > 0) this.linkPausedUntil = performance.now() + (this.opts.sync?.linkPauseMs ?? LINK_PAUSE_MS);
     this.giveWord();
+  }
+
+  /* What the way back may go by as a lease ends: the registration this keeper's own client held the company's name at
+     while it led, and the term it held last. None where a lease takes no proof, or its client does not run. */
+  private keptRegistration(): Parameters<Reentry['keep']>[0] | null {
+    if (this.neededNow !== true || !this.reentry || !this.entryTunnel) return null;
+    const registration = this.sync?.lastRegistration() ?? null;
+    const term = this.holder.lastTerm();
+    return registration && term ? { ...registration, term } : null;
   }
 
   /* The link's settings for its frpc: none while the frpc is to stay stopped, so the tunnel keeper ends it, and the
