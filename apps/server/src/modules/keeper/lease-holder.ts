@@ -86,6 +86,11 @@ export class LeaseHolder {
     return flag === 'alone' && this.othersHold ? null : flag;
   }
 
+  /* Re-entry and the actual lease write must agree, including when replication has paused renewals. */
+  writableFlag(): LeaseSync | null {
+    return this.opts.sync?.renew() === false ? null : this.flag();
+  }
+
   /* The term this machine leads or migrates under, while its lease stands. */
   term(): Term | null {
     return this.held && leaseValid(this.held, this.now()) ? this.held.term : null;
@@ -196,10 +201,9 @@ export class LeaseHolder {
   /* A lease is taken and renewed only under a flag, and renewed only while the sync controller lets it: without either
      it takes none, and the one it holds lapses, so the app reads. */
   private async take(lease: LeaseStore, step: LeaseStep): Promise<void> {
-    const flag = this.flag();
-    const stopped = flag === null || this.opts.sync?.renew() === false;
-    if (step.do === 'take') return stopped ? undefined : this.takeTerm(lease, step, flag);
-    if (step.do === 'renew') return stopped ? undefined : this.renew(lease, step, flag);
+    const flag = this.writableFlag();
+    if (step.do === 'take') return flag === null ? undefined : this.takeTerm(lease, step, flag);
+    if (step.do === 'renew') return flag === null ? undefined : this.renew(lease, step, flag);
     if (step.do === 'fence') return this.fence(lease, step.why);
   }
 
