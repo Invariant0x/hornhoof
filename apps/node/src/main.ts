@@ -13,7 +13,7 @@ import { prepareAndVerifyBrowser, readBrowserError, startupBrowserCheck, writeBr
 import { connect } from './connection.js';
 import type { ProgramNodeMessage, ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isolation.js';
-import { nodeWorkError } from './agy-files.js';
+import { nodeWorkError, programStartCheck } from './agy-files.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
 import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
@@ -140,6 +140,8 @@ type RunOptions = {
   browserCheckMs?: number;
   /* Why the node cannot write its work folder now, or null when it can; tests pass their own. */
   checkWork?: () => Promise<string | null>;
+  /* What must hold before a turn's program starts; it throws ProgramNotStarted, with why, when it does not. */
+  startCheck?: () => void;
   /* The machine as each report of the node reads it; tests pass their own readings. */
   machine?: () => MachineLoad;
 };
@@ -222,7 +224,7 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
 }
 
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
-export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), machine = () => machineLoad({ dir }) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
+export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = () => machineLoad({ dir }) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
   if (!builtin && isRemoved(dir)) {
     writeLog('This node was removed in Hornhoof.');
     return { stop() {} };
@@ -734,6 +736,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       diskCare.noteTasks(m.workspace?.tasks);
       /* An agent's turn runs in its session; a test job, with no agent, runs as before. */
       const runIn = async (input: Parameters<ProviderAdapter['run']>[0]): Promise<RunResult> => {
+        startCheck();
         if (!(host && terminal && input.agentKey)) return chosen.run(input);
         try {
           await install?.();
@@ -752,6 +755,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
           return res;
         },
         oneCall: chosen.oneCall && (async input => {
+          startCheck();
           const res = await runUnlessStopped(input, () => chosen.oneCall!(input));
           planLimits.read(res.limits ?? await readLimits());
           return res;
@@ -1141,7 +1145,8 @@ async function run(dir: string, builtinMode: boolean, io: Io): Promise<number | 
     const programs = managedUpdates(tools, [{ provider, adapter }]);
     const install = () => ensureInstalled(tools, provider, adapter, null, programs);
     const checkWork = () => nodeWorkError({ home: join(dir, 'home'), provider, user, work: () => workFolderError(dir) });
-    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, checkWork, ...terminalFor(dir, provider, user, fs) });
+    const startCheck = programStartCheck(join(dir, 'home'), provider, user);
+    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, checkWork, startCheck, ...terminalFor(dir, provider, user, fs) });
   }
 
   const server = process.env.HORNHOOF_SERVER;

@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderId } from '@hornhoof/protocol';
 import type { JobUser } from './isolation.js';
+import { ProgramNotStarted } from './runner.js';
 
 /* What agy writes in its home on its first start, which it must read again on every start after. agy started as root there
    once, by a sign-in or by hand, leaves them to root: the agents' user then cannot read them, and agy waits for a first
@@ -46,4 +47,15 @@ export async function nodeWorkError({ home, provider, user, work, ownerOf = owne
   const folder = await work();
   if (folder) return folder;
   return provider === 'antigravity' && user ? agyFilesError(home, user, ownerOf) : null;
+}
+
+/* What a turn of the plan checks before its program starts: for agy run as the agents' user, that agy can use its own
+   files. When it cannot, the turn ends before agy starts and the node says why as its work error, so Operations hear of it
+   in a case and the node takes no turn until the files are back. */
+export function programStartCheck(home: string, provider: ProviderId, user: JobUser | null, ownerOf: OwnerOf = ownerOfPath): () => void {
+  if (provider !== 'antigravity' || !user) return () => {};
+  return () => {
+    const foreign = agyFilesError(home, user, ownerOf);
+    if (foreign) throw new ProgramNotStarted(foreign);
+  };
 }

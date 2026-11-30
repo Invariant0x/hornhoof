@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AGY_OWN_FILES, agyFilesError, nodeWorkError } from '../src/agy-files.js';
+import { AGY_OWN_FILES, agyFilesError, nodeWorkError, programStartCheck } from '../src/agy-files.js';
+import { ProgramNotStarted } from '../src/runner.js';
 
 const user = { uid: 1000, gid: 1000 };
 const home = '/data/home';
@@ -36,5 +37,16 @@ describe('why a node cannot work', () => {
     expect(await nodeWorkError({ home, provider: 'antigravity', user, work, ownerOf: rootOwned })).toContain('jetski_state.pbtxt');
     expect(await nodeWorkError({ home, provider: 'antigravity', user: null, work, ownerOf: rootOwned })).toBeNull();
     expect(await nodeWorkError({ home, provider: 'claude', user, work, ownerOf: rootOwned })).toBeNull();
+  });
+});
+
+describe('the check before a turn starts its program', () => {
+  it("keeps agy from starting while another user owns its own files, and checks nothing for other programs or agents run as the node", () => {
+    const rootOwned = owners({ [at('.gemini/antigravity-cli/cache')]: 0 });
+    expect(() => programStartCheck(home, 'antigravity', user, rootOwned)()).toThrow(ProgramNotStarted);
+    expect(() => programStartCheck(home, 'antigravity', user, rootOwned)()).toThrow(/cache/);
+    expect(() => programStartCheck(home, 'antigravity', user, owners({}))()).not.toThrow();
+    expect(() => programStartCheck(home, 'claude', user, rootOwned)()).not.toThrow();
+    expect(() => programStartCheck(home, 'antigravity', null, rootOwned)()).not.toThrow();
   });
 });
