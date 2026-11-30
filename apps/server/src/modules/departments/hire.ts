@@ -1,7 +1,7 @@
 import { languageOfText, SOURCE_LOCALE } from '@hornhoof/protocol';
 import { pickNextWorldEraName, type WorldNameLanguage } from '@hornhoof/protocol/world';
 import type { Ctx } from '../../app.js';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { agentChanges, agents, companies, subscriptions, teams } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
 import { modelOnPlan, tierIn } from '../agents/role-model.js';
@@ -58,7 +58,27 @@ async function modelByRole(tx: Tx, tier: Parameters<typeof modelOnPlan>[0], subs
   return plan ? modelOnPlan(tier, plan) : '';
 }
 
-/* One employee joins a department, with its role's kind, template hashes and timer, and a record of who hired it. */
+/* The sub-unit of a role kept in one of its own: the one named after the role; else one where employees of that role and
+   no others stand or stood, whatever it is called now, urgent and turnkey lanes aside; else one made and named after it. */
+async function unitOfRole(tx: Tx, place: { companyId: string; departmentId: string }, role: Role): Promise<string> {
+  const named = sql`${teams.name} = ${role.title.en}`;
+  const itsOwn = sql`bool_and(${agents.roleKey} = ${role.id}) and not ${teams.urgentOnly} and not ${teams.turnkey}`;
+  const [found] = await tx
+    .select({ id: teams.id })
+    .from(teams)
+    .leftJoin(agents, eq(agents.teamId, teams.id))
+    .where(eq(teams.departmentId, place.departmentId))
+    .groupBy(teams.id)
+    .having(or(named, itsOwn))
+    .orderBy(sql`${named} desc`, asc(teams.createdAt))
+    .limit(1);
+  if (found) return found.id;
+  const [made] = await tx.insert(teams).values({ ...place, name: role.title.en, about: role.description.en }).returning({ id: teams.id });
+  return made!.id;
+}
+
+/* One employee joins a department, with its role's kind, template hashes and timer, and a record of who hired it. A hire
+   of a role kept in a sub-unit of its own joins that one, unless whoever hires picks another. */
 export async function hireEmployee(
   ctx: Pick<Ctx, 'templates'> & Partial<Pick<Ctx, 'worldPacks'>>,
   tx: Tx,
@@ -67,9 +87,10 @@ export async function hireEmployee(
   by: HiredBy,
 ): Promise<Hired> {
   const role = ctx.templates.roles.get(asked.role)!;
-  const [team] = asked.team ? await tx.select(only(teams, 'turnkey')).from(teams).where(eq(teams.id, asked.team)) : [];
-  const name = await resolveHireName(ctx, tx, place.companyId, role, asked.name);
-  const line = { ...asked, name, model: asked.model || await modelByRole(tx, tierIn(role, team), asked.subscription) };
+  const placed = asked.team || !role.ownUnit ? asked : { ...asked, team: await unitOfRole(tx, place, role) };
+  const [team] = placed.team ? await tx.select(only(teams, 'turnkey')).from(teams).where(eq(teams.id, placed.team)) : [];
+  const name = await resolveHireName(ctx, tx, place.companyId, role, placed.name);
+  const line = { ...placed, name, model: placed.model || await modelByRole(tx, tierIn(role, team), placed.subscription) };
   const hashes = Object.fromEntries([[role.id, role.hash], ...line.skills.map(id => [id, ctx.templates.skills.get(id)!.hash])]);
   const [agent] = await tx
     .insert(agents)

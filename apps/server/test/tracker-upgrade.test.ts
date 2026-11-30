@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import type { Db } from '../src/db/client.js';
-import { agentEvents, agents, companies, departments, goalEvents, goals, people, taskEvents, tasks } from '../src/db/schema.js';
+import { agentEvents, agents, companies, departments, goalEvents, goals, people, taskEvents, tasks, teams } from '../src/db/schema.js';
 import { passResponsibility } from '../src/modules/tracker/handoff.js';
 import { upgradeCompany } from '../src/modules/tracker/upgrade.js';
 import { as, invitePerson, ownDatabases, setUpCompany, testApp } from './helpers.js';
@@ -120,6 +120,12 @@ describe('the one-time upgrade of a company from before the tracker', () => {
     const managers = await db.select({ role: agents.roleKey, departmentId: agents.departmentId }).from(agents).where(and(isNull(agents.removedAt), eq(agents.kind, 'worker')));
     expect(managers.filter(a => a.role?.endsWith('-PM')).map(a => [a.role, a.departmentId]).sort()).toEqual([['DEV-PM', dev.id], ['SAL-PM', sales.id]]);
     expect(managers.some(a => a.departmentId === loose.id)).toBe(false);
+    /* The one it hired serves every pipeline of its department and stands in a sub-unit of its own; one already there stays put. */
+    const units = await db.select({ role: agents.roleKey, unit: teams.name, department: teams.departmentId }).from(agents).leftJoin(teams, eq(teams.id, agents.teamId)).where(eq(agents.kind, 'worker'));
+    expect(units.sort((a, b) => a.role!.localeCompare(b.role!))).toEqual([
+      { role: 'DEV-PM', unit: 'Product manager', department: dev.id },
+      { role: 'SAL-PM', unit: null, department: null },
+    ]);
     expect((await db.select({ due: companies.trackerDue }).from(companies))[0]!.due).toBe(false);
   });
 

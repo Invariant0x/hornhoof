@@ -269,12 +269,14 @@ describe('staffing', () => {
     expect(staff.map(a => [a.roleKey, a.kind, a.model, a.subscriptionId])).toEqual([
       ['MKT-EDIT', 'worker', 'claude-opus-5-5', c.orchestrator.subscriptionId],
       ['MKT-HEAD', 'head', 'claude-sonnet-5-5', c.orchestrator.subscriptionId],
-      ['MKT-PM', 'worker', 'claude-haiku-5-5', c.orchestrator.subscriptionId],
       ['MKT-SEO', 'worker', 'claude-sonnet-5-5', c.orchestrator.subscriptionId],
       ['MKT-SOCIAL', 'worker', 'claude-haiku-5-5', c.orchestrator.subscriptionId],
       ['MKT-WRITE', 'worker', 'claude-sonnet-5-5', c.orchestrator.subscriptionId],
     ]);
     expect(built.json().hired).toEqual(expect.arrayContaining(staff.map(a => a.id)));
+    /* The product manager serves every pipeline, so it stands outside them, in a sub-unit of its own. */
+    const [manager] = await c.db.select({ unit: teams.name, turnkey: teams.turnkey, model: agents.model, name: agents.name }).from(agents).innerJoin(teams, eq(teams.id, agents.teamId)).where(and(eq(agents.departmentId, marketing!.id), eq(agents.roleKey, 'MKT-PM')));
+    expect(manager).toEqual({ unit: 'Product manager', turnkey: false, model: 'claude-haiku-5-5', name: 'Product manager' });
     /* A department that was not asked for its people comes empty, as before. */
     expect(await c.db.select().from(agents).where(eq(agents.departmentId, support!.id))).toEqual([]);
   });
@@ -284,7 +286,7 @@ describe('staffing', () => {
     const built = await c.app.inject({ method: 'POST', url: '/api/departments/build', payload: { items: [{ template: 'marketing', staff: true }] }, ...as(c.ceo) });
     expect(built.statusCode).toBe(201);
     const [marketing] = await c.db.select().from(departments).where(eq(departments.templateKey, 'marketing'));
-    const [team] = await c.db.select().from(teams).where(eq(teams.departmentId, marketing!.id));
+    const [team] = await c.db.select().from(teams).where(and(eq(teams.departmentId, marketing!.id), eq(teams.turnkey, true)));
     expect(team).toMatchObject({ name: 'Turnkey team', turnkey: true, urgentOnly: false });
     const members = await c.db.select().from(agents).where(eq(agents.teamId, team!.id));
     expect(members.map(a => [a.roleKey, a.kind, a.model, a.name])).toEqual([['MKT-WRITE', 'worker', 'claude-fable-5-1', 'Copywriter (Turnkey team)']]);
@@ -340,6 +342,42 @@ describe('staffing', () => {
     let run = await builtin.next();
     while (run.type !== 'job.run') run = await builtin.next();
     expect(run.prompt).toContain('Hired in Sales: Sasha (Head of sales)');
+  });
+
+  it('puts a hire of a role kept in a sub-unit of its own there when nobody picks one, making it once, and keeps a pick', async () => {
+    const c = await company();
+    const line = (role: string, name: string, team?: string | null) => ({ role, name, product: null, ...(team === undefined ? {} : { team }), model: '', subscription: c.teamKey, skills: c.app.ctx.templates.roles.get(role)!.skills.filter(s => s.on).map(s => s.id) });
+    const one = async (role: string, name: string, team?: string | null) => expect((await hire(c.app, c.ceo, c.dev.id, { people: [line(role, name, team)] })).statusCode).toBe(201);
+    const stand = async () => Object.fromEntries((await c.db.select({ name: agents.name, unit: teams.name }).from(agents).leftJoin(teams, eq(teams.id, agents.teamId)).where(and(eq(agents.departmentId, c.dev.id), isNull(agents.removedAt)))).map(a => [a.name, a.unit]));
+    const units = async () => (await c.db.select({ name: teams.name, urgentOnly: teams.urgentOnly, turnkey: teams.turnkey }).from(teams).where(eq(teams.departmentId, c.dev.id)).orderBy(asc(teams.name)));
+    const [urgent] = await c.db.insert(teams).values({ companyId: c.companyId, departmentId: c.dev.id, name: 'Urgent fixes', urgentOnly: true }).returning();
+
+    await one('DEV-PM', 'Pia');
+    await one('DEV-PERF', 'Perry', null);
+    await one('DEV-BE', 'Bruno');
+    await one('DEV-PM', 'Quinn', urgent!.id);
+    await one('DEV-PM', 'Rae');
+    expect(await stand()).toEqual({ Pia: 'Product manager', Perry: 'Performance engineer', Bruno: null, Quinn: 'Urgent fixes', Rae: 'Product manager' });
+    expect(await units()).toEqual([
+      { name: 'Performance engineer', urgentOnly: false, turnkey: false },
+      { name: 'Product manager', urgentOnly: false, turnkey: false },
+      { name: 'Urgent fixes', urgentOnly: true, turnkey: false },
+    ]);
+
+    /* A sub-unit a person renamed is still the role's own, also once the employee in it left. */
+    await c.db.update(teams).set({ name: 'Performance' }).where(eq(teams.name, 'Performance engineer'));
+    await c.db.update(agents).set({ removedAt: new Date() }).where(eq(agents.name, 'Perry'));
+    await one('DEV-PERF', 'Sam');
+    expect((await stand()).Sam).toBe('Performance');
+    expect(await units()).toHaveLength(3);
+  });
+
+  it('puts the product manager the orchestrator hires by itself into the sub-unit of that role', async () => {
+    const c = await company();
+    const client = await tools(c);
+    expect(failed(await client.callTool({ name: 'hire', arguments: { department: c.sales.id, people: [{ role: 'SAL-PM' }] } }))).toBe(false);
+    const found = await c.db.select({ unit: teams.name, department: teams.departmentId }).from(agents).innerJoin(teams, eq(teams.id, agents.teamId)).where(eq(agents.roleKey, 'SAL-PM'));
+    expect(found).toEqual([{ unit: 'Product manager', department: c.sales.id }]);
   });
 
   it('hires and moves an employee into a sub-unit of its own department, and refuses a sub-unit of another department, a missing sub-unit, or a head in a sub-unit', async () => {
