@@ -22,6 +22,8 @@ import { sha256Of } from './files-fixture.js';
 import { sealV1 } from './seal-v1.js';
 import { checkPictureRoom, TASK_FILES_BYTES } from '../src/modules/tasks/file-policy.js';
 import { as, invitePerson, until } from './helpers.js';
+import { hideSecretIn, storedTexts } from '../src/modules/tasks/hide-secret.js';
+import { preserveNote } from '../src/modules/tasks/long-text.js';
 
 /* The files of the store as they go between the company's machines: the leading app and its keeper on one machine, and
    the keepers of the machines that hold the files, which reach them through the peer link. Synthetic bytes only. */
@@ -895,5 +897,32 @@ describe("the files of a department's tasks", () => {
     expect(pick({ sealedSize: 10, targets: [], departments: ['hr'] }, all(), 2)).toEqual(['lead', 'far']);
     /* A machine of the department with no room for the file, or away, takes none of it. */
     expect(pick({ sealedSize: 10, targets: [], departments: ['sales'] }, [seat('lead', { leader: true }), seat('desk', { departments: ['sales'], room: 5 }), seat('laptop', { departments: ['sales'], online: false })], 1)).toEqual(['lead']);
+  });
+
+  it("keeps on a machine of the department a file a person sends its employee, a long text of its task and a text a secret was hidden in", async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const desk = await s.worker('desk');
+    const away = await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    const ours = [s.server.id, desk].sort();
+    /* The bytes go to the store before a row names them, so the department goes with them. */
+    const sent = await s.app.inject({ method: 'POST', url: `/api/agents/${sales.agent}/pictures?name=plan.bin`, payload: randomBytes(3000), headers: { 'content-type': 'application/octet-stream' }, ...as(s.ceo) });
+    expect(sent.statusCode, sent.body).toBe(201);
+    const [file] = await s.db.select().from(attachments).where(eq(attachments.agentId, sales.agent));
+    expect(await s.targetsOf(file!.sha256!)).toEqual(ours);
+    const said = await preserveNote(s.db, { id: sales.task, companyId: s.acme.id }, { kind: 'comment', actor: { agentId: sales.agent }, text: 'Every word of the plan. '.repeat(400) }, s.app.ctx.config);
+    expect(said.data.fullTexts).toHaveLength(1);
+    const [text] = await s.db.select().from(attachments).where(eq(attachments.taskId, sales.task));
+    expect([text!.mediaType, await s.targetsOf(text!.sha256!)]).toEqual(['text/plain', ours]);
+    const secret = 'sk-test-0000-department-secret';
+    const notes = await s.app.ctx.files.putBytes(s.db, Buffer.from(`token ${secret} here`), { taskId: sales.task, agentId: sales.agent });
+    const [row] = await s.db.insert(attachments).values({ companyId: s.acme.id, agentId: sales.agent, taskId: sales.task, name: 'notes.txt', mediaType: 'text/plain', sha256: notes.sha256, size: notes.size }).returning();
+    await s.db.transaction(tx => hideSecretIn(tx as unknown as typeof s.db, s.acme.id, s.owner.id, secret, storedTexts(s.app.ctx, tx)));
+    const [hidden] = await s.db.select().from(attachments).where(eq(attachments.id, row!.id));
+    expect(hidden!.sha256).not.toBe(notes.sha256);
+    expect(await s.targetsOf(hidden!.sha256!)).toEqual(ours);
+    /* A file of no department, as before: the leading machine, then the one off site. */
+    expect(await s.targetsOf((await s.app.ctx.files.putBytes(s.db, randomBytes(3000))).sha256)).toEqual([s.server.id, away].sort());
   });
 });

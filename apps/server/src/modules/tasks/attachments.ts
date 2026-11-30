@@ -122,9 +122,9 @@ export async function received(ctx: Pick<Ctx, 'db' | 'files'>, body: unknown, ro
   return { ...(await ctx.files.put(ctx.db, watched(), undefined, owner)), head };
 }
 
-/* Bytes that are here whole already, kept in the store as a request's would be. */
-export async function takenBytes(ctx: Pick<Ctx, 'db' | 'files'>, bytes: Buffer): Promise<Taken> {
-  return { ...(await ctx.files.putBytes(ctx.db, bytes)), head: bytes.subarray(0, HEAD_BYTES) };
+/* Bytes that are here whole already, kept in the store as a request's would be, for whom they are put there. */
+export async function takenBytes(ctx: Pick<Ctx, 'db' | 'files'>, bytes: Buffer, owner?: FileOwner): Promise<Taken> {
+  return { ...(await ctx.files.putBytes(ctx.db, bytes, owner)), head: bytes.subarray(0, HEAD_BYTES) };
 }
 
 export { fileBytes, fileStream } from './file-bytes.js';

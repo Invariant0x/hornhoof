@@ -918,6 +918,9 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
   const commandsChanged = () => {
     commandChanges.current += 1;
   };
+  /* The departments ticked on cards, sent one change after another, and how many are still to go. */
+  const departmentChanges = useRef<Promise<void>>(Promise.resolve());
+  const departmentsToSend = useRef(0);
 
   useEffect(() => {
     live.current = true;
@@ -1043,12 +1046,23 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       await load();
     });
 
-  /* The list is read again, as the departments with no machine change with it. */
-  const setDepartments = (m: MachineView, ids: string[]) =>
-    run(async () => {
-      await api.patch(`/api/machines/${m.id}`, { departments: ids });
-      await load();
-    });
+  /* The card shows the ticks at once, so a quick next tick adds to them; each change goes after the one before, and once the
+     last is sent the list is read again, as the departments with no machine change with it. */
+  const setDepartments = (m: MachineView, ids: string[]) => {
+    setMachines(list => list?.map(x => (x.id === m.id ? { ...x, departments: ids } : x)) ?? null);
+    departmentsToSend.current += 1;
+    const send = () =>
+      run(async () => {
+        try {
+          await api.patch(`/api/machines/${m.id}`, { departments: ids });
+        } finally {
+          departmentsToSend.current -= 1;
+          if (departmentsToSend.current === 0) await load();
+        }
+      });
+    departmentChanges.current = departmentChanges.current.then(send);
+    return departmentChanges.current;
+  };
 
   const disconnect = (m: MachineView) =>
     run(async () => {

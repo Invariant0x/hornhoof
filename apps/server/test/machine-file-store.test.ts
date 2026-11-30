@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { orchestratorHeaders } from '../src/auth/internal.js';
 import { agents, departments, machines, people } from '../src/db/schema.js';
@@ -155,6 +155,21 @@ describe('the departments each machine works for', () => {
     expect((await s.set(ceos, { departments: [sales] }, as(ann))).statusCode).toBe(403);
     const hers = await s.list(ann);
     expect([named(hers.departments, [sales, marketing]), hers.withoutMachine]).toEqual([['Sales'], []]);
+  });
+
+  it("names a department whose machines keep none of its files: one with no keeper, or the one the store's backup keeps apart", async () => {
+    const s = await stand();
+    const [sales, marketing] = [await department(s, 'Sales'), await department(s, 'Marketing')];
+    const plain = await s.worker('plain', { networkId: null, role: null });
+    expect((await s.set(plain, { departments: [sales] })).statusCode).toBe(200);
+    expect(named((await s.list()).withoutMachine, [sales, marketing])).toEqual(['Sales', 'Marketing']);
+    const [two, vault] = [await s.worker('two'), await s.worker('vault')];
+    await s.set(two, { departments: [sales] });
+    await s.set(vault, { departments: [marketing] });
+    expect(named((await s.list()).withoutMachine, [sales, marketing])).toEqual([]);
+    /* The store's backup is on vault, apart from the live copies, which the leading machine and two keep. */
+    await s.db.execute(sql`INSERT INTO net.file_backup_settings (machine_id) VALUES (${vault}) ON CONFLICT (one) DO UPDATE SET machine_id = EXCLUDED.machine_id`);
+    expect(named((await s.list()).withoutMachine, [sales, marketing])).toEqual(['Marketing']);
   });
 
   it("takes no departments for the server's own row, nor from a head acting for anyone", async () => {

@@ -45,14 +45,17 @@ export async function agentMachines(db: Tx, agentId: string): Promise<{ id: stri
   ).map(row => ({ id: row.id, networkId: row.network_id }));
 }
 
-/* The top-level departments of the company with employees, in them or in their parts, that no machine works for: their
-   files and turns go to the company's other machines. */
-export async function departmentsWithoutMachine(db: Tx, companyId: string): Promise<{ id: string; name: string | null; templateKey: string | null }[]> {
+/* The top-level departments of the company with employees, in them or in their parts, that no machine keeping files
+   works for: their files and turns go to the company's other machines. keeping: the machines that keep files now, as
+   the store sees them (files/place.ts seats), so one ticked that keeps none, as one with no keeper or the one the store's
+   backup keeps apart from the live copies, leaves its departments here. */
+export async function departmentsWithoutMachine(db: Tx, companyId: string, keeping: string[]): Promise<{ id: string; name: string | null; templateKey: string | null }[]> {
   const own = sql`SELECT g.id, g.department_id FROM public.agents g WHERE g.company_id = ${companyId} AND g.removed_at IS NULL`;
   return rowsOf<{ id: string; name: string | null; template_key: string | null }>(
     await db.execute(sql`${upFrom(own)} SELECT d.id, d.name, d.template_key FROM public.departments d
       WHERE d.company_id = ${companyId} AND d.parent_id IS NULL AND EXISTS (SELECT 1 FROM up WHERE up.id = d.id)
-      AND NOT EXISTS (SELECT 1 FROM public.machine_departments md JOIN public.machines m ON m.id = md.machine_id AND m.revoked_at IS NULL WHERE md.department_id = d.id)
+      AND NOT EXISTS (SELECT 1 FROM public.machine_departments md JOIN public.machines m ON m.id = md.machine_id AND m.revoked_at IS NULL
+        WHERE md.department_id = d.id AND m.id = ANY(${listOf(keeping)}::uuid[]))
       ORDER BY d.position, d.created_at`),
   ).map(row => ({ id: row.id, name: row.name, templateKey: row.template_key }));
 }

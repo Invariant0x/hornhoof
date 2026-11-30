@@ -21,6 +21,7 @@ import { companyFolder, isServerComputer, issueTicket } from '../network/join.js
 import { seenAccess } from '../computer/seen.js';
 import { replicasOf } from '../copies/measured.js';
 import { areaOf } from '../files/area.js';
+import { seats } from '../files/place.js';
 import { askMove, cancelMove, moveView } from '../copies/move.js';
 import { setPriority } from '../copies/priority.js';
 import { askCopyRetry } from '../copies/retry.js';
@@ -354,10 +355,11 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       ? new Map((await db.select({ id: agents.id, name: agents.name }).from(agents).where(and(eq(agents.companyId, me.companyId), inArray(agents.id, copyAgentIds)))).map(r => [r.id, r.name]))
       : new Map<string, string>();
     /* The departments each machine works for, those this person may tick on a card of theirs, and those of the company
-       that no machine works for, for someone who sees it all. */
+       that no machine keeping files works for, for someone who sees it all. */
     const worksFor = await departmentsOfMachines(db, me.companyId);
     const tickable = (await departmentsHad(db, me)).map(d => ({ id: d.id, name: d.name, templateKey: d.templateKey }));
-    const unserved = me.scopeKind === 'company' ? await departmentsWithoutMachine(db, me.companyId) : [];
+    const keeping = async () => (await seats(db, await ctx.files.machineId(db))).filter(seat => seat.fit).map(seat => seat.id);
+    const unserved = me.scopeKind === 'company' ? await departmentsWithoutMachine(db, me.companyId, await keeping()) : [];
     const copyNamesOf = (copies: { agent: string }[] | undefined) => {
       const entries = (copies ?? []).flatMap(c => (knownCopyAgents.has(c.agent) ? [[c.agent, knownCopyAgents.get(c.agent)!] as const] : []));
       return entries.length ? { copyNames: Object.fromEntries(entries) } : {};

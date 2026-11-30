@@ -150,6 +150,33 @@ describe('the departments a machine works for', () => {
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'PATCH').at(-1)).toEqual({ method: 'PATCH', path: '/api/machines/m1', body: { departments: [] } }));
   });
 
+  it('keeps both of two quick ticks, sending them one after the other and reading the machines once both went', async () => {
+    const SUPPORT = { id: 'd3', name: 'Support', templateKey: null };
+    let answer = () => undefined as void;
+    const held = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const calls = lists({
+      'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING, SUPPORT], withoutMachine: [] }],
+      'PATCH /api/machines/m1': async () => {
+        await held;
+        return [200, { lendsTests: true }];
+      },
+    });
+    const user = userEvent.setup();
+    render(<Machines me={ME} />);
+    const box = (name: string) => within(settings('dev-laptop')).getByRole('checkbox', { name: `dev-laptop works for ${name}` }) as HTMLInputElement;
+    await openSettings('dev-laptop');
+    await user.click(box('Marketing'));
+    await user.click(box('Support'));
+    expect(['Sales', 'Marketing', 'Support'].map(name => box(name).checked)).toEqual([true, true, true]);
+    const patches = () => calls.filter(c => c.method === 'PATCH').map(c => c.body);
+    expect(patches()).toEqual([{ departments: ['d1', 'd2'] }]);
+    answer();
+    await vi.waitFor(() => expect(patches()).toEqual([{ departments: ['d1', 'd2'] }, { departments: ['d1', 'd2', 'd3'] }]));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/api/machines').length).toBe(2));
+  });
+
   it('says nothing of departments where the server names none', async () => {
     lists();
     render(<Machines me={ME} />);

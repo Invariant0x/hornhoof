@@ -478,6 +478,30 @@ describe('a busy worker that waits for its turn to install', () => {
     expect(await pickBuiltin(c.ctx, c.db, null, undefined, ours)).toBe(first!.machine);
   });
 
+  it("sends a department's key from the built-in node its work in progress is on to its department's machine while that node is to install", async () => {
+    const NODE_KEY = 'builtin-follow-key-0123456789abcdef';
+    const c = await company({ NODE_KEY });
+    const url = await listen(c.app);
+    onTestFinished(() => c.app.close());
+    const connect = async (name: string) => {
+      const id = await c.worker(name);
+      const machine = hashToken(name);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`);
+      onTestFinished(() => node.close());
+      node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
+      await until(() => c.ctx.hub.isReady(builtinOf(machine)));
+      return { id, machine };
+    };
+    const here = await connect('mac');
+    /* The one in the server order before the department's own, where the key would go without its department. */
+    const [other, theirs] = [await connect('box'), await connect('pad')].sort((a, b) => (a.machine < b.machine ? -1 : 1));
+    const ours = { machines: [theirs!.machine], stays: true };
+    expect(await pickBuiltin(c.ctx, c.db, here.machine, undefined, ours)).toBe(here.machine);
+    await c.ready(here.id);
+    expect(await pickBuiltin(c.ctx, c.db, here.machine)).toBe(other!.machine);
+    expect(await pickBuiltin(c.ctx, c.db, here.machine, undefined, ours)).toBe(theirs!.machine);
+  });
+
   /* As on 16.11: the MacBook had the build from 10:01 and installed it at 14:02, as a turn always ran there. */
   it('takes no new turn while it waits, and hears its turn once the turns that run there ended', async () => {
     const m = await busyWorker();
