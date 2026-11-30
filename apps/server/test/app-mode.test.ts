@@ -748,14 +748,14 @@ describe('the app behind a keeper', () => {
     const { app, say, reaches } = await appWithKeeper('lead');
     const url = await listen(app);
     const node = await connectNode(url, NODE_KEY);
-    let closed: number | null = null;
-    void node.closed.then(code => (closed = code));
     say('read');
     await reaches('read');
     say('lead');
     await reaches('lead');
-    await new Promise(done => setTimeout(done, 200));
-    expect(closed).toBeNull();
+    /* A ping goes after whatever the server sent at the change to read: its pong comes after a close sent then. */
+    const answer = Promise.race([new Promise<'pong'>(done => node.ws.once('pong', () => done('pong'))), node.closed]);
+    node.ws.ping();
+    expect(await answer).toBe('pong');
     expect(node.ws.readyState).toBe(WebSocket.OPEN);
   });
 

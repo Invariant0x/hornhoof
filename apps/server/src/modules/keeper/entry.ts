@@ -2,7 +2,7 @@ import type { Term } from '../../db/net.js';
 import { parseBeat, type Beats, type Stance } from './beats.js';
 import type { Clocks } from './lease.js';
 import { reasonOf } from './machine-keys.js';
-import { above, nextEntryStep, nextWindow, NO_WINDOW, UNREACHED_MS, type EntrySample, type Kept, type Poll, type Window } from './takeover-step.js';
+import { above, KEPT_MS, nextEntryStep, nextWindow, NO_WINDOW, UNREACHED_MS, type EntrySample, type Kept, type Poll, type Window } from './takeover-step.js';
 
 /* How a keeper that would lead and holds no lease comes back in, once another machine holds a copy that finished: it
    never takes a term on its own word. Each second it looks at the company's name at hornhoof.org and at what the
@@ -105,6 +105,7 @@ export class Reentry {
 
   /* One look, each second. With a lease held, or while no proof is needed, there is nothing to come back to. */
   async tick(): Promise<void> {
+    this.letKeptGoInTime();
     if (this.working || this.followed) return;
     if (this.opts.idle() || this.opts.needed() !== true) {
       this.kept = null;
@@ -119,6 +120,17 @@ export class Reentry {
     } finally {
       this.working = false;
     }
+  }
+
+  /* The link client of the lease that ended runs on for a lease at most, though a look fails or never ends meanwhile, as
+     while its database does not answer: past that it holds the name without a term, and keeps a copy from taking over. */
+  private letKeptGoInTime(): void {
+    if (!this.kept || this.clocks().mono - this.kept.since < KEPT_MS) return;
+    this.kept = null;
+    this.opts.tunnel.stop();
+    this.registering = null;
+    this.shut();
+    this.say("No new term came in time: this machine's link client stops, and it comes back in as before.");
   }
 
   /* The window starts over. What is known of the relay's start stays: only a relay that started again is new. */

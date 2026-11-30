@@ -20,7 +20,7 @@ function keeper() {
   const said = {
     now: 0, needed: true as boolean | null, idle: false, own: TERM as Term | null, b: B as string | null, flag: false, client: CLIENT as string | null, runs: false, made: null as number | null,
     route: { state: 'held', client: CLIENT, generation: 7 } as { state: 'held' | 'empty'; client: string | null; generation: number } | 'unknown' | 'none',
-    health: { up: true, relayStarted: 100 }, promise: null as Beat['stance'] | 'silent' | null, followFails: false,
+    health: { up: true, relayStarted: 100 }, promise: null as Beat['stance'] | 'silent' | null, followFails: false, ownFails: false,
   };
   const answers = new Map<string, Heard>();
   const lasts = new Map<string, Heard>();
@@ -29,7 +29,11 @@ function keeper() {
   const lines: string[] = [];
   const beat = (machine: string, stance: Beat['stance']): Beat => ({ machine, host: 'mac', stance, number: 2, reach: null, ready: true, full: false });
   const it = new Reentry({
-    self: A, needed: () => said.needed, idle: () => said.idle, ownTerm: async () => said.own,
+    self: A, needed: () => said.needed, idle: () => said.idle,
+    ownTerm: async () => {
+      if (said.ownFails) throw new Error('the database did not answer in time');
+      return said.own;
+    },
     beats: { all: () => lasts, answer: id => answers.get(id) ?? null },
     b: () => said.b,
     ask: async (_networkId, term) => {
@@ -366,6 +370,15 @@ describe('the way back on the registration it kept', () => {
     expect([k.did, k.it.entry(), k.it.keeps()]).toEqual([[], null, true]);
     await k.seconds(1);
     expect([k.did, k.it.keeps()]).toEqual([['tunnel stop'], false]);
+  });
+
+  it('stops its client when no new term came within a lease, while its database could not be read', async () => {
+    const k = kept();
+    k.said.ownFails = true;
+    await k.seconds(9);
+    expect([k.did, k.it.entry(), k.it.keeps()]).toEqual([[], null, true]);
+    await k.seconds(1);
+    expect([k.did, k.it.entry(), k.it.keeps()]).toEqual([['tunnel stop'], null, false]);
   });
 
   it('forgets what it kept once it holds a lease again or no proof is needed', async () => {
