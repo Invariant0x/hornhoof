@@ -152,7 +152,7 @@ const TurnkeyInput = z.strictObject({
 });
 
 const TurnItem = z.object({ department: z.uuid().optional().describe('Its department; a head may leave it out.'), product: z.uuid().optional(), title: Title, brief: Brief, body: Body, workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: z.boolean().optional().describe('Marks this work and its child tasks urgent. Urgent work takes no slot and waits for none: it goes past the queue, to the department\'s hotfix lane.'), small: z.boolean().optional().describe('One place, a clear result: a small addition of the same product may join a running slot of the department\'s turn instead of waiting in the queue.'), askedBy: z.uuid().optional().describe('Orchestrator only: the person whose request this work carries out, as company lists people. It is shown as who asked, goes down the whole tree, and puts the work in that person\'s own list. Name it only for a person\'s request; leave it out for work you started yourself.'), ...TrackerFields });
-const Turn = z.number().int().positive().describe('The turn number, like 2.');
+const Turn = z.number().int().positive().describe('The turn number, like 2. Each department numbers its own turns.');
 /* The tools an agent gets for tasks, by its kind. Each one checks that the task is the agent's to move. */
 export function registerTaskTools(server: McpServer, ctx: Ctx, job: ToolJob): void {
   new TaskTools(server, ctx, job).register();
@@ -637,7 +637,7 @@ class TaskTools {
         description:
           'How the pipeline went in a turn, for the company and by department: time from giving a task out to accepting it, the critical path apart from agent time, stages, agent turns with how many a task took and the share of the orchestrator, heads and Operations, waits by reason, returns, failures, interrupted turns, numbers by kind of task and test times, naming the files over 30 s and the tests over 1 s, the time budget of the testing policy. ' +
           "Each number comes with the previous turn and the baseline turn of the same department and its change in percent. By default the running turn of the department named, else its last that ran. A department with described false has no description to take its own numbers from.",
-        inputSchema: { turn: Turn.optional(), department: z.uuid().optional().describe('The department whose turn to read when no turn is named.') },
+        inputSchema: { turn: Turn.optional(), department: z.uuid().optional().describe('The id of the department whose turn to read. Needed with a number several departments share.') },
       },
       async ({ turn, department }) => this.run(async () => {
         const report = await pipelineReport(this.db, this.job.companyId, turn, department, this.ctx.files);
@@ -689,10 +689,10 @@ class TaskTools {
   private registerEditTurn(): void {
     this.server.registerTool(
       'edit_turn',
-      { description: (this.boss ? "Gives a department's open turn" : "Gives your department's open turn") + ' a new title or main point: what its release brings, in words people read.', inputSchema: { turn: Turn, title: z.string().max(80).optional(), goal: z.string().max(600).optional() } },
+      { description: (this.boss ? "Gives a department's open turn" : "Gives your department's open turn") + ' a new title or main point: what its release brings, in words people read.', inputSchema: { turn: Turn, department: z.uuid().optional().describe('The id of the department whose turn it is, where departments share the number.'), title: z.string().max(80).optional(), goal: z.string().max(600).optional() } },
       async input =>
         this.run(async () => {
-          const turn = await editTurn(this.ctx, this.job.companyId, input.turn, input, await this.turnScope());
+          const turn = await editTurn(this.ctx, this.job.companyId, input.turn, input, await this.turnScope(), input.department);
           return { text: `${turnName(turn)} now reads: ${turn.goal}` };
         }),
     );
