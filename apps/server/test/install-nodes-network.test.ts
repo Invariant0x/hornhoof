@@ -148,6 +148,20 @@ describe('the network a computer\'s nodes share with their front', () => {
     for (const taken of ['10.200.2.0/24', '10.200.3.0/24']) expect(cidrsOverlap(subnet, taken)).toBe(false);
   });
 
+  /* An update that wrote its subnet down and never made the network, while another company's updater took the same range
+     and made its own: the next update takes a free one, or it would fail on that range every time. */
+  it('takes a free subnet at an update when the one its settings name was never made and another network holds it', () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const folder = olderCore(computer);
+    writeFileSync(join(folder, '.env'), `${readFileSync(join(folder, '.env'), 'utf8')}HORNHOOF_NODES_SUBNET=10.200.2.0/24\n`);
+    const run = coreUpdate(computer, folder, { STUB_DOCKER_NETWORKS: `${OLDER_NETWORKS} n-home|hornhoof-home_nodes|hornhoof-home|10.200.2.0/24,|false||subnets` });
+    expect(run.code, run.out).toBe(0);
+    const subnet = computer.dotEnv('hornhoof-qwerty').HORNHOOF_NODES_SUBNET!;
+    expect(cidrsOverlap(subnet, '10.200.2.0/24')).toBe(false);
+    disjoint(SUBNETS.map(key => computer.dotEnv('hornhoof-qwerty')[key]!));
+    expect(computer.networks()).toContainEqual(expect.objectContaining({ name: 'hornhoof-qwerty_nodes', subnet }));
+  });
+
   it('keeps the subnet it has, and remakes no network, when the installer runs again', () => {
     const computer = makeComputer(LAN_ADDR_A, `${LAN_ROUTE_A}\n10.200.2.0/24 dev wg0 proto kernel scope link src 10.200.2.5`);
     const join_ = () => computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });

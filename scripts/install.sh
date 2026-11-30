@@ -2207,8 +2207,10 @@ choose_subnets() {
     ) || fail "No free Docker subnet for Hornhoof that avoids other Docker projects."
     CHOSEN_DEFAULT_SUBNET=${pair%% *}
     CHOSEN_INTERNAL_SUBNET=${pair#* }
-    # A network the project has none of yet also stays clear of the addresses the computer is known by.
-    choose_nodes_subnet "$kept_nodes" 1 "$(
+    # The subnet of the nodes' network the project has stays, as compose cannot make that network again under its nodes.
+    # One the settings name for a network an earlier run never made is kept only while it is free: another network may
+    # hold it by now. A network the project has none of yet also stays clear of the addresses the computer is known by.
+    choose_nodes_subnet "$kept_nodes" "${LIVE_NODES_SUBNET:+1}" "$(
       printf '%s\n' "$OTHER_DOCKER_CIDRS"
       reserved_other_cidrs "$subnets_list"
       known_addresses
