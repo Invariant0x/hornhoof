@@ -133,7 +133,8 @@ describe('Tree plates', () => {
 });
 
 describe('Tree hints', () => {
-  it.each(['circle.hit', '.lchip, .dept-chip .schip'])('gives no hint of a line or a dot while the card opened from %s is open', async opener => {
+  /* A dot, an employee's chip and the trunk's chip each open the card. */
+  it.each(['circle.hit', '.dept-chip .schip', '.lchip'])('gives no hint of a line or a dot while the card opened from %s is open', async opener => {
     const user = userEvent.setup(), world = show();
     const targets = () => [...world.querySelectorAll('svg[role="group"] [role="button"]')];
     const hints = () => targets().map(target => target.querySelector('title')?.textContent ?? null);
