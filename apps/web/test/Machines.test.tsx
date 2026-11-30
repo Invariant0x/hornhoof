@@ -1434,6 +1434,30 @@ describe('Machines', () => {
   });
 });
 
+describe('a machine whose reports stopped', () => {
+  const longAgo = () => new Date(Date.now() - 6 * DAY).toISOString();
+
+  it.each([
+    ['en', 'No report, last one 6 days ago'],
+    ['ru', 'Нет отчета, последний был 6 дней назад'],
+  ])('is marked in its row and on its card in %s with how long ago the last one came', async (language, mark) => {
+    localStorage.setItem('hh-lang', language);
+    lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, silentSince: longAgo() }, { ...MACHINES[1]!, silentSince: null }], builtin: BUILTIN }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(within(await openCard('dev-laptop')).getByText(mark)).toBeInTheDocument();
+    /* The row that holds the open card is named by it too: the machine's own row carries the name itself. */
+    const row = screen.getAllByRole('row', { name: 'dev-laptop' }).find(one => one.getAttribute('aria-label') === 'dev-laptop')!;
+    expect(within(row).getByText(mark)).toBeInTheDocument();
+    expect(screen.getAllByText(mark)).toHaveLength(2);
+  });
+
+  it("is marked on the server's own card", async () => {
+    lists({}, { ...BUILTIN, silentSince: longAgo() });
+    render(<Machines me={ME} />);
+    expect(within(await openCard('Built-in node')).getByText('No report, last one 6 days ago')).toBeInTheDocument();
+  });
+});
+
 describe("each machine's place in the company's network", () => {
   const SERVER_BOX = { ...MACHINES[1]!, id: 'm3', hostname: 'debian', owner: { id: 'p1', name: 'Ivan' }, online: true };
   const WORKER = { ...MACHINES[0]!, core: { webPort: 8081, path: 'relay' as const }, needsCore: false };
