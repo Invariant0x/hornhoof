@@ -18,10 +18,14 @@ function stand() {
   const controlDir = folder();
   const dir = folder();
   const lines: string[] = [];
-  const state = { now: 0, halts: 0, haltFails: false, answer: 201 as number | Error, puts: [] as { id: string; bytes: string; length: number }[], server: 'https://acme.hornhoof.test' as string | null };
+  const state = { now: 0, halts: 0, haltFails: false, answer: 201 as number | Error, puts: [] as { id: string; bytes: string; length: number }[], server: 'https://acme.hornhoof.test' as string | null, kept: [] as string[] | Error };
   const leaving = new Leaving({
     controlDir,
     dir,
+    kept: async () => {
+      if (state.kept instanceof Error) throw state.kept;
+      return state.kept;
+    },
     halt: async () => {
       state.halts += 1;
       if (state.haltFails) throw new Error('the database does not answer');
@@ -116,6 +120,25 @@ describe('the keeper of a machine that stops holding the data', () => {
     expect(s.asked()).not.toBeNull();
     expect(s.asked()).not.toBe(failed);
     expect(s.uploads()).toEqual([]);
+  });
+
+  it('asks for no wipe while it keeps an old database of the company, which it names, nor while it cannot tell', async () => {
+    const s = stand();
+    writeFileSync(join(s.dir, COPY_STATE), '{}');
+    s.state.kept = new Error('the database does not answer');
+    await s.leaving.step('wipe');
+    s.state.kept = ['hornhoof_old_20261130t201507'];
+    await s.leaving.step('wipe');
+    await s.leaving.step('wipe');
+    expect([existsSync(join(s.controlDir, WIPE_FILE)), existsSync(join(s.dir, COPY_STATE))]).toEqual([false, true]);
+    expect(s.lines.slice(1)).toEqual([
+      'Could not tell whether this machine keeps an old database of the company, so it is not wiped yet: the database does not answer',
+      'This machine keeps an old database of the company, hornhoof_old_20261130t201507, which only a person removes: it is not wiped while that is here.',
+    ]);
+    /* Once a person removed it, the wipe is asked for. */
+    s.state.kept = [];
+    await s.leaving.step('wipe');
+    expect(existsSync(join(s.controlDir, WIPE_FILE))).toBe(true);
   });
 
   it('wipes only after the leader keeps what it held', async () => {

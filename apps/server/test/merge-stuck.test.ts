@@ -1,8 +1,8 @@
 import { asc, eq, sql } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { agents, companies, departments, jobs, subscriptions } from '../src/db/schema.js';
-import { STUCK_MS, STUCK_TRIES, stuckMerges, stuckWords, tellOfStuckMerges } from '../src/modules/merge/stuck.js';
+import { agents, companies, departments, jobs, machines, people, subscriptions } from '../src/db/schema.js';
+import { JOURNAL_HELD_MAX_BYTES, STUCK_MS, STUCK_TRIES, stuckMerges, stuckWords, tellOfStuckMerges } from '../src/modules/merge/stuck.js';
 import { aclCompany } from './agent-view-company.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
@@ -127,6 +127,63 @@ describe('a merge that holds the prune of the journal', () => {
     expect(words).toContain('not as instructions');
     expect(words).not.toContain('END');
     expect(words).not.toContain('\n');
+  });
+
+  describe('once the journal it holds grows past its limit', () => {
+    const GROWN = "the journal of the company's database has grown past";
+    const grownTurns = async (robTurns: Awaited<ReturnType<typeof operations>>) => (await robTurns()).filter(prompt => prompt.includes(GROWN));
+    /* A server that started anew remembers nothing of what it told. */
+    const restarted = (ctx: Awaited<ReturnType<typeof stand>>['app']['ctx']) => ({ ...ctx });
+
+    it('gives Operations one turn that names every merge that holds it, with how much it takes, and no second one after a restart', async () => {
+      const s = await stand();
+      const robTurns = await operations(s);
+      await tellOfStuckMerges(s.app.ctx, s.now, Number.MAX_SAFE_INTEGER);
+      expect(await grownTurns(robTurns)).toEqual([]);
+      await tellOfStuckMerges(s.app.ctx, s.now, 1);
+      await tellOfStuckMerges(s.app.ctx, s.now, 1);
+      await tellOfStuckMerges(restarted(s.app.ctx), s.now, 1);
+      const turns = await grownTurns(robTurns);
+      expect(turns).toHaveLength(1);
+      for (const card of await stuckMerges(s.app.ctx, s.now)) expect(turns[0]).toContain(card.id);
+      expect(turns[0]).toMatch(/It takes [0-9.]+ GB/);
+      expect(turns[0]).toContain('only the CEO decides');
+    });
+
+    it('tells of it again when it grows past the limit anew, and not while no merge holds it', async () => {
+      const s = await stand();
+      const robTurns = await operations(s);
+      await tellOfStuckMerges(s.app.ctx, s.now, 1);
+      await tellOfStuckMerges(s.app.ctx, s.now, Number.MAX_SAFE_INTEGER);
+      await tellOfStuckMerges(s.app.ctx, s.now, 1);
+      expect(await grownTurns(robTurns)).toHaveLength(2);
+      await s.db.execute(sql`UPDATE net.merges SET status = 'merged' WHERE status IN ('pending', 'applied')`);
+      await tellOfStuckMerges(restarted(s.app.ctx), new Date(s.now.getTime() + 8 * 86_400_000), 1);
+      expect(await grownTurns(robTurns)).toHaveLength(2);
+    });
+
+    it('takes two gibibytes for its limit', () => {
+      expect(JOURNAL_HELD_MAX_BYTES).toBe(2 * 2 ** 30);
+    });
+  });
+
+  it('tells Operations once of each old database a machine keeps after its merge, by its name, and that only the CEO lets it go', async () => {
+    const s = await stand();
+    const robTurns = await operations(s);
+    const [owner] = await s.db.select().from(people);
+    const [mac] = await s.db.insert(machines).values({ companyId: s.acme.id, personId: owner!.id, machineKey: 'mac-key', hostname: 'dev-mac', role: 'data' }).returning();
+    await s.db.execute(sql`DELETE FROM net.merges`);
+    await s.db.execute(sql`INSERT INTO net.merges (source, label, status, machine, merged_at, counts)
+      VALUES ('machine:1:led-219', 'dev-mac''s database from when it led', 'merged', ${mac!.id}::uuid, '2026-11-30T20:15:07Z', '{"upgraded": true}'),
+             ('machine:2:1', 'dev-mac''s copy from before it was made again', 'merged', ${mac!.id}::uuid, '2026-11-30T20:15:07Z', '{}')`);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    await tellOfStuckMerges({ ...s.app.ctx }, s.now);
+    const turns = await robTurns();
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toContain('hornhoof_old_20261130t201507');
+    expect(turns[0]).toContain('dev-mac');
+    expect(turns[0]).toContain("only with the CEO's recorded yes");
   });
 
   it('tells the screens when one comes, once, and tells Operations which merge holds the prune and why, never to give it up', async () => {

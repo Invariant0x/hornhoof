@@ -451,6 +451,46 @@ describe('the maker of a copy', () => {
     expect([[...s.databases.keys()], s.databases.get('hornhoof')!.led, s.saving.forgot]).toEqual([['hornhoof'], false, 1]);
   });
 
+  /* A copy whose database that led waits beside its new one, which is whole. */
+  async function ledAndRemade() {
+    const s = stand();
+    s.saving.on = true;
+    s.saving.done = true;
+    Object.assign(s.databases.get('hornhoof')!, { tables: true, led: true });
+    const maker = s.maker();
+    await maker.tick(ORDER);
+    await remade(s, maker);
+    await maker.tick({ ...ORDER });
+    return { s, maker };
+  }
+
+  it('puts its new copy in place and keeps the database that led under the name the leader gives, when the leader says it stays', async () => {
+    const { s, maker } = await ledAndRemade();
+    const kept: CopyOrder = { ...ORDER, old: 'waiting', keepOld: '20261130t201507' };
+    await maker.tick(kept);
+    s.later(2000);
+    for (let ticks = 0; ticks < 8; ticks++) await maker.tick(kept);
+    expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
+    expect([...s.databases.keys()].sort()).toEqual(['hornhoof', 'hornhoof_old_20261130t201507']);
+    expect(s.databases.get('hornhoof_old_20261130t201507')!.led).toBe(true);
+    expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
+    expect(s.state.lines.filter(line => line.includes('hornhoof_old_20261130t201507'))).toEqual([
+      "This machine's old database of the company stays here as hornhoof_old_20261130t201507: the company server merged it after bringing it up to its own schema, and nothing removes it without a person.",
+    ]);
+  });
+
+  /* A keeper of a build before reads no keepOld: what reaches it of such an order is that the old database still waits. */
+  it('leaves everything as it is on a keeper that knows nothing of keeping an old database', async () => {
+    const { s, maker } = await ledAndRemade();
+    const before = [...s.databases.keys()].sort();
+    for (let ticks = 0; ticks < 8; ticks++) {
+      await maker.tick({ ...ORDER, old: 'waiting' });
+      s.later(2000);
+    }
+    expect([[...s.databases.keys()].sort(), s.kept().swap]).toEqual([before, null]);
+    expect(s.run.filter(line => /DROP DATABASE|ALTER DATABASE/.test(line))).toEqual([]);
+  });
+
   it('skips saving immediately when the leader already holds everything, and reports why saving waits', async () => {
     const s = stand();
     Object.assign(s.databases.get('hornhoof')!, { tables: true, led: true });
