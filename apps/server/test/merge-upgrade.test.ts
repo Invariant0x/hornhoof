@@ -12,12 +12,14 @@ import { AFTER_MIGRATIONS, BEFORE_MIGRATIONS } from '../src/db/net.js';
 import { attachments, machines } from '../src/db/schema.js';
 import { copyOrder } from '../src/modules/copies/slots.js';
 import { writeKeeperState } from '../src/modules/keeper/state.js';
+import { loadConfig } from '../src/config.js';
 import { Merger } from '../src/modules/merge/merger.js';
 import type { MergeSource } from '../src/modules/merge/source.js';
-import type { Workbenches } from '../src/modules/merge/upgrade.js';
+import { postgresWorkbenches, type Workbenches } from '../src/modules/merge/upgrade.js';
 import { sha256Of } from './files-fixture.js';
 import { asTestDb, freshPglite } from './helpers-db.js';
 import { appOn, ownDatabases } from './helpers.js';
+import { TEST_SECRET } from './helpers-basic.js';
 import { forkOf, pgliteSource } from './merge-fixture.js';
 import { migrationsBefore } from './migrations-before.js';
 import { ENDLESS_LEASE } from './prepare-environment.js';
@@ -195,5 +197,29 @@ describe('the old database of a copy whose schema is older than the server', () 
     expect(merge.status).toBe('pending');
     expect(merge.error).toMatch(said);
     expect(s.benches.made).toEqual([]);
+  });
+});
+
+describe("the working copies on the leader's own Postgres", () => {
+  it('are made under the name of their merge, in place of one left of it, and only they are swept', async () => {
+    const client = await freshPglite();
+    onTestFinished(() => client.close());
+    const db = drizzle(client) as unknown as Db;
+    const benches = postgresWorkbenches(db, loadConfig({ HORNHOOF_SECRET: TEST_SECRET, DATABASE_URL: 'postgresql://localhost/hornhoof' }));
+    const there = async () => (await client.query<{ name: string }>("SELECT datname AS name FROM pg_database WHERE datname LIKE 'hornhoof_merge_%' ORDER BY datname")).rows.map(row => row.name);
+    const merge = randomUUID();
+    const own = `hornhoof_merge_${merge.replaceAll('-', '')}`;
+    await benches.make(merge);
+    const again = await benches.make(merge);
+    expect(await there()).toEqual([own]);
+    await again.drop();
+    expect(await there()).toEqual([]);
+    await benches.make(merge);
+    /* A database whose name no working copy has is not one, whatever it begins with. */
+    await client.exec('CREATE DATABASE hornhoof_merge_by_hand');
+    await benches.sweep();
+    expect(await there()).toEqual(['hornhoof_merge_by_hand']);
+    await expect(benches.make('by-hand')).rejects.toThrow('This is not a working copy of a merge.');
+    await expect(postgresWorkbenches(db, loadConfig({ HORNHOOF_SECRET: TEST_SECRET })).make(merge)).rejects.toThrow('no database address');
   });
 });
