@@ -78,6 +78,20 @@ describe('the node image', () => {
     expect(layer).toMatch(/&& unzip -v(?:\s|$)/);
   });
 
+  it('carries pstree, ffmpeg and numpy, and fails the build when one does not run', () => {
+    for (const name of ['psmisc', 'ffmpeg', 'python3-numpy']) expect(installed).toContain(name);
+    const layer = runtime.slice(runtime.indexOf('RUN apt-get update'), runtime.indexOf('\nCOPY --from=quality'));
+    for (const command of ['pstree --version', 'ffmpeg -version']) expect(layer).toContain(`&& ${command} `);
+  });
+
+  it("gives Python the node's own Playwright version and fails the build when its browser builds differ", () => {
+    expect(runtime).toContain('COPY --from=manifests /playwright-version /tmp/playwright-version');
+    expect(runtime).toContain('"playwright==$(cat /tmp/playwright-version)" greenlet==3.5.6 pyee==13.0.1 typing-extensions==4.16.0 imageio-ffmpeg==0.6.0');
+    expect(runtime).toContain("python3 -c 'import imageio_ffmpeg, numpy, PIL, playwright.sync_api'");
+    expect(runtime).toContain('assert ours == theirs, (ours, theirs)');
+    expect(runtime.indexOf('assert ours == theirs')).toBeLessThan(runtime.indexOf('USER node'));
+  });
+
   it('installs zip beside unzip, and PyYAML, pip and pytest for Python, and fails the build if any of them does not run', () => {
     for (const name of ['zip', 'python3-yaml', 'python3-pip', 'python3-pytest']) expect(installed).toContain(name);
     const layer = runtime.slice(runtime.indexOf('RUN apt-get update'), runtime.indexOf('\nCOPY --from=quality'));

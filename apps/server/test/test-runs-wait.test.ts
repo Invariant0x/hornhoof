@@ -177,6 +177,18 @@ describe('a run that ends while the one who started it waits', () => {
     await endedOnce(c, /Work run 1 failed[\s\S]*its machine went offline/);
   });
 
+  it('tells the head once of a run that has waited half an hour for a machine, before it ends unserved', async () => {
+    const c = await company();
+    await waitingOn(c, RUN_TOOLS[0]);
+    const alarms = async () => (await c.db.select(only(agentEvents, 'data')).from(agentEvents).where(and(eq(agentEvents.agentId, c.head.id), eq(agentEvents.kind, 'message'))))
+      .map(row => row.data as { silentJob?: string; text: string }).filter(data => data.silentJob?.startsWith('run-queue:'));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 29 * 60_000));
+    expect(await alarms()).toEqual([]);
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 31 * 60_000));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 40 * 60_000));
+    expect(await alarms()).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Hornhoof: Test run 1 of task #\d+ has waited for a machine since .+ UTC\. A part that waits 2 hours ends unserved\./) })]);
+  });
+
   it('wakes the agent when a test run was lost as often as it may be', async () => {
     const c = await company();
     const ivan = await c.machine(c.ceo, 'dev-mac');

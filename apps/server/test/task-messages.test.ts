@@ -311,6 +311,21 @@ describe('task messages reach their recipient', () => {
       expect((await c.jobOf(queued!.id)).status).toBe('running');
     });
 
+    it('keeps a message the database broke off, and sends it once when its sender sends the same words again', async () => {
+      const c = await messaging();
+      const head = await c.run(c.head.id);
+      await c.run(c.agent.id);
+      /* The database ends the transaction the delivery needs, once. */
+      c.sent.mockImplementationOnce(() => { throw Object.assign(new Error('Failed query'), { code: '25P04' }); });
+      const broken = await send(head.client, c.agent.id, 'Did the build pass?');
+      const line = `Not delivered: reason database_unconfirmed, recipient ${c.agent.id}, task none.`;
+      expect([broken.isError, broken.content[0]!.text]).toEqual([true, `The database broke off before Hornhoof could confirm that the message went. Send the same words again now, in this turn: they go once.\n${line}`]);
+      expect(await undeliveredBy(c, c.head.id)).toEqual([{ jobId: head.job.id, data: { ok: false, summary: line, undelivered: { reason: 'database_unconfirmed', recipient: c.agent.id, task: null } } }]);
+      const again = await send(head.client, c.agent.id, 'Did the build pass?');
+      expect([again.isError, again.content[0]!.text]).toEqual([undefined, 'Sent to Bruno.']);
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Did the build pass?']);
+    });
+
     it.each([{ bound: true }, { bound: false }])('sends a message once when its sender repeats it in the same turn: %j', async ({ bound }) => {
       const c = await messaging();
       const task = await c.task();
@@ -382,7 +397,7 @@ describe('task messages reach their recipient', () => {
       await atLimit(c);
       const result = await send(head.client, c.agent.id, 'At the limit.');
       const line = `Not delivered: reason plan_at_limit, recipient ${c.agent.id}, task none.`;
-      expect([result.isError, result.content[0]!.text]).toEqual([true, `The message did not reach the employee. Check its window and try again.\n${line}`]);
+      expect([result.isError, result.content[0]!.text]).toEqual([true, `The message did not reach the employee. Check its window and try again.\nIts plan cannot run it now: do not send this again yet. Put the words in a comment on a task it sees.\n${line}`]);
       expect((await c.turnsOf()).filter(j => j.status === 'queued')).toEqual([]);
       /* The turn it would have been, as a failure collector reads it. */
       expect((await c.turnsOf()).filter(j => j.status === 'failed')).toEqual([expect.objectContaining({ error: 'message_not_delivered', result: line })]);
@@ -398,7 +413,7 @@ describe('task messages reach their recipient', () => {
       await pastShare(c);
       const result = await send(head.client, c.agent.id, 'Past the share.', task.number);
       expect(result.isError).toBe(true);
-      expect(result.content[0]!.text).toContain(`\nNot delivered: reason plan_budget, recipient ${c.agent.id}, task #${task.number}.`);
+      expect(result.content[0]!.text).toContain(`\nIts plan cannot run it now: do not send this again yet. Put the words in a comment on a task it sees.\nNot delivered: reason plan_budget, recipient ${c.agent.id}, task #${task.number}.`);
       expect((await c.turnsOf()).filter(j => j.status === 'queued')).toEqual([]);
     });
 
