@@ -8,6 +8,11 @@ import { company, nextOf } from './test-runs-company.js';
 
 type Company = Awaited<ReturnType<typeof company>>;
 
+/* The node's ask for its log, or a failure at once when the tool answered without asking the node. */
+function askedOf(node: Parameters<typeof nextOf>[0], call: Promise<{ text: string }>) {
+  return Promise.race([nextOf(node, 'node.log.read'), call.then(r => Promise.reject(new Error(`The tool answered without asking the node: ${r.text}`)))]);
+}
+
 /* The orchestrator's running turn, which no person's words started, and its tools. */
 async function orchestrator(c: Company) {
   const [me] = await c.db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
@@ -79,7 +84,7 @@ describe('the orchestrator looks at Hornhoof from outside', () => {
     const kept = { at: '2026-11-30T19:00:00.000Z', container: `${name}-old-4242`, size: 5000 };
 
     const asked = call('logs', { node: name, saved: 1 });
-    const ask = await nextOf(box.node, 'node.log.read');
+    const ask = await askedOf(box.node, asked);
     expect(ask.saved).toEqual({ index: 1 });
     box.node.send({ type: 'node.log', requestId: ask.requestId, log: '', saved: { count: 2, log: { ...kept, from: 4000, text: 'Agent f7863b74 (claude): live words were not delivered: no turn is running.' } } });
     const read = await asked;
@@ -87,7 +92,7 @@ describe('the orchestrator looks at Hornhoof from outside', () => {
     for (const said of ['dev-mac', `${name}-old-4242`, '1 of 2', '2026-11-30T19:00:00.000Z', 'no turn is running', 'before: 4000']) expect(read.text).toContain(said);
 
     const back = call('logs', { node: box.nodeId, saved: 1, before: 4000 });
-    const again = await nextOf(box.node, 'node.log.read');
+    const again = await askedOf(box.node, back);
     expect(again.saved).toEqual({ index: 1, before: 4000 });
     box.node.send({ type: 'node.log', requestId: again.requestId, log: '', saved: { count: 2, log: { ...kept, from: 0, text: 'Node started at 2026-11-30T17:00:00.000Z.' } } });
     expect((await back).text).toContain('Node started at 2026-11-30T17:00:00.000Z.');
@@ -99,12 +104,12 @@ describe('the orchestrator looks at Hornhoof from outside', () => {
     const call = await orchestrator(c);
 
     const none = call('logs', { node: box.nodeId, saved: 3 });
-    const ask = await nextOf(box.node, 'node.log.read');
+    const ask = await askedOf(box.node, none);
     box.node.send({ type: 'node.log', requestId: ask.requestId, log: '', saved: { count: 1, log: null } });
     expect(await none).toMatchObject({ error: true, text: expect.stringContaining('keeps 1') });
 
     const old = call('logs', { node: box.nodeId, saved: 1 });
-    const asked = await nextOf(box.node, 'node.log.read');
+    const asked = await askedOf(box.node, old);
     box.node.send({ type: 'node.log', requestId: asked.requestId, log: 'Node started at 2026-11-16T10:00:00.000Z.' });
     const answer = await old;
     expect(answer.error).toBe(true);
