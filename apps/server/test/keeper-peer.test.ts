@@ -768,6 +768,35 @@ describe('the peer link in the keeper', () => {
     expect([lease.calls.filter(call => call.method === 'take').length, keeper.linkWanted()]).toEqual([taken, false]);
   });
 
+  it('reopens the route on the copy promise before taking a lease blocked by replication', async () => {
+    const c = await company();
+    const { now, step } = steppedClock();
+    const name: Name = { state: 'empty', client: OWN_CLIENT, generation: 7 };
+    const { proofs } = proving(now, { needed: true, link: 'silent', name });
+    const lease = fakeLease();
+    const relay = await fakeRelay();
+    const copy = { machine: '00000000-0000-4000-8000-000000000002', networkId: 'b0'.repeat(16) };
+    const { catalog } = syncCatalog(copy);
+    const { keeper } = await keeperBeside(c, await listening(c.app), folder(), { lease, now, proofs, sync: { catalog, relay: new Relay(relay.url) }, ...STEPPED });
+    const sync = keeper['sync']!;
+    vi.spyOn(sync, 'record').mockReturnValue({ state: 'on', copy: copy.networkId, generation: 7, epoch: 1, at: null });
+    vi.spyOn(sync, 'flag').mockReturnValue('copy');
+    const renewal = vi.spyOn(sync, 'renew').mockReturnValue(false);
+    const term = { number: 2, machine: MACHINE_ID, split: false };
+    vi.spyOn(keeper.beats(), 'answer').mockImplementation(() => ({
+      at: now().mono, sent: now(), beat: { machine: copy.networkId, host: 'copy', stance: { kind: 'follow', term }, number: 2, reach: null, ready: true, full: false },
+    }));
+    await step(2_000);
+    expect(lease.calls.filter(call => call.method === 'take')).toEqual([]);
+    expect(keeper.mode()).toBe('read');
+    expect(keeper.linkWanted()).toBe(true);
+    name.state = 'held';
+    name.generation++;
+    renewal.mockReturnValue(true);
+    await step(2_000);
+    expect(lease.calls.some(call => call.method === 'take')).toBe(true);
+  });
+
   it("comes back in through the relay's window, on a registration of its own", async () => {
     const c = await company();
     const { now, step, stepUntil } = steppedClock();
