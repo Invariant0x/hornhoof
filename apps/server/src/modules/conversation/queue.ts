@@ -37,20 +37,37 @@ import { repeatedTurn, UNHEARD_NOTE, type RepeatedTurn } from './turn-words.js';
 import { liveInputOf } from '../program-operator/input.js';
 import { queuedOperatorAssignment } from '../program-operator/recovered-input.js';
 import { inboxChanged, inboxModeOf, isMail, keepMail, takesInsteadOfTurn, unreadMail, type InboxStatus } from './inbox.js';
+import { whileLeading } from '../keeper/app-mode.js';
 /* How long after a plan's limit starts over its waiting turns go out, so the program sees the new limit. */
 const LIMIT_GRACE_MS = 5_000;
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
+type Wake = { at: string; timer: NodeJS.Timeout };
+
+/* The wakes of one app's pumps, which all end the moment the app leaves lead: an app whose timer sweeps drained writes no
+   turn after, as Operations may be taking a copy of its database. The minute round sets them again once it leads. */
+function wakesOf(ctx: Ctx): Map<string, Wake> {
+  const known = resets.get(ctx);
+  if (known) return known;
+  const wakes = new Map<string, Wake>();
+  resets.set(ctx, wakes);
+  ctx.mode.whenLeaving(() => {
+    for (const { timer } of wakes.values()) clearTimeout(timer);
+    wakes.clear();
+  });
+  return wakes;
+}
+
 function pumpAt(ctx: Ctx, agentId: string, at: string, grace = LIMIT_GRACE_MS): void {
-  const timers = resets.get(ctx) ?? new Map<string, { at: string; timer: NodeJS.Timeout }>();
-  resets.set(ctx, timers);
+  const timers = wakesOf(ctx);
   if (timers.get(agentId)?.at === at) return;
   clearTimeout(timers.get(agentId)?.timer);
   /* A timer holds at most about 24 days: a longer wait wakes once then and sets itself again. */
   const wait = Date.parse(at) - Date.now() + grace;
+  /* Judged when it comes: a wake set by a pump that was still on its way as the app left lead does nothing. */
+  const wake = whileLeading(ctx.mode, async () => (wait > LONGEST_TIMER_MS ? pumpAt(ctx, agentId, at, grace) : pump(ctx, agentId)));
   const timer = setTimeout(() => {
     timers.delete(agentId);
-    if (wait > LONGEST_TIMER_MS) return pumpAt(ctx, agentId, at, grace);
-    void pump(ctx, agentId).catch(() => {});
+    void wake().catch(() => {});
   }, Math.min(wait, LONGEST_TIMER_MS));
   timer.unref();
   timers.set(agentId, { at, timer });

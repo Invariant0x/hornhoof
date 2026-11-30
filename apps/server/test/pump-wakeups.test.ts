@@ -42,8 +42,10 @@ async function line(plan: 'limit' | 'spent' | 'free' = 'limit') {
   const timer = vi.spyOn(globalThis, 'setTimeout');
   const delays = () => timer.mock.calls.map(([, ms]) => ms ?? 0);
   const planned = () => delays().filter(ms => ms > MIN);
+  /* The timers behind planned(), to tell whether one was taken back. */
+  const wakes = () => timer.mock.calls.flatMap(([, ms], i) => ((ms ?? 0) > MIN ? [timer.mock.results[i]!.value as NodeJS.Timeout] : []));
   const [person] = await c.db.select().from(people).where(eq(people.companyId, c.companyId)).limit(1);
-  return { ...c, waiting, delays, planned, resetsAt, person: person! };
+  return { ...c, waiting, delays, planned, wakes, resetsAt, person: person! };
 }
 
 const inAnHour = (ms: number | undefined) => {
@@ -159,6 +161,44 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
       expect.objectContaining({ status: 'running', prompt: expect.stringContaining('share set for tasks') }),
     ]);
     expect(await c.jobOf(held.id)).toMatchObject({ status: 'queued' });
+  });
+
+  /* An app that left lead writes nothing more: Operations may be taking a copy of its database by then. */
+  describe('once the app has left lead', () => {
+    const planFree = (c: Awaited<ReturnType<typeof line>>) =>
+      c.db.update(subscriptions).set({ limits: { status: 'allowed', windows: [] }, limitsUpdatedAt: new Date() }).where(eq(subscriptions.id, c.sub.id));
+    const pastTheReset = () => vi.advanceTimersByTimeAsync(HOUR + LIMIT_GRACE_MS + MIN);
+
+    it('takes back the wake it set while leading, and the turn stays queued after the reset', async () => {
+      const c = await line('limit');
+      const retry = await c.waiting(new Date(Date.now() - 1000), { task: true });
+      await pump(c.ctx, c.agent.id);
+      inAnHour(c.planned().at(-1));
+      const [wake] = c.wakes();
+      const cleared = vi.spyOn(globalThis, 'clearTimeout');
+
+      await c.ctx.mode.stop();
+      expect(cleared).toHaveBeenCalledWith(wake);
+      /* The plan is free by now, so a wake that still came would send the turn. */
+      await planFree(c);
+      await pastTheReset();
+      await settle();
+      expect(await c.jobOf(retry.id)).toMatchObject({ status: 'queued' });
+    });
+
+    it('does nothing when a wake set by a pump that ran after leaving comes', async () => {
+      const c = await line('limit');
+      const retry = await c.waiting(new Date(Date.now() - 1000), { task: true });
+      await c.ctx.mode.stop();
+      /* A pump already on its way when the app left: it still sets its wake at the reset. */
+      await pump(c.ctx, c.agent.id);
+      inAnHour(c.planned().at(-1));
+
+      await planFree(c);
+      await pastTheReset();
+      await settle();
+      expect(await c.jobOf(retry.id)).toMatchObject({ status: 'queued' });
+    });
   });
 
   it('tells Operations of a hold once while its reset moves by milliseconds only, and again once it moves by minutes', async () => {
