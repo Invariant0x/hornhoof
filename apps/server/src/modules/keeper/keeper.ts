@@ -426,7 +426,11 @@ export class Keeper {
             const link = this.ownLink();
             return link ? linkClientId(link.name, networkId) : null;
           },
-          follow: proofs.follow,
+          /* Another machine leads: the app hears at once that this one is not on its way back, before the keeper goes. */
+          follow: async () => {
+            this.giveWord();
+            await proofs.follow();
+          },
           now: opts.now,
           log: opts.log,
         })
@@ -936,6 +940,14 @@ export class Keeper {
     return this.opts.proofs ? this.neededNow === false : (this.sync?.listed() ?? 0) === 0;
   }
 
+  /* Whether no other machine can lead before this one is back: its lease still stands or is not fenced yet, its link's
+     client runs on holding the company's name for its next term, or no other machine could lead at all. Never while it
+     hands the server over. */
+  private mayRejoin(): boolean {
+    if (this.hander?.holds()) return false;
+    return this.holder.holding() || (this.reentry?.keeps() ?? false) || this.sole();
+  }
+
   /* A lease of this machine ended. With another machine holding the data, the link's frpc stops for a while: the
      machine that holds the latest changes may take the company's name over meanwhile. Where none could, the company
      stays reached here while this machine takes its next term. */
@@ -1001,6 +1013,7 @@ export class Keeper {
       if (mode === 'lead') this.relayUp = null;
       writeKeeperState(dir, {
         mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
+        ...(mode === 'read' && this.mayRejoin() ? { rejoin: true } : {}),
         /* A machine that holds no lease and does not reach hornhoof.org is cut off: its app tells the agents so. */
         ...(this.relayUp === false ? { internet: false } : {}),
         /* How fast this machine sent to each of the others at its best in the last day, for the server order. */

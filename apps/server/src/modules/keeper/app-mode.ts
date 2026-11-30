@@ -3,8 +3,8 @@ import { loggable, modeRefusal, type ModeRefusal } from '../../errors.js';
 import { FRESH_MS, freshState, type KeeperState, type Mode } from './state.js';
 
 const CHECK_EVERY_MS = 1000;
-/* How long the app waits, once it left lead for read, for lead to come back before what may wait goes: a keeper that
-   takes its next term at once is back well within it. */
+/* How long the app waits, once it left lead for read with its keeper on the way back, for lead to come back before what
+   may wait goes: a keeper that takes its next term at once is back well within it. */
 export const REJOIN_MS = 10_000;
 
 type Hook = { enter: () => unknown; leave: () => unknown };
@@ -77,7 +77,7 @@ export class AppMode {
 
   private heard(word: KeeperState): void {
     this.heardAt = Date.parse(word.at);
-    this.change(word.mode);
+    this.change(word.mode, word.rejoin === true);
   }
 
   /* A keeper that stopped speaking renews no lease either, so the database refuses this app's changes within the same
@@ -104,14 +104,15 @@ export class AppMode {
     this.atLeaving.push(now);
   }
 
-  /* For what may wait out a short way back to lead, as the open sockets: it runs once the app left lead for read and is
-     not back within rejoinMs, and at once when it left lead for maintenance or off, or turns to either on its way back. */
+  /* For what may wait out a short way back to lead, as the open sockets: it runs once the app left lead for read with
+     its keeper on the way back and is not back within rejoinMs, and at once when it left lead any other way, or its
+     keeper no longer says it is on the way back, or the app turns to maintenance or off on its way back. */
   whenGone(work: () => unknown): void {
     this.atGone.push(work);
   }
 
-  /* Whether the app leads. Just after it left lead for read it waits, for what is left of rejoinMs, for lead to come
-     back, so work that came meanwhile is done then and not lost. */
+  /* Whether the app leads. Just after it left lead for read with its keeper on the way back it waits, for what is left
+     of rejoinMs, for lead to come back, so work that came meanwhile is done then and not lost. */
   async leads(): Promise<boolean> {
     if (this.mode === 'lead') return true;
     const way = this.wayBack;
@@ -119,9 +120,15 @@ export class AppMode {
     return new Promise<boolean>(done => way.waiting.push(done));
   }
 
-  private change(next: Mode): void {
+  /* rejoin: with read, the keeper said no other machine can lead before this one takes its next term. Only then do the
+     sockets and the work that came meanwhile wait for lead: a keeper that goes silent, or hands the server over, or
+     stops saying it, has them go at once, so nothing acts here while another machine may lead. */
+  private change(next: Mode, rejoin = false): void {
     const was = this.mode;
-    if (was === next) return;
+    if (was === next) {
+      if (this.wayBack && !rejoin) this.gone();
+      return;
+    }
     this.mode = next;
     this.opts.log(`Hornhoof now runs in ${next} mode.`);
     for (const hook of this.atChange) this.pending = this.pending.then(() => this.attempt('change', () => hook(was, next)));
@@ -130,7 +137,7 @@ export class AppMode {
       this.beginStay();
     } else if (was === 'lead') {
       this.endStay();
-      if (next === 'read') this.beginWayBack();
+      if (next === 'read' && rejoin) this.beginWayBack();
       else this.gone();
     } else if (this.wayBack) this.gone();
   }

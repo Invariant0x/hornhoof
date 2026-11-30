@@ -1028,9 +1028,10 @@ describe('the peer link in the keeper', () => {
     advance(11_000);
     await leaseRound(keeper);
     await waitForState(() => lines.some(line => line.startsWith('The lease ended')));
-    expect(readKeeperState(controlDir)?.mode).toBe('read');
+    /* It says its app is on the way back, as no other machine can lead while its client holds the name. */
+    expect(readKeeperState(controlDir)).toMatchObject({ mode: 'read', rejoin: true });
     renews.hold = true;
-    return { c, relay, lease, keeper, lines, database, followed, started: () => started };
+    return { c, relay, lease, keeper, lines, database, followed, controlDir, started: () => started };
   }
 
   it("keeps its link when the same machine takes the next term on the name it held, and its old term's writes stay cut off", async () => {
@@ -1052,7 +1053,7 @@ describe('the peer link in the keeper', () => {
   });
 
   it('stops its link and follows when another machine registered the name between the two terms', async () => {
-    const { relay, lease, keeper, followed } = await besideItsName();
+    const { relay, lease, keeper, followed, controlDir } = await besideItsName();
     relay.drop('acme');
     expect(relay.register('acme', linkClientId('acme', 'b0'.repeat(16)))).toMatchObject({ ok: true, generation: 2 });
     const takes = lease.calls.filter(call => call.method === 'take').length;
@@ -1062,6 +1063,9 @@ describe('the peer link in the keeper', () => {
       return followed.length > 0;
     });
     expect([keeper.linkWanted(), keeper.mode(), lease.calls.filter(call => call.method === 'take').length]).toEqual([false, 'read', takes]);
+    /* Its app hears before the keeper goes that it is not on the way back, and lets its sockets go. */
+    expect(readKeeperState(controlDir)).toMatchObject({ mode: 'read' });
+    expect(readKeeperState(controlDir)?.rejoin).toBeUndefined();
   });
 
   it('stops its link when its own client registered the name again, and takes no term on that', async () => {

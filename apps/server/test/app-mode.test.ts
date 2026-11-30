@@ -25,7 +25,7 @@ function folder(): string {
   return dir;
 }
 
-const stateOf = (mode: Mode, at: number = NOW): KeeperState => ({ mode, at: new Date(at).toISOString(), link: null });
+const stateOf = (mode: Mode, at: number = NOW, more: Partial<KeeperState> = {}): KeeperState => ({ mode, at: new Date(at).toISOString(), link: null, ...more });
 
 function modeIn(dir: string, extra: Partial<ConstructorParameters<typeof AppMode>[0]> = {}) {
   const lines: string[] = [];
@@ -460,21 +460,66 @@ describe('AppMode on the clock, behind a keeper', () => {
   });
 });
 
-/* A keeper that takes its next term at once has the app in read for a moment between two stays in lead. */
+/* A keeper that takes its next term at once has the app in read for a moment between two stays in lead: it says so with
+   rejoin, which each word in read here carries unless a test says otherwise. */
 describe('a short way back to lead', () => {
   function away() {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     const dir = folder();
-    const { mode } = modeIn(dir);
-    const say = async (next: Mode) => {
-      writeKeeperState(dir, stateOf(next));
+    const clock = { now: NOW };
+    const { mode } = modeIn(dir, { now: () => clock.now });
+    const say = async (next: Mode, rejoin = true) => {
+      writeKeeperState(dir, stateOf(next, clock.now, rejoin ? { rejoin: true } : {}));
       await mode.check();
     };
     let gone = 0;
     mode.whenGone(() => void gone++);
-    return { mode, say, gone: () => gone };
+    return { mode, say, clock, gone: () => gone };
   }
+
+  it('lets what may wait go at once when the app leaves lead for read with its keeper not on the way back, as when the server goes to another machine', async () => {
+    const { mode, say, gone } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read', false);
+    expect(gone()).toBe(1);
+    expect(await mode.leads()).toBe(false);
+    await work('late');
+    await say('lead');
+    expect(done).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('lets what may wait go as soon as its keeper no longer says it is on the way back', async () => {
+    const { mode, say, gone } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read');
+    const held = work('held');
+    vi.advanceTimersByTime(1_000);
+    await say('read');
+    expect(gone()).toBe(0);
+    await say('read', false);
+    expect(gone()).toBe(1);
+    await held;
+    await say('lead');
+    expect(done).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('lets what may wait go at once when its keeper goes silent in lead', async () => {
+    const { mode, say, clock, gone } = away();
+    await say('lead');
+    clock.now += 10_001;
+    await mode.check();
+    expect([mode.current(), gone()]).toEqual(['read', 1]);
+    expect(await mode.leads()).toBe(false);
+  });
 
   it('lets what may wait go only once the app has stayed out of lead in read for 10 s', async () => {
     const { say, gone } = away();
@@ -643,7 +688,7 @@ describe('what each mode allows', () => {
 async function appWithKeeper(first?: Mode) {
   const dir = folder();
   const made = await testApp({ HORNHOOF_KEEPER: 'on', HORNHOOF_CONTROL_DIR: dir, NODE_KEY, TUNNEL_HOST: TUNNEL });
-  const say = (mode: Mode) => writeKeeperState(dir, stateOf(mode, Date.now()));
+  const say = (mode: Mode, more: Partial<KeeperState> = {}) => writeKeeperState(dir, stateOf(mode, Date.now(), more));
   /* Said once the app is built and not yet started, so a slow build cannot make the word stale. */
   if (first) say(first);
   const modeNow = async () => (await made.app.inject({ url: '/api/health' })).json().mode;
@@ -744,12 +789,26 @@ describe('the app behind a keeper', () => {
     await expect(connectNode(url, NODE_KEY)).rejects.toThrow(/503/);
   });
 
+  /* The server goes to another machine: what a node or a person sends here would act past the machine that leads. */
+  it('closes open sockets at once when it leaves lead for read with its keeper not on the way back', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const url = await listen(app);
+    const node = await connectNode(url, NODE_KEY);
+    say('read');
+    await reaches('read');
+    /* A ping goes after whatever the server sent at the change to read: a close sent then comes before any pong. */
+    const answer = Promise.race([new Promise<'pong'>(done => node.ws.once('pong', () => done('pong'))), node.closed]);
+    node.ws.ping();
+    expect(await answer).toBe(1012);
+    await expect(connectNode(url, NODE_KEY)).rejects.toThrow(/503/);
+  });
+
   /* The keeper took its next term at once: the node, a terminal and a screen keep the socket they had. */
   it('keeps open sockets through a short way back to lead', async () => {
     const { app, say, reaches } = await appWithKeeper('lead');
     const url = await listen(app);
     const node = await connectNode(url, NODE_KEY);
-    say('read');
+    say('read', { rejoin: true });
     await reaches('read');
     say('lead');
     await reaches('lead');
@@ -779,7 +838,7 @@ describe('the app behind a keeper', () => {
     /* A connection of a run before, which died with it. */
     const stale = randomUUID();
     await db.insert(nodeConnections).values({ ...live!, id: stale, connectedAt: new Date(live!.connectedAt.getTime() - 60_000) });
-    say('read');
+    say('read', { rejoin: true });
     await reaches('read');
     say('lead');
     await reaches('lead');

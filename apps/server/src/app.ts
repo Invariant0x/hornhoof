@@ -231,7 +231,8 @@ function publicRoutes(app: FastifyInstance, { config, db, mode }: Ctx): void {
   app.get('/robots.txt', async (_req, reply) => reply.type('text/plain; charset=utf-8').send('User-agent: *\nDisallow: /\n'));
 }
 
-/* A node or a terminal connected while leading sends nothing more once the app stops leading; 1012 tells it to come back. */
+/* A node or a terminal connected while leading sends nothing more once the app is gone from lead: at once when it left
+   lead with no way back, else once the short way back did not bring it back. 1012 tells it to come back. */
 function closeOpenSockets(app: FastifyInstance): void {
   for (const client of app.websocketServer.clients) client.close(1012, 'Hornhoof takes no changes now.');
 }
@@ -456,7 +457,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     () => clearInterval(holdersTimer),
   );
   app.addHook('onClose', async () => clearInterval(holdersTimer));
-  /* A keeper that takes its next term at once has the app back in lead within moments: the sockets stay for that. */
+  /* A keeper that takes its next term at once, with no other machine able to lead meanwhile, has the app back in lead
+     within moments: the sockets stay for that, and only for that. */
   ctx.mode.whenGone(() => closeOpenSockets(app));
   app.addHook('onReady', async () => {
     ctx.mode.start();
