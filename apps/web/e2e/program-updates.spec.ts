@@ -78,7 +78,7 @@ for (const language of ['en', 'ru']) for (const theme of ['light', 'dark']) for 
     await expect(update).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(update).toBeDisabled();
-    await expect(card.getByRole('status')).toContainText(language === 'en' ? 'Updating programs...' : 'Обновляем программы...');
+    await expect(card.getByRole('region', { name: language === 'en' ? 'Agent programs' : 'Программы агентов' }).getByRole('status')).toContainText(language === 'en' ? 'Updating programs...' : 'Обновляем программы...');
     expect(requests()).toBe(1);
     await page.screenshot({ path: info.outputPath(`programs-progress-${language}-${theme}-${width}.png`), fullPage: true });
     release();

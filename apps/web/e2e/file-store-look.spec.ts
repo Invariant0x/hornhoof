@@ -55,13 +55,14 @@ async function open(page: Page, look: Look, path: string): Promise<Messages> {
   return t;
 }
 
-/* The machine's card opened on Machines, and its part with the company's files, in the card's Settings tab (#2190). */
+/* The machine's card opened on Machines, and the block with the company's files, Company use of its Settings tab
+   (#2249). */
 async function filesPart(page: Page, t: Messages): Promise<{ card: Locator; part: Locator; room: Locator }> {
   await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.machines, exact: true }).click();
   await page.getByRole('button', { name: t.tables.openCard(HOST), exact: true }).click();
   const card = page.getByRole('article', { name: HOST });
   await openCardTab(card, t, 'settings');
-  const part = card.getByRole('region', { name: t.machines.filesArea, exact: true });
+  const part = card.getByRole('region', { name: t.machines.companyUse, exact: true });
   const room = part.getByRole('combobox', { name: t.machines.filesAreaLabel(HOST), exact: true });
   await expect(room).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -82,7 +83,7 @@ async function storeCard(page: Page, t: Messages): Promise<Locator> {
 const cutIn = (frame: Locator) => frame.evaluate(root => {
   const edge = root.getBoundingClientRect();
   const found: string[] = [];
-  for (const el of root.querySelectorAll<HTMLElement>('h3, h4, h5, p, li, span, bdi, b, small, label, select')) {
+  for (const el of root.querySelectorAll<HTMLElement>('h3, h4, h5, dt, dd, p, li, span, bdi, b, small, label, select')) {
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
     const what = `"${(el.textContent ?? '').trim().slice(0, 60)}"`;
