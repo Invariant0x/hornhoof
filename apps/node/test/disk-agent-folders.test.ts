@@ -313,6 +313,32 @@ describe("the folders of agents who no longer work on a node, in the disk's care
     expect(existsSync(asked[1]!)).toBe(false);
   });
 
+  /* The calls' folders (#2210) and the agents' go in one pass, each from its own place. */
+  it("go in the same pass as the folders one-shot calls left, and neither touches the other's", async () => {
+    const { dir, agent } = node();
+    agent('agent-a');
+    agent('left-call');
+    const calls = join(dir, 'work', 'calls');
+    mkdirSync(join(calls, 'agent-a'), { recursive: true });
+    mkdirSync(join(calls, 'left-call'));
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [7], upTo: 7 }), idle: idle(['agent-a']), runningCalls: () => new Set(['agent-a']), log: () => {} });
+    expect(await copies.clean()).toBeGreaterThan(0);
+    expect(readdirSync(calls)).toEqual(['agent-a']);
+    expect(readdirSync(join(dir, 'work', 'agents')).filter(name => !name.startsWith('.'))).toEqual(['left-call']);
+  });
+
+  it("still clear the calls' folders while work/agents is a link", async () => {
+    const { dir } = node();
+    const outside = join(dir, 'outside');
+    mkdirSync(join(outside, 'victim'), { recursive: true });
+    mkdirSync(join(dir, 'work', 'calls', 'left-call'), { recursive: true });
+    symlinkSync(outside, join(dir, 'work', 'agents'));
+    const copies = workingCopies({ dir, git: run(dir), tasks: () => ({ open: [], upTo: 7 }), idle: idle(['victim']), runningCalls: () => new Set(), log: () => {} });
+    await copies.clean();
+    expect(readdirSync(join(dir, 'work', 'calls'))).toEqual([]);
+    expect(existsSync(join(outside, 'victim'))).toBe(true);
+  });
+
   it('take nothing while work/agents is a link, which only an agent puts there', async () => {
     const { dir } = node();
     const outside = join(dir, 'outside');
