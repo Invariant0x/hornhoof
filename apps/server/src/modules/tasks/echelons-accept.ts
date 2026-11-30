@@ -147,7 +147,7 @@ async function intoMain(ctx: Reader, task: Task, target: IntegrationTarget, cand
 async function intoPatch(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput) {
   const patch = await patchBringing(ctx, target.repo, target.turn.departmentId!, task, candidate.commit, input.integrationCommit);
   if (!patch) return null;
-  return { turn: patch.turn, integration: { branch: target.repo.branch, commit: input.integrationCommit, approval: patch.release.approvalRequestId, autoProof: null, observedAt: new Date().toISOString(), release: patch.release.id } };
+  return { turn: patch.turn, joining: null, integration: { branch: target.repo.branch, commit: input.integrationCommit, approval: patch.release.approvalRequestId, autoProof: null, observedAt: new Date().toISOString(), release: patch.release.id } };
 }
 
 async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput) {
@@ -155,8 +155,8 @@ async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCa
   const target = await integrationTarget(ctx, task);
   if (!target) throw refuse(409, 'repo_invalid', 'The result has no repository to verify.');
   const turn = target.turn;
-  if (!turn) return { turn, integration: await intoMain(ctx, task, target, candidate, input) };
-  return await intoPatch(ctx, task, { ...target, turn }, candidate, input) ?? { turn, integration: await intoTurn(ctx, task, { ...target, turn }, candidate, input) };
+  if (!turn) return { turn, joining: null, integration: await intoMain(ctx, task, target, candidate, input) };
+  return await intoPatch(ctx, task, { ...target, turn }, candidate, input) ?? { turn, joining: turn, integration: await intoTurn(ctx, task, { ...target, turn }, candidate, input) };
 }
 
 export async function acceptCandidate(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, value: AcceptanceInput | undefined): Promise<Moved> {
@@ -174,12 +174,13 @@ export async function acceptCandidate(ctx: Reader, task: Task, route: Route, age
   const candidate = await currentCandidate(ctx.db, task, route);
   await requireAuthorReviewSkip(ctx, task, route, candidate);
   await requireTestsReport(ctx.db, task, route, candidate);
-  const { turn, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, input.data);
+  /* turn is the one the result joins; joining the open one it was read into, which a release must not close meanwhile. */
+  const { turn, joining, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, input.data);
   const wakes = giver(task, 'done', agentId, summary);
   const row = await move(ctx, task, { status: 'done', assigneeAgentId: null, closedAt: new Date(), silent: 0, ...(turn ? { turnId: turn.id } : {}) }, {
     kind: 'report', actor: { agentId }, text: summary, data: { done: true, acceptedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, integration } }, returned: true,
   }, async tx => {
-    if (turn?.status === 'open') await requireSameTurn(tx, task, turn, candidate.commit);
+    if (joining) await requireSameTurn(tx, task, joining, candidate.commit);
     await requireTaskHead({ db: tx }, task, agentId);
     await requireAuthorReviewSkip({ db: tx, config: ctx.config }, task, route, candidate);
     await requireTestsReport(tx, task, route, candidate);

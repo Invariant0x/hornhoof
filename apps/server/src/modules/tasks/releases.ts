@@ -125,9 +125,13 @@ export async function checkedBy(db: Ctx['db'], task: Task, route: typeof taskRou
   const stages = (route?.state.stages ?? []).filter(step => (step.stage === 'review' || step.stage === 'security') && step.status === 'complete');
   const verdicts = candidate ? await passingVerdicts(db, task, candidate) : [];
   const owners = stages.map(step => step.ownerAgentId).filter((id): id is string => !!id);
+  return { verdicts, checkersLive: stages.length > 0 && await othersAtWork(db, owners, candidate) };
+}
+
+/* Every owner is at work, and none of them is the author of the candidate there is. */
+async function othersAtWork(db: Ctx['db'], owners: string[], candidate: EchelonCandidate | null): Promise<boolean> {
   const live = owners.length ? await db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, owners), isNull(agents.removedAt), isNull(agents.switchedOffAt))) : [];
-  const checkersLive = !!candidate && stages.length > 0 && live.length === new Set(owners).size && owners.every(id => id !== candidate.producedBy.agentId);
-  return { verdicts, checkersLive };
+  return !!candidate && live.length === new Set(owners).size && !owners.includes(candidate.producedBy.agentId);
 }
 
 type Closing = Pick<typeof taskEvents.$inferSelect, 'id' | 'agentId' | 'data'>;
@@ -432,7 +436,7 @@ async function releaseOne(ctx: Reader, turn: Turn, repo: Repo): Promise<void> {
     if (turn.baseCommit && !(await branchHolds(ctx, repo, commit, turn.baseCommit))) continue;
     const record = await recordOfTag(ctx, repo, records, commit);
     if (!record) {
-      if (!(await isPatchTag(ctx, repo, turn, name, commit))) await tellOfTag(ctx, turn, name, commit, 'unrecorded');
+      await tellOfUnrecorded(ctx, repo, turn, name, commit);
       continue;
     }
     const head = await headOf(ctx, repo, `turn-${turn.number}`);
@@ -466,6 +470,11 @@ async function tellOfTag(ctx: Reader, turn: Turn, version: string, commit: strin
     message: { personId: null, notification, text: `Version ${version} was marked in the code, but ${why === 'unrecorded' ? 'its release was not recorded and approved beforehand' : 'the approval its release relied on no longer holds'}. So the tasks of Turn ${turn.number} of ${deptName(department!)} are not counted as released, and the turn stays open. The head of the department was told.` },
   });
   ctx.log?.warn({ companyId: turn.companyId, turn: turn.number, version, commit, why }, `${version} released nothing of Turn ${turn.number}: ${cause}.`);
+}
+
+/* A newer tag no record names is told of, unless it is a patch of the last release, which releases nothing of the turn. */
+async function tellOfUnrecorded(ctx: Reader, repo: Repo, turn: Turn, version: string, commit: string): Promise<void> {
+  if (!(await isPatchTag(ctx, repo, turn, version, commit))) await tellOfTag(ctx, turn, version, commit, 'unrecorded');
 }
 
 /* The approval a record relied on still stands: of its commit, and where it brought what no check covers, of the card Hornhoof
