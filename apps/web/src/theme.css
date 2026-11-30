@@ -3293,7 +3293,8 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .wcard .cb-block :is(.act, .btn) { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; block-size: auto; min-block-size: var(--cb-control); min-inline-size: var(--cb-control); max-inline-size: 100%; padding: 4px 12px; font-size: 13px; line-height: 1.4; text-align: center; white-space: normal; overflow-wrap: anywhere; }
 .wcard .cb-block .btn { padding-inline: 16px; font-size: 14px; }
 .wcard .cb-block :is(.entry-actions, .field) > :is(.act, .btn) { min-block-size: 44px; }
-.wcard .cb-block .fallback-moves > .act { min-block-size: var(--cb-control); }
+/* A button beside a field is as tall as it. */
+.wcard .cb-block .fallback-moves > .act { min-block-size: 44px; }
 .cb-select { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 160px; min-inline-size: 0; max-inline-size: 100%; }
 .cb-select::after {
   content: ""; position: absolute; inset-inline-end: 14px; inset-block-start: 17px;
