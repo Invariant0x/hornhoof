@@ -34,11 +34,14 @@ function ends(req: FastifyRequest, res: ServerResponse): End {
   const { socket } = req.raw;
   let why: Ending = 'page_left';
   let failed: unknown;
-  res.on('close', () => {
+  const said = () => {
     const broke = failed ?? socket.errored ?? undefined;
-    const said = { why, openMs: Date.now() - since, overLink: req.overLink, ...(broke ? { err: loggable(broke) } : {}) };
-    req.log[why === 'check_failed' ? 'warn' : 'info'](said, 'A stream closed.');
-  });
+    const line = { why, openMs: Date.now() - since, overLink: req.overLink, ...(broke ? { err: loggable(broke) } : {}) };
+    req.log[why === 'check_failed' ? 'warn' : 'info'](line, 'A stream closed.');
+  };
+  /* A page that left while the person was looked at closed before anything here listened: that is said at once. */
+  if (res.destroyed) said();
+  else res.on('close', said);
   return (because, failure) => {
     /* Looks overlap: the first one to end the stream says why. */
     if (res.writableEnded) return;
@@ -60,9 +63,12 @@ export function streamRoutes(app: FastifyInstance, ctx: Ctx): void {
     let viewer = await viewerOf(ctx.db, me);
     const res = reply.raw;
     reply.hijack();
+    const end = ends(req, res);
+    /* Its page is gone already, as a tab hidden at once leaves (#2262): nothing is kept for it, no ping and no messages, which
+       no end of it would ever stop. */
+    if (res.destroyed) return;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
     res.write(': connected\n\n');
-    const end = ends(req, res);
     open.add(end);
 
     const send = (m: StreamMessage) => {

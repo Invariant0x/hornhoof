@@ -185,6 +185,37 @@ describe('GET /api/stream', () => {
     expect(closes()[0]).toMatchObject({ level: 40, why: 'check_failed', err: { message: 'terminating connection due to transaction timeout' } });
   });
 
+  /* A page hidden at once ends its stream while the person is still looked at, before anything listens for its end (#2262). */
+  it('keeps nothing for a stream whose page left while the person was looked at, and says it left', async () => {
+    const lines: string[] = [];
+    const { app } = await testApp({ NODE_KEY, STREAM_PING_MS: NO_PING_MS }, { level: 'info', stream: { write: (line: string) => void lines.push(line) } });
+    let arrived!: () => void, release!: () => void, gone!: Promise<unknown>;
+    const there = new Promise<void>(done => { arrived = done; });
+    const held = new Promise<void>(done => { release = done; });
+    app.addHook('preHandler', async (req, reply) => {
+      if (req.url !== '/api/stream') return;
+      gone = new Promise(done => reply.raw.once('close', done));
+      arrived();
+      await held;
+    });
+    const base = (await listen(app)).replace('ws://', 'http://').replace('/api/nodes/socket', '');
+    const ceo = await setUpCompany(app);
+    const closes = () => lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.msg === 'A stream closed.');
+    let heard = false;
+    const subscribe = app.ctx.bus.subscribe.bind(app.ctx.bus);
+    vi.spyOn(app.ctx.bus, 'subscribe').mockImplementation((companyId, fn) => { heard = true; return subscribe(companyId, fn); });
+    const page = new AbortController();
+    const asked = fetch(`${base}/api/stream`, { headers: { cookie: `hh_session=${ceo}` }, signal: page.signal }).catch(() => null);
+    await there;
+    page.abort();
+    await asked;
+    await gone;
+    release();
+    await until(() => closes().length > 0 || heard);
+    expect(heard).toBe(false);
+    expect(closes()).toEqual([expect.objectContaining({ level: 30, why: 'page_left' })]);
+  });
+
   it('counts an agent with a running conversation as working, on the map and in the stream', async () => {
     const { app, db, url, ceo, orchestrator, companyId } = await company();
     const [sub] = await db.select().from(subscriptions);
