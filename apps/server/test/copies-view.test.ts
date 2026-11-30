@@ -80,6 +80,8 @@ describe("what the Machines tab says of the company's data", () => {
     s.keeper([slow, late, strong, unmeasured].map(copy => ({ name: copy.name, state: 'pace' as const })));
     const views = await dataViews(s.app.ctx, NOW);
     expect([slow, late, strong, unmeasured, making].map(copy => views.get(copy.id)?.slowPath ?? false)).toEqual([true, true, false, false, false]);
+    /* The line of who holds the company says the same of them. */
+    expect((await copiesView(s.app.ctx, NOW))?.copies.map(copy => copy.slowPath ?? false)).toEqual([true, true, false, false, false]);
   });
 
   it('tells a copy that sleeps from one that is behind, catches up or is up to date', async () => {

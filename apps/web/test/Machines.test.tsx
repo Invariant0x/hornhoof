@@ -1283,6 +1283,21 @@ describe('Machines', () => {
     expect(screen.getByText(only(clock(language as 'en' | 'ru', since)!))).toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'rack-01 leads. Copies: far. If rack-01 stops, none takes over by itself: slow connection.', 'rack-01 leads. far and near keep copies; near takes over if rack-01 stops.'],
+    ['ru', 'rack-01 ведет компанию. Копии: far. Если rack-01 остановится, ни одна не возьмет сервер сама: медленная связь.', 'rack-01 ведет компанию. far и near хранят копии; near возьмет сервер, если rack-01 остановится.'],
+  ])('names no copy over a slow path as the one that takes over, in %s', async (language, none, other) => {
+    localStorage.setItem('hh-lang', language);
+    const far = { hostname: 'far', sync: false, slowPath: true };
+    lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far], onlySince: null } }] });
+    const view = render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(await screen.findByText(none)).toBeInTheDocument();
+    view.unmount();
+    lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far, { hostname: 'near', sync: false }], onlySince: null } }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(await screen.findByText(other)).toBeInTheDocument();
+  });
+
   it('says nothing of copies where the server tells none', async () => {
     shown('en', [MACHINES[0]!]);
     const mac = await openSettings('dev-laptop');
