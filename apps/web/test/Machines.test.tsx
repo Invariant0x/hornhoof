@@ -1289,13 +1289,15 @@ describe('Machines', () => {
   ])('names no copy over a slow path as the one that takes over, in %s', async (language, none, other) => {
     localStorage.setItem('hh-lang', language);
     const far = { hostname: 'far', sync: false, slowPath: true };
+    /* A wait here has no limit, so the line is waited for by how it starts and then read: other words fail. */
+    const line = async () => (await screen.findByText(/^rack-01 (leads\.|ведет компанию\.)/)).textContent;
     lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far], onlySince: null } }] });
     const view = render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
-    expect(await screen.findByText(none)).toBeInTheDocument();
+    expect(await line()).toBe(none);
     view.unmount();
     lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far, { hostname: 'near', sync: false }], onlySince: null } }] });
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
-    expect(await screen.findByText(other)).toBeInTheDocument();
+    expect(await line()).toBe(other);
   });
 
   it('says nothing of copies where the server tells none', async () => {
