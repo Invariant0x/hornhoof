@@ -1038,7 +1038,7 @@ export type Switched = { id: string; kind: 'planned' | 'takeover' | 'ceo'; reaso
 
 /* Who holds the company: the machine that leads, those that keep a copy, the one commits wait for marked, and since
    when only the leader holds the changes. */
-export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean }[]; onlySince: string | null };
+export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean; slowPath?: boolean }[]; onlySince: string | null };
 
 /* What runs on a machine now: the employees whose program is there, busy while a turn of theirs runs, and the parts of
    runs it takes, of tests or of other work. */

@@ -1275,6 +1275,7 @@ export const en = {
       left: (date: string) => `Stopped holding the company's data on ${date}. If it may be in other hands, change the company secret and the API keys.`,
       one: (leader: string, copy: string) => `${leader} leads. ${copy} keeps a copy and takes over if ${leader} stops.`,
       many: (leader: string, copies: string, next: string) => `${leader} leads. ${copies} keep copies; ${next} takes over if ${leader} stops.`,
+      noneByItself: (leader: string, copies: string) => `${leader} leads. Copies: ${copies}. If ${leader} stops, none takes over by itself: slow connection.`,
       onlySince: (leader: string, time: string) => `Only ${leader} holds changes since ${time}.`,
     },
     priority: {

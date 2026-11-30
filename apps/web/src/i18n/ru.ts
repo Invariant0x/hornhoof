@@ -1269,6 +1269,7 @@ export const ru: Messages = {
       left: date => `Перестала хранить данные компании ${date}. Если она может быть в чужих руках, смените секрет компании и API-ключи.`,
       one: (leader, copy) => `${leader} ведет компанию. ${copy} хранит копию и возьмет сервер, если ${leader} остановится.`,
       many: (leader, copies, next) => `${leader} ведет компанию. ${copies} хранят копии; ${next} возьмет сервер, если ${leader} остановится.`,
+      noneByItself: (leader, copies) => `${leader} ведет компанию. Копии: ${copies}. Если ${leader} остановится, ни одна не возьмет сервер сама: медленная связь.`,
       onlySince: (leader, time) => `Только ${leader} хранит изменения с ${time}.`,
     },
     priority: {

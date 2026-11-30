@@ -803,17 +803,18 @@ function ServerBlock({ row, me, order, refresh }: { row: MachineRow; me: Me; ord
 }
 
 /* Who holds the company, under the tab's intro: the leader, the machines that keep a copy and the one that takes over,
-   and since when only the leader holds the changes. */
+   none over a path too slow for that, and since when only the leader holds the changes. */
 function CopiesLine({ copies }: { copies: CopiesView }) {
   const t = useT();
   const { language } = useLanguage();
   const c = t.machines.copy;
   const names = copies.copies.map(copy => copy.hostname);
-  const next = copies.copies.find(copy => copy.sync)?.hostname ?? names[0];
-  if (next === undefined) return null;
+  if (names.length === 0) return null;
+  const next = (copies.copies.find(copy => copy.sync) ?? copies.copies.find(copy => !copy.slowPath))?.hostname;
+  const all = new Intl.ListFormat(language, { type: 'conjunction' }).format(names);
   const since = clock(language, copies.onlySince);
   return <>
-    <p className="muted">{names.length === 1 ? c.one(copies.leader, next) : c.many(copies.leader, new Intl.ListFormat(language, { type: 'conjunction' }).format(names), next)}</p>
+    <p className="muted">{next === undefined ? c.noneByItself(copies.leader, all) : names.length === 1 ? c.one(copies.leader, next) : c.many(copies.leader, all, next)}</p>
     {since && <p className="muted">{c.onlySince(copies.leader, since)}</p>}
   </>;
 }

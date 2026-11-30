@@ -39,7 +39,7 @@ export type DataView = {
 /* Who holds the company: the leader's name, the machines that keep a copy, three while one is handed over, the one
    commits wait for marked, and since when only the leader holds the changes, when copies there were and none is up to
    date now. */
-export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean }[]; onlySince: string | null };
+export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean; slowPath?: true }[]; onlySince: string | null };
 
 type Row = typeof machines.$inferSelect;
 type Read = { rows: Row[]; leader: Row | null; lines: Map<string, CopyLine>; sync: string | null };
@@ -154,5 +154,5 @@ function copiesOf({ rows, leader, lines, sync }: Read): CopiesView | null {
   const had = copies.filter(row => row.copyAt !== null);
   const none = had.length > 0 && !copies.some(row => lines.get(row.id)?.line === 'ready');
   const newest = had.reduce<Date | null>((a, row) => (!a || row.copyAt! > a ? row.copyAt : a), null);
-  return { leader: leader.hostname, copies: copies.map(row => ({ hostname: row.hostname, sync: row.id === sync })), onlySince: none ? (newest?.toISOString() ?? null) : null };
+  return { leader: leader.hostname, copies: copies.map(row => ({ hostname: row.hostname, sync: row.id === sync, ...slowMark(row, lines.get(row.id) ?? null) })), onlySince: none ? (newest?.toISOString() ?? null) : null };
 }
