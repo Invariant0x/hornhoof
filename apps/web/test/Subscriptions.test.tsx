@@ -139,10 +139,10 @@ describe('Subscriptions', () => {
     lists();
     render(<Subscriptions me={ME} />);
     await waitFor(() => screen.getByRole('row', { name: /^Claude\b/ }));
-    expect(within(rowOf('Claude')).getByText('Ready')).toBeInTheDocument();
+    expect(within(rowOf('Claude')).getByText('Online')).toBeInTheDocument();
     expect(within(rowOf('Claude')).getByText('dev-laptop')).toBeInTheDocument();
-    expect(within(rowOf('Codex')).getByText('Waiting for the login')).toBeInTheDocument();
-    expect(within(rowOf('Kimi')).getByText('Waiting for the machine')).toBeInTheDocument();
+    expect(within(rowOf('Codex')).getByText('Sign-in needed')).toBeInTheDocument();
+    expect(within(rowOf('Kimi')).getByText('No machine')).toBeInTheDocument();
     expect(within(rowOf('Kimi')).getByText('No machine yet')).toBeInTheDocument();
     expect(within(rowOf('Claude')).getByText('Whole company')).toBeInTheDocument();
     expect(within(rowOf('Anthropic key ending 9f3a')).getByText('Orchestrator')).toBeInTheDocument();
@@ -196,7 +196,8 @@ describe('Subscriptions', () => {
     const header = within(screen.getByRole('columnheader', { name: 'Status' })).getByRole('button');
     expect(header.closest('th')).toHaveAttribute('aria-sort', 'ascending');
     await userEvent.click(header);
-    expect(order()).toEqual(['Kimi', 'Claude', 'Antigravity', 'Codex', 'GLM', 'Anthropic key ending 9f3a']);
+    /* A key and a plan that are offline stand together, by name whichever way the column is sorted. */
+    expect(order()).toEqual(['Kimi', 'Claude', 'Antigravity', 'Codex', 'Anthropic key ending 9f3a', 'GLM']);
     await openAll();
     expect(within(rowOf('Claude')).getByText(/^Until .+Its agents wait until then\.$/)).toBeInTheDocument();
     expect(rowOf('Claude').querySelector('.card-h .until')).not.toBeInTheDocument();
@@ -271,7 +272,8 @@ describe('Subscriptions', () => {
     const rows = async (name: string) => meterRows(rowOf(name));
     const [claudeFive, claudeSeven, ...claudeMore] = await rows('Claude');
     expect(claudeFive).toHaveTextContent(/^5 hours30%usedReset time unknown$/);
-    expect(claudeSeven).toHaveTextContent(/^7 daysUnknown, no limit data received yet$/);
+    expect(claudeSeven).toHaveTextContent(/^7 days\u2013$/);
+    expect(within(claudeSeven as HTMLElement).getByRole('img', { name: 'No reading yet' })).toBeInTheDocument();
     expect(claudeSeven!.querySelector('.bar')).not.toBeInTheDocument();
     expect(claudeMore.map(r => r.textContent)).toEqual(['7\u00a0days, Opus100%usedReset time unknown']);
     const [codexFive, codexSeven] = await rows('Codex');
@@ -291,7 +293,7 @@ describe('Subscriptions', () => {
     expect(within(rowOf('Claude')).getByText('Limit reached')).toBeInTheDocument();
   });
 
-  it.each([['claude', 'Claude'], ['codex', 'Codex'], ['kimi', 'Kimi'], ['antigravity', 'Antigravity']])('shows an expired rejection as no reading for %s', async (provider, label) => {
+  it.each([['claude', 'Claude'], ['codex', 'Codex'], ['kimi', 'Kimi'], ['antigravity', 'Antigravity']])('shows an expired rejection of %s as its last share with its age, not as a reached limit', async (provider, label) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(new Date('2026-11-04T22:00:00.000Z'));
     onTestFinished(() => { vi.useRealTimers(); });
@@ -301,8 +303,8 @@ describe('Subscriptions', () => {
     await openAll();
 
     const row = rowOf(label);
-    expect(within(row).queryByText('Limit reached')).not.toBeInTheDocument();
-    expect(meterRows(row)[0]).toHaveTextContent(/^5 hours\u2013$/);
+    expect(within(row).queryByText(/^Limit reached/)).not.toBeInTheDocument();
+    expect(meterRows(row)[0]).toHaveTextContent(/^5 hours100%used5 min ago$/);
   });
 
   it('shows a stale rejection as its last share with its age instead of exhausted, in Russian', async () => {
@@ -328,18 +330,21 @@ describe('Subscriptions', () => {
     expect(meterRows(rowOf('Claude'))[0]).toHaveTextContent(/^5 hours\u2013$/);
   });
 
-  it('shows a window that started over since the plan last spoke as not known yet, and no reached limit for it', async () => {
+  it('shows a window that started over since the reading as its last share with its age, and no reached limit for it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(new Date('2026-11-04T22:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
     const limits = {
       status: 'rejected' as const,
-      windows: [{ name: 'five_hour', utilization: 1, resetsAt: '2026-10-29T18:00:00.000Z' }, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-04T00:00:00.000Z' }],
+      windows: [{ name: 'five_hour', utilization: 1, resetsAt: '2026-11-04T21:59:30.000Z' }, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-04T00:00:00.000Z' }],
       complete: true,
     };
-    mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }],  'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, limits }] }] });
+    mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }],  'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, limits, limitsUpdatedAt: '2026-11-04T21:59:00.000Z' }] }] });
     render(<Subscriptions me={ME} />);
     await openAll();
     const row = rowOf('Claude');
     const [five, seven] = meterRows(row);
-    expect(five).toHaveTextContent(/^5 hours\u2013$/);
+    expect(five).toHaveTextContent(/^5 hours100%used1 min ago$/);
     expect(seven).toHaveTextContent(/^7 days40%usedresets in /);
     expect(within(row).queryByText(/^Limit reached/)).not.toBeInTheDocument();
   });
@@ -425,13 +430,13 @@ describe('Subscriptions', () => {
     expect(within(rowOf('Anthropic key ending 9f3a')).getByText('Offline')).toBeInTheDocument();
   });
 
-  it('says Online for a plan a turn runs on, with the last share and its age, and only machine names', async () => {
+  it('says Online with the last share and its age, and only machine names', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(new Date('2026-11-29T12:00:00.000Z'));
     onTestFinished(() => { vi.useRealTimers(); });
     const limits = { status: 'allowed' as const, windows: [{ name: 'five_hour', utilization: 0.88, resetsAt: '2026-11-29T14:00:00.000Z' }, { name: 'seven_day', utilization: 0.3, resetsAt: '2026-12-02T00:00:00.000Z' }], complete: true };
     const machines = [{ ...MACHINE, hostname: 'a-host', online: false }, { ...MACHINE, id: 'm2', hostname: 'b-host', status: 'needs_login' as const }];
-    lists({ 'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, online: false, machines, limits, limitsUpdatedAt: '2026-11-29T10:55:00.000Z' }] }] });
+    lists({ 'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, machines, limits, limitsUpdatedAt: '2026-11-29T10:55:00.000Z' }] }] });
     render(<Subscriptions me={ME} />);
     const row = await waitFor(() => screen.getByRole('row', { name: /^Claude\b/ }));
     expect(within(row).getByText('Online')).toBeInTheDocument();
@@ -441,7 +446,17 @@ describe('Subscriptions', () => {
     expect(row.textContent).not.toMatch(/disconnected|last data|Unknown/);
     const names = within(row).getByRole('list', { name: 'Machines of Claude' });
     expect(within(names).getAllByRole('listitem').map(m => m.textContent)).toEqual(['a-host', 'b-host']);
-    expect(within(names).getAllByRole('img').map(dot => dot.getAttribute('aria-label'))).toEqual(['No current connection', 'Online']);
+    expect(within(names).getAllByRole('img').map(dot => dot.getAttribute('aria-label'))).toEqual(['Offline', 'Online']);
+  });
+
+  /* The server counts a running turn into a plan's connection; a turn it only keeps for a machine that is gone, which
+     still lists its employee as working, is not counted. */
+  it('takes the word of the server for a plan that is offline, though an employee of it shows as working', async () => {
+    lists({ 'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, online: false }] }] });
+    render(<Subscriptions me={ME} />);
+    await openAll();
+    expect(SUBS[0]!.agents!.some(a => a.busy)).toBe(true);
+    expect(within(rowOf('Claude')).getByText('Offline')).toBeInTheDocument();
   });
 
   it('says Offline when the node is not connected', async () => {
@@ -527,7 +542,7 @@ describe('Subscriptions', () => {
     expect(meterRows(ivanCard)[1]).toHaveTextContent('96%');
   });
 
-  it('refreshes on its own, so a node that signs in turns Ready without a reload', async () => {
+  it('refreshes on its own, so a node that signs in turns Online without a reload', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     onTestFinished(() => {
       vi.useRealTimers();
@@ -540,9 +555,9 @@ describe('Subscriptions', () => {
       },
     });
     render(<Subscriptions me={ME} />);
-    expect(await waitFor(() => screen.getByText('Waiting for the login'))).toBeInTheDocument();
+    expect(await waitFor(() => screen.getByText('Sign-in needed'))).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(await waitFor(() => screen.getByText('Ready'))).toBeInTheDocument();
+    expect(await waitFor(() => screen.getByText('Online'))).toBeInTheDocument();
   });
 
   it('connects Claude and Codex and shows the command with Copy and the trust line', async () => {
@@ -786,14 +801,15 @@ describe('Subscriptions', () => {
       </LanguageProvider>,
     );
     await openAll();
-    expect(within(screen.getByRole('table')).getAllByText('Готова')).toHaveLength(6);
-    expect(within(rowOf('Codex')).getByText('Ждет входа')).toBeInTheDocument();
-    expect(within(rowOf('Kimi')).getByText('Ждет машину')).toBeInTheDocument();
+    expect(within(screen.getByRole('table')).getAllByText('В сети')).toHaveLength(6);
+    expect(within(rowOf('Codex')).getByText('Нужен вход')).toBeInTheDocument();
+    expect(within(rowOf('Kimi')).getByText('Нет машины')).toBeInTheDocument();
     const [five, seven] = meterRows(rowOf('Claude'));
     expect(five).toHaveTextContent(/^5 часов42%использованодо сброса /);
     expect(seven).toHaveTextContent(/^7 дней10%использованоВремя сброса неизвестно$/);
     const [glmFive] = meterRows(rowOf('GLM'));
-    expect(glmFive).toHaveTextContent(/^5 часовНеизвестно, данных о лимитах еще не было$/);
+    expect(glmFive).toHaveTextContent(/^5 часов\u2013$/);
+    expect(within(glmFive as HTMLElement).getByRole('img', { name: 'Измерений еще не было' })).toBeInTheDocument();
     expect(within(rowOf('Ключ Anthropic, заканчивается на 9f3a')).getByText('Оплата по факту, без лимитов тарифа')).toBeInTheDocument();
   });
 });

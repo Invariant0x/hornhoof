@@ -1234,7 +1234,7 @@ export const ru: Messages = {
     runOn: host => `Выполните это в терминале на ${host}. Команда запустит там подписку и откроет ссылку для входа. На других машинах подписка тоже продолжит работать.`,
     online: 'В сети',
     lastSeen: ago => `Была в сети ${ago}`,
-    noConnection: 'Нет связи с Hornhoof',
+    noConnection: 'Не в сети',
     lastSeenNow: 'Была в сети только что',
     copy: {
       making: percent => `Копия: создается, ${percent}%`,

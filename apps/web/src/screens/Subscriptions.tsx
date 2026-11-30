@@ -27,7 +27,7 @@ import { ApiForm } from '../ui/ApiForm';
 import { TokenCount, TokenGauges } from '../ui/Tokens';
 import { Edge } from '../ui/Edge';
 import { LoadFailure } from '../ui/LoadFailure';
-import { clock, limitState, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, windowName, windowUsage } from '../ui/subscription';
+import { clock, limitStateNow, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, windowName, windowUsage } from '../ui/subscription';
 import { keepUnits } from '../ui/units';
 import { replaceSubscription } from './subscription-list';
 import { sayIf } from '@hornhoof/protocol';
@@ -86,7 +86,7 @@ function SubscriptionStatus({ sub, now, showUntil = false }: { sub: SubView; now
   const t = useT();
   const { language } = useLanguage();
   const state = stateOf(sub, now);
-  const at = showUntil && state === 'limit' ? clock(language, limitState(sub.limits, now).resetsAt) : null;
+  const at = showUntil && state === 'limit' ? clock(language, limitStateNow(sub, sub.limits, now).resetsAt) : null;
   return <><span className={`status ${state}`}>{state === 'limit' ? t.subs.limitReached(null) : t.subs.states[state]}</span>{at && <small className="until">{t.cards.until(at)}</small>}</>;
 }
 
@@ -114,7 +114,7 @@ const ltrPiece = (text: string) => `\u2066${text}\u2069`;
 /* A limit's column. An API has no plan limits: it says so once across both limit columns, under the name of both. */
 function limitColumn(t: Messages, now: number, key: string): TableColumn<SubView> {
   const span = key === 'five_hour' ? (s: SubView) => (s.kind === 'api_key' ? { columns: 2, label: t.subs.limits } : null) : undefined;
-  return { key, label: ltrPiece(windowName(t, key)), direction: -1, value: s => windowUsage(s, key, now), cell: s => <LimitCell sub={s} name={key} now={now} />, span };
+  return { key, label: ltrPiece(windowName(t, key)), direction: -1, value: s => windowUsage(s, key), cell: s => <LimitCell sub={s} name={key} now={now} />, span };
 }
 
 function subscriptionColumns(t: Messages, now: number): TableColumn<SubView>[] {
@@ -167,7 +167,7 @@ function stateLine(t: Messages, language: Language, s: SubView, now: number): st
   const state = stateOf(s, now);
   if (state === 'offline') return hostContactLine(t, language, s.machines);
   if (state !== 'limit') return null;
-  const limit = limitState(s.limits, now);
+  const limit = limitStateNow(s, s.limits, now);
   const at = clock(language, limit.resetsAt);
   const duration = resetDurationAt(t, limit.resetsAt, now);
   return at && duration ? t.cards.notes.limit(at, duration) : t.cards.notes.limitUnknown;

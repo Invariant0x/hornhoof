@@ -128,10 +128,9 @@ describe('a plan that keeps its limits by model group', () => {
     expect(container.textContent).toMatch(/^Gemini Models: 10%, /);
     expect(container.querySelectorAll('.bar')).toHaveLength(1);
     rerender(<LimitCell sub={plan} name="seven_day" now={Date.parse('2099-11-22T08:01:00.000Z')} />);
-    expect(container.textContent).toBe('Gemini Models: \u2013');
+    expect(container.textContent).toBe('Gemini Models: 10%, 6\u00a0min ago');
     expect(container.textContent).not.toContain('Claude and GPT models');
-    expect(container.querySelector('.cell-na')).toBeInTheDocument();
-    expect(container.querySelectorAll('.bar')).toHaveLength(0);
+    expect(container.querySelectorAll('.bar')).toHaveLength(1);
   });
 
   it('says on the card and in the list which window a group does not have, and which one is not known yet', async () => {
@@ -153,11 +152,10 @@ describe('a plan that keeps its limits by model group', () => {
   });
 
   it('sorts grouped plans by their main model group usage to match the list cell', () => {
-    const now = Date.parse('2099-11-19T20:00:00.000Z');
-    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour', now)).toBe(0.1);
-    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'seven_day', now)).toBe(0.06);
-    expect(windowUsage({ ...SUBS[0]!, kind: 'api_key' }, 'five_hour', now)).toBeNull();
-    expect(windowUsage({ ...SUBS[0]!, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.42, resetsAt: '2099-11-19T22:00:00.000Z' }] }, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour', now)).toBe(0.42);
+    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour')).toBe(0.1);
+    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'seven_day')).toBe(0.06);
+    expect(windowUsage({ ...SUBS[0]!, kind: 'api_key' }, 'five_hour')).toBeNull();
+    expect(windowUsage({ ...SUBS[0]!, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.42, resetsAt: '2099-11-19T22:00:00.000Z' }] }, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour')).toBe(0.42);
   });
 
   it("shows an employee the group of its own model with bars, and every group for a model of none known", () => {

@@ -36,7 +36,10 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
       await expect(agentCard.getByRole('group', { name: t.subs.limits, exact: true })).toHaveCount(0);
       await expect(agentCard.getByText(/Unknown,|Неизвестно,/)).toHaveCount(0);
     } else {
-      await expect(agentCard.getByRole('group', { name: t.subs.limits, exact: true }).getByRole('img', { name: t.subs.noReading })).toBeVisible();
+      /* The window started over since the reading, which is the last there is: its share stays, with its age. */
+      const meters = agentCard.getByRole('group', { name: t.subs.limits, exact: true });
+      await expect(meters).toContainText('100%');
+      await expect(meters).toContainText(t.subs.ago.minutes(16));
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`agent-${BEFORE ? 'before' : 'after'}-${lang}-${theme}-${width}.png`), fullPage: true });
@@ -51,7 +54,9 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
       await expect(card.getByText(/No data yet|Пока нет данных/).first()).toBeVisible();
       await expect(card.getByText(/Unknown,|Неизвестно,/)).toHaveCount(0);
     } else {
-      await expect(card.getByRole('group', { name: t.subs.limits, exact: true }).getByRole('img', { name: t.subs.noReading })).toBeVisible();
+      const meters = card.getByRole('group', { name: t.subs.limits, exact: true });
+      await expect(meters).toContainText('100%');
+      await expect(meters).toContainText(t.subs.ago.minutes(16));
       await expect(card.getByText(t.subs.limitReached(null), { exact: true })).toHaveCount(0);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -73,7 +78,7 @@ test('fresh Antigravity limits replace the stale snapshot without a reload of th
   await page.getByRole('navigation').getByRole('button', { name: en.shell.tabs.subscriptions, exact: true }).click();
   await page.getByRole('button', { name: en.tables.openCard('Antigravity'), exact: true }).click();
   const card = page.getByRole('article', { name: 'Antigravity, Ivan', exact: true });
-  await expect(card.getByRole('img', { name: en.subs.noReading })).toBeVisible();
+  await expect(card).toContainText(en.subs.ago.minutes(16));
 
   Object.assign(plan, {
     limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.3, resetsAt: '2026-11-05T02:19:23.000Z' }], complete: true },
@@ -83,7 +88,7 @@ test('fresh Antigravity limits replace the stale snapshot without a reload of th
   await page.getByRole('navigation').getByRole('button', { name: en.shell.tabs.subscriptions, exact: true }).click();
   await page.getByRole('button', { name: en.tables.openCard('Antigravity'), exact: true }).click();
   await expect(card).toContainText('30%');
-  await expect(card).not.toContainText('Unknown,');
+  await expect(card).not.toContainText(en.subs.ago.minutes(16));
 });
 
 const CLAUDE_NOW = Date.parse('2026-11-13T21:06:00.000Z');

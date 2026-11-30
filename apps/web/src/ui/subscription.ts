@@ -1,4 +1,4 @@
-import { currentLimits, lastLimits, limitsStale, modelGroup, type LimitGroup, type ProviderId } from '@hornhoof/protocol';
+import { currentLimits, limitsStale, modelGroup, type LimitGroup, type ProviderId } from '@hornhoof/protocol';
 import type { Language, Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
 import type { Limits, PlanStatus, SubView } from '../types';
@@ -17,13 +17,12 @@ export const TERMINAL_SIGNIN = new Set(['claude', 'codex']);
 const until = (w: Limits['windows'][number]) => w.resetsAt ? Date.parse(w.resetsAt) : Infinity;
 const snapshotAt = (s: Pick<SubView, 'limitsUpdatedAt'>, now: number) => s.limitsUpdatedAt === undefined ? new Date(now) : s.limitsUpdatedAt;
 
-export const currentPlanLimits = (s: Pick<SubView, 'limits' | 'limitsUpdatedAt'>, now: number) => currentLimits(s.limits, snapshotAt(s, now), now);
-/* The plan's last reading however old, for the numbers a screen shows: a limit is read about once an hour, and between
-   readings each window shows the value it had. Windows that reset since are over. */
-export const lastPlanLimits = (s: Pick<SubView, 'limits'>, now: number) => lastLimits(s.limits, now);
-/* When the plan's last reading is too old to count as current; null while it is fresh, or when there was none. */
-export const staleSince = (s: Pick<SubView, 'limitsUpdatedAt'>, now: number): string | null =>
-  s.limitsUpdatedAt && limitsStale(s.limitsUpdatedAt, now) ? s.limitsUpdatedAt : null;
+/* When a window's share is the last one read rather than the current one, the time it was read: the reading is old, or
+   the window started over since. Null while the share is current, or where the reading has no time. */
+export function readBefore(s: Pick<SubView, 'limitsUpdatedAt'>, resetsAt: string | null, now: number): string | null {
+  const at = s.limitsUpdatedAt;
+  return at && (limitsStale(at, now) || (resetsAt !== null && Date.parse(resetsAt) <= now)) ? at : null;
+}
 
 const fullestWindow = (windows: Limits['windows']) => [...windows].sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1))[0];
 
@@ -49,15 +48,15 @@ export function limitState(limits: Limits | null, now: number, updatedAt?: strin
   return { reached: true, resetsAt: first ?? null };
 }
 
-/* A plan is online when its node answers, or when a turn runs on it right now, which proves it by itself. */
-export const planOnline = (s: Pick<SubView, 'online' | 'agents'>) => s.online || (s.agents ?? []).some(a => a.busy);
+/* Whether these limits of the plan, as a whole or of one group, stop it now: only a reading still current can. */
+export const limitStateNow = (s: Pick<SubView, 'limitsUpdatedAt'>, limits: Limits | null, now: number) => limitState(limits, now, snapshotAt(s, now));
 
 /* Online or offline, else what only a person can do for it: connect a machine, sign in, or run its first setup. */
 export function stateOf(s: SubView, now: number) {
   if (s.status === 'waiting_machine') return 'waiting_machine';
-  if (!planOnline(s)) return 'offline';
+  if (!s.online) return 'offline';
   if (s.status !== 'ready') return s.status;
-  return s.kind === 'personal' && limitState(s.limits, now, snapshotAt(s, now)).reached ? 'limit' : 'ready';
+  return s.kind === 'personal' && limitStateNow(s, s.limits, now).reached ? 'limit' : 'ready';
 }
 
 /* Each plan provider's own model family, matched against the group names and descriptions reported for the plan. */
@@ -92,10 +91,9 @@ export function mainLimitGroup(sub: Pick<SubView, 'provider' | 'agents'>, groups
   return modelGroup(groups, PROVIDER_OWN_MODELS[sub.provider]) ?? mostUsedGroup(groups, sub.agents) ?? groups[0]!;
 }
 
-export function windowUsage(s: SubView, name: string, now: number): number | null {
+export function windowUsage(s: SubView, name: string): number | null {
   if (s.kind === 'api_key') return null;
-  const limits = lastPlanLimits(s, now);
-  const windows = mainLimitGroup(s, limits?.groups)?.windows ?? limits?.windows;
+  const windows = mainLimitGroup(s, s.limits?.groups)?.windows ?? s.limits?.windows;
   return windows?.find(w => w.name === name)?.utilization ?? null;
 }
 

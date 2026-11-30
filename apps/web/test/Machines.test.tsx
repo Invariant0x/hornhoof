@@ -1208,7 +1208,7 @@ describe('Machines', () => {
     expect(screen.getByText('Showing 2 of 3')).toBeInTheDocument();
     await userEvent.click(within(provider).getByRole('button', { name: /Kimi.*1/ }));
     expect(screen.getByText('Showing 3 of 3')).toBeInTheDocument();
-    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^No current connection/ }));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Offline/ }));
     expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Tests' })).getByRole('button', { name: /^Lent to test runs/ }));
     expect(screen.getByText('Showing 0 of 3')).toBeInTheDocument();

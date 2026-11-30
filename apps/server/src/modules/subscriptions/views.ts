@@ -1,11 +1,12 @@
-import { apiEndpoint, lastLimits, modelsFor, type Account, type ApiEndpoint, type Limits, type ModelOption } from '@hornhoof/protocol';
+import { apiEndpoint, modelsFor, type Account, type ApiEndpoint, type Limits, type ModelOption } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { agents, departments, jobs, machines, nodes, people, personAccess, subscriptions, teams, type NodeStatus, type PlanFallback, type Provider, type SUBSCRIPTION_STATUSES, type TARGET_KINDS } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
 import { WHOLE_COMPANY } from '../people/views.js';
 import { deptName } from '../departments/templates.js';
-import { nodeIdentity, ownBuiltin, type NodeIdentity, type NodeHub } from '../nodes/hub.js';
+import { notStep } from '../tools/steps.js';
+import { builtinOf, MACHINE_AWAY_MS, nodeIdentity, ownBuiltin, type NodeIdentity, type NodeHub } from '../nodes/hub.js';
 import { planHostContacts } from '../nodes/machine-contact.js';
 import { isBuiltinHost, planNodes, type NodeRow } from '../nodes/nodes.js';
 
@@ -64,13 +65,22 @@ export function agreed(accounts: Account[]): { tier: string | null; differ: bool
 /* Whether a node is connected; asked of 'builtin', whether any machine's built-in node is, which is where an API key's
    work runs. */
 type LocalHost = { key: string; networkId: string | null };
-type IsOnline = ((node: NodeIdentity | 'builtin') => boolean) & { localHostConnected?: (host: LocalHost) => boolean };
+/* Where a running turn goes: the node of its plan, or for an API key the built-in node of its machine. */
+type TurnPlace = { nodeId: string | null; builtinMachine: string | null };
+type IsOnline = ((node: NodeIdentity | 'builtin') => boolean) & { localHostConnected?: (host: LocalHost) => boolean; turnGoes?: (turn: TurnPlace) => boolean };
 
-export const onlineIn = (hub: Pick<NodeHub, 'isOnline' | 'builtins'>, config: { machineId: string | null; hostId?: string | null }): IsOnline => {
+export const onlineIn = (hub: Pick<NodeHub, 'isOnline' | 'builtins' | 'awaySince'>, config: { machineId: string | null; hostId?: string | null }): IsOnline => {
   const own = ownBuiltin(config);
   return Object.assign(
     (node: NodeIdentity | 'builtin') => node === 'builtin' ? hub.isOnline(own) || hub.builtins().length > 0 : hub.isOnline(node),
-    { localHostConnected: (host: LocalHost) => hub.isOnline(own) && isBuiltinHost(host, config.hostId ?? null, config.machineId) },
+    {
+      localHostConnected: (host: LocalHost) => hub.isOnline(own) && isBuiltinHost(host, config.hostId ?? null, config.machineId),
+      /* A turn goes while its machine is there, or has been away no longer than Hornhoof waits before it counts it gone. */
+      turnGoes: ({ nodeId, builtinMachine }: TurnPlace) => {
+        const away = hub.awaySince(nodeId ? nodeIdentity(nodeId) : builtinMachine ? builtinOf(builtinMachine) : own);
+        return away === null || Date.now() - away <= MACHINE_AWAY_MS;
+      },
+    },
   );
 };
 
@@ -151,11 +161,13 @@ function connectionView(n: NodeRow, online: boolean, contact?: { online: boolean
     ...(contact && { hostOnline: contact.online, hostLastSeenAt: contact.lastSeenAt?.toISOString() ?? null }) };
 }
 
-/* The plans and their nodes a turn runs on right now: a running turn shows its plan answers, whatever the socket says. */
-async function runningOn(db: Db, planIds: string[]): Promise<{ plans: Set<string>; nodes: Set<string> }> {
-  const rows = planIds.length ? await db.select({ subscriptionId: jobs.subscriptionId, nodeId: jobs.nodeId }).from(jobs)
-    .where(and(inArray(jobs.subscriptionId, planIds), eq(jobs.status, 'running'))) : [];
-  return { plans: new Set(rows.map(r => r.subscriptionId)), nodes: new Set(rows.flatMap(r => r.nodeId ? [r.nodeId] : [])) };
+/* The plans and their nodes a turn goes on right now: it shows its plan answers, though the connection dropped just then.
+   A step of the tools is no turn, and a turn only kept for a machine that is gone proves nothing. */
+async function runningOn(db: Db, planIds: string[], isOnline: IsOnline): Promise<{ plans: Set<string>; nodes: Set<string> }> {
+  const rows = planIds.length ? await db.select({ subscriptionId: jobs.subscriptionId, nodeId: jobs.nodeId, builtinMachine: jobs.builtinMachine }).from(jobs)
+    .where(and(inArray(jobs.subscriptionId, planIds), eq(jobs.status, 'running'), notStep)) : [];
+  const going = rows.filter(turn => isOnline.turnGoes?.(turn) ?? true);
+  return { plans: new Set(going.map(r => r.subscriptionId)), nodes: new Set(going.flatMap(r => r.nodeId ? [r.nodeId] : [])) };
 }
 
 async function planConnections(db: Db, allNodes: NodeRow[], isOnline: IsOnline, viewer: Viewer | null, running: Set<string>) {
@@ -189,7 +201,7 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
   const orderedDepts = deptRows.map(d => d.id);
   const [orchestrator] = await db.select(only(agents, 'subscriptionId')).from(agents).where(and(eq(agents.kind, 'orchestrator'), companyId ? eq(agents.companyId, companyId) : undefined));
   const allNodes = await planNodes(db, rows.filter(r => r.kind === 'personal').map(r => r.id));
-  const running = await runningOn(db, rows.map(r => r.id));
+  const running = await runningOn(db, rows.map(r => r.id), isOnline);
   const { accountOf, connections } = await planConnections(db, allNodes, isOnline, viewer, running.nodes);
   return rows.map(r => {
     const mine = allNodes.filter(n => n.subscriptionId === r.id);
@@ -208,8 +220,9 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
       owner: { id: r.ownerId, name: r.ownerName },
       place: subscriptionPlace(r, ownerDepartments(r.ownerId, access, orderedDepts, teamDept), depts, teamDept),
       machines: mine.map(n => connections.get(n.id)!),
-      /* The last reading even when it is old: a screen shows its value with its age, and judges a limit by limitsUpdatedAt. */
-      limits: lastLimits(r.limits ?? null),
+      /* The last reading however old: a screen shows its values with their age and judges a limit by the time it was read.
+         One with no time says nothing. */
+      limits: r.limitsUpdatedAt ? r.limits ?? null : null,
       limitsUpdatedAt: r.limitsUpdatedAt?.toISOString() ?? null,
       budget: r.budget,
       turnLimit: r.turnLimit,

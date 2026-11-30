@@ -1239,7 +1239,7 @@ export const en = {
     firewallNote: 'If the company server runs on a Mac with its firewall on, the Mac may ask once whether Docker (com.docker.backend, or ssh with Colima) may take incoming connections: allow it, or this machine reaches the server only through hornhoof.org.',
     online: 'Online',
     lastSeen: (ago: string) => `Last seen ${ago}`,
-    noConnection: 'No current connection',
+    noConnection: 'Offline',
     lastSeenNow: 'Last seen a moment ago',
     /* A machine's part in holding the company's data: its copy, its place, why it holds none, and who holds the company. */
     copy: {
