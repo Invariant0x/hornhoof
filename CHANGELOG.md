@@ -5,6 +5,49 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.8] - 2026-11-30
+
+### Fixed
+
+- A machine's nodes always reach the team's front, whatever address their container gets, and an update keeps the nodes' network clear of the computer's own routes, such as a VPN or the local network.
+
+### Changed
+
+- Each department numbers its own turns, so another department's turn no longer takes the next number.
+
+## [0.45.7] - 2026-11-30
+
+### Fixed
+
+- One-shot calls no longer fail while preparing their repository copy: large copies are no longer cut off by git's time limit, calls of one batch share one download, a copy that fails names git's error, and finished calls' folders are removed only when nothing in them is left unpushed.
+
+### Changed
+
+- A product manager sweeps the tracker once a day and checks it against what really happened, and stays out of a sub-unit; a role's own sub-unit is made only once, even when two hires happen together.
+
+## [0.45.6] - 2026-11-30
+
+### Fixed
+
+- The map's hint line no longer draws over an open employee card, whether the card was opened from the trunk or from an employee's chip.
+- A machine's test checks start their database again after the node restarts, and a check asks only for the services its own test files need, so a name filter or a file and line no longer pulls in Postgres.
+
+## [0.45.5] - 2026-11-30
+
+### Fixed
+
+- A plan and a machine show one status each, online or offline, from the node's live check, and a turn running on a plan proves it online. The 5 hours and 7 days limits always show a number, with a short note of its age when the last reading is old, and the Machines column shows only machine names.
+
+### Changed
+
+- A department's task files are kept on that department's machines, with copies on other machines, and a department's key reaches only a machine whose owner sees the whole company.
+
+## [0.45.4] - 2026-11-30
+
+### Fixed
+
+- The server keeps leading when its disk is slow: a lease renewal waits for its commit as long as the next tick allows, instead of giving up after two seconds and losing the lead.
+
 ## [0.45.3] - 2026-11-29
 
 ### Fixed

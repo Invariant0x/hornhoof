@@ -43,6 +43,7 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     for (const blocked of ['192.168.1.0/24', '10.200.0.0/24', '10.200.1.0/24']) {
       expect(cidrsOverlap(env.HORNHOOF_SUBNET!, blocked)).toBe(false);
       expect(cidrsOverlap(env.HORNHOOF_INTERNAL_SUBNET!, blocked)).toBe(false);
+      expect(cidrsOverlap(env.HORNHOOF_NODES_SUBNET!, blocked)).toBe(false);
     }
     expect(machine.registry()).toEqual([`${machine.folder()} 8080 8180`]);
     expect(machine.subnets()).toEqual([`${machine.folder()} ${env.HORNHOOF_SUBNET} ${env.HORNHOOF_INTERNAL_SUBNET}`]);
@@ -52,6 +53,7 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(created).toEqual([
       expect.objectContaining({ name: 'hornhoof_default', subnet: env.HORNHOOF_SUBNET, internal: false }),
       expect.objectContaining({ name: 'hornhoof_internal', subnet: env.HORNHOOF_INTERNAL_SUBNET, internal: true }),
+      expect.objectContaining({ name: 'hornhoof_nodes', subnet: env.HORNHOOF_NODES_SUBNET, internal: false }),
     ]);
 
     /* Re-running install.sh and updater runs keep the exact same subnets. */
@@ -140,6 +142,8 @@ describe('Docker subnet selection outside host networks and multi-project isolat
   const PREPARE = 'docker exec nodecid node /app/apps/node/dist/main.js prepare-stop hornhoof_update';
   const DOWN = 'docker compose down --remove-orphans';
   const marks = (rows: string[]) => rows.map(line => line.split('|')).map(f => `${f[1]} ${f[3]} ${f[6]}`);
+  /* The network the nodes share with front, which no build from before had, on the subnet the settings name. */
+  const nodesMark = (machine: ReturnType<typeof makeComputer>) => `hornhoof_nodes ${machine.dotEnv().HORNHOOF_NODES_SUBNET}, subnets`;
   const netLines = (machine: ReturnType<typeof makeComputer>) => readFileSync(join(machine.portsDir, 'networks'), 'utf8').trim().split('\n');
 
   /* With no subnets in the settings it knows before it starts anything; with them, only once compose refused. */
@@ -161,7 +165,7 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(run.calls.findLastIndex(c => c.includes(' held by '))).toBeLessThan(down);
     expect(run.calls.slice(down).some(c => c.startsWith('docker compose up'))).toBe(true);
     expect(machine.dotEnv()).toMatchObject({ HORNHOOF_SUBNET: '172.18.0.0/16', HORNHOOF_INTERNAL_SUBNET: '172.19.0.0/16' });
-    expect(marks(netLines(machine)).sort()).toEqual(['hornhoof_default 172.18.0.0/16, subnets', 'hornhoof_internal 172.19.0.0/16, subnets']);
+    expect(marks(netLines(machine)).sort()).toEqual(['hornhoof_default 172.18.0.0/16, subnets', 'hornhoof_internal 172.19.0.0/16, subnets', nodesMark(machine)]);
     expect(readFileSync(join(run.dir, 'running'), 'utf8').split('\n')).not.toContain('tunnel');
   });
 
@@ -174,7 +178,7 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(run.calls.filter(c => c === DOWN)).toHaveLength(1);
     expect(run.out).toContain('Hornhoof stops for a moment and makes them again.');
     expect(run.out).toContain(
-      'Hornhoof did not start: Docker would not make the networks of this server again, as containers outside it are still on them. Stop the containers on the networks hornhoof_default and hornhoof_internal, then run this command again.',
+      'Hornhoof did not start: Docker would not make the networks of this server again, as containers outside it are still on them. Stop the containers on the networks hornhoof_default, hornhoof_internal and hornhoof_nodes, then run this command again.',
     );
   });
 
@@ -192,7 +196,7 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(run.calls.some(c => c.startsWith('docker compose down'))).toBe(false);
     expect(run.calls).not.toContain(PREPARE);
     expect(run.calls.some(c => c.startsWith('network '))).toBe(false);
-    expect(marks(netLines(machine)).sort()).toEqual(['hornhoof_default 172.18.0.0/16, subnets', 'hornhoof_internal 172.19.0.0/16, subnets']);
+    expect(marks(netLines(machine)).sort()).toEqual(['hornhoof_default 172.18.0.0/16, subnets', 'hornhoof_internal 172.19.0.0/16, subnets', nodesMark(machine)]);
   });
 
   it('recreates an existing overlapping project network, retries on daemon pool overlap, and cleans subnets on remove', () => {
@@ -214,11 +218,12 @@ describe('Docker subnet selection outside host networks and multi-project isolat
 
     /* Separately verify retry_subnet_overlap when the Docker daemon rejects a chosen pool with Pool overlaps. */
     const retried = machine.runServer(['--name', 'retry'], {
-      STUB_SUBNET_OVERLAP: '10.200.2.0/24',
+      STUB_SUBNET_OVERLAP: '10.200.3.0/24',
     });
     expect(retried.code).toBe(0);
+    expect(retried.out).toContain('The chosen Docker subnet overlaps an existing route');
     const retriedEnv = machine.dotEnv('hornhoof-retry');
-    expect(retriedEnv.HORNHOOF_SUBNET).not.toBe('10.200.2.0/24');
+    expect(retriedEnv.HORNHOOF_SUBNET).not.toBe('10.200.3.0/24');
 
     /* Removing a joined core cleans both /ports/registry and /ports/subnets. */
     const joinLine = `core hornhoof-temp ${'T'.repeat(43)} 8080 ${randomUUID()}`;
@@ -275,7 +280,7 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(allPorts).not.toContain('8080');
     expect(allPorts).not.toContain('8180');
 
-    const allCidrs = ['192.168.1.0/24', '10.200.0.0/24', '10.200.1.0/24', ...envs.flatMap(e => [e.HORNHOOF_SUBNET!, e.HORNHOOF_INTERNAL_SUBNET!])];
+    const allCidrs = ['192.168.1.0/24', '10.200.0.0/24', '10.200.1.0/24', ...envs.flatMap(e => [e.HORNHOOF_SUBNET!, e.HORNHOOF_INTERNAL_SUBNET!, e.HORNHOOF_NODES_SUBNET!])];
     for (let i = 0; i < allCidrs.length; i++) {
       for (let j = i + 1; j < allCidrs.length; j++) {
         expect(cidrsOverlap(allCidrs[i]!, allCidrs[j]!)).toBe(false);

@@ -2,13 +2,13 @@ import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { API_MODELS } from '@hornhoof/protocol';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
 import { runsTier } from '../src/modules/tools/staff.js';
 import { agentChanges, agentEvents, agents, companies, departments, jobs, people, proposals, subscriptions, teams } from '../src/db/schema.js';
-import { as, connectNode, invitePerson, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
+import { as, connectNode, invitePerson, listen, setUpCompany, statements, testApp, until, type FakeNode } from './helpers.js';
 
 const NODE_KEY = 'k'.repeat(40);
 const TOKEN = 'tool-token-0123456789abcdef0123456789';
@@ -340,6 +340,54 @@ describe('staffing', () => {
     let run = await builtin.next();
     while (run.type !== 'job.run') run = await builtin.next();
     expect(run.prompt).toContain('Hired in Sales: Sasha (Head of sales)');
+  });
+
+  it('puts a hire of a role kept in a sub-unit of its own there when nobody picks one, making it once, and keeps a pick', async () => {
+    const c = await company();
+    const line = (role: string, name: string, team?: string | null) => ({ role, name, product: null, ...(team === undefined ? {} : { team }), model: '', subscription: c.teamKey, skills: c.app.ctx.templates.roles.get(role)!.skills.filter(s => s.on).map(s => s.id) });
+    const one = async (role: string, name: string, team?: string | null) => expect((await hire(c.app, c.ceo, c.dev.id, { people: [line(role, name, team)] })).statusCode).toBe(201);
+    const stand = async () => Object.fromEntries((await c.db.select({ name: agents.name, unit: teams.name }).from(agents).leftJoin(teams, eq(teams.id, agents.teamId)).where(and(eq(agents.departmentId, c.dev.id), isNull(agents.removedAt)))).map(a => [a.name, a.unit]));
+    const units = async () => (await c.db.select({ name: teams.name, urgentOnly: teams.urgentOnly, turnkey: teams.turnkey }).from(teams).where(eq(teams.departmentId, c.dev.id)).orderBy(asc(teams.name)));
+    const [urgent] = await c.db.insert(teams).values({ companyId: c.companyId, departmentId: c.dev.id, name: 'Urgent fixes', urgentOnly: true }).returning();
+
+    await one('DEV-PERF', 'Pia');
+    await one('DEV-PERF', 'Perry', null);
+    await one('DEV-BE', 'Bruno');
+    await one('DEV-PERF', 'Quinn', urgent!.id);
+    /* The product manager owns stages of the pipelines, which take nobody from a sub-unit. */
+    await one('DEV-PM', 'Rae');
+    expect(await stand()).toEqual({ Pia: 'Performance engineer', Perry: 'Performance engineer', Bruno: null, Quinn: 'Urgent fixes', Rae: null });
+    expect(await units()).toEqual([
+      { name: 'Performance engineer', urgentOnly: false, turnkey: false },
+      { name: 'Urgent fixes', urgentOnly: true, turnkey: false },
+    ]);
+
+    /* A sub-unit a person renamed is still the role's own, also once the employees in it left. */
+    await c.db.update(teams).set({ name: 'Performance' }).where(eq(teams.name, 'Performance engineer'));
+    await c.db.update(agents).set({ removedAt: new Date() }).where(inArray(agents.name, ['Pia', 'Perry']));
+    await one('DEV-PERF', 'Sam');
+    expect((await stand()).Sam).toBe('Performance');
+    expect(await units()).toHaveLength(2);
+  });
+
+  it("holds the department's row before it looks for the role's sub-unit, so two hires at once make one", async () => {
+    const c = await company();
+    const seen = statements();
+    const skills = c.app.ctx.templates.roles.get('DEV-PERF')!.skills.filter(s => s.on).map(s => s.id);
+    expect((await hire(c.app, c.ceo, c.dev.id, { people: [{ role: 'DEV-PERF', name: 'Pia', product: null, model: '', subscription: c.teamKey, skills }] })).statusCode).toBe(201);
+    const lock = seen.findIndex(q => /from "departments"/i.test(q.sql) && /for update/i.test(q.sql) && q.params.includes(c.dev.id));
+    const made = seen.findIndex(q => /insert into "teams"/i.test(q.sql));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(made).toBeGreaterThan(lock);
+  });
+
+  it('puts the performance engineer the orchestrator hires by itself into the sub-unit of that role, and the product manager into none', async () => {
+    const c = await company();
+    const client = await tools(c);
+    expect(failed(await client.callTool({ name: 'hire', arguments: { department: c.dev.id, people: [{ role: 'DEV-PERF' }] } }))).toBe(false);
+    expect(failed(await client.callTool({ name: 'hire', arguments: { department: c.sales.id, people: [{ role: 'SAL-PM' }] } }))).toBe(false);
+    const found = await c.db.select({ role: agents.roleKey, unit: teams.name, department: agents.departmentId }).from(agents).leftJoin(teams, eq(teams.id, agents.teamId)).where(inArray(agents.roleKey, ['DEV-PERF', 'SAL-PM'])).orderBy(asc(agents.roleKey));
+    expect(found).toEqual([{ role: 'DEV-PERF', unit: 'Performance engineer', department: c.dev.id }, { role: 'SAL-PM', unit: null, department: c.sales.id }]);
   });
 
   it('hires and moves an employee into a sub-unit of its own department, and refuses a sub-unit of another department, a missing sub-unit, or a head in a sub-unit', async () => {

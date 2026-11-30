@@ -1,5 +1,5 @@
 {
-  "id": "e159ec6d-5792-4e79-881b-95c4c8985acf",
+  "id": "acb3bfac-f20a-4f00-9f4e-2e5385645e31",
   "prevId": "aec3c133-4bcd-405a-9a7f-e91c2cd5bfee",
   "version": "7",
   "dialect": "postgresql",
@@ -6067,6 +6067,108 @@
         }
       },
       "isRLSEnabled": true
+    },
+    "public.machine_departments": {
+      "name": "machine_departments",
+      "schema": "",
+      "columns": {
+        "machine_id": {
+          "name": "machine_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "department_id": {
+          "name": "department_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "machine_departments_department": {
+          "name": "machine_departments_department",
+          "columns": [
+            {
+              "expression": "department_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "machine_departments_machine_id_machines_id_fk": {
+          "name": "machine_departments_machine_id_machines_id_fk",
+          "tableFrom": "machine_departments",
+          "tableTo": "machines",
+          "columnsFrom": [
+            "machine_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "machine_departments_department_id_departments_id_fk": {
+          "name": "machine_departments_department_id_departments_id_fk",
+          "tableFrom": "machine_departments",
+          "tableTo": "departments",
+          "columnsFrom": [
+            "department_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "machine_departments_company_id_companies_id_fk": {
+          "name": "machine_departments_company_id_companies_id_fk",
+          "tableFrom": "machine_departments",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "machine_departments_machine_id_department_id_pk": {
+          "name": "machine_departments_machine_id_department_id_pk",
+          "columns": [
+            "machine_id",
+            "department_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
     },
     "public.machine_online": {
       "name": "machine_online",
@@ -15713,12 +15815,11 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "turns_department_number": {
-          "name": "turns_department_number",
+        "turns_company_number": {
+          "name": "turns_company_number",
           "nullsNotDistinct": false,
           "columns": [
             "company_id",
-            "department_id",
             "number"
           ]
         },

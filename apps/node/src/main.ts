@@ -33,7 +33,7 @@ import { keyboardApk } from './phones/keyboard.js';
 import { CheckedInstalls } from './program-check.js';
 import { LOGIN_KEY, LoginTerminal, type LoginSetup } from './login.js';
 import { readSignedIn, SignInProgress, StepWatch, stepsFile } from './login-steps.js';
-import { dataDir, isRemoved, markRemoved, readState, rememberSession, writeState, type NodeState } from './state.js';
+import { atFront, dataDir, isRemoved, markRemoved, readState, rememberSession, writeState, type NodeState } from './state.js';
 import { waitUpdate } from './wait-update.js';
 import { SETUP_CHECK_MS, SetupWait } from './setup-wait.js';
 import { harnessRemote } from './test-harness.js';
@@ -228,7 +228,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   }
   /* How this node came up, the same in every hello of this run: Hornhoof tells from it why the turns it ran are gone. */
   const boot = bootFacts(Date.now(), uptime(), hostname());
-  const state = builtin ?? readState(dir);
+  const state = builtin ?? atFront(readState(dir));
   if (!state) throw new Error(`No node settings in ${dir}/node.json. Run the install command from Hornhoof again.`);
   /* The key Hornhoof seals this node's sign-ins to. */
   const keyPair = await nodeIdentity(dir);
@@ -450,7 +450,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       send?.({ type: 'tasks.read' });
     });
   };
-  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks });
+  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, runningCalls: () => new Set(running.keys()) });
   const load = (): NodeLoad => {
     const { oomKills, ...now } = machine();
     const disk = diskCare.report();
