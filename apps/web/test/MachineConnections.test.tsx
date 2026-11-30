@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { Machines } from '../src/screens/Machines';
@@ -79,6 +79,16 @@ describe('what the card of a machine says first of its connection (#1027)', () =
     const block = screen.getByRole('region', { name: heading[language] });
     expect(block.querySelector('.cb-title')).toContainElement(state);
     expect(block.querySelector('.cb-body > p')).toHaveTextContent(sentence);
+  });
+
+  it('draws the word for a machine away now as offline, and the one for drops as unsteady', async () => {
+    mockApi({ [`GET ${PATH}`]: [200, history({ summary: { drops: 1, averageMs: null, cause: 'network' }, events: [away] })] });
+    show('en');
+    expect(await screen.findByText('Offline now')).toHaveClass('status', 'offline');
+    cleanup();
+    mockApi({ [`GET ${PATH}`]: [200, history()] });
+    show('en');
+    expect(await screen.findByText('Had drops')).toHaveClass('status', 'unsteady');
   });
 
   it.each([

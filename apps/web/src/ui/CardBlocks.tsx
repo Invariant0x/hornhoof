@@ -46,7 +46,8 @@ export type Row = [key: string, label: ReactNode, value: ReactNode];
 export function Rows({ rows }: { rows: (Row | false | null | undefined)[] }) {
   const shown = rows.filter((row): row is Row => Boolean(row));
   if (!shown.length) return null;
-  return <dl className="cb-rows">{shown.map(([key, label, value]) => <Fragment key={key}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>;
+  /* A name made of several pieces, such as one with a plan's name in it, stays one run of words. */
+  return <dl className="cb-rows">{shown.map(([key, label, value]) => <Fragment key={key}><dt>{typeof label === 'string' ? label : <span>{label}</span>}</dt><dd>{value}</dd></Fragment>)}</dl>;
 }
 
 /* Two short lists of a wide block as equal halves, so their names stand under the names of the two blocks above. late: a

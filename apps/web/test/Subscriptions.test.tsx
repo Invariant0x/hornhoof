@@ -18,14 +18,15 @@ const RUNNING_JOB: JobView = { id: 'j1', status: 'running', result: null, tail: 
 const meterRows = (card: HTMLElement) => [...card.querySelectorAll('.pl-limit')];
 /* The block above the employees that says what to do while a plan does not work. */
 const fixBlock = (card: HTMLElement) => card.querySelector('.cb-lead');
+const head = (card: HTMLElement) => card.querySelector<HTMLElement>('.cv-head')!;
 const region = (card: HTMLElement, name: string) => within(card).getByRole('region', { name });
 
 afterEach(() => localStorage.clear());
 
 describe('Subscriptions', () => {
   it.each([
-    ['en', 'Limit reached, resets in 2\u00a0h 10\u00a0min', ['Machines', 'Owner', 'Machine', 'Subscription'], ['Online', 'Sign-in needed', 'No connection', 'Offline'], 'Built-in node', 'comes with the server'],
-    ['ru', 'Лимит исчерпан, до сброса 2\u00a0ч 10\u00a0мин', ['Машины', 'Владелец', 'Машина', 'Подписка'], ['В сети', 'Нужен вход', 'Нет связи', 'Не в сети'], 'Встроенная нода', 'идет вместе с сервером'],
+    ['en', 'Limit reached, resets in 2\u00a0h 10\u00a0min', ['Machines', 'Owner', 'Machine', 'Subscription'], ['Online', 'Sign-in needed', 'Offline', 'Offline'], 'Built-in node', 'comes with the server'],
+    ['ru', 'Лимит исчерпан, до сброса 2\u00a0ч 10\u00a0мин', ['Машины', 'Владелец', 'Машина', 'Подписка'], ['В сети', 'Нужен вход', 'Не в сети', 'Не в сети'], 'Встроенная нода', 'идет вместе с сервером'],
   ])('says the limit in the head and each machine\'s state in the Machines tab in %s', async (language, full, [machinesTab, owner, machine, plan_], [online, login_, noLink, offline], builtin, comesWith) => {
     localStorage.setItem('hh-lang', language);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
@@ -715,8 +716,9 @@ describe('Subscriptions', () => {
     allTabs('Settings');
     await user.click(await waitFor(() => screen.getByRole('button', { name: 'Use Claude for the orchestrator' })));
     expect(calls.find(c => c.method === 'POST')!.path).toBe('/api/subscriptions/s-claude/orchestrator');
-    expect(await waitFor(() => within(rowOf('Claude')).getByText('Orchestrator'))).toBeInTheDocument();
-    expect(within(rowOf('Anthropic key ending 9f3a')).queryByText('Orchestrator')).not.toBeInTheDocument();
+    /* The badge stands in the card's head; a plan that is not the orchestrator's says so in a row of its settings. */
+    expect(await waitFor(() => within(head(rowOf('Claude'))).getByText('Orchestrator'))).toBeInTheDocument();
+    expect(within(head(rowOf('Anthropic key ending 9f3a'))).queryByText('Orchestrator')).not.toBeInTheDocument();
   });
 
   it("sets the share of a plan's limits that tasks may use", async () => {
@@ -828,7 +830,7 @@ describe('Subscriptions', () => {
     await openAll();
     expect(within(screen.getByRole('table')).getAllByText('В сети')).toHaveLength(6);
     expect(within(rowOf('Codex')).getByText('Нужен вход')).toBeInTheDocument();
-    expect(within(rowOf('Kimi')).getByText('Нет машины')).toBeInTheDocument();
+    expect(within(head(rowOf('Kimi'))).getByText('Нет машины')).toBeInTheDocument();
     const [five, seven] = meterRows(rowOf('Claude'));
     expect(five).toHaveTextContent(/^5 часов42%до сброса /);
     expect(seven).toHaveTextContent(/^7 дней10%Время сброса неизвестно$/);

@@ -91,6 +91,8 @@ describe("a machine's disk on its card", () => {
       "Employees' working folders on Claude, in the volumes4 GB", 'Containers3 GB', 'Terminal recordings, in the volumes2 GB', "Employees' working folders on the machine's own node, in the volumes0 GB",
     ]);
     expect([...disk.querySelectorAll('dt bdi')].map(name => name.textContent)).toEqual(['Codex', 'Claude']);
+    /* A name with a plan's name in it is one piece of its row, so its words never stand apart in columns. */
+    expect([...disk.querySelectorAll('dt')].filter(name => name.childNodes.length !== 1)).toEqual([]);
     expect(bar(shares(disk)[3]!)).toBe('inline-size: 2%;');
     expect(fact(disk, 'Hornhoof in all')).toBe('113 GB');
   });

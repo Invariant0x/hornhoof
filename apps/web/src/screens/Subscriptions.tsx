@@ -401,12 +401,10 @@ function accountRow(t: Messages, s: SubView): Row {
   const tier = tierLine(t, s);
   const email = accountEmail(s);
   const differ = differLine(t, s);
-  return ['account', t.cards.account, (
-    <span className="cb-stack">
-      {tier && <span>{tier}</span>}{email && <span className="muted">{email}</span>}{differ && <span className="signin-line warn">{differ}</span>}
-      {!tier && !email && !differ && <span>{PROVIDER_NAMES[s.provider]}</span>}
-    </span>
-  )];
+  return ['account', t.cards.account, <>
+    {tier && <span>{tier}</span>}{email && <span className="muted">{email}</span>}{differ && <span className="signin-line warn">{differ}</span>}
+    {!tier && !email && !differ && <span>{PROVIDER_NAMES[s.provider]}</span>}
+  </>];
 }
 
 /* Where the plan is signed in, with the ways to sign it in again while it works; the block above the employees offers

@@ -258,7 +258,6 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
   });
 
   test(`sets the percent sign of a plan's used share in the text font and keeps its unit as it was, ${skin} ${language} ${width}`, async ({ page }, info) => {
-    const t = WORDS[language];
     await openScreen(page, language, skin, width, height, 'subscriptions');
     await page.locator('tr.rm').filter({ hasText: 'Max' }).locator('button.rowbtn').click();
     const limit = page.getByRole('article').locator('.pl-limit').first();
@@ -273,7 +272,15 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
       await page.evaluate(d => { document.documentElement.dir = d; }, dir);
       /* Counted at once: the card is drawn, so a share set apart is there or never comes. */
       expect(await value.locator('.pct').count()).toBe(1);
-      expectSignInTextFont(await look(value.locator('.pct'), limit), '40%');
+      /* The card is the tile the share stands in: the box of the tall figures reaches a little over the top of the head,
+         which has no room of its own there, and nothing cuts it. Across, the figures stay inside their window's block. */
+      expectSignInTextFont(await look(value.locator('.pct'), page.getByRole('article')), '40%');
+      expect(await value.evaluate(dd => {
+        const range = document.createRange();
+        range.selectNodeContents(dd);
+        const [text, block] = [range.getBoundingClientRect(), dd.parentElement!.getBoundingClientRect()];
+        return text.left >= block.left - 0.5 && text.right <= block.right + 0.5;
+      })).toBe(true);
       /* The figure's line is as tall as a figure's line without a share, so the head keeps its height. */
       const [shared, plain] = await value.evaluate(dd => {
         const alone = dd.cloneNode(false) as HTMLElement;

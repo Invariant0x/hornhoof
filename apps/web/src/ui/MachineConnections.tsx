@@ -12,6 +12,8 @@ const REFRESH_MS = 30_000;
 const LISTED = 5;
 
 type Health = keyof Messages['machines']['connection']['health'];
+/* The look of each word: a machine away now reads as offline, as in the head of its card. */
+const HEALTH_ROLES: Record<Health, string> = { stable: 'ready', drops: 'unsteady', away: 'offline' };
 
 /* How the connection stands, in a word: away while its latest drop has not ended, drops while the last day had any. */
 function healthOf(history: ConnectionHistory): Health {
@@ -109,7 +111,7 @@ function useHistory(id: string, online: boolean) {
 function HealthMark({ history }: { history: ConnectionHistory }) {
   const t = useT();
   const health = healthOf(history);
-  return <span className={`status ${health === 'stable' ? 'ready' : 'unsteady'}`}>{t.machines.connection.health[health]}</span>;
+  return <span className={`status ${HEALTH_ROLES[health]}`}>{t.machines.connection.health[health]}</span>;
 }
 
 /* How a machine's connection to the server has been holding, as the block of its Connection tab (#2223): whether it holds

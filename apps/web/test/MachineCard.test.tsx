@@ -118,6 +118,7 @@ describe("the blocks of a machine's card", () => {
     show();
     const card = await settings();
     const use = block(card, 'Company use');
+    expect([...use.querySelectorAll('dt')].map(name => name.textContent)).toEqual(['Test runs', 'Backups', 'Room for company files', 'In use']);
     expect(within(use).getByRole('checkbox', { name: "Lend dev-laptop to the company's test runs" })).toBeChecked();
     expect(within(use).getByRole('checkbox', { name: "Keep the company's backups on dev-laptop" })).toBeChecked();
     expect(within(use).getByText('2 held')).toBeInTheDocument();

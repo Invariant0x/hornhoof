@@ -376,7 +376,7 @@ function OwnerTick({ editable, label, words, said, checked, onChange }: { editab
 /* The test runs the machine takes, and on a machine with the company's core, the backups it keeps and holds. */
 function useRows(t: Messages, m: MachineView, editable: boolean, controls: MachineControls): Row[] {
   const lends = <OwnerTick editable={editable} label={t.machines.lendLabel(m.hostname)} words={t.machines.lend} said={m.lendsTests ? t.machines.lent : t.machines.notLent} checked={m.lendsTests} onChange={value => controls.lend(m, value)} />;
-  const rows: Row[] = [['tests', t.tables.tests, lends]];
+  const rows: Row[] = [['tests', t.running.testGroup, lends]];
   if (typeof m.keepsBackups !== 'boolean') return rows;
   const keeps = <OwnerTick editable={editable} label={t.machines.keepBackupsLabel(m.hostname)} words={t.machines.keepBackups} said={m.keepsBackups ? t.machines.keepsBackups : t.machines.keepsNoBackups} checked={m.keepsBackups} onChange={value => controls.keepBackups(m, value)} />;
   const held = m.heldBackups ?? 0;
@@ -924,7 +924,7 @@ function MachineTop({ row }: { row: MachineRow }) {
   return (
     <CardTop mark={<MachineMark />} name={row.hostname}>
       <span className={`status ${row.online ? 'ready' : 'offline'}`}>{row.online ? t.machines.online : t.machines.noConnection}</span>
-      {row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><OtherBuild row={row} /><BrowserIssue row={row} /><CheckIssue row={row} /><LowDisk row={row} />
+      {row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><LowDisk row={row} /><OtherBuild row={row} /><BrowserIssue row={row} /><CheckIssue row={row} />
       {line && <span className="cv-seen">{line}</span>}
     </CardTop>
   );

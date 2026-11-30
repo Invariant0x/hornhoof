@@ -79,10 +79,11 @@ function GroupParts({ sub, groups, now }: { sub: SubView; groups: LimitGroup[]; 
   return <>{groups.map(group => <Part key={group.name} title={t.subs.groupLimits(group.name)}><Gauges sub={sub} limits={groupLimits(group)} now={now} /></Part>)}</>;
 }
 
-/* Whether this window is one that stops the plan now: of the windows at their end, as the plan's state counts them, or the
-   one the state waits for where none says it is at its end. */
-function stops(limits: Limits | null, name: string, state: { reached: boolean; resetsAt: string | null }): boolean {
-  const open = (w: Limits['windows'][number]) => w.utilization === null || w.utilization >= 1;
+/* Whether this window is one that stops the plan now: of the windows at their end that have not started over, as the
+   plan's state counts them, or the one the state waits for where none says it is at its end. */
+function stops(limits: Limits | null, name: string, state: { reached: boolean; resetsAt: string | null }, now: number): boolean {
+  const startedOver = (at: string | null) => at !== null && Date.parse(at) <= now;
+  const open = (w: Limits['windows'][number]) => (w.utilization === null || w.utilization >= 1) && !startedOver(w.resetsAt);
   const window = limits?.windows.find(w => w.name === name);
   if (!state.reached || !window) return false;
   return limits!.windows.some(open) ? open(window) : window.resetsAt === state.resetsAt;
@@ -105,7 +106,7 @@ type HeadWindow = { sub: SubView; name: string; label: ReactNode; limits: Limits
 function HeadLimit({ sub, name, label, limits, now }: HeadWindow) {
   const { w, used, at } = windowUse(limits, name);
   const old = used === null ? null : readBefore(sub, at, now);
-  const full = !old && stops(limits, name, limitStateNow(sub, limits, now));
+  const full = !old && stops(limits, name, limitStateNow(sub, limits, now), now);
   return (
     <dl className={full ? 'pl-limit full' : 'pl-limit'}>
       <dt>{label}</dt>

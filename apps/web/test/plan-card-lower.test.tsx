@@ -132,7 +132,7 @@ describe("a plan's card, its settings", () => {
 describe("a working plan's fallback plans", () => {
   const withNamed = (fallbacks: PlanFallback[], models = SHORT): SubView[] => [{ ...SUBS[0]!, fallbacks }, ...SUBS.slice(1, 3), { ...SUBS[3]!, models }];
 
-  it('numbers each fallback plan and gives its model a visible label', async () => {
+  it('numbers each fallback plan and names its model field for the plan', async () => {
     lists({ 'GET /api/subscriptions': [200, { subscriptions: withNamed(NAMED) }] });
     render(<Subscriptions me={ME} />);
     await openAll();
@@ -140,7 +140,8 @@ describe("a working plan's fallback plans", () => {
     const entries = [...card.querySelectorAll<HTMLElement>('ol.fallback-list > li.entry')];
     expect(entries.map(e => e.querySelector('.fallback-position')?.textContent)).toEqual(['1', '2']);
     expect(entries.map(e => e.querySelector('.fallback-name')?.textContent)).toEqual(['Codex, Ivan', 'Orchestrator (Anthropic)']);
-    expect(entries.map(e => e.querySelector('.fallback-model label')?.textContent)).toEqual(['Model', 'Model']);
+    /* No word stands beside a field (#2223): its name says whose model it picks. */
+    expect(within(entries[0]!).getByRole('combobox', { name: 'Model on Codex, Ivan' })).toBeInTheDocument();
     expect(within(entries[1]!).getByRole('combobox', { name: 'Model on Orchestrator (Anthropic)' })).toHaveValue('');
     /* The value the field shows is the chosen model's whole name, which wraps. */
     expect(entries[1]!.querySelector('.model-value')).toHaveTextContent("The role's model");
@@ -245,7 +246,7 @@ describe("a working plan's fallback plans", () => {
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
     await openAll();
     const card = planTab(rowOf('Claude'), 'Настройки');
-    expect([...card.querySelectorAll('.fallback-model label')].map(l => l.textContent)).toEqual(['Модель', 'Модель']);
+    expect(within(card).getAllByRole('combobox', { name: /^Модель на / })).toHaveLength(2);
     expect(within(card).getByRole('button', { name: 'Добавить запасной тариф для Claude, Ivan' })).toHaveAttribute('aria-expanded', 'false');
   });
 });
