@@ -211,7 +211,7 @@ function whyCopied(mirror: string, clone: string): string | null {
 
 async function cloneFromMirror(preparing: Preparing, target: string): Promise<void> {
   const { workDir, repo, owner, path, mirror, git, fs, signal, log, jobId } = preparing;
-  const run = (args: string[], cwd: string) => git(args, { cwd, user: owner.user, env: gitRunEnv(owner, { GIT_TERMINAL_PROMPT: '0' }, workDir), watched: true, signal });
+  const run = (args: string[], cwd: string, env = gitEnv({ url: repo.url, token: '' })) => git(args, { cwd, user: owner.user, env: gitRunEnv(owner, env, workDir), watched: true, signal });
   await twice(async () => {
     await inTurn(mirror, signal, async () => {
       await run(['clone', '--progress', '--no-checkout', '--branch', repo.branch, '--', path, target], workDir);
@@ -219,7 +219,9 @@ async function cloneFromMirror(preparing: Preparing, target: string): Promise<vo
       if (copied) log(`The clone of one-shot call ${jobId} holds copies of the objects of the node's mirror, not links to them: ${copied}.`);
       await fs.write(join(path, USED), '');
     });
-    await run(['checkout', '--progress', '--force', 'HEAD', '--'], target);
+    /* The files come out of a clone already pointed at its host, with the way to reach it: a filter may get files there. */
+    await run(['remote', 'set-url', 'origin', repo.url], target);
+    await run(['checkout', '--progress', '--force', 'HEAD', '--'], target, gitEnv(repo));
   }, {
     signal, log, pauseMs: preparing.retryPauseMs,
     clear: async stderr => {

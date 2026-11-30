@@ -31,8 +31,8 @@ function hosted() {
   const bare = join(root, 'shop.git'), seed = join(root, 'seed');
   git(root, 'init', '-q', '--bare', '-b', 'main', bare);
   git(root, 'clone', '-q', bare, seed);
-  const push = (branch: string, file: string) => {
-    writeFileSync(join(seed, file), `${file}\n`);
+  const push = (branch: string, file: string, content = `${file}\n`) => {
+    writeFileSync(join(seed, file), content);
     git(seed, 'add', '.');
     git(seed, 'commit', '-q', '-m', file);
     git(seed, 'push', '-q', 'origin', `HEAD:${branch}`);
@@ -285,6 +285,27 @@ describe("the clones of a batch of one-shot calls", () => {
     /* The node ends a program that overran its limit half a minute later. */
     await vi.advanceTimersByTimeAsync(5 * 60_000 + 30_000);
     expect(await running).toMatchObject({ ok: false, error: 'timeout' });
+  });
+
+  it('checks files out of a clone already pointed at its host, as a filter that gets files from there needs', async () => {
+    const host = hosted(), { dir, quiet } = node(), { adapter } = program(), home = folder('home');
+    host.push('feature', '.gitattributes', '*.big filter=fetched\n');
+    host.push('feature', 'model.big');
+    /* In place of a large file's content, the filter writes where it would get it from and with which token. */
+    writeFileSync(join(home, 'smudge.sh'), 'cat >/dev/null\necho "$(git config remote.origin.url) $HH_GIT_PASSWORD"\n');
+    writeFileSync(join(home, '.gitconfig'), `[filter "fetched"]\n\tsmudge = sh ${join(home, 'smudge.sh')}\n`);
+    const read: string[] = [];
+    const reading: ProviderAdapter = {
+      ...adapter,
+      owner: { user: null, home, prepare: () => {} },
+      oneCall: async input => {
+        read.push(readFileSync(join(input.workDir, 'shop', 'model.big'), 'utf8'));
+        return { ok: true, sessionId: null, result: 'done', output: '', error: null, limits: null };
+      },
+    };
+    const job = call('call-1', host.url, { workspace: { key: 'call-1', repo: { url: host.url, branch: 'feature', token: 'secret' } } });
+    expect(await runJob(reading, job, dir, quiet)).toMatchObject({ ok: true });
+    expect(read).toEqual([`${host.url} secret\n`]);
   });
 
   it('keeps no mirror where each call runs as a user of its own, and still tries once more', async () => {
