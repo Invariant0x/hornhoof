@@ -22,7 +22,7 @@ async function plan() {
   });
   const status = async (jobId: string) => (await c.jobOf(jobId)).status;
   const team = (size: number) => Promise.all(Array.from({ length: size }, (_, i) => hire(`Worker ${i + 1}`)));
-  return { ...c, hire, turn, patch, finish, status, team };
+  return { ...c, hire, hireAs: c.hire, turn, patch, finish, status, team };
 }
 
 async function urgentTurn(c: Awaited<ReturnType<typeof plan>>, agentId: string) {
@@ -136,6 +136,38 @@ it('counts a person-started terminal turn while further agent turns wait', async
   expect(await c.status(waiting)).toBe('queued');
   await c.finish(entered!.jobId);
   expect(await c.status(waiting)).toBe('running');
+});
+
+/* The limit holds for each department on its own: one department's turns never take another's places (#2252). */
+it("counts only the employee's own department, so another department's turn starts while one is full", async () => {
+  const c = await plan();
+  const devs = await c.team(5);
+  const marketer = await c.hireAs('Marketer', 'worker', 'OPS-WATCH', c.ops.id);
+  const active = await Promise.all(devs.slice(0, 4).map(agent => c.turn(agent.id)));
+  expect(await Promise.all(active.map(c.status))).toEqual(Array(4).fill('running'));
+  expect(await c.status(await c.turn(marketer.id))).toBe('running');
+  expect(await c.status(await c.turn(devs[4]!.id))).toBe('queued');
+  const { state } = (await c.app.inject({ url: `/api/agents/${devs[4]!.id}/events`, ...c.as(c.ceo) })).json();
+  expect(state.subscriptionWait).toEqual({ label: c.sub.label, running: 4, limit: 4 });
+});
+
+it('keeps each department to its limit when their turns are taken at once', async () => {
+  const c = await plan();
+  const devs = await c.team(6);
+  const ops = await Promise.all(['Ops 1', 'Ops 2', 'Ops 3', 'Ops 4', 'Ops 5', 'Ops 6'].map(name => c.hireAs(name, 'worker', 'OPS-WATCH', c.ops.id)));
+  const turns = await Promise.all([...devs, ...ops].map(agent => c.turn(agent.id)));
+  const statuses = await Promise.all(turns.map(c.status));
+  expect(statuses.slice(0, 6).filter(status => status === 'running')).toHaveLength(4);
+  expect(statuses.slice(6).filter(status => status === 'running')).toHaveLength(4);
+});
+
+it('counts employees without a department as a group of their own', async () => {
+  const c = await plan();
+  const devs = await c.team(4);
+  const [loose] = await c.db.insert(agents).values({ companyId: c.companyId, name: 'Loose', kind: 'worker', roleKey: 'DEV-BE', departmentId: null, subscriptionId: c.sub.id, model: '' }).returning();
+  const active = await Promise.all(devs.map(agent => c.turn(agent.id)));
+  expect(await Promise.all(active.map(c.status))).toEqual(Array(4).fill('running'));
+  expect(await c.status(await c.turn(loose!.id))).toBe('running');
 });
 
 it('excludes running one-shot calls from the conversation ceiling', async () => {
