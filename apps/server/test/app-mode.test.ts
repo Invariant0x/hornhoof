@@ -1,11 +1,12 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import WebSocket from 'ws';
-import { agents, nodes, sessions, subscriptions } from '../src/db/schema.js';
+import { agents, nodeConnections, nodes, sessions, subscriptions } from '../src/db/schema.js';
 import { hashToken } from '../src/crypto/tokens.js';
 import type { AgentSql } from '../src/db/agent-sql.js';
 import { idOnly } from '../src/db/selections.js';
@@ -13,7 +14,7 @@ import { startTimers } from '../src/modules/agents/timers.js';
 import { agentSqlFollowsMode, AppMode, modeGate, refusalOf, whileLeading } from '../src/modules/keeper/app-mode.js';
 import { NODE_STALE_MS } from '../src/modules/nodes/nodes.js';
 import { freshState, KEEPER_FILE, readKeeperState, writeKeeperState, type KeeperState, type Mode } from '../src/modules/keeper/state.js';
-import { as, connectNode, listen, setUpCompany, testApp, TUNNEL, until, viaLink } from './helpers.js';
+import { as, connectNode, listen, setUpCompany, statements, testApp, TUNNEL, until, viaLink } from './helpers.js';
 
 const NOW = 1_700_000_000_000;
 const NODE_KEY = 'k'.repeat(40);
@@ -757,6 +758,39 @@ describe('the app behind a keeper', () => {
     node.ws.ping();
     expect(await answer).toBe('pong');
     expect(node.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  /* Coming back to lead, the app ends the connections of a run before that nothing holds any more. One whose socket it
+     kept through the way back is no such connection: its node stays connected in its history until it goes. */
+  it('keeps the connection of a node whose socket it kept through a short way back to lead, and ends it once the node goes', async () => {
+    const seen = statements();
+    /* The sweeps of each start of lead end the connections nothing holds: counted by their statement, not by a clock. */
+    const sweeps = () => seen.filter(({ sql }) => /^update "node_connections" set "disconnected_at" = greatest\(/.test(sql)).length;
+    const { app, db, say, reaches } = await appWithKeeper('lead');
+    await reaches('lead');
+    await until(() => sweeps() > 0);
+    const before = sweeps();
+    const { nodeId, key } = await companyWithNode(app);
+    const url = await listen(app);
+    const node = await connectNode(url, key);
+    const open = () => db.select().from(nodeConnections).where(and(eq(nodeConnections.nodeId, nodeId), isNull(nodeConnections.disconnectedAt)));
+    await until(async () => (await open()).length === 1);
+    const [live] = await open();
+    /* A connection of a run before, which died with it. */
+    const { id: _live, ...place } = live!;
+    const stale = randomUUID();
+    await db.insert(nodeConnections).values({ ...place, id: stale, connectedAt: new Date(live!.connectedAt.getTime() - 60_000) });
+    say('read');
+    await reaches('read');
+    say('lead');
+    await reaches('lead');
+    await until(() => sweeps() > before);
+    const row = async (id: string) => (await db.select().from(nodeConnections).where(eq(nodeConnections.id, id)))[0]!;
+    expect(await row(stale)).toMatchObject({ cause: 'server_stopped' });
+    expect(await row(live!.id)).toMatchObject({ disconnectedAt: null, cause: null });
+    node.close();
+    await until(async () => (await row(live!.id)).disconnectedAt !== null);
+    expect((await row(live!.id)).cause).toBe('node_closed');
   });
 
   it('closes open sockets at once on leaving lead, though the way in is still at work', async () => {
