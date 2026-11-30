@@ -161,6 +161,43 @@ describe('install.sh when the updater names the nodes that are free', () => {
     }
   });
 
+  /* #2298: Docker loses a container's log with the container. Before one goes, the node image's keep-log takes its tail
+     into the node's own volume, which the container that takes its place uses as it is: the node keeps it there for the
+     logs tool. */
+  const keptBefore = (calls: string[], container: string, volume: string) => {
+    const kept = calls.findIndex(c => c.startsWith('docker run --rm -i --network none') && c.endsWith(` -v ${volume}:/data ${NEW_NODE} keep-log ${container}`));
+    return { read: calls.findIndex(c => c.startsWith('docker logs ') && c.endsWith(` ${container}`)), kept, removed: calls.indexOf(`docker rm -f ${container}`) };
+  };
+
+  it("keeps the log of the container it replaces in the node's volume before it removes it, and keeps that volume", () => {
+    const r = fromUpdater({ HORNHOOF_NODES_ONLY: `id-of-${CLAUDE}`, STUB_NODE_LOG: 'Node said this before it went.' });
+    expect(r.code).toBe(0);
+    const oldName = r.calls.find(c => c.startsWith(`docker rename ${CLAUDE} ${CLAUDE}-old-`))!.split(' ')[3]!;
+    const at = keptBefore(r.calls, oldName, CLAUDE);
+    expect(at.read).toBeGreaterThanOrEqual(0);
+    expect(at.kept).toBeGreaterThanOrEqual(0);
+    expect(at.removed).toBeGreaterThan(Math.max(at.read, at.kept));
+    expect(r.calls).toContain('kept Node said this before it went.|');
+    expect(r.calls.find(c => c.startsWith(`docker run -d --name ${CLAUDE} `))).toContain(`-v ${CLAUDE}:/data`);
+    expect(r.calls.some(c => c.startsWith('docker volume'))).toBe(false);
+  });
+
+  it('keeps the log of a new container that did not come up before it removes it, and puts the old one back', () => {
+    const r = fromUpdater({ HORNHOOF_NODES_ONLY: `id-of-${CLAUDE}`, STUB_NEW_NODE_STOPPED: CLAUDE, STUB_NODE_LOG: 'Error: the new node could not start.' });
+    expect(r.code).toBe(1);
+    const at = keptBefore(r.calls, CLAUDE, CLAUDE);
+    expect(at.kept).toBeGreaterThanOrEqual(0);
+    expect(at.removed).toBeGreaterThan(at.kept);
+    expect(r.calls).toContain('kept Error: the new node could not start.|');
+    expect(r.calls.some(c => c.startsWith('docker volume'))).toBe(false);
+  });
+
+  it('goes on with the update when the log cannot be kept', () => {
+    const r = fromUpdater({ HORNHOOF_NODES_ONLY: `id-of-${CLAUDE}`, STUB_KEEP_LOG: '1' });
+    expect(r.code).toBe(0);
+    expect(removedOld(r.calls, CLAUDE)).toBe(true);
+  });
+
   it('sweeps leftover -old-* node containers whose new nodes are healthy and disables restart on kept ones', () => {
     const kimi = 'hornhoof-kimi-fd5eff72';
     const kimiOld = `${kimi}-old-01817`;
@@ -188,6 +225,7 @@ describe('install.sh when the updater names the nodes that are free', () => {
     expect(r.calls).toContain(`docker update --restart=no ${stoppedOld}`);
     expect(r.calls).toContain(`docker rm -f ${kimiOld}`);
     expect(r.calls).toContain(`docker rm -f ${codexOld}`);
+    for (const [old, node] of [[kimiOld, kimi], [codexOld, codex]] as const) expect(keptBefore(r.calls, old, node).kept).toBeGreaterThanOrEqual(0);
     expect(r.calls).not.toContain(`docker rm -f ${stoppedOld}`);
     expect(r.calls.some(c => c.includes(foreignOld) && !c.startsWith('docker ps'))).toBe(false);
     expect(r.calls.some(c => c.startsWith('docker run -d --name ') && c.includes('-old-'))).toBe(false);

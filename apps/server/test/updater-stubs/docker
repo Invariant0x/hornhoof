@@ -435,7 +435,11 @@ case "$1 $2" in
           *' --entrypoint ip '*)
             [ "${STUB_IP:-}" != fail ] || exit 1
             printf '%s\n' "${STUB_IP:-}" ;;
+          # keep-log takes a container's log on its input: the log says what it was given, its lines joined by |.
+          *' keep-log '*) printf 'kept %s\n' "$(tr '\n' '|')" >> "$STUB_LOG" ;;
         esac ;;
+      # STUB_NODE_LOG: what a container wrote to its log, any container asked.
+      logs) printf '%s\n' "${STUB_NODE_LOG:-Node started.}" ;;
       # The volume of the database. STUB_VOLUME_RM=fail: it cannot be removed.
       volume)
         case "$2" in

@@ -176,6 +176,13 @@ describe('updater brings stopped nodes back up on the required image', () => {
     expect(res.calls).toContain(`docker update --restart=no ${orphanOld}`);
     expect(res.calls).toContain(`docker rm -f ${kimiOld}`);
     expect(res.calls).toContain(`docker rm -f ${codexOld}`);
+    /* #2298: first its log goes into the volume the new container uses, by the new node image's keep-log. */
+    for (const [old, node] of [[kimiOld, kimi], [codexOld, codex]] as const) {
+      const kept = res.calls.findIndex(c => c.startsWith('docker run --rm -i --network none') && c.includes(` -v ${node}:/data `) && c.endsWith(` keep-log ${old}`));
+      expect(kept).toBeGreaterThanOrEqual(0);
+      expect(res.calls.indexOf(`docker rm -f ${old}`)).toBeGreaterThan(kept);
+    }
+    expect(res.calls).toContain('kept Node started.|');
     expect(res.calls).not.toContain(`docker rm -f ${restartingOld}`);
     expect(res.calls).not.toContain(`docker rm -f ${orphanOld}`);
     expect(res.calls.some(c => c.includes(foreignOld))).toBe(false);
@@ -208,6 +215,7 @@ describe('updater brings stopped nodes back up on the required image', () => {
     expect(res.calls).toContain(`docker update --restart=no ${kimiOld}`);
     expect(res.calls).toContain(`docker update --restart=no ${stoppedOld}`);
     expect(res.calls).toContain(`docker rm -f ${kimiOld}`);
+    expect(res.calls.some(c => c.includes(` -v ${kimi}:/data `) && c.endsWith(` keep-log ${kimiOld}`))).toBe(true);
     expect(res.calls).not.toContain(`docker rm -f ${stoppedOld}`);
     expect(res.calls.some(c => c.startsWith('docker volume rm'))).toBe(false);
   });
