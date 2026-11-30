@@ -1,6 +1,9 @@
 import { summary, type Messages } from './en';
 import { plural } from './plural';
 
+/* The department a turn's number is read with, as each numbers its own. */
+const ofDepartment = (name?: string | null) => (name ? ` отдела «${name}»` : '');
+
 export const ru: Messages = {
   phones: {
     heading: 'Телефоны компании', intro: 'Ассистенты компании могут работать на вашем Android-телефоне по очереди. Кнопка «Стоп» возвращает телефон вам.',
@@ -906,12 +909,12 @@ export const ru: Messages = {
     skip: 'Пока пропустить',
     columns: { subscription: 'Подписка', place: 'Где служит', machine: 'Машины', status: 'Состояние', actions: 'Действия' },
     machinesOf: name => `Машины ${name}`,
-    waitsThere: { needs_login: 'ждет входа', needs_setup: 'ждет первой настройки', offline: 'нет связи с подпиской' },
+    onMachine: { online: 'в сети', offline: 'не в сети', needs_login: 'нужен вход', needs_setup: 'нужна настройка' },
     keyEnding: (provider, last4) => `Ключ ${provider}, заканчивается на ${last4}`,
     keyShort: (provider, last4) => `${provider} ••••${last4}`,
     noMachine: 'Машины пока нет',
     builtin: 'Встроенная нода',
-    states: { waiting_machine: 'Ждет машину', needs_login: 'Ждет входа', needs_setup: 'Ждет первой настройки', ready: 'Готова', offline: 'Нет связи с подпиской', builtin_offline: 'Встроенная машина не в сети' },
+    states: { waiting_machine: 'Нет машины', needs_login: 'Нужен вход', needs_setup: 'Нужна настройка', ready: 'В сети', offline: 'Не в сети' },
     orchestrator: 'Оркестратор',
     limits: 'Лимиты',
     minutes: n => `${n} ${plural('ru', n, { one: 'минута', few: 'минуты', many: 'минут', other: 'минуты' })}`,
@@ -921,13 +924,15 @@ export const ru: Messages = {
     lessThanMinute: 'менее минуты',
     resetsIn: duration => `до сброса ${duration}`,
     usedAndReset: (share, reset) => `${share}, ${reset}`,
+    usedAgo: (share, age) => `${share}, ${age}`,
+    ago: { minutes: n => `${n} мин назад`, hours: n => `${n} ч назад`, days: n => `${n} дн. назад` },
+    readAt: at => `Последнее измерение ${at}`,
+    noReading: 'Измерений еще не было',
     groupLimits: group => `Лимиты: ${group}`,
     groupShare: (group, share) => `${group}: ${share}`,
     resetUnknown: 'Время сброса неизвестно',
     limitReached: duration => (duration ? `Лимит исчерпан, до сброса ${duration}` : 'Лимит исчерпан'),
     notOnPlan: 'Нет у этого тарифа',
-    unknown: at => at ? `Неизвестно, последние данные от ${at}` : 'Неизвестно, данных о лимитах еще не было',
-    offlineLimit: at => at ? `Нет связи с подпиской, последние данные от ${at}` : 'Нет связи с подпиской, данных о лимитах еще не было',
     noPlanLimits: 'Оплата по факту, без лимитов тарифа',
     share: 'Задачам можно',
     turnLimit: 'Одновременные ходы на одной машине',
@@ -1232,7 +1237,7 @@ export const ru: Messages = {
     runOn: host => `Выполните это в терминале на ${host}. Команда запустит там подписку и откроет ссылку для входа. На других машинах подписка тоже продолжит работать.`,
     online: 'В сети',
     lastSeen: ago => `Была в сети ${ago}`,
-    noConnection: 'Нет связи с Hornhoof',
+    noConnection: 'Не в сети',
     lastSeenNow: 'Была в сети только что',
     copy: {
       making: percent => `Копия: создается, ${percent}%`,
@@ -1390,10 +1395,20 @@ export const ru: Messages = {
     filesAreaSize: gb => `${gb} ГБ`,
     filesAreaTake: 'Занимают',
     filesAreaFree: 'Свободно на диске',
+    departments: 'Отделы',
+    departmentsNote: 'Файлы их задач хранятся здесь в первую очередь, а ходы их сотрудников идут сюда на ноды их планов.',
+    departmentLabel: (host, department) => `${host} работает на отдел ${department}`,
+    /* A list of names, not a count: one department is named alone, any more, 21 too, together. */
+    withoutMachine: (n, names) =>
+      n === 1
+        ? `У отдела ${names} нет своей машины, поэтому его файлы и работа идут на другие машины компании. Отметьте его в карточке машины, которая работает на него.`
+        : `У отделов ${names} нет своих машин, поэтому их файлы и работа идут на другие машины компании. Отметьте каждый в карточке машины, которая работает на него.`,
     otherBuild: 'Другая сборка',
     otherBuildNote: (here, server) => `Ее ноды не той сборки, что у сервера (здесь ${here}, у сервера ${server}). Чтобы обновить их, выполните на ней команду установки еще раз без --join.`,
     olderBuild: 'старая',
     checksPaused: 'Проверки приостановлены',
+    notBack: 'Нода не вернулась',
+    notBackNote: (plan, since) => `${plan ? `Нода ${plan}` : 'Своя нода машины'} не вернулась после обновления с ${since}. Возможно, она не может соединиться с компанией: выполните на этой машине команду установки еще раз без --join или посмотрите журнал ноды.`,
     browserFailed: 'Браузер не запустился',
     browserFailedNote: reason => `Браузер для проверок не запустился (${reason}). Выполните на этой машине команду установки еще раз без --join или посмотрите журнал ноды.`,
     drainMark: { waiting: 'Ждет обновления', restarting: 'Обновляется' },
@@ -2073,13 +2088,19 @@ export const ru: Messages = {
       show: 'Показать',
       showReleases: 'Выпуски',
       showOutside: 'Задачи вне выпуска',
-      preparing: (n, base) => (base ? `Готовится: ход ${n}, выпуск после ${base}` : `Готовится: ход ${n}, первый выпуск`),
+      preparing: (n, base, department) => {
+        const turn = `ход ${n}${ofDepartment(department)}`;
+        return base ? `Готовится: ${turn}, выпуск после ${base}` : `Готовится: ${turn}, первый выпуск`;
+      },
       nextWhy: 'Что войдет в следующий выпуск. Незаконченное перейдет в него само.',
       queueHeading: ahead => (ahead === 1 ? 'Ждут следующего хода' : ahead === 2 ? 'Ждут хода после следующего' : `Ждут хода через ${ahead} ${plural('ru', ahead, { one: 'ход', few: 'хода', many: 'ходов', other: 'хода' })}`),
       queueWhy: 'Все места хода заняты, поэтому эти задачи начнутся, когда откроется ход, в таком порядке.',
       goalsDone: (done, total) => `Готово ${done} из ${total} целей`,
       closedReleases: 'Закрытые выпуски',
-      released: (n, version) => (version ? `Ход ${n}: выпуск ${version}` : `Ход ${n}: вышел`),
+      released: (n, version, department) => {
+        const turn = `Ход ${n}${ofDepartment(department)}`;
+        return version ? `${turn}: выпуск ${version}` : `${turn}: вышел`;
+      },
       relCount: n => `задач: ${n}`,
       outsideAbout: 'Работа, которая не меняет программу: ответы клиентам, письма, проверки. В выпуск она не входит.',
       noneOutside: 'Вне выпусков сейчас ничего нет.',
@@ -2113,10 +2134,13 @@ export const ru: Messages = {
       open: 'Открыть задачу',
       seen: 'Понятно',
       tagTitle: 'Версия отмечена без записи выпуска',
-      tag: (version, turn, why) =>
-        `Версия ${version} отмечена в коде, но ${why === 'unrecorded' ? 'ее выпуск не был записан и одобрен заранее' : 'полная проверка или одобрение, на которых держался ее выпуск, больше не действуют'}. Поэтому задачи хода ${turn} не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.`,
-      summaryTitle: turn => `Ход ${turn} закончен`,
-      summary: (turn, version, where) => `${version ? `Ход ${turn} вышел версией ${version}.` : `Ход ${turn} закончен.`} Что в него вошло, видно в разделе «${where}».`,
+      tag: (version, turn, why, department) =>
+        `Версия ${version} отмечена в коде, но ${why === 'unrecorded' ? 'ее выпуск не был записан и одобрен заранее' : 'полная проверка или одобрение, на которых держался ее выпуск, больше не действуют'}. Поэтому задачи хода ${turn}${ofDepartment(department)} не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.`,
+      summaryTitle: (turn, department) => `Ход ${turn}${ofDepartment(department)} закончен`,
+      summary: (turn, version, where, department) => {
+        const name = `Ход ${turn}${ofDepartment(department)}`;
+        return `${version ? `${name} вышел версией ${version}.` : `${name} закончен.`} Что в него вошло, видно в разделе «${where}».`;
+      },
       goalTitle: 'Цель под угрозой',
       goal: n => `Глава или оркестратор сообщает, что цель #${n} под угрозой. Вопрос на задаче.`,
       stillOpenTitle: 'Ожидание все еще открыто',

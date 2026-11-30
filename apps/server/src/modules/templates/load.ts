@@ -43,6 +43,8 @@ export type Role = {
   tier: 'top' | 'deep' | 'standard' | 'fast';
   effort?: RoleEffort;
   perProduct: boolean;
+  /* A role that serves every pipeline of its department: its employees stand apart from them, in a sub-unit of its own. */
+  ownUnit?: boolean;
   inDefault: boolean;
   /* Where the role stands among its department's default gates; none for a role that is not a gate. */
   gate: number | null;
@@ -97,6 +99,7 @@ const RoleHead = z.object({
   tier: z.enum(['top', 'deep', 'standard', 'fast']),
   effort: z.enum(ROLE_EFFORTS).optional(),
   perProduct: z.boolean().default(false),
+  ownUnit: z.boolean().default(false),
   default: z.boolean().default(true),
   /* Where the role stands in its roster, after the head. */
   order: z.number().int().default(50),
@@ -230,6 +233,7 @@ function parseRoleFile(file: string, key: TemplateKey, skills: ReadonlyMap<strin
       tier: r.tier,
       effort: r.effort,
       perProduct: r.perProduct,
+      ownUnit: r.ownUnit,
       inDefault: r.default,
       gate: r.gate ?? null,
       gateTriggers: r.gateTriggers,

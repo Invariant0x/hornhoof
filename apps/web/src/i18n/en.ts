@@ -13,6 +13,9 @@ export function summary(counts: StatusCounts, words: Record<EmployeeStatus, stri
   return STATUS_ORDER.flatMap(st => (counts[st] ? [`${words[st]}: ${counts[st]}`] : [])).join(', ');
 }
 
+/* The department a turn's number is read with, as each numbers its own. */
+const ofDepartment = (name?: string | null) => (name ? ` of ${name}` : '');
+
 /* What is wrong with a skin file, from the field to fix and the value it is about; each language says it its own way. */
 type SkinErrorWords = Record<SkinErrorCode | 'read_failed', (key: string, value: string) => string>;
 
@@ -884,14 +887,14 @@ export const en = {
     skip: 'Skip for now',
     columns: { subscription: 'Subscription', place: 'Place', machine: 'Machines', status: 'Status', actions: 'Actions' },
     machinesOf: (name: string) => `Machines of ${name}`,
-    /* A plan's state on one of its several machines, after the machine's name. */
-    waitsThere: { needs_login: 'waiting for the login', needs_setup: 'waiting for the first setup', offline: 'subscription disconnected' },
+    /* A plan's state on one of its machines, after the machine's name. */
+    onMachine: { online: 'online', offline: 'offline', needs_login: 'sign-in needed', needs_setup: 'setup needed' },
     keyEnding: (provider: string, last4: string) => `${provider} key ending ${last4}`,
     /* A key's name in the list and its card, where its sign says it is a key. */
     keyShort: (provider: string, last4: string) => `${provider} ••••${last4}`,
     noMachine: 'No machine yet',
     builtin: 'Built-in node',
-    states: { waiting_machine: 'Waiting for the machine', needs_login: 'Waiting for the login', needs_setup: 'Waiting for the first setup', ready: 'Ready', offline: 'Subscription disconnected', builtin_offline: 'Built-in node offline' },
+    states: { waiting_machine: 'No machine', needs_login: 'Sign-in needed', needs_setup: 'Setup needed', ready: 'Online', offline: 'Offline' },
     orchestrator: 'Orchestrator',
     limits: 'Limits',
     minutes: (n: number) => `${n} ${plural('en', n, { one: 'minute', other: 'minutes' })}`,
@@ -902,6 +905,13 @@ export const en = {
     resetsIn: (duration: string) => `resets in ${duration}`,
     /* A limit's cell in the list: its used share, then when it resets. */
     usedAndReset: (share: string, reset: string) => `${share}, ${reset}`,
+    /* A limit's cell when its last reading is old: the share it had, then how long ago it was read. */
+    usedAgo: (share: string, age: string) => `${share}, ${age}`,
+    ago: { minutes: (n: number) => `${n} min ago`, hours: (n: number) => `${n} h ago`, days: (n: number) => `${n} d ago` },
+    /* The tooltip of an old reading: its full date and time. */
+    readAt: (at: string) => `Last reading ${at}`,
+    /* A limit never read yet, as its cell's dash says. */
+    noReading: 'No reading yet',
     /* The limits of one group of a plan's models, by the name its provider gives the group, as Gemini Models. */
     groupLimits: (group: string) => `Limits: ${group}`,
     /* A limit's cell in the list for a plan that keeps its limits by model group: the group, then what it used. */
@@ -909,8 +919,6 @@ export const en = {
     resetUnknown: 'Reset time unknown',
     limitReached: (duration: string | null) => (duration ? `Limit reached, resets in ${duration}` : 'Limit reached'),
     notOnPlan: 'Not on this plan',
-    unknown: (at: string | null) => at ? `Unknown, last data from ${at}` : 'Unknown, no limit data received yet',
-    offlineLimit: (at: string | null) => at ? `Subscription disconnected, last data from ${at}` : 'Subscription disconnected, no limit data yet',
     noPlanLimits: 'Pay as you go, no plan limits',
     share: 'Tasks may use',
     turnLimit: 'Concurrent turns per machine',
@@ -1234,7 +1242,7 @@ export const en = {
     firewallNote: 'If the company server runs on a Mac with its firewall on, the Mac may ask once whether Docker (com.docker.backend, or ssh with Colima) may take incoming connections: allow it, or this machine reaches the server only through hornhoof.org.',
     online: 'Online',
     lastSeen: (ago: string) => `Last seen ${ago}`,
-    noConnection: 'No current connection',
+    noConnection: 'Offline',
     lastSeenNow: 'Last seen a moment ago',
     /* A machine's part in holding the company's data: its copy, its place, why it holds none, and who holds the company. */
     copy: {
@@ -1393,12 +1401,23 @@ export const en = {
     filesAreaSize: (gb: string) => `${gb} GB`,
     filesAreaTake: 'They take',
     filesAreaFree: 'Free on its disk',
+    /* The departments a machine works for: their tasks' files are kept on it first, and their employees work on it. */
+    departments: 'Departments',
+    departmentsNote: "The files of their tasks are kept here first, and their employees' turns go to their plans here.",
+    departmentLabel: (host: string, department: string) => `${host} works for ${department}`,
+    withoutMachine: (n: number, names: string) =>
+      plural('en', n, {
+        one: `The department ${names} has no machine of its own, so its files and work go to the company's other machines. Tick it on the card of a machine that works for it.`,
+        other: `The departments ${names} have no machine of their own, so their files and work go to the company's other machines. Tick each on the card of a machine that works for it.`,
+      }),
     /* Its nodes are of another build than the one the server's nodes are: here is a list of theirs, or olderBuild for
        nodes from before builds. */
     otherBuild: 'Other build',
     otherBuildNote: (here: string, server: string) => `Its nodes are not the server's build (${here} here, ${server} on the server). To update them, run the install command on it again without --join.`,
     olderBuild: 'an older one',
     checksPaused: 'Checks paused',
+    notBack: 'Node not back',
+    notBackNote: (plan: string | null, since: string) => `${plan ? `The ${plan} node` : "The machine's own node"} has not come back after an update, since ${since}. It may not reach the company: run the install command on this machine again without --join, or check the node logs.`,
     browserFailed: 'Browser failed',
     browserFailedNote: (reason: string) => `The browser for checks did not start (${reason}). Run the install command on this machine again without --join, or check the node logs.`,
     /* A machine that waits for its work to end before an update restarts it. */
@@ -2076,13 +2095,19 @@ export const en = {
       show: 'Show',
       showReleases: 'Releases',
       showOutside: 'Outside releases',
-      preparing: (n: number, base: string | null) => (base ? `Getting ready: turn ${n}, the release after ${base}` : `Getting ready: turn ${n}, the first release`),
+      preparing: (n: number, base: string | null, department?: string | null) => {
+        const turn = `turn ${n}${ofDepartment(department)}`;
+        return base ? `Getting ready: ${turn}, the release after ${base}` : `Getting ready: ${turn}, the first release`;
+      },
       nextWhy: 'What goes into the next release. What is unfinished moves into it by itself.',
       queueHeading: (ahead: number) => (ahead === 1 ? 'Waiting for the next turn' : ahead === 2 ? 'Waiting for the turn after next' : `Waiting ${ahead} turns ahead`),
       queueWhy: 'Every slot of the turn is busy, so these start when a turn opens, in this order.',
       goalsDone: (done: number, total: number) => `${done} of ${total} goals done`,
       closedReleases: 'Closed releases',
-      released: (n: number, version: string | null) => (version ? `Turn ${n}: release ${version}` : `Turn ${n}: released`),
+      released: (n: number, version: string | null, department?: string | null) => {
+        const turn = `Turn ${n}${ofDepartment(department)}`;
+        return version ? `${turn}: release ${version}` : `${turn}: released`;
+      },
       relCount: (n: number) => `tasks: ${n}`,
       outsideAbout: 'Work that does not change the program: replies to customers, letters, checks. It does not go into a release.',
       noneOutside: 'Nothing outside releases right now.',
@@ -2117,11 +2142,13 @@ export const en = {
       open: 'Open task',
       seen: 'Got it',
       tagTitle: 'A version was marked without a release',
-      tag: (version: string, turn: number, why: 'unrecorded' | 'stale') =>
-        `Version ${version} was marked in the code, but ${why === 'unrecorded' ? 'its release was not recorded and approved beforehand' : 'the full check or the approval its release relied on no longer holds'}. So the tasks of Turn ${turn} are not counted as released, and the turn stays open. The head of the department was told.`,
-      summaryTitle: (turn: number) => `Turn ${turn} is over`,
-      summary: (turn: number, version: string | null, where: string) =>
-        `${version ? `Turn ${turn} came out as version ${version}.` : `Turn ${turn} is over.`} What went into it is under “${where}”.`,
+      tag: (version: string, turn: number, why: 'unrecorded' | 'stale', department?: string | null) =>
+        `Version ${version} was marked in the code, but ${why === 'unrecorded' ? 'its release was not recorded and approved beforehand' : 'the full check or the approval its release relied on no longer holds'}. So the tasks of Turn ${turn}${ofDepartment(department)} are not counted as released, and the turn stays open. The head of the department was told.`,
+      summaryTitle: (turn: number, department?: string | null) => `Turn ${turn}${ofDepartment(department)} is over`,
+      summary: (turn: number, version: string | null, where: string, department?: string | null) => {
+        const name = `Turn ${turn}${ofDepartment(department)}`;
+        return `${version ? `${name} came out as version ${version}.` : `${name} is over.`} What went into it is under “${where}”.`;
+      },
       goalTitle: 'A goal is at risk',
       goal: (n: number) => `A head or the orchestrator says the goal of #${n} is at risk. The question is on the task.`,
       stillOpenTitle: 'A wait is still open',

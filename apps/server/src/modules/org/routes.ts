@@ -114,7 +114,7 @@ export function orgRoutes(app: FastifyInstance, ctx: Ctx): void {
     const hosts = await hostsOf(db, me.companyId);
     const repoHostOf = (d: (typeof depts)[number]) => (reach.whole || reach.owns?.has(d.id) ? hosts(d.id) : null);
     /* Each top-level department runs its own turn; a department's card shows its own. */
-    const open = await db.select({ id: turns.id, companyId: turns.companyId, departmentId: turns.departmentId, number: turns.number, title: turns.title, goal: turns.goal }).from(turns).where(and(eq(turns.companyId, me.companyId), eq(turns.status, 'open'))).orderBy(asc(turns.number));
+    const open = await db.select({ id: turns.id, companyId: turns.companyId, departmentId: turns.departmentId, number: turns.number, title: turns.title, goal: turns.goal }).from(turns).where(and(eq(turns.companyId, me.companyId), eq(turns.status, 'open'))).orderBy(asc(turns.openedAt), asc(turns.number));
     const openOf = (deptId: string) => open.find(o => o.departmentId === deptId);
     /* The earliest open turn by its short name, for readers older than the departments' own turns. */
     const turn = open[0] && { id: open[0].id, number: open[0].number, goal: open[0].title || open[0].goal };

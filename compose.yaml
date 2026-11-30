@@ -11,8 +11,11 @@ services:
       - "${HORNHOOF_PORT:-8080}:8080"
     depends_on:
       - keeper
+    # install.sh starts the nodes of this computer's company on the network nodes, where they reach front by its name,
+    # whatever address either container has.
     networks:
       - default
+      - nodes
 
   # Sets the app's mode, runs the public link's frpc as its child, ends the link's TLS and passes what comes in to the
   # app. It reads the link from the database, and has the control folder and no Docker socket.
@@ -279,6 +282,12 @@ networks:
     ipam:
       config:
         - subnet: ${HORNHOOF_INTERNAL_SUBNET:-10.200.1.0/24}
+  # Front and this company's nodes on this computer, and no other service: agents run on the nodes, and none of the
+  # keeper, the app or the database is theirs to reach. It is not internal, as nodes reach their providers through it.
+  nodes:
+    ipam:
+      config:
+        - subnet: ${HORNHOOF_NODES_SUBNET:-10.253.0.0/24}
 
 volumes:
   pgdata:
