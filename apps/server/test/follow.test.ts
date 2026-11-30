@@ -451,6 +451,33 @@ describe('a busy worker that waits for its turn to install', () => {
     expect(await pickBuiltin(c.ctx, c.db, machine)).toBe(machine);
   });
 
+  it("sends the work of a department's keys to the built-in node of a machine that works for it, unless its work in progress stays where it is", async () => {
+    const NODE_KEY = 'builtin-follow-key-0123456789abcdef';
+    const c = await company({ NODE_KEY });
+    const url = await listen(c.app);
+    onTestFinished(() => c.app.close());
+    const connect = async (name: string) => {
+      await c.worker(name);
+      const machine = hashToken(name);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`);
+      onTestFinished(() => node.close());
+      node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
+      await until(() => c.ctx.hub.isReady(builtinOf(machine)));
+      return { machine, node };
+    };
+    const [first, second] = [await connect('mac'), await connect('box')].sort((a, b) => (a.machine < b.machine ? -1 : 1));
+    /* With no department's machine, the first in the server order; then the department's, from elsewhere too. */
+    expect(await pickBuiltin(c.ctx, c.db, null)).toBe(first!.machine);
+    const ours = { machines: [second!.machine], stays: false };
+    expect(await pickBuiltin(c.ctx, c.db, null, undefined, ours)).toBe(second!.machine);
+    expect(await pickBuiltin(c.ctx, c.db, first!.machine, undefined, ours)).toBe(second!.machine);
+    /* Work in progress keeps it where its program is; a department's node away leaves it to the others. */
+    expect(await pickBuiltin(c.ctx, c.db, first!.machine, undefined, { ...ours, stays: true })).toBe(first!.machine);
+    second!.node.close();
+    await until(() => !c.ctx.hub.isReady(builtinOf(second!.machine)));
+    expect(await pickBuiltin(c.ctx, c.db, null, undefined, ours)).toBe(first!.machine);
+  });
+
   /* As on 16.11: the MacBook had the build from 10:01 and installed it at 14:02, as a turn always ran there. */
   it('takes no new turn while it waits, and hears its turn once the turns that run there ended', async () => {
     const m = await busyWorker();
