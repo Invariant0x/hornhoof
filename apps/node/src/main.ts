@@ -12,7 +12,8 @@ import { bootFacts } from './boot.js';
 import { prepareAndVerifyBrowser, readBrowserError, startupBrowserCheck, writeBrowserError } from './browser.js';
 import { connect } from './connection.js';
 import type { ProgramNodeMessage, ProgramServerMessage } from '@hornhoof/protocol/program-operator';
-import { agentUser, secureNode, userFor, type JobUser } from './isolation.js';
+import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isolation.js';
+import { nodeWorkError } from './agy-files.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
 import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
@@ -987,7 +988,10 @@ async function prepareBrowserCommand(dir: string, repoArg: string | undefined, i
 /* A plan's program is ready once signed in and past a first setup only its owner passes on the machine. A setup the node
    cannot look at does not hold the plan, as in the node's own hello. */
 async function planWord(dir: string, provider: ProviderId): Promise<string> {
-  const adapter = personal(dir, provider, agentUser());
+  /* Run as root in the agents' home, the program would leave its files there to root: then it is not started to look. */
+  const who = loginUser(join(dir, 'home'));
+  if ('refused' in who) return 'cannot_switch_user';
+  const adapter = personal(dir, provider, who.user);
   if (!(await adapter.loggedIn())) return 'needs_login';
   return (await adapter.setupNeeded?.().catch(() => false)) ? 'needs_setup' : 'ready';
 }
@@ -1027,7 +1031,13 @@ async function login(dir: string, io: Io): Promise<number> {
     io.stdout.write(`${NO_PLAN}\n`);
     return 0;
   }
-  const adapter = personal(dir, state.provider, agentUser());
+  /* docker exec may come without a power of the running node: the program then still runs as the agents' user, or not. */
+  const who = loginUser(join(dir, 'home'));
+  if ('refused' in who) {
+    io.stderr.write(`${who.refused}\n`);
+    return 1;
+  }
+  const adapter = personal(dir, state.provider, who.user);
   const { name, bin } = programFor(state.provider);
   try {
     if (!existsSync(join(dir, 'tools', 'bin', bin))) io.stdout.write(`Installing ${name}.\n`);
@@ -1126,7 +1136,8 @@ async function run(dir: string, builtinMode: boolean, io: Io): Promise<number | 
     const adapter = personal(dir, provider, user, fs);
     const programs = managedUpdates(tools, [{ provider, adapter }]);
     const install = () => ensureInstalled(tools, provider, adapter, null, programs);
-    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, ...terminalFor(dir, provider, user, fs) });
+    const checkWork = () => nodeWorkError({ home: join(dir, 'home'), provider, user, work: () => workFolderError(dir) });
+    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, checkWork, ...terminalFor(dir, provider, user, fs) });
   }
 
   const server = process.env.HORNHOOF_SERVER;
