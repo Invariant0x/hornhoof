@@ -105,6 +105,37 @@ describe('the stream of a hidden tab', () => {
   });
 });
 
+/* A stream that opens is the server's own answer: the layer over the page goes then, not at the next look, which by
+   then may be ten seconds away. */
+describe('the stream that opens again while the server was said away', () => {
+  it('takes the layer off at once without another look, and the screens read anew once', async () => {
+    vi.useFakeTimers();
+    connection.reset();
+    onTestFinished(() => {
+      connection.reset();
+      vi.useRealTimers();
+    });
+    const looked = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    vi.stubGlobal('fetch', looked);
+    const stream = fakeStream();
+    tabSeen();
+    const heard = vi.fn();
+    render(<Listener onMessage={heard} />);
+    act(() => stream.sources()[0]!.fire('open'));
+    act(() => stream.sources()[0]!.fire('error'));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+    expect(connection.snapshot().away).toBe('lost');
+    const looks = looked.mock.calls.length;
+    act(() => stream.sources()[0]!.fire('open'));
+    expect(connection.snapshot().away).toBeNull();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    expect(looked.mock.calls.length).toBe(looks);
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ type: 'reconnected' });
+  });
+});
+
 describe('useStream', () => {
   it('hands a message to the handler of the newest render, even right after it shows', async () => {
     const stream = fakeStream();

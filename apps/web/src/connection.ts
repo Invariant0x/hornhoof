@@ -151,6 +151,15 @@ export const connection = {
     tries = 0;
     void look();
   },
+  /* The server answered in its own way, as a stream that opened: the layer goes at once, and a look on its way counts
+     for nothing. True when the screens heard of it, as after a look that found the server back. */
+  answered(): boolean {
+    if (phase === 'ok') return false;
+    looks++;
+    const told = missed > 0;
+    back();
+    return told;
+  },
   /* Calls back each time the server answered again after the layer showed; the returned function stops it. */
   onBack: (fn: () => void): (() => void) => joined(returns, fn),
   subscribe: (fn: () => void): (() => void) => joined(watchers, fn),

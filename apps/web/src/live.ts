@@ -82,9 +82,11 @@ function connect(): void {
   });
   es.addEventListener('open', () => {
     wait = RETRY_MS;
+    /* A stream opens only on the server's own answer, so a layer over the page goes now; its going told the screens. */
+    const told = connection.answered();
     if (!broken) return;
     broken = false;
-    tell({ type: 'reconnected' });
+    if (!told) tell({ type: 'reconnected' });
   });
 }
 
