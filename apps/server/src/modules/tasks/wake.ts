@@ -593,7 +593,7 @@ async function machinesGone(ctx: Ctx, agentId: string): Promise<boolean> {
   const sub = await liveSubscription(ctx, agentId);
   if (!sub) return true;
   const machines = sub.kind === 'api_key' ? [ownBuiltin(ctx.config)] : (await planNodes(ctx.db, [sub.id])).map(n => nodeIdentity(n.id));
-  const now = Date.now();
+  const now = ctx.clock();
   return machines.every(node => now - (ctx.hub.awaySince(node) ?? now) > MACHINE_AWAY_MS);
 }
 

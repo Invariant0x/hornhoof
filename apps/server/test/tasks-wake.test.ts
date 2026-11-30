@@ -373,7 +373,9 @@ describe('a task handed to another executor', () => {
     const his = (id: NodeIdentity) => id.kind === 'node' && id.nodeId === own!.id;
     vi.mocked(c.ctx.hub.isReady).mockImplementation(id => !his(id));
     vi.mocked(c.ctx.hub.isOnline).mockImplementation(id => !his(id));
-    const since = Date.now() - awayMs;
+    /* The machine goes away now, and the server's clock stands that long after it: no real time passes in between. */
+    const since = Date.now();
+    c.ctx.clock = () => since + awayMs;
     vi.spyOn(c.ctx.hub, 'awaySince').mockImplementation(id => (his(id) ? since : null));
   }
   /* A personal plan nobody connected a machine to. */
