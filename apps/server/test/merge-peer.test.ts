@@ -480,17 +480,20 @@ async function leading(kept: string[] = []) {
   const [own] = await s.db.insert(machines).values({ companyId: s.acme.id, personId: s.machine.personId, machineKey: 'own-machine', hostname: 'a-host', role: 'data', networkId: OWN_ID, copyOld: 1, copyOldLed: 7, copyName: 'copy_55ee6677aabbccdd_2', copyState: 'ready' }).returning();
   const waited = new Date(Date.now() - 5 * DAY_MS).toISOString();
   await s.db.execute(sql`INSERT INTO net.merges (source, label, status, machine, created_at) VALUES (${`machine:${own!.id}:led-7`}, ${"a-host's database from when it led"}, 'pending', ${own!.id}, ${waited}::timestamptz)`);
-  const took = new Date(Date.now() - DAY_MS).toISOString();
-  await s.db.execute(sql`INSERT INTO net.handovers (id, from_machine_id, term_number, term_machine, applied, to_machine_id, at, kind) VALUES (${randomUUID()}, ${s.machine.id}, 219, ${NETWORK_ID}, '0/0', ${own!.id}, ${took}::timestamptz, 'takeover')`);
-  /* A restore after the machine took the server set the database it led on aside. */
-  const restored = async () => {
-    await s.db.execute(sql`INSERT INTO net.restores (attempt, backup, dumped_at, kept, at) VALUES (${randomUUID()}, ${randomUUID()}, now() - interval '3 hours', ${KEPT_DB}, now() - interval '2 hours')`);
+  const took = Date.now() - DAY_MS;
+  await s.db.execute(sql`INSERT INTO net.handovers (id, from_machine_id, term_number, term_machine, applied, to_machine_id, at, kind) VALUES (${randomUUID()}, ${s.machine.id}, 219, ${NETWORK_ID}, '0/0', ${own!.id}, ${new Date(took).toISOString()}::timestamptz, 'takeover')`);
+  /* A restore, by default after the machine took the server, that set the database it led on aside. after: how long
+     after the machine took the server it was; kept: the database it set aside, if any. */
+  const restored = async (after = 22 * 3_600_000, kept: string | null = KEPT_DB) => {
+    await s.db.execute(sql`INSERT INTO net.restores (attempt, backup, dumped_at, kept, at) VALUES (${randomUUID()}, ${randomUUID()}, ${new Date(took + after - 3_600_000).toISOString()}::timestamptz, ${kept}, ${new Date(took + after).toISOString()}::timestamptz)`);
   };
-  const keptMerge = (status: string) =>
-    s.db.execute(sql`INSERT INTO net.merges (source, label, status, fork) VALUES (${`kept:${KEPT_DB}`}, 'the database from before the restore of yesterday', ${status}, ${randomUUID()})`);
+  const keptMerge = (status: string, name = KEPT_DB) =>
+    s.db.execute(sql`INSERT INTO net.merges (source, label, status, fork, merged_at) VALUES (${`kept:${name}`}, 'the database from before the restore of yesterday', ${status}, ${randomUUID()}, ${status === 'merged' ? sql`now()` : null})`);
   const merge = async (machine: string) => (await s.merges()).find(found => found.machine === machine && found.source.startsWith('machine:'));
   return { ...s, own: own!, restored, keptMerge, merge };
 }
+
+const WAITS = "a-host leads now, and nothing shows that this database is the one it leads on, or one a restore set aside with a merge of its own: the merge waits for a person to decide.";
 
 describe('the old database of a copy on the machine that leads now', () => {
   it('is done when the machine leads on that database itself, with no door asked, and leaves the merge of another machine alone', async () => {
@@ -508,17 +511,70 @@ describe('the old database of a copy on the machine that leads now', () => {
     expect(await s.merger.doors()).toEqual([NETWORK_ID]);
   });
 
-  it.each(['pending', 'done'])('is done when a restore set that database aside and its own merge of it is %s', async status => {
-    /* The database a merge that waits brings back is still there; one whose merge is done went. */
-    const s = await leading(status === 'pending' ? [KEPT_DB] : []);
+  it.each([
+    ['pending', 'brings it back'],
+    ['merged', 'brought it back'],
+    ['removing', 'leaves it out, as the CEO chose'],
+    ['done', 'is done'],
+  ])('is done when a restore set that database aside and its own merge of it is %s', async (status, words) => {
+    /* The database a merge that has not ended is still there; one whose merge is done went once it was saved. */
+    const s = await leading(status === 'done' ? [] : [KEPT_DB]);
     await s.restored();
     await s.keptMerge(status);
     s.door(false);
     await s.look();
     const own = await s.merge(s.own.id);
     expect(own).toMatchObject({ status: 'done', tries: 0 });
-    expect(own!.error).toMatch(new RegExp(`^A restore of .+ set this database aside as ${KEPT_DB}, and its own merge "the database from before the restore of yesterday" ${status === 'done' ? 'is done' : 'brings it back'}\\.$`));
+    expect(own!.error).toMatch(new RegExp(`^A restore of .+ set this database aside as ${KEPT_DB}, and its own merge "the database from before the restore of yesterday" ${words}\\.$`));
     expect(s.state.queries).toEqual([]);
+  });
+
+  it('stays when the database a restore set aside left this server before its own merge brought it back', async () => {
+    /* Its merge waits, but the database is not on this server: the look marks that merge as one that brought nothing back. */
+    const s = await leading([]);
+    await s.restored();
+    await s.keptMerge('pending');
+    s.door(false);
+    await s.look();
+    await s.look();
+    expect((await s.merges()).find(found => found.source === `kept:${KEPT_DB}`)).toMatchObject({ status: 'done', merged_at: null, error: 'The database is not on this server any more, so nothing of it was brought back.' });
+    const own = await s.merge(s.own.id);
+    expect(own).toMatchObject({ status: 'pending', tries: 0, done_at: null });
+    expect(own!.error).toMatch(new RegExp(`^A restore of .+ set this database aside as ${KEPT_DB}, and it left this server before its own merge "the database from before the restore of yesterday" brought it back: the merge waits for a person to decide\\.$`));
+  });
+
+  it('counts no restore from before the machine took the server', async () => {
+    /* It set aside a database the machine never led on: the machine leads on its own. */
+    const s = await leading();
+    await s.restored(-3_600_000);
+    await s.look();
+    expect(await s.merge(s.own.id)).toMatchObject({ status: 'done' });
+    expect((await s.merge(s.own.id))!.error).toMatch(/^a-host leads on this database itself since .+: its rows are the company server's rows\.$/);
+  });
+
+  it.each([
+    ['the first', KEPT_DB, 'done'],
+    ['only a later', 'hornhoof_before_20261129_201500', 'pending'],
+  ])('goes by the first restore since the machine took the server when %s one has a merge of its own', async (_which, merged, status) => {
+    /* The first one since set aside the database the machine led on; a later one set aside another. */
+    const OTHER_DB = 'hornhoof_before_20261129_201500';
+    const s = await leading([KEPT_DB, OTHER_DB]);
+    await s.restored(3_600_000);
+    await s.restored(7_200_000, OTHER_DB);
+    await s.keptMerge('pending', merged);
+    await s.look();
+    const own = await s.merge(s.own.id);
+    expect(own).toMatchObject({ status });
+    if (status === 'done') expect(own!.error).toMatch(new RegExp(`^A restore of .+ set this database aside as ${KEPT_DB}, and its own merge .+ brings it back\\.$`));
+    else expect(own).toMatchObject({ done_at: null, error: WAITS });
+  });
+
+  it('counts a restore at the very moment the machine took the server', async () => {
+    /* It set nothing aside that shows. */
+    const s = await leading();
+    await s.restored(0, null);
+    await s.look();
+    expect(await s.merge(s.own.id)).toMatchObject({ status: 'pending', done_at: null, error: WAITS });
   });
 
   it('stays, and says why, when nothing shows that the database is the one the machine leads on or one with a merge of its own', async () => {
@@ -530,7 +586,7 @@ describe('the old database of a copy on the machine that leads now', () => {
     await s.look();
     const own = await s.merge(s.own.id);
     expect(own).toMatchObject({ status: 'pending', tries: 0, done_at: null });
-    expect(own!.error).toBe("a-host leads now, and nothing shows that this database is the one it leads on, or one a restore set aside with a merge of its own: the merge waits for a person to decide.");
+    expect(own!.error).toBe(WAITS);
     expect(s.state.queries).toEqual([]);
     /* No door to the machine this app runs on is asked of the keeper. */
     expect(await s.merger.doors()).toEqual([NETWORK_ID]);
