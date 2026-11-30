@@ -138,7 +138,7 @@ describe('the departments a machine works for', () => {
     const calls = lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [200, { lendsTests: true, departments: ['d1', 'd2'] }] });
     const user = userEvent.setup();
     render(<Machines me={ME} />);
-    const mine = await openCard('dev-laptop');
+    const mine = await openSettings('dev-laptop');
     const sales = within(mine).getByRole('checkbox', { name: 'dev-laptop works for Sales' });
     const marketing = within(mine).getByRole('checkbox', { name: 'dev-laptop works for Marketing' });
     expect([sales, marketing].map(box => (box as HTMLInputElement).checked)).toEqual([true, false]);
@@ -146,14 +146,14 @@ describe('the departments a machine works for', () => {
     await user.click(marketing);
     await vi.waitFor(() => expect(calls.find(c => c.method === 'PATCH')).toEqual({ method: 'PATCH', path: '/api/machines/m1', body: { departments: ['d1', 'd2'] } }));
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/api/machines').length).toBe(2));
-    await user.click(within(card('dev-laptop')).getByRole('checkbox', { name: 'dev-laptop works for Sales' }));
+    await user.click(within(settings('dev-laptop')).getByRole('checkbox', { name: 'dev-laptop works for Sales' }));
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'PATCH').at(-1)).toEqual({ method: 'PATCH', path: '/api/machines/m1', body: { departments: [] } }));
   });
 
   it('says nothing of departments where the server names none', async () => {
     lists();
     render(<Machines me={ME} />);
-    const mine = await openCard('dev-laptop');
+    const mine = await openSettings('dev-laptop');
     expect(within(mine).queryByText('Departments')).not.toBeInTheDocument();
     expect(screen.queryByText(/no machine of its own/)).not.toBeInTheDocument();
   });
