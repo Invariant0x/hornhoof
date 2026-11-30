@@ -597,10 +597,11 @@ describe('a part of other work on a node', () => {
     const files = unreached(tries, 1, () => { lease.abort(new Error('Machine check queue lease was lost.')); });
     const done = runTests(work({ command: 'echo a > "$HH_OUT/a.txt"' }), { dir: nodeDir(), user: null, hidden: [], files, signal: lease.signal, stop: new AbortController().signal }).finally(() => { ended = true; });
     await eventually(() => tries.n >= 1 || ended);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await eventually(() => tries.n >= 2 || ended);
+    /* The slot is lost with the first try, and the part goes on: it waits to try again. */
     expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
     const result = await done;
+    expect(tries.n).toBe(2);
     expect(result.log).not.toMatch(/Stopped before/);
     expect(result.log).toMatch(/Put on the task: a\.txt\./);
   });

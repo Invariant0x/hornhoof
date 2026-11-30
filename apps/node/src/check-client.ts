@@ -74,7 +74,11 @@ export class CheckClient {
   }
 
   async acquire(options: SlotOptions = {}): Promise<CheckLease> {
-    await this.admit(options);
+    options.signal?.throwIfAborted();
+    if (this.refusal) await this.recheckRefusal?.();
+    options.signal?.throwIfAborted();
+    if (this.refusal) throw new Error(this.refusal);
+    if (!this.connected) throw new Error('Machine check queue is offline.');
     const id = randomUUID(), frame = this.request(id, options);
     return new Promise((resolve, reject) => {
       /* By the name the place has now, which a place claimed again has changed. */
@@ -84,15 +88,6 @@ export class CheckClient {
       options.signal?.addEventListener('abort', abort, { once: true });
       this.publish(id, entry, frame);
     });
-  }
-
-  /* A new claim goes out only while the node may claim and is connected. */
-  private async admit(options: SlotOptions): Promise<void> {
-    options.signal?.throwIfAborted();
-    if (this.refusal) await this.recheckRefusal?.();
-    options.signal?.throwIfAborted();
-    if (this.refusal) throw new Error(this.refusal);
-    if (!this.connected) throw new Error('Machine check queue is offline.');
   }
 
   private request(id: string, options: SlotOptions): CheckQueueRequest {
