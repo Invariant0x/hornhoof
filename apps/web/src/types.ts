@@ -527,7 +527,9 @@ export type TaskLine = {
   assignee: AgentRef | null;
   /* The employee who writes it, when one does; the assignee holds it now, a reviewer at a gate among them. */
   executor?: AgentRef | null;
+  /* The turn it went into: its number in its department, and its id, as departments number their turns apart. */
   turn: number | null;
+  turnId?: string | null;
   parentId: string | null;
   /* The numbers of the tasks it comes after that are not done yet: until they are, it waits. */
   waitsFor: number[];
@@ -723,8 +725,8 @@ export type ProposalDecision = MaterialStampView & {
 
 /* A card Hornhoof kept for this person until they say they saw it: a wait past its date that came up to them, a goal at
    risk, a turn that is over, or a version marked in the code that released nothing of its turn. Seeing it decides nothing.
-   turn: the turn a summary or a tag is of, with the version it came out as; tag: what that version is named and why it
-   released nothing. */
+   turn: the turn a summary or a tag is of, with its department, as each numbers its own, and the version it came out as;
+   tag: what that version is named and why it released nothing. */
 export type WaitCard = {
   id: string;
   about: 'late' | 'final_review' | 'goal_risk' | 'turn_summary' | 'release_tag';
@@ -733,7 +735,7 @@ export type WaitCard = {
   kind: WaitSourceKind | null;
   level: number | null;
   at: string;
-  turn: { number: number; version: string | null } | null;
+  turn: { number: number; version: string | null; department: { name: string | null; templateKey: TemplateKey | null } | null } | null;
   tag: { version: string; why: 'unrecorded' | 'stale' } | null;
 };
 

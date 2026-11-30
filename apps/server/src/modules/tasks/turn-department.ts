@@ -2,7 +2,7 @@ import { and, eq, isNull, or, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { departments, tasks, turns } from '../../db/schema.js';
 import type { Tx } from './state.js';
-import { lastTurnNumber } from './numbers.js';
+import { nextTurnNumber } from './numbers.js';
 
 type Reader = Pick<Db, 'select'>;
 type Department = typeof departments.$inferSelect;
@@ -37,7 +37,7 @@ export const workOfOpenTurn = (turnId: string): SQL => or(eq(tasks.turnId, turnI
    has nothing to release, and its work stays outside every turn. */
 export const releasesWork = (department: Pick<Department, 'parentId' | 'repoUrl'> | null | undefined): boolean => !!department && !department.parentId && !!department.repoUrl;
 
-/* The open turn of a top-level department that releases its work, opened with the next number of the company when it has
+/* The open turn of a top-level department that releases its work, opened with the next number of its own when it has
    none, so it always has a release ready. A department that keeps no repository gets none: no tag could ever end it. Under
    the company row, as every turn number is given. */
 export async function ensureOpenTurn(tx: Tx, companyId: string, departmentId: string, from: Pick<typeof turns.$inferInsert, 'baseVersion' | 'baseCommit' | 'startCommit'> = {}): Promise<typeof turns.$inferSelect | null> {
@@ -45,7 +45,7 @@ export async function ensureOpenTurn(tx: Tx, companyId: string, departmentId: st
   if (open) return open;
   const [department] = await tx.select().from(departments).where(and(eq(departments.id, departmentId), eq(departments.companyId, companyId)));
   if (!releasesWork(department)) return null;
-  const number = (await lastTurnNumber(tx, companyId)) + 1;
+  const number = await nextTurnNumber(tx, department!);
   const [opened] = await tx.insert(turns).values({ companyId, departmentId, number, goal: 'The next release.', status: 'open', openedAt: new Date(), ...from }).returning();
   return opened!;
 }

@@ -40,7 +40,7 @@ const DEV: DepartmentReport = {
     overBudgetTests: [{ package: 'apps/server', file: 'test/turns.test.ts', name: 'closes a turn and keeps its snapshot', ms: 2204 }],
   },
 };
-const REPORT: DepartmentPipeline = { turn: turn(9, 'live'), previous: turn(8), baseline: turn(7, 'rebuilt'), turns: [9, 8, 7], department: DEV };
+const REPORT: DepartmentPipeline = { departmentId: 'd2', turn: turn(9, 'live'), previous: turn(8), baseline: turn(7, 'rebuilt'), turns: [9, 8, 7], department: DEV };
 const ok = (report: DepartmentPipeline): [number, unknown] => [200, { report }];
 
 function show(route: unknown = ok(REPORT), rest: Record<string, unknown> = {}) {

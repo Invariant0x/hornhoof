@@ -13,6 +13,9 @@ export function summary(counts: StatusCounts, words: Record<EmployeeStatus, stri
   return STATUS_ORDER.flatMap(st => (counts[st] ? [`${words[st]}: ${counts[st]}`] : [])).join(', ');
 }
 
+/* The department a turn's number is read with, as each numbers its own. */
+const ofDepartment = (name?: string | null) => (name ? ` of ${name}` : '');
+
 /* What is wrong with a skin file, from the field to fix and the value it is about; each language says it its own way. */
 type SkinErrorWords = Record<SkinErrorCode | 'read_failed', (key: string, value: string) => string>;
 
@@ -2076,13 +2079,19 @@ export const en = {
       show: 'Show',
       showReleases: 'Releases',
       showOutside: 'Outside releases',
-      preparing: (n: number, base: string | null) => (base ? `Getting ready: turn ${n}, the release after ${base}` : `Getting ready: turn ${n}, the first release`),
+      preparing: (n: number, base: string | null, department?: string | null) => {
+        const turn = `turn ${n}${ofDepartment(department)}`;
+        return base ? `Getting ready: ${turn}, the release after ${base}` : `Getting ready: ${turn}, the first release`;
+      },
       nextWhy: 'What goes into the next release. What is unfinished moves into it by itself.',
       queueHeading: (ahead: number) => (ahead === 1 ? 'Waiting for the next turn' : ahead === 2 ? 'Waiting for the turn after next' : `Waiting ${ahead} turns ahead`),
       queueWhy: 'Every slot of the turn is busy, so these start when a turn opens, in this order.',
       goalsDone: (done: number, total: number) => `${done} of ${total} goals done`,
       closedReleases: 'Closed releases',
-      released: (n: number, version: string | null) => (version ? `Turn ${n}: release ${version}` : `Turn ${n}: released`),
+      released: (n: number, version: string | null, department?: string | null) => {
+        const turn = `Turn ${n}${ofDepartment(department)}`;
+        return version ? `${turn}: release ${version}` : `${turn}: released`;
+      },
       relCount: (n: number) => `tasks: ${n}`,
       outsideAbout: 'Work that does not change the program: replies to customers, letters, checks. It does not go into a release.',
       noneOutside: 'Nothing outside releases right now.',
@@ -2117,11 +2126,13 @@ export const en = {
       open: 'Open task',
       seen: 'Got it',
       tagTitle: 'A version was marked without a release',
-      tag: (version: string, turn: number, why: 'unrecorded' | 'stale') =>
-        `Version ${version} was marked in the code, but ${why === 'unrecorded' ? 'its release was not recorded and approved beforehand' : 'the full check or the approval its release relied on no longer holds'}. So the tasks of Turn ${turn} are not counted as released, and the turn stays open. The head of the department was told.`,
-      summaryTitle: (turn: number) => `Turn ${turn} is over`,
-      summary: (turn: number, version: string | null, where: string) =>
-        `${version ? `Turn ${turn} came out as version ${version}.` : `Turn ${turn} is over.`} What went into it is under “${where}”.`,
+      tag: (version: string, turn: number, why: 'unrecorded' | 'stale', department?: string | null) =>
+        `Version ${version} was marked in the code, but ${why === 'unrecorded' ? 'its release was not recorded and approved beforehand' : 'the full check or the approval its release relied on no longer holds'}. So the tasks of Turn ${turn}${ofDepartment(department)} are not counted as released, and the turn stays open. The head of the department was told.`,
+      summaryTitle: (turn: number, department?: string | null) => `Turn ${turn}${ofDepartment(department)} is over`,
+      summary: (turn: number, version: string | null, where: string, department?: string | null) => {
+        const name = `Turn ${turn}${ofDepartment(department)}`;
+        return `${version ? `${name} came out as version ${version}.` : `${name} is over.`} What went into it is under “${where}”.`;
+      },
       goalTitle: 'A goal is at risk',
       goal: (n: number) => `A head or the orchestrator says the goal of #${n} is at risk. The question is on the task.`,
       stillOpenTitle: 'A wait is still open',

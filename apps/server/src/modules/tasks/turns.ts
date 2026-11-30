@@ -1,7 +1,8 @@
 import { idOnly, only } from '../../db/selections.js';
 import { createCoordinationRoute } from './echelons-store.js';
 import { lastTaskNumber } from './numbers.js';
-import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { deptName } from '../departments/templates.js';
 import type { Ctx } from '../../app.js';
 import { agentEvents, agents, companies, departments, tasks, turns } from '../../db/schema.js';
 import { note, published } from './events.js';
@@ -55,12 +56,6 @@ const headMayHold = (ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, item:
   refuseNotUrgent(ctx, { agentId: by.agentId }, companyId, { urgent: item.urgent === true, productId: item.product ?? null }, [head.id]);
 
 const notYourTurns = () => refuse(403, 'task_not_yours', "You give work to and change the turn of your own department only. Another department's work goes to its head, or to the orchestrator.");
-
-/* A turn this planner may change: of its own department, for a head. */
-function inScope<T extends Pick<Turn, 'departmentId'>>(turn: T, scope: Scope): T {
-  if (scope && turn.departmentId !== scope) throw notYourTurns();
-  return turn;
-}
 
 /* Every item names a department of the company, a product inside it, and the department has a head to take it. */
 async function place(ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, items: PlanItem[]): Promise<Placed[]> {
@@ -206,12 +201,31 @@ export async function scheduleBacklog(ctx: Ctx, by: { companyId: string; agentId
   return { tasks: done.given.map(g => g.task), wakes: wakesFor(done.given) };
 }
 
+/* The department a turn of a number is named in, when several have one: its name and id, so the caller can say which. */
+async function namedIn(db: Live['db'], departmentIds: (string | null)[]): Promise<string> {
+  const places = await db.select().from(departments).where(inArray(departments.id, departmentIds.filter((id): id is string => Boolean(id)))).orderBy(asc(departments.position));
+  return places.map(place => `${deptName(place)} (${place.id})`).join(' and ');
+}
+
+/* The turn a number names. Each department numbers its own turns, so the number is read with the department: the one
+   named, or a head's own, and where departments share it, the one whose turn of it is open. */
+async function turnOfNumber(db: Live['db'], companyId: string, number: number, scope: Scope, department?: string): Promise<Turn> {
+  if (scope && department && department !== scope) throw notYourTurns();
+  const found = await db.select().from(turns).where(and(eq(turns.companyId, companyId), eq(turns.number, number)));
+  const within = scope ?? department;
+  const there = within ? found.filter(t => t.departmentId === within) : found;
+  if (scope && !there.length && found.length) throw notYourTurns();
+  const open = there.filter(t => t.status === 'open');
+  if (open.length > 1) throw refuse(409, 'turn_unknown', `Turn ${number} is open in ${await namedIn(db, open.map(t => t.departmentId))}: name the department.`);
+  const turn = open[0] ?? there[0];
+  if (!turn) throw refuse(404, 'turn_unknown', `There is no turn ${number}${within ? ' in that department' : ''}. Call turns to see them.`);
+  return turn;
+}
+
 /* A new name or main point for a department's open turn. */
-export async function editTurn(ctx: Live, companyId: string, number: number, change: { title?: string; goal?: string }, scope: Scope = null): Promise<Turn> {
-  const [turn] = await ctx.db.select().from(turns).where(and(eq(turns.companyId, companyId), eq(turns.number, number)));
-  if (!turn) throw refuse(404, 'turn_unknown', `There is no turn ${number}. Call turns to see them.`);
+export async function editTurn(ctx: Live, companyId: string, number: number, change: { title?: string; goal?: string }, scope: Scope = null, department?: string): Promise<Turn> {
+  const turn = await turnOfNumber(ctx.db, companyId, number, scope, department);
   if (turn.status === 'closed') throw refuse(409, 'turn_unknown', `Turn ${number} is released: its tag closed it.`);
-  inScope(turn, scope);
   const set = { ...(change.title?.trim() ? { title: change.title.trim() } : {}), ...(change.goal?.trim() ? { goal: change.goal.trim() } : {}) };
   if (!Object.keys(set).length) return turn;
   const [row] = await ctx.db.update(turns).set(set).where(and(eq(turns.id, turn.id), eq(turns.status, 'open'))).returning();
@@ -221,10 +235,10 @@ export async function editTurn(ctx: Live, companyId: string, number: number, cha
 }
 
 /* Turns as the tracker, the orchestrator and a head read them, newest closed ones last kept: a department's own, or the
-   whole company's. */
+   whole company's. Departments number their turns apart, so time puts them in order. */
 export async function turnRows(ctx: Live, companyId: string, departmentId?: string): Promise<Turn[]> {
   const place = and(eq(turns.companyId, companyId), departmentId ? eq(turns.departmentId, departmentId) : undefined);
-  const live = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'open'))).orderBy(asc(turns.number));
-  const closed = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'closed'))).orderBy(desc(turns.number)).limit(20);
+  const live = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'open'))).orderBy(asc(turns.openedAt), asc(turns.number));
+  const closed = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'closed'))).orderBy(sql`${turns.closedAt} desc nulls last`, desc(turns.number)).limit(20);
   return [...closed.reverse(), ...live];
 }

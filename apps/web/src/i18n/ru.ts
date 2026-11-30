@@ -1,6 +1,9 @@
 import { summary, type Messages } from './en';
 import { plural } from './plural';
 
+/* The department a turn's number is read with, as each numbers its own. */
+const ofDepartment = (name?: string | null) => (name ? ` отдела «${name}»` : '');
+
 export const ru: Messages = {
   phones: {
     heading: 'Телефоны компании', intro: 'Ассистенты компании могут работать на вашем Android-телефоне по очереди. Кнопка «Стоп» возвращает телефон вам.',
@@ -2073,13 +2076,19 @@ export const ru: Messages = {
       show: 'Показать',
       showReleases: 'Выпуски',
       showOutside: 'Задачи вне выпуска',
-      preparing: (n, base) => (base ? `Готовится: ход ${n}, выпуск после ${base}` : `Готовится: ход ${n}, первый выпуск`),
+      preparing: (n, base, department) => {
+        const turn = `ход ${n}${ofDepartment(department)}`;
+        return base ? `Готовится: ${turn}, выпуск после ${base}` : `Готовится: ${turn}, первый выпуск`;
+      },
       nextWhy: 'Что войдет в следующий выпуск. Незаконченное перейдет в него само.',
       queueHeading: ahead => (ahead === 1 ? 'Ждут следующего хода' : ahead === 2 ? 'Ждут хода после следующего' : `Ждут хода через ${ahead} ${plural('ru', ahead, { one: 'ход', few: 'хода', many: 'ходов', other: 'хода' })}`),
       queueWhy: 'Все места хода заняты, поэтому эти задачи начнутся, когда откроется ход, в таком порядке.',
       goalsDone: (done, total) => `Готово ${done} из ${total} целей`,
       closedReleases: 'Закрытые выпуски',
-      released: (n, version) => (version ? `Ход ${n}: выпуск ${version}` : `Ход ${n}: вышел`),
+      released: (n, version, department) => {
+        const turn = `Ход ${n}${ofDepartment(department)}`;
+        return version ? `${turn}: выпуск ${version}` : `${turn}: вышел`;
+      },
       relCount: n => `задач: ${n}`,
       outsideAbout: 'Работа, которая не меняет программу: ответы клиентам, письма, проверки. В выпуск она не входит.',
       noneOutside: 'Вне выпусков сейчас ничего нет.',
@@ -2113,10 +2122,13 @@ export const ru: Messages = {
       open: 'Открыть задачу',
       seen: 'Понятно',
       tagTitle: 'Версия отмечена без записи выпуска',
-      tag: (version, turn, why) =>
-        `Версия ${version} отмечена в коде, но ${why === 'unrecorded' ? 'ее выпуск не был записан и одобрен заранее' : 'полная проверка или одобрение, на которых держался ее выпуск, больше не действуют'}. Поэтому задачи хода ${turn} не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.`,
-      summaryTitle: turn => `Ход ${turn} закончен`,
-      summary: (turn, version, where) => `${version ? `Ход ${turn} вышел версией ${version}.` : `Ход ${turn} закончен.`} Что в него вошло, видно в разделе «${where}».`,
+      tag: (version, turn, why, department) =>
+        `Версия ${version} отмечена в коде, но ${why === 'unrecorded' ? 'ее выпуск не был записан и одобрен заранее' : 'полная проверка или одобрение, на которых держался ее выпуск, больше не действуют'}. Поэтому задачи хода ${turn}${ofDepartment(department)} не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.`,
+      summaryTitle: (turn, department) => `Ход ${turn}${ofDepartment(department)} закончен`,
+      summary: (turn, version, where, department) => {
+        const name = `Ход ${turn}${ofDepartment(department)}`;
+        return `${version ? `${name} вышел версией ${version}.` : `${name} закончен.`} Что в него вошло, видно в разделе «${where}».`;
+      },
       goalTitle: 'Цель под угрозой',
       goal: n => `Глава или оркестратор сообщает, что цель #${n} под угрозой. Вопрос на задаче.`,
       stillOpenTitle: 'Ожидание все еще открыто',

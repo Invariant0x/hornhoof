@@ -1247,6 +1247,13 @@
       "when": 1795959136955,
       "tag": "0181_company_mcp_servers",
       "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1796006243701,
+      "tag": "0182_department_turn_numbers",
+      "breakpoints": true
     }
   ]
 }
