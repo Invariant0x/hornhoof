@@ -116,9 +116,33 @@ next_pool_subnet() {
   done
   printf '192.168.240.0/20'
 }
+# Containers the installer starts on a network, which are no services of compose: $PORTS/node-nets keeps "network|name"
+# of each one started with the label hornhoof.network, and $PORTS/attached "network|name" of each that is on it now.
+on_it() { grep -q "^$1|" "$PORTS/attached" 2> /dev/null; }
+drop_line() { [ ! -f "$2" ] || { { grep -vx "$1" "$2" || true; } > "$2.new" && mv "$2.new" "$2"; }; }
+node_starts() {
+  local net='' name='' labelled='' prev='' a
+  for a in "$@"; do
+    case "$prev" in --network) net=$a ;; --name) name=$a ;; --label) case "$a" in hornhoof.network=*) labelled=${a#*=} ;; esac ;; esac
+    prev=$a
+  done
+  [ -n "$name" ] || return 0
+  if [ -f "$PORTS/attached" ]; then { grep -v "|$name\$" "$PORTS/attached" || true; } > "$PORTS/attached.new" && mv "$PORTS/attached.new" "$PORTS/attached"; fi
+  [ -z "$net" ] || echo "$net|$name" >> "$PORTS/attached"
+  [ -z "$labelled" ] || { grep -qx "$labelled|$name" "$PORTS/node-nets" 2> /dev/null || echo "$labelled|$name" >> "$PORTS/node-nets"; }
+}
 ensure_compose_network() {
   local project=$1 suffix=$2 var=$3 internal=$4 name sub='' has_gw=1 n id made=''
   name="${project}_${suffix}"
+  # Compose makes the nodes' network again that its settings ask for otherwise, which Docker refuses while a node is on it.
+  if [ "$suffix" = nodes ] && grep -Fq "|$name|" "$PORTS/networks" 2> /dev/null; then
+    sub=$(grep "^$var=" .env 2> /dev/null | tail -1 | cut -d= -f2-)
+    if [ -n "$sub" ] && ! grep -F "|$name|" "$PORTS/networks" | grep -Fq "|$sub"; then
+      if on_it "$name"; then echo "Error response from daemon: error while removing network: network $name has active endpoints" >&2; exit 1; fi
+      awk -F'|' -v n="$name" '$2 != n' "$PORTS/networks" > "$PORTS/networks.new" && mv "$PORTS/networks.new" "$PORTS/networks"
+    fi
+    sub=''
+  fi
   grep -Fq "|$name|" "$PORTS/networks" 2> /dev/null && return 0
   [ -z "${STUB_RUNNING_SERVICES:-}" ] || made=$(made_by "$var")
   if [ -f compose.yaml ] && grep -Fq "$var" compose.yaml; then
@@ -269,7 +293,9 @@ compose_networks_down() {
     esac
     if [ -n "$(running)" ]; then kept="${project}_default"; fi
   fi
-  awk -F'|' -v p="$project" -v kept="$kept" '$2 == kept || ($3 != p && $2 != p "_default" && $2 != p "_internal")' "$PORTS/networks" > "$PORTS/networks.new"
+  local held=''
+  ! on_it "${project}_nodes" || held="${project}_nodes"
+  awk -F'|' -v p="$project" -v kept="$kept" -v held="$held" '$2 == kept || $2 == held || ($3 != p && $2 != p "_default" && $2 != p "_internal")' "$PORTS/networks" > "$PORTS/networks.new"
   mv "$PORTS/networks.new" "$PORTS/networks"
 }
 case "$1" in
@@ -343,6 +369,10 @@ case "$1" in
       # STUB_IMAGE_LOCAL: "1" for every image on this computer.
       [ "${STUB_IMAGE_LOCAL:-0}" = 1 ] || exit 1
     fi ;;
+  # The port of this computer Docker maps to a front's own 8080.
+  port)
+    awk -F'|' -v p="${2#front-}" '$1 == p { print "0.0.0.0:" $2; print "[::]:" $2; found = 1 } END { exit !found }' "$PORTS/fronts" 2> /dev/null
+    exit $? ;;
   # STUB_STOPPED words are containers that exist and do not run.
   inspect)
     # A front by the id "front-<project>": its project and the networks it is on, as the installer asks.
@@ -418,6 +448,12 @@ case "$1" in
   # STUB_NODES_UPDATER: the container of the updater of this server's nodes, when there is one.
   ps)
     case "$*" in *hornhoof.updater=nodes*) [ -z "${STUB_NODES_UPDATER:-}" ] || echo "$STUB_NODES_UPDATER"; exit 0 ;; esac
+    case "$*" in
+      *label=hornhoof.network=*)
+        for w in "$@"; do case "$w" in label=hornhoof.network=*) net=${w#label=hornhoof.network=} ;; esac; done
+        [ ! -f "$PORTS/node-nets" ] || awk -F'|' -v n="$net" '$1 == n { print $2 }' "$PORTS/node-nets"
+        exit 0 ;;
+    esac
     # STUB_BOUND_PORTS are the ports containers publish, so a test that names them need not name the containers. The app
     # container of each server in STUB_SERVERS publishes its port too.
     if [ "$*" = 'ps -aq' ]; then
@@ -427,8 +463,9 @@ case "$1" in
     # STUB_SERVERS and STUB_CORES words are "project:folder:port", the Hornhoof cores anyone on this computer runs.
     case "$*" in
       *com.docker.compose.service=front*)
-        for w in "$@"; do case "$w" in publish=*) port=${w#publish=} ;; esac; done
-        [ ! -f "$PORTS/fronts" ] || awk -F'|' -v p="${port:-}" '$2 == p { print "front-" $1 }' "$PORTS/fronts"
+        # As Docker's publish filter reads the container's port, 8080 in every front, so it tells no front from another.
+        case "$*" in *publish=8080*) ;; *publish=*) exit 0 ;; esac
+        [ ! -f "$PORTS/fronts" ] || awk -F'|' '{ print "front-" $1 }' "$PORTS/fronts"
         exit 0 ;;
       *com.docker.compose.service=app*) for s in ${STUB_SERVERS:-}; do IFS=: read -r p d _ <<< "$s"; echo "$p|$d|ghcr.io/invariant0x/hornhoof:latest|app-$p"; done; exit 0 ;;
       *com.docker.compose.service=keeper*) for s in ${STUB_CORES:-}; do IFS=: read -r p d _ <<< "$s"; echo "$p|$d|ghcr.io/invariant0x/hornhoof:latest|keeper-$p"; done; exit 0 ;;
@@ -444,6 +481,13 @@ case "$1" in
   network)
     init_networks
     case "${2:-}" in
+      connect)
+        grep -Fq "|$3|" "$PORTS/networks" || { echo "Error response from daemon: network $3 not found" >&2; exit 1; }
+        if grep -qx "$3|$4" "$PORTS/attached" 2> /dev/null; then echo "Error response from daemon: endpoint with name $4 already exists in network $3" >&2; exit 1; fi
+        echo "$3|$4" >> "$PORTS/attached" ;;
+      disconnect)
+        grep -qx "$3|$4" "$PORTS/attached" 2> /dev/null || { echo "Error response from daemon: container $4 is not connected to network $3" >&2; exit 1; }
+        drop_line "$3|$4" "$PORTS/attached" ;;
       ls) awk -F'|' 'NF && $1 != "" { print $1 }' "$PORTS/networks" ;;
       inspect)
         shift 2
@@ -489,6 +533,7 @@ case "$1" in
       [ -n "$found" ] || exit 1
     fi ;;
   run)
+    case "${2:-}" in -d) node_starts "$@" ;; esac
     # STUB_WAIT_UPDATE is what the node's wait-update ends with.
     WORD=wait-update; if has "$@"; then exit "${STUB_WAIT_UPDATE:-0}"; fi
     if [ -n "${STUB_CONTROL_VOLUMES:-}" ]; then

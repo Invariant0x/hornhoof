@@ -21,7 +21,7 @@ const NODE_B = `hornhoof-codex-${SUB_B.slice(0, 8)}`;
 const OLD_IMAGE = 'ghcr.io/invariant0x/hornhoof-node:before';
 
 /* The words that put a node on the network its computer's front shares with it. */
-const onNetwork = (project: string) => ` --network ${project}_nodes -e HORNHOOF_FRONT_URL=http://front:8080 `;
+const onNetwork = (project: string) => ` --network ${project}_nodes --label hornhoof.network=${project}_nodes -e HORNHOOF_FRONT_URL=http://front:8080 `;
 const starts = (calls: string[]) => calls.filter(call => call.startsWith('docker run -d '));
 const startOf = (calls: string[], name: string) => starts(calls).find(call => call.includes(` --name ${name} `))!;
 const waitOf = (calls: string[], name: string) => calls.find(call => call.startsWith('docker run --rm') && call.endsWith(' wait-update') && call.includes(` -v ${name}:/data:ro `))!;
@@ -102,7 +102,9 @@ describe('the network a computer\'s nodes share with their front', () => {
     const [a, b] = [computer.dotEnv('hornhoof-qwerty'), computer.dotEnv('hornhoof-qwerty-2')];
     disjoint([...SUBNETS.map(key => a[key]!), ...SUBNETS.map(key => b[key]!)]);
 
-    /* Updating the first company moves its node alone, to its own network. */
+    /* Updating the first company moves its node alone, to its own network, whichever front Docker names first. */
+    const fronts = join(computer.portsDir, 'fronts');
+    writeFileSync(fronts, `${readFileSync(fronts, 'utf8').trim().split('\n').reverse().join('\n')}\n`);
     const update = install({
       args: [],
       env: {
@@ -157,6 +159,26 @@ describe('the network a computer\'s nodes share with their front', () => {
     expect(again.code, again.out).toBe(0);
     expect(computer.dotEnv('hornhoof-qwerty').HORNHOOF_NODES_SUBNET).toBe(chosen);
     expect(again.calls.some(call => call.startsWith('docker compose down'))).toBe(false);
+  });
+
+  it('makes the network again when one of the computer comes to overlap it, with its nodes taken off and put back', () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const join_ = (env: Record<string, string> = {}) => computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')), ...env });
+    const first = join_();
+    expect(first.code, first.out).toBe(0);
+    const chosen = computer.dotEnv('hornhoof-qwerty').HORNHOOF_NODES_SUBNET!;
+    /* A route that came up later, such as a VPN's, takes the same range. */
+    const again = join_({ STUB_IP_ROUTE: `${LAN_ROUTE_A}\n${chosen} dev wg0 proto kernel scope link src ${chosen.replace(/0\/24$/, '5')}` });
+    expect(again.code, again.out).toBe(0);
+    const moved = computer.dotEnv('hornhoof-qwerty').HORNHOOF_NODES_SUBNET!;
+    expect(cidrsOverlap(moved, chosen)).toBe(false);
+    const off = again.calls.indexOf(`docker network disconnect hornhoof-qwerty_nodes ${NODE_A}`);
+    const down = again.calls.indexOf('docker compose down --remove-orphans');
+    expect(off).toBeGreaterThan(-1);
+    expect(down).toBeGreaterThan(off);
+    expect(again.calls.indexOf(`docker network connect hornhoof-qwerty_nodes ${NODE_A}`)).toBeGreaterThan(down);
+    expect(computer.networks()).toContainEqual(expect.objectContaining({ name: 'hornhoof-qwerty_nodes', subnet: moved }));
+    expect(readFileSync(join(computer.portsDir, 'attached'), 'utf8').split('\n')).toContain(`hornhoof-qwerty_nodes|${NODE_A}`);
   });
 
   it('takes another subnet when Docker says the one it chose overlaps', () => {

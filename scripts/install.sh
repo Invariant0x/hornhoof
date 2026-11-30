@@ -837,16 +837,49 @@ login_node() {
   wait "$watcher" 2> /dev/null || true
 }
 
+# front_of_port <port>: the container of the front on this computer that Docker maps <port> to; nothing when there is
+# none. Every front listens on 8080 inside, which is also what Docker's publish filter reads, so each one is asked.
+front_of_port() {
+  local front mapped
+  for front in $("${DOCKER[@]}" ps -q --filter label=com.docker.compose.service=front 2> /dev/null || true); do
+    mapped=$("${DOCKER[@]}" port "$front" 8080/tcp 2> /dev/null || true)
+    if grep -q ":$1\$" <<< "$mapped"; then
+      printf '%s' "$front"
+      return 0
+    fi
+  done
+}
+
 # front_network <port>: the network the front on this computer that publishes <port> shares with its company's nodes;
 # nothing when no front publishes it, or that front has none, as one of a build from before.
 front_network() {
   local front said project
-  front=$("${DOCKER[@]}" ps -q --filter label=com.docker.compose.service=front --filter "publish=$1" 2> /dev/null | head -n 1 || true)
+  front=$(front_of_port "$1")
   [ -n "$front" ] || return 0
   # shellcheck disable=SC2016 # the dollars are the template's own
   said=$("${DOCKER[@]}" inspect --format '{{index .Config.Labels "com.docker.compose.project"}}{{range $name, $_ := .NetworkSettings.Networks}} {{$name}}{{end}}' "$front" 2> /dev/null || true)
   project=${said%% *}
   case " $said " in *" ${project}_nodes "*) printf '%s_nodes' "$project" ;; esac
+}
+
+# The nodes install.sh starts on the front's network are no services of compose: a down leaves that network while one is
+# on it, and compose cannot make it again. nodes_off takes this project's nodes off it before a down that makes networks
+# again, and nodes_on puts those that are not on it back, once front runs.
+network_nodes() { "${DOCKER[@]}" ps -a --filter "label=hornhoof.network=$1" --format '{{.Names}}' 2> /dev/null || true; }
+
+nodes_off() {
+  local network name
+  network="$(server_project)_nodes"
+  for name in $(network_nodes "$network"); do "${DOCKER[@]}" network disconnect "$network" "$name" > /dev/null 2>&1 || true; done
+}
+
+nodes_on() {
+  local network name said
+  network="$(server_project)_nodes"
+  for name in $(network_nodes "$network"); do
+    said=$("${DOCKER[@]}" network connect "$network" "$name" 2>&1) ||
+      case "$said" in *'already exists'*) ;; *) say "Could not put $name back on $network, so it may not reach the company until this command runs again: $said" ;; esac
+  done
 }
 
 # node_network <name>: how the node reaches this computer's front, in NODE_NET, for its container and for the one that
@@ -861,7 +894,7 @@ node_network() {
   case "$NODE_SERVER" in http://host.docker.internal:*) ;; *) return 0 ;; esac
   port=${NODE_SERVER#http://host.docker.internal:}
   network=$(front_network "${port%%/*}")
-  [ -z "$network" ] || NODE_NET=(--network "$network" -e HORNHOOF_FRONT_URL=http://front:8080)
+  [ -z "$network" ] || NODE_NET=(--network "$network" --label "hornhoof.network=$network" -e HORNHOOF_FRONT_URL=http://front:8080)
 }
 
 # local_front <port>: the nodes started from here on reach the company at this machine's own front door, as a container
@@ -996,7 +1029,10 @@ worker_core() {
   reserve_ports
   clear_control_setgid "$(server_project)"
   say "Starting the company's core on this machine, in $SERVER_DIR."
-  if [ -n "$SUBNET_MOVED" ]; then compose_step "${COMPOSE[@]}" down --remove-orphans || true; fi
+  if [ -n "$SUBNET_MOVED" ]; then
+    nodes_off
+    compose_step "${COMPOSE[@]}" down --remove-orphans || true
+  fi
   start_keeper_and_front "${COMPOSE[@]}"
   compose_step "${COMPOSE[@]}" up -d --no-build || start_failed
   web=$(port_of "$env_file")
@@ -2351,6 +2387,7 @@ start_keeper_and_front() {
     say "Port $port is taken, so Hornhoof takes another one."
     reserve_ports "$port"
   done
+  nodes_on
 }
 
 # What the last compose step said, for what a failure tells the person.
@@ -2388,6 +2425,7 @@ held_networks() {
 remake_networks() {
   NETWORKS_MAY_REMAKE=''
   prepare_builtin_stop "$@"
+  nodes_off
   compose_step "$@" down --remove-orphans || true
 }
 
@@ -2398,7 +2436,7 @@ networks_failed() {
   [ -z "$FROM_UPDATER" ] || return 0
   case "$STEP_OUTPUT" in *'has active endpoints'*) ;; *) return 0 ;; esac
   project=$(server_project)
-  fail "Hornhoof did not start: Docker would not make the networks of this server again, as containers outside it are still on them. Stop the containers on the networks ${project}_default and ${project}_internal, then run this command again."
+  fail "Hornhoof did not start: Docker would not make the networks of this server again, as containers outside it are still on them. Stop the containers on the networks ${project}_default, ${project}_internal and ${project}_nodes, then run this command again."
 }
 
 # The app waits for migrate, so compose runs it first and a failed start may be the database not reaching this build.
@@ -2655,12 +2693,15 @@ worker_core_update() {
   clear_control_setgid "$(server_project)"
   say "Starting the company's core${PIN:+ $PIN}."
   if [ -z "$FROM_UPDATER" ] && [ -n "$SUBNET_MOVED" ]; then
+    nodes_off
     compose_step "${COMPOSE[@]}" down --remove-orphans || true
     compose_step "${COMPOSE[@]}" up -d --no-build || start_failed
+    nodes_on
     return 0
   fi
   # shellcheck disable=SC2046 # the services are compose service names, one word each.
   compose_step "${COMPOSE[@]}" up -d --no-build $(core_services) || start_failed
+  nodes_on
 }
 
 # What the updater of a machine that joined starts on the new build: the keeper and front, and on a machine that keeps

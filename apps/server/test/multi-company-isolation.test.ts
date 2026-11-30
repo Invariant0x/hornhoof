@@ -178,7 +178,7 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(run.calls.filter(c => c === DOWN)).toHaveLength(1);
     expect(run.out).toContain('Hornhoof stops for a moment and makes them again.');
     expect(run.out).toContain(
-      'Hornhoof did not start: Docker would not make the networks of this server again, as containers outside it are still on them. Stop the containers on the networks hornhoof_default and hornhoof_internal, then run this command again.',
+      'Hornhoof did not start: Docker would not make the networks of this server again, as containers outside it are still on them. Stop the containers on the networks hornhoof_default, hornhoof_internal and hornhoof_nodes, then run this command again.',
     );
   });
 
