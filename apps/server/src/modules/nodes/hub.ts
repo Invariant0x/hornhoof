@@ -240,6 +240,11 @@ export class NodeHub {
     return this.sockets.get(keyOf(id))?.socket.readyState === 1;
   }
 
+  /* The connections this server holds open now, by their link: each still stands in its node's history. */
+  openLinks(): string[] {
+    return [...this.sockets.values()].filter(entry => entry.socket.readyState === 1 && !entry.ended).map(entry => entry.link);
+  }
+
   isCurrentLink(id: NodeIdentity, linkId: string): boolean {
     return this.openEntry(id)?.link === linkId;
   }
