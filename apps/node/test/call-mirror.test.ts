@@ -109,7 +109,6 @@ describe("the clones of a batch of one-shot calls", () => {
     const host = hosted(), { dir, lines, batch } = node(), { adapter, seen } = program();
     const links: boolean[] = [];
     const { run, remote } = watched(host.url);
-    const run1: Git = run;
     const done = await batch(FIVE, {
       ...adapter,
       oneCall: async input => {
@@ -117,7 +116,7 @@ describe("the clones of a batch of one-shot calls", () => {
         links.push(packs(objects).length > 0 && packs(objects).every(name => statSync(join(objects, 'pack', name)).ino === statSync(join(mirror, 'pack', name)).ino));
         return adapter.oneCall!(input);
       },
-    }, host.url, run1);
+    }, host.url, run);
     expect(done.map(d => [d.jobId, d.ok, d.tail])).toEqual(FIVE.map(id => [id, true, '']));
     expect(seen.map(s => s.jobId).sort()).toEqual(FIVE);
     for (const one of seen) expect(one).toMatchObject({ head: host.head, origin: host.url, branch: '## feature...origin/feature', files: ['.git', 'feature.txt', 'start.txt'] });
@@ -268,6 +267,24 @@ describe("the clones of a batch of one-shot calls", () => {
     expect(done).toMatchObject({ ok: false, error: 'timeout', unstarted: true });
     expect(done.tail).toMatch(/^The repository was not ready within the call's 20 min\./);
     expect(seen).toEqual([]);
+  });
+
+  it("gives a call's program what is left of the call's time once its repository is there, and no more", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const host = hosted(), { dir, quiet } = node(), { adapter } = program();
+    const slow = slowHost(host.url), limits: number[] = [];
+    /* A program that does not stop at its limit by itself. */
+    const hanging: ProviderAdapter = { ...adapter, oneCall: input => { limits.push(input.timeoutMs); return new Promise<RunResult>(() => {}); } };
+    const running = runJob(hanging, call('call-1', host.url, { timeoutMs: 20 * 60_000 }), dir, { ...quiet, git: slow.run });
+    await eventually(() => slow.asked() === 1);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    slow.release();
+    await eventually(() => limits.length === 1);
+    expect(limits).toEqual([5 * 60_000]);
+    /* The node ends a program that overran its limit half a minute later. */
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 30_000);
+    expect(await running).toMatchObject({ ok: false, error: 'timeout' });
   });
 
   it('keeps no mirror where each call runs as a user of its own, and still tries once more', async () => {

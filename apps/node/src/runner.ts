@@ -279,6 +279,10 @@ async function openRepoInTime(adapter: ProviderAdapter, msg: JobRun, repo: JobRe
   }
 }
 
+/* A call has one time for its repository and its program together, so its program gets what is left of it. A turn's program
+   has the whole time the job names. */
+const programTime = (msg: JobRun, began: number) => (msg.call && msg.timeoutMs > 0 ? Math.max(1, msg.timeoutMs - (Date.now() - began)) : msg.timeoutMs);
+
 /* A call's folder goes once it ended and its answer is in hand, unless it holds work that is on no remote: that stays for a
    person, and the node's log says where and why. */
 async function endCall(adapter: ProviderAdapter, jobId: string, dir: string, started: boolean, git: Git | undefined, log: (line: string) => void): Promise<void> {
@@ -340,6 +344,7 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
   if (call === null) return jobDone(msg.jobId, failed(noOneCall(msg), 'agent_failed'), [...known]);
   /* A turn people watch has no time limit; a call and every other turn have the one the job names, where it names one. */
   const limitMs = untimed && !call ? 0 : msg.timeoutMs;
+  const began = Date.now();
   try {
     const place = await placeOfTurn(adapter, msg, dir);
     const repoEnv = repo ? await openRepoInTime(adapter, msg, repo, place.workDir, limitMs, { dir, git, signal, prepareRepoBrowser, log, retryPauseMs }) : undefined;
@@ -360,7 +365,7 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
       compactWindow: msg.compactWindow ?? null,
       ...place,
       secret: msg.secret,
-      timeoutMs: msg.timeoutMs,
+      timeoutMs: programTime(msg, began),
       signal,
       instructions: msg.instructions,
       tools,
@@ -370,7 +375,7 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
     await beforeRun();
     started = true;
     const run = (call ? call(input) : adapter.run(input)).catch((err: unknown) => err instanceof ProgramNotStarted ? notStarted(err) : failed(message(err), 'agent_failed'));
-    res = await (limitMs === 0 ? run : withTimeout(run, limitMs));
+    res = await (limitMs === 0 ? run : withTimeout(run, input.timeoutMs));
     if (res.sessionId && !call) rememberSession(dir, res.sessionId, place.workDir);
   } catch (err) {
     res = started ? failed(message(err), 'agent_failed') : { ...notStarted(err), ...(err instanceof RepoLate ? { error: 'timeout' as const } : {}) };
