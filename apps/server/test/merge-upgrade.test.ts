@@ -43,7 +43,7 @@ async function updated(client: PGlite, folder: string): Promise<void> {
 
 const rows = (diskFree: number, reportedAgoMs: number): string => `
   INSERT INTO companies (id, name) VALUES ('${ACME}', 'Acme');
-  INSERT INTO people (id, company_id, name, status, scope_kind, is_owner) VALUES ('${IVAN}', '${ACME}', 'Ivan', 'active', 'company', true);
+  INSERT INTO people (id, company_id, name, email, status, scope_kind, is_owner) VALUES ('${IVAN}', '${ACME}', 'Ivan', 'owner@acme.test', 'active', 'company', true);
   INSERT INTO departments (id, company_id, template_key, role_code, position) VALUES ('${DEV}', '${ACME}', 'development', 'DEV', 1);
   INSERT INTO agents (id, company_id, kind, name, model, department_id) VALUES ('${ANA}', '${ACME}', 'worker', 'Ana', '', '${DEV}');
   INSERT INTO tasks (id, company_id, number, title, department_id, status) VALUES
