@@ -174,6 +174,8 @@ describe("a program's connection to Hornhoof's tools", () => {
     expect(await probing).toBe('dropped');
     /* Give the bridge a bounded while to hear the probe close, and the turn a look at the program's tools meanwhile. */
     for (let turn = 0; turn < 1000 && !c.log.mock.calls.some(([line]) => String(line).includes('gave up')); turn++) await new Promise(resolve => setImmediate(resolve));
+    /* Before any wait without an end: a bridge that took the dropped probe for a client giving up fails here at once. */
+    expect(c.log).not.toHaveBeenCalledWith(expect.stringContaining('gave up'));
     await c.pass(1000);
     expect(await c.on(c.carry(() => connectsAsClaude(c)))).toBe('listed');
     await c.until(() => c.sent.some(m => m.type === 'job.program' && m.state === 'thinking'));
