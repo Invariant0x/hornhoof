@@ -116,7 +116,10 @@ describe('GET /api/org', () => {
     const [dev] = await db.insert(departments).values({ companyId: company!.id, templateKey: 'development', roleCode: 'DEV', position: 1 }).returning();
     const ann = await invitePerson(app, ceo, { name: 'Ann', email: 'ann@acme.com', access: { departments: [dev!.id] } });
     expect((await app.inject({ url: '/api/org', ...as(ceo) })).json().orchestrator.subscription.last4).toBe('9f3a');
-    expect((await app.inject({ url: '/api/org', ...as(ann) })).body).not.toContain('9f3a');
+    /* Ids are random and may hold the same four characters, so only the plan's own fields are looked at. */
+    const annSees = (await app.inject({ url: '/api/org', ...as(ann) })).json().orchestrator.subscription;
+    expect(annSees?.last4 ?? null).toBeNull();
+    expect(JSON.stringify(annSees ?? null, (key, value: unknown) => (key === 'id' || key.endsWith('Id') ? undefined : value))).not.toContain('9f3a');
     /* Whoever the plan reaches, the same rule as on an employee's card. */
     const [plan] = await db.select().from(subscriptions);
     const view = (await subView(db, () => false, plan!.id))!;
