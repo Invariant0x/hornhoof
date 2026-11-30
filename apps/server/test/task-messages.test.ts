@@ -13,7 +13,10 @@ import { queueTaskMessage, waitFor } from '../src/modules/tasks/external-wait.js
 import { wakeAll } from '../src/modules/tasks/wake.js';
 import { routeOf } from '../src/modules/tasks/echelons-store.js';
 import { failureCompany } from './failure-company.js';
-import { listen, mcp } from './helpers.js';
+import { listen, mcp, ownDatabases } from './helpers.js';
+
+/* A test below makes the database break off a send with a trigger, which no truncate between tests undoes. */
+ownDatabases();
 
 async function messaging() {
   const c = await failureCompany();

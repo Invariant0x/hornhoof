@@ -569,8 +569,9 @@ describe('external task wait', () => {
       expect(result.isError).toBe(refused);
       expect((await c.read(task.id)).externalWait).toMatchObject({ reason: 'Images' });
     }
+    /* Words to one's own head about a task that is not one's own go without it, and leave the wait as it was. */
     const unrelated = await (await c.tools(c.peer.id)).callTool({ name: 'message_employee', arguments: { employee: c.head.id, task: task.number, text: 'Images are ready.' } });
-    expect(unrelated.isError).toBe(true);
+    expect(unrelated.isError).toBeFalsy();
     expect((await c.read(task.id)).externalWait).toMatchObject({ reason: 'Images' });
     expect(await c.db.select().from(jobs).where(eq(jobs.taskId, task.id))).toEqual([]);
   });
