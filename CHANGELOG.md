@@ -5,6 +5,22 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.9] - 2026-11-30
+
+### Fixed
+
+- A machine that runs no check starts the next one even when its agents keep it busy, and a test run gets such a machine for one part, so checks no longer wait for hours with nothing running.
+
+## [0.45.8] - 2026-11-30
+
+### Fixed
+
+- A machine's nodes always reach the team's front, whatever address their container gets, and an update keeps the nodes' network clear of the computer's own routes, such as a VPN or the local network.
+
+### Changed
+
+- Each department numbers its own turns, so another department's turn no longer takes the next number.
+
 ## [0.45.7] - 2026-11-30
 
 ### Fixed

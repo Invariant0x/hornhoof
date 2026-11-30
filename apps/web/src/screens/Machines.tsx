@@ -194,12 +194,13 @@ function diskReading(t: Messages, language: Language, load: NodeLoad): ReactNode
 /* Whether Hornhoof on the machine was set smaller than the machine itself, in processors or memory. */
 const setSmaller = (load: NodeLoad) => (load.hostCpus !== undefined && load.hostCpus > load.cpus) || (load.hostMemory !== undefined && load.hostMemory > load.memTotal * SMALLER);
 
-/* What is wrong with the machine's resources, in words: what its readings show while they are there, then its browser,
-   its checks and the machines whose connections the server did not take. */
-function resourceWarnings(t: Messages, row: MachineRow, load: NodeLoad | null): string[] {
+/* What is wrong with the machine's resources, in words: what its readings show while they are there, then its nodes not
+   back from an update, its browser, its checks and the machines whose connections the server did not take. */
+function resourceWarnings(t: Messages, language: Language, row: MachineRow, load: NodeLoad | null): string[] {
   return [
     load && setSmaller(load) ? (row.os === 'darwin' ? t.machines.smallerMac : t.machines.smaller) : null,
     load?.memoryShort ? t.machines.memoryShort : null,
+    ...notBackNotes(t, language, row),
     row.browserError ? t.machines.browserFailedNote(row.browserError) : null,
     row.checkError ?? null,
     ...row.refusedBy.map(name => t.machines.refuses(row.hostname, name)),
@@ -212,7 +213,7 @@ function ResourcesPanel({ row, subs }: { row: MachineRow; subs: SubView[] }) {
   const t = useT();
   const { language } = useLanguage();
   const load = row.online ? row.load : null;
-  const warnings = resourceWarnings(t, row, load).map(line => <Warning key={line}>{line}</Warning>);
+  const warnings = resourceWarnings(t, language, row, load).map(line => <Warning key={line}>{line}</Warning>);
   const builtin = row.server && <p className="cb-note">{row.source ? t.machines.builtinHere : t.machines.builtinAbout}</p>;
   if (!load) return <>
     <EmptyBlock title={t.cards.notKnown} hint={row.online ? undefined : t.cards.notKnownHint} />
@@ -251,7 +252,7 @@ function machineColumns(t: Messages, language: Language, priority: boolean): Tab
   const place: TableColumn<MachineRow>[] = priority ? [{ key: 'priority', label: t.cards.priority, direction: 1, className: 'k-prio', lead: true, value: placeOf, cell: m => <PriorityCell row={m} /> }] : [];
   return [
     ...place,
-    { key: 'name', label: t.tables.machine, direction: 1, value: m => m.hostname, cell: m => <><span className="nm"><b>{m.hostname}</b></span>{m.server && <Leader />}<DrainMark drain={m.drain} /><OffChecks row={m} /><OtherBuild row={m} /><BrowserIssue row={m} /><CheckIssue row={m} /><LowDisk row={m} /></> },
+    { key: 'name', label: t.tables.machine, direction: 1, value: m => m.hostname, cell: m => <><span className="nm"><b>{m.hostname}</b></span>{m.server && <Leader />}<DrainMark drain={m.drain} /><OffChecks row={m} /><OtherBuild row={m} /><NotBack row={m} /><BrowserIssue row={m} /><CheckIssue row={m} /><LowDisk row={m} /></> },
     { key: 'owner', label: t.machines.owner, direction: 1, value: m => m.owner?.name ?? null, cell: m => m.owner?.name },
     { key: 'status', label: t.tables.status, direction: 1, value: m => m.online ? 0 : 1, className: 'k-status', cell: m => m.online ? <span className="status ready">{t.machines.online}</span> : <span className="status offline" title={lastSeen(t, language, m.lastSeenAt)}>{t.machines.noConnection}</span> },
     { key: 'load', label: t.machines.load, direction: -1, value: load, cell: m => load(m) === null ? t.machines.unknown : <span className="cell-load"><Bar used={load(m)! / 100} /><b><bdi>{t.machines.percent(load(m)!)}</bdi></b></span> },
@@ -333,6 +334,17 @@ function CheckIssue({ row }: { row: MachineRow }) {
 function BrowserIssue({ row }: { row: MachineRow }) {
   const t = useT();
   return row.browserError ? <span className="badge old" title={t.machines.browserFailedNote(row.browserError)}>{t.machines.browserFailed}</span> : null;
+}
+
+/* What each node that did not come back from an update says, in words. */
+const notBackNotes = (t: Messages, language: Language, row: MachineRow) =>
+  (row.notBack ?? []).map(node => t.machines.notBackNote(node.provider && PROVIDER_NAMES[node.provider], clock(language, node.since)!));
+
+/* The mark of a machine with a node that did not come back from an update, in its row and its card. */
+function NotBack({ row }: { row: MachineRow }) {
+  const t = useT();
+  const { language } = useLanguage();
+  return row.notBack ? <span className="badge old" title={notBackNotes(t, language, row).join(' ')}>{t.machines.notBack}</span> : null;
 }
 
 type MachineControls = {
@@ -894,13 +906,16 @@ function CopiesLine({ copies }: { copies: CopiesView }) {
   </>;
 }
 
+/* What is wrong with the machine's nodes themselves: one not back from an update, their browser, or their checks. */
+const nodeTrouble = (row: MachineRow) => Boolean(row.notBack || row.browserError || row.checkError);
+
 /* Where a card's problems are said in words, so the tab that holds them carries a mark as the head carries a badge: the
-   disk, the browser, paused checks, memory and the network under Resources; checks taken off and another build under
+   disk, a node not back, the browser, paused checks, memory and the network under Resources; checks taken off and another build under
    Settings, beside the switch and the programs that set them right; no connection under Connection. */
 function problemTabs(row: MachineRow): Set<MachineTab> {
   const marked = new Set<MachineTab>();
   const disk = row.online ? row.load?.disk : undefined;
-  if (disk?.low || row.browserError || row.checkError || row.load?.memoryShort || row.refusedBy.length > 0) marked.add('resources');
+  if (disk?.low || nodeTrouble(row) || row.load?.memoryShort || row.refusedBy.length > 0) marked.add('resources');
   if (row.lendsTests === false || row.otherBuild) marked.add('settings');
   if (!row.online) marked.add('connections');
   return marked;
@@ -924,7 +939,7 @@ function MachineTop({ row }: { row: MachineRow }) {
   return (
     <CardTop mark={<MachineMark />} name={row.hostname}>
       <span className={`status ${row.online ? 'ready' : 'offline'}`}>{row.online ? t.machines.online : t.machines.noConnection}</span>
-      {row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><LowDisk row={row} /><OtherBuild row={row} /><BrowserIssue row={row} /><CheckIssue row={row} />
+      {row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><LowDisk row={row} /><OtherBuild row={row} /><NotBack row={row} /><BrowserIssue row={row} /><CheckIssue row={row} />
       {line && <span className="cv-seen">{line}</span>}
     </CardTop>
   );

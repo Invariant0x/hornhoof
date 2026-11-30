@@ -56,12 +56,12 @@ function TurnAbout({ turn }: { turn: TurnView }) {
 
 /* The next release of a department: what it is, how many of its goals are done, and its goals in short lines. Its version is
    set by the tag it comes out with, so until then it names the release it follows. */
-function NextRelease({ next, rows }: { next: Preparing; rows: CardRows }) {
+function NextRelease({ next, department, rows }: { next: Preparing; department: string | null; rows: CardRows }) {
   const t = useT();
   const { turn, going, done } = next;
   const total = going.length + done.length;
   return (
-    <BoardSection heading={t.tasks.board.preparing(turn.number, turn.baseVersion)}>
+    <BoardSection heading={t.tasks.board.preparing(turn.number, turn.baseVersion, department)}>
       <p className="muted" dir="auto">{t.tasks.board.nextWhy}</p>
       <TurnAbout turn={turn} />
       {total > 0 && <Progress done={done.length} total={total} label={t.tasks.board.goalsDone(done.length, total)} wide />}
@@ -71,14 +71,14 @@ function NextRelease({ next, rows }: { next: Preparing; rows: CardRows }) {
 }
 
 /* A release out already, folded to one line with how many tasks went into it. */
-function ReleasedTurn({ release, rows }: { release: Released; rows: CardRows }) {
+function ReleasedTurn({ release, department, rows }: { release: Released; department: string | null; rows: CardRows }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const { turn, trees: went } = release;
   return (
     <div className="release-fold">
       <Fold open={open} onToggle={() => setOpen(!open)}>
-        <b dir="auto">{t.tasks.board.released(turn.number, turn.version)}</b> <span className="muted" dir="auto">{t.tasks.board.relCount(went.length)}</span>
+        <b dir="auto">{t.tasks.board.released(turn.number, turn.version, department)}</b> <span className="muted" dir="auto">{t.tasks.board.relCount(went.length)}</span>
       </Fold>
       {open && <GoalRows goals={went} rows={rows} />}
     </div>
@@ -131,6 +131,15 @@ function QueueSections({ tasks, rows }: { tasks: TaskLine[]; rows: CardRows }) {
   );
 }
 
+/* The name of each turn's department while turns of several are in view, as every department numbers its own. */
+function departmentOfTurns(t: Messages, places: TaskDepartments | undefined, turns: TurnView[]): (turn: TurnView) => string | null {
+  const several = new Set(turns.map(turn => turn.departmentId)).size > 1;
+  return turn => {
+    const place = several ? places?.departments.find(d => d.id === turn.departmentId) : undefined;
+    return place ? deptLabel(t, place) : null;
+  };
+}
+
 /* Turns and releases: what a turn is, the next release of each department getting ready with its goals counted, and the
    releases out already, folded; or, on its own choice, the work outside every release. Then the list for later turns of a
    department of the person's own. */
@@ -140,6 +149,7 @@ function Releases({ tasks, turns, rows, department, places }: { tasks: TaskLine[
   /* A task in the queue belongs to no turn yet: it is listed by the turn it waits for, never among the goals of the one getting ready. */
   const { preparing, outside, released } = byRelease(tasks.filter(task => !task.queue), turns, rows.asksYou);
   const mine = places?.departments.filter(d => d.mine) ?? [];
+  const nameOf = departmentOfTurns(t, places, [...preparing, ...released].map(each => each.turn));
   return (
     <>
       <p className="muted" dir="auto">{t.tasks.board.relsWhy}</p>
@@ -152,11 +162,11 @@ function Releases({ tasks, turns, rows, department, places }: { tasks: TaskLine[
       ) : (
         <>
           {!preparing.length && !released.length && <p className="muted" dir="auto">{t.tasks.board.nothingYet}</p>}
-          {preparing.map(next => <NextRelease key={next.turn.id} next={next} rows={rows} />)}
+          {preparing.map(next => <NextRelease key={next.turn.id} next={next} department={nameOf(next.turn)} rows={rows} />)}
           <QueueSections tasks={tasks} rows={rows} />
           {released.length > 0 && (
             <BoardSection heading={t.tasks.board.closedReleases}>
-              {released.map(release => <ReleasedTurn key={release.turn.id} release={release} rows={rows} />)}
+              {released.map(release => <ReleasedTurn key={release.turn.id} release={release} department={nameOf(release.turn)} rows={rows} />)}
             </BoardSection>
           )}
           {mine.some(d => d.id === department) ? <Backlog departmentId={department} /> : mine.length > 0 && <p className="muted" dir="auto">{t.tasks.board.pickDepartment}</p>}
