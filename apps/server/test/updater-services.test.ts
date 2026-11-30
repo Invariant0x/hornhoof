@@ -300,6 +300,17 @@ describe('the updater, for a service of the install that stopped or hangs', () =
     expect(told(s).find(i => i.service === 'db')).toMatchObject({ state: 'held', until: NOW + 604_800 });
   });
 
+  /* A file written in an editor: a line that ends as on Windows, words apart by two spaces or a tab, a space left at
+     the end. */
+  it('reads a line of stopped-services whatever spaces, tabs or line ends a person wrote it with', async () => {
+    const s = stand(ENV);
+    writeDown(s, `app ${NOW + 3600}\r`, `keeper  ${NOW + 3600} `, `front\t${NOW + 3600}`, '  \r');
+    const said = await looks(s, [0, 120, 150], [stopped('app'), stopped('keeper'), stopped('front')]);
+    expect(starts(s)).toEqual([]);
+    expect(said).not.toContain('holds nothing');
+    expect(told(s).map(i => [i.service, i.state, i.until])).toEqual([['app', 'held', NOW + 3600], ['front', 'held', NOW + 3600], ['keeper', 'held', NOW + 3600]]);
+  });
+
   it('keeps the app and the node stopped while a restore swaps the database, and looks after the rest', async () => {
     for (const restore of ['status', 'journal'] as const) {
       const s = stand(ENV);
@@ -379,6 +390,20 @@ describe('the updater, for a service of the install that stopped or hangs', () =
     await looks(s, [7300], [running('app')]);
     await looks(s, [7400, 7520], [stopped('app')]);
     expect(starts(s)).toContain('docker start app1');
+  });
+
+  /* The database went back to the copy, and the build from before would not go in: the app of the new build stands
+     stopped on the database of before, and its settings still name it. */
+  it('keeps the app stopped after a way back that put the database back but could not put the build from before in', async () => {
+    const s = stand(ENV);
+    const back = await runUpdaterStep(s, 'ID=u1 VERSION=0.4.1 PREVIOUS=0.4.0 BEFORE=19 WORK=$TMPDIR BACKUP=$TMPDIR/before.sql.gz; printf "SELECT 1;\\n" | gzip > "$BACKUP"; go_back', { STUB_INSTALLER_FAILS: '1', HORNHOOF_DROP_WAIT: '0' });
+    expect(back.code, back.out).toBe(0);
+    expect(back.out).toContain('so it goes back to the copy saved before the update.');
+    expect(back.out).toContain('Could not go back to 0.4.0 either.');
+    writeFileSync(s.log, '');
+    await looks(s, [0, 600, 7200], [stopped('app'), stopped('keeper')]);
+    expect(starts(s).filter(c => c.includes('app1'))).toEqual([]);
+    expect(starts(s)).toContain('docker start keeper1');
   });
 
   it('forgets the trouble of a service that has no container left, as after a wipe', async () => {

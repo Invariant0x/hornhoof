@@ -584,6 +584,8 @@ go_back() {
     keep_backups
     stop_with rolled_back "$back" finished
   else
+    # The database went back to the copy, and no build answers on it: the app, of whichever build, waits for a person.
+    [ -z "$RESTORE" ] || hold_services app
     stop_with failed "Could not go back to $PREVIOUS either. Run install.sh server in $SERVER_DIR, and see docker compose logs app." finished
   fi
 }

@@ -26,9 +26,10 @@ const HAPPENED: Record<Exclude<ServiceTrouble['state'], 'held'>, (exit: number |
 };
 
 /* What starts the signal, which no other signal of any machine starts with, and what follows it. */
-function signalOf(machine: { id: string; hostname: string }, trouble: ServiceTrouble): { start: string; rest: string } {
+/* The machine goes by its id only: its name is its own text, which may change and must not go into a prompt. */
+function signalOf(machine: { id: string }, trouble: ServiceTrouble): { start: string; rest: string } {
   const { service, since, state, exit, restarts, gaveUp, until } = trouble;
-  const where = `on machine ${machine.id} (${machine.hostname}).`;
+  const where = `on machine ${machine.id}.`;
   if (state === 'held') {
     return {
       start: `Hornhoof: service ${service} stopped on purpose until ${at(until ?? since)} ${where}`,

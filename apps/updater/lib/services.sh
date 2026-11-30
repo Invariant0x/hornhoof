@@ -40,8 +40,9 @@ SERVICES_LOOK='
   def lines($text): $text | split("\n") | map(select(length > 0));
   lines($held) as $heldNow
   | ($heldNow + ($restoring | split(" ") | map(select(length > 0))) + (if $commanding == "1" then ["app", "db"] else [] end)) as $stoppedHere
-  # The lines of stopped-services, each with its service and time when it can be read.
-  | (lines($written) | map(. as $line | split(" ")
+  # The lines of stopped-services, each with its service and time when it can be read. A person may write one in an
+  # editor: it can end as on Windows, and its words stand apart by spaces or tabs.
+  | (lines($written) | map(sub("^[ \t\r]+"; "") | sub("[ \t\r]+$"; "") | select(length > 0)) | map(. as $line | [splits("[ \t]+")]
       | if length == 2 and (.[0] | test("^[a-z][a-z0-9_-]{0,62}$")) and (.[1] | test("^[0-9]{1,12}$"))
         then {line: $line, name: .[0], until: (.[1] | tonumber)} else {line: $line} end)) as $records
   # A line that cannot be read, or names a time over a week ahead, holds nothing, also once that time is near enough.
