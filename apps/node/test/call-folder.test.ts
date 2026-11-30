@@ -93,6 +93,20 @@ describe('the folder of a one-shot call that ended', () => {
     expect(there).toBe(false);
   });
 
+  it('goes with a repository the call began that holds nothing yet', async () => {
+    const { there, lines } = await ran((_, callDir) => git(callDir, 'init', '-q', 'scratch'));
+    expect(there).toBe(false);
+    expect(lines).toEqual([]);
+  });
+
+  it('says how many commits no remote has', async () => {
+    const { lines, at } = await ran(clone => {
+      commit(clone, 'one.txt');
+      commit(clone, 'two.txt');
+    });
+    expect(lines).toEqual(kept(at, './shop has 2 commits that are not on the remote'));
+  });
+
   it('goes without a repository', async () => {
     const { there, lines } = await ran((_, callDir) => writeFileSync(join(callDir, 'notes.md'), 'scratch'), { url: null });
     expect(there).toBe(false);

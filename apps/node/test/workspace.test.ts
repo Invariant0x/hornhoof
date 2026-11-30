@@ -309,7 +309,7 @@ function drivenGit() {
     stderr.write(text);
     await vi.advanceTimersByTimeAsync(0);
   };
-  return { run, print, end, signals };
+  return { run, print, end, signals, output: (chunk: Buffer) => void stdout.write(chunk) };
 }
 
 function fakeTime(): void {
@@ -387,6 +387,35 @@ describe("the node's git", () => {
     await driven.print(`${TOKEN.slice(7)} was refused\n`);
     driven.end({ code: 128, signal: null });
     expect(await failure).toBe('Git clone preparation failed (exit code 128 after 0 s): fatal: bad token [hidden] was refused');
+  });
+
+  it('stops a git that prints more than the node reads', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { failure } = driven.run({}, ['ls-files']);
+    driven.output(Buffer.alloc((1 << 20) + 1, 97));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(driven.signals).toEqual(['SIGTERM']);
+    driven.end({ code: null, signal: 'SIGTERM' });
+    expect(await failure).toBe('Git ls-files preparation failed (printed more than the node reads, so it was stopped by SIGTERM after 0 s): git printed nothing.');
+  });
+
+  it('returns what git printed, without the space around it', async () => {
+    fakeTime();
+    const driven = drivenGit();
+    const { result } = driven.run({}, ['rev-parse', 'HEAD']);
+    driven.output(Buffer.from('abc'));
+    driven.output(Buffer.from('123\n'));
+    await vi.advanceTimersByTimeAsync(0);
+    driven.end({ code: 0, signal: null });
+    await expect(result).resolves.toBe('abc123');
+  });
+
+  it('starts no git for a job already called off', async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const git = gitRunner(() => { throw new Error('started'); });
+    await expect(git(['clone'], { cwd: '/', env: {}, user: null, signal: stop.signal })).rejects.toThrow(/aborted/);
   });
 
   it('gives the exit code and what a real git said', async () => {

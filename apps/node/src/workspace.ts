@@ -129,61 +129,105 @@ function startGit(args: string[], { cwd, env, user }: GitOptions): GitProcess {
   };
 }
 
+/* What a git process prints: its output whole, up to what the node reads, and the end of what it says on stderr, the token
+   hidden and a line of progress as it last stood. */
+function printout(secret: string) {
+  const mask = new GitCredentialMask([secret]);
+  const out: Buffer[] = [];
+  let size = 0, stderr = '', stderrTruncated = false;
+  const keep = (text: string) => {
+    const all = lastProgress(stderr + text);
+    stderrTruncated ||= all.length > STDERR_MAX;
+    stderr = all.slice(-STDERR_MAX);
+  };
+  return {
+    /* False once there is more than the node reads. */
+    output(chunk: Buffer): boolean {
+      size += chunk.length;
+      if (size > OUTPUT_MAX) return false;
+      out.push(chunk);
+      return true;
+    },
+    said: (text: string) => keep(mask.push(text)),
+    whole: () => Buffer.concat(out).toString('utf8').trim(),
+    rest() {
+      keep(mask.flush());
+      return { stderr, stderrTruncated };
+    },
+  };
+}
+
+/* The way the node stops a git process: it asks git to leave, and kills what has not left. end: says why it stopped git, if
+   it did, and takes what git started and did not take with it. */
+function stopper(child: GitProcess) {
+  let stopped: Stopped | null = null;
+  let leave: NodeJS.Timeout | undefined;
+  return {
+    stop(why: Stopped): void {
+      if (stopped) return;
+      stopped = why;
+      child.signal('SIGTERM');
+      leave = setTimeout(() => child.signal('SIGKILL'), GIT_LEAVE_MS);
+    },
+    end(): Stopped | null {
+      clearTimeout(leave);
+      if (stopped) child.signal('SIGKILL');
+      return stopped;
+    },
+  };
+}
+
+/* A command's limit: its whole time, or, where it prepares a repository, how long it says nothing. */
+function timeLimit(watched: boolean, stop: (why: Stopped) => void) {
+  let timer: NodeJS.Timeout | undefined;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stop(watched ? 'silent' : 'slow'), watched ? GIT_SILENCE_MS : GIT_TIMEOUT_MS);
+  };
+  wait();
+  return {
+    heard: () => {
+      if (watched) wait();
+    },
+    end: () => clearTimeout(timer),
+  };
+}
+
+type Ended = Awaited<GitProcess['ended']>;
+
+/* The failure of a git process, with how it ended and how long it ran. */
+function runFailure(args: string[], secret: string, { code, signal, error }: Ended, stopped: Stopped | null, said: Pick<ChildOutcome, 'stderr' | 'stderrTruncated'>, ms: number): GitPreparationError {
+  const outcome: ChildOutcome = { kind: 'child', exitCode: code, signal, osCode: (error as NodeJS.ErrnoException | undefined)?.code ?? null, ...said };
+  const after = ` after ${took(ms)}`, action = actionOf(args);
+  const ending = stopped ? stoppedEnding(stopped, after) : endingOf(outcome, after);
+  return gitPreparationFailure(outcome, ['clone', 'fetch', 'ls-remote'].includes(action), [secret], action, ending);
+}
+
 /* Runs git, and says how it ended where it failed. start: begins the process; tests pass one they drive. */
 export function gitRunner(start: (args: string[], opts: GitOptions) => GitProcess = startGit): Git {
   return (args, opts) =>
     new Promise((resolve, reject) => {
       opts.signal?.throwIfAborted();
-      const began = Date.now();
+      const began = Date.now(), secret = opts.env.HH_GIT_PASSWORD ?? '';
       const child = start(args, opts);
-      const mask = new GitCredentialMask([opts.env.HH_GIT_PASSWORD ?? '']);
-      const out: Buffer[] = [];
-      let size = 0, stderr = '', truncated = false, stopped: Stopped | null = null;
-      let limit: NodeJS.Timeout | undefined, leave: NodeJS.Timeout | undefined;
-      const stop = (why: Stopped) => {
-        if (stopped) return;
-        stopped = why;
-        clearTimeout(limit);
-        child.signal('SIGTERM');
-        leave = setTimeout(() => child.signal('SIGKILL'), GIT_LEAVE_MS);
-      };
-      const wait = () => {
-        clearTimeout(limit);
-        limit = setTimeout(() => stop(opts.watched ? 'silent' : 'slow'), opts.watched ? GIT_SILENCE_MS : GIT_TIMEOUT_MS);
-      };
-      const heard = () => {
-        if (opts.watched && !stopped) wait();
-      };
-      const keep = (text: string) => {
-        const all = lastProgress(stderr + text);
-        truncated ||= all.length > STDERR_MAX;
-        stderr = all.slice(-STDERR_MAX);
-      };
-      const calledOff = () => stop('called off');
-      wait();
+      const printed = printout(secret), stopping = stopper(child);
+      const limit = timeLimit(opts.watched === true, why => stopping.stop(why));
+      const calledOff = () => stopping.stop('called off');
       opts.signal?.addEventListener('abort', calledOff, { once: true });
       child.stdout.on('data', (chunk: Buffer) => {
-        heard();
-        size += chunk.length;
-        if (size > OUTPUT_MAX) stop('too much output');
-        else out.push(chunk);
+        limit.heard();
+        if (!printed.output(chunk)) stopping.stop('too much output');
       });
       child.stderr.setEncoding('utf8').on('data', (text: string) => {
-        heard();
-        keep(mask.push(text));
+        limit.heard();
+        printed.said(text);
       });
-      void child.ended.then(({ code, signal, error }) => {
-        clearTimeout(limit);
-        clearTimeout(leave);
+      void child.ended.then(ended => {
+        limit.end();
         opts.signal?.removeEventListener('abort', calledOff);
-        /* What a stopped git started and did not take with it goes now. */
-        if (stopped) child.signal('SIGKILL');
-        if (!stopped && !error && code === 0) return resolve(Buffer.concat(out).toString('utf8').trim());
-        keep(mask.flush());
-        const outcome: ChildOutcome = { kind: 'child', exitCode: code, signal, osCode: (error as NodeJS.ErrnoException | undefined)?.code ?? null, stderr, stderrTruncated: truncated };
-        const after = ` after ${took(Date.now() - began)}`, action = actionOf(args);
-        const ending = stopped ? stoppedEnding(stopped, after) : endingOf(outcome, after);
-        reject(gitPreparationFailure(outcome, ['clone', 'fetch', 'ls-remote'].includes(action), [opts.env.HH_GIT_PASSWORD ?? ''], action, ending));
+        const stopped = stopping.end();
+        if (!stopped && !ended.error && ended.code === 0) resolve(printed.whole());
+        else reject(runFailure(args, secret, ended, stopped, printed.rest(), Date.now() - began));
       });
     });
 }

@@ -29,11 +29,10 @@ const firstLine = (err: unknown) => (err instanceof Error ? err.message : String
    the clone is no work. */
 async function heldIn(git: CloneRun, tree: string): Promise<string | null> {
   if (await git(['status', '--porcelain', '--ignore-submodules=none'], tree)) return 'has changes that are not committed';
+  /* A repository with no commit yet has no HEAD to count from. */
   const head = await git(['rev-parse', '--verify', '--quiet', 'HEAD'], tree).catch(() => '');
-  if (!head && !(await git(['for-each-ref', '--count=1', 'refs/heads'], tree))) return null;
   const ahead = await git(['rev-list', '--count', ...(head ? ['HEAD'] : []), '--branches', '--not', '--remotes'], tree);
   if (ahead === '0') return null;
-  if (!/^\d+$/.test(ahead)) return 'holds commits git could not count';
   return `has ${ahead === '1' ? '1 commit that is' : `${ahead} commits that are`} not on the remote`;
 }
 

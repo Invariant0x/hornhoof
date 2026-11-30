@@ -87,17 +87,25 @@ async function treeNodeModules(trees: Tree[], git: CloneRun): Promise<DedupeTarg
   return targets;
 }
 
+/* What one-shot calls left on the node and no call needs: repository mirrors unused for a week, and, where the node says
+   which calls it runs, the folders of the others. Says how many bytes that freed. */
+function leftByCalls({ dir, git, owner = { user: null, home: null }, runningCalls, log = () => {} }: Options): () => Promise<number> {
+  if (!git) return async () => 0;
+  const remove = removeAs(owner);
+  const folders = leftCallFolders(dir, git, remove, log);
+  return async () => (await expireMirrors(dir, remove)) + (runningCalls ? await folders(runningCalls) : 0);
+}
+
 /* The working copies of the agents on a node, in work/agents/<agent>: each clone's worktrees (and standalone task clones) of
    finished and cancelled tasks go once everything in them is on the remote, in every clone of every agent and between turns
    too. One that stays for work on no remote loses only its installed dependencies, and is named for the card. Remaining active
    working copies are measured largest-first for the machine card, and their ignored node_modules are hard-linked into the
    per-UID shared store so multiple clones do not duplicate packages. An agent's folder that is a link is never followed.
-   The folders of one-shot calls that run no longer go by the rule of a call's end, and so do repository mirrors no call
-   used for a week. */
-export function workingCopies({ dir, git, tasks, store = null, owner = { user: null, home: null }, aggressive, runningCalls, log = () => {} }: Options): Cleaner & { kept(): KeptCopy[]; copies(): ListedCopy[] } {
+   What one-shot calls left goes here too. */
+export function workingCopies(options: Options): Cleaner & { kept(): KeptCopy[]; copies(): ListedCopy[] } {
+  const { dir, git, tasks, store = null, owner = { user: null, home: null }, aggressive } = options;
   const agents = join(dir, 'work', 'agents');
-  const remove = removeAs(owner);
-  const leftCalls = git ? leftCallFolders(dir, git, remove, log) : null;
+  const clearCalls = leftByCalls(options);
   let kept: KeptCopy[] = [];
   let listed: ListedCopy[] = [];
   return {
@@ -108,7 +116,7 @@ export function workingCopies({ dir, git, tasks, store = null, owner = { user: n
     async clean() {
       if (!git) return 0;
       const states = tasks();
-      let freed = (await expireMirrors(dir, remove)) + (runningCalls && leftCalls ? await leftCalls(runningCalls) : 0);
+      let freed = await clearCalls();
       let removedAny = false;
       const stays: KeptCopy[] = [];
       const foundCopies: ListedCopy[] = [];
