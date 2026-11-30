@@ -36,12 +36,17 @@ export async function fileDepartments(db: Tx, sha256s: string[], owner: FileOwne
 }
 
 /* The machines that work for an agent's department or one above it, each with its id in the network, which names its
-   built-in node. */
-export async function agentMachines(db: Tx, agentId: string): Promise<{ id: string; networkId: string | null }[]> {
+   built-in node. keys: only those whose owner, active, sees the whole company now, as one who holds the company's data
+   does (copies/holds.ts), since a company key travels with each turn to the built-in node, and a machine that kept the
+   data and its node key from before its owner came to see less still signs that node in. */
+export async function agentMachines(db: Tx, agentId: string, opts: { keys?: boolean } = {}): Promise<{ id: string; networkId: string | null }[]> {
   const own = sql`SELECT g.id, g.department_id FROM public.agents g WHERE g.id = ${agentId}`;
+  const owner = opts.keys
+    ? sql` JOIN public.people p ON p.id = m.person_id AND p.status = 'active' AND (p.is_owner OR p.scope_kind = 'company')`
+    : sql``;
   return rowsOf<{ id: string; network_id: string | null }>(
     await db.execute(sql`${upFrom(own)} SELECT DISTINCT m.id, m.network_id FROM up JOIN public.machine_departments md ON md.department_id = up.id
-      JOIN public.machines m ON m.id = md.machine_id AND m.revoked_at IS NULL ORDER BY m.id`),
+      JOIN public.machines m ON m.id = md.machine_id AND m.revoked_at IS NULL${owner} ORDER BY m.id`),
   ).map(row => ({ id: row.id, networkId: row.network_id }));
 }
 

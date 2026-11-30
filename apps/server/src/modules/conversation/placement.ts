@@ -137,12 +137,13 @@ export const lookRoom = (ctx: Ctx, agent: PlacedAgent) => (node: NodeIdentity) =
    that one is signed in, connected and new enough, so its folder, session and terminal go on there; otherwise to the
    freest of the plan's nodes that is, unless the agent has work in progress on its own and waits for it. None while no
    node can take it. Either goes to a machine that works for the agent's department first (departments/machines.ts),
-   from one elsewhere too, unless the agent has work in progress there. A turn that would start a new program goes to no
+   from one elsewhere too, unless the agent has work in progress there; a key, only to one whose owner sees the whole
+   company. A turn that would start a new program goes to no
    machine whose kernel killed a process for want of memory since its node's report before; roomy: whether a node has room, which the agent's state also asks as if every
    node had. */
 export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string; kind: 'personal' | 'api_key' }, roomy = (node: NodeIdentity) => roomFor(ctx, node, agent.id), accepts?: (node: NodeIdentity, machineId: string) => boolean): Promise<Placement | null> {
   if (sub.kind === 'api_key') {
-    const ours = (await agentMachines(ctx.db, agent.id)).flatMap(m => (m.networkId ? [m.networkId] : []));
+    const ours = (await agentMachines(ctx.db, agent.id, { keys: true })).flatMap(m => (m.networkId ? [m.networkId] : []));
     const prefer = ours.length ? { machines: ours, stays: agent.builtinMachine !== null && (await holdsWork(ctx, agent.id)) } : undefined;
     const machine = await pickBuiltin(ctx, ctx.db, agent.builtinMachine, accepts ? id => accepts(builtinOf(id), id) : undefined, prefer);
     if (!machine) return null;
