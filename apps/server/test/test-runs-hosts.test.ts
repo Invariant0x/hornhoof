@@ -19,6 +19,8 @@ describe('parts on physical computers', () => {
     { memory: 12, load: 0, limit: '', admitted: 3, why: null },
     { memory: 4, load: 0, limit: '', admitted: 1, why: /Short of the 4 GB of free memory/ },
     { memory: 94, load: 7, limit: '', admitted: 1, why: /free cores/ },
+    /* Loaded by its agents with no core free, a host that runs no part still takes one; the next waits for cores. */
+    { memory: 94, load: 7.6, limit: '', admitted: 1, why: /free cores/ },
     { memory: 94, load: 0, limit: '2', admitted: 2, why: /limit of 2 parts/ },
   ])('admits $admitted parts on the shared 8-core host with $memory GB, load $load and cap "$limit"', async ({ memory, load, limit, admitted, why }) => {
     const c = await company({ MAX_RUNS_PER_HOST: limit });
