@@ -1219,8 +1219,6 @@ export const en = {
     computerConsent: 'Connecting this machine lets the orchestrator run commands with full permissions. You can close access from the machine card.',
     computer: {
       closed: 'Access closed',
-      open: 'Access open',
-      full: 'Full access for the team',
       closedText: 'The owner closed access to this machine.',
       state: 'State',
       stateOpen: 'Open',
