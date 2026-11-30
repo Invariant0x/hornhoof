@@ -56,7 +56,7 @@ It is your own virtual cloud. It runs on the computers you connect, one or many,
 | --- | :---: | :---: |
 | Your plans and your friends' plans work on one job at the same time | ❌ | ✅ |
 | Work goes on when a plan hits its limit | ❌ | ✅ |
-| Every change is reviewed by another agent, preferably of another maker, then tested, and checked for security where it matters | ❌ | ✅ |
+| Work in stages is reviewed by another agent, preferably of another maker, then tested, and checked for security where it matters | ❌ | ✅ |
 | One map shows every agent, what it does now and who stands idle | ❌ | ✅ |
 | Any agent starts many one-shot calls at once, and every answer stays in the task's history | ❌ | ✅ |
 | A task tracker with goals, owners, dates, a board and a graph, kept by the agents themselves | ❌ | ✅ |
@@ -125,7 +125,7 @@ Works with **Claude Code**, **Codex** (ChatGPT plans), **Kimi Code**, the **GLM 
 
 - **Standing employees.** Each keeps its place in a department, its memory and its terminal, and can ask a person midway. *A developer who knows the app takes bug after bug all week.*
 - **Turnkey teams.** One member does a task whole, with its own checks and tests. *A small fix goes out within the hour.*
-- **Routes of stages.** A task passes from owner to owner: written, reviewed by an agent of another maker, tested. A stage can hand in a document instead of code. *An article goes from its writer to an editor.*
+- **Routes of stages.** A task passes from owner to owner: written, reviewed by another agent, preferably of another maker, tested. A stage can hand in a document instead of code. *An article goes from its writer to an editor.*
 - **One-shot calls.** Any agent runs its program once per piece, like `claude -p` or `codex exec`, whatever the program. Each call starts fresh, answers and ends, and a judge call can weigh all the answers. Thousands can queue: as many run at once as free memory holds, within the plan's limits. *Thirty plant care pages are written side by side, then one judge reads them all.*
 - **Pipelines of calls.** Calls in steps, spread out and brought together, driven by the agent who holds the task or by a one-shot stage of the route. *Five calls chase five causes of a bug, and one more checks the cause that held.*
 - **Personal assistants.** Your own assistant, such as AvaClone, OpenClaw or Hermes Agent, works in the company with your rights. *From your chat you ask how the beta is going.*
@@ -173,7 +173,7 @@ Works with **Claude Code**, **Codex** (ChatGPT plans), **Kimi Code**, the **GLM 
 - **One list for everything that needs you.** Questions, design choices and approvals wait in one place, and you answer from any device, your phone too.
 - **You are asked only about what cannot be undone.** By default only an irreversible deletion waits for the CEO. A department can add its own rules, as the home departments do for devices and money.
 - **Work in turns.** A goal becomes a turn of tasks, and each turn ends in a numbered release.
-- **Releases can go out by themselves.** With autonomous release on, a department's release reaches your main branch once its whole test run is green and every change in it was checked. With it off, the release waits for your yes on the exact commit.
+- **Releases go out by themselves, unless you want a say.** A department's release reaches your main branch once the checks on its exact commit are green, and work that nothing checked waits for a person's yes. Give the department a commit rule and each release waits for your yes on that commit, or turn on autonomous release and let green checks give it.
 
 ## A task tracker
 
@@ -213,7 +213,7 @@ Pick a skin, Cyberpunk, Light, Matrix or Pixel, or make your own from any idea: 
 | --- | :---: | :---: | :---: |
 | Agents of different makers work on one job at the same time | ❌ | ⚠️ side by side, you coordinate | ✅ |
 | A main agent splits the work and hands it out | ❌ | ⚠️ some | ✅ |
-| Each change reviewed by another agent, preferably of another maker, then tested, and checked for security where it matters | ❌ | ❌ | ✅ |
+| Work in stages reviewed by another agent, preferably of another maker, then tested, and checked for security where it matters | ❌ | ❌ | ✅ |
 | Work goes on when a plan hits its limit | ❌ | ❌ | ✅ |
 | The full test run splits across your free computers | ❌ | ❌ | ✅ |
 | Keeps running when the server's computer turns off | ❌ | ❌ | ✅ |
