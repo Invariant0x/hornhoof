@@ -59,7 +59,7 @@ import { nodeLifecycle, stopNode } from './lifecycle.js';
 import { lifecycleCommand } from './lifecycle-command.js';
 import { heldJobs } from './held-jobs.js';
 import { nodeLog } from './node-log.js';
-import { KEPT_LOG_BYTES, keepLog } from './kept-logs.js';
+import { KEPT_LOG_BYTES, keepLog, keptLogAnswer, pruneKeptLogs } from './kept-logs.js';
 import { AuthorChecks } from './author-check.js';
 import { Stops, type HeldJob } from './stops.js';
 
@@ -231,6 +231,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     writeLog('This node was removed in Hornhoof.');
     return { stop() {} };
   }
+  /* The logs it keeps of its replaced containers last a week, whether or not anyone reads them. */
+  pruneKeptLogs(join(dir, 'logs'), Date.now());
   /* How this node came up, the same in every hello of this run: Hornhoof tells from it why the turns it ran are gone. */
   const boot = bootFacts(Date.now(), uptime(), hostname());
   const state = builtin ?? atFront(readState(dir));
@@ -550,7 +552,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       return;
     }
     if (m.type === 'jobs.check') return emit(heldJobs(m.jobIds, holds()));
-    if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, log: life.tail() });
+    if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, ...(m.saved ? { log: '', saved: keptLogAnswer(join(dir, 'logs'), m.saved, Date.now()) } : { log: life.tail() }) });
     if (m.type === 'phone.probe' || m.type === 'phone.list' || m.type === 'phone.baseline' || m.type === 'phone.open' || m.type === 'phone.action' || m.type === 'phone.renew' || m.type === 'phone.revoke') return phones.handle(m);
     if (m.type === 'job.cancel') return stops.callOff(m.jobId);
     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check -- job.run is handled right after the switch

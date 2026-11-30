@@ -17,7 +17,7 @@ export * from './test-terminals.js';
 export { COMMIT_SHA, CommitSha, ownBranch } from './test-commit.js';
 export { mutationResultMatches, MutationResult, mutationSelectionMatches, CandidateMutation, MutationDelta, MutationFunction, MutationSelection, runtimeVersionMatches, requiredTestRuntimes, runsInClass, runtimeClass, supportsTestProfile, EnvironmentProblem, FileNote, FileOutcome, KEPT_BYTES, KeptFiles, PREPARATION_UNIT, UnitFingerprint, UnitFingerprints, TestsDescribed, EnvironmentDescription, EnvironmentSnapshot, InputDigest, ProductCommitSha, RuntimeCapability, RuntimePlatform, TestExecution, TestUnit, TestEnvironmentReceipt, TEST_DESCRIPTION_BYTES, validateEnvironmentDescription, Command, EnvironmentDigest, RepositoryPath, RepositoryScope, TestArtifact, TestEnvironmentV1, TestMutation, TestPrepare, TestReset, TestService, TestSplit, TestSuite, TEST_ENVIRONMENT_BYTES, hashTestEnvironment, parseTestEnvironment } from './test-environment.js';
 import { z } from 'zod';
-import { NodeExit, NodeLog } from './node-exit.js';
+import { KeptLogAsk, KeptLogs, NodeExit, NodeLog } from './node-exit.js';
 import { CommitSha } from './test-commit.js';
 import { FileOutcome, KeptFiles, RepositoryScope, RuntimeCapability, ProductCommitSha, TestExecution, TestEnvironmentReceipt, TestsDescribed } from './test-environment.js';
 import { HarnessSynced } from './harness.js';
@@ -31,7 +31,7 @@ import { SIGNIN_STEPS } from './signin.js';
 export { CHECK_LEASE_MS, checkCapacity, fitsCheck, freeCores, CheckSlotQueue, CheckQueueRequest, CheckQueueReply, type CheckOptions } from './check-queue.js';
 export { TEST_WORKER_BYTES, vitestMemoryWorkers } from './test-workers.js';
 
-export { NODE_LOG_BYTES, NODE_LOG_LINES, NodeExit, NodeLog, NodeStopReason } from './node-exit.js';
+export { KEPT_LOGS, KEPT_PART_BYTES, KeptLogAsk, KeptLogPart, KeptLogs, NODE_LOG_BYTES, NODE_LOG_LINES, NodeExit, NodeLog, NodeStopReason } from './node-exit.js';
 
 /* Messages between the Hornhoof server and its nodes, one JSON object per WebSocket frame. */
 
@@ -553,8 +553,8 @@ const NodeMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('job.started'), jobId: z.string(), n: MessageNumber }),
   /* Which of the turns Hornhoof asked about the node still runs, as its hello would list them. */
   z.object({ type: z.literal('jobs.held'), asked: z.array(z.string()).max(100), held: z.array(z.string()).max(100) }),
-  /* The node's last lines of log, as Hornhoof asked for them. */
-  z.object({ type: z.literal('node.log'), requestId: z.uuid(), log: NodeLog }),
+  /* The node's last lines of log, as Hornhoof asked for them; with saved, what it keeps of its replaced containers' logs. */
+  z.object({ type: z.literal('node.log'), requestId: z.uuid(), log: NodeLog, saved: KeptLogs.optional() }),
   z.object({
     type: z.literal('job.done'),
     jobId: z.string(),
@@ -741,8 +741,8 @@ const ServerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ack'), upto: z.number().int().min(0) }),
   /* Hornhoof asks which of these turns the node still runs: one it does not is over. */
   z.object({ type: z.literal('jobs.check'), jobIds: z.array(Id).min(1).max(100) }),
-  /* Hornhoof asks for the node's last lines of log. */
-  z.object({ type: z.literal('node.log.read'), requestId: z.uuid() }),
+  /* Hornhoof asks for the node's last lines of log, or with saved for a log it kept of a container an update replaced. */
+  z.object({ type: z.literal('node.log.read'), requestId: z.uuid(), saved: KeptLogAsk.optional() }),
   /* Hornhoof has the job's end: the node stops sending it again after each reconnect. */
   z.object({ type: z.literal('job.ack'), jobId: Id }),
   z.object({ type: z.literal('remove') }),

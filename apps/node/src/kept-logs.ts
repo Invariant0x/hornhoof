@@ -1,5 +1,6 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { KEPT_LOGS, KEPT_PART_BYTES, type KeptLogAsk, type KeptLogs } from '@hornhoof/protocol';
 import { maskedNodeLog } from './node-log.js';
 
 /* The tail of the log of a container of this node's that the updater replaced, which Docker would lose with the container
@@ -7,10 +8,7 @@ import { maskedNodeLog } from './node-log.js';
    it to the logs tool on Hornhoof's ask. At most KEPT_LOGS of them, none older than KEPT_LOG_MS. Every call is given its
    time. */
 export const KEPT_LOG_BYTES = 10 * 1024 * 1024;
-export const KEPT_LOGS = 3;
 export const KEPT_LOG_MS = 7 * 24 * 3_600_000;
-/* How much of a kept log goes to Hornhoof in one answer. */
-export const KEPT_PART_BYTES = 24_000;
 
 const CONTAINER = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const FILE = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)_([A-Za-z0-9][A-Za-z0-9_.-]{0,127})\.log$/;
@@ -99,4 +97,10 @@ export function keptLogPart(folder: string, { index, before, max = KEPT_PART_BYT
   const skip = start > 0 ? lineStart(bytes, 1) : 0;
   const text = bytes.subarray(skip).toString('utf8').replace(/\n$/, '');
   return { at: log.at, container: log.container, size: log.size, from: read + skip, text, count: logs.length };
+}
+
+/* What the node answers Hornhoof's ask for a log it kept: how many it keeps, and the part asked for. */
+export function keptLogAnswer(folder: string, ask: KeptLogAsk, now: number): KeptLogs {
+  const part = keptLogPart(folder, { ...ask, now });
+  return { count: part?.count ?? keptLogs(folder, now).length, log: part ? { at: part.at, container: part.container, size: part.size, from: part.from, text: part.text } : null };
 }
