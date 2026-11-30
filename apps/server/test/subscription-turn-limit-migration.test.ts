@@ -5,7 +5,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { expect, it, onTestFinished } from 'vitest';
 import { MIGRATIONS } from '../src/db/client.js';
 import { freshPglite } from './helpers-db.js';
-import { migrationsCut } from './migrations-before.js';
+import { migrationsBefore, migrationsCut } from './migrations-before.js';
 import { migrate } from './migrations-fixture.js';
 
 const patch = '0175_subscription_turn_limit';
@@ -44,12 +44,16 @@ it('keeps the subscription setting and applies each migration once when a patche
   )).rows;
   const beforeTakeIn = await records();
   expect(beforeTakeIn.filter(row => Number(row.created_at) === patchEntry!.when)).toHaveLength(1);
+  const limit = async () => (await db.execute(sql`select turn_limit from subscriptions where label = 'Retained plan'`)).rows;
+  await migrate(db, { migrationsFolder: await migrationsBefore('department_turn_limit') });
+  expect(await limit()).toEqual([{ turn_limit: 5 }]);
   const config = { migrationsFolder: MIGRATIONS };
   await migrate(db, config);
   const afterTakeIn = await records();
   expect(afterTakeIn).toEqual(expect.arrayContaining(beforeTakeIn));
   expect(afterTakeIn.map(row => Number(row.created_at)).sort()).toEqual(journal.entries.map(entry => entry.when).sort());
-  expect((await db.execute(sql`select turn_limit from subscriptions where label = 'Retained plan'`)).rows).toEqual([{ turn_limit: 5 }]);
+  /* Since the limit counts each department apart, every plan starts again at 4. */
+  expect(await limit()).toEqual([{ turn_limit: 4 }]);
   await migrate(db, config);
   expect(await records()).toEqual(afterTakeIn);
 });

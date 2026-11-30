@@ -17,9 +17,11 @@ import { SAVING_WAITS } from '../keeper/led.js';
 import { TABLE_SYNC_SLOT } from '../keeper/slots.js';
 import { UPLOAD_SPARE, type UploadAllowed } from '../keeper/uploads.js';
 import { queryOf } from '../merge/leader.js';
+import { tellOfServices } from '../nodes/service-signal.js';
 import { makeCrl } from './authority.js';
 import { followOf, installs, releaseHeld } from './follow.js';
 import { NETWORK_ID } from './ids.js';
+import { ServiceTroubles } from './service-trouble.js';
 import { countOnline, dataMachines, lockLiveMachine, notAMachine, redeemTicket, signedRenewal, viewFor, visitorKeyOf, workerLink, workerView } from './join.js';
 import { authorityOf, certify, findThisMachine, makeAuthorityOnce, networkMachine, peerSecret, revokedSerials, thisMachine } from './store.js';
 import { keeperAsker, type Asker } from './via.js';
@@ -90,6 +92,9 @@ const ReportBody = z.object({
   linkRttMs: Measure.optional(),
   internetRttMs: Measure.optional(),
   internetMbps: Measure.optional(),
+  /* What the machine's updater says of services of its install. Ones this server cannot take say nothing, and the rest
+     of the report stands. */
+  services: ServiceTroubles.optional().catch(undefined),
 });
 
 /* held: the commands whose files the keeper still has, a few at most, as its updater runs one at a time. */
@@ -261,7 +266,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
      alone, which has none else: a computer someone joined said its name then. */
   app.post('/api/network/report', async (req, reply) => {
     const who = await requireKeeper(req);
-    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, ...told } = ReportBody.parse(req.body ?? {});
+    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, ...told } = ReportBody.parse(req.body ?? {});
     /* A keeper that just started has not timed its disk yet: the row keeps the last it said. */
     const said = { ...told, ...(fsyncP99Ms == null ? {} : { fsyncP99Ms }) };
     const machine = await machineOf(who);
@@ -303,6 +308,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
         looked: pin !== undefined && pin !== row?.ownerPin,
         schemaChanged: schemaNoticeChanged(row, after, ctx.clock()) || sideChanged,
         companyId: row?.companyId,
+        after,
         measured: !who.own && (row?.role === 'data' || Boolean(row?.uploadState)),
         wiped: 'uploadState' in left,
       };
@@ -313,6 +319,8 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
     notifySchemaChange(ctx, installed.companyId, installed.schemaChanged);
     /* The screens load the machine again when its pinned key changes. */
     if (installed.looked && installed.companyId) ctx.bus.publish(installed.companyId, { type: 'computer' });
+    /* The report is kept whatever becomes of the signal: a keeper takes an error for a report that did not come. */
+    await tellOfServices(ctx, installed.after, services).catch((err: unknown) => req.log.error({ err }, 'Operations could not be told of the services a machine reported.'));
     return reply.code(204).send();
   });
 

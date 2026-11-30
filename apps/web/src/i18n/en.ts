@@ -921,7 +921,8 @@ export const en = {
     notOnPlan: 'Not on this plan',
     noPlanLimits: 'Pay as you go, no plan limits',
     share: 'Tasks may use',
-    turnLimit: 'Concurrent turns per machine',
+    turnLimit: 'Department turns per machine',
+    turnLimitHint: "How many turns of one department's employees this plan runs at once on one machine. Other departments count apart; the orchestrator and employees without a department count as one more group.",
     turnLimitProblem: 'Enter a whole number from 1 to 5.',
     shareLabel: (name: string) => `Share of ${name} for tasks`,
     shareAll: 'the whole limit',
@@ -1597,7 +1598,7 @@ export const en = {
     limitUntil: (at: string) => `The plan is at its limit. Turns wait until ${at} and go on by themselves then.`,
     budgetUntil: (at: string) => `The plan used the share set for tasks. Task turns wait until ${at}; messages from people still go.`,
     machineDrain: 'The machine is finishing its work before an update. New turns wait and go on by themselves after it.',
-    subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit})`,
+    subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit} in the department)`,
     memoryWait: 'The machine reported a shortage of memory. Turns wait and go on by themselves once it reports none, and what already runs there goes on.',
     /* The notes at the foot of an agent's window, each led by a word in a frame that says what kind of note it is. */
     notes: {

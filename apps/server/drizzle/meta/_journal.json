@@ -1265,6 +1265,13 @@
     {
       "idx": 181,
       "version": "7",
+      "when": 1796044388529,
+      "tag": "0184_department_turn_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 182,
+      "version": "7",
       "when": 1796074729665,
       "tag": "0185_machine_waits_and_containers",
       "breakpoints": true

@@ -475,6 +475,7 @@ export class Keeper {
           found: () => hostFound(opts.config.controlDir),
           ownerKey: opts.config.ownerKey,
           backups: () => (this.backups ? { ageKey: this.backups.ageRecipient(), heldBackups: this.backups.reported() } : null),
+          controlDir: opts.config.controlDir,
         })
       : null;
     /* The server's own keeper takes its app's word while it holds no key of its owner: the database is its own. */
