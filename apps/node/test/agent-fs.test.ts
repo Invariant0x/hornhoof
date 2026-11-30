@@ -231,6 +231,19 @@ describe.each([
     expect(await files.files(dirname(root), root, 100)).toEqual([]);
   });
 
+  it("never leads out of the folder through a '..' after a link", async () => {
+    files = make();
+    const parent = mkdtempSync(join(tmpdir(), 'hh-repo-up-')), root = join(parent, 'repo');
+    mkdirSync(join(root, 'a'), { recursive: true });
+    mkdirSync(join(parent, 'other'));
+    writeFileSync(join(parent, 'escape.txt'), 'outside');
+    symlinkSync(join(parent, 'other'), join(root, 'a', 'up'));
+    /* By its names the path is a/escape.txt of the repository, which is not there; through the link it is beside it. */
+    expect(await files.readWithin(`${root}/a/up/../escape.txt`, root, 100)).toBeNull();
+    await expect(files.digests([`${root}/a/up/../escape.txt`], root, 100)).rejects.toThrow(/is gone/);
+    expect((await files.files(`${root}/a/up/..`, root, 100)).filter(path => path.includes('escape'))).toEqual([]);
+  });
+
   it('answers again after its process ended', async () => {
     files = make();
     const { root } = tree();

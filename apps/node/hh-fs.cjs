@@ -4,7 +4,7 @@
 const { closeSync, constants, cpSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs');
 const { createHash } = require('node:crypto');
 const { createInterface } = require('node:readline');
-const { isAbsolute, join, relative, sep } = require('node:path');
+const { isAbsolute, join, relative, resolve, sep } = require('node:path');
 
 /* What stands at the path itself, a link not followed; null where nothing does, or for a code in unseen. */
 function entryAt(path, unseen = ['ENOENT', 'ENOTDIR']) {
@@ -29,9 +29,13 @@ function steps(path, under) {
 
 const followsNot = path => new Error(`${path} is a link, which the node does not follow.`);
 
+/* A path as its names say, each '..' taken away by name: what is checked is what is opened, so a '..' after a link an agent
+   put there never leads out of under. */
+const named = path => resolve(path);
+
 /* The open file at a path below under with no link on the way, or null when there is none; opening never waits on a pipe. */
-function openBelow(path, under) {
-  const way = steps(path, under);
+function openBelow(asked, under) {
+  const path = named(asked), way = steps(path, named(under));
   if (!way) throw new Error(`${path} is not below ${under}.`);
   const link = way.find(step => entryAt(step) === 'link');
   if (link) throw followsNot(link);
@@ -68,8 +72,8 @@ const held = folder => readdirSync(folder, { withFileTypes: true }).filter(entry
   .map(entry => ({ path: join(folder, entry.name), kind: entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other' }));
 
 /* The plain files at or below a path below under; none behind a link or outside under. */
-function listBelow(path, under, max) {
-  const way = steps(path, under);
+function listBelow(asked, under, max) {
+  const path = named(asked), way = steps(path, named(under));
   if (!way || way.some(step => entryAt(step, UNREACHED) === 'link')) return [];
   const found = [], next = [{ path, kind: entryAt(path, UNREACHED) }];
   let seen = 0;
