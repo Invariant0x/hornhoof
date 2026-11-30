@@ -48,8 +48,17 @@ node_healthy() {
   [ "$(docker inspect --format '{{.State.Running}} {{.State.Restarting}}' "$1" 2> /dev/null || true)" = 'true false' ]
 }
 
+# keep_node_log <container> <volume> <image>: Docker loses a container's log with the container. Before a node's container
+# goes, the keep-log of the node image the node runs now takes the tail of its log into the node's volume, masked as the
+# node's live log is: the node keeps it there for the logs tool, for root alone (#2298). Nothing of it stops the sweep.
+keep_node_log() {
+  [ -n "$3" ] || return 0
+  docker logs --tail 200000 "$1" 2>&1 | tail -c 11534336 |
+    docker run --rm -i --network none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$2:/data" "$3" keep-log "$1" > /dev/null 2>&1 || true
+}
+
 # Renamed -old-* node containers never run again: auto-restart comes off at once, and each goes once the node container
-# it was renamed from runs and is not restarting.
+# it was renamed from runs and is not restarting, its log kept first in the volume they share.
 sweep_old_node() {
   local name=$1 base
   if [ "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$name" 2> /dev/null || true)" != no ]; then
@@ -57,6 +66,7 @@ sweep_old_node() {
   fi
   base=${name%-old-*}
   if node_healthy "$base"; then
+    keep_node_log "$name" "$base" "$(docker inspect --format '{{.Image}}' "$base" 2> /dev/null || true)"
     docker rm -f "$name" > /dev/null 2>&1 || true
   fi
 }

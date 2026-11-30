@@ -598,8 +598,19 @@ next_old_node() {
   printf '%s' "$cand"
 }
 
+# keep_node_log <container> <volume>: Docker loses a container's log with the container. Before a node's container goes,
+# the node image's keep-log takes the tail of its log into the node's volume, which the node's next container uses as it is,
+# masked as the node's live log is: the node keeps it there for the logs tool, for root alone (#2298). Nothing of it stops
+# what the installer does.
+KEPT_LOG_BYTES=11534336
+keep_node_log() {
+  "${DOCKER[@]}" logs --tail 200000 "$1" 2>&1 | tail -c "$KEPT_LOG_BYTES" |
+    "${DOCKER[@]}" run --rm -i --network none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$2:/data" "$IMAGE" keep-log "$1" > /dev/null 2>&1 || true
+}
+
 restore_old_node() {
   local name=$1 old=$2
+  keep_node_log "$name" "$name"
   "${DOCKER[@]}" rm -f "$name" > /dev/null 2>&1 || true
   [ -n "$old" ] || return 0
   "${DOCKER[@]}" rename "$old" "$name" > /dev/null 2>&1 || true
@@ -629,6 +640,7 @@ start_node() {
       fi
     else
       old=''
+      keep_node_log "$name" "$name"
       "${DOCKER[@]}" rm -f "$name" > /dev/null 2>&1 || true
     fi
   fi
@@ -645,6 +657,7 @@ start_node() {
     fail "Could not start $name (docker logs $name shows why). $RETRY"
   fi
   if [ -n "$old" ]; then
+    keep_node_log "$old" "$name"
     "${DOCKER[@]}" rm -f "$old" > /dev/null 2>&1 || true
   fi
   STARTED="$STARTED $name"
@@ -725,6 +738,7 @@ sweep_old_nodes() {
       fi
       base=${name%-old-*}
       if node_healthy "$base"; then
+        keep_node_log "$name" "$base"
         "${DOCKER[@]}" rm -f "$name" > /dev/null 2>&1 || true
       fi
     done
