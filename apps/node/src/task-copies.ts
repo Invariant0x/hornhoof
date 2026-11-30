@@ -1,6 +1,6 @@
-import { realpathSync } from 'node:fs';
-import { lstat, rm } from 'node:fs/promises';
-import { basename, join, sep } from 'node:path';
+import { realpathSync, type Dirent } from 'node:fs';
+import { lstat, readdir, rm } from 'node:fs/promises';
+import { basename, join, relative, sep } from 'node:path';
 import type { TaskStates } from '@hornhoof/protocol';
 import { isRootUser, type JobUser } from './isolation.js';
 import { GitPreparationError, realGit, type Git } from './workspace.js';
@@ -77,20 +77,109 @@ export type ClosedCopy = { path: string; task: number } & ({ removed: true } | {
 export type CloneRun = (args: string[], cwd: string) => Promise<string>;
 
 /* git in the agent's folder as the agent's user, never as root: git reads settings of the agent's own that can run
-   programs. Null where it would run as root. */
+   programs. Null where it would run as root. No file system monitor of the repository's settings answers for it: one that
+   says nothing changed would hide the agent's changes from the look that lets a folder go. */
 export function agentGit(agentDir: string, owner: Owner, git: Git = realGit): CloneRun | null {
   if (!owner.user && isRootUser()) return null;
-  const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: owner.home ?? process.env.HOME ?? agentDir, GIT_TERMINAL_PROMPT: '0' };
+  const env = {
+    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    HOME: owner.home ?? process.env.HOME ?? agentDir,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.fsmonitor',
+    GIT_CONFIG_VALUE_0: 'false',
+  };
   return (args, cwd) => git(args, { cwd, env, user: owner.user });
 }
 
 const notPushed = (ahead: string) =>
   ahead === '1' ? '1 commit of it is not on the remote' : /^\d+$/.test(ahead) ? `${ahead} commits of it are not on the remote` : 'git could not tell whether its commits are on the remote';
 
-type StayReason = { why: KeptWhy; reason: string; ignored?: string[] };
+export type StayReason = { why: KeptWhy; reason: string; ignored?: string[] };
 
-/* Why a finished task's worktree must stay now, or null if everything in it is on a remote or rebuildable. */
-async function keepReason(run: CloneRun, path: string, allRefs = false): Promise<StayReason | null> {
+/* Why a finished task's worktree must stay now, or null if everything in it is on a remote or rebuildable. A file git does
+   not know counts as a change, whatever the agent's own git settings say of showing such files. Each submodule in it, at
+   any depth, is looked at the same way and with all its refs: what it holds is on its own remote or nowhere, which the
+   worktree's status and commits do not show. */
+export async function keepReason(run: CloneRun, path: string, allRefs = false): Promise<StayReason | null> {
+  const own = await ownKeepReason(run, path, allRefs);
+  if (own) return own;
+  const submodules = (await run(['submodule', 'foreach', '--quiet', '--recursive', 'pwd'], path)).split('\n').map(line => line.trim()).filter(Boolean);
+  for (const submodule of submodules) {
+    const stay = await ownKeepReason(run, submodule, true);
+    if (!stay) continue;
+    const at = relative(path, submodule) || submodule;
+    return { ...stay, reason: `in its submodule ${at}, ${stay.reason}`, ...(stay.ignored ? { ignored: stay.ignored.map(entry => `${at}/${entry}`) } : {}) };
+  }
+  return null;
+}
+
+/* How many entries the look for repositories in a folder git ignores goes through before it gives up. */
+const NESTED_LOOK_MAX = 200_000;
+
+/* The repositories in a folder git ignores as rebuilt, by a .git in them, as a tool makes one there (pip in .venv/src,
+   CMake in build/_deps): their commits are their own, whatever the folder is called. Links are not followed. Null when the
+   folder could not be looked through whole. */
+async function nestedRepos(folder: string): Promise<string[] | null> {
+  const found: string[] = [], waiting = [folder];
+  let seen = 0;
+  while (waiting.length) {
+    const dir = waiting.pop()!;
+    let entries: Dirent[];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const entry of entries) {
+      if (++seen > NESTED_LOOK_MAX) return null;
+      if (entry.name === '.git') found.push(dir);
+      else if (entry.isDirectory()) waiting.push(join(dir, entry.name));
+    }
+  }
+  return found;
+}
+
+/* Why a repository in a folder git ignores as rebuilt stays, as keepReason says of the repository itself. */
+async function nestedKeepReason(run: CloneRun, path: string, folders: string[]): Promise<StayReason | null> {
+  const home = real(path);
+  for (const folder of folders) {
+    const repos = await nestedRepos(join(path, folder));
+    if (!repos) return { why: 'failed', reason: `it holds too much in ${folder} to tell whether a repository there has work of its own` };
+    for (const repo of repos) {
+      const stay = await ignoredRepoReason(run, path, home, repo);
+      if (stay) return stay;
+    }
+  }
+  return null;
+}
+
+/* Why one repository in what git ignores stays: it leads outside the repository around it, or keepReason says why. */
+async function ignoredRepoReason(run: CloneRun, path: string, home: string | null, repo: string): Promise<StayReason | null> {
+  const at = relative(path, repo);
+  if (!home || !real(repo)?.startsWith(home + sep)) return { why: 'failed', reason: `a repository in it leads outside it: ${at}` };
+  const stay = await keepReason(run, repo, true);
+  return stay && { ...stay, reason: `in the repository ${at} in what git ignores, ${stay.reason}`, ignored: [`${at}/`] };
+}
+
+/* Whether git is told to overlook changes of a file there: assume-unchanged (a small letter in ls-files -v) or skip-worktree
+   (S) on a file that is in the worktree. A sparse checkout marks the files it leaves out so, which are not there. */
+async function overlooked(run: CloneRun, path: string): Promise<boolean> {
+  for (const line of (await run(['ls-files', '-v', '-z'], path)).split('\0')) {
+    if (/^[a-z] /.test(line)) return true;
+    if (line.startsWith('S ') && (await lstat(join(path, line.slice(2))).catch(() => null))) return true;
+  }
+  return false;
+}
+
+/* Its commits that no branch of the remote has: none once they are pushed, or merged into a branch that is. */
+async function unpushedReason(run: CloneRun, path: string, allRefs: boolean): Promise<StayReason | null> {
+  const ahead = await run(['rev-list', '--count', allRefs ? '--all' : 'HEAD', '--not', '--remotes'], path);
+  if (ahead === '0') return null;
+  return { why: /^\d+$/.test(ahead) ? 'unpushed' : 'failed', reason: notPushed(ahead) };
+}
+
+async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean): Promise<StayReason | null> {
   if (allRefs) {
     if (!(await run(['remote'], path)).trim()) {
       return { why: 'unpushed', reason: 'it has no remote' };
@@ -99,19 +188,20 @@ async function keepReason(run: CloneRun, path: string, allRefs = false): Promise
       return { why: 'uncommitted', reason: 'it has stashed changes' };
     }
   }
-  if (await run(['status', '--porcelain', '--ignore-submodules=none'], path)) {
+  if (await run(['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], path)) {
     return { why: 'uncommitted', reason: 'it has changes that are not committed' };
   }
-  /* Its commits that no branch of the remote has: none once they are pushed, or merged into a branch that is. */
-  const ahead = await run(['rev-list', '--count', allRefs ? '--all' : 'HEAD', '--not', '--remotes'], path);
-  if (ahead !== '0') {
-    return { why: /^\d+$/.test(ahead) ? 'unpushed' : 'failed', reason: notPushed(ahead) };
+  if (await overlooked(run, path)) {
+    return { why: 'uncommitted', reason: 'git is told to overlook changes of some of its files, which status does not show' };
   }
-  const ignored = ownIgnored(await run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], path)).filter(entry => !rebuildable(entry));
+  const unpushed = await unpushedReason(run, path, allRefs);
+  if (unpushed) return unpushed;
+  const listed = ownIgnored(await run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], path));
+  const ignored = listed.filter(entry => !rebuildable(entry));
   if (ignored.length) {
     return { why: 'ignored', reason: `it holds what git ignores and no remote has: ${named(ignored)}`, ignored };
   }
-  return null;
+  return nestedKeepReason(run, path, listed.filter(entry => entry.endsWith('/')));
 }
 
 function remoteRepoName(url: string): string {
@@ -142,6 +232,7 @@ export async function standaloneClosedCopy(
   tasks: TaskStates,
   run: CloneRun,
   removing?: (path: string) => Promise<void>,
+  remove: (path: string) => Promise<void> = path => rm(path, { recursive: true, force: true }),
 ): Promise<ClosedCopy | null> {
   const folder = real(agentDir), at = real(clone);
   if (!folder || !at?.startsWith(folder + sep)) return null;
@@ -160,7 +251,7 @@ export async function standaloneClosedCopy(
       stay = await keepReason(run, clone, true);
     }
     if (stay) return { path: clone, task: folderTask, removed: false, ...stay };
-    await rm(clone, { recursive: true, force: true });
+    await remove(clone);
     return { path: clone, task: folderTask, removed: true };
   } catch (err) {
     return { path: clone, task: folderTask, removed: false, why: 'failed', reason: `could not remove it: ${why(err)}` };
