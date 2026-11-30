@@ -9,8 +9,9 @@ import { SUB } from './agent-window-api';
 import { serveApi } from './api';
 
 /* The card of a plan that keeps its limits by model group (#1589): Antigravity's Claude and GPT models used their week while
-   its Gemini models have most of theirs, so the card shows each group under its own name with what it used and when it
-   resets, and the plan is ready. Made-up numbers; every answer of the server is the test's own. */
+   its Gemini models have most of theirs, so the head of the card shows each window of each group under the group's name
+   with what it used and when it resets (#2249), and the plan is ready. Made-up numbers; every answer of the server is the
+   test's own. */
 
 type Look = { lang: ShippedLanguage; skin: BuiltinSkinId; width: number; dir?: 'rtl' };
 const lookName = ({ lang, skin, width, dir }: Look) => `${lang}, ${skin}, ${width}px${dir ? ', RTL' : ''}`;
@@ -58,7 +59,7 @@ async function openCard(page: Page, look: Look): Promise<Locator> {
   const t = DICTIONARIES[look.lang];
   await page.getByRole('button', { name: t.tables.openCard('Antigravity') }).click();
   const card = page.getByRole('article', { name: 'Antigravity, Ivan' });
-  await expect(card.getByRole('heading', { name: t.subs.groupLimits('Gemini Models') })).toBeVisible();
+  await expect(card.locator('.pl-limit')).toHaveCount(4);
   return card;
 }
 
@@ -134,41 +135,38 @@ for (const look of LOOKS) {
     expect(stacked || beside).toBe(true);
     if (stacked) expect(textBox!.y - (barBox!.y + barBox!.height)).toBeLessThanOrEqual(6);
     const card = await openCard(page, look);
-    await expect(card.getByRole('heading', { name: t.subs.limits, exact: true })).toHaveCount(0);
-    for (const [group, shares, maxBars] of [['Gemini Models', ['10%', '6%'], 0], ['Claude and GPT models', ['100%', '100%'], 2]] as const) {
-      const part = card.locator('.part').filter({ has: page.getByRole('heading', { name: t.subs.groupLimits(group) }) });
-      await expect(part.locator('.gauge .g-l')).toHaveText([t.subs.hours(5), t.subs.days(7)]);
-      await expect(part.locator('.gauge .g-f b')).toHaveText([...shares]);
-      for (const reset of await part.locator('.gauge .g-s').allTextContents()) expect(reset).toMatch(look.lang === 'en' ? /^resets in / : /^до сброса /);
-      await expect(part.locator('.bar')).toHaveCount(2);
-      await expect(part.locator('.bar.max')).toHaveCount(maxBars);
-      for (let i = 0; i < shares.length; i++) {
-        const track = part.locator('.bar').nth(i);
-        const fill = track.locator('i');
-        await expect(fill).toHaveAttribute('style', `width: ${shares[i]};`);
-        expect(await track.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
-        const [trackBox, fillBox] = await Promise.all([track.boundingBox(), fill.boundingBox()]);
-        expect(trackBox!.width).toBeGreaterThan(0);
-        expect(trackBox!.height).toBeGreaterThan(0);
-        if (shares[i] === '100%') {
-          expect(Math.abs(fillBox!.width - trackBox!.width)).toBeLessThanOrEqual(0.5);
-          expect(Math.abs(fillBox!.height - trackBox!.height)).toBeLessThanOrEqual(0.5);
-        }
+    const windows = card.locator('.pl-limit');
+    const names = ['Gemini Models', 'Claude and GPT models'].flatMap(group => [t.subs.groupShare(group, t.subs.hours(5)), t.subs.groupShare(group, t.subs.days(7))]);
+    await expect(windows.locator('dt')).toHaveText(names);
+    await expect(windows.locator('.pl-value')).toHaveText(['10%', '6%', '100%', '100%']);
+    const [resets, reached] = [t.subs.resetsIn(''), t.subs.limitReached('x').replace('x', '')].map(words => words.trim().split(' ')[0]!);
+    const lines = await windows.locator('.pl-reset').allTextContents();
+    expect(lines.map(line => line.split(/\s/)[0])).toEqual([resets, resets, reached, reached]);
+    /* The windows at their end alone are drawn in the warning colour. */
+    await expect(card.locator('.pl-limit.full')).toHaveCount(2);
+    await expect(card.locator('.cb-bar')).toHaveCount(4);
+    await expect(card.locator('.cb-bar.warn')).toHaveCount(2);
+    for (const [i, share] of ['10%', '6%', '100%', '100%'].entries()) {
+      const track = windows.nth(i).locator('.cb-bar');
+      const fill = track.locator('i');
+      await expect(fill).toHaveAttribute('style', `inline-size: ${share};`);
+      expect(await track.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+      const [trackBox, fillBox] = await Promise.all([track.boundingBox(), fill.boundingBox()]);
+      expect(trackBox!.width).toBeGreaterThan(0);
+      expect(trackBox!.height).toBeGreaterThan(0);
+      if (share === '100%') {
+        expect(Math.abs(fillBox!.width - trackBox!.width)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(fillBox!.height - trackBox!.height)).toBeLessThanOrEqual(0.5);
       }
     }
-    const geminiPart = card.locator('.part').filter({ has: page.getByRole('heading', { name: t.subs.groupLimits('Gemini Models') }) });
-    const othersPart = card.locator('.part').filter({ has: page.getByRole('heading', { name: t.subs.groupLimits('Claude and GPT models') }) });
-    const [geminiRow, othersRow, geminiFive, othersFive] = await Promise.all([
-      geminiPart.locator('.gauges').boundingBox(),
-      othersPart.locator('.gauges').boundingBox(),
-      geminiPart.locator('.gauge').first().boundingBox(),
-      othersPart.locator('.gauge').first().boundingBox(),
-    ]);
-    expect(Math.abs(othersRow!.height - geminiRow!.height)).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(othersFive!.height - geminiFive!.height)).toBeLessThanOrEqual(0.5);
+    /* The bars of one row stand on one line: all four at a desk's width, two by two on a phone. */
+    const tops = await card.locator('.cb-bar').evaluateAll(all => all.map(el => el.getBoundingClientRect().top));
+    for (const row of look.width === 375 ? [[0, 1], [2, 3]] : [[0, 1, 2, 3]]) {
+      expect(Math.max(...row.map(i => tops[i]!)) - Math.min(...row.map(i => tops[i]!))).toBeLessThanOrEqual(1);
+    }
     /* One group at its limit leaves the plan ready: Gemini's turns go on. */
-    await expect(card.locator('.status')).toHaveText(t.subs.states.ready);
-    expect(await whole(card, '.part:has(.gauges)')).toEqual([]);
+    await expect(card.locator('.cv-ident .status')).toHaveText(t.subs.states.ready);
+    expect(await whole(card, '.pl')).toEqual([]);
     if (browserName === 'chromium' && look.skin === 'cyberpunk') {
       const file = `card-${suffix}`;
       const sha = await shoot(page, card, info.outputPath(file));
@@ -196,11 +194,6 @@ async function splitPairs(card: Locator): Promise<string[]> {
         if (!oneLine(range)) out.push(pair[0]);
       }
     }
-    for (const label of root.querySelectorAll('.gauge .g-s > span')) {
-      const range = document.createRange();
-      range.selectNodeContents(label);
-      if (!oneLine(range)) out.push(label.textContent ?? '');
-    }
     return out;
   });
 }
@@ -210,8 +203,8 @@ for (const look of LOOKS.filter(look => look.width === 375)) {
     const { errors } = await opened(page, look);
     const card = await openCard(page, look);
     expect(await splitPairs(card)).toEqual([]);
-    /* A reset longer than its tile wraps between its pieces, "4 days" over "14 h", and nothing of the card is cut for it. */
-    expect(await whole(card, '.part:has(.gauges)')).toEqual([]);
+    /* A reset longer than its column wraps between its pieces, "4 days" over "14 h", and nothing of the card is cut for it. */
+    expect(await whole(card, '.pl')).toEqual([]);
     expect(errors).toEqual([]);
   });
 }
