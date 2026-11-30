@@ -39,12 +39,19 @@ export function computerState(place: ComputerPlace, running: Occupied[], reports
 
 export type RunBlock = 'node' | 'memory' | 'cores' | 'limit';
 
+/* A computer that runs no part takes the next one, however many cores it names: the load counts the computer's agents
+   too, and a part that waited for that many free cores stood for hours on a computer that ran nothing. The parts after
+   it wait for free cores. */
+const fitsCores = (usage: Usage, need: PartNeed, load: NodeLoad): boolean => {
+  const host = hostResources(load);
+  return !usage.parts || usage.cores + need.cores <= freeCores(host.cpus, host.load);
+};
+
 export function runBlock({ busy, load, usage }: RunRoom, need: PartNeed, limit?: number): RunBlock | null {
   if (busy) return 'node';
   if (limit !== undefined && usage.parts >= limit) return 'limit';
   if (!load || availableMemory(load, usage.memoryBytes) < need.memoryBytes) return 'memory';
-  const host = hostResources(load);
-  return usage.cores + need.cores > freeCores(host.cpus, host.load) ? 'cores' : null;
+  return fitsCores(usage, need, load) ? null : 'cores';
 }
 
 /* Reservations made after the snapshot, while the queue is giving parts out. */
