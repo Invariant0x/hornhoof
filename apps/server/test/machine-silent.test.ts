@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Ctx } from '../src/app.js';
 import { agents, departments, jobs, machines } from '../src/db/schema.js';
 import { minuteRound } from '../src/modules/agents/timers.js';
+import { hostIdOf } from '../src/modules/network/join-proof.js';
 import { SERVER_KEY } from '../src/modules/nodes/nodes.js';
 import { aclCompany } from './agent-view-company.js';
 import { as } from './helpers.js';
@@ -16,8 +17,8 @@ const from = (id: string) => ({ remoteAddress: '127.0.0.1', headers: { 'x-hornho
 type Screen = { machines: { hostname: string; silentSince: string | null }[]; builtin: { silentSince: string | null } | null };
 
 /* A company with an employee of Operations, on a clock the test sets, in minutes since it began. */
-async function world() {
-  const c = await aclCompany({ TUNNEL_HOST: 'localhost', HORNHOOF_MACHINE_ID: OWN_ID });
+async function world(env: NodeJS.ProcessEnv = {}) {
+  const c = await aclCompany({ TUNNEL_HOST: 'localhost', HORNHOOF_MACHINE_ID: OWN_ID, ...env });
   const start = Date.now();
   let now = start;
   c.app.ctx.clock = () => now;
@@ -166,5 +167,15 @@ describe('a machine of the company whose reports stopped', () => {
     await w.round();
     expect((await w.screen()).builtin?.silentSince).toBe(w.at(0).toISOString());
     expect((await w.signals())[0]).toContain('home');
+  });
+
+  it('is marked on the card of the computer the server runs on from the row its keeper reports to, not beside it', async () => {
+    const w = await world({ HORNHOOF_HOST_ID: hostIdOf('mac-key-12345') });
+    await w.worker('mac', { role: null });
+    await w.worker('server', { machineKey: `${SERVER_KEY}${OWN_ID}`, networkId: OWN_ID, role: 'data', reportAt: w.at(0) });
+
+    w.to(20);
+    expect(await w.markOf('mac')).toBe(w.at(0).toISOString());
+    expect((await w.screen()).builtin?.silentSince).toBeNull();
   });
 });

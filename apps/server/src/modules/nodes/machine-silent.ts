@@ -16,10 +16,20 @@ type Reporting = Pick<typeof machines.$inferSelect, 'role' | 'reportAt'>;
 
 /* The last report of a silent machine, or null while it is not silent. The time the server itself was off is not the
    machine's, so its silence counts from the server's start at the earliest. One without the company's core never reports. */
-export function silentSince(ctx: Pick<Ctx, 'startedAt' | 'clock'>, { role, reportAt }: Reporting): Date | null {
+function silentSince(ctx: Pick<Ctx, 'startedAt' | 'clock'>, { role, reportAt }: Reporting): Date | null {
   if (!role || !reportAt) return null;
   const heard = Math.max(reportAt.getTime(), ctx.startedAt.getTime());
   return ctx.clock() - heard > SILENT_AFTER_MS ? reportAt : null;
+}
+
+/* What the cards of the machines screen say of silence. The server's keeper reports to the server's own row, so the card
+   of the computer the server runs on reads that one, and where it runs on no computer's card, the built-in card does. */
+export function silenceOnCards(ctx: Pick<Ctx, 'startedAt' | 'clock'>, host: { id: string } | null, own: Reporting | undefined) {
+  const said = (row: Reporting | undefined) => ({ silentSince: (row && silentSince(ctx, row)?.toISOString()) ?? null });
+  return {
+    machine: (row: Reporting & { id: string }) => said(host?.id === row.id && own ? own : row),
+    builtin: () => said(host ? undefined : own),
+  };
 }
 
 type Silent = { id: string; companyId: string; hostname: string; since: Date };

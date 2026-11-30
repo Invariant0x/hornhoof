@@ -1420,7 +1420,9 @@ describe('a machine whose reports stopped', () => {
     lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, silentSince: longAgo() }, { ...MACHINES[1]!, silentSince: null }], builtin: BUILTIN }] });
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     expect(within(await openCard('dev-laptop')).getByText(mark)).toBeInTheDocument();
-    expect(within(screen.getByRole('row', { name: 'dev-laptop' })).getByText(mark)).toBeInTheDocument();
+    /* The row that holds the open card is named by it too: the machine's own row carries the name itself. */
+    const row = screen.getAllByRole('row', { name: 'dev-laptop' }).find(one => one.getAttribute('aria-label') === 'dev-laptop')!;
+    expect(within(row).getByText(mark)).toBeInTheDocument();
     expect(screen.getAllByText(mark)).toHaveLength(2);
   });
 
