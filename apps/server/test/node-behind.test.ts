@@ -1,6 +1,9 @@
 /* A node that still runs another version than the server, online, with no updater asking to move it, is signalled to
    Operations once, with what keeps it: a node moves only when an updater on its computer asks the server to let its work
    end, and the server cannot reach that updater itself. */
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { agents, companies, departments, jobs, nodes, subscriptions } from '../src/db/schema.js';
@@ -19,7 +22,8 @@ const boot = (startedAt: string) => ({ startedAt, machineUpAt: '2026-11-30T06:00
 /* The company on a server of SERVER, with its built-in node on it too, an Operations employee, and the CEO's Claude plan
    on a made-up machine, whose node is not connected yet. */
 async function world() {
-  const { app, db } = await testApp({ NODE_PING_MS, NODE_KEY, HORNHOOF_VERSION: SERVER });
+  /* An updater's ask is kept in the control folder, as on a server. */
+  const { app, db } = await testApp({ NODE_PING_MS, NODE_KEY, HORNHOOF_VERSION: SERVER, HORNHOOF_CONTROL_DIR: mkdtempSync(join(tmpdir(), 'hh-behind-')) });
   onTestFinished(() => app.close());
   app.ctx.startedAt = new Date(STARTED);
   app.ctx.clock = () => STARTED;

@@ -538,17 +538,23 @@ case "$1" in
   run)
     case "${2:-}" in -d) node_starts "$@" ;; esac
     # STUB_WAIT_UPDATE is what the node's wait-update ends with. STUB_WAIT_BUSY names a node whose work ends late: its
-    # wait-update ends free once another node was started meanwhile, and after 100 looks without one it ends unfree, as
-    # an installer that waits for it alone gives up on it.
+    # wait-update ends free once another node was started meanwhile. While no other node's wait is under way it gives up
+    # after 600 looks, unfree, as an installer that waits for it alone never gets to another node; once one is under way
+    # it waits for that node's start however long it takes, so how busy the machine is decides nothing (#2287). The tools
+    # of an install test have no seq, so the looks are counted here.
     WORD=wait-update
     if has "$@" && [ -n "${STUB_WAIT_BUSY:-}" ]; then
       case " $* " in
         *" -v ${STUB_WAIT_BUSY}:/data:ro "*)
-          for _ in $(seq 1 100); do
+          looks=0
+          while :; do
             if grep '^docker run -d ' "$STUB_LOG" | grep -qv -- "--name $STUB_WAIT_BUSY "; then exit 0; fi
-            /bin/sleep 0.05
-          done
-          exit 1 ;;
+            if ! grep ' wait-update$' "$STUB_LOG" | grep -qv -- "-v $STUB_WAIT_BUSY:/data:ro "; then
+              looks=$((looks + 1))
+              [ "$looks" -lt 600 ] || exit 1
+            fi
+            sleep 0.05
+          done ;;
       esac
     fi
     if has "$@"; then exit "${STUB_WAIT_UPDATE:-0}"; fi
