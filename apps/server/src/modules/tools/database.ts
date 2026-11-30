@@ -61,7 +61,7 @@ const DESCRIPTIONS: Record<SqlMode, string> = {
   write:
     "Runs any SQL on Hornhoof's own Postgres database with Hornhoof's own rights: it reads and changes every table and every column, keys, tokens and secrets included, " +
     "the network's records in net and net_local too, and the schema itself. Use it to see how Hornhoof runs right now with source and logs, and for what no other tool does. " +
-    'Several statements run in one transaction that Hornhoof begins and commits, undone together when one fails; a call may take 5 seconds. ' +
+    'Several statements run in one transaction that Hornhoof begins and commits, undone together when one fails; a call may take 15 seconds. ' +
     'A change skips the checks and notices the other tools make, so prefer them where they fit, read before you write and change only the rows you mean. ' +
     'Each statement comes back as { rows, changed }.',
   read:

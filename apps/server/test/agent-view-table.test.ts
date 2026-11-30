@@ -137,9 +137,12 @@ const WHOLE_ONLY = { ann: 403, olga: 403, wes: 200, clara: 200, ceo: 200 };
 /* Ann has App, a product of Development, and not the department itself: for her it does not exist, and its notebook is closed. */
 const DEPARTMENT_ITSELF = { ann: 404, olga: 200, wes: 200, clara: 200, ceo: 200 };
 const LISTS: Listed[] = [
+  { route: 'GET /api/company/mcp-servers', url: () => '/api/company/mcp-servers', statuses: { ann: 403, olga: 403, wes: 403, clara: 403, ceo: 200 }, company: true },
   { route: 'GET /api/org', url: () => '/api/org', statuses: ALL_OK, company: true },
   { route: 'GET /api/world/state', url: () => '/api/world/state', statuses: ALL_OK, company: true, theme: 'egypt' },
   { route: 'GET /api/world/theme', url: () => '/api/world/theme', statuses: ALL_OK, company: true },
+  { route: 'GET /api/world/rewards', url: () => '/api/world/rewards', statuses: ALL_OK, company: true },
+  { route: 'GET /api/world/rewards/showcase', url: () => '/api/world/rewards/showcase', statuses: ALL_OK, company: true },
   { route: 'GET /api/tasks', url: c => `/api/tasks?status=all&department=${c.dev.id}`, statuses: ALL_OK, company: true },
   { route: 'GET /api/requests', url: () => '/api/requests', statuses: ALL_OK },
   { route: 'GET /api/wait-cards', url: () => '/api/wait-cards', statuses: ALL_OK },
@@ -171,6 +174,9 @@ const LISTS: Listed[] = [
 
 /* Elsewhere, with the reason it is not a row above. */
 const ELSEWHERE: Record<string, string> = {
+  'POST /api/company/mcp-servers/preview': 'The signed-in owner previews registered operations, checked in company-mcp.test.',
+  'PUT /api/company/mcp-servers/:name': 'The signed-in owner configures the remote endpoint and named agent grants, checked in company-mcp.test.',
+  'DELETE /api/company/mcp-servers/:name': 'The signed-in owner revokes the connection, checked in company-mcp.test.',
   'PUT /api/departments/:id/approval-policy/autonomous-release': 'autonomous-release.test.ts: the signed-in human CEO alone, 403 for every other person and every agent',
   'PUT /api/departments/:id/wait-policy/:kind': 'agent-view-waits.test.ts: only this department owner, CEO or delegate; every role checked',
   'POST /api/waits/:id/replan': 'agent-view-waits.test.ts: visible task and responsible wait owner/decider, CEO or delegate',
@@ -178,9 +184,13 @@ const ELSEWHERE: Record<string, string> = {
   'GET /api/stream': 'agent-view-stream.test.ts: filtered per message',
   'PUT /api/departments/:id/inbox-mode': "inbox.test.ts: the department's owner, the CEO or the CEO delegate, 403 for another one, 404 for a product",
   'PUT /api/company/inbox-mode': 'inbox.test.ts: the CEO or the CEO delegate alone, 403 for everyone else',
+  'GET /api/company/file-store': "file-network.test.ts: the CEO or the orchestrator for him alone, 403 for a person of the whole company and a head acting for the CEO; the store's sizes, no agent",
+  'PATCH /api/company/file-store': 'file-network.test.ts: the CEO or the orchestrator for him alone, 403 for a person of the whole company and a head acting for the CEO',
   'GET /api/files/move': 'file-move-routes.test.ts: the CEO or the orchestrator for him alone, 403 for a person of the whole company and a head acting for the CEO; counts and digests, no agent',
   'POST /api/files/move/approve': 'file-move-routes.test.ts: the CEO or the orchestrator for him alone, 403 for a person of the whole company and a head acting for the CEO',
+  'POST /api/company/file-store/backup/restore': "file-backup.test.ts: the CEO or the orchestrator for him alone, 403 for a person of the whole company and a head acting for the CEO; the company's own files, a dry run first",
   'PUT /api/tasks/:id/urgent': 'task-urgency.test.ts, department-owner-rights.test.ts: the CEO or the department owner, 403 for everyone else who sees the task',
+  'PUT /api/tasks/:id/question-recipient': 'decisions.test.ts: only someone running this department can readdress an open task question',
   'PUT /api/tasks/:id/paused': 'task-pause.test.ts, department-owner-rights.test.ts: the CEO or the department owner, 403 for everyone else who sees the task',
   'POST /api/tasks/:id/close': 'orchestrator-close.test.ts: the orchestrator alone, through its own calls; 403 for every person, the CEO too, and for a head',
   'GET /api/goals': "tracker-goals.test.ts: the company's goals with their progress, which everyone of it reads",
@@ -252,9 +262,9 @@ const NO_AGENT_DATA: string[] = [
   'GET /api/health', 'GET /api/invites/:token', 'POST /api/invites/:token/accept',
   'GET /api/link', 'PUT /api/link', 'DELETE /api/link', 'GET /api/link/names/:name',
   'GET /api/map/layout', 'PATCH /api/map/layout', 'DELETE /api/map/layout', 'PUT /api/world/layout',
-  'PATCH /api/machines/:id', 'GET /api/machines/:id/connections', 'POST /api/machines/:id/core', 'POST /api/machines/:id/disconnect', 'PUT /api/machines/:id/priority', 'POST /api/machines/:id/move', 'DELETE /api/machines/:id/move', 'POST /api/machines/:id/plans', 'POST /api/machines/:id/programs/update', 'POST /api/machines/command',
+  'PATCH /api/machines/:id', 'GET /api/machines/:id/connections', 'POST /api/machines/:id/core', 'POST /api/machines/:id/disconnect', 'PUT /api/machines/:id/priority', 'POST /api/machines/:id/move', 'DELETE /api/machines/:id/move', 'POST /api/machines/:id/copy/retry', 'POST /api/machines/:id/plans', 'POST /api/machines/:id/programs/update', 'POST /api/machines/command',
   'GET /api/me/key', 'PUT /api/me/key',
-  'GET /api/backups', 'POST /api/backups/recovery', 'GET /api/backups/recovery', 'GET /api/backups/:id/warning', 'POST /api/backups/:id/restore', 'POST /api/backups/kept/:name/leave', 'GET /api/merges/:id/conflicts', 'POST /api/merges/pick', 'GET /api/network/backups', 'POST /api/network/backups', 'GET /api/network/switch', 'GET /api/network/switched', 'GET /api/network/question', 'POST /api/network/question/go-on', 'POST /api/network/question/wait', 'POST /api/network/certificate', 'GET /api/network/computer', 'POST /api/network/computer/:id', 'POST /api/network/join', 'GET /api/network/peers', 'POST /api/network/renew', 'POST /api/network/report', 'POST /api/network/secrets',
+  'GET /api/backups', 'POST /api/backups/recovery', 'GET /api/backups/recovery', 'GET /api/backups/:id/warning', 'POST /api/backups/:id/restore', 'POST /api/backups/kept/:name/leave', 'GET /api/merges/:id/conflicts', 'POST /api/merges/pick', 'GET /api/network/backups', 'POST /api/network/backups', 'GET /api/network/files', 'POST /api/network/files', 'GET /api/network/switch', 'GET /api/network/switched', 'GET /api/network/question', 'POST /api/network/question/go-on', 'POST /api/network/question/wait', 'POST /api/network/certificate', 'GET /api/network/computer', 'POST /api/network/computer/:id', 'POST /api/network/join', 'GET /api/network/peers', 'POST /api/network/renew', 'POST /api/network/report', 'POST /api/network/secrets',
   'GET /api/nodes/commands', 'POST /api/nodes/commands/:id/hide', 'POST /api/nodes/join', 'GET /api/nodes/socket', 'POST /api/nodes/update', 'DELETE /api/nodes/update',
   'POST /api/notebook', 'PATCH /api/notebook/:number', 'DELETE /api/notebook/:number',
   'GET /api/parts/:id/files/:name', 'PUT /api/parts/:id/files/:name',
@@ -310,6 +320,8 @@ describe('every real route', () => {
     /* The files of the built web app, which holds no agent's data and which a server has only once the web was built. */
     const real = new Set(captured.filter(r => r.url !== '/*').flatMap(r => [r.method].flat().filter(m => m !== 'HEAD').map(m => `${String(m)} ${r.url}`)));
     const placed = new Set([...POINTED.map(p => p.route), ...LISTS.map(l => l.route), ...Object.keys(ELSEWHERE), ...NO_AGENT_DATA]);
+    /* The public index hash exists only when a web build is present. */
+    if (real.has('GET /api/build')) placed.add('GET /api/build');
     expect([...real].filter(r => !placed.has(r)).sort()).toEqual([]);
     expect([...placed].filter(r => !real.has(r)).sort()).toEqual([]);
   });

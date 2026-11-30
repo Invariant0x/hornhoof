@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { NodeLoad } from '@hornhoof/protocol';
 import { ApiFailure, api } from '../api';
-import { errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
+import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
-import type { BuiltinView, CopiesView, DataView, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
+import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
 import { Ask } from '../ui/Ask';
 import { Bar, Share } from '../ui/Bar';
 import { ActiveCommandPanel, CommandBox, CommandLifetime, hideShownCommand, liveCommand, loadMachineCommands, openCommandIds, toActiveCommand, type ActiveCommand } from '../ui/CommandBox';
@@ -12,6 +12,7 @@ import { LoadFailure } from '../ui/LoadFailure';
 import { doneOf, Idle, useHeldRows, useLoad, type Load } from '../ui/Loading';
 import { latestAnswers, useStream } from '../live';
 import { CardBlock, CardFrame, CardHead, EmptyBox, Facts, Gauge, MachineMark, Part } from '../ui/Cards';
+import { CardTabs, type CardTab } from '../ui/CardTabs';
 import { ProviderMark } from '../ui/icons';
 import { AgentsCell, agentAmounts, RunningNow } from '../ui/RunningNow';
 import { providerFilter, type FilterGroup } from '../ui/TableTools';
@@ -24,7 +25,7 @@ import { MachineConnections } from '../ui/MachineConnections';
 import { ProgramVersions } from '../ui/ProgramVersions';
 import { TickBox } from '../ui/TickBox';
 import { DrainLine, DrainMark } from '../ui/MachineDrain';
-import { DiskParts, gigabytes, LowDisk, type FolderRow } from '../ui/MachineDisk';
+import { diskGigabytes, DiskParts, gigabytes, LowDisk, type FolderRow } from '../ui/MachineDisk';
 import { RouteUnavailable, unavailableFailure, type CardRoute } from './RouteUnavailable';
 import { addablePlans, machinePool, machineRows, type MachineRow } from './machine-rows';
 import { everyVisible } from '../guard';
@@ -52,7 +53,7 @@ const folderRows = (t: Messages, row: MachineRow, subs: SubView[]): FolderRow[] 
 function MachineDisk({ row, subs }: { row: MachineRow; subs: SubView[] }) {
   const t = useT();
   const disk = row.online ? row.load?.disk : undefined;
-  return disk ? <DiskParts disk={disk} replicas={row.replicas ?? null} folders={folderRows(t, row, subs)} /> : null;
+  return disk ? <DiskParts disk={disk} replicas={row.replicas ?? null} folders={folderRows(t, row, subs)} copyNames={row.copyNames} /> : null;
 }
 
 const busyShare = (load: number, cpus: number) => Math.min(100, Math.round((load / Math.max(1, cpus)) * 100));
@@ -170,7 +171,7 @@ function DiskGauge({ load }: { load: NodeLoad }) {
   const { language } = useLanguage();
   if (load.diskFree === undefined || load.diskTotal === undefined) return <Gauge label={t.machines.disk} figure={t.machines.unknown} empty />;
   const used = load.diskTotal > 0 ? 1 - load.diskFree / load.diskTotal : null;
-  return <Gauge label={t.machines.disk} figure={gigabytes(language, load.diskFree)} unit={t.cards.gbFree} used={used} sub={t.cards.ofGb(gigabytes(language, load.diskTotal))} />;
+  return <Gauge label={t.machines.disk} figure={diskGigabytes(language, load.diskFree)} unit={t.cards.gbFree} used={used} sub={t.cards.ofGb(diskGigabytes(language, load.diskTotal))} />;
 }
 
 function Resources({ row }: { row: MachineRow }) {
@@ -190,6 +191,21 @@ function Resources({ row }: { row: MachineRow }) {
     {(fewer || less) && <p className="machine-note">{row.os === 'darwin' ? t.machines.smallerMac : t.machines.smaller}</p>}
     {load.memoryShort && <p className="machine-note">{t.machines.memoryShort}</p>}
   </>;
+}
+
+/* The load in one short line at the top of a card, beside what runs there: how busy the machine is, its free memory and
+   its free disk; unknown while it is offline or has not said. */
+function LoadLine({ row }: { row: MachineRow }) {
+  const t = useT();
+  const { language } = useLanguage();
+  const load = row.online ? row.load : null;
+  const disk = load && load.diskFree !== undefined && load.diskTotal !== undefined ? t.machines.gbFree(diskGigabytes(language, load.diskFree), diskGigabytes(language, load.diskTotal)) : null;
+  const items: [string, string | null][] = [
+    [t.machines.load, load ? t.machines.loadOf(busyShare(load.load, load.cpus), load.cpus) : null],
+    [t.machines.memory, load ? t.machines.gbFree(gigabytes(language, load.memFree), gigabytes(language, load.memTotal)) : null],
+    [t.machines.disk, disk],
+  ];
+  return <dl className="mc-short">{items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value === null ? t.machines.unknown : <bdi>{value}</bdi>}</dd></div>)}</dl>;
 }
 
 function MachinePlan({ plan, sub, online, now }: { plan: MachineView['plans'][number]; sub: SubView | undefined; online: boolean; now: number }) {
@@ -213,7 +229,7 @@ function machineColumns(t: Messages, language: Language, priority: boolean): Tab
     ...place,
     { key: 'name', label: t.tables.machine, direction: 1, value: m => m.hostname, cell: m => <><span className="nm"><b>{m.hostname}</b></span>{m.server && <Leader />}<DrainMark drain={m.drain} /><OffChecks row={m} /><OtherBuild row={m} /><BrowserIssue row={m} /><CheckIssue row={m} /><LowDisk row={m} /></> },
     { key: 'owner', label: t.machines.owner, direction: 1, value: m => m.owner?.name ?? null, cell: m => m.owner?.name },
-    { key: 'status', label: t.tables.status, direction: 1, value: m => m.online ? 0 : 1, className: 'k-status', cell: m => m.online ? <span className="status ready">{t.machines.online}</span> : <span className="muted">{lastSeen(t, language, m.lastSeenAt)}</span> },
+    { key: 'status', label: t.tables.status, direction: 1, value: m => m.online ? 0 : 1, className: 'k-status', cell: m => m.online ? <span className="status ready">{t.machines.online}</span> : <span className="status offline" title={lastSeen(t, language, m.lastSeenAt)}>{t.machines.noConnection}</span> },
     { key: 'load', label: t.machines.load, direction: -1, value: load, cell: m => load(m) === null ? t.machines.unknown : <span className="cell-load"><Bar used={load(m)! / 100} /><b><bdi>{t.machines.percent(load(m)!)}</bdi></b></span> },
     { key: 'memory', label: t.tables.freeMemory, direction: -1, value: m => m.online ? m.load?.memFree ?? null : null, cell: m => m.online && m.load ? <bdi>{t.machines.gbOf(gigabytes(language, m.load.memFree), gigabytes(language, m.load.memTotal))}</bdi> : t.machines.unknown },
     { key: 'plans', label: t.tables.plans, direction: -1, value: m => m.plans.length, cell: m => <span className="marks">{m.plans.length ? m.plans.map(p => <span key={p.id} className={!m.online || !p.online || p.status !== 'ready' ? 'dim' : undefined}><ProviderMark provider={p.provider} /></span>) : 0}</span> },
@@ -225,7 +241,7 @@ function machineColumns(t: Messages, language: Language, priority: boolean): Tab
 function machineFilters(t: Messages): FilterGroup<MachineRow>[] {
   const groups: FilterGroup<MachineRow>[] = [
     providerFilter(t.tables.provider, m => m.plans.map(p => p.provider)),
-    { key: 'status', label: t.tables.status, values: m => [m.online ? 'online' : 'offline'], text: value => value === 'online' ? t.machines.online : t.cards.offline },
+    { key: 'status', label: t.tables.status, values: m => [m.online ? 'online' : 'offline'], text: value => value === 'online' ? t.machines.online : t.machines.noConnection },
     { key: 'tests', label: t.tables.testFilters, values: m => m.lendsTests ? ['lent'] : [], text: () => t.tables.lentFilter, single: true },
   ];
   return groups.map(group => ({ ...group, all: t.tables.all }));
@@ -322,10 +338,19 @@ type MachineControls = {
   cancelAdd: (machineId: string, id: string) => unknown;
   lend: (machine: MachineView, value: boolean) => unknown;
   keepBackups: (machine: MachineView, value: boolean) => unknown;
+  setArea: (id: string, bytes: number | null) => unknown;
+  /* The departments this person may tick on a machine, and the ticking. */
+  departments: MachineDepartment[];
+  setDepartments: (machine: MachineView, ids: string[]) => unknown;
   disconnect: (machine: MachineView) => unknown;
   refresh: () => Promise<void>;
   fail: (err: unknown) => void;
+  /* The tab open on each machine's card, by the machine's id, kept above the cards so a refresh leaves it. */
+  tabs: Record<string, MachineTab>;
+  openTab: (machineId: string, tab: MachineTab) => void;
 };
+
+type MachineTab = 'resources' | 'plans' | 'settings' | 'connections';
 
 /* What the machine's owner lets the company use it for: its test runs, and, on a machine with the company's core,
    keeping its backups. The owner, or someone who sees the whole company, ticks them; anyone else reads them. */
@@ -350,16 +375,90 @@ function OwnerSettings({ machine, editable, onLend, onKeep }: { machine: Machine
   return <Facts items={items} />;
 }
 
-function PlanPicker({ machine, addable, shown, picking, controls }: { machine: MachineView; addable: SubView[]; shown: ActiveCommand | null; picking: boolean; controls: MachineControls }) {
+const GIB = 1024 ** 3;
+/* The area a machine gives the company's files unless its owner set another, as the server's files/area.ts has it. */
+const DEFAULT_AREA = 10 * GIB;
+const AREAS = [5, 10, 20, 50, 100, 200, 500].map(n => n * GIB);
+
+/* The area of the machine's disk the company's files may take, what they take there and what that disk has free. Its
+   owner, or someone who sees the whole company, sets it on a computer someone joined; the CEO, on the server's own. */
+function FilesArea({ row, editable, controls }: { row: MachineRow; editable: boolean; controls: MachineControls }) {
   const t = useT();
-  if (shown) return (
+  const { language } = useLanguage();
+  const store = row.fileStore;
+  if (!store) return null;
+  const gb = (bytes: number) => gigabytes(language, bytes);
+  const sizes = [...new Set([...AREAS, ...(store.limitBytes ? [store.limitBytes] : [])])].sort((a, b) => a - b);
+  const room = editable ? (
+    <div className="select-wrap">
+      <select className="lang-select" aria-label={t.machines.filesAreaLabel(row.hostname)} value={store.limitBytes === null ? 'default' : String(store.limitBytes)}
+        onChange={e => controls.setArea(store.id, e.target.value === 'default' ? null : Number(e.target.value))}>
+        <option value="default">{t.machines.filesAreaDefault(gb(DEFAULT_AREA))}</option>
+        <option value="0">{t.machines.filesAreaNone}</option>
+        {sizes.map(bytes => <option key={bytes} value={String(bytes)}>{t.machines.filesAreaSize(gb(bytes))}</option>)}
+      </select>
+    </div>
+  ) : <span>{store.areaBytes === 0 ? t.machines.filesAreaNone : t.machines.filesAreaSize(gb(store.areaBytes))}</span>;
+  const items: [string, React.ReactNode][] = [[t.machines.filesAreaRoom, room], [t.machines.filesAreaTake, <bdi key="take">{t.machines.gbOf(gb(store.usedBytes), gb(store.areaBytes))}</bdi>]];
+  if (store.diskFree !== null) items.push([t.machines.filesAreaFree, <bdi key="free">{t.machines.filesAreaSize(gb(store.diskFree))}</bdi>]);
+  return (
+    <CardBlock title={t.machines.filesArea}>
+      <Facts items={items} />
+    </CardBlock>
+  );
+}
+
+/* The departments the machine works for: the files of their tasks are kept on it first, and their employees' turns go to
+   their plans' nodes on it. Its owner, or someone who sees the whole company, ticks the ones they have. */
+function MachineDepartments({ machine, editable, controls }: { machine: MachineView; editable: boolean; controls: MachineControls }) {
+  const t = useT();
+  const ticked = machine.departments;
+  if (!editable || !ticked || controls.departments.length === 0) return null;
+  const toggle = (id: string, on: boolean) => controls.setDepartments(machine, on ? [...ticked, id] : ticked.filter(one => one !== id));
+  return (
+    <CardBlock title={t.machines.departments}>
+      <ul className="where-list">
+        {controls.departments.map(d => (
+          <li key={d.id}>
+            <label className="lend">
+              <TickBox aria-label={t.machines.departmentLabel(machine.hostname, deptLabel(t, d))} checked={ticked.includes(d.id)} onChange={e => toggle(d.id, e.target.checked)} />
+              <span aria-hidden="true">{deptLabel(t, d)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <p className="muted">{t.machines.departmentsNote}</p>
+    </CardBlock>
+  );
+}
+
+/* The departments with employees that no machine works for, for someone who sees the whole company. */
+function WithoutMachine({ departments }: { departments: MachineDepartment[] }) {
+  const t = useT();
+  if (departments.length === 0) return null;
+  return <p className="alert" role="status">{t.machines.withoutMachine(departments.length, departments.map(d => deptLabel(t, d)).join(', '))}</p>;
+}
+
+/* The command that starts a plan on the machine, under the card whatever its tab, until it is run or called off. */
+function AddCommand({ machine, shown, controls }: { machine: MachineView; shown: ActiveCommand; controls: MachineControls }) {
+  const t = useT();
+  return (
     <div className="add-plan">
       <CommandBox command={shown.command} run={t.machines.runOn(machine.hostname)} />
       <CommandLifetime expiresAt={shown.expiresAt} />
       <div className="entry-actions"><button className="btn ghost" type="button" onClick={() => controls.cancelAdd(machine.id, shown.id)}>{t.subs.cancelCommand}</button></div>
     </div>
   );
-  if (!picking) return null;
+}
+
+/* Add my plan in the Plans tab while no command stands open, and the question which plan, in its place. */
+function PlanPicker({ machine, addable, busy, picking, controls }: { machine: MachineView; addable: SubView[]; busy: boolean; picking: boolean; controls: MachineControls }) {
+  const t = useT();
+  if (!picking) return busy || !addable.length ? null : (
+    <div className="machine-actions entry-actions">
+      <button className="act" type="button" aria-label={t.machines.addPlanLabel(machine.hostname)} onClick={() => controls.setPicking(machine.id)}>{t.machines.addPlan}</button>
+    </div>
+  );
   return (
     <div className="ask">
       <span>{t.machines.addPlanAsk(machine.hostname)}</span>
@@ -385,15 +484,13 @@ function CoreCommand({ machine, shown, controls }: { machine: MachineView; shown
 const disconnectQuestion = (t: Messages, m: MachineView): string =>
   m.plans.some(plan => plan.provider === 'claude') ? `${t.machines.disconnectAsk(m.hostname)} ${t.machines.disconnectClaude}` : t.machines.disconnectAsk(m.hostname);
 
-/* What the owner can do with the machine: add a plan or bring the core while no command stands open, and disconnect it,
-   last. The machine the company was installed on is no computer someone joined: it is not disconnected. */
+/* What the owner can do with the machine: bring the core while no command stands open, and disconnect it, last. The
+   machine the company was installed on is no computer someone joined: it is not disconnected. Adding a plan stands in
+   the Plans tab. */
 type OwnerAction = { key: string; text: string; label?: string; danger?: boolean; run: () => unknown };
 
-function ownerActions(t: Messages, m: MachineView, editable: boolean, addable: SubView[], busy: boolean, controls: MachineControls): OwnerAction[] {
-  const free: OwnerAction[] = busy ? [] : [
-    ...(addable.length ? [{ key: 'add', text: t.machines.addPlan, label: t.machines.addPlanLabel(m.hostname), run: () => controls.setPicking(m.id) }] : []),
-    ...(m.needsCore ? [{ key: 'core', text: t.machines.makeCore(m.hostname), run: () => controls.makeCore(m) }] : []),
-  ];
+function ownerActions(t: Messages, m: MachineView, editable: boolean, busy: boolean, controls: MachineControls): OwnerAction[] {
+  const free: OwnerAction[] = busy || !m.needsCore ? [] : [{ key: 'core', text: t.machines.makeCore(m.hostname), run: () => controls.makeCore(m) }];
   return editable && !m.serverInstall ? [...free, { key: 'off', text: t.machines.disconnect, label: t.machines.disconnectLabel(m.hostname), danger: true, run: () => controls.setConfirm(m.id) }] : free;
 }
 
@@ -404,12 +501,12 @@ function OwnerActions({ actions }: { actions: OwnerAction[] }) {
 
 /* The third block: what the owner lets the company use the machine for, then what they can do with it, the question
    before Disconnect standing under the buttons. */
-function OwnerBlock({ machine: m, editable, addable, busy, controls }: { machine: MachineView; editable: boolean; addable: SubView[]; busy: boolean; controls: MachineControls }) {
+function OwnerBlock({ machine: m, editable, busy, controls }: { machine: MachineView; editable: boolean; busy: boolean; controls: MachineControls }) {
   const t = useT();
   return (
     <CardBlock title={t.cards.ownerBlock}>
       <OwnerSettings machine={m} editable={editable} onLend={value => controls.lend(m, value)} onKeep={value => controls.keepBackups(m, value)} />
-      <OwnerActions actions={ownerActions(t, m, editable, addable, busy, controls)} />
+      <OwnerActions actions={ownerActions(t, m, editable, busy, controls)} />
       {controls.confirm === m.id && <Ask text={disconnectQuestion(t, m)} yes={t.machines.yesDisconnect} onYes={() => controls.disconnect(m)} onNo={() => controls.setConfirm(null)} />}
     </CardBlock>
   );
@@ -470,7 +567,7 @@ function copyText(t: Messages, language: Language, copy: NonNullable<DataView['c
     case 'catching_up': return c.catchingUp;
     case 'behind': return c.behind(copy.minutes);
     case 'asleep': return c.asleep(clock(language, copy.since));
-    case 'stopped': return copy.why === 'disk_full' ? c.stoppedDiskFull : copy.why === 'setup' ? c.stoppedSetup : copy.why === 'gave_up' ? c.stoppedGaveUp(copy.attempts ?? 0, copy.since ? clock(language, copy.since) : null) : c.stopped;
+    case 'stopped': return copy.why === 'disk_full' ? c.stoppedDiskFull : copy.why === 'setup' ? c.stoppedSetup : copy.why === 'gave_up' ? c.stoppedGaveUp(copy.attempts ?? 0, copy.since ? clock(language, copy.since) : null) : copy.why === 'path_slow' ? c.stoppedPathSlow : copy.why === 'path_late' ? c.stoppedPathLate : c.stopped;
   }
 }
 
@@ -586,6 +683,29 @@ function MovePart({ row, data, moving, refresh }: { row: MachineRow; data: DataV
   </>;
 }
 
+/* The CEO's button to make a copy again on a machine whose keeper gave its copy up. */
+function RetryCopy({ row, refresh }: { row: MachineRow; refresh: () => Promise<void> }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  const retry = async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await api.post(`/api/machines/${row.id}/copy/retry`);
+      await refresh();
+    } catch (err) {
+      setFailure(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <>
+    <div className="entry-actions"><button className="act" type="button" disabled={busy} onClick={() => void retry()}>{t.machines.copy.retryCopy}</button></div>
+    {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+  </>;
+}
+
 /* What the server order shows on a card: the number of the machine the server runs on; for the CEO's order, a machine
    that cannot take the server and why, one with a place or kept out, or one the server was asked to move to; nothing
    for a machine with no place. */
@@ -653,7 +773,12 @@ function ServerBlock({ row, me, order, refresh }: { row: MachineRow; me: Me; ord
   return (
     <CardBlock title={t.cards.serverBlock}>
       {kind && <PriorityPart row={row} me={me} order={order} kind={kind} refresh={refresh} />}
-      {copy.length > 0 && <Part title={t.cards.copyPart}>{copy.map(line => <p key={line}>{line}</p>)}</Part>}
+      {copy.length > 0 && (
+        <Part title={t.cards.copyPart}>
+          {copy.map(line => <p key={line}>{line}</p>)}
+          {me.person.isOwner && row.data?.copy?.line === 'stopped' && row.data.copy.why === 'gave_up' && <RetryCopy row={row} refresh={refresh} />}
+        </Part>
+      )}
     </CardBlock>
   );
 }
@@ -674,8 +799,8 @@ function CopiesLine({ copies }: { copies: CopiesView }) {
   </>;
 }
 
-/* The second block: whose machine it is and what system it runs, where the company opens on it, its agent programs
-   and its computer access. */
+/* The second block: whose machine it is and what system it runs, where the company opens on it and its agent programs.
+   Its computer access stands at the top of the card, beside its load, where no tab hides it. */
 function SystemBlock({ row, editable, controls }: { row: MachineRow; editable: boolean; controls: MachineControls }) {
   const t = useT();
   const m = row.source;
@@ -684,12 +809,24 @@ function SystemBlock({ row, editable, controls }: { row: MachineRow; editable: b
   return (
     <CardBlock title={t.cards.systemBlock}>
       {facts.length > 0 && <Facts items={facts} />}
-      <ProgramVersions id={row.id} online={row.online} programs={row.programs} canUpdate={editable} onUpdated={controls.refresh} />
-      {row.access && <MachineAccessBlock view={row.access} onChanged={() => void controls.refresh()} />}
+      <ProgramVersions id={row.id} online={row.programsOnline ?? row.online} programs={row.programs} canUpdate={editable} onUpdated={controls.refresh} />
     </CardBlock>
   );
 }
 
+/* Where a card's problems are said in words, so the tab that holds them carries a mark as the top carries a badge: the
+   disk, the browser, paused checks, memory and the network under Resources; checks taken off and another build under
+   Settings, beside the switch and the programs that set them right. */
+function problemTabs(row: MachineRow): Set<MachineTab> {
+  const marked = new Set<MachineTab>();
+  const disk = row.online ? row.load?.disk : undefined;
+  if (disk?.low || row.browserError || row.checkError || row.load?.memoryShort || row.refusedBy.length > 0) marked.add('resources');
+  if (row.lendsTests === false || row.otherBuild) marked.add('settings');
+  return marked;
+}
+
+/* A machine's card: its top with the problems' badges, then always its load, what runs there and a short line of what it
+   has free; under it the rest in tabs, one open at a time (#2190). */
 function MachineDetails({ row, subs, me, now, order, controls }: { row: MachineRow; subs: SubView[]; me: Me; now: number; order: Order; controls: MachineControls }) {
   const t = useT();
   const { language } = useLanguage();
@@ -700,34 +837,55 @@ function MachineDetails({ row, subs, me, now, order, controls }: { row: MachineR
   const shown = liveCommand(controls.addCommands[row.id], now);
   const core = liveCommand(controls.coreCommands[row.id], now);
   const picking = controls.picking === row.id;
-  return (
-    <CardFrame label={row.hostname} accent={row.server}
-      head={<CardHead mark={<MachineMark />} name={row.hostname} badges={<>{row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><OtherBuild row={row} /><BrowserIssue row={row} /><CheckIssue row={row} /><LowDisk row={row} /></>} state={<span className={`status ${row.online ? 'ready' : 'offline'}`}>{row.online ? t.machines.online : t.cards.offline}</span>} line={row.drain ? <DrainLine drain={row.drain} /> : !row.online && lastSeen(t, language, row.lastSeenAt)} />}
-      extra={m && (core ? <CoreCommand machine={m} shown={core} controls={controls} /> : <PlanPicker machine={m} addable={addable} shown={shown} picking={picking} controls={controls} />)}>
-      <section className="blk blk-facts">
-        <h4>{t.cards.aboutMachine}</h4>
+  const busy = Boolean(shown || picking || core);
+  const words = t.cards.tabs;
+  const marked = problemTabs(row);
+  const names: [MachineTab, string][] = [['resources', words.resources], ['plans', words.plans], ['settings', words.settings], ...(m ? [['connections', words.connections] as [MachineTab, string]] : [])];
+  const tabs: CardTab<MachineTab>[] = names.map(([key, name]) => ({ key, name, mark: marked.has(key) }));
+  const wanted = controls.tabs[row.id] ?? 'resources';
+  const open = tabs.some(tab => tab.key === wanted) ? wanted : 'resources';
+  const panels: Record<MachineTab, ReactNode> = {
+    resources: (
+      <div className="mc-pane">
         <Part title={t.cards.resources}>
           <Resources row={row} />
           {row.server && <p className="machine-note">{m ? t.machines.builtinHere : t.machines.builtinAbout}</p>}
-          <OffChecksNote row={row} />
-          <BuildNote row={row} />
           <BrowserNote row={row} />
           {row.checkError && <p className="machine-note">{row.checkError}</p>}
           <NetworkPlace row={row} />
         </Part>
         <MachineDisk row={row} subs={subs} />
-      </section>
-      <RunningNow title={t.machines.runningNow} label={t.machines.runningOn(row.hostname)} agents={row.running.agents} parts={row.running.parts} online={row.online} me={me} />
-      <section className="blk blk-side">
-        <h4>{t.cards.plansOn}</h4>
-        <PlansOnMachine row={row} subs={subs} />
-      </section>
+      </div>
+    ),
+    plans: <>
+      <PlansOnMachine row={row} subs={subs} />
+      {m && <PlanPicker machine={m} addable={addable} busy={busy} picking={picking} controls={controls} />}
+    </>,
+    settings: <>
+      <OffChecksNote row={row} />
+      <BuildNote row={row} />
       <div className="mc-blocks">
         <ServerBlock row={row} me={me} order={order} refresh={controls.refresh} />
         <SystemBlock row={row} editable={editable} controls={controls} />
-        {m && <OwnerBlock machine={m} editable={editable} addable={addable} busy={Boolean(shown || picking || core)} controls={controls} />}
+        {m && <OwnerBlock machine={m} editable={editable} busy={busy} controls={controls} />}
+        <FilesArea row={row} editable={row.fileStore?.id === m?.id ? editable : me.person.isOwner} controls={controls} />
+        {m && <MachineDepartments machine={m} editable={editable} controls={controls} />}
       </div>
-      {m && <MachineConnections key={m.id} id={m.id} hostname={m.hostname} online={row.online} />}
+    </>,
+    connections: m && <MachineConnections key={m.id} id={m.id} hostname={m.hostname} online={row.online} />,
+  };
+  return (
+    <CardFrame label={row.hostname} accent={row.server}
+      head={<CardHead mark={<MachineMark />} name={row.hostname} badges={<>{row.server && <Leader />}<DrainMark drain={row.drain} /><OffChecks row={row} /><OtherBuild row={row} /><BrowserIssue row={row} /><CheckIssue row={row} /><LowDisk row={row} /></>} state={<span className={`status ${row.online ? 'ready' : 'offline'}`}>{row.online ? t.machines.online : t.machines.noConnection}</span>} line={row.drain ? <DrainLine drain={row.drain} /> : !row.online && lastSeen(t, language, row.lastSeenAt)} />}
+      extra={m && (core ? <CoreCommand machine={m} shown={core} controls={controls} /> : shown && <AddCommand machine={m} shown={shown} controls={controls} />)}>
+      <div className="mc-now">
+        <LoadLine row={row} />
+        <RunningNow title={t.machines.runningNow} label={t.machines.runningOn(row.hostname)} agents={row.running.agents} parts={row.running.parts} online={row.online} me={me} />
+        {row.access && <MachineAccessBlock view={row.access} onChanged={() => void controls.refresh()} />}
+      </div>
+      <CardTabs label={words.label(row.hostname)} tabs={tabs} open={open} onOpen={tab => controls.openTab(row.id, tab)} marked={words.marked}>
+        {panels[open]}
+      </CardTabs>
     </CardFrame>
   );
 }
@@ -740,6 +898,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
   const [machines, setMachines] = useState<MachineView[] | null>(null);
   const [builtin, setBuiltin] = useState<BuiltinView | null>(null);
   const [copies, setCopies] = useState<CopiesView | null>(null);
+  const [departments, setDepartmentList] = useState<{ tickable: MachineDepartment[]; without: MachineDepartment[] }>({ tickable: [], without: [] });
   /* Whether this person sees the order the server passes on in. */
   const [priority, setPriority] = useState(false);
   const [moving, setMoving] = useState<Moving>({ move: null, canMove: false });
@@ -749,6 +908,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
   const [coreCommands, setCoreCommands] = useState<Record<string, ActiveCommand>>({});
   const [confirm, setConfirm] = useState<string | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<Record<string, MachineTab>>({});
   const [failure, setFailure] = useState<unknown>(null);
   const [loadFailure, setLoadFailure] = useState<unknown>(null);
   const [askMachines] = useState(latestAnswers);
@@ -758,6 +918,9 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
   const commandsChanged = () => {
     commandChanges.current += 1;
   };
+  /* The departments ticked on cards, sent one change after another, and how many are still to go. */
+  const departmentChanges = useRef<Promise<void>>(Promise.resolve());
+  const departmentsToSend = useRef(0);
 
   useEffect(() => {
     live.current = true;
@@ -770,7 +933,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
     const fresh = askMachines();
     try {
       const [hosts, list] = await Promise.all([
-        api.get<{ machines: MachineView[]; builtin?: BuiltinView | null; copies?: CopiesView | null; priority?: boolean; move?: MoveView | null; canMove?: boolean }>('/api/machines'),
+        api.get<{ machines: MachineView[]; builtin?: BuiltinView | null; copies?: CopiesView | null; priority?: boolean; move?: MoveView | null; canMove?: boolean; departments?: MachineDepartment[]; withoutMachine?: MachineDepartment[] }>('/api/machines'),
         api.get<{ subscriptions: SubView[] }>('/api/subscriptions'),
         loadMachineCommands(live, commandChanges, setCommand, setAddCommands, setCoreCommands),
       ]);
@@ -778,6 +941,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       setMachines(hosts.machines);
       setBuiltin(hosts.builtin ?? null);
       setCopies(hosts.copies ?? null);
+      setDepartmentList({ tickable: hosts.departments ?? [], without: hosts.withoutMachine ?? [] });
       setPriority(hosts.priority === true);
       setMoving({ move: hosts.move ?? null, canMove: hosts.canMove === true });
       setSubs(list.subscriptions);
@@ -874,12 +1038,40 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       setMachines(list => list?.map(x => (x.id === m.id ? { ...x, keepsBackups } : x)) ?? null);
     });
 
+  /* The area is set on the row the card names, which for the computer the server runs on is the server's own; the list is
+     read again, as the server says what the setting gives. */
+  const setArea = (id: string, fileStoreLimitBytes: number | null) =>
+    run(async () => {
+      await api.patch(`/api/machines/${id}`, { fileStoreLimitBytes });
+      await load();
+    });
+
+  /* The card shows the ticks at once, so a quick next tick adds to them; each change goes after the one before, and once the
+     last is sent the list is read again, as the departments with no machine change with it. */
+  const setDepartments = (m: MachineView, ids: string[]) => {
+    setMachines(list => list?.map(x => (x.id === m.id ? { ...x, departments: ids } : x)) ?? null);
+    departmentsToSend.current += 1;
+    const send = () =>
+      run(async () => {
+        try {
+          await api.patch(`/api/machines/${m.id}`, { departments: ids });
+        } finally {
+          departmentsToSend.current -= 1;
+          if (departmentsToSend.current === 0) await load();
+        }
+      });
+    departmentChanges.current = departmentChanges.current.then(send);
+    return departmentChanges.current;
+  };
+
   const disconnect = (m: MachineView) =>
     run(async () => {
       setConfirm(null);
       await api.post(`/api/machines/${m.id}/disconnect`);
       await load();
     });
+
+  const openTab = (machineId: string, tab: MachineTab) => setTabs(all => ({ ...all, [machineId]: tab }));
 
   const pool = machinePool(machines ?? [], builtin);
   const activeCommand = liveCommand(command, now);
@@ -916,6 +1108,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       <LoadFailure failure={machines ? loadFailure : null} />
       {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
       {certificateEnds && <CertificateWarning ends={certificateEnds} />}
+      <WithoutMachine departments={departments.without} />
       <MachinesBody me={me} shown={shown} load={machinesLoad} builtin={builtin} pool={pool} copies={copies} held={heldMachines} columns={columns} search={search} table={(
         <SortTable
           rows={rows}
@@ -928,7 +1121,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
           search={search}
           filters={machineFilters(t)}
           card={row => <MachineDetails row={row} subs={subs} me={me} now={now} order={{ shown: priority, last: Math.max(1, ...rows.map(one => placeOf(one) ?? 0)), moving }} controls={{
-            picking, addCommands, coreCommands, confirm, setPicking, setConfirm, addPlan, cancelAdd, makeCore, cancelCore, lend, keepBackups, disconnect, refresh: load, fail: setFailure,
+            picking, addCommands, coreCommands, confirm, setPicking, setConfirm, addPlan, cancelAdd, makeCore, cancelCore, lend, keepBackups, setArea, departments: departments.tickable, setDepartments, disconnect, refresh: load, fail: setFailure, tabs, openTab,
           }} />}
         />
       )} />

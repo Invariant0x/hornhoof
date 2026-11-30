@@ -5,6 +5,126 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.7] - 2026-11-30
+
+### Fixed
+
+- One-shot calls no longer fail while preparing their repository copy: large copies are no longer cut off by git's time limit, calls of one batch share one download, a copy that fails names git's error, and finished calls' folders are removed only when nothing in them is left unpushed.
+
+### Changed
+
+- A product manager sweeps the tracker once a day and checks it against what really happened, and stays out of a sub-unit; a role's own sub-unit is made only once, even when two hires happen together.
+
+## [0.45.6] - 2026-11-30
+
+### Fixed
+
+- The map's hint line no longer draws over an open employee card, whether the card was opened from the trunk or from an employee's chip.
+- A machine's test checks start their database again after the node restarts, and a check asks only for the services its own test files need, so a name filter or a file and line no longer pulls in Postgres.
+
+## [0.45.5] - 2026-11-30
+
+### Fixed
+
+- A plan and a machine show one status each, online or offline, from the node's live check, and a turn running on a plan proves it online. The 5 hours and 7 days limits always show a number, with a short note of its age when the last reading is old, and the Machines column shows only machine names.
+
+### Changed
+
+- A department's task files are kept on that department's machines, with copies on other machines, and a department's key reaches only a machine whose owner sees the whole company.
+
+## [0.45.4] - 2026-11-30
+
+### Fixed
+
+- The server keeps leading when its disk is slow: a lease renewal waits for its commit as long as the next tick allows, instead of giving up after two seconds and losing the lead.
+
+## [0.45.3] - 2026-11-29
+
+### Fixed
+
+- A long prompt reaches Claude Code and Codex on standard input, and Kimi Code in a file, instead of failing to start over the system's argument limit.
+- An employee moved to a plan that cannot run its model runs on that plan's Default instead of being refused at every start.
+- Borrowing a phone outside a task asks to name the task instead of reporting the phone as invalid.
+- A node that could not list its test programs at start completes the list later by itself.
+- An employee's card in the department tree wraps its Now line, keeps it selectable as normal text, and names every reason a workflow stage was skipped in words.
+
+### Added
+
+- Owners can connect outside tool servers (MCP) in the company settings and grant their actions to chosen employees, who find and run them through search and execute.
+- The person responsible for a task can be changed in its card, to another person or to a department head. Open questions about the task move to the new responsible, and a head answers them in its own conversation.
+
+### Changed
+
+- Executors attach a finished picture, video, document or other file to its task and delete their own drafts afterwards.
+- The cards of plans and machines and an employee's card on the map show the model each employee runs on and its effort, in words.
+- A machine's card shows its load and who works on it at the top, and the rest in tabs: Resources, Plans, Settings and Connection. A problem marks its tab.
+- A plan's settings sit in the same label and value grid as its owner and account, with Save beside the turn limit.
+
+## [0.45.2] - 2026-11-29
+
+### Fixed
+
+- The orchestrator and department heads keep their session after a turn that found nothing unread in the inbox, instead of starting a new session with a summary of the conversation.
+
+## [0.45.1] - 2026-11-29
+
+### Fixed
+
+- A plan's share for tasks now holds heads as well as workers. Past that share, a plan is no fallback for any employee, and every turn of an employee on it waits, including timers and letters, except a person's own words. The orchestrator is not held.
+- The server's database transactions may run for 15 seconds instead of 5, so a busy disk no longer fails ordinary requests with "Failed query".
+
+## [0.45.0] - 2026-11-29
+
+### Fixed
+
+- A standby checks its database schema before taking over. Automatic and planned switches also require proof that the standby received the required changes from the leading machine.
+- Claude waits for its Hornhoof tools to become available before it starts an assignment.
+- The version number stays in the corner without reserving a separate footer row.
+- Telegram preserves pending messages and the bot's place when saved database changes are brought back. Delivery resumes after the merge.
+- Agent chats keep unsent text across reconnects and stop fetching a chat when its window closes.
+- The server waits for all started timer rounds before it reports that they have stopped.
+- Personal queues show decisions assigned to the person signed in. An ordinary question can change its recipient without moving its task or its executor. Completed tasks stop asking for answers.
+- Telegram replies keep the original message separate from the person's words and use the known recipient language for task questions. A reply pointing to another task cannot settle an unrelated question.
+- A machine's disk is no longer called slow for a day because of the company's own writes: the speed it reports leaves out what it timed while it made or saved a copy of the data, or while a backup of the database was dumped or sealed, and a machine that keeps the data times its disk by a commit of its own database, which reaches no table and no other machine, so the disk measured is the one Postgres writes to. The lease and the keeper's statements still go by every sample, so a disk slow under a dump is slow for them too.
+- A prepared harness a machine takes from Hornhoof or hands to it, as a machine behind the relay does, no longer stands silent until its part runs out: the part's log says how much has gone and of how much at least once a minute, a transfer that has not finished in 5 minutes stops with how far it got, the machine then builds what it lacks itself, and an upload that stops keeps the build on that machine. A range that drops goes on from the bytes that came instead of from the start, and Hornhoof answers 404 for a bundle whose file is gone before it starts to send it.
+- The keeper renews its ten-second lease on a dedicated database connection isolated from journal pruning and fence checks, runs pruning without blocking lease ticks, caps concurrent minute-round sweeps, and indexes the remaining hot lookups on `jobs` and `agent_events` behind org loads, silent-turn checks and program-operator evidence (migration `hot_query_indexes`) so heavy database load no longer drops leases or hits the five-second transaction limit.
+- A checking stage follows its owner when the owner's plan or model changes, by hand, through a fallback plan and back, or because a plan leaves the company: the owner keeps the stage when every rule that chose it still holds, and otherwise the stage waits with its reason and the department head is told, instead of every later result being refused with "The checking assignment changed".
+- A short one-shot Antigravity call no longer hangs on a long prompt: agy reads its prompt on stdin, and a one-shot call ends at its time limit.
+- A check started from inside a check that already holds the machine's check slot runs in that slot instead of waiting behind its own parent in the queue.
+- A merge refuses a database that holds more than the one company it merges, or any row of another company, before it writes anything, and a city that PUT /api/world/layout would refuse is never written by a merge or a pick: the leader keeps its own and the orchestrator sees why.
+
+### Added
+
+- A subscription runs four turns at a time on each of its machines by default. Its card can set a limit from one to five, and extra turns show why they wait. Urgent work gets the next place first. One-shot calls do not count toward the limit.
+- The CEO, or the orchestrator for him, sets in Company settings how many of the company's machines keep each file, two by default and up to five, and sees there how the files stand: how many machines keep files, what the files take on them and what their areas hold, the files kept fewer times than asked, and what waits for room on another machine. `GET /api/company/file-store` and `PATCH /api/company/file-store` with `copies` do the same; nobody else can.
+- The card of each machine with a keeper in Machines shows the room it gives the company's files, what they take there and what its disk has free, and its owner, or someone who sees the whole company, sets that room: the default of 10 GiB, none, or 5 to 500 GiB. Only the CEO, by himself or through the orchestrator, gives another person's machine more, or sets the server's own on the built-in card or the card of the computer it runs on; no head acting for anyone sets any. `PATCH /api/machines/:id` takes `fileStoreLimitBytes`, and `GET /api/machines` gives each card its `fileStore`.
+- Company achievements are computed on the server from verified records only and taken back when their record is undone; human members read them at `/api/world/rewards`, and `/api/world/rewards/showcase` carries no private data.
+- A development department runs its turn in slots, one task for each of up to five developers: a task that finds them all busy waits in a queue that the task card and the Turns and releases screen show, the next turn takes the queue in, and urgent work goes past it.
+- A task records who asked for it besides who decides it, and the list "Mine" holds what a person asked for and what waits for their decision; new task trees keep three levels, a reason for each sub-task and at most five under a task.
+- A repository can declare the test services its checks need in `.hornhoof/warm-services.json`: the node keeps each one warm, one set per machine, gives every check that needs it its own piece with its check slot and drops the piece afterwards, sweeps pieces whose run died, and starts a check that needs none at once. Hornhoof's own tests use it for one PGlite template per machine, read in place by every run, and one warm PostgreSQL 17 for the real-Postgres specs.
+
+### Changed
+
+- Before you update: Keep a database backup and file store copy from the same point so they can be restored together.
+- Machines and Subscriptions show the machine connection and the plan connection separately.
+- The task tracker opens with list, board, graph and search for the person signed in. Task cards show the brief, initiator, accountable person, working agent and each question's recipient.
+- Operations reviews superseded notebook rules with the people who own them, including changes made while the company has no active tasks.
+- A copy of the company's data that its keeper gave up can be made again from the machine's card with "Try again", the CEO's alone. The company server gives no data to a machine whose path to it is measured too weak for a copy: under 2 Mbps, a rate at which the whole database would take over six hours, or a round trip over 1.5 seconds. A copy that is not whole on such a path is dropped with its slots on the server and waits, and goes on by itself once the path is no longer measured so; the machine's card says which, and Failures holds one card for each copy given up, with what to do.
+- The Development template gives a new company the code pipeline as a tree (Development first, then Review, Security, Tests and the release, Architecture on request beside it), one Hotfix unit for urgent work in place of the turnkey team, and one Security read of the whole turn branch instead of one for each task; a function moves existing departments to it for the update, keeping what was changed by hand.
+- The file store spreads over the company's machines: each file is kept sealed on as many of them as the CEO set, two by default, one copy to a machine, so losing one machine loses no file. A server that ran the step before, with every file in its own store and no copy of record, takes those files as its own copies at its first rounds and gives them to the machines picked for them. On a server updated from 0.43 the leading server names a row by its file only once the file stands on as many machines as asked, whether or not they are online that minute; with one machine that is at once. A file the server lacks is asked of the machines that keep it and answers `503 file_away` while they are away; on a server with no other machine it answers `410 file_lost`. Migration `file_network` adds the column `net.files.wanted_at` and the tables `net.file_copies`, `net.file_targets`, `net.file_gives`, `net.file_settings` and `net.file_wants`; migration `file_store_area` adds the columns `machines.file_store_limit_bytes`, `machines.file_store_used_bytes`, `machines.files_disk_free` and `machines.files_disk_total`.
+- Which machines keep a file is picked for each file: the leading machine first where its area has room, then one off site, as one that reaches the server through the relay, then the one with the most of its area free. A machine away for up to a day keeps its files and gets the new ones once it is back; one away longer has its files copied to another, and lets them go when it comes back. A machine whose area is lowered or set to none, or that the CEO asks fewer copies of, lets a file go only after the machines that keep it are as many as asked; with no room elsewhere it keeps it, and Company settings says so. The leading machine keeps a file it is not picked for, as one a read brought, while it has room for it, at most 2 GB or a fifth of its free disk. A machine's word that it keeps a file counts only for a file the leading machine gave it whole, and only once it showed it keeps the bytes: it sends back the HMAC of four slices of its copy, at most 64 KB each, under a nonce the leading machine picked, and a copy that does not match stops counting and is fetched again. Copies of the leading machine and of data machines count at once. No copy goes, and no row is named for clearing, on the word of a machine that has not shown it. A file the leading machine lacks is asked back of two machines online that keep it, not of all. A file no record describes that a file's row, or one a merge refused and nobody has picked a side of yet, names is taken back only from a machine the leading machine asked for it within the last ten minutes, and only as long as that row says.
+- Operations' read-only SQL no longer reads a file's sha256 in `attachments`, as a hash names the file's content and would let a guess at a person's file be confirmed; the orchestrator still reads it.
+- Each machine keeps no more of the company's files than the area its owner gives them, 10 GiB unless set, and leaves a floor free on the disk `FILES_DIR` lies on: a tenth of it, at most 2 GiB. A file is placed on a machine only within what its area holds past what its files take there and what it is still to fetch, and only while its disk keeps the floor once those come; a machine's keeper checks both again before it takes a file, so an area set lower since it was picked is kept. Its keeper reports what its files take and the room of that disk, which a merge counts as bookkeeping, and the leading machine writes down what its own take.
+- The CEO, or the orchestrator for him, sets the days the store's backup keeps a file no row names, 30 unless set, from 1 to 3650, with `PATCH /api/company/file-store { backupKeepDays }`, alone or with the copies. A restore of a database backup keeps these days and the machine the backup is on, so it neither resets them nor leaves behind what only that machine keeps.
+- The CEO, or the orchestrator for him, puts files back from the store's backup with `POST /api/company/file-store/backup/restore`: one file as it was before its last change, or at a moment he names, or every file of the company as it was at a moment. A dry run (`dryRun: true`) first says what comes back, what cannot and why, and a digest; the restore itself names that digest and goes on only while it is still what the dry run showed. A file deleted since comes back with its row as it was, one overwritten since gets back the bytes it had, and files that came after the moment stay as they are. Each copy comes back only once it opens with the store key to bytes of its name; one kept on another machine is asked of it and comes back once that machine sent it, so the same restore is repeated then. Hiding a secret also takes out of the backup every earlier row and text of the files it changed, so no restore brings the secret back.
+- The file store has a backup of its own, apart from its live copies: every content a file's row names is copied into `FILES_DIR/store-backup` on a machine of the network other than the server, the last one live copies would go to, and kept there 30 days after no row names it any more, so a deleted or overwritten file can come back. With more machines than copies asked for, that machine keeps no live copy; with no other machine, the server keeps the backup beside its live store. It lets go of nothing a row or a refused merge still names, and of nothing while a database set aside may be merged back. The backup stays on its machine while that machine is away, and moves only once it keeps no files, after it gave back what only it kept. Its bytes count in that machine's area. Company settings' store state says where the backup is, whether that machine is apart and whether it is away, what it keeps, what is still to come to it, when it last took a file in and the earliest moment it reaches back to (migration `file_store_backup`).
+- A copy a machine kept as it was sealed before, in the format before (`HHFILE1`) or under another salt, comes back to the server when it is asked again: the server keeps it once it opens to its name, sealed again as its record says, so every machine keeps the same bytes of it.
+- A file the company's machines have no room for is refused with a 413 (`file_store_full`), and one only the server keeps for now, while what it keeps for other machines until they take it fills its room for that, with a 503 (`file_store_busy`) to send again later; the server keeps such files within a fifth of its free disk, at most 2 GiB and at least one task file and 64 MiB more, and never past its disk's floor. Telegram and assistants say why in each language. A server whose machines keep no files takes every file as before.
+- What the company keeps of files is at most what its machines hold of them kept as often as the CEO asked, each machine within its area and its disk's floor, as Company settings show it, and `TASK_FILES_MB` is a ceiling below that only where it is set; a server whose machines keep no files keeps `TASK_FILES_MB`, 2 GB unless set.
+- A restore of a database backup also keeps the copies the CEO set, from the database it replaces, and the area each machine gives the company's files, none included, so a restore neither fills a machine whose owner set less nor drops a limit.
+- A company with one machine keeps one copy of each file. An upload is answered after at most 10 seconds even when the machines picked for the file do not keep it yet, and at once when they are away.
+- Files on a task of no turn go 30 days after the task closed, and a test or work run's logs and files 30 days after the run ended, also on a task still open; a file an agent or a person put on a task under a name like a run's, such as `test-3-plan.md`, is no run's and stays. Migration `run_files` names its run on each run's file, and finds the files of earlier runs by their task, name, the turn that started the run and their time. On a server updated from 0.43 these two rules wait for the CEO's yes to the move, as the old column is still there until then.
+
 ## [0.44.4] - 2026-11-26
 
 ### Fixed

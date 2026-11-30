@@ -832,17 +832,22 @@ describe("a plan's share for tasks", () => {
     expect(await agentState(ctx, bruno.id)).toMatchObject({ budgetUntil: null });
   });
 
-  it.each(['head', 'orchestrator'] as const)('sends a %s turn with a task above the share', async kind => {
+  it('sends the orchestrator a turn with a task above the share', async () => {
     const r = await plan(0.85);
-    const agent = kind === 'head'
-      ? (await r.db.insert(agents).values({ companyId: r.companyId, kind: 'head', name: 'Hana', roleKey: 'DEV-HEAD', departmentId: r.dev.id, model: '', subscriptionId: r.bruno.subscriptionId }).returning())[0]!
-      : (await r.db.select().from(agents).where(eq(agents.kind, 'orchestrator')))[0]!;
-    const mine = kind === 'head'
-      ? await r.task(agent.id)
-      : (await createTask(r.ctx, { personId: (await r.db.select(idOnly(people)).from(people))[0]!.id }, { title: 'Checkout API', brief: '', body: '', departmentId: null, assigneeAgentId: agent.id })).task;
-    await wakeAll(r.ctx, [{ agentId: agent.id, taskId: mine.id, why: 'assigned' }]);
+    const [agent] = await r.db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    const mine = (await createTask(r.ctx, { personId: (await r.db.select(idOnly(people)).from(people))[0]!.id }, { title: 'Checkout API', brief: '', body: '', departmentId: null, assigneeAgentId: agent!.id })).task;
+    await wakeAll(r.ctx, [{ agentId: agent!.id, taskId: mine.id, why: 'assigned' }]);
     expect((await nextRun(r.builtin)).prompt).toContain('Checkout API');
-    expect(await r.db.select(only(jobs, 'status')).from(jobs).where(eq(jobs.agentId, agent.id))).toEqual([{ status: 'running' }]);
+    expect(await r.db.select(only(jobs, 'status')).from(jobs).where(eq(jobs.agentId, agent!.id))).toEqual([{ status: 'running' }]);
+  });
+
+  it("holds a head's task turn above the share, as a worker's", async () => {
+    const r = await plan(0.85);
+    const [head] = await r.db.insert(agents).values({ companyId: r.companyId, kind: 'head', name: 'Hana', roleKey: 'DEV-HEAD', departmentId: r.dev.id, model: '', subscriptionId: r.bruno.subscriptionId }).returning();
+    await wakeAll(r.ctx, [{ agentId: head!.id, taskId: (await r.task(head!.id)).id, why: 'assigned' }]);
+    await marked(r.builtin);
+    expect(await r.db.select(only(jobs, 'status')).from(jobs).where(eq(jobs.agentId, head!.id))).toEqual([{ status: 'queued' }]);
+    expect(await agentState(r.ctx, head!.id)).toMatchObject({ budgetUntil: r.resetsAt, held: { reason: 'budget' } });
   });
 });
 

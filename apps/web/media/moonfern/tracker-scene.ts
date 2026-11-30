@@ -57,7 +57,7 @@ const listTasks = MOONFERN_TASKS.map(task => task.number === 221 ? {
 /* Count the translated parts shown in each tracker view. A blank argument removes fixture data from a phrase. */
 function trackerWords(t: Messages, view: 'tasks' | 'board' | 'turns'): string[] {
   const { side, where, views, filters, statuses, list, board } = t.tracker;
-  const common = [...Object.values(side).filter((word): word is string => typeof word === 'string'), t.tracker.viewAs, t.tracker.viewAsSelf(''), t.tasks.search];
+  const common = [...Object.values(side).filter((word): word is string => typeof word === 'string'), t.tasks.search];
   if (view === 'turns') {
     const words = t.tasks.board;
     return [...common, where.turns, t.tasks.department, words.show, words.showReleases, words.showOutside, words.relsWhy, words.nextWhy,
@@ -123,7 +123,7 @@ export async function trackerFrames(browser: Browser, info: TestInfo, view: 'tas
             expect(Math.abs(box.x - body.x)).toBeLessThanOrEqual(1);
             expect(Math.abs(box.y - (nav.y + nav.height))).toBeLessThanOrEqual(1);
             expect(Math.abs(box.y + box.height - (body.y + body.height))).toBeLessThanOrEqual(1);
-            const top = await frame.locator('.tr-top :is(.tr-where, .tr-view-as, .tr-search)').evaluateAll(items =>
+            const top = await frame.locator('.tr-top :is(.tr-where, .tr-search)').evaluateAll(items =>
               items.map(item => { const box = item.getBoundingClientRect(); return box.top + box.height / 2; }));
             expect(Math.max(...top) - Math.min(...top)).toBeLessThanOrEqual(1);
           }
@@ -225,7 +225,8 @@ export async function assertTrackerEdges(page: Pick<Page, 'locator'>, width: num
   const [card, body, footer] = await Promise.all([last.boundingBox(), tracker.boundingBox(), version.boundingBox()]);
   expect(card!.y).toBeGreaterThanOrEqual(body!.y);
   expect(Math.abs(card!.y + card!.height - (body!.y + body!.height))).toBeLessThanOrEqual(1);
-  expect(card!.y + card!.height).toBeLessThanOrEqual(footer!.y + 1);
+  const beside = card!.x + card!.width <= footer!.x || footer!.x + footer!.width <= card!.x;
+  if (!beside) expect(card!.y + card!.height).toBeLessThanOrEqual(footer!.y + 1);
 }
 
 async function expectOneLine(label: Locator): Promise<void> {

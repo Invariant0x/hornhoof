@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agentChanges, agentEvents, agents, companies, departments, jobs, requests, tasks } from '../src/db/schema.js';
+import { agentChanges, agentEvents, agentFallbacks, agents, companies, departments, jobs, notebookNotes, requests, subscriptions, tasks } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
 import { leadSweeps, minuteRound, timerTick } from '../src/modules/agents/timers.js';
 import { agentState, insertTurn, onAgent } from '../src/modules/conversation/queue.js';
@@ -123,6 +123,33 @@ describe('timers', () => {
     const [walt] = await db.select().from(agents).where(eq(agents.id, hired.json().hired[0] as string));
     expect([walt!.timerMinutes, walt!.timerOrder, walt!.timerForWork]).toEqual([10, role.timer!.order, true]);
     expect(walt!.timerAt).toEqual(hiredAt);
+  });
+
+  it('schedules one Operations review when an existing work wait meets a fallback assignment', async () => {
+    const { app, db, ceo, wandaId, orchestrator } = await company();
+    await patch(app, ceo, wandaId, { timer: { minutes: 10, order: 'Review changed waits.', forWork: true } });
+    const [watcher] = await db.update(agents).set({ roleKey: 'OPS-WATCH' }).where(eq(agents.id, wandaId)).returning();
+    const at = (minutes: number) => new Date(watcher!.timerAt!.getTime() + minutes * MIN);
+    const [active] = await db.select().from(subscriptions).where(eq(subscriptions.id, orchestrator.subscriptionId!));
+    const [home] = await db.insert(subscriptions).values({ companyId: orchestrator.companyId, label: 'Primary', provider: 'claude', kind: 'personal', status: 'ready', ownerPersonId: active!.ownerPersonId }).returning();
+    await db.insert(tasks).values({ companyId: orchestrator.companyId, number: 802, title: 'Prepare a brief', status: 'working', assigneeAgentId: orchestrator.id,
+      updatedAt: at(-5), externalWait: { reason: 'Wait for plan access', work: true, since: at(-5).toISOString(), until: at(120).toISOString() } });
+    await db.insert(agentFallbacks).values({ agentId: orchestrator.id, companyId: orchestrator.companyId, homeSubscriptionId: home!.id, homeModel: 'standard',
+      subscriptionId: active!.id, createdAt: at(2) });
+    expect(await timerTick(app.ctx, at(10))).toBe(1);
+    await db.update(jobs).set({ status: 'done', finishedAt: at(11) }).where(eq(jobs.agentId, wandaId));
+    expect(await timerTick(app.ctx, at(20))).toBe(0);
+  });
+
+  it('runs one Operations review for changed notebook rules even in an otherwise quiet company', async () => {
+    const { app, db, ceo, wandaId, orchestrator } = await company();
+    await patch(app, ceo, wandaId, { timer: { minutes: 10, order: 'Review changed rules.', forWork: true } });
+    const [collector] = await db.update(agents).set({ roleKey: 'OPS-BUGS' }).where(eq(agents.id, wandaId)).returning();
+    const at = (minutes: number) => new Date(collector!.timerAt!.getTime() + minutes * MIN);
+    await db.insert(notebookNotes).values({ companyId: orchestrator.companyId, number: 1, text: 'Use the new process.', updatedAt: at(2) });
+    expect(await timerTick(app.ctx, at(10))).toBe(1);
+    await db.update(jobs).set({ status: 'done', finishedAt: at(11) }).where(eq(jobs.agentId, wandaId));
+    expect(await timerTick(app.ctx, at(20))).toBe(0);
   });
 
   it('skips the round of a timer for work while nothing is open or failed since the last one, and counts from the skip', async () => {
@@ -626,18 +653,28 @@ describe('timers', () => {
 
 describe('the sweeps of a leading app', () => {
   const EVERY_MS = 1000;
+
+  function deferred() {
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  }
   /* Sweeps that stay running until the test ends them, and how many of each kind started. */
   function sweeps() {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     const started = { entry: 0, tick: 0 };
-    let end: () => void = () => undefined;
+    const pending: (() => void)[] = [];
     const running = (kind: keyof typeof started) => () => {
       started[kind]++;
-      return new Promise<void>(done => (end = done));
+      return new Promise<void>(done => pending.push(done));
     };
     const stalled: number[] = [];
-    return { started, stalled, endSweep: () => end(), ...leadSweeps(running('entry'), running('tick'), EVERY_MS, ticks => stalled.push(ticks)) };
+    return { started, stalled, endSweep: (index = 0) => pending.splice(index, 1)[0]!(), ...leadSweeps(running('entry'), running('tick'), EVERY_MS, ticks => stalled.push(ticks)) };
   }
   /* Tells whether a promise has ended by now, after everything already due has run. */
   async function ended(promise: Promise<unknown>): Promise<boolean> {
@@ -655,6 +692,41 @@ describe('the sweeps of a leading app', () => {
     expect(await ended(leaving)).toBe(false);
     endSweep();
     expect(await ended(leaving)).toBe(true);
+  });
+
+  it.each(['entry', 'round'])('waits for a %s sweep that asks to leave as it starts', async kind => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const sweep = deferred();
+    let leaving!: Promise<void>;
+    const asksToLeave = vi.fn(() => {
+      leaving = leave();
+      return sweep.promise;
+    });
+    const round = vi.fn(kind === 'round' ? asksToLeave : async () => {});
+    const { enter, leave } = leadSweeps(kind === 'entry' ? asksToLeave : async () => {}, round, EVERY_MS);
+    enter();
+    if (kind === 'round') await vi.advanceTimersByTimeAsync(EVERY_MS);
+    expect(await ended(leaving)).toBe(false);
+    await vi.advanceTimersByTimeAsync(5 * EVERY_MS);
+    expect(round).toHaveBeenCalledTimes(kind === 'round' ? 1 : 0);
+    sweep.resolve();
+    await leaving;
+  });
+
+  it('does not start a replacement if the stall handler asks to leave', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const entry = deferred();
+    const round = vi.fn(async () => {});
+    let leaving!: Promise<void>;
+    const { enter, leave } = leadSweeps(() => entry.promise, round, EVERY_MS, () => { leaving = leave(); });
+    enter();
+    await vi.advanceTimersByTimeAsync(5 * EVERY_MS);
+    expect(await ended(leaving)).toBe(false);
+    expect(round).not.toHaveBeenCalled();
+    entry.resolve();
+    await leaving;
   });
 
   it('starts no round over the sweeps of the way in', async () => {
@@ -682,25 +754,59 @@ describe('the sweeps of a leading app', () => {
     expect(await ended(leaving)).toBe(true);
   });
 
-  it('gives up waiting for a round that has not ended after five ticks, says so once, and goes on with the next', async () => {
+  it('starts a replacement after five ticks but waits for both rounds before leaving', async () => {
     const { started, stalled, endSweep, enter, leave } = sweeps();
     enter();
     endSweep();
     await vi.advanceTimersByTimeAsync(EVERY_MS);
     expect(started.tick).toBe(1);
-    /* That round never ends. Four ticks find it running and start nothing. */
+    /* Four ticks find the round still running and start nothing. */
     await vi.advanceTimersByTimeAsync(4 * EVERY_MS);
     expect(started.tick).toBe(1);
     expect(stalled).toEqual([]);
     await vi.advanceTimersByTimeAsync(EVERY_MS);
     expect(stalled).toEqual([5]);
     expect(started.tick).toBe(2);
-    /* Leaving waits for the round that runs now, and no longer for the one given up. */
     const leaving = leave();
     expect(await ended(leaving)).toBe(false);
+    endSweep(1);
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * EVERY_MS);
+    expect(await ended(leaving)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
     endSweep();
     expect(await ended(leaving)).toBe(true);
     expect(stalled).toEqual([5]);
+  });
+
+  it('waits for older work even when the replacement fails during shutdown', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const older = deferred();
+    const replacement = deferred();
+    const failure = new Error('replacement failed');
+    const { enter, leave } = leadSweeps(() => older.promise, () => replacement.promise, EVERY_MS);
+    enter();
+    await vi.advanceTimersByTimeAsync(5 * EVERY_MS);
+    const outcome = leave().catch((error: unknown) => error);
+    replacement.reject(failure);
+    expect(await ended(outcome)).toBe(false);
+    older.resolve();
+    expect(await outcome).toBe(failure);
+  });
+
+  it('remembers a failed sweep until the next lead stay', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const first = deferred();
+    const failure = new Error('entry failed');
+    const entry = vi.fn(async () => {}).mockReturnValueOnce(first.promise);
+    const { enter, leave } = leadSweeps(entry, async () => {}, EVERY_MS);
+    enter();
+    first.reject(failure);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(leave()).rejects.toBe(failure);
+    enter();
+    await expect(leave()).resolves.toBeUndefined();
   });
 
   it('starts no round once it has left', async () => {

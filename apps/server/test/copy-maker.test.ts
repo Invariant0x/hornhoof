@@ -651,6 +651,15 @@ describe('the maker of a copy', () => {
     expect(s.kept()).toMatchObject({ attempt: 2, database: 'hornhoof_next', old: { attempt: 1 } });
   });
 
+  it('detects an older physical database even if the saved copy record matches the leader', async () => {
+    const s = stand();
+    const maker = await following(s);
+    s.databases.get('hornhoof')!.migrations = 98;
+    await maker.tick({ ...ORDER, migrations: 108 });
+    expect(s.kept()).toMatchObject({ phase:'detach', old:{ migrations:98 } });
+    expect(maker.report()?.state).not.toBe('ready');
+  });
+
   it('remakes after a migration', async () => {
     const s = stand();
     const maker = await following(s);
@@ -916,7 +925,7 @@ describe('the maker of a copy', () => {
   it('joins a slot with no copy of the data', async () => {
     /* As a machine that handed the server over starts to follow: its database holds everything, and no passfile. */
     const s = stand();
-    Object.assign(s.databases.get('hornhoof')!, { tables: true, led: true, handed: true, pulse: '2026-11-11T11:59:59.000Z' });
+    Object.assign(s.databases.get('hornhoof')!, { tables: true, led: true, handed: true, migrations: 109, pulse: '2026-11-11T11:59:59.000Z' });
     const slot = 'copy_99bb2233aabbccdd_1';
     writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ attempt: 1, database: 'hornhoof', phase: 'join', slot, leader: B_ID }));
     const maker = s.maker();
@@ -1267,6 +1276,10 @@ describe('the maker of a copy', () => {
     expect(last.request()).toBeNull();
     expect(parked.mode()).toBe('off');
     expect(parked.report()).toMatchObject({ state: 'stopped', error: 'apply', gaveUp: { attempts: 4 } });
+    /* It is off from the moment it is parked, and reads its old copy again once it is asked for by hand. */
+    await parked.tick({ ...ORDER, retry: true });
+    expect(last.kept()).toMatchObject({ phase: 'schema', given: 0, parked: null, old: { attempt: 1 } });
+    expect(parked.mode()).toBe('read');
     /* One that was whole for an hour first starts the count over, and is remade at once. */
     const stable = stand();
     await (await following(stable)).stop();
@@ -1274,6 +1287,77 @@ describe('the maker of a copy', () => {
     const fresh = stable.maker();
     await fresh.tick({ ...ORDER, slot: 'lost' });
     expect(stable.kept()).toMatchObject({ attempt: 2, phase: 'detach', given: 1, notBefore: null });
+  });
+
+  it('makes a copy that was given up again only when the CEO asks for it by hand', async () => {
+    const s = stand();
+    s.leader.live = true;
+    s.leader.breaks = true;
+    const maker = s.maker();
+    await maker.tick(FIRST);
+    s.loaded();
+    await until(s, maker, 'sync');
+    await run(s, maker, 6 * 3600, () => s.kept().phase === 'parked');
+    expect(s.kept()).toMatchObject({ attempt: 5, phase: 'parked', given: 4 });
+    /* Applies hold again; a copy given up still waits for the word, however long it has stood. */
+    s.leader.breaks = false;
+    s.later(72 * 3600_000);
+    for (let n = 0; n < 5; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations });
+    expect(s.kept()).toMatchObject({ phase: 'parked' });
+    expect(s.request()).toBeNull();
+    /* The word: the next attempt begins in the empty database, with the count starting over, under the number it was given. */
+    await maker.tick({ ...ORDER, migrations: s.leader.migrations, retry: true });
+    expect(s.kept()).toMatchObject({ attempt: 5, phase: 'schema', given: 0, cuts: 0, parked: null });
+    expect(maker.report()).toMatchObject({ state: 'making', name: 'copy_99bb2233aabbccdd_5' });
+    expect(maker.report()?.gaveUp).toBeUndefined();
+    await run(s, maker, 3 * 3600, () => maker.report()?.state === 'ready');
+    expect(maker.report()).toMatchObject({ state: 'ready', name: 'copy_99bb2233aabbccdd_5' });
+    /* A word that comes again after the copy was made is no word for a copy that is not given up. */
+    await maker.tick({ ...ORDER, migrations: s.leader.migrations, retry: true });
+    expect(maker.report()).toMatchObject({ state: 'ready' });
+  });
+
+  it.each(['slow', 'late'] as const)('makes no copy over a path the leader measured %s for it, and goes on by itself when the path is mended', async weak => {
+    const s = stand();
+    s.leader.live = true;
+    const maker = s.maker();
+    await maker.tick(FIRST);
+    s.loaded();
+    await until(s, maker, 'sync');
+    expect(s.leader.slots.size).toBeGreaterThan(0);
+    /* The slots of what was made go with it, and no attempt is counted given up. */
+    await maker.tick({ ...ORDER, migrations: s.leader.migrations, weak });
+    for (let n = 0; n < 4; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations, weak });
+    expect(s.kept()).toMatchObject({ attempt: 2, phase: 'parked', given: 0, parked: { why: weak, attempts: 0 } });
+    expect([...s.leader.slots]).toEqual([]);
+    expect(maker.report()).toMatchObject({ state: 'stopped', error: 'apply', gaveUp: { why: weak } });
+    expect(s.request()).toBeNull();
+    /* The path stays weak: nothing is made, however long. */
+    s.later(24 * 3600_000);
+    for (let n = 0; n < 5; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations, weak });
+    expect(s.kept()).toMatchObject({ phase: 'parked' });
+    expect(s.request()).toBeNull();
+    /* The leader no longer says so: the copy is made. */
+    await maker.tick({ ...ORDER, migrations: s.leader.migrations });
+    expect(s.kept()).toMatchObject({ attempt: 2, phase: 'schema', parked: null, given: 0 });
+    await run(s, maker, 3 * 3600, () => maker.report()?.state === 'ready');
+    expect(maker.report()).toMatchObject({ state: 'ready', name: 'copy_99bb2233aabbccdd_2' });
+  });
+
+  it('keeps a copy that is whole over a path measured weak, and parks one that is being made again beside it', async () => {
+    const s = stand();
+    const maker = await following(s);
+    await maker.tick({ ...ORDER, weak: 'slow' });
+    expect(s.kept()).toMatchObject({ attempt: 1, phase: 'ready', parked: null });
+    expect(maker.report()).toMatchObject({ state: 'ready' });
+    await maker.tick({ ...ORDER, slot: 'lost' });
+    await until(s, maker, 'schema');
+    await maker.tick({ ...ORDER, weak: 'slow' });
+    expect(s.kept()).toMatchObject({ phase: 'drop', parked: { why: 'slow' }, old: { attempt: 1 } });
+    await maker.tick({ ...ORDER, weak: 'slow' });
+    expect(s.kept()).toMatchObject({ phase: 'parked' });
+    /* Parked, the old copy no longer changes: its app reads nothing until the copy is asked for again. */
+    expect(maker.mode()).toBe('off');
   });
 
   it('leaves a copy that is whole and follows alone: no cut, no attempt, no wait', async () => {

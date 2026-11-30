@@ -436,9 +436,9 @@ describe('AgentCard', () => {
   });
 
   it.each([
-    ['en', 'Limits', 'Unknown, last data from 09:44 PM'],
-    ['ru', 'Лимиты', 'Неизвестно, последние данные от 21:44'],
-  ])('shows stale Antigravity limits as unknown in the agent card in %s', async (language, heading, words) => {
+    ['en', 'Limits', '100%used16 min ago'],
+    ['ru', 'Лимиты', '100%использовано16 мин назад'],
+  ])('shows stale Antigravity limits as their last share with its age in the agent card in %s', async (language, heading, words) => {
     localStorage.setItem('hh-lang', language);
     vi.setSystemTime(new Date('2026-11-04T22:00:00.000Z'));
     onTestFinished(() => { localStorage.removeItem('hh-lang'); });

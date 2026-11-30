@@ -54,6 +54,7 @@ import { setupRoutes } from './modules/setup/routes.js';
 import { subscriptionRoutes } from './modules/subscriptions/routes.js';
 import { signinRoutes } from './modules/subscriptions/signin.js';
 import { loadTemplates, type Templates } from './modules/templates/load.js';
+import { companyMcpRoutes } from './modules/mcp-servers/routes.js';
 import { mcpRoutes } from './modules/tools/mcp.js';
 import { UpdateCheck } from './modules/updates/check.js';
 import { UpdaterControl } from './modules/updates/control.js';
@@ -68,6 +69,9 @@ import { replicationOf, type Replication } from './modules/copies/slots.js';
 import { Merger } from './modules/merge/merger.js';
 import { mergeRoutes } from './modules/merge/routes.js';
 import { backupRoutes } from './modules/backups/routes.js';
+import { fileNetworkRoutes } from './modules/files/network.js';
+import { backupRestoreRoutes } from './modules/files/backup-restore.js';
+import { fileCopiesRoutes } from './modules/files/copies.js';
 import { fileMoveRoutes } from './modules/files/move.js';
 import { Computers } from './modules/computer/access.js';
 import { computerRoutes } from './modules/computer/routes.js';
@@ -167,7 +171,7 @@ export type Ctx = Deps & {
   totalLoss: TotalLoss;
   /* The merges of the databases that came back. */
   merger: Merger;
-  /* The company's files: kept by their sha256 in the store on this server's disk. */
+  /* The company's files: kept by their sha256 in the store of this machine and of the machines that hold them. */
   files: Files;
   /* The numbering of the machines that may hold the company's data. */
   ranking: Ranking;
@@ -404,11 +408,6 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   ctx.mode.whenLead(() => nameBuiltinWork(ctx).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, "Could not name the built-in node's earlier work as this machine's.")), () => undefined);
   ctx.mode.whenLead(() => joinServerMachines(ctx.db, ctx.config).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not join existing server and node machine rows.')), () => undefined);
   ctx.mode.whenLead(() => ctx.updates.start(), () => ctx.updates.stop());
-  /* The heads' bots listen only while this app leads: a message one takes is written down, and two apps asking
-     Telegram for the same bot's messages would take them from each other. A bot stops before the database and the
-     nodes go, so a message it is taking reaches its agent first. */
-  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
-  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What Hornhoof does for assistants writes what it collects, so it runs only while this app leads, as the heads' bots
      do. */
   ctx.mode.whenLead(() => ctx.assistants.start(), () => ctx.assistants.stop());
@@ -430,6 +429,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     await ctx.totalLoss.tidy().catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not clear what was sent for a recovery.'));
   };
   ctx.mode.whenLead(settleRestore, () => clearTimeout(carryTimer));
+  /* The heads' bots listen only while this app leads, after a restore has marked the database it set aside. */
+  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
+  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What the databases that came back hold is brought back while this app leads, a look a minute. */
   ctx.mode.whenLead(() => ctx.merger.start(), () => ctx.merger.stop());
   /* On a machine that just took the server over, the orchestrator hears of it once and tells the CEO. */
@@ -501,6 +503,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   jobRoutes(app, ctx);
   streamRoutes(app, ctx);
   mcpRoutes(app, ctx);
+  companyMcpRoutes(app, ctx);
   conversationRoutes(app, ctx);
   notebookRoutes(app, ctx);
   briefingRoutes(app, ctx);
@@ -529,7 +532,10 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   copiesRoutes(app, ctx);
   keyRoutes(app, ctx);
   backupRoutes(app, ctx);
+  fileNetworkRoutes(app, ctx);
   fileMoveRoutes(app, ctx);
+  fileCopiesRoutes(app, ctx);
+  backupRestoreRoutes(app, ctx);
   totalLossRoutes(app, ctx);
   mergeRoutes(app, ctx);
   challengeRoutes(app, ctx.challenges);

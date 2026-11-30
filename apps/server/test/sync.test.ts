@@ -35,7 +35,7 @@ function catalogOf() {
       state.setting = null;
     },
     checkpoint: async () => void state.did.push('checkpoint'),
-    pulse: async () => void (state.pulses += 1),
+    pulse: async () => { state.pulses++; return state.position; },
     moveTarget: async () => ((state.targetAsked += 1), state.target),
   };
   return { state, catalog };
@@ -142,6 +142,11 @@ describe('the sync controller', () => {
     /* It beat the pulse meanwhile, about once a second, and never faster. */
     expect(s.state.pulses).toBeGreaterThan(30);
     expect(s.state.pulses).toBeLessThan(45);
+    await s.look(1000);
+    expect(s.controller.replicationProof(C.networkId)).toMatchObject({ lsn: s.state.position, epoch: 2, generation: s.record()!.generation });
+    expect(s.controller.replicationProof('another-copy')).toBeUndefined();
+    s.clock.now += 6000;
+    expect(s.controller.replicationProof(C.networkId)).toBeUndefined();
   });
 
   it('prefers a numbered copy to one being handed over', async () => {

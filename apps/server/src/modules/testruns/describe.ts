@@ -150,7 +150,7 @@ async function checkedSnapshot(run: Run, value: EnvironmentDescription): Promise
 
 function descriptionError(error: unknown): EnvironmentProblem {
   if (error instanceof DescriptionMismatch) return { code: 'description_mismatch', detail: error.message };
-  if (hasCode(error, '25P04')) return { code: 'transaction_timeout', detail: 'The database ended the environment description lookup or save at its 5 s transaction limit.' };
+  if (hasCode(error, '25P04')) return { code: 'transaction_timeout', detail: 'The database ended the environment description lookup or save at its 15 s transaction limit.' };
   return { code: 'save_failed', detail: 'The server could not prepare or save the environment description.' };
 }
 async function assignedDescription(ctx: Ctx, id: NodeIdentity, message: TestsDescribed): Promise<Run | undefined> {

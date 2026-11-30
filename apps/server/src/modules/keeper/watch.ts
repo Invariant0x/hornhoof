@@ -9,7 +9,7 @@ import { reasonOf, writePrivately } from './machine-keys.js';
 import { readNote } from './notes.js';
 import { TermShape } from './sql-words.js';
 import type { Taking } from './switch-step.js';
-import { above, nextWatchStep, nextWindow, NO_WINDOW, promiseAnswer, SILENT_MS, TAKE_MS, type Poll, type WatchSample, type Window } from './takeover-step.js';
+import { above, nextWatchStep, nextWindow, NO_WINDOW, promiseAnswer, SILENT_MS, SYNC_BEAT_MS, TAKE_MS, type Poll, type WatchSample, type Window } from './takeover-step.js';
 import { Ticker } from './ticker.js';
 
 /* The watch a machine that keeps a copy holds over the machine it follows. Each second it looks at the company's name
@@ -59,6 +59,8 @@ export type WatcherOptions = {
   leader: () => { networkId: string } | null;
   /* Whether its copy holds every table and its database never led. */
   ready: () => boolean;
+  /* Consult the candidate database only when all relay and lease checks would allow a takeover. */
+  verify: (minimumLsn: string) => Promise<void>;
   /* Whether an update promise or a planned switch's offer holds: nothing is watched meanwhile. */
   holds: () => boolean;
   /* How far its copy's changes reach, as a time. */
@@ -87,7 +89,7 @@ export class Watcher {
   private lastBeat: number | null = null;
   private polledAt: number | null = null;
   private linkAnswered: number | null = null;
-  private syncBeat: number | null = null;
+  private syncProof: { from: string; term: Term; at: number; lsn: string; epoch: number; generation: number } | null = null;
   private asked = false;
   private decided = false;
   /* Whether hornhoof.org answered the last look at it; null before the first. */
@@ -204,14 +206,34 @@ export class Watcher {
       this.generation = poll.route.generation;
       this.record = poll.route.sync;
     }
-    if (last && last.beat.stance.kind === 'lead' && last.beat.stance.lease === 'normal' && last.beat.stance.sync === opts.self.networkId) this.syncBeat = Math.max(this.syncBeat ?? -Infinity, last.at);
+    if (last && leader && last.beat.stance.kind === 'lead') {
+      const stance = last.beat.stance;
+      this.syncProof = stance.lease === 'normal' && stance.sync === opts.self.networkId && stance.checkpoint
+        ? { ...stance.checkpoint, term: stance.term, from: leader.networkId, at: last.at } : null;
+    }
+    const proof = this.syncProof;
+    const syncBeat = proof && proof.from === leader?.networkId && this.term && proof.term.number === this.term.number && proof.term.machine === this.term.machine && proof.term.split === this.term.split &&
+      proof.generation === this.record?.generation && proof.epoch === this.record.epoch ? proof.at : null;
     if (leader && asking) void this.probe(leader.networkId);
     const now = this.clocks();
     const sample: WatchSample = {
       now: now.mono, started: this.started, window: this.window, held: this.held, leader: leader?.networkId ?? null, heard: this.lastBeat, linkAnswered: this.linkAnswered,
-      syncBeat: this.syncBeat, record: this.record, routeGeneration: this.generation, self: opts.self.networkId, ready: opts.ready(), holds: opts.holds(), ceo: opts.ceo(),
+      syncBeat, record: this.record, routeGeneration: this.generation, self: opts.self.networkId, ready: opts.ready(), holds: opts.holds(), ceo: opts.ceo(),
     };
-    const { action } = nextWatchStep(sample, this.asked);
+    let { action } = nextWatchStep(sample, this.asked);
+    if (action.do === 'take' && action.kind === 'takeover' && proof) {
+      const followed = this.term;
+      this.decided = true;
+      try { await opts.verify(proof.lsn); }
+      catch (err) {
+        if (!this.asked) opts.log(`Automatic takeover refused: ${reasonOf(err)}`);
+        action = nextWatchStep({ ...sample, syncBeat: null }, this.asked).action;
+      } finally { this.decided = false; }
+      const latest = opts.beats.last(proof.from);
+      if (this.ticks.stopped || this.term !== followed || opts.holds() || !opts.ready() || opts.leader()?.networkId !== proof.from ||
+          (latest && latest !== last && latest.at > (last?.at ?? -Infinity)) || this.linkAnswered !== sample.linkAnswered ||
+          this.clocks().mono - proof.at >= SYNC_BEAT_MS) return;
+    }
     if (action.do === 'ask' || action.do === 'unask') {
       this.asked = action.do === 'ask';
       opts.log(this.asked ? 'This copy may lack changes; asking the CEO.' : 'The question is gone.');
@@ -223,7 +245,7 @@ export class Watcher {
     try {
       await opts.take({
         switch: randomUUID(), from: { networkId: leader.networkId }, term: this.highest(leader.networkId), at: now.wall, deadline: now.wall + TAKE_MS, phase: 'go',
-        w: null, copies: null, slots: null, why: null, kind: action.kind,
+        w: null, copies: null, slots: null, why: null, kind: action.kind, ...(action.kind === 'takeover' && proof ? { minimumLsn: proof.lsn } : {}),
         heard: this.lastBeat === null ? null : now.wall - (now.mono - this.lastBeat), reach: opts.reach(), full: last?.beat.full ?? false, generation: this.generation ?? undefined,
       });
     } catch (err) {

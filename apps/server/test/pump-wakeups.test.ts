@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agentEvents, agents, jobs, subscriptions } from '../src/db/schema.js';
+import { agentEvents, agents, jobs, people, subscriptions } from '../src/db/schema.js';
+import { onSubscription } from '../src/modules/conversation/line.js';
 import { agentState, pump } from '../src/modules/conversation/queue.js';
 import { createTask } from '../src/modules/tasks/engine.js';
 import { routeOf, routeSnapshot } from '../src/modules/tasks/echelons-store.js';
@@ -25,8 +26,9 @@ async function line(plan: 'limit' | 'spent' | 'free' = 'limit') {
   if (plan === 'limit') await c.db.update(subscriptions).set({ limits: { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt }] }, limitsUpdatedAt: new Date() }).where(eq(subscriptions.id, c.sub.id));
   if (plan === 'spent') await c.db.update(subscriptions).set({ budget: 50, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.8, resetsAt }] }, limitsUpdatedAt: new Date() }).where(eq(subscriptions.id, c.sub.id));
   const { task } = await createTask(c.ctx, { agentId: c.head.id }, { title: 'Checkout', brief: '', body: '', departmentId: c.dev.id, assigneeAgentId: c.agent.id, executor: true });
-  const waiting = async (at: Date, options: { task?: boolean; prompt?: string; report?: boolean } = {}) => {
-    const [job] = await c.db.insert(jobs).values({ companyId: c.companyId, subscriptionId: c.sub.id, agentId: c.agent.id, kind: 'conversation', prompt: options.prompt ?? 'Go on.', taskId: options.task ? task.id : null, timeoutMs: 1000, status: 'queued', notBefore: at }).returning();
+  /* by: a person whose own words the turn brings, which still go past the share set for tasks. */
+  const waiting = async (at: Date, options: { task?: boolean; prompt?: string; report?: boolean; by?: string } = {}) => {
+    const [job] = await c.db.insert(jobs).values({ companyId: c.companyId, subscriptionId: c.sub.id, agentId: c.agent.id, kind: 'conversation', prompt: options.prompt ?? 'Go on.', taskId: options.task ? task.id : null, createdBy: options.by ?? null, timeoutMs: 1000, status: 'queued', notBefore: at }).returning();
     if (options.task) {
       const route = routeSnapshot(await routeOf(c.db, task), task.assigneeAgentId);
       await c.db.insert(agentEvents).values({ companyId: c.companyId, agentId: c.agent.id, jobId: job!.id, kind: 'message',
@@ -40,7 +42,8 @@ async function line(plan: 'limit' | 'spent' | 'free' = 'limit') {
   const timer = vi.spyOn(globalThis, 'setTimeout');
   const delays = () => timer.mock.calls.map(([, ms]) => ms ?? 0);
   const planned = () => delays().filter(ms => ms > MIN);
-  return { ...c, waiting, delays, planned, resetsAt };
+  const [person] = await c.db.select().from(people).where(eq(people.companyId, c.companyId)).limit(1);
+  return { ...c, waiting, delays, planned, resetsAt, person: person! };
 }
 
 const inAnHour = (ms: number | undefined) => {
@@ -69,7 +72,7 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
 
   it('keeps the wake at the reset when a turn that may go waits longer than the limit', async () => {
     const c = await line('spent');
-    await c.waiting(new Date(Date.now() + 2 * HOUR), { report: true });
+    await c.waiting(new Date(Date.now() + 2 * HOUR), { report: true, by: c.person.id });
     await pump(c.ctx, c.agent.id);
     expect(c.planned()).toHaveLength(1);
     inAnHour(c.planned()[0]);
@@ -77,7 +80,7 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
 
   it('wakes for a turn that may go before the reset, and sets the wake at the reset again after it', async () => {
     const c = await line('spent');
-    const soon = await c.waiting(new Date(Date.now() + 10 * MIN), { report: true });
+    const soon = await c.waiting(new Date(Date.now() + 10 * MIN), { report: true, by: c.person.id });
     await pump(c.ctx, c.agent.id);
     inAnHour(c.planned().at(0));
     const wake = c.planned().at(-1)!;
@@ -133,6 +136,29 @@ describe('the line of an agent whose waiting turn may not go out now', () => {
     expect(await c.turnsOf(c.watcher.id)).toHaveLength(1);
     expect(await c.jobOf(first.id)).toMatchObject({ status: 'failed', error: 'cancelled' });
     expect(await c.jobOf(second.id)).toMatchObject({ status: 'queued' });
+  });
+
+  it('sends an already queued Operations notice after the outer dispatch rejects', async () => {
+    const c = await line('spent');
+    /* Operations works on a plan of its own: past the share of Bruno's plan its own turns would wait too. */
+    const [own] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'openai_api', kind: 'api_key', targetKind: 'any', label: 'Operations key', status: 'ready', ownerPersonId: c.sub.ownerPersonId }).returning();
+    await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.watcher.id));
+    const held = await c.waiting(new Date(Date.now() - 1000), { task: true });
+    await c.db.update(jobs).set({ createdAt: new Date(Date.now() - 11 * MIN) }).where(eq(jobs.id, held.id));
+    const failure = new Error('The dispatch failed after storing the notice.');
+    const notifyHold = c.ctx.conversationEffects.notifyHold;
+    vi.spyOn(c.ctx.conversationEffects, 'notifyHold').mockImplementationOnce(async (...args) => {
+      await notifyHold(...args);
+      throw failure;
+    });
+
+    await expect(pump(c.ctx, c.agent.id)).rejects.toBe(failure);
+    await onSubscription(c.ctx, own!.id, () => Promise.resolve());
+
+    expect(await c.turnsOf(c.watcher.id)).toEqual([
+      expect.objectContaining({ status: 'running', prompt: expect.stringContaining('share set for tasks') }),
+    ]);
+    expect(await c.jobOf(held.id)).toMatchObject({ status: 'queued' });
   });
 
   it('tells Operations of a hold once while its reset moves by milliseconds only, and again once it moves by minutes', async () => {

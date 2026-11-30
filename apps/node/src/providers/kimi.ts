@@ -93,6 +93,17 @@ export function kimiContextSize(config: string, model: string | null): number | 
   return Number.isInteger(size) && size > 0 ? size : null;
 }
 
+/* Kimi Code takes its prompt only in --prompt, and Linux holds one argument to 128 KiB: a longer prompt never started
+   (spawn E2BIG). Such a prompt waits in a file of the agent's folder, for this run alone, which the argument names. */
+export const KIMI_PROMPT_ARG_BYTES = 100 * 1024;
+
+function promptArg(input: RunInput, user: JobUser | null): { prompt: string; file: string | null } {
+  if (Buffer.byteLength(input.prompt) <= KIMI_PROMPT_ARG_BYTES) return { prompt: input.prompt, file: null };
+  const file = join(input.workDir, '.hh-prompt.md');
+  writePrivate(file, input.prompt, user);
+  return { prompt: `Your message is too long for the command line, so it is in the file ${file}. Read that whole file and act on it as your message.`, file };
+}
+
 /* Kimi Code reads what it is told from the folder it works in. */
 function tellKimi(input: RunInput, instructions: string, user: JobUser | null): void {
   const { file } = toldPlace('kimi', input);
@@ -146,7 +157,8 @@ export function kimiAdapter({ home, tools, bin = join(tools, 'bin', 'kimi'), use
   };
 
   async function runKimi(input: RunInput, once: boolean): Promise<RunResult> {
-    const args = [...(once ? ['--print'] : []), `--prompt=${input.prompt}`, '--output-format', 'stream-json'];
+    const told = promptArg(input, user);
+    const args = [...(once ? ['--print'] : []), `--prompt=${told.prompt}`, '--output-format', 'stream-json'];
     if (input.sessionId) args.push('--session', input.sessionId);
     if (input.model) args.push('-m', input.model);
 
@@ -176,6 +188,8 @@ export function kimiAdapter({ home, tools, bin = join(tools, 'bin', 'kimi'), use
         if (typeof id === 'string') sessionId = id;
         if (ev.role === 'assistant') answer = textOf(ev.content) || answer;
       },
+    }).finally(() => {
+      if (told.file) rmSync(told.file, { force: true });
     });
 
     const ended = withProgramExit(done.output, done);

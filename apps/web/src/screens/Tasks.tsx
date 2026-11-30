@@ -1,3 +1,4 @@
+import { TASK_PRIORITIES } from '@hornhoof/protocol';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n';
 import { mapPeople, useOrg } from '../org';
@@ -10,12 +11,12 @@ import { CEO_DECIDES, DecidedByNote } from '../ui/DecidedBy';
 import { Field } from '../ui/Field';
 import { programOf, TrackerIcon } from '../ui/icons';
 import { DepartmentMark, PersonMark } from '../ui/TrackerMarks';
-import { shownLoadFailure, useLoadFailure, useUpdateSaysIt } from '../ui/LoadFailure';
+import { shownLoadFailure, useLoadFailure, useServiceSaysIt } from '../ui/LoadFailure';
 import { Busy, Hold, LoadState, noneYet, useHeldRows, useLoad, type Load, type LoadPart } from '../ui/Loading';
-import { CopySchemaFailures, MachineAway } from '../ui/MachineAway';
+import { CopyGaveUps, CopySchemaFailures, MachineAway } from '../ui/MachineAway';
 import { MachineLow } from '../ui/MachineLow';
 import { MergeCard } from '../ui/MergeCard';
-import { namedReadOnly, Requests, wordsAnswer } from '../ui/Requests';
+import { namedReadOnly, requestPreview, Requests, wordsAnswer } from '../ui/Requests';
 import { StaffCard } from '../ui/StaffCard';
 import { StructureCard } from '../ui/StructureCard';
 import { GoalForm, PipelineForm, TrackerNewTask } from '../ui/TrackerForms';
@@ -75,8 +76,8 @@ type TrackerReads = { places: unknown; tasks: unknown; tasksFailure: unknown; go
 
 /* What the tracker could not load, said on top of the page. What the work and the goals did not bring stands where they
    would instead, while they have not come. */
-function brokenOf(r: TrackerReads, updateSaysIt: boolean): unknown {
-  const shown = (f: unknown) => shownLoadFailure(f, updateSaysIt);
+function brokenOf(r: TrackerReads, serviceSaysIt: boolean): unknown {
+  const shown = (f: unknown) => shownLoadFailure(f, serviceSaysIt);
   return shown(r.places) ?? (r.tasks ? shown(r.tasksFailure) : null) ?? (r.goals ? shown(tracked(r.goalsFailure)) : null) ?? shown(tracked(r.pipelinesFailure));
 }
 
@@ -124,6 +125,7 @@ type Waiting = Pick<Props, 'decisions' | 'decisionsFailure' | 'onDecisionsChange
   personId: string | null;
   viewerId: string;
   queue: boolean;
+  allTasks: TaskLine[];
   /* The tasks that wait for that person. */
   tasks: TaskLine[];
   recipient: string;
@@ -136,7 +138,7 @@ type Waiting = Pick<Props, 'decisions' | 'decisionsFailure' | 'onDecisionsChange
 };
 
 /* What waits lists the decisions of the person picked, or with none the viewer's own. */
-const decisionsOfWho = (personId: string | null): DecisionsOf => personId ? { person: personId } : 'viewer';
+const decisionsOfWho = (personId: string | null, viewer: string): DecisionsOf => personId ? { person: personId } : { viewer };
 
 const shownNone = (s: ShownDecisions) => !s.requests.length && !s.proposals.length && !s.merges.length;
 
@@ -209,10 +211,11 @@ function DecisionList({ shown, onDecisionsChanged, onOpenTask, onOpenAgent, onOp
 
 function NamedQuestionRow({ request, person, onOpenTask }: { request: WaitingRequest; person?: PersonRef | null; onOpenTask: (id: string) => void }) {
   const t = useT();
+  const { language } = useLanguage();
   return (
     <article className="entry wait-question" aria-label={taskTitle(request.task)}>
       <div className="wait-question-copy">
-        <p className="wait-question-text" dir="auto">{request.text}</p>
+        <p className="wait-question-text" dir="auto">{requestPreview(request, language)}</p>
         <div className="wait-meta">
           <bdi>{t.tasks.queue.asked}</bdi>
           {person && <PersonMark person={person} decorative />}
@@ -231,33 +234,47 @@ function NamedQuestionRow({ request, person, onOpenTask }: { request: WaitingReq
 
 const queueDone = (done: () => void, refresh: () => void) => () => { done(); refresh(); };
 
-function QueueDeck({ shown, tasks, cards, recipient, onCardsSeen, onDecisionsChanged, onOpenTask, onOpenAgent, onOpenOrchestrator, org, place, viewerId, onFailure }: Omit<Listed, 'waitsFor'> & {
+function queueOrder(at?: string | null, task?: TaskLine) {
+  return {
+    priority: TASK_PRIORITIES.indexOf(task?.urgent ? 'urgent' : task?.priority ?? 'normal'),
+    since: at ? Date.parse(at) : Infinity,
+  };
+}
+
+function QueueDeck({ shown, allTasks, tasks, cards, recipient, onCardsSeen, onDecisionsChanged, onOpenTask, onOpenAgent, onOpenOrchestrator, org, place, viewerId, onFailure }: Omit<Listed, 'waitsFor'> & {
+  allTasks: TaskLine[];
   tasks: TaskLine[];
   cards: WaitCard[];
   recipient: string;
   onCardsSeen: () => void;
 }) {
   const t = useT();
+  const { language } = useLanguage();
   const deferButton = (defer: () => void) => <div className="entry-actions"><button className="btn ghost" type="button" onClick={defer}>{t.tasks.queue.defer}</button></div>;
-  const items: WaitQueueEntry[] = [
+  const byId = new Map(allTasks.map(task => [task.id, task]));
+  const items: (WaitQueueEntry & ReturnType<typeof queueOrder>)[] = [
     ...shown.requests.map(request => ({
+      ...queueOrder(request.at, byId.get(request.task.id)),
       id: `request:${request.id}`, title: taskTitle(request.task), icon: requestIcon[request.kind],
-      text: request.kind === 'stuck' ? t.tasks.stuckText(request.agent.name, request.task.number) : request.text,
+      text: request.kind === 'stuck' ? t.tasks.stuckText(request.agent.name, request.task.number) : requestPreview(request, language),
       meta: <><bdi>{request.agent.name}</bdi><span aria-hidden="true">·</span><bdi dir="ltr">#{request.task.number}</bdi><span aria-hidden="true">·</span><bdi>{age(t, request.at)}</bdi></>,
       show: (done: () => void, defer: () => void) => <Requests requests={[request]} onChanged={queueDone(done, onDecisionsChanged)} onDefer={defer} onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} placeName={place} viewerId={viewerId} />,
     })),
     ...shown.proposals.map(card => ({
+      ...queueOrder(card.at),
       id: `proposal:${card.id}`, title: card.department ? t.staff.title(card.department.name) : t.card.title, text: card.brief, icon: 'list' as const,
       meta: <><bdi>{card.agent.name}</bdi><span aria-hidden="true">·</span><bdi>{age(t, card.at)}</bdi></>,
       show: (done: () => void, defer: () => void) => <><ProposalCard card={card} org={org} onCorrect={onOpenOrchestrator} onDone={queueDone(done, onDecisionsChanged)} />{deferButton(defer)}</>,
     })),
     ...shown.merges.map(merge => ({
+      ...queueOrder(),
       id: `merge:${merge.id}`, title: merge.label, text: merge.label, meta: null, icon: 'branch' as const,
       show: (_done: () => void, defer: () => void) => <><MergeCard merge={merge} onChange={onDecisionsChanged} onFailure={onFailure} />{deferButton(defer)}</>,
     })),
     ...cards.map(card => {
       const { title, text } = cardWords(t, card);
       return {
+        ...queueOrder(card.at, card.taskId ? byId.get(card.taskId) : undefined),
         id: `card:${card.id}`, title, text, meta: age(t, card.at), icon: 'waits' as const,
         show: (done: () => void, defer: () => void) => <><WaitCards cards={[card]} onOpenTask={onOpenTask} onSeen={queueDone(done, onCardsSeen)} />{deferButton(defer)}</>,
       };
@@ -265,6 +282,7 @@ function QueueDeck({ shown, tasks, cards, recipient, onCardsSeen, onDecisionsCha
     ...tasks.map(task => {
       const wait = waitText(t, task, undefined, recipient);
       return {
+        ...queueOrder(task.time?.inStatusSince ?? task.createdAt, task),
         id: `task:${task.id}`, title: taskTitle(task), text: task.title, meta: wait, icon: 'waits' as const,
         show: (_done: () => void, defer: () => void) => <>
           <p className="wait-meta">{wait}</p>
@@ -277,6 +295,7 @@ function QueueDeck({ shown, tasks, cards, recipient, onCardsSeen, onDecisionsCha
       };
     }),
   ];
+  items.sort((a, b) => a.priority - b.priority || a.since - b.since);
   return <WaitingQueue items={items} />;
 }
 
@@ -310,7 +329,7 @@ function PersonalWaitList({ shown, cards, personId, tasks, recipient, onCardsSee
 }
 
 function WaitingForYouBody({ decisions, personId, queue, kept, ...rest }: PersonalWaiting) {
-  const shown = shownDecisions(decisions, decisionsOfWho(personId));
+  const shown = shownDecisions(decisions, decisionsOfWho(personId, rest.viewerId));
   const cards = keptShown(kept, personId);
   if (queue && !personId) return <QueueDeck shown={shown} cards={cards} {...rest} />;
   return <PersonalWaitList shown={shown} cards={cards} personId={personId} {...rest} />;
@@ -567,6 +586,7 @@ function MakeHere({ org, places, department, pipeline, loose, making, setMaking,
 /* The machines short of disk space among what waits for people; a server from before sends none. */
 const lowMachines = (decisions: Decisions | null | undefined) => decisions?.machinesLow ?? [];
 const schemaFailures = (decisions: Decisions | null | undefined) => decisions?.copySchemaFailures ?? [];
+const gaveUpCopies = (decisions: Decisions | null | undefined) => decisions?.copyGaveUp ?? [];
 
 /* The tracker keeps the same task and goal cards across its views. */
 export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, onDecisionsChanged, selected, onOpenTask, onOpenGoal, onOpenAgent, onOpenOrchestrator, onHome }: Props) {
@@ -578,7 +598,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
   const { org } = useOrg();
   const { taskDepartments: places, failure: placesFailure } = useTaskDepartments();
   const { tasks, failure, load: loadTasks, cancel: cancelTasks } = useTasks({ status: 'all' });
-  const updateSaysIt = useUpdateSaysIt();
+  const serviceSaysIt = useServiceSaysIt();
   const { goals: goalList, failure: goalsFailure, load: loadGoals } = useGoals();
   /* The work and the goals come with the shared indicator where they will stand, and say why when they do not. A server
      without goals yet answers that it has none. */
@@ -609,17 +629,9 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
   const goals = goalList ?? [];
   const pipelines = pipelineList ?? [];
   const people = mapPeople(org);
-  /* View as is the CEO's and the CEO delegate's, as the server checks it; for anyone else an address naming a person still
-     shows their own screen. The map's way to a person's decisions stays everyone's: it picks among the decisions the person
-     sees anyway. */
-  const viewAs = me.canDecideCompany ?? (me.person.isOwner || (Boolean(me.person.isCeoDelegate) && me.person.scopeKind === 'company'));
-  const viewed = viewAs ? (place.personId ?? null) : null;
-  const decisionsOf = viewed ?? (place.show === 'waits' ? (place.personId ?? null) : null);
-  const recipient = decisionsOf ?? me.person.id;
-  const who = viewed ?? me.person.id;
-  const whoName = people.find(p => p.id === who)?.name ?? t.tasks.someone;
-  const other = who !== me.person.id;
-  const pickerPeople = people.filter(p => p.id !== me.person.id && !p.assistant && (p.status === 'active' || p.id === viewed));
+  const decisionsOf = place.show === 'waits' ? place.personId ?? null : null;
+  const who = me.person.id;
+  const recipient = decisionsOf ?? who;
   const questions = new Map((decisions?.requests ?? []).filter(r => r.canAnswer && r.ownerPersonId === who).map(r => [r.task.id, r.at]));
   const questionAt = (id: string) => questions.get(id);
   const asksYou = (id: string) => questions.has(id);
@@ -647,6 +659,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
   const failures = all.filter(task => boardStatus(task) === 'failure');
   const machinesAway = decisions?.machinesAway ?? [];
   const copySchemaFailures = schemaFailures(decisions);
+  const copyGaveUp = gaveUpCopies(decisions);
   const machinesLow = lowMachines(decisions);
   const githubLimits = failureCards(decisions);
   const pipeline = place.pipeline ? pipelines.find(p => p.id === place.pipeline) ?? null : null;
@@ -691,7 +704,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
     const goal = goals.find(g => g.id === place.goal);
     const product = org?.departments.find(d => d.id === place.department)?.products.find(p => p.id === place.product);
     switch (section.kind) {
-      case 'mine': return { title: other ? t.tracker.where.theirs(whoName) : t.tracker.where.mine };
+      case 'mine': return { title: t.tracker.where.mine };
       case 'waits': return { title: recipient === me.person.id ? t.tracker.where.waits : t.tracker.where.waitsFor(people.find(p => p.id === recipient)?.name ?? t.tasks.someone) };
       case 'people': return { title: t.tracker.peopleWaits.title };
       case 'failures': return { title: t.tracker.side.failures };
@@ -714,9 +727,9 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
   })();
 
   /* A server without goals and pipelines yet answers that it has none: the tracker shows the tasks without them. */
-  const mainFailure = shownLoadFailure(placesFailure, updateSaysIt) ?? shownLoadFailure(failure, updateSaysIt);
+  const mainFailure = shownLoadFailure(placesFailure, serviceSaysIt) ?? shownLoadFailure(failure, serviceSaysIt);
   if (unavailableFailure(mainFailure)) return <RouteUnavailable onHome={onHome} />;
-  const broken = brokenOf({ places: placesFailure, tasks, tasksFailure: failure, goals: goalList, goalsFailure, pipelinesFailure }, updateSaysIt);
+  const broken = brokenOf({ places: placesFailure, tasks, tasksFailure: failure, goals: goalList, goalsFailure, pipelinesFailure }, serviceSaysIt);
   /* What waits: for people in the company on their page, else for the person. */
   const waiting = section.kind === 'people' ? (
     <WaitingForPeople
@@ -743,6 +756,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
       personId={decisionsOf}
       viewerId={me.person.id}
       queue={section.kind === 'waits'}
+      allTasks={all}
       tasks={waitsOnWho}
       recipient={recipient}
       kept={kept}
@@ -757,7 +771,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
     />
   );
   const empty = section.kind === 'mine' ? t.tracker.noMine : section.kind === 'working' ? t.tracker.nothingWorking : t.tracker.noTasks;
-  const makeDepartment = departmentId ?? (other ? 'none' : null);
+  const makeDepartment = departmentId ?? null;
   const makeHere = <MakeHere org={org} places={places} department={makeDepartment} pipeline={pipeline} loose={place.pipeline === 'none'} making={making} setMaking={setMaking} onOpenTask={onOpenTask} />;
   const makeOnTop = found || MAKE_ON_TOP.has(section.kind);
   /* The mockup's one way to make something: the + beside Tasks, on every page, with what the person may make there and the
@@ -788,9 +802,9 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
         tasks={all}
         onOpenAgent={onOpenAgent}
         counts={{
-          waits: waitsCount(shownDecisions(decisions, decisionsOfWho(decisionsOf)), waitsOnWho, keptShown(kept, decisionsOf)),
+          waits: waitsCount(shownDecisions(decisions, { viewer: who }), waitingOn(otherWaits, who), kept ?? []),
           people: peopleCount(decisions, waitsOnPeople, company),
-          failures: failures.length + machinesAway.filter(machine => !machine.back).length + copySchemaFailures.length + machinesLow.length + githubLimits.length,
+          failures: failures.length + machinesAway.filter(machine => !machine.back).length + copySchemaFailures.length + copyGaveUp.length + machinesLow.length + githubLimits.length,
           mine: own.tasks.length,
           working: working.length,
         }}
@@ -806,22 +820,6 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
             <bdi>{where.title}</bdi>
             {where.within && <><span className="tr-divider">{' / '}</span><bdi>{where.within}</bdi></>}
           </h1>
-          {viewAs && (
-            <div className="tr-view-as">
-              <Field label={t.tracker.viewAs}>
-                {p => (
-                  <span className="tr-person-picker">
-                    <span aria-hidden="true" dir="auto">{other ? whoName : t.tracker.viewAsSelf(me.person.name)}</span>
-                    <TrackerIcon name="chevron" />
-                    <select {...p} value={other ? who : ''} onChange={e => onPlace({ ...place, personId: e.target.value || undefined })}>
-                      <option value="">{t.tracker.viewAsSelf(me.person.name)}</option>
-                      {pickerPeople.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                  </span>
-                )}
-              </Field>
-            </div>
-          )}
           <div className="tr-search"><TaskSearch query={query} onChange={setQuery} /></div>
         </header>
         {broken !== null && <p className="alert" role="alert">{errorText(t, broken)}</p>}
@@ -861,6 +859,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
                 <>
                   <MachineAway machines={machinesAway} />
                   <CopySchemaFailures cards={copySchemaFailures} />
+                  <CopyGaveUps cards={copyGaveUp} />
                   <MachineLow machines={machinesLow} />
                   <GitHubLimitCards limits={githubLimits} />
                 </>

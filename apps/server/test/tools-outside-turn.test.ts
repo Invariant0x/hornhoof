@@ -98,15 +98,15 @@ describe("an agent's tools with no turn of it running", () => {
       expect(before[i]!.body?.error?.code, `${agent.name}: ${message.method}`).not.toBe(-32001);
     }
     expect(before[3]!.body?.result).toEqual({});
-    expect(before[4]!.body?.result?.tools?.length).toBeGreaterThan(5);
+    expect(before[4]!.body?.result?.tools?.length).toBe(2);
   });
 
   it('list the tools of its role', async () => {
     const c = await company();
     /* Each role has its own tools: a head's are not an employee's. */
-    const names = async (agentId: string) => (await c.outside(agentId, rpc(9, 'tools/list'))).body?.result?.tools?.map(t => t.name);
-    expect(await names(c.head.id)).toContain('set_employee_assignment');
-    expect(await names(c.agent.id)).not.toContain('set_employee_assignment');
+    const search = async (agentId: string) => c.outside(agentId, call(9, 'search', { name: 'set_employee_assignment' }));
+    expect(textOf(await search(c.head.id))).toContain('inputSchema');
+    expect((await search(c.agent.id)).body?.result?.isError).toBe(true);
   });
 
   it("run a call in a step of their own that ends with it, and write the call in the agent's journal without what it carried", async () => {
@@ -166,7 +166,7 @@ describe("an agent's tools with no turn of it running", () => {
     const c = await company();
     const off = await c.app.inject({ method: 'PATCH', url: `/api/agents/${c.agent.id}`, payload: { on: false }, ...as(c.ceo) });
     expect(off.statusCode).toBe(200);
-    expect((await c.outside(c.agent.id, rpc(1, 'tools/list'))).body?.result?.tools?.length).toBeGreaterThan(5);
+    expect((await c.outside(c.agent.id, rpc(1, 'tools/list'))).body?.result?.tools?.length).toBe(2);
     const listed = await c.stepsOf(c.agent.id);
 
     const refused = await c.outside(c.agent.id, call(2, 'company'));

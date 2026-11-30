@@ -102,6 +102,14 @@ export const companies = pgTable('companies', {
   createdAt: createdAt(),
 });
 
+/* Only the company owner connects a remote service and grants its operations to agents. */
+export const companyMcpServers = pgTable('company_mcp_servers', {
+  id: id(), companyId: companyId(), name: text('name').notNull(), url: text('url').notNull(),
+  grantEnc: text('grant_enc').notNull(), agentIds: uuid('agent_ids').array().notNull(),
+  operations: jsonb('operations').$type<Record<string, 'read' | 'change'>>().notNull(),
+  revision: uuid('revision').notNull().defaultRandom(),
+}, t => [unique('company_mcp_server_name').on(t.companyId, t.name)]);
+
 /* company: the person reaches the whole company. listed: the departments and teams in person_access. */
 export const SCOPE_KINDS = ['company', 'listed'] as const;
 export type ScopeKind = (typeof SCOPE_KINDS)[number];
@@ -501,6 +509,13 @@ export const machines = pgTable(
     ageKey: text('age_key'),
     keepsBackups: boolean('keeps_backups').notNull().default(true),
     heldBackups: uuid('held_backups').array().notNull().default(sql`'{}'::uuid[]`),
+    /* The company's files (#2021): the area of its disk its owner gives them, none for the default of 10 GiB (files/area)
+       and 0 for none; the sealed bytes of the files its keeper last said it keeps; and the free and whole room of the
+       disk FILES_DIR lies on, which the floor is a tenth of, none before its keeper said. */
+    fileStoreLimitBytes: bigint('file_store_limit_bytes', { mode: 'number' }),
+    fileStoreUsedBytes: bigint('file_store_used_bytes', { mode: 'number' }).notNull().default(0),
+    filesDiskFree: bigint('files_disk_free', { mode: 'number' }),
+    filesDiskTotal: bigint('files_disk_total', { mode: 'number' }),
     /* Its place in taking the company server: 1 leads, none for a machine that may not hold the company's data.
        serverPin: the place the CEO pinned, from 2, or 'none' for a machine that never takes the server. serverWhy: a
        key the card turns into words. */
@@ -539,6 +554,9 @@ export const machines = pgTable(
     unique('machines_person_key').on(t.personId, t.machineKey),
     check('machines_role', sql`role IS NULL OR role IN ('data', 'worker')`),
     check('machines_path', sql`path IS NULL OR path IN ('direct', 'relay')`),
+    check('machines_file_store_limit', sql`file_store_limit_bytes IS NULL OR (file_store_limit_bytes >= 0 AND file_store_limit_bytes <= 9007199254740991)`),
+    check('machines_file_store_used', sql`file_store_used_bytes >= 0 AND file_store_used_bytes <= 9007199254740991`),
+    check('machines_files_disk', sql`(files_disk_free IS NULL OR files_disk_free BETWEEN 0 AND 9007199254740991) AND (files_disk_total IS NULL OR files_disk_total BETWEEN 0 AND 9007199254740991)`),
     check('machines_update_state', sql`update_state IS NULL OR update_state IN ('ready', 'installing', 'failed')`),
     uniqueIndex('machines_server_order').on(t.serverOrder),
     uniqueIndex('machines_server_pin').on(t.serverPin).where(sql`server_pin <> 'none'`),
@@ -551,6 +569,19 @@ export const machines = pgTable(
     check('machines_upload_state', sql`upload_state IS NULL OR upload_state IN ('waiting', 'received', 'kept')`),
     check('machines_measures_range', sql`link_rtt_ms >= 0 AND link_mbps >= 0 AND internet_rtt_ms >= 0 AND internet_mbps >= 0`),
   ],
+);
+
+/* The departments a machine works for, as its owner or the CEO ticked them on its card: the files of their tasks are kept
+   there first, and their employees' turns go to their plans' nodes there. A machine works for the parts of each too. */
+export const machineDepartments = pgTable(
+  'machine_departments',
+  {
+    machineId: uuid('machine_id').notNull().references(() => machines.id, { onDelete: 'cascade' }),
+    departmentId: uuid('department_id').notNull().references(() => departments.id, { onDelete: 'cascade' }),
+    companyId: companyId(),
+    createdAt: createdAt(),
+  },
+  t => [primaryKey({ columns: [t.machineId, t.departmentId] }), index('machine_departments_department').on(t.departmentId)],
 );
 
 /* A one-time code inside an install command. Only its hash is stored. No subscriptions: the machine joins alone. A code
@@ -573,6 +604,10 @@ export const nodeCodes = pgTable('node_codes', {
 }, t => [index('node_codes_active_owner').on(t.personId).where(sql`${t.usedAt} is null`)]);
 
 /* needs_setup: signed in, but its program waits for a first setup only the plan's owner may pass on the machine. */
+export const MIN_SUBSCRIPTION_TURNS = 1;
+export const MAX_SUBSCRIPTION_TURNS = 5;
+export const DEFAULT_SUBSCRIPTION_TURNS = 4;
+
 export const SUBSCRIPTION_STATUSES = ['waiting_machine', 'needs_login', 'needs_setup', 'ready'] as const;
 
 export const subscriptions = pgTable(
@@ -599,6 +634,7 @@ export const subscriptions = pgTable(
     /* The share of each limit window, in percent, that task turns may use; past it they wait for the window to start
        over while people's own messages still go. Null: the whole limit. */
     budget: integer('budget'),
+    turnLimit: integer('turn_limit').notNull().default(DEFAULT_SUBSCRIPTION_TURNS),
     /* The models its node says it can run; null until a node reports them. An API connection's are the ones it was given. */
     models: jsonb('models').$type<ModelOption[]>(),
     /* The plans its employees go on to, in this order, when it reaches its limit or the share set for tasks, each with the
@@ -615,7 +651,10 @@ export const subscriptions = pgTable(
     removedAt: timestamp('removed_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  t => [index('subscriptions_owner_person_id').on(t.ownerPersonId)],
+  t => [
+    index('subscriptions_owner_person_id').on(t.ownerPersonId),
+    check('subscriptions_turn_limit_range', sql`${t.turnLimit} between 1 and 5`),
+  ],
 );
 
 /* One plan a plan's employees go on to at its limit: model null runs the one their role asks for there. */
@@ -880,8 +919,13 @@ export const jobs = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   t => [index('jobs_subscription_id').on(t.subscriptionId), index('jobs_task_id').on(t.taskId), index('jobs_agent_id_status').on(t.agentId, t.status),
+    index('jobs_subscription_running_turns').on(t.subscriptionId, t.nodeId, t.builtinMachine)
+      .where(sql`${t.kind} = 'conversation' and ${t.status} = 'running'`),
     /* What the quiet check of a department asks of its conversations (whether one runs, when the last one ended), answered from the index alone. */
     index('jobs_conversation_activity').on(t.agentId, t.companyId, t.status, t.startedAt, t.finishedAt).where(sql`${t.kind} = 'conversation'`),
+    index('jobs_agent_conversation_ended').on(t.companyId, t.agentId, sql`coalesce(${t.finishedAt}, ${t.createdAt})`, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} in ('done', 'failed')`),
+    index('jobs_agent_conversation_retry_waiting').on(t.companyId, t.agentId, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} = 'queued' and ${t.notBefore} is not null and ${t.continueOf} is not null`),
+    index('jobs_agent_conversation_obsolete').on(t.companyId, t.agentId, sql`coalesce(${t.finishedAt}, ${t.createdAt})`, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} = 'obsolete'`),
     check('jobs_builtin_machine', sql`builtin_machine ~ '^[0-9a-f]{32}([0-9a-f]{32})?$'`),
   ],
 );
@@ -1006,6 +1050,8 @@ export const agentEvents = pgTable(
     createdAt: createdAt(),
   },
   t => [
+    index('agent_events_visible_history').on(t.agentId, t.seq).where(sql`data->>'operatorEvidenceId' is null`),
+    index('agent_events_chat_receipt').on(sql`(data->>'chatReceipt')`).where(sql`data->>'chatReceipt' is not null`),
     index('agent_events_agent_id_seq').on(t.agentId, t.seq), index('agent_events_job_id').on(t.jobId),
     index('agent_events_program_history').on(t.jobId, t.createdAt).where(sql`${t.kind} in ('program', 'failed')`),
     index('agent_events_silent_job').on(sql`(${t.data}->>'silentJob')`).where(sql`${t.kind} = 'message' and ${t.data} ? 'silentJob'`),
@@ -1017,6 +1063,8 @@ export const agentEvents = pgTable(
     uniqueIndex('agent_events_operator_evidence').on(t.companyId, sql`(data->>'operatorEvidenceId')`).where(sql`data->>'operatorEvidenceId' is not null`),
     uniqueIndex('agent_events_operator_ordinal').on(t.companyId, sql`(data->'operatorEvidence'->>'instance')`, sql`(data->'operatorEvidence'->>'ordinal')`).where(sql`data->>'operatorEvidenceId' is not null`),
     index('agent_events_operator_instance').on(t.agentId, sql`(data->'operatorEvidence'->>'instance')`).where(sql`data->>'operatorEvidenceId' is not null`),
+    index('agent_events_operator_delivery').on(t.agentId, t.jobId, sql`(data->'operatorDelivery'->>'id')`).where(sql`data->'operatorDelivery'->>'id' is not null`),
+    index('agent_events_operator_evidence_delivery').on(t.agentId, sql`(data->'operatorEvidence'->>'deliveryId')`).where(sql`data->'operatorEvidence'->>'deliveryId' is not null`),
   ],
 );
 
@@ -1048,6 +1096,24 @@ export const telegramChatLanguages = pgTable(
 
 /* A person's message that came through a bot, whose answer goes back to their chat: the turn it went into, the events
    already handled, and the language the bot speaks to them in. */
+/* The next Telegram poll may acknowledge an update once its encrypted input is on disk. */
+export const telegramIncoming = pgTable(
+  'telegram_incoming',
+  {
+    id: id(),
+    botId: uuid('bot_id').notNull().references(() => telegramBots.id, { onDelete: 'cascade' }),
+    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    chatId: bigint('chat_id', { mode: 'number' }).notNull(),
+    payloadEnc: text('payload_enc').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [
+    unique('telegram_incoming_update').on(t.botId, t.updateId),
+    index('telegram_incoming_chat_order').on(t.botId, t.chatId, t.updateId),
+  ],
+);
+
 export const telegramReplies = pgTable(
   'telegram_replies',
   {
@@ -1269,6 +1335,8 @@ export const tasks = pgTable(
     goalId: uuid('goal_id').references((): AnyPgColumn => goals.id),
     /* The person who answers for it, named when it is made: it changes attention, counts and filters, never rights. */
     responsiblePersonId: uuid('responsible_person_id').references(() => people.id),
+    /* A department head who answers for it instead of a person: the task's questions go to it, not to people. */
+    responsibleAgentId: uuid('responsible_agent_id').references(() => agents.id),
     /* The person whose request started the tree this task is in, inherited down the tree and empty for work agents started themselves:
        the person's list of what they asked for. responsible_person_id is who decides. */
     askedByPersonId: uuid('asked_by_person_id').references(() => people.id),
@@ -1295,6 +1363,7 @@ export const tasks = pgTable(
     unique('tasks_company_number').on(t.companyId, t.number),
     index('tasks_goal_id').on(t.goalId),
     index('tasks_responsible').on(t.responsiblePersonId),
+    check('tasks_one_responsible', sql`${t.responsiblePersonId} IS NULL OR ${t.responsibleAgentId} IS NULL`),
     index('tasks_asked_by').on(t.askedByPersonId),
     index('tasks_queued').on(t.departmentId, t.queuedAt),
     check('tasks_subtask_reason_known', sql`${t.subtaskReason} is null or ${t.subtaskReason} in ('independent_result', 'other_owner', 'parallel_block')`),
@@ -1381,7 +1450,10 @@ export const taskEvents = pgTable(
     data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
   },
-  t => [index('task_events_task_id').on(t.taskId)],
+  t => [
+    index('task_events_task_id').on(t.taskId),
+    index('task_events_company_rework').on(t.companyId, t.createdAt, t.taskId).where(sql`kind = 'submitted' and data->'candidate'->>'parentId' is not null`),
+  ],
 );
 
 export const GOAL_STATUSES = ['active', 'reached', 'dropped'] as const;
@@ -1653,10 +1725,13 @@ export const attachments = pgTable(
        from before whose big file was lost with its machine, or on one still waiting to be moved. */
     sha256: text('sha256'),
     size: integer('size').notNull(),
+    /* The test or work run whose log this is, or whose part made it; none on any other file, named as it may be. */
+    testRunId: uuid('test_run_id').references((): AnyPgColumn => testRuns.id),
     createdAt: createdAt(),
   },
   t => [
     index('attachments_request_id').on(t.requestId), index('attachments_job_id').on(t.jobId), index('attachments_task_id').on(t.taskId), index('attachments_person_id').on(t.personId), index('attachments_operator_case_id').on(t.operatorCaseId),
+    index('attachments_test_run_id').on(t.testRunId),
     check('attachments_sha256', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
   ],
 );

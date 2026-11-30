@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Db } from '../src/db/client.js';
-import { companies, departments, machines, people } from '../src/db/schema.js';
+import { agents, companies, departments, machines, people, telegramBots, telegramIncoming } from '../src/db/schema.js';
 import * as apply from '../src/modules/merge/apply.js';
 import { CHOICE_FILE, type KeptDatabases } from '../src/modules/merge/kept.js';
 import { forkWanted, MERGE_EVERY_MS, Merger, RETRY_MAX_MS } from '../src/modules/merge/merger.js';
 import { writeKeeperState } from '../src/modules/keeper/state.js';
+import { keepUpdates } from '../src/modules/telegram/incoming-queue.js';
 import { appOn, ownDatabases, setUpCompany } from './helpers.js';
 import { openTestDb } from './helpers-db.js';
 import { forkOf, pgliteSource, type Side } from './merge-fixture.js';
@@ -69,6 +70,53 @@ async function stand(env: NodeJS.ProcessEnv = {}) {
 }
 
 describe('the databases a restore set aside', () => {
+  it.each([false, true])('recovers Telegram input and the polling position together (newer input here: %s)', async newerHere => {
+    const s = await stand();
+    const [orchestrator] = await s.db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    const [bot] = await s.db.insert(telegramBots).values({
+      companyId: s.acme.id, agentId: orchestrator!.id, botUserId: 123, username: 'synthetic_bot', tokenEnc: 'unused',
+    }).returning();
+    const keep = (db: Db, id: number) => keepUpdates(db, s.app.ctx.config.secret, bot!.id, [{
+      update_id: id, message: { message_id: id, chat: { id: 42, type: 'private' }, from: { id: 42, is_bot: false, first_name: 'Synthetic' }, text: 'Synthetic input' },
+    }]);
+    await keep(s.db, 100);
+    const kept = await s.keep('hornhoof_before_t1');
+    await s.restored('hornhoof_before_t1');
+    /* The old app finished 100, accepted 101 and confirmed it with the next poll before the restore. */
+    await kept.db.delete(telegramIncoming).where(eq(telegramIncoming.updateId, 100));
+    await keep(kept.db, 101);
+    if (newerHere) await keep(s.db, 102);
+    await s.merger.tick();
+    expect((await s.merges())[0]).toMatchObject({ status: 'merged', path: 'compare', error: null });
+    const expected = newerHere ? [101, 102] : [101];
+    expect((await s.db.select().from(telegramBots))[0]!.updateOffset).toBe(expected.at(-1)! + 1);
+    const updates = () => s.db.select({ id: telegramIncoming.updateId }).from(telegramIncoming).orderBy(telegramIncoming.updateId);
+    expect((await updates()).map(row => row.id)).toEqual(expected);
+    await s.merger.tick();
+    expect((await updates()).map(row => row.id)).toEqual(expected);
+  });
+
+  it('refuses a kept database from before the Telegram queue without changing the current input or position', async () => {
+    const s = await stand();
+    const [orchestrator] = await s.db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    const [bot] = await s.db.insert(telegramBots).values({
+      companyId: s.acme.id, agentId: orchestrator!.id, botUserId: 123, username: 'synthetic_bot', tokenEnc: 'unused',
+    }).returning();
+    const name = 'hornhoof_before_t1';
+    const kept = await s.keep(name);
+    await s.restored(name);
+    await kept.client.exec('DROP TABLE public.telegram_incoming');
+    await kept.db.update(telegramBots).set({ updateOffset: 900 }).where(eq(telegramBots.id, bot!.id));
+    await keepUpdates(s.db, s.app.ctx.config.secret, bot!.id, [{
+      update_id: 100, message: { message_id: 100, chat: { id: 42, type: 'private' }, from: { id: 42, is_bot: false, first_name: 'Synthetic' }, text: 'Current input' },
+    }]);
+    const before = await s.db.select().from(telegramIncoming);
+    await s.merger.tick();
+    expect((await s.merges())[0]).toMatchObject({ status: 'pending', error: 'The two databases are of different versions.' });
+    expect(await s.db.select().from(telegramIncoming)).toEqual(before);
+    expect((await s.db.select().from(telegramBots))[0]!.updateOffset).toBe(101);
+  });
+
   it('brings back the database from before a restore', async () => {
     const s = await stand();
     await s.restored('hornhoof_before_t1');

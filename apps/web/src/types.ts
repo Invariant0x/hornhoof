@@ -102,12 +102,13 @@ export type SubView = {
   owner: { id: string; name: string };
   place: { kind: 'company' | 'department' | 'listed'; id: string | null; name: string };
   /* The machines the plan runs on, oldest first, with its state on each. */
-  machines: { id: string; hostname: string; status: PlanStatus; online: boolean }[];
+  machines: { id: string; hostname: string; status: PlanStatus; online: boolean; hostOnline?: boolean; hostLastSeenAt?: string | null }[];
   limits: Limits | null;
   /* When the last snapshot arrived. Undefined on an older server, null when an old row never recorded it. */
   limitsUpdatedAt?: string | null;
   /* The share of each limit window, in percent, that task turns may use; null: the whole limit. */
   budget: number | null;
+  turnLimit?: number;
   /* The plans its employees go on to at its limit, in order, each with the model to run there or null for their role's;
      empty for any plan of the company with room. None from an older server. */
   fallbacks?: PlanFallback[];
@@ -337,6 +338,7 @@ export type OrchestratorState = {
   machineDrain?: MachineDrain | null;
   /* Its machine is short of free memory for its program to start; its turns wait and go on by themselves after. */
   memoryWait?: boolean;
+  subscriptionWait?: { label: string; running: number; limit: number } | null;
   reason: 'no_subscription' | 'waiting_machine' | 'needs_login' | 'needs_setup' | 'node_outdated' | 'machine_offline' | null;
   browserError?: string | null;
   busy: boolean;
@@ -534,6 +536,8 @@ export type TaskLine = {
      it exists, by when, its time, and the pipeline and stage it stands on. An older server sends none. */
   goal?: { id: string; number: number; title: string } | null;
   responsible?: PersonRef | null;
+  /* A department head who answers for it in place of a person. An older server sends none. */
+  responsibleAgent?: AgentRef | null;
   /* The person whose request started the tree the task is in; none for work agents started themselves. */
   askedBy?: PersonRef | null;
   /* Where it waits for a turn with a free slot: how many turns ahead (the next is 1), its place in its department's queue and the
@@ -554,6 +558,7 @@ export type TaskRequest = { id: string; kind: 'question' | 'choice' | 'approval'
 export type TaskFile = { id: string; name: string; size: number; by: { id: string; name: string } | null; at: string };
 
 export type TaskDetail = TaskLine & {
+  mayAssignQuestions?: boolean;
   echelonFindings: EchelonFindingsView;
   /* The person reading it may pause and resume it. */
   mayPause?: boolean;
@@ -669,6 +674,8 @@ export type UncheckedItem =
   | { kind: 'merge' | 'commit'; commit: string };
 
 export type WaitingRequest = MaterialStampView & {
+  canReaddress?: boolean;
+  namedRecipient?: string | null;
   id: string;
   kind: 'question' | 'choice' | 'approval' | 'stuck';
   text: string;
@@ -743,6 +750,7 @@ export type MachineAwayCard = {
 
 /* A machine whose database copy is still waiting for its schema. */
 export type CopySchemaFailureCard = { id: string; hostname: string; since: string; attempt: number };
+export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: 'failed' | 'slow' | 'late' };
 
 /* A machine short of disk space, whose node takes no new checks or builds since: for its owner and the CEO, gone by itself
    once the node has room again or is off the line. */
@@ -769,6 +777,7 @@ export type Decisions = {
   merges?: MergeDecision[];
   machinesAway?: MachineAwayCard[];
   copySchemaFailures?: CopySchemaFailureCard[];
+  copyGaveUp?: CopyGaveUpCard[];
   /* A server from before nodes said how full their disk is sends none. */
   machinesLow?: MachineLowCard[];
   githubLimits?: GitHubLimitCard[];
@@ -920,6 +929,10 @@ export type MoveView = {
   progress: number | null;
 };
 
+/* A top-level department as the Machines screen names it: one a person may tick on a machine's card, or one no machine
+   works for. */
+export type MachineDepartment = { id: string; name: string | null; templateKey: TemplateKey | null };
+
 export type MachineView = {
   id: string;
   hostname: string;
@@ -929,6 +942,7 @@ export type MachineView = {
   arch: string;
   owner: { id: string; name: string };
   online: boolean;
+  programsOnline?: boolean;
   lastSeenAt: string | null;
   /* The plans that run on it, with their state there; none: it only lends itself to test runs. */
   plans: { id: string; provider: ProviderId; status: PlanStatus; online: boolean }[];
@@ -939,8 +953,12 @@ export type MachineView = {
   /* The employees' working folders of each of its nodes, by the plan the node serves (none for the machine's own node), the
      biggest first: none of a node that says nothing of its disk. Older servers omit it. */
   folders?: { plan: string | null; bytes: number }[];
+  /* Known employee names for the largest working copies on the machine's disk report, filtered by viewer sight. */
+  copyNames?: Record<string, string>;
   /* Takes the company's test runs when it is the freest machine. */
   lendsTests: boolean;
+  /* The departments it works for, of those this person has. Older servers omit it. */
+  departments?: string[];
   running: Running;
   /* Older servers omit program snapshots. */
   programs?: ProgramInfo[] | null;
@@ -963,6 +981,8 @@ export type MachineView = {
      omit them. */
   keepsBackups?: boolean | null;
   heldBackups?: number | null;
+  /* The area of its disk the company's files may take; null without a keeper. Older servers omit it. */
+  fileStore?: FileStoreArea | null;
   /* Its part in holding the company's data, for those who see the whole company. Older servers omit it. */
   data?: DataView | null;
 };
@@ -981,7 +1001,7 @@ export type CopyLine =
   | { line: 'ready' | 'catching_up' }
   | { line: 'behind'; minutes: number }
   | { line: 'asleep'; since: string | null }
-  | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | null; since?: string; attempts?: number };
+  | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | null; since?: string; attempts?: number };
 
 /* A machine's place in the order of who holds the company's data, why it holds no copy, how its copy does, when it
    stopped holding the data, and, for the machine the server last moved from, until when it ran the server, once its
@@ -1026,6 +1046,9 @@ export type RunningAgent = {
   provider: ProviderId;
   /* The model the employee runs on; omitted by older servers. */
   model?: string;
+  /* Its name as people read it, and the level its turns think at; null when unknown, omitted by older servers. */
+  modelName?: string | null;
+  effort?: string | null;
   since: string | null;
   task: { number: number; title: string } | null;
   withCeo: boolean;
@@ -1057,7 +1080,12 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
 /* machine: the company's machine it runs on, when the server is on one; the pool counts that computer once. */
 /* webPort: where the company opens on the server's own machine. refusedBy: the machines on the server's network whose
    connections it did not take. Older servers omit both. */
-export type BuiltinView = { online: boolean; load: NodeLoad | null; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null };
+/* The area a machine gives the company's files: the row it is set on, which for the computer the server runs on is the
+   server's own; its owner's number, 0 for none or null for the default; what that gives; what the files take there; and
+   what the disk they lie on has free, null before its keeper said. */
+export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
+
+export type BuiltinView = { online: boolean; load: NodeLoad | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null };
 
 export type JobView = {
   id: string;

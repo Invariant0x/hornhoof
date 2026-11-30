@@ -8,6 +8,7 @@ import { idOnly, only } from '../src/db/selections.js';
 import { renderInstructions } from '../src/modules/agents/instructions.js';
 import { FIRST_TURN, FIRST_TURN_STAFFED, FIRST_TURN_TEMPLATE, ORCHESTRATOR_INSTRUCTIONS } from '../src/modules/conversation/prompt.js';
 import { enqueueTurn, pump, pumpWaiting } from '../src/modules/conversation/queue.js';
+import { NOTHING_UNREAD } from '../src/modules/conversation/constants.js';
 import { holdTurns } from '../src/modules/updates/drain.js';
 import { textHash } from '../src/modules/templates/load.js';
 import { as, connectNode, invitePerson, listen, openStream, prepareApp, sessionFrom, SETUP, setUpCompany, testApp, until, type FakeNode, takePlan } from './helpers.js';
@@ -282,6 +283,22 @@ describe('the orchestrator\'s conversation', () => {
     expect(job).toMatchObject({ status: 'queued', startedAt: null, toolTokenHash: null, prompt: expect.stringContaining(FIRST_TURN) });
     builtin.send({ type: 'hello', version: '0.3.0', loggedIn: true, running: [] });
     expect((await nextRun(builtin)).jobId).toBe(job!.id);
+  });
+
+  it('keeps his session past a turn that took the inbox and closed without running', async () => {
+    const { app, db, ceo, builtin } = await live();
+    await start(app, ceo);
+    const first = await nextRun(builtin);
+    await finish(builtin, first, 'sess-1');
+    await until(async () => (await db.select(only(jobs, 'status')).from(jobs).where(eq(jobs.id, first.jobId)))[0]?.status === 'done');
+    const [ran] = await db.select().from(jobs).where(eq(jobs.id, first.jobId));
+    /* Closed right after the real turn, as a turn for the inbox is when everything in it was read by then. */
+    await db.insert(jobs).values({ companyId: ran!.companyId, subscriptionId: ran!.subscriptionId, agentId: ran!.agentId, kind: 'conversation', prompt: 'Hornhoof: your inbox', inboxWake: true,
+      timeoutMs: 1000, status: 'done', result: NOTHING_UNREAD, createdAt: new Date(ran!.finishedAt!.getTime() - 1000), finishedAt: new Date(ran!.finishedAt!.getTime() + 20) });
+    await say(app, ceo, 'Hi');
+    const second = await nextRun(builtin);
+    expect(second.sessionId).toBe('sess-1');
+    expect(second.prompt).not.toContain('Earlier in this conversation');
   });
 
   it('carries the company notebook in his instructions, and a new note keeps his session', async () => {
@@ -995,6 +1012,20 @@ describe("an employee's conversation", () => {
     const run = await nextRun(builtin);
     expect((await app.inject({ method: 'POST', url: `/api/agents/${bruno.id}/stop`, ...as(ceo) })).statusCode).toBe(202);
     expect(await builtin.next()).toEqual({ type: 'job.cancel', jobId: run.jobId });
+  });
+
+  it('returns the recorded chat delivery when the first answer was lost', async () => {
+    const { app, ceo, bruno, builtin } = await withEmployee();
+    const id = randomUUID();
+    const send = (text: string) => app.inject({ method: 'POST', url: `/api/agents/${bruno.id}/messages`, headers: { 'idempotency-key': id }, ...as(ceo), payload: { text } });
+    const first = await send('One message');
+    expect(first.statusCode).toBe(202);
+    expect((await nextRun(builtin)).jobId).toBe(first.json().jobId);
+    const replay = await send('One message');
+    expect(replay.statusCode).toBe(202);
+    expect(replay.json()).toEqual(first.json());
+    expect((await send('Different words')).statusCode).toBe(409);
+    expect(builtin.queued()).toBe(0);
   });
 
   it('stops an employee once when the page sends the stop again', async () => {

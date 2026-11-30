@@ -52,3 +52,9 @@ it('hides with you from other people, shows task tooltips and role titles, and l
   expect(screen.queryByText('with you')).not.toBeInTheDocument();
   expect(screen.getAllByText('12 min')).toHaveLength(2);
 });
+
+it('says the model and effort each agent runs with', () => {
+  const agent = { ...RUNNING_AGENTS[1]!, model: 'claude-opus-5-5', modelName: 'Claude Opus 5.5', effort: 'high' };
+  const { container } = render(<RunningNow title="Agents on it" label="Agents on it" agents={[agent]} me={ME} />);
+  expect(container.querySelector('.run-chip .model-line')).toHaveTextContent('Claude Opus 5.5, high effort');
+});

@@ -13,6 +13,7 @@ import {
   liveMergeReader, NeedMoreFromSource, noteMoreNeeded, prepareSource, type CodeLine, type MergeReader, type SourceRequest,
 } from './snapshot.js';
 import type { MergeSource } from './source.js';
+import { recoverTelegram } from './telegram.js';
 import type { Files } from '../files/files.js';
 import { nameOf, valueWords } from './words.js';
 import { fingerprintMask, maskCompanyRows, maskJson, maskRow, type Fingerprint, type Mask, type StoredTexts } from '../tasks/hide-secret.js';
@@ -309,10 +310,21 @@ export class UnitWriter {
     return row;
   }
 
+  /* Whether a row may be written here: the row as it would stand here after the write is one the app would save (its
+     table's check, #1967), and every file it names is here. The unit says why when it may not. */
+  private async ready(t: TableFacts, unit: Unit, row: Row, columns: string[], after: Row): Promise<boolean> {
+    const problem = ruleOf(t.name).check?.(after);
+    if (problem || !(await this.withFiles(t, unit, row, columns))) {
+      unit.refused = problem || NO_FILE;
+      return false;
+    }
+    return true;
+  }
+
   private async insert(t: TableFacts, unit: Unit): Promise<void> {
     const row = await this.prepared(t, ruleOf(t.name), unit);
     if (!row) return;
-    if (!(await this.withFiles(t, unit, row, t.columns.map(column => column.name)))) return void (unit.refused = NO_FILE);
+    if (!(await this.ready(t, unit, row, t.columns.map(column => column.name), row))) return;
     await this.withOldBytes(t, unit, row);
     this.masked(t, row);
     if (!(await this.storedOldBytes(t, unit, row))) return void (unit.refused = NO_FILE);
@@ -351,7 +363,8 @@ export class UnitWriter {
       if (numbered) row.source_key = numbered.key;
     }
     if (Object.keys(was).length > 0) unit.rewritten = { cols: Object.keys(was), was };
-    if (!(await this.withFiles(t, unit, row, set))) return void (unit.refused = NO_FILE);
+    /* Checked as the row would be here after the update, as the app would have to save it. */
+    if (!(await this.ready(t, unit, row, set, { ...unit.y!, ...Object.fromEntries(set.map(column => [column, row[column]])) }))) return;
     this.masked(t, row, set);
     unit.written = { ...unit.y!, ...Object.fromEntries(set.map(column => [column, row[column]])) };
     unit.done = 'changed';
@@ -520,10 +533,12 @@ class Merge {
     if (shape) throw new MergeRefused(shape);
     for (const name of this.facts.tables.keys()) ruleOf(name);
     if ((await src.companyId()) !== merge.companyId) throw new MergeRefused(ANOTHER_COMPANY);
+    if (merge.kept) await q('LOCK TABLE public.telegram_incoming IN EXCLUSIVE MODE');
 
     await this.plan();
     const brought = await this.hidden();
     await this.write();
+    if (merge.kept) await recoverTelegram(q, src, this.facts, merge.companyId);
     const carried = await this.carry();
     await this.backups();
     /* A value hidden there and new here is looked for once in this side's own rows of the company, in this transaction. */
@@ -610,6 +625,7 @@ class Merge {
     const ys = rule.kind === 'log' ? null : await rowsByKeys(this.q, t, keys);
     const pairs = keys.map(key => ({ key, text: keyText(key), x: xs.get(keyText(key)) ?? null }));
     const both = pairs.map(pair => ({ ...pair, y: pair.x ? here(pair.x) : (ys?.get(pair.text) ?? null) }));
+    this.ours(t, both.flatMap(pair => [pair.x, pair.y]));
     if (t.name === 'map_returns') await withNamedKeys(this.q, both.map(pair => pair.y));
     for (const { key, text, x, y } of both) {
       const mine = histories.get(text)!;
@@ -624,6 +640,7 @@ class Merge {
     for await (const page of this.src.pagesOf(t)) {
       const here = await this.heres(t, rule, page);
       const ys = page.map(x => here(x));
+      this.ours(t, [...page, ...ys]);
       if (t.name === 'map_returns') await withNamedKeys(this.q, ys);
       for (const [index, x] of page.entries()) {
         let outcome = addsOnly(rule, compareOutcome(t, x, ys[index]!));
@@ -667,6 +684,13 @@ class Merge {
     }
     if (removed.keys.has(keyText(keyOf(t, x)))) return true;
     return t.name === 'person_access' && removed.places.has(placeOf(x)) && !removed.here.has(placeOf(x));
+  }
+
+  /* Every row a merge reads of a company, the source's and the one here it would write over, is of the company merged:
+     one of another company refuses the whole source before anything is written, and nothing of it is listed (#1967). */
+  private ours(t: TableFacts, rows: readonly (Row | null)[]): void {
+    if (!t.columns.some(column => column.name === 'company_id')) return;
+    for (const row of rows) if (row && row.company_id !== this.merge.companyId) throw new MergeRefused(ANOTHER_COMPANY);
   }
 
   private unit(t: TableFacts, rule: TableRule, planned: { key: Record<string, unknown>; x: Row | null; y: Row | null; outcome: Outcome; rows: JournalRow[]; skipped: JournalRow[]; left: boolean }): void {

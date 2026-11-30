@@ -11,7 +11,7 @@ import { certificates, machines } from '../src/db/schema.js';
 import type { TunnelSettings } from '../src/modules/link/tunnel.js';
 import { CERT_FILE } from '../src/modules/keeper/certificate.js';
 import { COPY_STATE, copyName } from '../src/modules/keeper/copy.js';
-import { FollowKeeper, OWN_APP_AFTER_MS, type FollowKeeperOptions } from '../src/modules/keeper/follow.js';
+import { copyBusy, FollowKeeper, OWN_APP_AFTER_MS, type FollowKeeperOptions } from '../src/modules/keeper/follow.js';
 import type { Sql } from '../src/modules/keeper/lease-store.js';
 import { machineKey, writePrivately } from '../src/modules/keeper/machine-keys.js';
 import { fsyncP99 } from '../src/modules/keeper/measures.js';
@@ -26,7 +26,7 @@ import { PEERS_FILE } from '../src/modules/keeper/worker.js';
 import { HOLD } from '../src/net/proxy.js';
 import { issueCertificate, makeAuthority, makeCrl } from '../src/modules/network/authority.js';
 import { renewedMessage } from '../src/modules/network/renewal.js';
-import { as, TEST_SECRET, until as untilState } from './helpers.js';
+import { as, createTestSql, TEST_SECRET, until as untilState } from './helpers.js';
 import { ask, company, folder, heldIn, HOST_ID, hostIdOf, MAC, prepareCompany, SLEEPER, worker, workerRound, type Company } from './worker-keeper-fixture.js';
 import { controlledTime, fetchApp, manualTime, registerStep, until } from './worker-keeper-time.js';
 
@@ -91,6 +91,17 @@ async function rounds(count: number, msEach = 1): Promise<void> {
     vi.setSystemTime(Date.now() + msEach - 1);
     await until(() => true);
   }
+}
+
+/* The rest of the cluster is empty. The promoted database has the release schema. */
+async function migratedCluster() {
+  const { sql } = await createTestSql();
+  const empty = emptyCluster();
+  return (database: string) => {
+    const stub = empty.sql(database);
+    return { ...stub, query: <R>(text: string, params?: unknown[]) =>
+      text.includes('AS stamp, hash') || text.includes('name, theme FROM public.companies') ? sql.query<R>(text, params) : stub.query<R>(text) };
+  };
 }
 
 /* A machine that joined, was given the data by the server, and whose keeper is started anew as one that follows: as its
@@ -171,6 +182,15 @@ function askingAt(port: number, certDir: string) {
 
 /* These run the company's server with its keeper and a follower beside it, on the controlled clock: every keeper's round
    is a step the test takes, so no test waits for a timer of its own, and a busy machine only takes longer per round. */
+describe('what keeps the disk of a machine with a copy busy by itself', () => {
+  it('is its copy poured in, made again or not begun, and a database that led being saved', () => {
+    const at = (state: string) => ({ state, progress: null, error: null, at: null, name: null, old: null }) as unknown as Parameters<typeof copyBusy>[0];
+    expect(copyBusy(null)).toBe(true);
+    for (const state of ['making', 'remaking', 'saving']) expect(copyBusy(at(state)), state).toBe(true);
+    for (const state of ['ready', 'stopped']) expect(copyBusy(at(state)), state).toBe(false);
+  });
+});
+
 describe('the keeper of a machine that keeps a copy', () => {
   beforeEach(controlledTime);
 
@@ -272,7 +292,7 @@ describe('the keeper of a machine that keeps a copy', () => {
     expect(view.machines.find(row => row.id === f.machine)?.replicas).toMatchObject({ bytes: 4096 });
   });
 
-  it('measures nothing of its disk while it makes its copy', async () => {
+  it('reports nothing of its disk while it makes its copy', async () => {
     /* Pouring the copy in is what keeps the disk busy then: a probe would only measure that. */
     const c = await company();
     const f = await follower(c, { worker: { sampleMs: 1 } });
@@ -283,7 +303,8 @@ describe('the keeper of a machine that keeps a copy', () => {
       const { reportAt } = await c.rowOf(f.machine);
       await until(async () => (await c.rowOf(f.machine)).reportAt!.getTime() > reportAt!.getTime());
     }
-    expect(existsSync(join(f.config.dir, 'fsync-probe'))).toBe(false);
+    /* It still times its disk, for what a lease would go by, but reports none of it. */
+    expect(existsSync(join(f.config.dir, 'fsync-probe'))).toBe(true);
     expect(await c.rowOf(f.machine)).toMatchObject({ copyState: 'making', fsyncP99Ms: null });
   });
 
@@ -293,9 +314,10 @@ describe('the keeper of a machine that keeps a copy', () => {
     const sub = { enabled: true, did: [] as string[] };
     let exits = 0;
     const f = await follower(c, {
+      sql: await migratedCluster(),
       taker: {
         copyReady: () => true,
-        subscription: { enabled: async () => sub.enabled, applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void ((sub.enabled = true), sub.did.push('enable')) },
+        subscription: { enabled: async () => sub.enabled, applied: async () => 'F/FFFFFFFF', applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void ((sub.enabled = true), sub.did.push('enable')) },
         exit: () => void (exits += 1),
       },
     });
@@ -386,8 +408,9 @@ describe('the keeper of a machine that keeps a copy', () => {
     const f = await follower(
       c,
       {
+        sql: await migratedCluster(),
         beatEveryMs: 20, clocks,
-        taker: { subscription: { enabled: async () => sub.enabled, applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void (sub.enabled = true) }, exit: () => void (exits += 1) },
+        taker: { subscription: { enabled: async () => sub.enabled, applied: async () => 'F/FFFFFFFF', applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void (sub.enabled = true) }, exit: () => void (exits += 1) },
         watcher: {
           everyMs: 20, ready: () => true,
           link: () => ({ name: 'acme', key: 'k'.repeat(32) }),

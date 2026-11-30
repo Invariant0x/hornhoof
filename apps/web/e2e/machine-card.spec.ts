@@ -5,17 +5,20 @@ import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
 import type { BuiltinView, ConnectionHistory, DataView, MachineView, Org, ShownCommand, SubView } from '../src/types';
 import { ME, serveApi, serveOwnerKey } from './api';
+import { MACHINE_CARD_TABS, openCardTab, type MachineCardTab } from './machine-card-tabs';
 import { offences, sizes } from './owner-screens-look';
 import type { Measured } from './owner-screens-sizes';
 
-/* The lower part of a machine's open card (#1027), drawn by each engine: under the top, which stays as it was, a block of
-   its own for the server and the data copy, one for the system, the programs and the access, one for the owner's
-   settings and actions, then the connection to the server, with its drops in lines and their technical details behind a
-   button. The owner's buttons stand in one group under the settings, the main one first and Disconnect last, every row
-   of them on the end edge (#1036); the command that brings the core has Copy in a group under it, on the end edge, from
-   44 px. Each look keeps to Design's rules, lets no word out of its card, lays the blocks out without overlap, and leaves
-   the sizes of its pieces for a comparison between the engines afterwards. A picture of each card is kept, in the folder
-   SHOTS names when it is set. */
+/* A machine's open card (#1027, #2190), drawn by each engine: under its top, which stays as it was, always its load in one
+   short line and what runs on it, then its tabs, Resources open at first. Resources holds the meters, Plans the plans on
+   the machine and Add my plan, Settings a block of its own for the server and the data copy, one for the system, the
+   programs and the access, and one for the owner's settings and actions, and Connection the connection to the server,
+   with its drops in lines and their technical details behind a button. The owner's buttons stand in one group under the
+   settings, the main one first and Disconnect last, every row of them on the end edge (#1036); Add my plan stands alone
+   in its group under the plans, on the end edge too; the command that brings the core has Copy in a group under it, on
+   the end edge, from 44 px. With each tab open the card keeps to Design's rules, lets no word out of its card, lays its
+   pieces out without overlap, and leaves the sizes of its pieces for a comparison between the engines afterwards. A
+   picture of each tab of each card is kept, in the folder SHOTS names when it is set. */
 
 test.describe.configure({ timeout: 0 });
 
@@ -135,11 +138,12 @@ async function spills(card: Locator): Promise<string[]> {
   });
 }
 
-/* Pieces that lie over one another: the card's own blocks, and the blocks at its bottom. */
+/* Pieces that lie over one another: the card's own parts, the load and what runs there, the tabs' names, the open
+   panel's pieces, and the blocks of Settings. */
 async function overlaps(card: Locator): Promise<string[]> {
   return card.evaluate(root => {
     const out: string[] = [];
-    const groups = [[...root.querySelectorAll(':scope .blocks > *')], [...root.querySelectorAll(':scope .mc-blocks > *')]];
+    const groups = ['.blocks', '.mc-now', '.card-tabs', '.card-tablist', '.card-panel', '.mc-pane', '.mc-blocks'].map(parent => [...root.querySelectorAll(`:scope ${parent} > *`)]);
     for (const group of groups) group.forEach((a, i) => group.slice(i + 1).forEach(b => {
       const [p, q] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
       const x = Math.min(p.right, q.right) - Math.max(p.left, q.left);
@@ -203,70 +207,117 @@ async function shoot(page: Page, card: Locator, info: TestInfo, file: string): P
   await page.setViewportSize(size);
 }
 
-/* The sizes of what this card's lower part is made of: the part as a whole, from its blocks to the end of the
-   connection, its blocks and their pieces, and the connection's lines. The top of the card is not this task's: it is
-   left out, as it was before. */
-async function lowerSizes(card: Locator): Promise<Record<string, number>> {
+/* The pieces of a card measured to compare the engines: its top part with the load and what runs there and the tabs'
+   names, then each tab's panel and its pieces. The card's head is not this task's: it is left out, as it was before. */
+async function topSizes(card: Locator): Promise<Record<string, number>> {
   const named = (prefix: string, all: Record<string, number>) => Object.fromEntries(Object.entries(all).map(([key, value]) => [`${prefix} ${key}`, value]));
-  const blocks = await sizes(card.locator('.mc-blocks'), { block: ':scope > .mc-blk', action: '.entry-actions > .act', choice: '.pm-opt', setting: '.lend', facts: '.facts' });
-  const link = await sizes(card.locator('.blk-link'), { summary: '.mc-sum', drop: '.mc-drops > li' });
-  const lower = await card.evaluate(el => Math.round(el.querySelector('.blk-link')!.getBoundingClientRect().bottom - el.querySelector('.mc-blocks')!.getBoundingClientRect().top));
-  return { 'lower part height': lower, ...named('blocks', blocks), ...named('link', link) };
+  const now = await sizes(card.locator('.mc-now'), { load: '.mc-short > div', run: '.blk-run' });
+  const tabs = await sizes(card.locator('.card-tablist'), { tab: ':scope > [role="tab"]' });
+  return { ...named('now', now), ...named('tabs', tabs) };
 }
+const PIECES: Record<MachineCardTab, Record<string, string>> = {
+  resources: { section: '.part', gauge: '.gauge' },
+  plans: { plan: '.plist > li', note: '.part-note', action: '.machine-actions > .act' },
+  settings: { block: '.mc-blocks > .mc-blk', action: '.entry-actions > .act', choice: '.pm-opt', setting: '.lend', facts: '.facts' },
+  connections: { summary: '.mc-sum', drop: '.mc-drops > li' },
+};
+
+/* The groups of buttons that end on the end edge: the blocks' and the connection's, and Add my plan under the plans. */
+const GROUPS = '.mc-blk .entry-actions, .blk-link .entry-actions, .card-panel > .machine-actions';
 
 for (const look of LOOKS) {
-  test(`the lower part of a machine's card, ${lookName(look)}`, async ({ page, browserName }, info) => {
+  test(`a machine's card, its load on top and the rest in tabs, ${lookName(look)}`, async ({ page, browserName }, info) => {
     const errors: string[] = [];
     page.on('pageerror', err => errors.push(err.message));
     const t = messages[look.lang];
     const c = t.cards;
+    const noSideScroll = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     await openMachines(page, look);
     const measured: Measured[] = [];
     for (const host of [SERVER, BACKUP, NODE]) {
+      const key = host === NODE ? 'node' : host;
       await page.getByRole('button', { name: `${look.lang === 'en' ? 'Open the card of' : 'Открыть карточку'} ${host}`, exact: true }).click();
       const card = page.getByRole('article', { name: host });
-      const link = card.getByRole('region', { name: t.machines.connection.heading });
-      await expect(link.locator('.mc-sum')).toBeVisible();
+      await expect(card).toBeVisible();
       if (look.dir === 'rtl') expect(await card.evaluate(el => getComputedStyle(el).direction)).toBe('rtl');
 
-      /* The top stays as it was: the resources under About the machine, the plans alone on the right. */
-      await expect(card.locator('.blk-facts > h4, .blk-facts h5')).toHaveText([c.aboutMachine, c.resources]);
-      await expect(card.locator('.blk-side').getByRole('heading')).toHaveText([c.plansOn]);
-      /* Then the blocks, each with its heading; a machine with no part in the server has no block for it. */
-      const lower = host === NODE ? [c.systemBlock, c.ownerBlock] : [c.serverBlock, c.systemBlock, c.ownerBlock];
-      await expect(card.locator('.mc-blocks > .mc-blk > h4')).toHaveText(lower);
-      await expect(card.locator('.mc-blk .machine-note')).toHaveCount(0);
+      /* Always under the top: the load in one short line, then what runs there, then the tabs, Resources open. */
+      const now = card.locator('.mc-now');
+      await expect(now.locator('.mc-short dt')).toHaveText([t.machines.load, t.machines.memory, t.machines.disk]);
+      await expect(now.locator('.mc-short dd').first()).toHaveText(t.machines.loadOf(13, 8));
+      await expect(now.getByRole('region', { name: t.machines.runningOn(host) }).getByRole('heading')).toHaveText([t.machines.runningNow]);
+      await expect(card.getByRole('tab')).toHaveText([c.tabs.resources, c.tabs.plans, c.tabs.settings, c.tabs.connections]);
+      await expect(card.getByRole('tab', { selected: true })).toHaveText(c.tabs.resources);
+      const [top, tabs] = [(await now.boundingBox())!, (await card.locator('.card-tablist').boundingBox())!];
+      expect(tabs.y).toBeGreaterThanOrEqual(top.y + top.height);
+      expect.soft(await spills(card.locator('.mc-now'))).toEqual([]);
+      measured.push({ browser: browserName, look: lookName(look), screen: `${key} top`, sizes: await topSizes(card) });
 
-      const owner = card.getByRole('region', { name: c.ownerBlock });
-      const actions = owner.locator('.entry-actions');
-      const offered = { [SERVER]: [t.machines.disconnect], [BACKUP]: [t.machines.addPlan, t.machines.disconnect], [NODE]: [t.machines.addPlan, t.machines.makeCore(host), t.machines.disconnect] }[host]!;
-      await expect(actions.getByRole('button')).toHaveText(offered);
-      expect(await actions.evaluate(group => group.previousElementSibling?.matches('dl.facts'))).toBe(true);
-      expect(await rowsOffEdge(actions)).toEqual([]);
-      if (host === BACKUP) {
-        const server = card.getByRole('region', { name: c.serverBlock });
-        await expect(server.getByRole('radiogroup', { name: c.priority })).toBeVisible();
-        await expect(server.getByText(t.machines.copy.ready, { exact: true })).toBeVisible();
-        await expect(card.getByRole('region', { name: c.systemBlock }).getByRole('button', { name: t.window.computerClose, exact: true })).toBeVisible();
-        await expect(link.locator('.mc-sum .status')).toHaveText(t.machines.connection.health.drops);
-        await expect(link.locator('.mc-drops > li')).toHaveCount(4);
-        await expect(link.locator('.mc-tech')).toHaveCount(0);
-      } else {
-        await expect(link.locator('.mc-sum .status')).toHaveText(t.machines.connection.health.stable);
+      /* Settings' blocks; a machine with no part in the server has no block for it. */
+      const lower = host === NODE ? [c.systemBlock, c.ownerBlock] : [c.serverBlock, c.systemBlock, c.ownerBlock];
+      for (const tab of MACHINE_CARD_TABS) {
+        const panel = await openCardTab(card, t, tab);
+        /* The load and what runs there stay whatever the tab. */
+        await expect(now).toBeVisible();
+        if (tab === 'resources') {
+          /* The meters, under their heading. */
+          await expect(panel.locator('h5')).toHaveText([c.resources]);
+          await expect(panel.locator('.gauges .gauge')).toHaveCount(4);
+        } else if (tab === 'plans') {
+          /* The plans on the machine; Add my plan alone in its group under them, where the CEO has a plan the machine has
+             not, on the end edge. */
+          if (host === SERVER) await expect(panel.getByRole('list', { name: c.plansOn }).getByRole('listitem')).toHaveCount(1);
+          else await expect(panel.locator('.part-note')).toHaveText(c.noPlans);
+          const add = panel.locator(':scope > .machine-actions');
+          if (host === SERVER) await expect(add).toHaveCount(0);
+          else {
+            await expect(add.getByRole('button')).toHaveText([t.machines.addPlan]);
+            await expect(add.getByRole('button', { name: t.machines.addPlanLabel(host), exact: true })).toBeVisible();
+            expect(await rowsOffEdge(add)).toEqual([]);
+          }
+        } else if (tab === 'settings') {
+          /* The blocks, each with its heading. */
+          await expect(panel.locator('.mc-blocks > .mc-blk > h4')).toHaveText(lower);
+          await expect(panel.locator('.mc-blk .machine-note')).toHaveCount(0);
+          const owner = panel.getByRole('region', { name: c.ownerBlock });
+          const actions = owner.locator('.entry-actions');
+          const offered = { [SERVER]: [t.machines.disconnect], [BACKUP]: [t.machines.disconnect], [NODE]: [t.machines.makeCore(host), t.machines.disconnect] }[host]!;
+          await expect(actions.getByRole('button')).toHaveText(offered);
+          expect(await actions.evaluate(group => group.previousElementSibling?.matches('dl.facts'))).toBe(true);
+          expect(await rowsOffEdge(actions)).toEqual([]);
+          if (host === BACKUP) {
+            const server = panel.getByRole('region', { name: c.serverBlock });
+            await expect(server.getByRole('radiogroup', { name: c.priority })).toBeVisible();
+            await expect(server.getByText(t.machines.copy.ready, { exact: true })).toBeVisible();
+            await expect(panel.getByRole('region', { name: c.systemBlock }).getByRole('button', { name: t.window.computerClose, exact: true })).toBeVisible();
+          }
+          expect(await columns(card)).toBe(look.width === 375 ? 1 : lower.length);
+        } else {
+          /* The connection to the server, its drops in lines and their details behind a button. */
+          const link = panel.getByRole('region', { name: t.machines.connection.heading });
+          await expect(link.locator('.mc-sum')).toBeVisible();
+          if (host === BACKUP) {
+            await expect(link.locator('.mc-sum .status')).toHaveText(t.machines.connection.health.drops);
+            await expect(link.locator('.mc-drops > li')).toHaveCount(4);
+            await expect(link.locator('.mc-tech')).toHaveCount(0);
+          } else {
+            await expect(link.locator('.mc-sum .status')).toHaveText(t.machines.connection.health.stable);
+          }
+        }
+
+        expect.soft(await offences(card, { danger: tab === 'settings' ? [t.machines.disconnect] : [], groups: GROUPS })).toEqual([]);
+        expect.soft(await spills(card)).toEqual([]);
+        expect.soft(await overlaps(card)).toEqual([]);
+        expect(await noSideScroll()).toBe(true);
+        measured.push({ browser: browserName, look: lookName(look), screen: `${key} ${tab}`, sizes: await sizes(panel, PIECES[tab]) });
+        await shoot(page, card, info, `card-${key}-${tab}-${lookName(look)}-${browserName}.png`);
       }
 
-      expect.soft(await offences(card, { danger: [t.machines.disconnect], groups: '.mc-blk .entry-actions, .blk-link .entry-actions' })).toEqual([]);
-      expect.soft(await spills(card)).toEqual([]);
-      expect.soft(await overlaps(card)).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-      expect(await columns(card)).toBe(look.width === 375 ? 1 : lower.length);
-      measured.push({ browser: browserName, look: lookName(look), screen: host === NODE ? 'node' : host, sizes: await lowerSizes(card) });
-      await shoot(page, card, info, `card-${host === NODE ? 'node' : host}-${lookName(look)}-${browserName}.png`);
-
       if (host === NODE) {
-        /* The core's command: Copy under each line of it, and Cancel under it all, each on the end edge, a button of
-           44 px. */
-        await owner.getByRole('button', { name: t.machines.makeCore(host), exact: true }).click();
+        /* The core's command, from Settings, under the card whatever its tab: Copy under each line of it, and Cancel under
+           it all, each on the end edge, a button of 44 px. */
+        const settings = await openCardTab(card, t, 'settings');
+        await settings.getByRole('region', { name: c.ownerBlock }).getByRole('button', { name: t.machines.makeCore(host), exact: true }).click();
         const shown = card.locator('.add-plan');
         await expect(shown.locator('code').first()).toContainText('--owner-key');
         await expect(shown.locator('.flag').filter({ hasText: /^--owner-key$/ })).toHaveCount(2);
@@ -284,19 +335,20 @@ for (const look of LOOKS) {
         expect(await rowsOffEdge(cancel)).toEqual([]);
         expect.soft(await offences(shown, { danger: [], groups: ':scope > .entry-actions' })).toEqual([]);
         expect.soft(await spills(card)).toEqual([]);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+        expect(await noSideScroll()).toBe(true);
         measured.push({ browser: browserName, look: lookName(look), screen: 'core command', sizes: await sizes(shown, { command: '.command', code: '.command code', copy: '.command .entry-actions > .btn', cancel: ':scope > .entry-actions > .btn' }) });
         await shoot(page, shown, info, `command-node-${lookName(look)}-${browserName}.png`);
       }
 
       if (host === BACKUP) {
         /* The technical details of the drops, when asked for, under each line. */
+        const link = (await openCardTab(card, t, 'connections')).getByRole('region', { name: t.machines.connection.heading });
         const details = link.getByRole('button', { name: t.machines.connection.showDetails, exact: true });
         await details.click();
         await expect(link.getByRole('button', { name: t.machines.connection.hideDetails, exact: true })).toHaveAttribute('aria-expanded', 'true');
         await expect(link.locator('.mc-tech')).toHaveCount(4);
         expect.soft(await spills(card)).toEqual([]);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+        expect(await noSideScroll()).toBe(true);
         measured.push({ browser: browserName, look: lookName(look), screen: 'details', sizes: await sizes(link, { summary: '.mc-sum', drop: '.mc-drops > li', tech: '.mc-tech' }) });
         await shoot(page, link, info, `drops-details-${lookName(look)}-${browserName}.png`);
       }

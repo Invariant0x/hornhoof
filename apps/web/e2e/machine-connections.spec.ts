@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { en } from '../src/i18n/en';
+import { ru } from '../src/i18n/ru';
 import type { ConnectionHistory, MachineView, SubView } from '../src/types';
 import { serveApi } from './api';
+import { openCardTab } from './machine-card-tabs';
 
 const HOST = 'build-node';
 const GIB = 1024 ** 3;
@@ -39,7 +42,7 @@ const HISTORY = {
   ],
 } as unknown as ConnectionHistory;
 
-/* The card of a machine, on a page as wide as asked, in the language and theme asked. */
+/* The card of a machine with its Connection tab open (#2190), on a page as wide as asked, in the language and theme asked. */
 async function openCard(page: Page, language: 'en' | 'ru', theme: 'light' | 'dark', width: number, answer: { status: number; json: unknown }) {
   await page.setViewportSize({ width, height: 1000 });
   await serveApi(page);
@@ -54,7 +57,9 @@ async function openCard(page: Page, language: 'en' | 'ru', theme: 'light' | 'dar
   await page.goto('/');
   await page.getByRole('button', { name: language === 'en' ? 'Machines' : 'Машины', exact: true }).click();
   await page.getByRole('button', { name: `${language === 'en' ? 'Open the card of' : 'Открыть карточку'} ${HOST}`, exact: true }).click();
-  return page.getByRole('article', { name: HOST });
+  const card = page.getByRole('article', { name: HOST });
+  await openCardTab(card, { en, ru }[language], 'connections');
+  return card;
 }
 
 const TEXT = {

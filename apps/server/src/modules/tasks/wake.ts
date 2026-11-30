@@ -1,3 +1,4 @@
+import { explanationLanguage } from '../../locales/recipient.js';
 import { isStaged } from '@hornhoof/protocol/echelons';
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
@@ -36,6 +37,7 @@ import { notStep } from '../tools/steps.js';
 import { releaseJobPhones } from '../phones/queue.js';
 import { callEnded, oneShotStageNote } from '../calls/calls.js';
 import { uncheckedLines, type UncheckedItem } from './unchecked.js';
+import { forAnAgent } from '../tracker/responsible-requests.js';
 import { slotsApply } from './slots.js';
 
 type Agent = typeof agents.$inferSelect;
@@ -265,12 +267,18 @@ async function explanationText(ctx: Ctx, w: Wake, request: typeof requests.$infe
       ? `Read the task, then close this request yourself with "answer_request" and request ${request.id}, with answer or retry true. Do not ask a person.`
       : `Read the task, then answer it with "comment" on #${task.number}. Do not ask a person.`;
     text = `Hornhoof stopped waking ${asker} on ${ref} (internal stuck request ${request.id}). Hornhoof noted: ${request.text}\n\n${action}`;
+  } else if (forAnAgent(request)) {
+    /* A question about a task this head answers for comes to it, not to people. */
+    if (request.triageAgentId !== w.agentId) return null;
+    const ways = request.options.length ? `\n\nThe ways ${asker} offers:\n${request.options.map((o, i) => `${i + 1}. ${o.label}`).join('\n')}` : '';
+    text = `${asker} asks on ${ref}, which you answer for (request ${request.id}, a ${request.kind}):\n\n${quote(request.text)}${ways}\n\n` +
+      `Read the task, then answer it with "comment" on #${task.number}: your words go to ${asker} as the answer. Do not ask a person.`;
   } else {
     const what = request.kind === 'stuck'
       ? `Hornhoof stopped waking ${asker} on ${ref} and waits for people to say how it goes on (request ${request.id}). Hornhoof noted: ${request.text}`
       : `${asker} asks people on ${ref} (request ${request.id}, a ${request.kind}):\n\n${quote(request.text)}${uncheckedNote(request.unchecked)}`;
     text = `${what}\n\nBefore a person answers, find out what it needs: read the task with "task", and ask ${asker} with "message_employee" when its words are not enough. ` +
-      `Resolve ordinary work you can handle using your standing authority. If the question still needs the person's own answer, use explain_request with request ${request.id} in the recipient's language. ` +
+      `Resolve ordinary work you can handle using your standing authority. If the question still needs the person's own answer, use explain_request with request ${request.id}. ${await explanationLanguage(ctx.db, task.companyId, request.recipientPersonId)} ` +
       'Say what the work is for, what they need to supply and what each choice changes. Preserve any required human decision, including the CEO\'s yes for an irreversible deletion.';
   }
   return text;
@@ -732,7 +740,7 @@ async function checkHeld(ctx: Ctx, job: HeldJob, task: Task, worked: boolean): P
 export async function afterJob(ctx: Ctx, jobId: string): Promise<void> {
   const program = clearTurnProgram(ctx, jobId);
   const [job] = await ctx.db
-    .select({ companyId: jobs.companyId, agentId: jobs.agentId, kind: jobs.kind, status: jobs.status, error: jobs.error, taskId: jobs.taskId, startedAt: jobs.startedAt, finishedAt: jobs.finishedAt, failure: jobs.failure, inboxWake: jobs.inboxWake })
+    .select({ companyId: jobs.companyId, agentId: jobs.agentId, subscriptionId: jobs.subscriptionId, kind: jobs.kind, status: jobs.status, error: jobs.error, taskId: jobs.taskId, startedAt: jobs.startedAt, finishedAt: jobs.finishedAt, failure: jobs.failure, inboxWake: jobs.inboxWake })
     .from(jobs)
     .where(eq(jobs.id, jobId));
   forgetEndedTurn(ctx, jobId, job);
@@ -749,7 +757,7 @@ export async function afterJob(ctx: Ctx, jobId: string): Promise<void> {
   } else if (!handled && job.error === 'machine_restarted') await afterRestartOutsideTask(ctx, jobId);
   await explainEnded(ctx, jobId);
   await leaveIfOff(ctx, job.agentId);
-  await pump(ctx, job.agentId);
+  await pump(ctx, job.agentId, job.subscriptionId);
 }
 
 /* What the program itself says in a turn: only that shows it got the turn's prompt. A typed mark is a person's Enter or

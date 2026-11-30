@@ -1,3 +1,4 @@
+import { canReaddress, mayAssignQuestions, readdress } from './request-recipient.js';
 import { TASK_PRIORITIES } from '@hornhoof/protocol';
 import { idOnly, only } from '../../db/selections.js';
 import { turnCounts } from './turn-progress.js';
@@ -16,6 +17,7 @@ import { decryptSecret } from '../../crypto/secrets.js';
 import type { Db } from '../../db/client.js';
 import { agentEvents, agents, departments, jobs, people, requests, tasks, taskWaits, turns } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
+import { copyGaveUpCards } from '../copies/gave-up.js';
 import { copySchemaFailures } from '../copies/schema-failures.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
 import { deptName } from '../departments/templates.js';
@@ -24,9 +26,10 @@ import { departmentNames, visibleDecisions, type Decisions } from './decisions.j
 import { resolveStuck } from './stuck.js';
 import { answer, cancel, closeTask, createTask } from './engine.js';
 import { comment } from './comments.js';
-import { CLOSED, refuse, requestSubject, taskSpot, type Task } from './state.js';
+import { CLOSED, refuse, requestSubject, taskSpot, type Task, type Wake } from './state.js';
 import { editTask } from '../tracker/edit.js';
 import { mayPlan, placeOwner } from '../tracker/responsible.js';
+import { forAnAgent } from '../tracker/responsible-requests.js';
 import { setUrgent } from './urgency.js';
 import { actsAsCeo, requireDecision } from '../../auth/decisions.js';
 import { delegationOf, lockedFor } from '../conversation/decision-context.js';
@@ -82,6 +85,8 @@ const TaskPatch = z.strictObject({
   why: z.string().trim().max(300).optional(),
   goal: z.uuid().nullable().optional(),
   responsible: z.uuid().optional(),
+  /* A department head who answers for the task in place of a person. */
+  responsibleAgent: z.uuid().optional(),
   due: z.iso.datetime({ offset: true }).nullable().optional(),
   pipeline: z.uuid().nullable().optional(),
   stage: z.uuid().nullable().optional(),
@@ -117,12 +122,12 @@ export async function answerRequest(ctx: Ctx, me: Person, id: string, body: z.in
   if (!found) throw refuse(404, 'request_unknown', 'There is no such request.');
   const [task] = await db.select().from(tasks).where(eq(tasks.id, found.taskId));
   if (!task) throw refuse(404, 'request_unknown', 'There is no such request.');
-  if (found.kind === 'stuck' && found.audience === 'internal') {
+  if (forAnAgent(found)) {
     const jobId = me.decision?.jobId;
     const done = viaOrchestrator(me) && me.via && jobId
       ? await resolveStuck(ctx, { id: jobId, companyId: me.companyId, agentId: me.via }, id, body)
       : null;
-    if (!done) throw refuse(409, 'task_invalid', 'An internal stuck request is answered by its current head or orchestrator, not a person.');
+    if (!done) throw refuse(409, 'task_invalid', 'An internal request is answered by its current head or orchestrator, not a person.');
     await wakeAll(ctx, done.wakes);
     return requestAnswer(done.request);
   }
@@ -240,6 +245,8 @@ function requestViews(mine: Decisions['requests'], lines: Awaited<ReturnType<typ
     task: { id: lines[i]!.id, number: lines[i]!.number, title: lines[i]!.title, department: lines[i]!.department },
     ownerPersonId: r.ownerPersonId,
     canAnswer: r.canAnswer,
+    canReaddress: canReaddress(r.request),
+    namedRecipient: r.request.recipientPersonId,
     decidedBy: decidedByView(r.decidedBy, places),
   }));
 }
@@ -317,7 +324,8 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
      the revision an edit names. */
   const detail = async (me: Person, task: Task) => {
     const viewer = await viewerOf(db, me);
-    return { ...(await detailFor(ctx, viewer, task)), mayPause: await runsDepartment(db, me, task.departmentId), mayHideSecret: !me.via && !me.assistant && await runsDepartment(db, me, task.departmentId), mayEdit: actsOnTask(viewer, task), version: task.version, revision: task.trackerRevision };
+    const manages = await runsDepartment(db, me, task.departmentId);
+    return { ...(await detailFor(ctx, viewer, task)), mayPause: manages, mayAssignQuestions: mayAssignQuestions(me, manages), mayHideSecret: !me.via && !me.assistant && manages, mayEdit: actsOnTask(viewer, task), version: task.version, revision: task.trackerRevision };
   };
 
   /* The departments whose tasks this person reads, for the Tasks screen to choose from: every one of the company. mine: one
@@ -414,9 +422,11 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
     const { id } = IdParams.parse(req.params);
     const body = TaskPatch.parse(req.body);
     const task = await changed(me, id);
+    const wakes: Wake[] = [];
     const row = await editTask(ctx, actorOf(me), task, {
-      title: body.title, brief: body.brief, why: body.why, priority: body.priority, goalId: body.goal, responsiblePersonId: body.responsible, dueAt: dateOf(body.due), pipelineId: body.pipeline, pipelineStageId: body.stage,
-    }, { version: body.version, revision: body.revision });
+      title: body.title, brief: body.brief, why: body.why, priority: body.priority, goalId: body.goal, responsiblePersonId: body.responsible, responsibleAgentId: body.responsibleAgent, dueAt: dateOf(body.due), pipelineId: body.pipeline, pipelineStageId: body.stage,
+    }, { version: body.version, revision: body.revision }, wakes);
+    await wakeAll(ctx, wakes);
     return { task: await detail(me, row) };
   });
 
@@ -495,6 +505,14 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
   });
 
   /* The CEO or the CEO delegate stops work that should wake nobody, and resumes it; the engine checks who may. */
+  app.put('/api/tasks/:id/question-recipient', async req => {
+    const me = await requirePerson(req, db);
+    const { id } = IdParams.parse(req.params);
+    const change = z.strictObject({ request: z.uuid(), expected: z.uuid().nullable(), to: z.uuid() }).parse(req.body);
+    await readdress(ctx, me, await changed(me, id), change);
+    return { ok: true };
+  });
+
   app.put('/api/tasks/:id/paused', async req => {
     const me = await requirePerson(req, db);
     const { id } = IdParams.parse(req.params);
@@ -553,6 +571,7 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
       merges: decisions.merges.filter(merge => picked(merge.ownerPersonId)).map(({ id, label, after, open, ownerPersonId }) => ({ id, label, after, open, ownerPersonId })),
       machinesAway: machineCards(me, person, decisions.machines),
       copySchemaFailures: await copySchemaFailures(ctx, me, person),
+      copyGaveUp: await copyGaveUpCards(ctx, me, person),
       machinesLow: decisions.low.filter(card => !person || person === me.id || person === card.owner?.id),
       githubLimits: await githubLimitCards(me, person, ctx),
       counts: decisions.counts,

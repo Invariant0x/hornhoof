@@ -23,8 +23,12 @@ export function run(name) {
     process.stdout.write(`2.0.0 (fake ${name})\n`);
     process.exit(0);
   }
-  const message = name === 'agy' ? (argv.find(a => a.startsWith('--print=')) ?? '').slice('--print='.length) : '';
-  const mode = process.env.FAKE_MODE ?? AGY_ASKS[message.split(' ')[0]] ?? '';
+  /* agy's print mode reads its prompt on standard input when no --print flag names one, as the real one does (#2069), and
+     so do Claude Code's print mode with no prompt argument and Codex's exec given the prompt "-". */
+  const flag = argv.find(a => a.startsWith('--print='));
+  const piped = name === 'agy' ? !flag && argv.includes('--output-format') : name === 'claude' ? argv.includes('-p') : name === 'codex' && argv.at(-1) === '-';
+  const message = name === 'agy' && flag ? flag.slice('--print='.length) : piped ? readFileSync(0, 'utf8') : '';
+  const mode = process.env.FAKE_MODE ?? (name === 'agy' ? AGY_ASKS[message.split(' ')[0]] : undefined) ?? '';
   const log = entry => process.env.FAKE_LOG && appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\n');
   const env = Object.fromEntries(LOGGED_ENV.filter(k => k in process.env).map(k => [k, process.env[k]]));
   /* What the node prepared for this run, read now, since the node may delete it when the run ends. */
@@ -39,6 +43,9 @@ export function run(name) {
   if (kimiMcp && existsSync(kimiMcp)) seen.kimiMcp = JSON.parse(readFileSync(kimiMcp, 'utf8'));
   const agyMcp = join('.agents', 'mcp_config.json');
   if (name === 'agy' && existsSync(agyMcp)) seen.agyMcp = { mode: statSync(agyMcp).mode, json: JSON.parse(readFileSync(agyMcp, 'utf8')) };
+  if (piped || flag) seen.prompt = message;
+  /* Kimi Code finds a prompt too long for its argument in the file the argument names. */
+  if (name === 'kimi' && existsSync('.hh-prompt.md')) seen.promptFile = readFileSync('.hh-prompt.md', 'utf8');
   log({ name, argv, cwd: process.cwd(), pid: process.pid, env, ...seen });
   const print = file => process.stdout.write(readFileSync(new URL(`../fixtures/${file}.jsonl`, import.meta.url)));
   const words = argv.join(' ');
@@ -193,6 +200,13 @@ function failedRun(name, print) {
 
 /* agy's print runs that the live terminal tests ask for by their message's first word. */
 const AGY_RUNS = {
+  /* Its --print-timeout cut the turn short: a partial answer, finished_reason print_timeout and exit code 3, as agy's
+     changelog tells. */
+  print_timeout: () => {
+    process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'ERROR', response: 'Half an ans', finished_reason: 'print_timeout' } }) + '\n');
+    process.stderr.write('[agy] print timeout after 1800s\n');
+    process.exitCode = 3;
+  },
   apifail: () => {
     agyToolStep('ACTIVE');
     agyToolStep('ERROR');

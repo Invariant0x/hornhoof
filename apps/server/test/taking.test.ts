@@ -27,9 +27,10 @@ function folder(): string {
 
 /* This machine's subscription as a test sets it, with what was done to it, in order. */
 function subscriptionOf() {
-  const state = { enabled: true, applying: true, did: [] as string[] };
+  const state = { enabled: true, applying: true, applied: W as string | null, did: [] as string[] };
   const subscription: OwnSubscription = {
     enabled: async () => state.enabled,
+    applied: async () => state.applied,
     applying: async () => state.enabled && state.applying,
     disable: async () => {
       state.did.push('disable');
@@ -72,6 +73,33 @@ async function taker() {
 }
 
 describe('the follow keeper of the machine the server moves to', () => {
+  it('rejects a ready copy with missing migrations before accepting a handover', async () => {
+    const t = await taker();
+    await t.sql.query('DELETE FROM drizzle.__drizzle_migrations WHERE id IN (SELECT id FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 10)');
+    expect((await t.post(A, 'offer', { switch: randomUUID(), term: TERM, deadline: 0 }))[0]).toBe(409);
+    expect(t.taking()).toBeNull();
+    expect(t.state.did).toEqual([]);
+  });
+
+  it('rejects a journal of the right length with a different migration hash', async () => {
+    const t = await taker();
+    await t.sql.query("UPDATE drizzle.__drizzle_migrations SET hash = 'different' WHERE id = (SELECT max(id) FROM drizzle.__drizzle_migrations)");
+    expect((await t.post(A, 'offer', { switch: randomUUID(), term: TERM, deadline: 0 }))[0]).toBe(409);
+    expect(t.taking()).toBeNull();
+  });
+
+  it('keeps applying when a planned switch is ahead of the local replication origin', async () => {
+    const t = await taker();
+    const id = randomUUID();
+    await t.post(A, 'offer', {switch:id, term:TERM, deadline:0});
+    t.state.applied = '0/1';
+    expect((await t.post(A, 'go', { switch:id, w:W, copies:[] }))[0]).toBe(409);
+    expect(t.taking()?.phase).toBe('offered');
+    expect(t.state.enabled).toBe(true);
+    t.state.applied = W;
+    expect((await t.post(A, 'go', { switch:id, w:W, copies:[] }))[0]).toBe(200);
+  });
+
   it('accepts an offer only when ready', async () => {
     const t = await taker();
     const id = randomUUID();
@@ -351,7 +379,7 @@ describe('a keeper that is taking the server over', () => {
   it('promotes after a takeover with no slots', async () => {
     /* The copy decided by itself: the leader was gone, and the name was free at generation 7. */
     const heard = 1_700_000_000_000;
-    const p = await promoter({ kind: 'takeover', w: null, copies: null, generation: 7, heard, reach: '2026-11-11T11:59:58.000Z', full: true, deadline: 1_000_000 + 30_000 }, { promote: undefined });
+    const p = await promoter({ kind: 'takeover', minimumLsn: W, w: null, copies: null, generation: 7, heard, reach: '2026-11-11T11:59:58.000Z', full: true, deadline: 1_000_000 + 30_000 }, { promote: undefined });
     const [mine, old, third] = [randomUUID(), randomUUID(), randomUUID()];
     for (const [id, networkId] of [[mine, B], [old, A], [third, C]]) {
       await p.sql.query(`INSERT INTO machines (id, company_id, person_id, machine_key, hostname, role, network_id) VALUES ($1, $2, $2, $3, 'm', 'data', $4)`, [id, randomUUID(), `key-${networkId}`, networkId]);
@@ -364,10 +392,22 @@ describe('a keeper that is taking the server over', () => {
     expect(p.taking()?.slots).toEqual({});
     const rows = (await p.sql.query<{ kind: string; from: string; to: string; term: string; slots: object; applied: string; heard: Date; reach: Date; reason: string }>(
       `SELECT kind, from_machine_id::text AS "from", to_machine_id::text AS "to", term_number::text AS term, slots, applied, heard_at AS heard, reach, reason FROM net.handovers`)).rows;
-    expect(rows).toEqual([{ kind: 'takeover', from: old, to: mine, term: String(TERM.number), slots: {}, applied: '0/0', heard: new Date(heard), reach: new Date('2026-11-11T11:59:58.000Z'), reason: 'disk_full' }]);
+    expect(rows).toEqual([{ kind: 'takeover', from: old, to: mine, term: String(TERM.number), slots: {}, applied: W, heard: new Date(heard), reach: new Date('2026-11-11T11:59:58.000Z'), reason: 'disk_full' }]);
     /* No slot was made for anyone: every other machine makes its copy again after an unplanned switch. */
     expect((await p.sql.query('SELECT 1 FROM pg_replication_slots')).rows).toEqual([]);
     expect(await termOf(p.sql)).toMatchObject({ number: TERM.number + 1, machine: B });
+  });
+
+  it('does not claim the route or write a new term from an old database after a restart', async () => {
+    const p = await promoter({kind:'takeover', minimumLsn:W, w:null, generation:7});
+    p.state.applied = '0/1';
+    p.said.name = {state:'held',mine:true,generation:8};
+    p.said.answer = 'echo';
+    await p.looks(6);
+    expect(p.it.leads()).toBe(false);
+    expect(p.did).toEqual([]);
+    expect(await termOf(p.sql)).toBeNull();
+    expect(p.lines.join(' ')).toContain('replication');
   });
 
   it('gives a takeover up when anyone registered since its window', async () => {
@@ -375,7 +415,7 @@ describe('a keeper that is taking the server over', () => {
       { state: 'held' as const, mine: false, generation: 8 }, { state: 'empty' as const, mine: false, generation: 8 }, { state: 'held' as const, mine: true, generation: 9 },
     ];
     for (const name of foreign) {
-      const p = await promoter({ kind: 'takeover', w: null, copies: null, generation: 7 });
+      const p = await promoter({ kind: 'takeover', minimumLsn: W, w: null, copies: null, generation: 7 });
       p.said.name = name;
       p.said.answer = 'echo';
       await p.looks(4);
@@ -386,7 +426,7 @@ describe('a keeper that is taking the server over', () => {
     }
     /* Still free at the generation its window saw, or its own client not there yet: it goes on trying. */
     for (const name of [{ state: 'empty' as const, mine: false, generation: 7 }, { state: 'held' as const, mine: false, generation: 7 }, null]) {
-      const p = await promoter({ kind: 'takeover', w: null, copies: null, generation: 7 });
+      const p = await promoter({ kind: 'takeover', minimumLsn: W, w: null, copies: null, generation: 7 });
       p.said.name = name;
       await p.looks(4);
       expect([p.taking()?.phase, p.did], JSON.stringify(name)).toEqual(['go', ['tunnel start']]);

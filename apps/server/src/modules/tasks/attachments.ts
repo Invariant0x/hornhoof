@@ -1,6 +1,6 @@
 import { PICTURE_BYTES, FILE_BYTES, checkUploadRoom, checkPictureRoom, checkRoom, onTask, type UploadRoom } from './file-policy.js';
 import { Readable } from 'node:stream';
-import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
@@ -23,6 +23,7 @@ import { taskByRef } from './lookup.js';
 import { attachmentJobOf, checkAttachmentTask } from './attachment-token.js';
 import { fileBytes, fileStream } from './file-bytes.js';
 import type { Kept } from '../files/files.js';
+import type { FileOwner } from '../departments/machines.js';
 import { dropLeftOnDisk, hasOldBytes } from '../files/legacy.js';
 const PER_TURN = 30;
 const NAME_LENGTH = 200;
@@ -64,8 +65,9 @@ export function pictureType(b: Buffer): 'image/png' | 'image/jpeg' | 'image/webp
   return null;
 }
 
-/* Removes the files on the tasks of turns closed 30 days or more before now, on tasks of no turn closed as long ago, and
-   people's pictures sent as long ago or never sent, and says how many went. Their bytes go from the store a day after no row names them (modules/files/sweep), and a big file
+/* Removes the files on the tasks of turns closed 30 days or more before now, on tasks of no turn closed as long ago, the
+   logs and files of test and work runs that ended as long ago, and people's pictures sent as long ago or never sent, and
+   says how many went. Their bytes go from the store a day after no row names them (modules/files/sweep), and a big file
    of 0.43 still on this machine's disk goes with its row. While the database still holds bytes of earlier versions only
    the rules of 0.43 apply: the files the rules of this version let go of wait for the CEO's yes to the move, which clears
    the bytes and drops the column (modules/files/move). */
@@ -85,8 +87,10 @@ export async function dropOldFiles(ctx: Pick<Ctx, 'db' | 'config'>, now: Date): 
   if (await hasOldBytes(db)) return loose.length + ofTurns.length;
   const closed = db.select(idOnly(tasks)).from(tasks).where(and(isNull(tasks.turnId), lt(tasks.closedAt, cutoff)));
   const outside = await db.delete(attachments).where(inArray(attachments.taskId, closed)).returning({ id: attachments.id });
+  /* A run's files name their run; a file named like one, which an agent or a person put on the task, is no run's. */
+  const ofRuns = await db.execute(sql`DELETE FROM attachments a USING test_runs r WHERE a.test_run_id = r.id AND r.finished_at < ${cutoff.toISOString()}::timestamptz RETURNING a.id`);
   await dropLeftOnDisk(ctx, cutoff);
-  return loose.length + ofTurns.length + outside.length;
+  return loose.length + ofTurns.length + outside.length + (Array.isArray(ofRuns) ? ofRuns : (ofRuns as { rows: unknown[] }).rows).length;
 }
 
 /* A file as a request brings it: into the store as it comes, never whole in memory, with its first bytes, which say
@@ -104,7 +108,7 @@ async function* boundedUpload(body: unknown, room: UploadRoom): AsyncGenerator<B
     yield chunk;
   }
 }
-export async function received(ctx: Pick<Ctx, 'db' | 'files'>, body: unknown, room: UploadRoom, values?: PrivateValues): Promise<Taken> {
+export async function received(ctx: Pick<Ctx, 'db' | 'files'>, body: unknown, room: UploadRoom, values?: PrivateValues, owner?: FileOwner): Promise<Taken> {
   /* Bound the raw input before the secret scanner retains a possible prefix or reads ahead. */
   const input = Readable.from(boundedUpload(body, room), { highWaterMark: 0 });
   const safe = privateUpload(input, values) as AsyncIterable<Buffer>;
@@ -115,12 +119,12 @@ export async function received(ctx: Pick<Ctx, 'db' | 'files'>, body: unknown, ro
       yield chunk;
     }
   }
-  return { ...(await ctx.files.put(ctx.db, watched())), head };
+  return { ...(await ctx.files.put(ctx.db, watched(), undefined, owner)), head };
 }
 
-/* Bytes that are here whole already, kept in the store as a request's would be. */
-export async function takenBytes(ctx: Pick<Ctx, 'db' | 'files'>, bytes: Buffer): Promise<Taken> {
-  return { ...(await ctx.files.putBytes(ctx.db, bytes)), head: bytes.subarray(0, HEAD_BYTES) };
+/* Bytes that are here whole already, kept in the store as a request's would be, for whom they are put there. */
+export async function takenBytes(ctx: Pick<Ctx, 'db' | 'files'>, bytes: Buffer, owner?: FileOwner): Promise<Taken> {
+  return { ...(await ctx.files.putBytes(ctx.db, bytes, owner)), head: bytes.subarray(0, HEAD_BYTES) };
 }
 
 export { fileBytes, fileStream } from './file-bytes.js';
@@ -383,7 +387,7 @@ export function attachmentRoutes(app: FastifyInstance, ctx: Ctx): void {
       const [sent] = await db.select(countOnly()).from(attachments).where(eq(attachments.jobId, job.id));
       if (Number(sent?.n ?? 0) >= PER_TURN) throw refuse(409, 'task_invalid', `One turn sends at most ${PER_TURN} pictures and files.`);
       const room = await checkAttachmentSpace(ctx, job.companyId, task, toChat, Number(req.headers['content-length'] ?? 0) || 0);
-      const taken = await received(ctx, req.body, room, values);
+      const taken = await received(ctx, req.body, room, values, { taskId: task?.id ?? null, agentId: job.agentId });
       const { name, pic, type } = checkedUploadMeta(taken, ref !== undefined || toChat, ref !== undefined, privateFilename(values, raw));
       await checkAttachmentSpace(ctx, job.companyId, task, toChat, taken.size);
       const [kept] = await db
@@ -392,6 +396,7 @@ export function attachmentRoutes(app: FastifyInstance, ctx: Ctx): void {
         .returning({ id: attachments.id });
       const row = { id: kept!.id, name, pic };
       /* Answered once a second machine keeps it too, or after a short while, as the copy goes on. */
+      await ctx.files.settled(db, taken.sha256);
       if (toChat && row.name) {
         await appendEvent(ctx, {
           companyId: job.companyId,

@@ -10,7 +10,7 @@ export { OUTSIDE_MATERIAL } from './model-instructions.js';
 export { APPROVAL_CHANNELS, APPROVAL_MODES, ApprovalAmount, ApprovalChannel, ApprovalRule, approvalNeeded, defaultRule, kindKey, GOING_OUT_CHANNELS, ruleOf, type ApprovalMode, type ApprovalWork, type StoredApprovalRule } from './approval-policy.js';
 export { NOTIFICATION_NAMES, NotificationSchema, NotificationSourceSchema, type Notification, type NotificationSource } from './notifications.js';
 export { MachineDrain, NodeWait } from './machine-drain.js';
-export { DISK_CLEANED_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DISK_PARTS, DiskPart, DiskReport, MachineReplicas, NODE_DISK_PARTS } from './disk-report.js';
+export { DISK_CLEANED_MAX, DISK_COPIES_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DISK_PARTS, DiskPart, DiskReport, MachineReplicas, NODE_DISK_PARTS } from './disk-report.js';
 export { inLane } from './lane.js';
 export * from './pipeline-report.js';
 export * from './test-terminals.js';
@@ -137,7 +137,8 @@ export type Limits = z.infer<typeof Limits>;
 /* Nodes read plan limits every five minutes. Three missed readings make a snapshot stale. */
 const LIMITS_STALE_MS = 15 * 60_000;
 const blockingWindow = (w: Limits['windows'][number]) => w.utilization === null || w.utilization >= 1;
-const staleSnapshot = (updatedAt: string | Date | null, now: number) => {
+/* Whether a snapshot taken then is too old to say anything current. */
+export const limitsStale = (updatedAt: string | Date | null, now = Date.now()) => {
   const measuredAt = updatedAt instanceof Date ? updatedAt.getTime() : updatedAt ? Date.parse(updatedAt) : NaN;
   return !Number.isFinite(measuredAt) || now - measuredAt > LIMITS_STALE_MS;
 };
@@ -153,7 +154,7 @@ function livePart<T extends LimitPart>(part: T, now: number): T {
 /* The last snapshot as it applies now: expired windows are over, and a stale one says nothing current. */
 export function currentLimits(limits: Limits | null, updatedAt: string | Date | null, now = Date.now()): Limits | null {
   if (!limits) return null;
-  if (staleSnapshot(updatedAt, now)) return { status: 'allowed', windows: [], complete: false };
+  if (limitsStale(updatedAt, now)) return { status: 'allowed', windows: [], complete: false };
   const current = livePart(limits, now);
   return limits.groups ? { ...current, groups: limits.groups.map(g => livePart(g, now)) } : current;
 }
@@ -231,6 +232,13 @@ export function defaultEffortOf(provider: ProviderId, models: ModelOption[], mod
   if (!model) return claude ? CLAUDE_DEFAULT_EFFORT : null;
   const known = claude ? [...CLAUDE_ALIASES, ...API_MODELS.anthropic_api] : [];
   return models.find(m => m.id === model)?.defaultEffort ?? known.find(m => m.id === model)?.defaultEffort ?? null;
+}
+
+/* A model's name as people read it: the subscription's own list first, then the names Hornhoof knows. None for the
+   Default, or for an id no list names. */
+export function modelNameOf(models: ModelOption[], model: string | null): string | null {
+  if (!model) return null;
+  return [...models, ...CLAUDE_ALIASES, ...API_MODELS.anthropic_api, ...API_MODELS.openai_api].find(m => m.id === model)?.name ?? null;
 }
 
 /* What a subscription can run: what its node reported, else what Hornhoof knows for the provider. The web adds "Default" on top. */
@@ -631,6 +639,8 @@ const NodeMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('agent.input_left'), agentKey: Id, jobId: Id.nullable(), text: z.string().max(100_000), typed: z.boolean(), ref: z.string().min(1).max(64) }),
   /* How a restart Hornhoof asked for went: done, or why the node did not do it. */
   z.object({ type: z.literal('agent.restarted'), agentKey: Id, jobId: Id, ok: z.boolean(), reason: z.string().max(300).nullable() }),
+  /* Asks Hornhoof for the company's open, paused, and blocked task numbers before a disk-care pass cleans finished copies. */
+  z.object({ type: z.literal('tasks.read') }),
 ]);
 export type NodeMessage = z.infer<typeof NodeMessage>;
 
@@ -809,6 +819,8 @@ const ServerMessage = z.discriminatedUnion('type', [
   /* The step a check command of a tools.check runs in, open until the node says it ended or Hornhoof stops it with
      job.cancel; or, with none, the words its program gets for why it may not run now. */
   z.object({ type: z.literal('tools.checking'), agentKey: Id, ref: z.string().min(1).max(64), jobId: Id.nullable(), refused: z.string().max(500).optional() }),
+  /* The company's open, paused, and blocked task numbers and the highest task number issued so far, for node disk care. */
+  z.object({ type: z.literal('tasks.open'), tasks: TaskStates.nullable() }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;
 

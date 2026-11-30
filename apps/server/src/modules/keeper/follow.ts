@@ -26,6 +26,7 @@ import { ensureReplica, replicaPassword, replicaReady } from './replica.js';
 import type { Taking } from './switch-step.js';
 import { pgSubscription, Taker, writeTaking, type TakerOptions } from './taking.js';
 import { makeQuestion, Recovery, type Question, type RecoveryOptions } from './question.js';
+import { verifyReplica, verifyReplicaSchema } from './replica-proof.js';
 import { waitForNoCopy } from './promote.js';
 import { writeKeeperState } from './state.js';
 import { CopyUpdating, type CopyUpdatingOptions } from './updating.js';
@@ -100,9 +101,9 @@ export type FollowKeeperOptions = {
   peerClientFor?: (services: PeerServices, clientId: string, local: { data: number; app: number }) => Client;
 };
 
-/* Whether the copy is being poured in: made or made again, or not begun yet, as the leader says of a copy that said
-   nothing. */
-const pouring = (copy: CopyReport | null): boolean => copy === null || copy.state === 'making' || copy.state === 'remaking';
+/* Whether the copy keeps the machine's disk busy by itself: it is poured in, made or made again, or not begun yet, as
+   the leader says of a copy that said nothing; or what a database of this machine that led held is saved. */
+export const copyBusy = (copy: CopyReport | null): boolean => copy === null || copy.state === 'making' || copy.state === 'remaking' || copy.state === 'saving';
 
 /* The keeper of a machine that keeps a copy of the company's data and does not lead. It is a worker's keeper with a
    database: it reaches the leader as a worker does and serves the company on its own address, and besides that it
@@ -208,7 +209,7 @@ export class FollowKeeper {
       updating: () => this.updating.holds(),
       switchMore: () => ({ cut: this.watcher.cut(), question: this.asking !== null }),
       extraReport: () => this.replicaReport(),
-      copying: () => pouring(this.maker.report()),
+      copying: () => copyBusy(this.maker.report()),
       onView: view => this.heard(view),
       ...opts.worker,
     });
@@ -266,6 +267,7 @@ export class FollowKeeper {
         return networkId ? { networkId } : null;
       },
       ready: () => this.maker.report()?.state === 'ready',
+      verify: lsn => verifyReplica(this.copySql, subscription.applied, lsn, false),
       /* While the leader updates, or a planned switch was offered to this machine, nothing is watched. */
       holds: () => this.updating.holds() || this.taker.offered(),
       reach: () => this.maker.report()?.at ?? null,
@@ -460,6 +462,7 @@ export class FollowKeeper {
   /* The copy takes the server over, by itself or as the CEO chose: written down first, then its subscription stopped,
      then the keeper ends, and starts again as the one that takes the server, as after the go of a planned switch. */
   private async takeOver(taking: Taking): Promise<void> {
+    if (taking.kind === 'ceo') await verifyReplicaSchema(this.copySql);
     const leader = this.view?.data.find(machine => machine.networkId === taking.from.networkId)?.hostname || 'the machine that led';
     const since = taking.heard == null ? 'this keeper started' : new Date(taking.heard).toISOString();
     writeTaking(this.opts.config.dir, { ...taking, from: { ...taking.from, hostname: leader } });

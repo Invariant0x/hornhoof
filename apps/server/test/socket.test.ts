@@ -97,7 +97,7 @@ describe('node socket', () => {
 
     await handleNodeMessage(app.ctx, identity, { type: 'status', loggedIn: true, limits: old }, new Date('2026-11-03T00:40:00.000Z'));
     expect((await db.select().from(subscriptions).where(eq(subscriptions.id, subId)))[0]).toMatchObject({ limits: old, limitsUpdatedAt: new Date('2026-11-03T00:40:00.000Z') });
-    expect(await subOf(app, ceo, subId)).toMatchObject({ limits: { status: 'allowed', windows: [], complete: false }, limitsUpdatedAt: '2026-11-03T00:40:00.000Z' });
+    expect(await subOf(app, ceo, subId)).toMatchObject({ limits: old, limitsUpdatedAt: '2026-11-03T00:40:00.000Z' });
 
     await handleNodeMessage(app.ctx, identity, { type: 'status', loggedIn: true, limits: fresh }, new Date(freshAt));
     expect(await subOf(app, ceo, subId)).toMatchObject({ limits: fresh, limitsUpdatedAt: freshAt });

@@ -26,6 +26,7 @@ import { leaveWork } from '../tasks/engine.js';
 import { agentProgramState } from '../tasks/program-state.js';
 import { type TurnAlarm, type TurnProgram } from '../tasks/silent.js';
 import { backOn, leaveForTeam, leaveIfOff, resumeAgent, wakeAll } from '../tasks/wake.js';
+import { repinMoved } from '../tasks/echelons-repin.js';
 import { orchestratorServing, servingSubscriptions, type Serving } from '../tools/staff.js';
 import { modelOnPlan, tierIn } from './role-model.js';
 import type { Lang, Role, RoleSkill, Skill } from '../templates/load.js';
@@ -336,6 +337,13 @@ export async function afterPlanMove(ctx: Ctx, agent: AgentRow, next: AgentRow): 
   await tryPlaceOperator(ctx, agent.companyId);
 }
 
+/* A checking stage is pinned to the plan, program and model its owner had when it was assigned. When the card changes
+   one of them the pin follows the owner, or the stage is let go with its reason and the head told (echelons-repin). */
+async function afterIdentityMove(ctx: Ctx, me: Person, agent: AgentRow, next: AgentRow): Promise<void> {
+  if (agent.subscriptionId === next.subscriptionId && agent.model === next.model) return;
+  await repinMoved(ctx, [next.id], actorOf(me));
+}
+
 /* Back on: a checker that can take the waiting stage of a route takes it again and the task turns it missed go out. Off: its work goes back
    once no turn of it runs. */
 async function afterSwitch(ctx: Ctx, me: Person, agent: AgentRow, next: AgentRow): Promise<void> {
@@ -388,11 +396,20 @@ function providerChanged(agent: AgentRow, next: AgentRow, before: PlanRow | unde
   return next.subscriptionId !== agent.subscriptionId && before?.provider !== after?.provider;
 }
 
+/* The plan runs the model: its Default, one it lists, or any when it lists none Hornhoof knows. */
+const runsModel = (plan: PlanRow, model: string): boolean => {
+  const models = modelsFor(plan.provider, plan.models);
+  return !model || !models.length || models.some(m => m.id === model);
+};
+
 function patchModel(agent: AgentRow, next: AgentRow, body: PatchBody, plans: { before: PlanRow | undefined; after: PlanRow | undefined }, tier: Role['tier'] | undefined): void {
   const { before, after } = plans;
   /* Another provider's programs do not know this model, so the employee starts on the one its role asks for on the new
      plan, by name, and on that program's Default when it has no role or the plan runs no model Hornhoof knows. */
   if (providerChanged(agent, next, before, after)) next.model = tier && after && body.model === undefined ? modelOnPlan(tier, after) : '';
+  /* A plan of the same program that does not run the model it had starts it on that plan's Default, so no turn launches on a
+     model the program refuses. */
+  else if (next.subscriptionId !== agent.subscriptionId && after && body.model === undefined && !runsModel(after, next.model)) next.model = '';
   if (body.model !== undefined && body.model !== '') {
     if (!after) throw invalid('Pick a subscription before a model.', 'model_unknown');
     const models = modelsFor(after.provider, after.models);
@@ -518,6 +535,7 @@ async function patchAgent(ctx: Ctx, req: FastifyRequest, { me, agent: found }: A
     ctx.bus.publish(agent.companyId, { type: 'org' });
     /* Who sees it goes by its plan and its place, and those who watch its terminal hear at once. */
     if (next.subscriptionId !== agent.subscriptionId || next.teamId !== agent.teamId) ctx.bus.accessChanged(agent.companyId);
+    await afterIdentityMove(ctx, me, agent, next);
     if (next.subscriptionId !== agent.subscriptionId) await afterPlanMove(ctx, agent, next);
     await afterSwitch(ctx, me, agent, next);
     await afterTeamMove(ctx, me, agent, next);
