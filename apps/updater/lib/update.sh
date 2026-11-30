@@ -406,6 +406,8 @@ wait_turn() {
       stop_with failed "The company server did not give this machine its turn within a day." finished
       return 1
     fi
+    # The word comes through the keeper, so one that stopped meanwhile is started again.
+    watch_services || true
     waited=$((waited + 2))
     sleep 2
   done
@@ -566,11 +568,13 @@ go_back() {
     SAYS_MIGRATIONS=1
     write_status running rollback
     drop_slots || {
+      hold_services app
       stop_with failed "Could not drop the copies' slots, so the database was not put back. Run install.sh server in $SERVER_DIR, and see docker compose logs keeper." finished
       return 0
     }
     keep_link
     restore || {
+      hold_services app
       stop_with failed "Could not put the database back from backups/$(basename "$BACKUP"). Run install.sh server in $SERVER_DIR, and see docker compose logs app." finished
       return 0
     }

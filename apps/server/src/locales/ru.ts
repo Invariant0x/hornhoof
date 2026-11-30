@@ -60,6 +60,7 @@ export const ru: ServerWords = {
 
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
+    serviceTrouble: (machine, service) => `${machine}: служба ${service} не работает`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
     releaseCi: 'CI выпуска',
