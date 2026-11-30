@@ -10,6 +10,8 @@ import { LEASE_MS, RENEWAL_MAX_MS, type Clocks } from '../src/modules/keeper/lea
 import { LeaseHolder } from '../src/modules/keeper/lease-holder.js';
 import { keeperSql, leaseOfMachine, leaseStore, type Sql } from '../src/modules/keeper/lease-store.js';
 import { readKeeperState } from '../src/modules/keeper/state.js';
+import { SyncController, type SyncCatalog } from '../src/modules/keeper/sync.js';
+import { Relay } from '../src/modules/link/relay.js';
 import { fakeLease } from './fake-lease.js';
 import { TEST_SECRET } from './helpers.js';
 
@@ -83,6 +85,42 @@ describe('keeper lease renewal isolation under DB load', () => {
     await Promise.all([problemsPending, prunePending, guardPending]);
     await store.close();
     expect([closedLease, closedBg]).toEqual([1, 1]);
+  });
+
+  it('renews on every tick while a look at the copies waits on the database', async () => {
+    const gate = deferred<never[]>();
+    let looks = 0;
+    const catalog: SyncCatalog = {
+      machines: () => (++looks === 1 ? Promise.resolve([]) : gate.promise),
+      replication: async () => [],
+      setting: async () => null,
+      position: async () => '0/0',
+      oldestWaitMs: async () => null,
+      set: async () => {},
+      clear: async () => {},
+      checkpoint: async () => {},
+      pulse: async () => null,
+      moveTarget: async () => null,
+    };
+    const sync = new SyncController({ catalog, relay: new Relay('http://relay.invalid'), link: async () => null, dbBytes: () => 0, leads: () => true, log: () => undefined });
+    await sync.look();
+    let now = T0;
+    const lease = fakeLease();
+    const h = new LeaseHolder({ lease, updaterBusy: () => false, now: () => now, log: () => undefined, sync });
+    await h.tick();
+    await h.look();
+    const looking = sync.look();
+    onTestFinished(async () => {
+      gate.resolve([]);
+      await looking;
+      await sync.stop();
+    });
+    for (let s = 1; s <= 12; s++) {
+      now = { wall: now.wall + 1000, mono: now.mono + 1000 };
+      expect(await Promise.race([h.tick().then(() => true), flushTurn().then(() => false)])).toBe(true);
+      expect(h.mode()).toBe('lead');
+    }
+    expect([looks, lease.calls.filter(call => call.method === 'renew').length]).toEqual([2, 12]);
   });
 
   it('opens two separate Sql connections in leaseOfMachine and closes both', async () => {

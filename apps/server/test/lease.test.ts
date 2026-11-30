@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LeaseKind } from '../src/db/net.js';
-import { lateTickMs, leaseValid, nextLeaseStep, queryTimeoutMs, type Clocks, type Held, type LeaseStep } from '../src/modules/keeper/lease.js';
+import { lateTickMs, leaseValid, nextLeaseStep, queryTimeoutMs, renewalAttemptMs, waitedUntil, type Clocks, type Held, type LeaseStep } from '../src/modules/keeper/lease.js';
 
 const t0: Clocks = { wall: 1e12, mono: 5e3 };
 
@@ -180,5 +180,37 @@ describe('the limits a slow disk gets', () => {
     expect(nextLeaseStep({ now: at(9500), last: at(400), held: normalLease, maintenance: false, lateMs })).toEqual({ do: 'renew', kind: 'normal', endSessions: false, sent: at(9500) });
     expect(nextLeaseStep({ now: at(10000), last: at(1000), held: normalLease, maintenance: false, lateMs })).toEqual(fence('no renewal for 10 s'));
     expect(nextLeaseStep({ now: at(-1500, 2000), last: at(1000), held: normalLease, maintenance: false, lateMs })).toEqual(fence('the clock went back 2.5 s'));
+  });
+});
+
+/* A renewal asked when the lease still has the given time left on the wall clock and on the monotonic one. */
+describe('what one attempt to renew may take', () => {
+  const rows: [name: string, fsyncP99Ms: number | null, wallAge: number, monoAge: number, allowedMs: number][] = [
+    ['the first attempt on a quick disk', null, 1000, 1000, 4500],
+    ['the first attempt on a slow disk leaves room for another', 2949, 1000, 1000, 6000],
+    ['the longest a slow disk gets with room to spare', 2949, 0, 0, 7000],
+    ['just room for one more', null, 5000, 5000, 2000],
+    ['no room for one more: all that is left', null, 5001, 5001, 4500],
+    ['the last attempt ends with the lease', 2949, 8000, 8000, 2000],
+    ['the wall clock further on', 2949, 8500, 1000, 1500],
+    ['the monotonic clock further on', 2949, 1000, 8500, 1500],
+  ];
+
+  it.each(rows)('%s', (_name, fsyncP99Ms, wallAge, monoAge, allowedMs) => {
+    expect(renewalAttemptMs(fsyncP99Ms, t0, at(wallAge, monoAge))).toBe(allowedMs);
+  });
+});
+
+describe('where a tick counts its lateness from after a wait on the database', () => {
+  const rows: [name: string, answeredWall: number, answeredMono: number, until: number][] = [
+    ['the answer', 3000, 3000, 3000],
+    ['no further than the time given', 6000, 6000, 4000],
+    ['only what the monotonic clock passed too: a clock set forward', 3000, 200, 200],
+    ['only what the wall clock passed too', 200, 3000, 200],
+    ['nothing for a clock set back', -2500, 200, 0],
+  ];
+
+  it.each(rows)('%s', (_name, answeredWall, answeredMono, until) => {
+    expect(waitedUntil(t0, at(answeredWall, answeredMono), 4000)).toEqual(at(until));
   });
 });
