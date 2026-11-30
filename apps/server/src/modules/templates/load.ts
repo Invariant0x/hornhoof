@@ -44,7 +44,7 @@ export type Role = {
   effort?: RoleEffort;
   perProduct: boolean;
   /* A role that serves every pipeline of its department: its employees stand apart from them, in a sub-unit of its own. */
-  ownUnit: boolean;
+  ownUnit?: boolean;
   inDefault: boolean;
   /* Where the role stands among its department's default gates; none for a role that is not a gate. */
   gate: number | null;
