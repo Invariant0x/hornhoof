@@ -190,20 +190,34 @@ export class WarmServices {
     for (const name of readdirSync(this.options.root)) {
       /* Only what is kept for the user this node runs commands as: one kept for another is not this node's to run. */
       if (!name.endsWith(mine)) continue;
-      const kept = await this.read(join(this.options.root, name));
-      if (!kept) continue;
-      const listed = await this.run(kept, kept.service.piece.list, {}, STEP_MS);
-      if (listed.code !== 0) continue;
-      const pieces = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => PIECE.test(line)));
-      const owners = join(kept.home, 'owners');
-      for (const piece of pieces) {
-        if (this.ownerLives(kept, piece)) continue;
-        const ran = await this.run(kept, kept.service.piece.drop, { piece }, STEP_MS);
-        if (ran.code === 0) { rmSync(join(owners, piece), { force: true }); dropped++; }
-      }
-      if (existsSync(owners)) for (const piece of readdirSync(owners)) if (!pieces.has(piece) && !this.ownerLives(kept, piece)) rmSync(join(owners, piece), { force: true });
+      dropped += await this.sweepKept(join(this.options.root, name));
     }
     return dropped;
+  }
+
+  /* The sweep of one kept service: the number of its pieces dropped. Nothing is touched where the service cannot be read
+     or does not list its pieces. */
+  private async sweepKept(home: string): Promise<number> {
+    const kept = await this.read(home);
+    if (!kept) return 0;
+    const listed = await this.run(kept, kept.service.piece.list, {}, STEP_MS);
+    if (listed.code !== 0) return 0;
+    const pieces = new Set(listed.stdout.split('\n').map(line => line.trim()).filter(line => PIECE.test(line)));
+    let dropped = 0;
+    for (const piece of pieces) {
+      if (this.ownerLives(kept, piece)) continue;
+      const ran = await this.run(kept, kept.service.piece.drop, { piece }, STEP_MS);
+      if (ran.code === 0) { rmSync(join(kept.home, 'owners', piece), { force: true }); dropped++; }
+    }
+    this.forgetOwners(kept, pieces);
+    return dropped;
+  }
+
+  /* Removes the records of owners that are gone, of pieces the service no longer lists. */
+  private forgetOwners(kept: Kept, listed: ReadonlySet<string>): void {
+    const owners = join(kept.home, 'owners');
+    if (!existsSync(owners)) return;
+    for (const piece of readdirSync(owners)) if (!listed.has(piece) && !this.ownerLives(kept, piece)) rmSync(join(owners, piece), { force: true });
   }
 
   /* Stops sweeping; stopServices: also the services this process started, as a node that leaves the machine does. */
