@@ -199,13 +199,18 @@ function requireHolder(task: Task, agentId: string): void {
   refusePaused(task);
 }
 
+/* An agent that may not name the task hears how its words still go. */
+function notWithYou(task: Task, sender: Sender | undefined) {
+  const route = sender ? ` Send it without the task, naming #${task.number} in its words.` : '';
+  return refuse(403, 'task_not_yours', `#${task.number} is not with you.${route}`);
+}
+
 /* The recipient holds the task, or the sender acts on it or oversees it as orchestrator or head of its department. An
    employee also writes on any task to the orchestrator, which oversees them all, as when it answers what it was asked.
-   A closed task is held by nobody, and the one who did it, its head and the orchestrator still write about it. An agent
-   that may not name the task hears how its words still go. */
+   A closed task is held by nobody, and the one who did it, its head and the orchestrator still write about it. */
 function requireMessageTask(task: Task, recipient: Sender | undefined, sender: Sender | undefined): void {
   const toOrchestrator = Boolean(sender && recipient?.kind === 'orchestrator');
-  if (task.assigneeAgentId !== recipient?.id && !toOrchestrator && !senderMayWrite(task, sender)) throw refuse(403, 'task_not_yours', `#${task.number} is not with you.${sender ? ` Send it without the task, naming #${task.number} in its words.` : ''}`);
+  if (task.assigneeAgentId !== recipient?.id && !toOrchestrator && !senderMayWrite(task, sender)) throw notWithYou(task, sender);
   if (OPEN.has(task.status) && task.paused) throw refuse(409, 'task_paused', `#${task.number} is paused, so a message about it wakes nobody. Send it without the task, or resume the task first.`);
 }
 

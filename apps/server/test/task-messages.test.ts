@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError } from '../src/errors.js';
 import { hashToken } from '../src/crypto/tokens.js';
@@ -314,13 +314,15 @@ describe('task messages reach their recipient', () => {
     it('keeps a message the database broke off, and sends it once when its sender sends the same words again', async () => {
       const c = await messaging();
       const head = await c.run(c.head.id);
-      await c.run(c.agent.id);
-      /* The database ends the transaction the delivery needs, once. */
-      c.sent.mockImplementationOnce(() => { throw Object.assign(new Error('Failed query'), { code: '25P04' }); });
+      /* The database ends the transaction that would queue the recipient's turn, as its limit on a transaction does. */
+      await c.db.execute(sql`CREATE FUNCTION broke_off() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'transaction timeout' USING ERRCODE = '25P04'; END $$`);
+      await c.db.execute(sql`CREATE TRIGGER broke_off BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION broke_off()`);
       const broken = await send(head.client, c.agent.id, 'Did the build pass?');
       const line = `Not delivered: reason database_unconfirmed, recipient ${c.agent.id}, task none.`;
       expect([broken.isError, broken.content[0]!.text]).toEqual([true, `The database broke off before Hornhoof could confirm that the message went. Send the same words again now, in this turn: they go once.\n${line}`]);
       expect(await undeliveredBy(c, c.head.id)).toEqual([{ jobId: head.job.id, data: { ok: false, summary: line, undelivered: { reason: 'database_unconfirmed', recipient: c.agent.id, task: null } } }]);
+      await c.db.execute(sql`DROP TRIGGER broke_off ON jobs`);
+      await c.db.execute(sql`DROP FUNCTION broke_off()`);
       const again = await send(head.client, c.agent.id, 'Did the build pass?');
       expect([again.isError, again.content[0]!.text]).toEqual([undefined, 'Sent to Bruno.']);
       expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Did the build pass?']);

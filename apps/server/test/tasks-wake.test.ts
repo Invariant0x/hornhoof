@@ -7,7 +7,7 @@ import { hashToken } from '../src/crypto/tokens.js';
 import { agentEvents, agents, companies, departments, jobs, machines, nodes, pendingWakes, people, personAccess, requests, subscriptions, taskEvents, tasks, teams } from '../src/db/schema.js';
 import { agentState, enqueueTurn } from '../src/modules/conversation/queue.js';
 import { said } from '../src/modules/conversation/live.js';
-import { identityOf, type NodeIdentity } from '../src/modules/nodes/hub.js';
+import { identityOf, MACHINE_AWAY_MS, type NodeIdentity } from '../src/modules/nodes/hub.js';
 import { ask, blocked, cancel, comment, createTask, GOING_ON_TURNS, report, SILENT_TURNS, startWork, submit, updateTask, verdict, type NewTask } from '../src/modules/tasks/engine.js';
 import { afterJob, typedTurn, wakeAll, wakeLeftBehind, wakePrompt } from '../src/modules/tasks/wake.js';
 import { routeOf, routeSnapshot } from '../src/modules/tasks/echelons-store.js';
@@ -362,6 +362,25 @@ describe('a task handed to another executor', () => {
     await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.bruno.id));
   }
   const atLimit = { status: 'rejected' as const, windows: [{ name: 'five_hour' as const, utilization: 1, resetsAt: new Date(Date.now() + 3_600_000).toISOString() }] };
+  const removedPlan = (c: WithKai) => ownPlan(c, { removedAt: new Date() });
+  /* Bruno alone on a personal plan with one machine, which has been away that long when that is given. */
+  async function onMachine(c: WithKai, status: 'ready' | 'needs_login', awayMs?: number) {
+    const [own] = await c.db.insert(subscriptions).values({ companyId: c.dev.companyId, provider: 'codex', kind: 'personal', label: 'Own', ownerPersonId: c.ceo.id, status }).returning();
+    const [box] = await c.db.insert(machines).values({ companyId: c.dev.companyId, personId: c.ceo.id, machineKey: 'own-0001-abcd', hostname: 'own-box' }).returning();
+    await c.db.insert(nodes).values({ id: own!.id, companyId: c.dev.companyId, machineId: box!.id, subscriptionId: own!.id, keyHash: 'own-key-hash', status, version: '0.5.0' });
+    await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.bruno.id));
+    if (awayMs === undefined) return;
+    const his = (id: NodeIdentity) => id.kind === 'node' && id.nodeId === own!.id;
+    vi.mocked(c.ctx.hub.isReady).mockImplementation(id => !his(id));
+    vi.mocked(c.ctx.hub.isOnline).mockImplementation(id => !his(id));
+    const since = Date.now() - awayMs;
+    vi.spyOn(c.ctx.hub, 'awaySince').mockImplementation(id => (his(id) ? since : null));
+  }
+  /* A personal plan nobody connected a machine to. */
+  const noMachine = async (c: WithKai) => {
+    const [own] = await c.db.insert(subscriptions).values({ companyId: c.dev.companyId, provider: 'codex', kind: 'personal', label: 'Own', ownerPersonId: c.ceo.id, status: 'ready' }).returning();
+    await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.bruno.id));
+  };
 
   /* The task is given while Bruno can start it, and its wake comes once he cannot. */
   async function giveBruno(c: WithKai, unable: (c: WithKai) => PromiseLike<unknown>) {
@@ -379,10 +398,11 @@ describe('a task handed to another executor', () => {
   });
 
   it.each<[string, (c: WithKai) => PromiseLike<unknown>]>([
-    ['switched off', switchOff],
-    ['on a removed plan', c => ownPlan(c, { removedAt: new Date() })],
-    ['on a plan with no machine', c => ownPlan(c, {})],
+    ['on a removed plan', removedPlan],
+    ['on a plan with no machine', noMachine],
     ['at the limit of its plan', c => ownPlan(c, { limits: atLimit, limitsUpdatedAt: new Date() })],
+    ['on a plan to sign in', c => onMachine(c, 'needs_login')],
+    ['whose machine has been away for long', c => onMachine(c, 'ready', MACHINE_AWAY_MS + 60_000)],
   ])('moves unstarted work of a worker %s to a free worker of the same role', async (_name, unable) => {
     const c = await withKai();
     const unstarted = await giveBruno(c, unable);
@@ -390,11 +410,25 @@ describe('a task handed to another executor', () => {
     expect((await c.turnsOf(c.kai.id)).map(j => j.taskId)).toEqual([unstarted.id]);
   });
 
+  it('keeps unstarted work with a worker whose machine went away a moment ago', async () => {
+    const c = await withKai();
+    const unstarted = await giveBruno(c, () => onMachine(c, 'ready', 1000));
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'open' });
+    expect(await c.turnsOf(c.kai.id)).toEqual([]);
+  });
+
+  it("leaves a switched-off worker's work to the switch-off, which gives it back to the head", async () => {
+    const c = await withKai();
+    const unstarted = await giveBruno(c, switchOff);
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id });
+    expect(await c.turnsOf(c.kai.id)).toEqual([]);
+  });
+
   it('passes over a free worker of a team, which works outside the pipeline', async () => {
     const c = await withKai();
     const [quick] = await c.db.insert(teams).values({ companyId: c.dev.companyId, departmentId: c.dev.id, name: 'Quick', urgentOnly: true }).returning();
     await c.db.update(agents).set({ teamId: quick!.id }).where(eq(agents.id, c.kai.id));
-    const unstarted = await giveBruno(c, switchOff);
+    const unstarted = await giveBruno(c, removedPlan);
     expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id });
     const dora = await c.worker('Dora');
     await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: unstarted.id, why: 'assigned' }]);
@@ -405,7 +439,7 @@ describe('a task handed to another executor', () => {
   it('keeps unstarted work with a worker who cannot start it when the other of the role is busy', async () => {
     const c = await withKai();
     await busy(c, c.kai.id);
-    const unstarted = await giveBruno(c, switchOff);
+    const unstarted = await giveBruno(c, removedPlan);
     expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'open' });
   });
 

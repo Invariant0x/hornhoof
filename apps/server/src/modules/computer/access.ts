@@ -24,7 +24,8 @@ const isEmployee = (kind: AgentKind): boolean => kind === 'head' || kind === 'wo
 type RunAgent = { id: string; kind: AgentKind; taskId: string | null; jobId: string | null };
 
 /* Whether a task's waiting turn went out inside the turn: marked gone while it ran, as an agent runs one turn at a time. */
-function carriedBy(tx: Db, companyId: string, agentId: string, jobId: string): SQL {
+function carriedBy(tx: Db, companyId: string, agentId: string, jobId: string | null): SQL | undefined {
+  if (!jobId) return undefined;
   const carrier = alias(jobs, 'carrier'), gone = alias(jobs, 'gone');
   return exists(tx.select(idOnly(gone)).from(gone).innerJoin(carrier, eq(carrier.id, jobId)).where(and(
     eq(gone.agentId, agentId), eq(gone.companyId, companyId), eq(gone.taskId, tasks.id), eq(gone.status, 'done'), eq(gone.result, GONE_ALONG),
@@ -45,8 +46,7 @@ async function allows(tx: Db, companyId: string, access: Access, agent: RunAgent
       eq(agentInbox.taskId, tasks.id), inArray(agentInbox.status, ['read', 'done']),
     )))
     : undefined;
-  const carried = agent.jobId ? carriedBy(tx, companyId, agent.id, agent.jobId) : undefined;
-  const source = or(agent.taskId ? eq(tasks.id, agent.taskId) : undefined, inbox, carried);
+  const source = or(agent.taskId ? eq(tasks.id, agent.taskId) : undefined, inbox, carriedBy(tx, companyId, agent.id, agent.jobId));
   if (!source) return false;
   const [task] = await tx.select(idOnly(tasks)).from(tasks).where(and(eq(tasks.companyId, companyId), inArray(tasks.id, granted), notInArray(tasks.status, [...CLOSED]), source)).limit(1);
   return task !== undefined;

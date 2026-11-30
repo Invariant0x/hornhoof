@@ -497,7 +497,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
             ? await db
                 .select({ status: jobs.status, error: jobs.error, at: jobs.finishedAt, result: jobs.result, startedAt: jobs.startedAt })
                 .from(jobs)
-                .where(and(eq(jobs.agentId, holderId), eq(jobs.taskId, id), inArray(jobs.status, ['done', 'failed'])))
+                .where(and(eq(jobs.agentId, holderId), eq(jobs.taskId, id), inArray(jobs.status, ['done', 'failed']), or(isNull(jobs.error), ne(jobs.error, 'stale'))))
                 .orderBy(desc(jobs.finishedAt))
                 .limit(1)
             : [];

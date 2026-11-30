@@ -6,8 +6,8 @@ import { forgetPrivateTurn } from '../tools/private-turns.js';
 import { countOnly, idOnly, only } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { agentChanges, agentEvents, agents, jobs, requests, subscriptions, taskEvents, tasks, testRuns } from '../../db/schema.js';
-import { agentState } from '../conversation/state.js';
-import { insertTurn, keepLetter, openTypedTurn, pump, reconnecting, turnRefused } from '../conversation/queue.js';
+import { agentState, type AgentState } from '../conversation/state.js';
+import { insertTurn, keepLetter, openTypedTurn, pump, turnRefused } from '../conversation/queue.js';
 import { type TurnMessage } from '../conversation/turn-types.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
 import { modelLimitUntil, refusedLimits } from '../conversation/limits.js';
@@ -19,7 +19,8 @@ import { deliverLive } from '../conversation/decision-context.js';
 import { quote } from '../conversation/prompt.js';
 import { appendEvent, publishWorking } from '../events/store.js';
 import { waitedForReturn } from '../nodes/connections.js';
-import { identityOf, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
+import { identityOf, MACHINE_AWAY_MS, nodeIdentity, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
+import { planNodes } from '../nodes/nodes.js';
 import { freePeers, goesOutNow, mayTake, peersOfRole } from './role-peers.js';
 import { answerDirectly, brokeDown, handOver, leaveWork, resumeWaitingRoutes, silentTurn, wentOn, wentOnAfterReturn } from './engine.js';
 import { lastMove, NOT_A_MOVE, uncountedSinceMove } from './events.js';
@@ -587,18 +588,36 @@ async function standIn(ctx: Ctx, agentId: string, task: Task): Promise<{ id: str
 
 const isUnstartedMemberWork = (task: Task, agentId: string): boolean => task.executorAgentId === agentId && task.assigneeAgentId === agentId && task.status === 'open';
 
-/* Whether an employee cannot start work for more than an update of its machine: it is switched off, no plan serves it,
-   its plan holds it back, or its machine is away or not signed in. An employee busy with another turn can start. */
+/* Whether every machine of its plan has been away longer than Hornhoof waits before it counts one gone. */
+async function machinesGone(ctx: Ctx, agentId: string): Promise<boolean> {
+  const sub = await liveSubscription(ctx, agentId);
+  if (!sub) return true;
+  const machines = sub.kind === 'api_key' ? [ownBuiltin(ctx.config)] : (await planNodes(ctx.db, [sub.id])).map(n => nodeIdentity(n.id));
+  const now = Date.now();
+  return machines.every(node => now - (ctx.hub.awaySince(node) ?? now) > MACHINE_AWAY_MS);
+}
+
+/* Why a turn cannot go out until somebody acts: no plan, a plan with no machine, or one to sign in or set up. */
+const NEEDS_SOMEBODY: ReadonlySet<AgentState['reason']> = new Set(['no_subscription', 'waiting_machine', 'needs_login', 'needs_setup']);
+
+/* Whether an employee cannot start work for longer than a short break: its plan is at its limit, needs somebody, or has
+   had no machine for a while. One busy with another turn can start, and a node that updates comes back by itself. The work
+   of a switched-off employee is handed back by leaveIfOff, for its head to give. */
 async function cannotStart(ctx: Ctx, agent: Agent): Promise<boolean> {
-  if (agent.switchedOffAt) return true;
+  if (agent.switchedOffAt) return false;
   const state = await agentState(ctx, agent.id);
   if (state.limitUntil || state.budgetUntil) return true;
-  return state.reason !== null && !(state.reason === 'machine_offline' && await reconnecting(ctx, agent.id));
+  if (state.reason === 'machine_offline') return machinesGone(ctx, agent.id);
+  return NEEDS_SOMEBODY.has(state.reason);
 }
+
+/* A worker of a role in a department and outside its teams, whose work another of the role may take. */
+const inRolePool = (agent: Agent): agent is Agent & { departmentId: string; roleKey: string } =>
+  agent.kind === 'worker' && !agent.teamId && Boolean(agent.roleKey && agent.departmentId);
 
 /* A free worker of its role for member work none has begun. Work whose executor only is busy waits for it. */
 async function freeForUnstarted(ctx: Ctx, agent: Agent, task: Task): Promise<{ id: string; name: string } | null> {
-  if (!isUnstartedMemberWork(task, agent.id) || agent.kind !== 'worker' || agent.teamId || !agent.roleKey || !agent.departmentId || !await transferableWork(ctx, task)) return null;
+  if (!isUnstartedMemberWork(task, agent.id) || !inRolePool(agent) || !await transferableWork(ctx, task)) return null;
   const [started] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(eq(jobs.taskId, task.id), isNotNull(jobs.startedAt))).limit(1);
   if (started || !await cannotStart(ctx, agent)) return null;
   const [other] = await freePeers(ctx, { id: agent.id, departmentId: agent.departmentId, roleKey: agent.roleKey }, task);
