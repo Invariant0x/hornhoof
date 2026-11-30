@@ -1239,6 +1239,7 @@ export const ru: Messages = {
     lastSeen: ago => `Была в сети ${ago}`,
     noConnection: 'Не в сети',
     lastSeenNow: 'Была в сети только что',
+    noReport: ago => `Нет отчета, последний был ${ago}`,
     copy: {
       making: percent => `Копия: создается, ${percent}%`,
       remaking: percent => `Копия: создается заново, ${percent}%`,

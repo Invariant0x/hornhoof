@@ -1244,6 +1244,7 @@ export const en = {
     lastSeen: (ago: string) => `Last seen ${ago}`,
     noConnection: 'Offline',
     lastSeenNow: 'Last seen a moment ago',
+    noReport: (ago: string) => `No report, last one ${ago}`,
     /* A machine's part in holding the company's data: its copy, its place, why it holds none, and who holds the company. */
     copy: {
       making: (percent: number) => `Copy: being made, ${percent}%`,

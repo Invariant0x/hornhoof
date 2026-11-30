@@ -951,6 +951,8 @@ export type MachineView = {
   online: boolean;
   programsOnline?: boolean;
   lastSeenAt: string | null;
+  /* When its last report came, once none came for longer than the server waits: Operations hears of it. Older servers omit it. */
+  silentSince?: string | null;
   /* The plans that run on it, with their state there; none: it only lends itself to test runs. */
   plans: { id: string; provider: ProviderId; status: PlanStatus; online: boolean }[];
   /* What its nodes said last about how busy it is; none while no node of it is connected. */
@@ -1095,7 +1097,7 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
    what the disk they lie on has free, null before its keeper said. */
 export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
 
-export type BuiltinView = { online: boolean; load: NodeLoad | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null };
+export type BuiltinView = { online: boolean; load: NodeLoad | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
 
 export type JobView = {
   id: string;
