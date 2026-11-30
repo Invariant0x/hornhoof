@@ -32,7 +32,7 @@ import { WIPE_FILE, WIPED_FILE } from './uploads.js';
 import { Hourly, jsonOf, machineKey, readJson, reasonOf, writePrivately, type MachineKey } from './machine-keys.js';
 import { Measures, type Internet, type Probe } from './measures.js';
 import { pinKey, readPin } from './owner-pin.js';
-import { updaterBusy } from './updater-status.js';
+import { updaterBusy, withServices } from './updater-status.js';
 import type { WorkerConfig } from './worker-config.js';
 import { disconnectedAnswer, noLeaderAnswer } from './worker-pages.js';
 
@@ -802,9 +802,9 @@ export class WorkerKeeper {
       const setup: CopyReport = { state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null };
       const wiped = this.wiped();
       /* And what the server order is scored on: the day's round trip of its hellos to the leader, and its way to the
-         internet. */
+         internet. With them goes what its updater says of its services. */
       const rtt = this.sessions.linkRttMs();
-      const network = { ...this.measures.network(), ...(rtt === null ? {} : { linkRttMs: rtt }) };
+      const network = withServices({ ...this.measures.network(), ...(rtt === null ? {} : { linkRttMs: rtt }) }, this.opts.config.controlDir);
       const backups = { ...(this.ageRecipient ? { ageKey: this.ageRecipient } : {}), heldBackups: this.holder.store().reported(), ...(this.becoming?.failure() ? { copy: setup } : {}), ...await this.opts.extraReport?.(), ...(wiped ? { wiped } : {}) };
       /* A leader an update took back to a build before refuses words it does not know: the report goes again at once
          without the newest of them, the measures, and then without any, so what an older leader does take is not lost
