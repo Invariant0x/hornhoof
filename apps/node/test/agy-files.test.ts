@@ -19,12 +19,14 @@ describe("agy's own files in the agents' home", () => {
     expect(agyFilesError(home, user, owners({}))).toBeNull();
   });
 
-  it('name each one another user owns, and how Operations gives them back', () => {
+  it("name each one another user owns, and have Operations move agy's folder aside as the agents' user, never chown as root", () => {
     const error = agyFilesError(home, user, owners({ [at('.gemini/antigravity-cli/jetski_state.pbtxt')]: 0, [at('.gemini/antigravity-cli/cache')]: 0, [at('.gemini/antigravity-cli/updater')]: 1000 }));
     expect(error).toContain(at('.gemini/antigravity-cli/jetski_state.pbtxt'));
     expect(error).toContain(at('.gemini/antigravity-cli/cache'));
     expect(error).not.toContain(at('.gemini/antigravity-cli/updater'));
-    expect(error).toContain('chown -R 1000:1000');
+    /* A chown by root, even after ls -ld, goes through a folder of the path the agents' user swapped for a link meanwhile. */
+    expect(error).not.toContain('chown');
+    expect(error).toContain(`setpriv --reuid=1000 --regid=1000 --clear-groups -- mv -T -- ${at('.gemini')} ${at('.gemini')}.root-owned`);
   });
 
   it('never send Operations to change an owner through a folder of agy that is a link out of the home', () => {
@@ -33,6 +35,7 @@ describe("agy's own files in the agents' home", () => {
     const error = agyFilesError(home, user, ownerOf);
     expect(error).toContain(`${at('.gemini/antigravity-cli')}.`);
     expect(error).toContain('change no owner through it');
+    expect(error).toContain('unlink');
     expect(error).not.toContain('chown');
     expect(() => programStartCheck(home, 'antigravity', user, ownerOf)()).toThrow(/is a link/);
   });

@@ -30,16 +30,17 @@ const ownerOfPath: OwnerOf = path => {
   }
 };
 
-/* Which of agy's own files in the agents' home another user owns, and how Operations gives them back; null when none.
-   The node only says so: as root it changes nothing in a home its agents can put links in. A folder of agy's that is a
-   link leads out of the home, and what lies past it is not agy's to give back: that is said instead, with no chown, as a
-   chown through it would hand the agents' user whatever the link points at. */
+/* Which of agy's own files in the agents' home another user owns, and what Operations does then; null when none. Neither
+   the node nor Operations changes an owner there as root: the agents' user can swap any folder of their home for a link
+   between a look and a chown, even one in the middle of the path a person types, and the chown would hand them whatever
+   the link points at. The agents' user moves agy's folder aside instead, which takes nothing that is not theirs, and agy
+   makes it anew. A folder of agy's that is a link leads out of the home: unlink takes the link only. */
 export function agyFilesError(home: string, user: JobUser, ownerOf: OwnerOf = ownerOfPath): string | null {
   const links = AGY_FOLDERS.map(name => join(home, name)).filter(path => ownerOf(path)?.link === true);
   if (links.length) {
     return (
       `Antigravity CLI keeps its files in a folder of the agents' home that is a link: ${links.join(', ')}. ` +
-      `Operations: change no owner through it. Remove the link on this machine, and agy makes its folder again on its next start.`
+      `Operations: change no owner through it. Remove the link on this machine with unlink, which takes the link only, and agy makes its folder again on its next start.`
     );
   }
   const foreign = AGY_OWN_FILES.map(name => join(home, name)).filter(path => {
@@ -47,9 +48,12 @@ export function agyFilesError(home: string, user: JobUser, ownerOf: OwnerOf = ow
     return owner !== null && owner.uid !== user.uid;
   });
   if (!foreign.length) return null;
+  const gemini = join(home, AGY_FOLDERS[0]);
   return (
     `Antigravity CLI cannot read its own files, which belong to another user than the agents' user ${user.uid}: ${foreign.join(', ')}. ` +
-    `Operations: check with ls -ld that none of them, nor ${AGY_FOLDERS.map(name => join(home, name)).join(' or ')} above them, is a link, then give them back on this machine with chown -R ${user.uid}:${user.gid} on each.`
+    `Operations: change no owner in the agents' home as root, as the agents' user can swap a folder there for a link at any moment. ` +
+    `Move agy's folder aside as the agents' user instead, in this machine's node: setpriv --reuid=${user.uid} --regid=${user.gid} --clear-groups -- mv -T -- ${gemini} ${gemini}.root-owned. ` +
+    `agy makes its folder anew on its next start, and Antigravity is signed in again on this machine.`
   );
 }
 
