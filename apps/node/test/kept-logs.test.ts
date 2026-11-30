@@ -105,6 +105,18 @@ describe("the log of a node's container the updater replaces", () => {
     expect(keptLogPart(logs, { index: 2, now: T0 })).toBeNull();
   });
 
+  it('gives a part that begins right at the start of a line from that line', () => {
+    const logs = folder();
+    keepLog(logs, { container: NAME, text: '0123\n4567\n89ab', secrets: [], now: T0 });
+    expect(keptLogPart(logs, { index: 1, max: 9, now: T0 })).toMatchObject({ text: '4567\n89ab', from: 5 });
+  });
+
+  it('gives a line longer than a part from a whole character, and never half of one', () => {
+    const logs = folder();
+    keepLog(logs, { container: NAME, text: `x${'é'.repeat(20)}`, secrets: [], now: T0 });
+    expect(keptLogPart(logs, { index: 1, max: 7, now: T0 })).toMatchObject({ text: 'ééé', from: 35 });
+  });
+
   it('takes no container name that could lead out of its folder', () => {
     const logs = folder();
     for (const container of ['../node', 'a/b', '', 'x'.repeat(200)]) expect(() => keepLog(logs, { container, text: 'Log.', secrets: [], now: T0 })).toThrow();

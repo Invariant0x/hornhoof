@@ -20,12 +20,13 @@ export type KeptPart = { at: string; container: string; size: number; from: numb
 const stamp = (now: number) => new Date(now).toISOString().replace(/:/g, '-');
 const timeOf = (word: string) => new Date(Date.parse(word.replace(/T(\d{2})-(\d{2})-(\d{2})/, 'T$1:$2:$3')));
 
-/* The byte where the first whole line at or after start begins, or the first character there when no line ends later. */
+/* The byte where the first whole line at or after start (above 0) begins, or the first whole character there when no line
+   ends later. Past the end a byte reads as undefined, which no character continues. */
 function lineStart(bytes: Buffer, start: number): number {
-  if (start <= 0 || bytes[start - 1] === 0x0a) return Math.max(0, start);
+  if (bytes[start - 1] === 0x0a) return start;
   const end = bytes.indexOf(0x0a, start);
   if (end >= 0) return end + 1;
-  while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
+  while ((bytes[start]! & 0xc0) === 0x80) start++;
   return start;
 }
 

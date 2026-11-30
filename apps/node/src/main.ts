@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:
 import { hostname, uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type ProviderId, type ServerMessage, type TaskStates } from '@hornhoof/protocol';
+import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type KeptLogAsk, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type ProviderId, type ServerMessage, type TaskStates } from '@hornhoof/protocol';
 import { SIGNIN_ERRORS, type SigninStep } from '@hornhoof/protocol/signin';
 import { agentFs, ownFs, type AgentFs } from './agent-fs.js';
 import { bootFacts } from './boot.js';
@@ -224,6 +224,10 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
 
 /* The agent whose folder a job works in, or null for a job of none. */
 const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
+
+/* What the node answers Hornhoof's ask for its log: the live tail, or a part of a log it kept of a container of its own an
+   update replaced, when Hornhoof asks for one (#2298). */
+const logAnswer = (saved: KeptLogAsk | undefined, logs: string, life: { tail(): string }) => (saved ? { log: '', saved: keptLogAnswer(logs, saved, Date.now()) } : { log: life.tail() });
 
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
 export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), machine = () => machineLoad({ dir }) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
@@ -552,7 +556,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       return;
     }
     if (m.type === 'jobs.check') return emit(heldJobs(m.jobIds, holds()));
-    if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, ...(m.saved ? { log: '', saved: keptLogAnswer(join(dir, 'logs'), m.saved, Date.now()) } : { log: life.tail() }) });
+    if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, ...logAnswer(m.saved, join(dir, 'logs'), life) });
     if (m.type === 'phone.probe' || m.type === 'phone.list' || m.type === 'phone.baseline' || m.type === 'phone.open' || m.type === 'phone.action' || m.type === 'phone.renew' || m.type === 'phone.revoke') return phones.handle(m);
     if (m.type === 'job.cancel') return stops.callOff(m.jobId);
     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check -- job.run is handled right after the switch
