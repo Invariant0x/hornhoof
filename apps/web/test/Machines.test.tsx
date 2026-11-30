@@ -134,6 +134,12 @@ describe('the departments a machine works for', () => {
     expect(screen.queryByText(/no machine of its own/)).not.toBeInTheDocument();
   });
 
+  /* The words of a tick that does not count, written out, so that code without them fails on them and not before. */
+  const IDLE: Record<string, { line: string; any: RegExp }> = {
+    en: { line: "Sales does not count here: the machine's owner does not see this department. Give them the department or choose another machine.", any: /does not count here/ },
+    ru: { line: 'Sales: здесь не действует, владелец машины не видит этот отдел. Дайте ему отдел или выберите другую машину.', any: /здесь не действует/ },
+  };
+
   it.each(LANGUAGES)("shows a tick that does not count, and why, in $name", async ({ id }) => {
     localStorage.setItem('hh-lang', id);
     const t = { en, ru }[id];
@@ -141,8 +147,8 @@ describe('the departments a machine works for', () => {
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     const mine = await openSettings('dev-laptop');
     expect(within(mine).getByRole('checkbox', { name: t.machines.departmentLabel('dev-laptop', 'Sales') })).toBeChecked();
-    expect(within(mine).getByText(t.machines.departmentIdle('Sales'))).toBeInTheDocument();
-    expect(within(mine).queryByText(t.machines.departmentIdle(t.templates.marketing.name))).not.toBeInTheDocument();
+    /* Sales alone: the tick of Marketing counts. */
+    expect(within(mine).queryAllByText(IDLE[id]!.any).map(line => line.textContent)).toEqual([IDLE[id]!.line]);
   });
 
   it.each(LANGUAGES)("says why a department cannot be ticked on a machine whose owner does not see it, in $name", async ({ id }) => {
