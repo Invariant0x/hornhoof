@@ -459,6 +459,103 @@ describe('AppMode on the clock, behind a keeper', () => {
   });
 });
 
+/* A keeper that takes its next term at once has the app in read for a moment between two stays in lead. */
+describe('a short way back to lead', () => {
+  function away() {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const dir = folder();
+    const { mode } = modeIn(dir);
+    const say = async (next: Mode) => {
+      writeKeeperState(dir, stateOf(next));
+      await mode.check();
+    };
+    let gone = 0;
+    mode.whenGone(() => void gone++);
+    return { mode, say, gone: () => gone };
+  }
+
+  it('lets what may wait go only once the app has stayed out of lead in read for 10 s', async () => {
+    const { say, gone } = away();
+    await say('lead');
+    await say('read');
+    vi.advanceTimersByTime(9_999);
+    expect(gone()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(gone()).toBe(1);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('keeps what may wait when lead comes back within 10 s, and waits anew at the next stay out', async () => {
+    const { say, gone } = away();
+    await say('lead');
+    await say('read');
+    vi.advanceTimersByTime(9_000);
+    await say('lead');
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(0);
+    await say('read');
+    vi.advanceTimersByTime(10_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('lets what may wait go at once for maintenance or off, also in the middle of a way back', async () => {
+    const { mode, say, gone } = away();
+    await say('lead');
+    await say('maintenance');
+    expect(gone()).toBe(1);
+    await say('lead');
+    await say('read');
+    await say('maintenance');
+    expect(gone()).toBe(2);
+    await say('lead');
+    await say('read');
+    await mode.stop();
+    expect(gone()).toBe(3);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(3);
+  });
+
+  it('lets nothing wait in read that did not come from lead', async () => {
+    const { mode, say, gone } = away();
+    await say('read');
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(0);
+    expect(await mode.leads()).toBe(false);
+  });
+
+  it('holds work of the way back until lead returns, and does it in the order it came', async () => {
+    const { mode, say } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read');
+    const first = work('first');
+    const second = work('second');
+    await Promise.resolve();
+    expect(done).toEqual([]);
+    await say('lead');
+    await Promise.all([first, second]);
+    expect(done).toEqual(['first', 'second']);
+  });
+
+  it('drops the work it held once the way back took 10 s, and does none of it when lead comes later', async () => {
+    const { mode, say } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read');
+    const late = work('late');
+    vi.advanceTimersByTime(10_000);
+    await late;
+    await say('lead');
+    await Promise.resolve();
+    expect(done).toEqual([]);
+    expect(await mode.leads()).toBe(true);
+  });
+});
+
 describe('whileLeading', () => {
   it('does its work in lead, and in maintenance and off resolves without doing it', async () => {
     const dir = folder();
@@ -644,6 +741,22 @@ describe('the app behind a keeper', () => {
     say('maintenance');
     expect(await node.closed).toBe(1012);
     await expect(connectNode(url, NODE_KEY)).rejects.toThrow(/503/);
+  });
+
+  /* The keeper took its next term at once: the node, a terminal and a screen keep the socket they had. */
+  it('keeps open sockets through a short way back to lead', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const url = await listen(app);
+    const node = await connectNode(url, NODE_KEY);
+    let closed: number | null = null;
+    void node.closed.then(code => (closed = code));
+    say('read');
+    await reaches('read');
+    say('lead');
+    await reaches('lead');
+    await new Promise(done => setTimeout(done, 200));
+    expect(closed).toBeNull();
+    expect(node.ws.readyState).toBe(WebSocket.OPEN);
   });
 
   it('closes open sockets at once on leaving lead, though the way in is still at work', async () => {
