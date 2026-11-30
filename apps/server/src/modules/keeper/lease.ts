@@ -55,12 +55,13 @@ export function renewalTimeoutMs(fsyncP99Ms: number | null): number {
   return lateTickMs(fsyncP99Ms) - TICK_MS - TICK_SLACK_MS;
 }
 
-/* Where the next tick counts its lateness from after the keeper waited on the database: the answer, since a keeper that
-   waits for its own statement is not stalled. No further than the time the statement was given, and by no more than
-   both clocks passed, so a machine that slept or a clock set back meanwhile still shows. */
-export function waitedUntil(asked: Clocks, answered: Clocks, givenMs: number): Clocks {
+/* Where the next tick counts its lateness from after the keeper waited on the database: the tick's own time, moved on by
+   what its statement waited from when it was asked to when it answered, since a keeper that waits for its own statement
+   is not stalled. Only that wait: a stall before the statement went out still shows. No more than the time the statement
+   was given, and no more than both clocks passed, so a machine that slept or a clock set back meanwhile still shows. */
+export function waitedUntil(since: Clocks, asked: Clocks, answered: Clocks, givenMs: number): Clocks {
   const waited = Math.max(0, Math.min(givenMs, answered.wall - asked.wall, answered.mono - asked.mono));
-  return { wall: asked.wall + waited, mono: asked.mono + waited };
+  return { wall: since.wall + waited, mono: since.mono + waited };
 }
 
 /* What was sent then still stands now: either clock alone can end it, since a machine that sleeps stops only one. */

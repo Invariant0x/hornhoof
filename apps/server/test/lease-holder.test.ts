@@ -369,14 +369,15 @@ describe('a lease on a disk that writes slowly', () => {
 describe('a renewal that waits on a busy database', () => {
   /* A holder where another machine could lead, on a disk of the given fsync p99, that has just taken its lease, which
      took it takeMs. A renewal commits at once, or, while the database hangs, runs out of all the time it was given, by
-     the test's clocks; during: what the clocks pass while one renewal is waited for that then commits. asked: when each
-     renewal was asked, from when the take was, and the time it was given. */
+     the test's clocks; during: what the clocks pass while one renewal is waited for that then commits; before: what they
+     pass once, after a tick began and before it asks its renewal, as a keeper that stalls. asked: when each renewal was
+     asked, from when the take was, and the time it was given. */
   async function leading(fsyncP99Ms: number | null, takeMs = 0) {
     let now = T0;
     const lines: string[] = [];
     const endedAt: number[] = [];
     const asked: [at: number, allowedMs: number | undefined][] = [];
-    const db = { hangs: false, during: null as [wall: number, mono: number] | null };
+    const db = { hangs: false, during: null as [wall: number, mono: number] | null, before: null as number | null };
     const since = () => now.mono - T0.mono;
     const clocks = (wall: number, mono: number) => void (now = { wall: now.wall + wall, mono: now.mono + mono });
     const after = (ms: number) => clocks(ms, ms);
@@ -396,7 +397,13 @@ describe('a renewal that waits on a busy database', () => {
         throw new Error('Query read timeout');
       },
     });
-    const h = new LeaseHolder({ lease, updaterBusy: () => false, now: () => now, log: line => lines.push(line), onEnd: () => void endedAt.push(since()), fsyncP99: () => fsyncP99Ms });
+    /* A tick reads the disk's p99 after it began and before it asks: where a stall before the renewal is put. */
+    const p99 = () => {
+      if (db.before !== null) after(db.before);
+      db.before = null;
+      return fsyncP99Ms;
+    };
+    const h = new LeaseHolder({ lease, updaterBusy: () => false, now: () => now, log: line => lines.push(line), onEnd: () => void endedAt.push(since()), fsyncP99: p99 });
     await h.tick();
     await h.look();
     /* The next tick, that long after the clocks of now. */
@@ -446,6 +453,17 @@ describe('a renewal that waits on a busy database', () => {
     const k = await leading(null, 5000);
     await k.tickAfter(2000);
     expect([k.h.mode(), k.h.term()?.number, k.fences(), k.asked]).toEqual(['lead', 1, 0, [[7000, 4500]]]);
+  });
+
+  /* Only the statement's own wait moves where the next tick counts from: the keeper stalled before it asked. */
+  it('still sees a stall before the renewal is asked, as before', async () => {
+    const k = await leading(null);
+    k.db.before = 6300;
+    await k.tickAfter(1000);
+    expect([k.fences(), k.h.mode(), k.asked]).toEqual([0, 'lead', [[7300, 4500]]]);
+    await k.tickAfter(1000);
+    expect([k.fences(), k.h.mode()]).toEqual([1, 'read']);
+    expect(k.lines.at(-1)).toContain('The lease ended (a tick came 7.3 s after the one before)');
   });
 
   it.each([
