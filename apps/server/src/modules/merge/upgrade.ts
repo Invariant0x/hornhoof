@@ -98,8 +98,8 @@ type Column = { schema: string; table: string; name: string; type: string; gener
 /* The bytes an older Hornhoof kept in the rows of attachments: the migration that moved files into the store dropped
    the column only where it held none, so a database made empty lacks it. */
 const isBytes = (column: Column): boolean => column.schema === 'public' && column.table === 'attachments' && column.name === 'bytes';
-const shapeOf = (columns: Column[]): string =>
-  columns.filter(column => !isBytes(column)).map(column => JSON.stringify([column.schema, column.table, column.name, column.type])).sort().join('\n');
+const placeOf = (column: Column): string => JSON.stringify([column.schema, column.table, column.name]);
+const shapeOf = (columns: Column[]): string => columns.filter(column => !isBytes(column)).map(column => `${placeOf(column)} ${column.type}`).sort().join('\n');
 
 /* The columns of each table, by the table's quoted name. */
 function tablesOf(columns: Column[]): Map<string, Column[]> {
@@ -131,14 +131,23 @@ async function copyTable(src: Query, dst: Query, table: string, columns: Column[
   await src('CLOSE hornhoof_rows');
 }
 
+/* The columns of the working copy, with the column of old file bytes added when the source holds one. */
+async function columnsFor(dst: Query, theirs: Column[]): Promise<Column[]> {
+  const made = await dst<Column>(COLUMNS);
+  if (!theirs.some(isBytes) || made.some(isBytes)) return made;
+  await dst('ALTER TABLE public.attachments ADD COLUMN bytes bytea');
+  return dst<Column>(COLUMNS);
+}
+
 /* The rows of that database in place of whatever its migrations wrote into the empty one, and each sequence where it
-   stood there. A database whose tables are not what its own migrations make is not brought at all. */
+   stood there. A database whose tables are not what its own migrations make is not brought at all. Every name and type
+   that goes into a statement is the working copy's own, once both sides hold the same ones. */
 async function bring(src: Query, dst: Query): Promise<void> {
   const theirs = await src<Column>(COLUMNS);
-  const ours = await dst<Column>(COLUMNS);
-  if (theirs.some(isBytes) && !ours.some(isBytes)) await dst('ALTER TABLE public.attachments ADD COLUMN bytes bytea');
+  const ours = await columnsFor(dst, theirs);
   if (shapeOf(theirs) !== shapeOf(ours)) throw new MergeRefused(DIFFERENT);
-  const tables = tablesOf(theirs);
+  const held = new Set(theirs.map(placeOf));
+  const tables = tablesOf(ours.filter(column => held.has(placeOf(column))));
   for (const table of tables.keys()) await dst(`DELETE FROM ${table}`);
   for (const [table, columns] of tables) await copyTable(src, dst, table, columns);
   for (const row of await src<{ name: string; at: string }>(SEQUENCES)) await dst('SELECT setval(to_regclass($1::text), $2::bigint)', [row.name, row.at]);
