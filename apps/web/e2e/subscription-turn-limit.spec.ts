@@ -35,6 +35,7 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
     await page.getByRole('button', { name: ui.table.tables.openCard('Codex'), exact: true }).click();
     const card = page.getByRole('article', { name: 'Codex, Ivan', exact: true });
     await expect(card).toBeVisible();
+    await card.getByRole('tab', { name: new RegExp(`^${ui.table.tables.settings}`) }).click();
     const input = card.getByRole('spinbutton', { name: ui.field });
     expect(await input.count()).toBe(1);
     const settings = card.locator('form').filter({ has: page.getByRole('spinbutton', { name: ui.field }) });
