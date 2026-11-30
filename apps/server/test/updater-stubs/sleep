@@ -7,7 +7,14 @@
 # STUB_DURING_SLEEP: what happens elsewhere while the updater waits a second, as a command; it runs on each wait.
 # STUB_STOP_IN=promise: the updater is stopped, once, while it waits for the copies' promise, as a restart of its
 # container would.
+# STUB_SLEEPS: a file each wait longer than a second goes to, as the loop of an updater of a server's nodes waits between
+# its looks; the updater stops there, as the test needs only that wait.
 [ -z "${STUB_DURING_SLEEP:-}" ] || sh -c "$STUB_DURING_SLEEP"
+if [ -n "${STUB_SLEEPS:-}" ] && [ "${1:-0}" -gt 1 ] 2> /dev/null; then
+  printf '%s\n' "$1" >> "$STUB_SLEEPS"
+  kill -9 "$PPID"
+  exit 0
+fi
 if [ "${STUB_STOP_IN:-}" = promise ] && [ ! -f "$STUB_STATE/stopped" ] && grep -q '"step": *"promise"' "$HORNHOOF_CONTROL_DIR/status.json" 2> /dev/null; then
   touch "$STUB_STATE/stopped"
   kill -9 "$PPID"
