@@ -13,7 +13,7 @@ import { programOf, TrackerIcon } from '../ui/icons';
 import { DepartmentMark, PersonMark } from '../ui/TrackerMarks';
 import { shownLoadFailure, useLoadFailure, useServiceSaysIt } from '../ui/LoadFailure';
 import { Busy, Hold, LoadState, noneYet, useHeldRows, useLoad, type Load, type LoadPart } from '../ui/Loading';
-import { CopyGaveUps, CopySchemaFailures, MachineAway } from '../ui/MachineAway';
+import { CopyGaveUps, CopySchemaFailures, MachineAway, MergesStuck } from '../ui/MachineAway';
 import { MachineLow } from '../ui/MachineLow';
 import { MergeCard } from '../ui/MergeCard';
 import { namedReadOnly, requestPreview, Requests, wordsAnswer } from '../ui/Requests';
@@ -587,6 +587,7 @@ function MakeHere({ org, places, department, pipeline, loose, making, setMaking,
 const lowMachines = (decisions: Decisions | null | undefined) => decisions?.machinesLow ?? [];
 const schemaFailures = (decisions: Decisions | null | undefined) => decisions?.copySchemaFailures ?? [];
 const gaveUpCopies = (decisions: Decisions | null | undefined) => decisions?.copyGaveUp ?? [];
+const stuckMerges = (decisions: Decisions | null | undefined) => decisions?.mergesStuck ?? [];
 
 /* The tracker keeps the same task and goal cards across its views. */
 export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, onDecisionsChanged, selected, onOpenTask, onOpenGoal, onOpenAgent, onOpenOrchestrator, onHome }: Props) {
@@ -660,6 +661,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
   const machinesAway = decisions?.machinesAway ?? [];
   const copySchemaFailures = schemaFailures(decisions);
   const copyGaveUp = gaveUpCopies(decisions);
+  const mergesStuck = stuckMerges(decisions);
   const machinesLow = lowMachines(decisions);
   const githubLimits = failureCards(decisions);
   const pipeline = place.pipeline ? pipelines.find(p => p.id === place.pipeline) ?? null : null;
@@ -804,7 +806,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
         counts={{
           waits: waitsCount(shownDecisions(decisions, { viewer: who }), waitingOn(otherWaits, who), kept ?? []),
           people: peopleCount(decisions, waitsOnPeople, company),
-          failures: failures.length + machinesAway.filter(machine => !machine.back).length + copySchemaFailures.length + copyGaveUp.length + machinesLow.length + githubLimits.length,
+          failures: failures.length + machinesAway.filter(machine => !machine.back).length + copySchemaFailures.length + copyGaveUp.length + mergesStuck.length + machinesLow.length + githubLimits.length,
           mine: own.tasks.length,
           working: working.length,
         }}
@@ -860,6 +862,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
                   <MachineAway machines={machinesAway} />
                   <CopySchemaFailures cards={copySchemaFailures} />
                   <CopyGaveUps cards={copyGaveUp} />
+                  <MergesStuck cards={mergesStuck} />
                   <MachineLow machines={machinesLow} />
                   <GitHubLimitCards limits={githubLimits} />
                 </>

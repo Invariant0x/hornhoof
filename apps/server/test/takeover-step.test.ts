@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Term } from '../src/db/net.js';
 import type { Route } from '../src/modules/link/relay.js';
 import {
-  ASK_AGAIN_MS, CEO_KEEP_MS, EMPTY_MS, GAP_MS, NO_WINDOW, RELAY_BACK_MS, SILENT_MS, SYNC_BEAT_MS, TAKE_MS, UNREACHED_MS,
-  above, nextEntryStep, nextWatchStep, nextWindow, promiseAnswer, relayBackMs, windowOpenMs, type EntrySample, type Poll, type WatchSample, type Window,
+  ASK_AGAIN_MS, CEO_KEEP_MS, EMPTY_MS, GAP_MS, KEPT_MS, NO_WINDOW, RELAY_BACK_MS, SILENT_MS, SYNC_BEAT_MS, TAKE_MS, UNREACHED_MS,
+  above, nextEntryStep, nextWatchStep, nextWindow, promiseAnswer, relayBackMs, windowOpenMs, type EntrySample, type Kept, type Poll, type WatchSample, type Window,
 } from '../src/modules/keeper/takeover-step.js';
 
 const A = 'a0'.repeat(16);
@@ -201,6 +201,56 @@ describe('the keeper that led and comes back in', () => {
       const step = nextEntryStep(sample);
       expect('term' in step && step.term.split, JSON.stringify(step)).toBe(false);
     }
+  });
+});
+
+/* The keeper's lease ended a second ago, its link client ran on, and its client held the name at 7 while it led, under
+   the relay that started at 100. */
+describe('the keeper whose link client ran on from its lease', () => {
+  const kept: Kept = { generation: 7, relayStarted: 100, term: term(7), since: NOW - 1_000 };
+  const mine = (over: Partial<NonNullable<EntrySample['route']>> = {}): NonNullable<EntrySample['route']> => ({ ...held(7), relayStarted: 100, ...over });
+  const back = (over: Partial<EntrySample> = {}) => nextEntryStep(entry({ kept, tunnel: true, route: mine(), flag: true, ...over }));
+
+  it('takes the next term on the registration it held, with nothing let go between', () => {
+    expect(KEPT_MS).toBe(10_000);
+    expect(back()).toEqual({ do: 'take', sent: clocks(NOW - 200), term: NEXT });
+    /* The next term stands above everything it heard of, its own beats too. */
+    expect(back({ latest: term(9) })).toEqual({ do: 'take', sent: clocks(NOW - 200), term: term(10) });
+    /* Before its sync controller has a flag it waits, client and name kept. */
+    expect(back({ flag: false })).toEqual({ do: 'wait', why: 'the sync controller' });
+    /* It goes by no word of hornhoof.org from before the lease ended, nor by none, nor by one older than a lease. */
+    expect(back({ route: mine({ sent: clocks(NOW - 1_001) }) })).toEqual({ do: 'wait', why: 'hornhoof.org' });
+    expect(back({ route: null })).toEqual({ do: 'wait', why: 'hornhoof.org' });
+    expect(back({ kept: { ...kept, since: NOW - 20_000 }, route: mine({ sent: clocks(NOW - 10_000) }) })).toEqual({ do: 'stop' });
+  });
+
+  it('stops its client on anything that could hide another holder between the two terms', () => {
+    /* Its own client at another generation: the name was registered again, by whoever. */
+    expect(back({ route: mine({ generation: 8 }) })).toEqual({ do: 'stop' });
+    expect(back({ route: mine({ generation: 6 }) })).toEqual({ do: 'stop' });
+    /* The same generation under a relay that started again says nothing of the registrations before. */
+    expect(back({ route: mine({ relayStarted: 101 }) })).toEqual({ do: 'stop' });
+    expect(back({ route: { ...held(7) } })).toEqual({ do: 'stop' });
+    /* The name free, at that generation or any. */
+    expect(back({ route: { ...empty(7), relayStarted: 100 } })).toEqual({ do: 'stop' });
+    expect(back({ route: { ...empty(8, 'acme-b0b0b0b0'), relayStarted: 100 } })).toEqual({ do: 'stop' });
+    /* Its database stands under another term than the one it held last. */
+    for (const own of [term(8), term(6), term(7, B), term(7, A, true), null]) expect(back({ ownTerm: own }), JSON.stringify(own)).toEqual({ do: 'stop' });
+    /* No new term within a lease of the end: the client stops, whatever the name says. */
+    expect(back({ kept: { ...kept, since: NOW - KEPT_MS } })).toEqual({ do: 'stop' });
+    expect(back({ kept: { ...kept, since: NOW - KEPT_MS + 1 } })).toEqual({ do: 'take', sent: clocks(NOW - 200), term: NEXT });
+  });
+
+  it('follows another machine that holds the name or a higher term, as any keeper does', () => {
+    expect(back({ route: { ...held(8, 'acme-b0b0b0b0'), relayStarted: 100 } })).toEqual({ do: 'follow' });
+    expect(back({ latest: term(8, B) })).toEqual({ do: 'follow' });
+    expect(back({ b: answered({ kind: 'lead', term: term(8, B), lease: 'normal', sync: null, until: 0 }) })).toEqual({ do: 'follow' });
+  });
+
+  it('goes by its copy and the window as before once it holds nothing kept', () => {
+    const grant = answered({ kind: 'follow', term: NEXT });
+    expect(nextEntryStep(entry({ kept: null, b: grant, flag: true }))).toEqual({ do: 'take', sent: clocks(NOW - 500), term: NEXT });
+    expect(nextEntryStep(entry({ kept: null, tunnel: true, registering: null, route: held(7), flag: true }))).toEqual({ do: 'stop' });
   });
 });
 
