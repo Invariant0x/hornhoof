@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { Notification, NotificationSource } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
-import { people, requests, taskEvents, tasks, turns } from '../../db/schema.js';
+import { departments, people, requests, taskEvents, tasks, turns } from '../../db/schema.js';
+import { deptName } from '../departments/templates.js';
 import { idOnly, only } from '../../db/selections.js';
 import { CLOSED, refuse, type Actor, type Request, type Task, type Tx } from './state.js';
 import { note } from './events.js';
@@ -93,6 +94,8 @@ function resultLine(task: Task, recorded: Set<string>): string {
 }
 
 async function summaryWords(tx: Tx, turn: Turn, roots: Task[]): Promise<string> {
+  /* Departments number their turns apart, so the number goes with the department's name. */
+  const [department] = turn.departmentId ? await tx.select().from(departments).where(eq(departments.id, turn.departmentId)) : [];
   const reports = await tx.select(only(taskEvents, 'taskId')).from(taskEvents).where(and(inArray(taskEvents.taskId, roots.map(t => t.id)), inArray(taskEvents.kind, ['report', 'submitted'])));
   const recorded = new Set(reports.map(r => r.taskId));
   /* Of the work the release took in, and of the release itself, as a goal about the turn is said on work going into it. */
@@ -100,7 +103,7 @@ async function summaryWords(tx: Tx, turn: Turn, roots: Task[]): Promise<string> 
     .where(and(eq(requests.goalState, 'open'), or(eq(tasks.turnId, turn.id), and(eq(requests.goalRefKind, 'turn'), eq(requests.goalRefId, turn.id)))));
   const more = roots.length > SHOWN ? [`and ${roots.length - SHOWN} more`] : [];
   return [
-    `Turn ${turn.number} is over. Its goal: ${turn.goal}`,
+    `Turn ${turn.number}${department ? ` of ${deptName(department)}` : ''} is over. Its goal: ${turn.goal}`,
     [...roots.slice(0, SHOWN).map(t => resultLine(t, recorded)), ...more].join('\n'),
     danger.length ? `Goal risks still open: ${danger.map(d => `#${d.number} ${IMPACT_WORDS[d.impact!]}`).join(', ')}.` : 'No goal risk is open.',
   ].join('\n\n');
