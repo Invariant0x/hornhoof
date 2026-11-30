@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +29,17 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+/* The configs that name two workers of their own, which they keep outside a part, as before (#2291). */
+const OWN_TWO = ['canvas-mirror', 'cut-halo', 'machine-percent', 'map-mirror', 'map-zoom-label', 'status-plates', 'version-mark', 'whole-text'];
+
+/* The workers Playwright itself runs a config with in a part of so many cores, with what its command line adds: listing the
+   tests loads the config and starts no browser or web server, and the JSON report names the workers. */
+const CLI = createRequire(import.meta.url).resolve('@playwright/test/cli');
+function playwrightWorkers(path: string, cores: string, args: string[] = []): number {
+  const report = execFileSync(process.execPath, [CLI, 'test', '-c', path, '--list', '--reporter=json', ...args], { cwd: WEB, env: { ...process.env, HH_PART_CORES: cores }, encoding: 'utf8' });
+  return (JSON.parse(report) as { config: { workers: number } }).config.workers;
+}
+
 describe("the workers of the web app's browser tests", () => {
   it('are half the cores of the part, and at least one', async () => {
     expect(await workersOf('playwright.config.ts', '5')).toBe(2);
@@ -35,6 +48,17 @@ describe("the workers of the web app's browser tests", () => {
 
   it("are Playwright's own outside a part", async () => {
     expect(await workersOf('playwright.config.ts', '')).toBeUndefined();
+  });
+
+  it.each(OWN_TWO)('are the two e2e/%s.config.ts names outside a part', async name => {
+    expect(await workersOf(`e2e/${name}.config.ts`, '')).toBe(2);
+  });
+
+  /* A command that names its workers is followed over the part's share, as Playwright follows its command line over a config. */
+  it('are the ones a command names, over the share of the part', () => {
+    expect(playwrightWorkers('e2e/canvas-mirror.config.ts', '2')).toBe(1);
+    expect(playwrightWorkers('e2e/canvas-mirror.config.ts', '2', ['--workers=3'])).toBe(3);
+    expect(playwrightWorkers('e2e/desktop-room.config.ts', '2', ['--workers=3'])).toBe(3);
   });
 
   /* Also a config that names its own count, as two, keeps to half of a part of two cores. */
