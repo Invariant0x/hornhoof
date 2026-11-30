@@ -4,6 +4,7 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { agents, jobs } from '../src/db/schema.js';
+import { scratchGone } from '../src/modules/conversation/scratch-gone.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
 import { wakeAll } from '../src/modules/tasks/wake.js';
 import { connectNode, nextOf, until, type FakeNode } from './helpers.js';
@@ -29,15 +30,14 @@ async function stand() {
   await comesUp('c0ffee000001');
   const before = new Date(Date.now() - 10 * 60_000);
   await c.db.insert(jobs).values({ companyId: c.task.companyId, subscriptionId: mac.subscriptionId, nodeId: mac.nodeId, agentId: c.bruno.id, taskId: c.task.id, kind: 'conversation', prompt: 'Work on #1', timeoutMs: 900000, status: 'done', createdAt: before, startedAt: before, finishedAt: new Date(before.getTime() + 60_000) });
-  /* Bruno's next turn on #1 goes out to the node, and ends. */
+  /* Bruno's next turn on #1 goes out to the node. */
   const nextTurn = async () => {
     await wakeAll(c.app.ctx, [{ agentId: c.bruno.id, taskId: c.task.id, why: 'assigned' }]);
-    const run = await nextOf(node, 'job.run');
-    node.send({ type: 'job.done', jobId: run.jobId, ok: true, sessionId: 'session-1', result: 'Done.', tail: '', error: null });
-    await until(async () => (await c.db.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, run.jobId)))[0]!.status === 'done');
-    return run;
+    return nextOf(node, 'job.run');
   };
-  return { comesUp, nextTurn };
+  /* What a turn of Bruno's that went out to the node now would be told. */
+  const toldNext = () => scratchGone(c.db, c.bruno.id, mac.nodeId);
+  return { comesUp, nextTurn, toldNext };
 }
 
 describe('files an agent kept in its node’s /tmp', () => {
@@ -47,7 +47,7 @@ describe('files an agent kept in its node’s /tmp', () => {
     const first = await s.nextTurn();
     expect(first.prompt).toMatch(GONE);
     expect(first.prompt).toMatch(/dev-mac runs in a new container since/);
-    expect((await s.nextTurn()).prompt).not.toMatch(GONE);
+    expect(await s.toldNext()).toBeNull();
   });
 
   it('are not said to be gone when the node came back in the same container', async () => {
