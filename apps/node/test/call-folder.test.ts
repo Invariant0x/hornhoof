@@ -158,6 +158,30 @@ describe('the folder of a one-shot call that ended', () => {
     expect(lines).toEqual(kept(at, './shop/lib has 1 commit that is not on the remote'));
   });
 
+  it('goes with a submodule whose work is all on its remote', async () => {
+    const lib = hosted();
+    const { lines, there } = await ran(clone => {
+      git(clone, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib.url, 'lib');
+      git(clone, 'commit', '-q', '-m', 'lib');
+      git(clone, 'push', '-q', 'origin', 'HEAD:refs/heads/call-1');
+    });
+    expect(there).toBe(false);
+    expect(lines).toEqual([]);
+  });
+
+  it('stays with stashed changes in a submodule', async () => {
+    const lib = hosted();
+    const { lines, at, there } = await ran(clone => {
+      git(clone, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib.url, 'lib');
+      git(clone, 'commit', '-q', '-m', 'lib');
+      git(clone, 'push', '-q', 'origin', 'HEAD:refs/heads/call-1');
+      writeFileSync(join(clone, 'lib', '.gitignore'), 'changed\n');
+      git(join(clone, 'lib'), 'stash', '-q');
+    });
+    expect(there).toBe(true);
+    expect(lines).toEqual(kept(at, './shop/lib has stashed changes'));
+  });
+
   it('stays with a commit made on no branch', async () => {
     const { lines, at, there } = await ran(clone => {
       git(clone, 'checkout', '-q', '--detach');
