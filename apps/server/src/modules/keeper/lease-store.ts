@@ -3,7 +3,7 @@ import { readerRole, REFUSED_NAME_PATTERN } from '../../db/agent-sql.js';
 import { APP_NAME, KEEPER_NAME, stripSettings } from '../../db/client.js';
 import { keepErrors } from '../../db/confirm.js';
 import { FENCE_TRIGGER, JOURNAL_TRIGGER, type LeaseKind, type LeaseSync, type Term } from '../../db/net.js';
-import { QUERY_MAX_MS } from './lease.js';
+import { QUERY_MAX_MS, queryTimeoutMs } from './lease.js';
 
 /* The keeper's own way to the database: plain statements, one after another. */
 export type Sql = { query<R = Record<string, unknown>>(text: string, params?: unknown[]): Promise<{ rows: R[] }> };
@@ -301,6 +301,12 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
       drop();
     },
   };
+}
+
+/* The keeper's sessions for the lease and its checks: each statement may take what the disk's fsync p99, as the lease
+   measures it, gives it. */
+export function leaseSql(url: string, fsyncP99: () => number | null): Sql & { close(): Promise<void> } {
+  return keeperSql(url, { timeoutMs: () => queryTimeoutMs(fsyncP99()) });
 }
 
 /* The name a lease is held under on a machine that was given no id. */
