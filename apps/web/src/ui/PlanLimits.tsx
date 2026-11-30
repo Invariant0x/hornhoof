@@ -1,10 +1,12 @@
 import { modelGroup, type LimitGroup } from '@hornhoof/protocol';
+import type { ReactNode } from 'react';
 import { Phrase, useLanguage, useT } from '../i18n';
 import type { Limits, SubView } from '../types';
 import { Bar, percent, Share } from './Bar';
+import { Meter } from './CardBlocks';
 import { Gauge, Part } from './Cards';
 import { ResetTime, ResetWords, resetDurationAt } from './reset';
-import { limitStateNow, MAIN_WINDOWS, mainLimitGroup, readBefore, readingAge, readingTime, windowParts } from './subscription';
+import { clock, limitStateNow, MAIN_WINDOWS, mainLimitGroup, readBefore, readingAge, readingTime, windowName, windowParts } from './subscription';
 import { keepUnits } from './units';
 
 /* A window's name whole, in the direction of its own words, with its number and unit in one piece that reads left to right,
@@ -77,13 +79,84 @@ function GroupParts({ sub, groups, now }: { sub: SubView; groups: LimitGroup[]; 
   return <>{groups.map(group => <Part key={group.name} title={t.subs.groupLimits(group.name)}><Gauges sub={sub} limits={groupLimits(group)} now={now} /></Part>)}</>;
 }
 
-/* The plan card's limits: one part for each group of models the plan keeps its limits by, under the group's own name,
-   else one for the plan. */
-export function PlanLimitParts({ sub, now }: { sub: SubView; now: number }) {
+/* Whether this window is one that stops the plan now: of the windows at their end, as the plan's state counts them, or the
+   one the state waits for where none says it is at its end. */
+function stops(limits: Limits | null, name: string, state: { reached: boolean; resetsAt: string | null }): boolean {
+  const open = (w: Limits['windows'][number]) => w.utilization === null || w.utilization >= 1;
+  const window = limits?.windows.find(w => w.name === name);
+  if (!state.reached || !window) return false;
+  return limits!.windows.some(open) ? open(window) : window.resetsAt === state.resetsAt;
+}
+
+/* What a window of the head says under its bar: that it is at its end and until when, how long ago an old reading was
+   taken, or when it starts over. */
+function HeadReset({ at, old, full, now }: { at: string | null; old: string | null; full: boolean; now: number }) {
   const t = useT();
-  const groups = sub.kind === 'api_key' ? undefined : sub.limits?.groups;
-  if (!groups?.length) return <Part title={t.subs.limits}><LimitMeters sub={sub} now={now} /></Part>;
-  return <GroupParts sub={sub} groups={groups} now={now} />;
+  if (old) return <Age at={old} now={now} />;
+  if (full) return <bdi>{t.subs.limitReached(resetDurationAt(t, at, now))}</bdi>;
+  return <ResetTime at={at} now={now} />;
+}
+
+type HeadWindow = { sub: SubView; name: string; label: ReactNode; limits: Limits | null; now: number };
+
+/* One window of the plan's limits in the head of its card (#2223): its name, its share as one number at the end, its bar,
+   and when it starts over. A window at its end says so in the warning colour; one read long ago keeps its number and says
+   how old it is. */
+function HeadLimit({ sub, name, label, limits, now }: HeadWindow) {
+  const { w, used, at } = windowUse(limits, name);
+  const old = used === null ? null : readBefore(sub, at, now);
+  const full = !old && stops(limits, name, limitStateNow(sub, limits, now));
+  return (
+    <dl className={full ? 'pl-limit full' : 'pl-limit'}>
+      <dt>{label}</dt>
+      <dd className={used === null ? 'pl-value na' : 'pl-value'}>{used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>}</dd>
+      <dd className="pl-bar"><Meter used={used ?? 0} warn={full} /></dd>
+      {w && <dd className="pl-reset"><HeadReset at={w.resetsAt} old={old} full={full} now={now} /></dd>}
+    </dl>
+  );
+}
+
+const windowNames = (limits: Limits | null) => [...MAIN_WINDOWS, ...(limits?.windows ?? []).filter(w => !MAIN_WINDOWS.includes(w.name) && w.utilization !== null).map(w => w.name)];
+
+/* The limits in the head of a plan's card, a block for each window; a plan that keeps them by groups of models has the
+   windows of each group, under the group's name. */
+export function PlanHeadLimits({ sub, now }: { sub: SubView; now: number }) {
+  const t = useT();
+  if (sub.kind === 'api_key') return <p className="pl-none">{t.subs.noPlanLimits}</p>;
+  const groups = groupsOf(sub.limits);
+  const whole = limitStateNow(sub, sub.limits, now);
+  return (
+    <div className="pl" role="group" aria-label={whole.reached ? t.subs.limitReached(resetDurationAt(t, whole.resetsAt, now)) : t.subs.limits}>
+      {groups.length
+        ? groups.flatMap(group => windowNames(groupLimits(group)).map(name => <HeadLimit key={`${group.name}-${name}`} sub={sub} name={name} limits={groupLimits(group)} now={now} label={<bdi><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{group.name}</bdi>, <WindowName name={name} />]} /></bdi>} />))
+        : windowNames(sub.limits).map(name => <HeadLimit key={name} sub={sub} name={name} limits={sub.limits} now={now} label={<WindowName name={name} />} />)}
+    </div>
+  );
+}
+
+/* A plan's limits in one line, as the row of a plan on a machine's card says them: each main window with its share, the
+   age of an old reading, and until when the plan waits while it is at its end. Nothing for an API connection, or while no
+   share is known. */
+export function LimitSummary({ sub, now }: { sub: SubView; now: number }) {
+  const t = useT();
+  const { language } = useLanguage();
+  if (sub.kind === 'api_key') return null;
+  const main = mainLimitGroup(sub, sub.limits?.groups);
+  const limits = main ? groupLimits(main) : sub.limits;
+  const shares = MAIN_WINDOWS.flatMap(name => {
+    const { used, at } = windowUse(limits, name);
+    return used === null ? [] : [{ name, used, at }];
+  });
+  if (!shares.length) return null;
+  const old = shares.map(share => readBefore(sub, share.at, now)).find(Boolean);
+  const state = limitStateNow(sub, sub.limits, now);
+  return (
+    <span className="pl-line">
+      <bdi>{shares.map(share => `${windowName(t, share.name)} ${percent(share.used)}%`).join(', ')}</bdi>
+      {old && <Age at={old} now={now} />}
+      {state.reached && <span className="warn">{t.cards.limitUntil(clock(language, state.resetsAt))}</span>}
+    </span>
+  );
 }
 
 /* A window's used share, then when it resets, as one phrase of the dictionary, whole in the direction of its words: the

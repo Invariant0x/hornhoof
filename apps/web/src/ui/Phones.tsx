@@ -150,7 +150,7 @@ function PhoneCard({ phone, mine, machine, onChanged }: { phone: PhoneView; mine
   const state = role ? <span className={`status ${role}`}>{words}</span> : words;
   /* Settings belong to a phone that is there: a missing phone or an offline computer says so above, and nothing else. */
   const readiness = noScreen ? undefined : phone.readiness;
-  return <CardFrame label={phone.name} head={<CardHead mark={null} name={phone.name} state={state} line={t.phones.owner(phone.owner.name)} />}>
+  return <CardFrame label={phone.name} head={<CardHead mark={null} name={phone.name} state={state} line={t.phones.owner(phone.owner.name)} />}><div className="blocks">
     <Part title={t.phones.computer}>
       <Facts items={[[t.phones.computer, machine]]} />
       {missing && <p>{t.phones.notConnected.hint}</p>}
@@ -167,5 +167,5 @@ function PhoneCard({ phone, mine, machine, onChanged }: { phone: PhoneView; mine
       {failure !== null && <p className="bad" role="alert">{errorText(t, failure)}</p>}
       {open && <PhoneScreen phone={phone} />}
     </Part>}
-  </CardFrame>;
+  </div></CardFrame>;
 }

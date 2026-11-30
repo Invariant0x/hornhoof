@@ -1,12 +1,16 @@
 import { useId, type KeyboardEvent, type ReactNode } from 'react';
 
-/* mark: something in the tab needs attention, so the tab says so before it is opened. */
-export type CardTab<K extends string> = { key: K; name: string; mark?: boolean };
+/* count: how many the tab holds, said once, here; mark: something in the tab needs attention, so the tab says so before
+   it is opened. */
+export type CardTab<K extends string> = { key: K; name: string; count?: number; mark?: boolean };
 
-/* The tabs of a card under its top: one panel open, chosen by a click or from the keyboard, the arrow keys going to the
-   next or the previous tab (mirrored where the page runs right to left), Home and End to the first and the last. Only the
-   chosen tab is in the Tab order. The open tab is the caller's, so it outlives whatever renders the card again. marked:
-   the name of a tab with a mark, for a screen reader. */
+const said = (tab: { name: string; count?: number }) => (tab.count === undefined ? tab.name : `${tab.name} ${tab.count}`);
+
+/* The tabs of a card under its head, each a whole plate with the cut of a button, the chosen one filled like it (#2223):
+   one panel open, chosen by a click or from the keyboard, the arrow keys going to the next or the previous tab (mirrored
+   where the page runs right to left), Home and End to the first and the last. Only the chosen tab is in the Tab order.
+   The open tab is the caller's, so it outlives whatever renders the card again. marked: the name of a tab with a mark,
+   for a screen reader. */
 export function CardTabs<K extends string>({ label, tabs, open, onOpen, marked, children }: {
   label: string; tabs: CardTab<K>[]; open: K; onOpen: (key: K) => void; marked: (name: string) => string; children: ReactNode;
 }) {
@@ -36,8 +40,12 @@ export function CardTabs<K extends string>({ label, tabs, open, onOpen, marked, 
       <div className="card-tablist" role="tablist" aria-label={label}>
         {tabs.map(tab => (
           <button key={tab.key} type="button" role="tab" id={tabId(tab.key)} aria-controls={`${id}-panel`} aria-selected={tab.key === shown.key}
-            aria-label={tab.mark ? marked(tab.name) : undefined} tabIndex={tab.key === shown.key ? 0 : -1} onClick={() => onOpen(tab.key)} onKeyDown={onKeyDown}>
-            <span>{tab.name}</span>{tab.mark && <span className="tab-mark" aria-hidden="true" />}
+            aria-label={tab.mark ? marked(said(tab)) : undefined} tabIndex={tab.key === shown.key ? 0 : -1} onClick={() => onOpen(tab.key)} onKeyDown={onKeyDown}>
+            <span className="tab-face">
+              <span className="tab-name">{tab.name}</span>
+              {tab.count !== undefined && <>{' '}<span className="tab-count">{tab.count}</span></>}
+              {tab.mark && <span className="tab-mark" aria-hidden="true" />}
+            </span>
           </button>
         ))}
       </div>
