@@ -99,7 +99,7 @@ describe('keeper lease renewal isolation under DB load', () => {
       set: async () => {},
       clear: async () => {},
       checkpoint: async () => {},
-      pulse: async () => null,
+      pulse: async () => {},
       moveTarget: async () => null,
     };
     const sync = new SyncController({ catalog, relay: new Relay('http://relay.invalid'), link: async () => null, dbBytes: () => 0, leads: () => true, log: () => undefined });
