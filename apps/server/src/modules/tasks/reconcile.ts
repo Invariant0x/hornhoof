@@ -4,7 +4,7 @@ import { agents, jobs, pendingWakes, requests, subscriptions, tasks, testRuns } 
 import { idOnly } from '../../db/selections.js';
 import { agentState } from '../conversation/state.js';
 import { goesElsewhere, liveSubscription } from '../conversation/placement.js';
-import { identityOf, ownBuiltin } from '../nodes/hub.js';
+import { identityOf, MACHINE_AWAY_MS, ownBuiltin } from '../nodes/hub.js';
 import { failOpenJobs } from '../nodes/job-failures.js';
 import { mergePending } from '../nodes/parked.js';
 import { settleAwayNotes, turnAway, turnBack } from './away.js';
@@ -17,7 +17,6 @@ import { checkSilentTurns } from './silent.js';
 import { closeUnendedCancels, wakeAll } from './wake.js';
 import { settleFallbacks } from '../subscriptions/fallback.js';
 
-const MACHINE_AWAY_MS = 5 * 60_000;
 const LOST_WAKE_MS = 2 * 60_000;
 
 /* A turn on a machine that stayed away too long ends just as one the machine reported failed, and goes on by the

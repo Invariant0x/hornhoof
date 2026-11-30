@@ -4,11 +4,13 @@ import type { Db } from '../../db/client.js';
 import { sameHome } from '../backups/holders.js';
 import { DEFAULT_AREA_BYTES, floorOf, headroomOf } from './area.js';
 import { storeBackupMachines } from './backup-settings.js';
+import { fileDepartments, type FileOwner } from '../departments/machines.js';
 
 /* Where the files of the store are kept. Each file is picked machines to keep it: as many as the copies setting asks, as
-   far as the company has machines that keep files, each copy on another machine. The leading machine first, where it
-   has room, as it reads the file at once; then one off site, so a home lost takes no file with it; then the one with
-   the most of its area free. A machine fetches the files it is picked for. One that is not picked for a file any more
+   far as the company has machines that keep files, each copy on another machine. A file of a department's task goes
+   first to a machine that works for that department (departments/machines.ts), where its people work on it; its other
+   copies go as any file's do. The leading machine first, where it has room, as it reads the file at once; then one off
+   site, so a home lost takes no file with it; then the one with the most of its area free. A machine fetches the files it is picked for. One that is not picked for a file any more
    lets it go only once the copies asked for stand on machines that are, so no change of setting, area or machine ever
    leaves a file with fewer copies than before.
 
@@ -32,7 +34,8 @@ const arrayOf = (value: string[] | string | null): string[] =>
 
 /* A machine of the company as the store sees it. fit: it keeps files, its area being more than none. online: heard from
    just now, or the leading one. lost: not heard from for a day. room: what more it can be picked for (headroomOf):
-   its area past what its files take and what it is still to fetch, and no more than its disk keeps above the floor. backup: it keeps the store's backup (backup.ts). */
+   its area past what its files take and what it is still to fetch, and no more than its disk keeps above the floor. backup: it keeps the store's backup (backup.ts).
+   departments: the ones it works for. */
 export type Seat = {
   id: string;
   leader: boolean;
@@ -46,6 +49,7 @@ export type Seat = {
   room: number;
   capacity: number;
   backup: boolean;
+  departments: string[];
 };
 
 /* The machines that could keep files: every one with a keeper, of the data or a worker, whose owner is active; the one
@@ -60,7 +64,7 @@ export async function seats(db: Tx, leader: string | null, now = new Date()): Pr
    counts the backup's too, and what it is still to take the backup's it is to fetch. */
 export async function machineSeats(db: Tx, leader: string | null, now = new Date()): Promise<Seat[]> {
   type Row = { id: string; report_at: Date | string | null; addresses: string[] | string; path: string | null; free: string | number | null; total: string | number | null; area: string | number;
-    assigned: string | number; used: string | number; pending: string | number };
+    assigned: string | number; used: string | number; pending: string | number; departments: string[] | string };
   /* What a machine's files take there: what its keeper said, and no less than the copies on record of it, which counts
      the leading machine's own and those of a keeper from before it said. What it is still to take: the files it is
      picked for that it keeps no copy of yet. The disk is the one FILES_DIR lies on, or its keeper's where it said none. */
@@ -73,7 +77,8 @@ export async function machineSeats(db: Tx, leader: string | null, now = new Date
       coalesce((SELECT sum(f.sealed_size) FROM net.file_targets t JOIN net.files f ON f.sha256 = t.sha256 WHERE t.machine_id = m.id
         AND NOT EXISTS (SELECT 1 FROM net.file_copies c WHERE c.sha256 = t.sha256 AND c.machine_id = m.id)), 0)
         + coalesce((SELECT sum(b.sealed_size) FROM net.file_backups b WHERE m.id = (SELECT s.machine_id FROM net.file_backup_settings s) AND b.drop_at IS NULL
-          AND (b.kept_at IS NULL OR b.machine_id IS DISTINCT FROM m.id)), 0) AS pending
+          AND (b.kept_at IS NULL OR b.machine_id IS DISTINCT FROM m.id)), 0) AS pending,
+      coalesce((SELECT array_agg(md.department_id) FROM machine_departments md WHERE md.machine_id = m.id), '{}') AS departments
       FROM machines m JOIN people p ON p.id = m.person_id
       WHERE m.revoked_at IS NULL AND m.network_id IS NOT NULL AND m.role IN ('data', 'worker') AND p.status = 'active' ORDER BY m.id`),
   );
@@ -99,6 +104,7 @@ export async function machineSeats(db: Tx, leader: string | null, now = new Date
       room,
       capacity,
       backup: false,
+      departments: arrayOf(row.departments),
     };
   });
 }
@@ -135,21 +141,28 @@ export function countedTargets(all: Seat[]): SQL {
     JOIN unnest(${ids}::uuid[], ${areas}::bigint[]) AS s (id, area) ON s.id = t.machine_id WHERE t.upto <= s.area)`;
 }
 
-/* The order machines are picked for a file in: any but one that keeps the store's backup; the leading one, then one away
-   from where its copies are, then the one with the most of its area free. */
-export function better(here: string[]): (a: Seat, b: Seat) => number {
+/* Whether a machine works for one of these departments. */
+const worksFor = (seat: Seat, departments: string[]): boolean => seat.departments.some(id => departments.includes(id));
+
+/* The order machines are picked for a file in: any but one that keeps the store's backup; one that works for a department
+   of the file, then the leading one, then one away from where its copies are, then the one with the most of its area free. */
+export function better(here: string[], departments: string[] = []): (a: Seat, b: Seat) => number {
   const away = (seat: Seat) => seat.relayed || (here.length > 0 && seat.addresses.length > 0 && !sameHome(here, seat.addresses));
+  const ours = (seat: Seat) => worksFor(seat, departments);
   return (a, b) =>
-    Number(a.backup) - Number(b.backup) || Number(b.leader) - Number(a.leader) || Number(away(b)) - Number(away(a)) || b.room / b.area - a.room / a.area || a.id.localeCompare(b.id);
+    Number(a.backup) - Number(b.backup) || Number(ours(b)) - Number(ours(a)) || Number(b.leader) - Number(a.leader) || Number(away(b)) - Number(away(a)) || b.room / b.area - a.room / a.area || a.id.localeCompare(b.id);
 }
 
-/* Picks up to need machines for a file, besides those it has: online, with room for it. The room picked is taken. */
-export function pick(file: { sealedSize: number; targets: string[] }, all: Seat[], need: number): string[] {
+/* Picks up to need machines for a file, besides those it has: online, with room for it. The room picked is taken. A file
+   of departments goes to a machine of theirs while none it is on works for them; its other copies go as any file's. */
+export function pick(file: { sealedSize: number; targets: string[]; departments?: string[] }, all: Seat[], need: number): string[] {
   const chosen: string[] = [];
-  const homes = () => all.filter(seat => file.targets.includes(seat.id) || chosen.includes(seat.id)).flatMap(seat => seat.addresses);
+  const on = () => all.filter(seat => file.targets.includes(seat.id) || chosen.includes(seat.id));
+  const departments = file.departments ?? [];
   for (let left = need; left > 0; left--) {
     const open = all.filter(seat => seat.fit && seat.online && !file.targets.includes(seat.id) && !chosen.includes(seat.id) && seat.room >= file.sealedSize);
-    const best = open.sort(better(homes()))[0];
+    const theirs = on().some(seat => worksFor(seat, departments)) ? [] : departments;
+    const best = open.sort(better(on().flatMap(seat => seat.addresses), theirs))[0];
     if (!best) break;
     chosen.push(best.id);
     best.room -= file.sealedSize;
@@ -159,8 +172,9 @@ export function pick(file: { sealedSize: number; targets: string[] }, all: Seat[
 }
 
 /* Places the files that have fewer counted targets than wanted, a page a round from after through the names, or only
-   those named. Says how many machines were picked, and the last name looked at; '' once it went through them all. */
-export async function placeFiles(db: Tx, leader: string | null, opts: { now?: Date; only?: string[]; after?: string } = {}): Promise<{ placed: number; through: string }> {
+   those named, which owner puts there before a row names them. Says how many machines were picked, and the last name
+   looked at; '' once it went through them all. */
+export async function placeFiles(db: Tx, leader: string | null, opts: { now?: Date; only?: string[]; after?: string; owner?: FileOwner } = {}): Promise<{ placed: number; through: string }> {
   const all = await seats(db, leader, opts.now);
   const wanted = copiesWanted(await copiesSet(db), all);
   if (wanted === 0) return { placed: 0, through: '' };
@@ -171,11 +185,14 @@ export async function placeFiles(db: Tx, leader: string | null, opts: { now?: Da
       LEFT JOIN ${countedTargets(all)} g ON g.sha256 = t.sha256 AND g.machine_id = t.machine_id
       WHERE f.drop_at IS NULL AND ${which} GROUP BY f.sha256 ORDER BY f.sha256 COLLATE "C" LIMIT ${PLACE_BATCH}`),
   );
+  const short = page.filter(row => wanted > Number(row.good));
+  const departments = short.length && all.some(seat => seat.departments.length)
+    ? await fileDepartments(db, short.map(row => row.sha256), opts.only ? opts.owner : undefined)
+    : new Map<string, string[]>();
   let placed = 0;
-  for (const row of page) {
+  for (const row of short) {
     const need = wanted - Number(row.good);
-    if (need <= 0) continue;
-    const chosen = pick({ sealedSize: Number(row.sealed_size), targets: arrayOf(row.targets) }, all, need);
+    const chosen = pick({ sealedSize: Number(row.sealed_size), targets: arrayOf(row.targets), departments: departments.get(row.sha256) ?? [] }, all, need);
     if (!chosen.length) continue;
     await db.execute(sql`INSERT INTO net.file_targets (sha256, machine_id) SELECT ${row.sha256}, unnest(${listOf(chosen)}::uuid[]) ON CONFLICT DO NOTHING`);
     placed += chosen.length;

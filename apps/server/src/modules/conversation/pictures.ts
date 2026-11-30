@@ -64,7 +64,7 @@ export function pictureRoutes(app: FastifyInstance, ctx: Ctx): void {
       if (!bytes.length) throw new ApiError(400, 'validation', 'This file is empty, or it is a folder. Send a file with something in it.', 'file_empty');
       if (bytes.length > MESSAGE_FILE_BYTES) throw new ApiError(413, 'validation', `A file is at most ${MESSAGE_FILE_BYTES / 1024 / 1024} MB.`, 'file_too_big');
       await checkPictureRoom(ctx, me.companyId, bytes.length);
-      const kept = await keepMessageFile(ctx, me, agent.id, await takenBytes(ctx, bytes), NameQuery.parse(req.query).name ?? '');
+      const kept = await keepMessageFile(ctx, me, agent.id, await takenBytes(ctx, bytes, { agentId: agent.id }), NameQuery.parse(req.query).name ?? '');
       reply.code(201);
       return kept;
     });

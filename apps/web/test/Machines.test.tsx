@@ -108,6 +108,84 @@ describe('the link certificate warning', () => {
   });
 });
 
+describe('the departments a machine works for', () => {
+  const SALES = { id: 'd1', name: 'Sales', templateKey: null };
+  const MARKETING = { id: 'd2', name: null, templateKey: 'marketing' as const };
+  const withDepartments = (extra: object) => MACHINES.map(machine => ({ ...machine, departments: machine.id === 'm1' ? ['d1'] : [] })).map(machine => ({ ...machine, ...extra }));
+
+  it.each(LANGUAGES)('names the departments no machine works for in $name', async ({ id }) => {
+    localStorage.setItem('hh-lang', id);
+    const t = { en, ru }[id];
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING, SALES] }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const notice = await screen.findByText(t.machines.withoutMachine(2, `${t.templates.marketing.name}, Sales`));
+    expect(notice).toHaveClass('alert');
+    expect(notice).toHaveAttribute('role', 'status');
+  });
+
+  it('names one department alone, and none while every department has a machine', async () => {
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES], withoutMachine: [SALES] }] });
+    const { unmount } = render(<Machines me={ME} />);
+    expect(await screen.findByText(/^The department Sales has no machine of its own, so its files and work go to the company's other machines\./)).toBeInTheDocument();
+    unmount();
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES], withoutMachine: [] }] });
+    render(<Machines me={ME} />);
+    await shownTable();
+    expect(screen.queryByText(/no machine of its own/)).not.toBeInTheDocument();
+  });
+
+  it('ticks the departments a machine works for on its card, and reads the machines again', async () => {
+    const calls = lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [200, { lendsTests: true, departments: ['d1', 'd2'] }] });
+    const user = userEvent.setup();
+    render(<Machines me={ME} />);
+    const mine = await openSettings('dev-laptop');
+    const sales = within(mine).getByRole('checkbox', { name: 'dev-laptop works for Sales' });
+    const marketing = within(mine).getByRole('checkbox', { name: 'dev-laptop works for Marketing' });
+    expect([sales, marketing].map(box => (box as HTMLInputElement).checked)).toEqual([true, false]);
+    expect(within(mine).getByText("The files of their tasks are kept here first, and their employees' turns go to their plans here.")).toBeInTheDocument();
+    await user.click(marketing);
+    await vi.waitFor(() => expect(calls.find(c => c.method === 'PATCH')).toEqual({ method: 'PATCH', path: '/api/machines/m1', body: { departments: ['d1', 'd2'] } }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/api/machines').length).toBe(2));
+    await user.click(within(settings('dev-laptop')).getByRole('checkbox', { name: 'dev-laptop works for Sales' }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'PATCH').at(-1)).toEqual({ method: 'PATCH', path: '/api/machines/m1', body: { departments: [] } }));
+  });
+
+  it('keeps both of two quick ticks, sending them one after the other and reading the machines once both went', async () => {
+    const SUPPORT = { id: 'd3', name: 'Support', templateKey: null };
+    let answer = () => undefined as void;
+    const held = new Promise<void>(resolve => {
+      answer = resolve;
+    });
+    const calls = lists({
+      'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING, SUPPORT], withoutMachine: [] }],
+      'PATCH /api/machines/m1': async () => {
+        await held;
+        return [200, { lendsTests: true }];
+      },
+    });
+    const user = userEvent.setup();
+    render(<Machines me={ME} />);
+    const box = (name: string) => within(settings('dev-laptop')).getByRole('checkbox', { name: `dev-laptop works for ${name}` }) as HTMLInputElement;
+    await openSettings('dev-laptop');
+    await user.click(box('Marketing'));
+    await user.click(box('Support'));
+    expect(['Sales', 'Marketing', 'Support'].map(name => box(name).checked)).toEqual([true, true, true]);
+    const patches = () => calls.filter(c => c.method === 'PATCH').map(c => c.body);
+    expect(patches()).toEqual([{ departments: ['d1', 'd2'] }]);
+    answer();
+    await vi.waitFor(() => expect(patches()).toEqual([{ departments: ['d1', 'd2'] }, { departments: ['d1', 'd2', 'd3'] }]));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/api/machines').length).toBe(2));
+  });
+
+  it('says nothing of departments where the server names none', async () => {
+    lists();
+    render(<Machines me={ME} />);
+    const mine = await openSettings('dev-laptop');
+    expect(within(mine).queryByText('Departments')).not.toBeInTheDocument();
+    expect(screen.queryByText(/no machine of its own/)).not.toBeInTheDocument();
+  });
+});
+
 describe('Machines', () => {
   it('shows why new checks wait for a previous process to stop', async () => {
     const reason = 'Check group 4242 has not stopped. New checks wait until its processes are gone.';
@@ -177,8 +255,8 @@ describe('Machines', () => {
   });
 
   it.each([
-    ['en', 'Ivan, limit reached until ', 'Ivan, waiting for the login', 'No plans on this machine yet'],
-    ['ru', 'Ivan, лимит исчерпан до ', 'Ivan, ждет входа', 'На этой машине пока нет подписок'],
+    ['en', 'Ivan, limit reached until ', 'Ivan, sign-in needed', 'No plans on this machine yet'],
+    ['ru', 'Ivan, лимит исчерпан до ', 'Ivan, нужен вход', 'На этой машине пока нет подписок'],
   ])('lists plans with their local states and empty text in %s', async (language, limited, login, empty) => {
     localStorage.setItem('hh-lang', language);
     const limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };
@@ -268,6 +346,19 @@ describe('Machines', () => {
     expect(now.querySelectorAll('.segs i.here')).toHaveLength(1);
     expect(within(now).getByRole('region', { name: 'Test runs' })).toHaveTextContent('Tests of task 12, part 1 of 2');
     expect(within(card('build-box')).getByText('Nothing, the machine is offline.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'Offline', 'Last seen 5 minutes ago'],
+    ['ru', 'Не в сети', 'Была в сети 5 минут назад'],
+  ])('says in %s that a machine is offline in its row, with when it was last seen in the hint', async (language, state, seen) => {
+    localStorage.setItem('hh-lang', language);
+    fixedAt();
+    lists();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const row = await screen.findByRole('row', { name: 'build-box' });
+    expect(within(row).getByText(state)).toHaveAttribute('title', seen);
+    expect(row).not.toHaveTextContent(seen);
   });
 
   it('says unknown for what an offline or older machine has not told', async () => {
@@ -1208,7 +1299,7 @@ describe('Machines', () => {
     expect(screen.getByText('Showing 2 of 3')).toBeInTheDocument();
     await userEvent.click(within(provider).getByRole('button', { name: /Kimi.*1/ }));
     expect(screen.getByText('Showing 3 of 3')).toBeInTheDocument();
-    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^No current connection/ }));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Offline/ }));
     expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Tests' })).getByRole('button', { name: /^Lent to test runs/ }));
     expect(screen.getByText('Showing 0 of 3')).toBeInTheDocument();

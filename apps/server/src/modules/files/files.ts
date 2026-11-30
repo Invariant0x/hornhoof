@@ -14,6 +14,7 @@ import { transitRoomOf } from './area.js';
 import { NAMED } from './named.js';
 import { copiesStand, counted, countedNow, FRESH_MS, keptElsewhere, placeFiles, seats } from './place.js';
 import { FileStore, type StoreRoom, type StoredFile } from './store.js';
+import type { FileOwner } from '../departments/machines.js';
 
 /* How long a read waits for a machine that holds a file this one lacks to send it. */
 export const WANT_WAIT_MS = 30_000;
@@ -156,28 +157,28 @@ export class Files {
     }
   }
 
-  /* Keeps a file's bytes as they come, records them and picks the machines that are to keep them; the row that names it
-     is the caller's. The record names the
+  /* Keeps a file's bytes as they come, records them and picks the machines that are to keep them, the ones of its owner's
+     department first; the row that names it is the caller's. The record names the
      content in use again under its lock, so the store's round cannot take it away after this: a content it took away
      just before is not here any more, and the file is to be sent again. */
-  async put(db: FilesDb, input: Readable | AsyncIterable<Buffer>, room?: StoreRoom): Promise<Kept> {
+  async put(db: FilesDb, input: Readable | AsyncIterable<Buffer>, room?: StoreRoom, owner?: FileOwner): Promise<Kept> {
     const store = this.store();
     const key = await this.key(db);
     const kept = await sealedAsRecorded(db, store, await store.put(input, key, room), key);
     const mine = await this.machineId(db);
     await recordFile(db, kept, mine);
-    await placeFiles(db, mine, { only: [kept.sha256] });
+    await placeFiles(db, mine, { only: [kept.sha256], ...(owner ? { owner } : {}) });
     await this.fits(db, mine, kept);
     if (!store.has(kept.sha256)) throw new ApiError(503, 'unavailable', 'The same file was leaving the store as it came. Send it again.', 'file_retry');
     return { sha256: kept.sha256, size: kept.size };
   }
 
   /* Keeps bytes that are here whole already; once more when the same content was leaving the store as they came. */
-  async putBytes(db: FilesDb, bytes: Buffer | Uint8Array): Promise<Kept> {
+  async putBytes(db: FilesDb, bytes: Buffer | Uint8Array, owner?: FileOwner): Promise<Kept> {
     try {
-      return await this.put(db, Readable.from([Buffer.from(bytes)]));
+      return await this.put(db, Readable.from([Buffer.from(bytes)]), undefined, owner);
     } catch (err) {
-      if (err instanceof ApiError && err.reason === 'file_retry') return this.put(db, Readable.from([Buffer.from(bytes)]));
+      if (err instanceof ApiError && err.reason === 'file_retry') return this.put(db, Readable.from([Buffer.from(bytes)]), undefined, owner);
       throw err;
     }
   }

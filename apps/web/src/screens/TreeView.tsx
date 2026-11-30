@@ -183,6 +183,12 @@ function graphPaths(layout: TreeLayout, kind: string) {
   return layout.paths.filter(p => p.kind === kind).sort((a, b) => pathPriority(a) - pathPriority(b));
 }
 
+/* The browser draws a hint over everything on the page, an open card too: while a card is open the lines and the dots give
+   none. Each keeps its name for a screen reader. */
+function Hint({ card, text }: { card: TreePick | null; text: string }) {
+  return card ? null : <title>{text}</title>;
+}
+
 function Target({ hit, tree, department, selected, select }: Omit<CanvasProps, 'layout'> & { hit: TreeTarget }) {
   const t = useT();
   const on = samePick(selected, hit.pick);
@@ -200,9 +206,10 @@ function Target({ hit, tree, department, selected, select }: Omit<CanvasProps, '
       e.currentTarget.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     },
   };
+  const hint = <Hint card={selected} text={label} />;
   return hit.round
-    ? <circle {...props} cx={hit.x} cy={hit.y} r={hit.width / 2}><title>{label}</title></circle>
-    : <rect {...props} x={hit.x} y={hit.y} width={hit.width} height={hit.height}><title>{label}</title></rect>;
+    ? <circle {...props} cx={hit.x} cy={hit.y} r={hit.width / 2}>{hint}</circle>
+    : <rect {...props} x={hit.x} y={hit.y} width={hit.width} height={hit.height}>{hint}</rect>;
 }
 
 const Graph = memo(function Graph(props: CanvasProps) {
