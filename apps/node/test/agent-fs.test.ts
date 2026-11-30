@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { agentFs, ownFs, type AgentFs } from '../src/agent-fs.js';
+import { agentFs, ownFs, repositoryFiles, type AgentFs, type RepositoryFiles } from '../src/agent-fs.js';
 
 const me = { uid: process.getuid!(), gid: process.getgid!() };
 
@@ -157,5 +159,83 @@ describe.each([
     writeFileSync(file, 'x');
     await expect(fs.write(join(file, 'inside'), 'y')).rejects.toThrow(/ENOTDIR/);
     expect(existsSync(join(file, 'inside'))).toBe(false);
+  });
+});
+
+/* The helper's own work, loaded here: what its processes do, seen by the test. */
+const { OPS } = createRequire(import.meta.url)('../hh-fs.cjs') as { OPS: Record<string, (message: object) => never> };
+const loaded = (): RepositoryFiles => ({
+  entry: async path => OPS.reach!({ path }),
+  files: async (path, under, max) => OPS.files!({ path, under, max }),
+  readWithin: async (path, under, max) => OPS.readWithin!({ path, under, max }),
+  digests: async (paths, under, max) => OPS.digests!({ paths, under, max }),
+  stop() {},
+});
+
+describe.each([
+  ["in a process of the node's own user", () => repositoryFiles(null)],
+  ["in a process of the agents' user", () => repositoryFiles(me)],
+  ['by the work such a process does', loaded],
+])('reading a repository %s (#2242)', (_name, make) => {
+  let files: RepositoryFiles;
+  afterEach(() => files.stop());
+  function tree() {
+    const root = mkdtempSync(join(tmpdir(), 'hh-repo-files-')), other = mkdtempSync(join(tmpdir(), 'hh-repo-other-'));
+    for (const file of ['a/b/c.txt', 'a/d.txt', 'a/node_modules/e.txt', 'a/.git/f']) { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), file); }
+    writeFileSync(join(other, 'secret.txt'), 'secret');
+    symlinkSync(join(other, 'secret.txt'), join(root, 'a', 'link.txt'));
+    symlinkSync(other, join(root, 'a', 'linked'));
+    execFileSync('mkfifo', [join(root, 'a', 'pipe')]);
+    return { root, other };
+  }
+
+  it('lists the plain files below a folder, following no link', async () => {
+    files = make();
+    const { root } = tree();
+    expect((await files.files(join(root, 'a'), root, 100)).sort()).toEqual([join(root, 'a/b/c.txt'), join(root, 'a/d.txt')]);
+    expect(await files.files(join(root, 'a/d.txt'), root, 100)).toEqual([join(root, 'a/d.txt')]);
+    expect(await files.files(join(root, 'a/linked'), root, 100)).toEqual([]);
+    expect(await files.files(join(root, 'a/missing'), root, 100)).toEqual([]);
+    await expect(files.files(join(root, 'a'), root, 2)).rejects.toThrow(/holds more than 2 files and folders/);
+  });
+
+  it('reads only a plain file below the folder, of a bounded size', async () => {
+    files = make();
+    const { root, other } = tree();
+    expect(await files.readWithin(join(root, 'a/d.txt'), root, 100)).toBe('a/d.txt');
+    expect(await files.readWithin(join(root, 'a/missing'), root, 100)).toBeNull();
+    await expect(files.readWithin(join(root, 'a/d.txt'), root, 3)).rejects.toThrow(/is larger than 3 bytes/);
+    await expect(files.readWithin(join(root, 'a/link.txt'), root, 100)).rejects.toThrow(/is a link/);
+    await expect(files.readWithin(join(root, 'a/linked/secret.txt'), root, 100)).rejects.toThrow(/is a link/);
+    await expect(files.readWithin(join(other, 'secret.txt'), root, 100)).rejects.toThrow(/is not below/);
+    await expect(files.readWithin(join(root, 'a/pipe'), root, 100)).rejects.toThrow(/is not a plain file/);
+    await expect(files.readWithin('/dev/zero', '/dev', 100)).rejects.toThrow(/is not a plain file/);
+  });
+
+  it('gives the digest of each file, in their order', async () => {
+    files = make();
+    const { root } = tree();
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    expect(await files.digests([join(root, 'a/d.txt'), join(root, 'a/b/c.txt')], root, 100)).toEqual([sha('a/d.txt'), sha('a/b/c.txt')]);
+    await expect(files.digests([join(root, 'a/link.txt')], root, 100)).rejects.toThrow(/is a link/);
+  });
+
+  it('says what stands at a path, and nothing where it cannot reach', async () => {
+    files = make();
+    const { root } = tree();
+    const stands = (path: string) => files.entry(join(root, path));
+    expect(await Promise.all(['a', 'a/d.txt', 'a/link.txt', 'a/pipe', 'a/missing', 'a/d.txt/under', 'a/'.padEnd(5000, 'x')].map(stands)))
+      .toEqual(['dir', 'file', 'link', 'other', null, null, null]);
+    expect(await files.readWithin(join(root, 'a/d.txt/under'), root, 100)).toBeNull();
+    await expect(files.digests([join(root, 'a/missing')], root, 100)).rejects.toThrow(/missing is gone/);
+    expect(await files.files(dirname(root), root, 100)).toEqual([]);
+  });
+
+  it('answers again after its process ended', async () => {
+    files = make();
+    const { root } = tree();
+    expect(await files.entry(join(root, 'a'))).toBe('dir');
+    files.stop();
+    expect(await files.entry(join(root, 'a/d.txt'))).toBe('file');
   });
 });

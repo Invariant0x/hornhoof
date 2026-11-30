@@ -1,9 +1,103 @@
 /* File work in agents' folders for a node that runs as root, done as the agents' own user: the node never follows a link
-   an agent left there into its own files. One request per line on stdin, one answer per line on stdout. */
-const { closeSync, constants, cpSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs');
+   an agent left there into its own files. It also reads the repositories checks run in, so the node never waits on what an
+   agent left there. One request per line on stdin, one answer per line on stdout. */
+const { closeSync, constants, cpSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const { createInterface } = require('node:readline');
+const { isAbsolute, join, relative, sep } = require('node:path');
+
+/* What stands at the path itself, a link not followed; null where nothing does, or for a code in unseen. */
+function entryAt(path, unseen = ['ENOENT', 'ENOTDIR']) {
+  try {
+    const stat = lstatSync(path);
+    return stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : 'other';
+  } catch (err) {
+    if (err && unseen.includes(err.code)) return null;
+    throw err;
+  }
+}
+
+const UNREACHED = ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG'];
+
+/* The paths from under down to path, under left out, or null when path is not below it. */
+function steps(path, under) {
+  const rest = relative(under, path);
+  if (rest === '..' || rest.startsWith(`..${sep}`) || isAbsolute(rest)) return null;
+  const names = rest ? rest.split(sep) : [];
+  return names.map((_name, i) => join(under, ...names.slice(0, i + 1)));
+}
+
+const followsNot = path => new Error(`${path} is a link, which the node does not follow.`);
+
+/* The open file at a path below under with no link on the way, or null when there is none; opening never waits on a pipe. */
+function openBelow(path, under) {
+  const way = steps(path, under);
+  if (!way) throw new Error(`${path} is not below ${under}.`);
+  const link = way.find(step => entryAt(step) === 'link');
+  if (link) throw followsNot(link);
+  try {
+    return openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (err) {
+    if (['ENOENT', 'ENOTDIR'].includes(err.code)) return null;
+    /* A link put there since it was looked at. */
+    throw err.code === 'ELOOP' ? followsNot(path) : err;
+  }
+}
+
+/* The bytes of a plain file below under, given to take a part at a time; false when there is no file. */
+function readBelow(path, under, max, take) {
+  const fd = openBelow(path, under);
+  if (fd === null) return false;
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${path} is not a plain file.`);
+    const part = Buffer.alloc(64 * 1024);
+    /* Counted as it is read: a file may grow meanwhile. */
+    for (let all = 0, got = readSync(fd, part); got > 0; got = readSync(fd, part)) {
+      all += got;
+      if (all > max) throw new Error(`${path} is larger than ${max} bytes.`);
+      take(part.subarray(0, got));
+    }
+    return true;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/* What a folder holds but .git and node_modules, each with its kind; a link is neither a file nor a folder here. */
+const held = folder => readdirSync(folder, { withFileTypes: true }).filter(entry => entry.name !== '.git' && entry.name !== 'node_modules')
+  .map(entry => ({ path: join(folder, entry.name), kind: entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other' }));
+
+/* The plain files at or below a path below under; none behind a link or outside under. */
+function listBelow(path, under, max) {
+  const way = steps(path, under);
+  if (!way || way.some(step => entryAt(step, UNREACHED) === 'link')) return [];
+  const found = [], next = [{ path, kind: entryAt(path, UNREACHED) }];
+  let seen = 0;
+  while (next.length) {
+    const at = next.pop();
+    if (at.kind === 'file') found.push(at.path);
+    if (at.kind !== 'dir') continue;
+    const inside = held(at.path);
+    seen += inside.length;
+    if (seen > max) throw new Error(`${path} holds more than ${max} files and folders.`);
+    next.push(...inside);
+  }
+  return found;
+}
 
 const OPS = {
+  /* What stands at the path itself, null also where this user cannot reach. */
+  reach: ({ path }) => entryAt(path, UNREACHED),
+  files: ({ path, under, max }) => listBelow(path, under, max),
+  readWithin: ({ path, under, max }) => {
+    const parts = [];
+    return readBelow(path, under, max, part => parts.push(Buffer.from(part))) ? Buffer.concat(parts).toString('utf8') : null;
+  },
+  digests: ({ paths, under, max }) => paths.map(path => {
+    const hash = createHash('sha256');
+    if (!readBelow(path, under, max, part => hash.update(part))) throw new Error(`${path} is gone.`);
+    return hash.digest('hex');
+  }),
   mkdir: ({ path }) => void mkdirSync(path, { recursive: true }),
   read: ({ path }) => {
     try {
@@ -22,15 +116,7 @@ const OPS = {
     }
   },
   /* What stands at the path itself, a link not followed: a plain file, a folder, a link, anything else, or nothing. */
-  entry: ({ path }) => {
-    try {
-      const stat = lstatSync(path);
-      return stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : 'other';
-    } catch (err) {
-      if (err && ['ENOENT', 'ENOTDIR'].includes(err.code)) return null;
-      throw err;
-    }
-  },
+  entry: ({ path }) => entryAt(path),
   /* A plain file at the path itself: never through a link, and never waiting on a pipe or a device. */
   readPlain: ({ path }) => {
     let fd;
@@ -90,7 +176,8 @@ const OPS = {
   },
 };
 
-createInterface({ input: process.stdin }).on('line', line => {
+/* Run as the helper; a test loads the file for its work alone. */
+if (require.main === module) createInterface({ input: process.stdin }).on('line', line => {
   let msg;
   try {
     msg = JSON.parse(line);
@@ -106,3 +193,5 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
   process.stdout.write(JSON.stringify(reply) + '\n');
 });
+
+module.exports = { OPS };

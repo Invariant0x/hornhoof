@@ -3,8 +3,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
 import type { Command } from '@hornhoof/protocol';
+import { repositoryFiles, type RepositoryFiles } from './agent-fs.js';
 import type { JobUser } from './isolation.js';
-import { declaringRepository, filesBelow, globBase, readWarmServices, servicesNeeded, type WarmService } from './warm-declaration.js';
+import { declaringRepository, globBase, readWarmServices, servicesNeeded, WALK_ENTRIES, type WarmService } from './warm-declaration.js';
 
 /* The test services repositories declare, kept warm once for the machine, and a piece of each for one run (#2091). The
    machine keeps a folder for each service, as its declaration names it; whichever node finds it down starts it, and the one
@@ -12,7 +13,8 @@ import { declaringRepository, filesBelow, globBase, readWarmServices, servicesNe
    it; a sweep drops those whose process is gone, on start and on a timer. */
 
 export type WarmPiece = { env: Record<string, string>; drop(): Promise<void> };
-export type WarmOptions = { root: string; user: JobUser | null; sweepMs?: number; readyMs?: number; log?: (line: string) => void };
+/* files: how the node reads a repository, as the agents' user; a test passes its own. */
+export type WarmOptions = { root: string; user: JobUser | null; sweepMs?: number; readyMs?: number; log?: (line: string) => void; files?: RepositoryFiles };
 
 const READY_MS = 60_000;
 const STEP_MS = 30_000;
@@ -21,6 +23,8 @@ const SWEEP_MS = 5 * 60_000;
 const PROBE_MS = 100;
 const RESTART_MS = 500;
 const STOP_MS = 5_000;
+/* The most the node reads of one input of a build. */
+const INPUT_BYTES = 64 * 1024 * 1024;
 const PIECE = /^hh_[0-9a-f]{12}$/;
 const OUTPUT_BYTES = 64 * 1024;
 
@@ -87,9 +91,10 @@ const why = (ran: Ran) => ran.stderr.trim().slice(-500) || `exit ${ran.code}`;
 
 /* The files of the build's inputs, by their path in the repository: a glob is read only below the folders before it, and
    one that names a file with no pattern is that file. */
-function inputFiles(repository: string, globs: readonly string[]): string[] {
-  const found = [...new Set(globs.map(globBase))].flatMap(base => filesBelow(join(repository, base)))
-    .map(path => relative(repository, path).split(sep).join('/')).filter(file => globs.some(glob => matchesGlob(file, glob)));
+async function inputFiles(files: RepositoryFiles, repository: string, globs: readonly string[]): Promise<string[]> {
+  const listed: string[] = [];
+  for (const base of new Set(globs.map(globBase))) listed.push(...await files.files(join(repository, base), repository, WALK_ENTRIES));
+  const found = listed.map(path => relative(repository, path).split(sep).join('/')).filter(file => globs.some(glob => matchesGlob(file, glob)));
   return [...new Set(found)].sort();
 }
 
@@ -104,9 +109,11 @@ export class WarmServices {
   private closed = false;
 
   private readonly serviceUser: JobUser | null;
+  private readonly files: RepositoryFiles;
 
   constructor(readonly options: WarmOptions) {
     this.serviceUser = options.user?.uid === process.getuid?.() ? null : options.user;
+    this.files = options.files ?? repositoryFiles(this.serviceUser);
   }
 
   async start(): Promise<void> {
@@ -120,9 +127,9 @@ export class WarmServices {
 
   /* The pieces a check in cwd of this command gets, one of each service it needs, and their variables; null when it needs none. */
   async pieceFor(cwd: string, command: readonly string[], owner: string, signal: AbortSignal): Promise<WarmPiece | null> {
-    const repository = declaringRepository(cwd);
+    const repository = await declaringRepository(this.files, cwd);
     if (!repository) return null;
-    const needed = servicesNeeded(readWarmServices(repository), repository, cwd, command);
+    const needed = await servicesNeeded(this.files, await readWarmServices(this.files, repository), repository, cwd, command);
     if (!needed.length) return null;
     const made: { kept: Kept; piece: string }[] = [];
     const drop = async () => {
@@ -153,7 +160,7 @@ export class WarmServices {
     if (!existsSync(this.options.root)) return 0;
     let dropped = 0;
     for (const name of readdirSync(this.options.root)) {
-      const kept = this.read(join(this.options.root, name));
+      const kept = await this.read(join(this.options.root, name));
       if (!kept) continue;
       const listed = await this.run(kept, kept.service.piece.list, {}, STEP_MS);
       if (listed.code !== 0) continue;
@@ -177,9 +184,8 @@ export class WarmServices {
     if (!stopServices) {
       for (const [home, started] of this.started) { started.stopping = true; started.child.unref(); rmSync(join(home, 'supervisor'), { force: true }); }
       this.started.clear();
-      return;
-    }
-    await Promise.all([...this.started.keys()].map(home => this.stopService(home)));
+    } else await Promise.all([...this.started.keys()].map(home => this.stopService(home)));
+    this.files.stop();
   }
 
   private async stopService(home: string): Promise<void> {
@@ -224,10 +230,10 @@ export class WarmServices {
     }
   }
 
-  private read(home: string): Kept | null {
+  private async read(home: string): Promise<Kept | null> {
     try {
       const { service, repository } = JSON.parse(readFileSync(join(home, 'service.json'), 'utf8')) as Pick<Kept, 'service' | 'repository'>;
-      if (!existsSync(repository)) return null;
+      if (!await this.files.entry(repository)) return null;
       this.allowStateAccess(home);
       return { service, home, state: join(home, 'service'), repository };
     } catch { return null; }
@@ -256,8 +262,19 @@ export class WarmServices {
     rmSync(join(kept.home, 'owners', piece), { force: true });
   }
 
+  /* What making a piece of the digest's build ran. A clean-up of the project may have taken away what the build made: a
+     piece that fails is tried once more after the build is made again, under its lock and the build's own time (#2242). */
+  private async making(kept: Kept, digest: string, piece: string, signal: AbortSignal): Promise<Ran> {
+    const make = () => this.run(kept, kept.service.piece.create, { digest, piece }, STEP_MS, signal);
+    const ran = await make();
+    if (ran.code === 0 || !kept.service.build || signal.aborted) return ran;
+    rmSync(join(kept.home, 'builds', `${digest}.done`), { force: true });
+    await this.buildFor(kept, digest, signal);
+    return make();
+  }
+
   private async create(kept: Kept, digest: string, piece: string, signal: AbortSignal): Promise<Record<string, string>> {
-    const ran = await this.run(kept, kept.service.piece.create, { digest, piece }, STEP_MS, signal);
+    const ran = await this.making(kept, digest, piece, signal);
     if (ran.code !== 0) throw new Error(`${kept.service.id} could not make a piece: ${why(ran)}.`);
     const env: Record<string, string> = {};
     for (const line of ran.stdout.split('\n').filter(Boolean)) {
@@ -281,7 +298,7 @@ export class WarmServices {
     if (!kept.service.start) return;
     let said = await this.ready(kept);
     if (said.code === 0) return;
-    const launched = !this.started.has(kept.home) && claim(join(kept.home, 'supervisor'));
+    const launched = this.takesStart(kept.home);
     if (launched) this.launch(kept);
     const readyMs = this.options.readyMs ?? READY_MS, until = Date.now() + readyMs;
     while (Date.now() < until) {
@@ -294,6 +311,18 @@ export class WarmServices {
     /* One that never answers is not left running for nothing: the next run starts it again. */
     if (launched) await this.stopService(kept.home);
     throw new Error(`${kept.service.id} did not answer within ${readyMs / 1000} s. Its ready check: ${why(said)}. ${silence}`);
+  }
+
+  /* Whether this run is the one to start the service: this process is not on it, or what it was on could not even be
+     spawned, and no other live process holds its start. */
+  private takesStart(home: string): boolean {
+    if (this.started.get(home)?.failed) this.release(home);
+    return !this.started.has(home) && claim(join(home, 'supervisor'));
+  }
+
+  private release(home: string): void {
+    this.started.delete(home);
+    rmSync(join(home, 'supervisor'), { force: true });
   }
 
   private ready(kept: Kept): Promise<Ran> {
@@ -323,24 +352,41 @@ export class WarmServices {
       const wait = Date.now() - started.since > 60_000 ? RESTART_MS : Math.min(RESTART_MAX_MS, (this.backoff.get(kept.home) ?? RESTART_MS / 2) * 2);
       this.backoff.set(kept.home, wait);
       this.log(`warm services: ${kept.service.id} ended; starting it again in ${wait / 1000} s.`);
-      setTimeout(() => { if (!this.closed && this.started.get(kept.home) === started) this.launch(kept); }, wait).unref();
+      setTimeout(() => { void this.startAgain(kept, started).catch(error => { this.release(kept.home); this.log(`warm services: ${kept.service.id} could not start: ${String(error)}`); }); }, wait).unref();
     });
+  }
+
+  /* Starts a service that ended again, from what the run that asked for it last says of it: the repository it was started
+     from may be gone (#2242). With none left it is let go, and the next run starts it. */
+  private async startAgain({ home, service }: Kept, ended: Started): Promise<void> {
+    if (this.closed) return;
+    const current = await this.read(home);
+    if (this.closed || this.started.get(home) !== ended) return;
+    if (current) { this.launch(current); return; }
+    this.release(home);
+    this.log(`warm services: ${service.id} has no repository left to start from; the next run starts it.`);
   }
 
   /* The digest of the build's inputs in the run's repository, built once for the machine. */
   private async built(kept: Kept, signal: AbortSignal): Promise<string> {
     const build = kept.service.build;
     if (!build) return '';
-    const files = inputFiles(kept.repository, build.inputs);
-    const digest = digestOf(files.map(file => `${file}\0${digestOf(readFileSync(join(kept.repository, file)))}`).join('\0'));
+    const inputs = await inputFiles(this.files, kept.repository, build.inputs);
+    const sums = await this.files.digests(inputs.map(file => join(kept.repository, file)), kept.repository, INPUT_BYTES);
+    const digest = digestOf(inputs.map((file, i) => `${file}\0${sums[i]}`).join('\0'));
+    await this.buildFor(kept, digest, signal);
+    return digest;
+  }
+
+  /* The build of the digest, one at a time in this process; it ends at once when it is made. */
+  private buildFor(kept: Kept, digest: string, signal: AbortSignal): Promise<void> {
     const key = `${kept.home}\0${digest}`;
     let pending = this.builds.get(key);
     if (!pending) {
       pending = this.buildOnce(kept, digest, signal).finally(() => this.builds.delete(key));
       this.builds.set(key, pending);
     }
-    await pending;
-    return digest;
+    return pending;
   }
 
   private async buildOnce(kept: Kept, digest: string, signal: AbortSignal): Promise<void> {
