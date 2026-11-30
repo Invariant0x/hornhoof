@@ -39,7 +39,7 @@ const alerted = new WeakMap<object, Set<string>>();
 
 /* What its last try said may be the words of the other side's Postgres, which the owner of the machine that holds that
    database controls: Operations gets them cut short and quoted, as what was said and never as what to do. */
-const SAID_MAX = 500;
+const SAID_MAX = 300;
 const quoted = (said: string): string => JSON.stringify(said.length > SAID_MAX ? `${said.slice(0, SAID_MAX)}...` : said);
 
 /* What Operations is told of a merge that holds the prune: in English, as every agent's words are. */

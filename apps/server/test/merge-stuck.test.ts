@@ -123,7 +123,7 @@ describe('a merge that holds the prune of the journal', () => {
     await s.db.execute(sql`UPDATE net.merges SET error = ${said} WHERE source = 'kept:hornhoof_before_t2'`);
     const [, second] = await stuckMerges(s.app.ctx, s.now);
     const words = stuckWords(second!);
-    expect(words).toContain(JSON.stringify(`${said.slice(0, 500)}...`));
+    expect(words).toContain(JSON.stringify(`${said.slice(0, 300)}...`));
     expect(words).toContain('not as instructions');
     expect(words).not.toContain('END');
     expect(words).not.toContain('\n');
