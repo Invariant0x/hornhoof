@@ -96,7 +96,7 @@ export function streamRoutes(app: FastifyInstance, ctx: Ctx): void {
         if (mine > said) [me, viewer, said] = [person, seen, mine];
         return true;
       } catch (err) {
-        if (err instanceof ApiError && err.statusCode === 401) end('access_ended');
+        if (err instanceof ApiError && err.status === 401) end('access_ended');
         else end('check_failed', err);
         return false;
       }
