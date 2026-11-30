@@ -209,7 +209,7 @@ describe('release_turn records a patch of the last release before main moves', (
 
   it.each<[string, (f: Patching) => Promise<unknown>, string]>([
     ['a task it brings changed', f => f.db.update(taskRoutes).set({ revision: sql`${taskRoutes.revision} + 1` }).where(eq(taskRoutes.taskId, f.patch.id)), 'changed meanwhile'],
-    ['the open turn was released', f => f.db.update(turns).set({ status: 'released', version: 'v1.8.0' }).where(eq(turns.id, f.next.id)), 'released meanwhile'],
+    ['the open turn was released', f => f.db.update(turns).set({ status: 'closed', version: 'v1.8.0', closedAt: new Date() }).where(eq(turns.id, f.next.id)), 'released meanwhile'],
   ])('records nothing where %s while CI was read', async (_what, change, words) => {
     const f = await patching();
     const read = f.ctx.readCi!;
