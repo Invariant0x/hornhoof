@@ -73,6 +73,7 @@ export const en = {
     mergeHoldsPrune: (merge: string) => `The merge of ${merge} keeps the database's history from being cleaned`,
     silentMachine: (machine: string) => `${machine}: no report`,
     nodeNotBack: (machine: string) => `${machine}: a node has not come back after an update`,
+    keptFolders: (machine: string) => `${machine}: employees' folders with work not pushed`,
     marked: { read: 'read', done: 'done' },
     machineNoName: 'a machine with no name',
     releaseCi: 'release CI',
