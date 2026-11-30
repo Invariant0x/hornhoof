@@ -1,7 +1,7 @@
 import { currentLimits, limitsStale, modelGroup, type LimitGroup, type ProviderId } from '@hornhoof/protocol';
 import type { Language, Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
-import type { Limits, PlanStatus, SubView } from '../types';
+import type { Limits, SubView } from '../types';
 
 /* A compatible API goes by the name it was given, as the address it answers at names no product. */
 const keyName = (s: SubView) => s.provider === 'custom_api' ? s.label : PROVIDER_NAMES[s.provider];
@@ -103,15 +103,6 @@ export function clock(language: Language, iso: string | null): string | null {
   const today = at.toDateString() === new Date().toDateString();
   const parts: Intl.DateTimeFormatOptions = today ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' };
   return new Intl.DateTimeFormat(language, parts).format(at);
-}
-
-/* The plan on one of its machines: online or offline, else what only a person can do for it there, or until when its
-   limit holds it. */
-export function planStateOnMachine(t: Messages, language: Language, on: { online: boolean; status: PlanStatus }, limits: Limits | null, now: number, updatedAt?: string | Date | null): string {
-  if (!on.online) return t.subs.onMachine.offline;
-  if (on.status !== 'ready') return t.subs.onMachine[on.status];
-  const limit = limitState(limits, now, updatedAt);
-  return limit.reached ? t.cards.limitUntil(clock(language, limit.resetsAt)) : t.subs.onMachine.online;
 }
 
 const MINUTE = 60_000;

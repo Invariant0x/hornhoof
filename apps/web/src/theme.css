@@ -1130,8 +1130,6 @@ pre.secret-code { margin: 0; white-space: pre-wrap; }
 /* The last letter of a name and the sign after it, which no line break parts. */
 .name-end { white-space: nowrap; }
 .nm-l { min-inline-size: 0; overflow-wrap: anywhere; }
-/* A small line under a card's name, such as the orchestrator's role: past the mark and the gap after it, as the name. */
-.card-t > .card-under { flex: 1 1 100%; min-inline-size: 0; margin-inline-start: calc(18px + 10px); font-size: 12px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
 /* What an agent does now, wherever the map shows it; red with the cause when the server raised an alarm about its turn. */
 .ast { flex: none; display: inline-block; padding: 0 5px; border: 1px solid currentColor; font-size: 11px; font-weight: 600; line-height: 14px; color: var(--muted); white-space: nowrap; vertical-align: 1px; overflow-wrap: break-word; }
 .ast.work { color: var(--cyan-ink); }
@@ -1142,14 +1140,8 @@ pre.secret-code { margin: 0; white-space: pre-wrap; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .facts dd small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
-.machine-note { font-size: 12.5px; padding-inline-start: 10px; border-inline-start: 3px solid var(--amber-ink); }
-/* Hornhoof's share of a machine's disk (#1750), a row a part: its name at the start, wrapping between whole words, and its
-   size at the end on one line, with its share of the whole disk under them. */
-.disk-parts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
-.disk-parts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 12px; min-inline-size: 0; }
-.disk-parts .dp-n { min-inline-size: 0; overflow-wrap: break-word; hyphens: auto; }
-.disk-parts .dp-v { font-weight: 500; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
-.disk-parts .bar { grid-column: 1 / -1; }
+/* Hornhoof's share of a machine's disk (#1750) is the rows of a block: under them Docker's own disk, and the largest
+   working copies. */
 /* Docker's own disk is another disk than the parts above, so its line stands apart from them. */
 .dp-docker { margin-block-start: 12px; }
 .dp-copies-head { margin-block: 12px 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
@@ -1157,19 +1149,16 @@ pre.secret-code { margin: 0; white-space: pre-wrap; }
 .disk-copies li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 12px; min-inline-size: 0; }
 .disk-copies .dc-n { min-inline-size: 0; overflow-wrap: anywhere; }
 .disk-copies .dc-v { font-weight: 500; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; color: var(--muted); }
-.machine-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-/* Subscriptions & API: every button, field and list is a target of 44px, and a card's actions end at its end edge. */
+/* Subscriptions & API: every button, field and list outside a card's blocks is a target of 44px. */
 .subs .btn { min-height: 44px; }
 .subs .act { height: auto; min-height: 44px; padding: 8px 12px; line-height: 1.4; white-space: normal; text-align: center; justify-content: center; }
-.subs .field-control > :is(input, select), .subs .model-add > input, .subs .blk select { height: 44px; }
+.subs .field-control > :is(input, select), .subs .model-add > input { height: 44px; }
 .subs .search { height: 44px; }
-.subs .machine-actions { justify-content: flex-end; }
 /* On a phone its two ways to connect stand one under the other across the width, rather than side by side when they
    just fit and apart when they do not, which differ by a pixel between browsers. */
 @media (max-width: 420px) {
   .subs .people-head > .head-actions { flex: 1 1 100%; flex-direction: column; align-items: stretch; }
 }
-.machine-actions .lend { margin-inline-end: 4px; }
 @media (max-width: 760px) {
   .pool-facts { grid-template-rows: repeat(4, auto); grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-columns: auto; }
   /* While the initial load stalls or fails on a narrow screen, keep the held pool below the held table so the error and Retry stay in view. */
@@ -1867,69 +1856,36 @@ body:has(.dview) .version-mark { display: none; }
 .offline-plan { display: grid; gap: 8px; min-width: 0; }
 .offline-moves { display: flex; flex-wrap: wrap; gap: 8px; }
 .offline-moves .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
-/* The lower part of a working plan's card (#1444, Design's variant B of #1432): its settings, its fallback plans and its
-   actions, each a band across the card under its blocks, with a block's line and room above it. */
-.blocks > :is(.plan-settings, .plan-fallbacks, .plan-card-actions) {
-  grid-column: 1 / -1; display: grid; gap: 8px; align-content: start; min-inline-size: 0;
-  padding-block-start: 12px; border-block-start: 1px solid var(--line);
-}
-:is(.plan-settings, .plan-fallbacks) > h4 { margin: 0; font-size: 14px; }
-.plan-fallbacks .part-note { font-size: inherit; overflow-wrap: anywhere; }
-:is(.plan-settings, .plan-fallbacks) { --plan-control-size: 44px; --plan-control-gap: 8px; }
-/* A field of the card is as wide as what it shows, up to the band, with its caret on its end side, and 44 px high as
-   every field of the screen. Its value wraps rather than ending in dots: the select itself is clear over a copy of its
-   value that can take more lines. Its focus is the page's ring, not the glow of a field being typed in. Its list and caret
-   are the card's alone: :where() keeps them as light as the page's own list, which stays at most 360 px with its arrow. */
-.plan-fallbacks .field { gap: 4px; }
-.plan-fallbacks .field > label { font-size: 13px; font-weight: 500; color: var(--muted); }
-/* The settings stand in the grid of the card's facts, each name in the column of Owner and Serves, wrapping when long, and
-   its field beside it. The fields share one column as wide as the widest of them, so the share and the turn limit are one
-   width; Save stands beside the turn limit in a column of its own, and what is wrong with the number under both. Each value
-   is a subgrid of those columns, and the turn limit's form a subgrid of its value. On a phone each name stands above its
-   field, as the facts do, and the fields take the width Save leaves. */
-.plan-settings .plan-facts { grid-template-columns: var(--facts-label) minmax(0, max-content) auto; align-items: start; }
-.plan-facts > dt { grid-column: 1; min-inline-size: 0; overflow-wrap: anywhere; }
-.plan-facts > dd { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; align-content: start; column-gap: var(--plan-control-gap); }
-.plan-facts .plan-limit { grid-column: 1 / -1; grid-template-columns: subgrid; align-content: start; gap: calc(var(--plan-control-gap) / 2) var(--plan-control-gap); }
-.plan-facts .plan-limit > :is(input, .btn) { align-self: stretch; min-block-size: var(--plan-control-size); }
-.plan-facts .plan-limit > .btn { justify-self: start; }
-/* What is wrong spans the field and Save, and takes no width of its own, so it never widens the fields' column. */
-.plan-facts .plan-limit > .bad { grid-column: 1 / -1; inline-size: 0; min-inline-size: 100%; }
-@media (min-width: 421px) {
-  .plan-facts > dt:has(+ dd > :is(.select-wrap, form)) { display: flex; align-items: center; min-block-size: var(--plan-control-size); }
-}
-@media (max-width: 420px) {
-  .plan-settings .plan-facts { grid-template-columns: minmax(0, 1fr) auto; }
-  .plan-facts > :is(dt, dd) { grid-column: 1 / -1; }
-}
-:where(.plan-settings, .plan-fallbacks) .select-wrap { position: relative; display: grid; min-inline-size: 0; max-inline-size: 100%; }
-:where(.plan-settings, .plan-fallbacks) .select-wrap::after {
+/* A model's field is as wide as its place, with its caret on its end side, and 44 px high. Its value wraps rather than
+   ending in dots: the select itself is clear over a copy of its value that can take more lines. Its focus is the page's
+   ring, not the glow of a field being typed in. Its list and caret are the card's alone: :where() keeps them as light as
+   the page's own list, which stays at most 360 px with its arrow. */
+:where(.plan-fallbacks) .select-wrap { position: relative; display: grid; min-inline-size: 0; max-inline-size: 100%; }
+:where(.plan-fallbacks) .select-wrap::after {
   content: ""; position: absolute; z-index: 2; inset-inline-end: 12px; inset-block-start: calc(50% - 6px);
   inline-size: 8px; block-size: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none;
 }
-/* The number of turns is the share's twin: the same frame, words, room and height. */
-:is(.plan-settings, .plan-fallbacks) .select-wrap > select, .plan-facts .plan-limit > input {
-  inline-size: 100%; min-inline-size: 0; block-size: auto; min-block-size: var(--plan-control-size); padding-block: 8px; padding-inline: 12px 32px;
+.plan-fallbacks .select-wrap > select {
+  inline-size: 100%; min-inline-size: 0; block-size: auto; min-block-size: 44px; padding-block: 8px; padding-inline: 12px 32px;
   background-image: none; font-size: 14px; line-height: 1.45;
 }
-:is(.plan-settings, .plan-fallbacks) .select-wrap > select:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
+.plan-fallbacks .select-wrap > select:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
 .model-select { grid-template-areas: "value"; }
 .model-select > select, .model-select > .model-value { grid-area: value; }
-.plan-fallbacks .model-select > select { z-index: 1; block-size: 100%; min-block-size: var(--plan-control-size); background-color: transparent; color: transparent; }
+.plan-fallbacks .model-select > select { z-index: 1; block-size: 100%; background-color: transparent; color: transparent; }
 .model-select option { background-color: var(--surface2); color: var(--ink); }
 .model-value {
-  display: grid; align-items: center; min-inline-size: 0; min-block-size: var(--plan-control-size); padding-block: 8px; padding-inline: 12px 32px;
-  border: 1px solid transparent; background: var(--surface2); color: var(--ink); text-align: start; overflow-wrap: anywhere;
+  display: grid; align-items: center; min-inline-size: 0; min-block-size: 44px; padding-block: 8px; padding-inline: 12px 32px;
+  border: 1px solid transparent; background: var(--surface2); color: var(--ink); font-size: 14px; text-align: start; overflow-wrap: anywhere;
 }
 /* A model whose name is long opens its whole names as radio buttons under the field, as no browser's menu shows them whole. */
 .model-trigger {
-  appearance: none; inline-size: 100%; min-block-size: var(--plan-control-size); padding: 0;
+  appearance: none; inline-size: 100%; min-block-size: 44px; padding: 0;
   border: 1px solid var(--line2); background: var(--surface2); cursor: pointer; text-align: start;
 }
 .model-trigger > .model-value { min-block-size: 0; border: 0; }
 .model-trigger:hover, .model-choice:hover { border-color: var(--cyan-ink); }
-.fallback-model > .choice-list { grid-area: choices; border: 0; }
-.plan-fallbacks .choice-list { display: grid; gap: 8px; min-inline-size: 0; margin: 0; padding: 0; list-style: none; }
+.plan-fallbacks .choice-list { display: grid; gap: 8px; min-inline-size: 0; margin: 0; padding: 0; border: 0; list-style: none; }
 .model-choice {
   display: flex; align-items: center; gap: 8px; min-inline-size: 0; min-block-size: 44px; padding: 8px 12px;
   border: 1px solid var(--line2); background: var(--surface2); cursor: pointer; overflow-wrap: anywhere;
@@ -1941,64 +1897,28 @@ body:has(.dview) .version-mark { display: none; }
   .plan-fallbacks .model-select > select { forced-color-adjust: none; color: transparent; border-color: ButtonText; }
   .model-select option { color: CanvasText; background-color: Canvas; }
 }
-/* On narrow cards the actions sit below the model to leave room for its full name. On wide cards they share the field's
-   row; the label and expanded options have their own rows, so neither shifts the buttons away from the field. */
-.fallback-list { display: grid; margin: 0; padding: 0; list-style: none; min-inline-size: 0; }
-.fallback-list > .entry {
-  display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-areas: "position plan" ". model";
-  gap: var(--plan-control-gap); align-items: start; min-inline-size: 0;
-}
-.fallback-list > .entry:not(:last-child) { padding-block-end: 8px; }
-.fallback-list > .entry + .entry { padding-block-start: 8px; border-block-start: 1px solid var(--line); }
+/* A fallback plan is a row of its block: its place, mark and name in the column of names, then its model and what moves
+   it. When they do not fit one line, the buttons take the next, at the end edge. */
+.plan-fallbacks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-inline-size: 0; }
+.plan-fallbacks > p { margin: 0; }
+.fallback-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; padding: 0; list-style: none; min-inline-size: 0; }
+.fallback-list > .entry { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 4px 16px; align-items: start; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.fallback-who { display: flex; align-items: center; gap: 8px; min-inline-size: 0; min-block-size: 44px; margin: 0; }
+.fallback-who > .pm { flex: none; }
 .fallback-position {
-  grid-area: position; display: grid; place-items: center; inline-size: 24px; min-block-size: 24px;
+  flex: none; display: grid; place-items: center; box-sizing: border-box; inline-size: 24px; min-block-size: 24px;
   border: 1px solid var(--line2); font-family: var(--f-display); font-size: 13px; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums;
 }
-.fallback-name { grid-area: plan; min-inline-size: 0; font-weight: 600; overflow-wrap: anywhere; }
-.fallback-model { grid-area: model; min-inline-size: 0; }
-.plan-fallbacks .fallback-model.field { grid-template-areas: "label" "control" "moves"; }
-.plan-fallbacks .fallback-model.field:has(> .choice-list) { grid-template-areas: "label" "control" "choices" "moves"; }
-.fallback-model > label { grid-area: label; }
-.fallback-model > .select-wrap { grid-area: control; }
-.plan-fallbacks .fallback-moves { grid-area: moves; align-self: center; flex-wrap: nowrap; gap: var(--plan-control-gap); }
-.plan-fallbacks .fallback-moves > .act {
-  flex: none; inline-size: var(--plan-control-size); block-size: var(--plan-control-size); min-block-size: var(--plan-control-size);
-  padding: 0; justify-content: center;
-}
-.plan-fallbacks .fallback-moves > .act.danger { border-color: var(--pink-ink); }
-.plan-fallbacks .fallback-moves .ic, .fallback-add .ic { width: 16px; height: 16px; }
-@container card (min-width: 700px) {
-  .fallback-list > .entry {
-    grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) max-content; grid-template-areas: "position plan model model";
-    column-gap: 16px; align-items: center;
-  }
-  .plan-fallbacks .fallback-model.field {
-    grid-template-columns: subgrid; column-gap: normal; grid-template-areas: "label label" "control moves";
-  }
-  .plan-fallbacks .fallback-model.field:has(> .choice-list) { grid-template-areas: "label label" "control moves" "choices choices"; }
-}
-.fallback-add { display: grid; justify-items: end; gap: 8px; min-inline-size: 0; }
-.fallback-add > .btn { max-inline-size: 100%; padding: 8px 12px; white-space: normal; overflow-wrap: anywhere; }
-.fallback-add > .choice-list { inline-size: min(100%, 560px); }
-.fallback-add .choice-list .act { inline-size: 100%; justify-content: flex-start; text-align: start; }
-/* The card's actions: one filled button, the rest framed, and Remove last in the attention colour, its frame too, with
-   16 px and a line of its height between it and the rest. */
-.plan-card-actions .btn.ghost.danger { box-shadow: inset 0 0 0 1px var(--pink-ink); }
-.plan-card-actions .btn.ghost.danger:hover { box-shadow: inset 0 0 0 1px var(--pink); }
-.plan-card-actions .form-foot > .plan-remove { position: relative; overflow: visible; }
-.plan-card-actions .form-foot > .plan-remove.apart { margin-inline-start: 8px; }
-.plan-card-actions .form-foot > .plan-remove.apart::before {
-  content: ""; position: absolute; inset-block: 0; inset-inline-start: -9px; inline-size: 1px; background: var(--line);
-}
-/* When the actions do not fit in one row with each label whole, as on a phone, they stand in two columns of one width,
-   their labels wrapping inside them, and Remove ends the second column. While the foot is measured, each button is as
-   wide as its label on one line. */
-.plan-card-actions .form-foot.two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.plan-card-actions .form-foot.two-columns > .btn { inline-size: auto; max-inline-size: none; }
-.plan-card-actions .form-foot.two-columns > .plan-remove { grid-column: -2; }
-.plan-card-actions .form-foot.measuring { display: flex; flex-wrap: nowrap; }
-.plan-card-actions .form-foot.measuring > .btn { flex: none; inline-size: max-content; max-inline-size: none; white-space: nowrap; }
-.btn[aria-disabled="true"] { cursor: not-allowed; opacity: .45; filter: none; }
+.fallback-name { min-inline-size: 0; overflow-wrap: anywhere; }
+.fallback-model { min-inline-size: 0; margin: 0; }
+.plan-fallbacks .fallback-model.field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-block-size: 44px; }
+.fallback-model > :is(.select-wrap, .model-trigger) { flex: 1 1 160px; }
+.fallback-model > .choice-list { order: 1; flex: 1 1 100%; }
+.fallback-moves { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
+.fallback-moves .ic, .cb-head .act > .ic { inline-size: 16px; block-size: 16px; }
+.cb-head .act > .ic { margin-inline-end: 6px; }
+.plan-fallbacks > .choice-list { inline-size: 100%; }
+.plan-fallbacks > .choice-list .act { inline-size: 100%; justify-content: flex-start; text-align: start; }
 .ac-obsolete { max-width: 100%; font-size: 12.5px; color: var(--muted); }
 .ac-failure summary { cursor: pointer; overflow-wrap: anywhere; }
 .ac-failure pre { margin: 6px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto; border: 1px solid var(--line2); background: var(--surface2); color: var(--ink); font-family: var(--f-mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -3194,124 +3114,239 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 }
 .machine > .edge-in { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .machine > .edge-in > * { min-width: 0; }
-/* The card's head, the same for a machine and a plan: the name row with its mark and badges, the state line under it. */
+/* A phone's card: its name, then its state line, then its parts side by side as the card widens. */
 .card-h { display: grid; gap: 6px; min-width: 0; }
 .card-t { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
 .card-t h3 { font-size: 18px; overflow-wrap: anywhere; }
-.card-t h3 small { font-family: var(--f-body); font-size: 13px; font-weight: 500; color: var(--muted); }
-.card-t > .pm, .card-t > .ic { width: 18px; height: 18px; }
-.card-t > .mc { color: var(--ink); }
 .stline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; color: var(--muted); }
 .wcard { container: card / inline-size; }
 /* A button of an open card is a touch's height and wraps its words inside the card's column, from the start of the line;
    a narrow row of a table keeps its own, and a screen that sets its cards' buttons, as Subscriptions does, keeps its. */
 :where(.wcard) .act { box-sizing: border-box; height: auto; min-height: 44px; max-inline-size: 100%; padding: 8px 12px; line-height: 1.4; white-space: normal; overflow-wrap: break-word; text-align: start; justify-content: flex-start; }
-.blocks { display: grid; gap: 18px 32px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "facts" "run" "side"; }
-.blk { display: grid; gap: 10px; align-content: start; min-width: 0; padding-top: 12px; border-top: 1px solid var(--line); }
-.blk-facts { grid-area: facts; }
-.blk-run { grid-area: run; }
-.blk-side { grid-area: side; }
-.blk-link { grid-column: 1 / -1; }
-.blk h4 { font-size: 14px; }
-.blk-side .machine-actions { margin-top: 4px; }
-/* A plan that does not work has one block, filling the card whatever its columns and rows, so no empty row leaves a gap. */
-.blk-fix { grid-column: 1 / -1; grid-row: 1 / -1; }
-/* A button alone in it, like Make a new command where the install command was, is as wide as its words. */
-.blk-fix > .act { justify-self: start; }
+.blocks { display: grid; gap: 18px 32px; grid-template-columns: minmax(0, 1fr); }
 @container card (min-width: 700px) {
-  .blocks { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "facts side" "run run"; }
+  .blocks { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 @container card (min-width: 1180px) {
-  .blocks { grid-template-columns: minmax(300px, 400px) minmax(0, 1fr) minmax(250px, 320px); grid-template-areas: "facts run side"; }
+  .blocks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.plist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.plist li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 13px; }
-.plist li > .pm { margin-top: 3px; }
-.plist li > .mc { margin-top: 2px; color: var(--muted); }
 .part-note { font-size: 12.5px; color: var(--muted); }
+
+/* The head of a machine's and a plan's card (#2223): one wrapping row of the name with the state and the marks, and at
+   the end edge a plan's limits. */
+.cv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-block-size: 44px; min-inline-size: 0; }
+.cv-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-inline-size: 0; margin-inline-end: auto; }
+.cv-title { display: flex; align-items: center; gap: 10px; min-inline-size: 0; }
+.cv-title > :is(.ic, .pm) { flex: none; inline-size: 18px; block-size: 18px; }
+.cv-title > .mc { color: var(--ink); }
+.cv-title > div { min-inline-size: 0; }
+.cv-title h3 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.cv-title small { display: block; font-size: 12px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.cv-seen { font-size: 13px; color: var(--muted); }
+/* Each window of a plan's limits: its name and its share on one line, its bar, and when it starts over. */
+.pl { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 240px); gap: 24px; min-inline-size: 0; }
+.pl-limit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; align-content: start; min-inline-size: 0; margin: 0; font-size: 12.5px; }
+.pl-limit > * { min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
+.pl-limit > dt { color: var(--muted); }
+.pl-value { font-family: var(--f-display); font-size: 15px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; text-align: end; }
+.pl-value.na { font-family: var(--f-body); font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.pl-limit > :is(.pl-bar, .pl-reset) { grid-column: 1 / -1; }
+.pl-reset { font-size: 12px; line-height: 1.35; color: var(--muted); }
+.pl-limit.full > :is(.pl-value, .pl-reset) { color: var(--amber-ink); }
+.pl-none { margin: 0; font-size: 12.5px; color: var(--muted); }
+.pl-line { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pl-line > .warn { color: var(--amber-ink); }
+@media (max-width: 760px) {
+  .pl { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; inline-size: 100%; }
+}
+.cb-bar { display: block; inline-size: 100%; block-size: 4px; overflow: hidden; background: var(--idle); }
+.cb-bar > i { display: block; block-size: 100%; background: var(--cyan); }
+.cb-bar.warn > i { background: var(--amber); }
+
+/* The tabs of a card, right under its head: whole plates with the cut of a button, the frame the outer layer and the face
+   the inner, the chosen one filled like a button. */
+.card-tabs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-inline-size: 0; }
+.card-tablist { display: flex; flex-wrap: wrap; gap: 8px; min-inline-size: 0; }
+.card-tablist > [role="tab"] {
+  --cut: 7px;
+  display: flex; box-sizing: border-box; min-block-size: 44px; min-inline-size: 44px; max-inline-size: 100%; margin: 0; padding: 1px;
+  border: 0; background: var(--line2); color: var(--ink); font-family: var(--f-display); font-size: 14px; font-weight: 600; line-height: 1.3; cursor: pointer;
+  clip-path: polygon(0 0, calc(100% - var(--cut) * var(--cut-k)) 0, 100% calc(var(--cut) * var(--cut-k)), 100% 100%, calc(var(--cut) * var(--cut-k)) 100%, 0 calc(100% - var(--cut) * var(--cut-k)));
+}
+.tab-face { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-inline-size: 0; padding: 8px 16px; background: var(--surface2); clip-path: inherit; text-align: start; overflow-wrap: anywhere; }
+.card-tablist > [role="tab"]:hover { background: var(--cyan); color: var(--cyan-ink); }
+.card-tablist > [role="tab"][aria-selected="true"], .card-tablist > [role="tab"][aria-selected="true"] > .tab-face { background: var(--btn); color: var(--on-btn); }
+.card-tablist > [role="tab"][aria-selected="true"]:hover { filter: brightness(1.08); }
+.card-tablist > [role="tab"]:focus-visible, .card-tablist > [role="tab"]:focus-visible > .tab-face { clip-path: none; }
+.card-tablist > [role="tab"]:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
+.tab-count { font-family: var(--f-body); font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.card-tablist > [role="tab"][aria-selected="true"] .tab-count { color: var(--on-btn); }
+.tab-mark { flex: none; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--amber-ink); }
+/* On the filled plate the dot keeps a ring of the plate's words, so it still reads. */
+.card-tablist > [role="tab"][aria-selected="true"] .tab-mark { box-shadow: 0 0 0 2px var(--on-btn); }
+@media (max-width: 760px) {
+  /* Tabs that wrap stretch, so every row fills the card. */
+  .card-tablist > [role="tab"] { flex: 1 1 auto; }
+}
+.card-panel { container: panel / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-inline-size: 0; padding-block: 2px; }
+.card-panel:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
+
+/* The employees as one grid of all departments: a department starts in the next cell, so no row is left empty between
+   them. Name, role and model are rows shared across the cells of a row, so they stand on one line. */
+.emp { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: 12px; margin-block-end: -8px; }
+.emp-group { display: contents; margin: 0; padding: 0; list-style: none; }
+.emp-cell { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 0; min-inline-size: 0; padding-block-end: 8px; }
+.emp-cap { grid-row: 1; display: flex; align-items: center; gap: 8px; min-block-size: 24px; padding-block-end: 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.emp-cap > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.emp-cap::after { content: ""; flex: 1; block-size: 1px; background: var(--line); }
+.emp-tile { grid-row: 2 / span 3; display: grid; grid-template-rows: subgrid; min-inline-size: 0; }
+.emp-tile > .edge-in { grid-row: span 3; display: grid; grid-template-rows: subgrid; row-gap: 2px; min-inline-size: 0; padding: 10px 12px; background: var(--surface2); }
+/* The whole tile opens the employee: a button laid over it, named for a screen reader. */
+.emp-open { position: absolute; inset: 0; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.emp-tile:has(.emp-open:hover) { background: var(--line2); }
+.emp-tile.accent:has(.emp-open:hover) { background: var(--cyan-ink); }
+.emp-tile:has(.emp-open:focus-visible), .emp-tile:has(.emp-open:focus-visible) > .edge-in { clip-path: none; }
+.emp-open:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 0; }
+.emp-r1 { display: flex; align-items: flex-start; gap: 8px; min-inline-size: 0; }
+.emp-r1 > b { flex: 1; min-inline-size: 0; font-family: var(--f-display); font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.emp-r1 > :is(.ic, .pm) { flex: none; inline-size: 16px; block-size: 16px; margin-block-start: 1px; }
+/* Busy or free by the shape of the dot: filled, or a ring. */
+.emp-dot { flex: none; box-sizing: border-box; inline-size: 10px; block-size: 10px; margin-block-start: 4px; border: 2px solid var(--muted); border-radius: 50%; }
+.emp-dot.busy { border-color: var(--cyan); background: var(--cyan); }
+.emp-r2, .emp-r3 { display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: space-between; gap: 0 12px; min-block-size: 18px; padding-inline-start: 18px; font-size: 12.5px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.emp-task { margin-inline-start: auto; font-weight: 600; color: var(--cyan-ink); font-variant-numeric: tabular-nums; }
+/* One or two employees fill the width: the same parts stand side by side. */
+@container panel (min-width: 1140px) {
+  .emp.few .emp-tile { display: flex; }
+  .emp.few .emp-tile > .edge-in { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 32px; }
+  .emp.few .emp-r1 > b { flex: 0 1 auto; }
+  .emp.few :is(.emp-r2, .emp-r3) { justify-content: flex-start; padding-inline-start: 0; }
+  .emp.few .emp-task { margin-inline-start: 0; }
+}
+@media (max-width: 760px) {
+  .emp-tile > .edge-in { padding: 8px 10px; }
+}
+/* In one column a department that goes on needs no empty line for its name, and each tile is as tall as its words. */
+@media (max-width: 603px) {
+  .emp-cell.cont > .emp-cap, .emp-r2:empty, .emp-r3:empty { display: none; }
+}
+
+/* The one block of every other tab: its title and buttons in one row over its body. Blocks stand in two columns where a
+   half holds a fallback row on one line with its chosen words whole; a wide one, and a last one without a partner, take
+   both. */
+.cb-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-inline-size: 0; }
+@container panel (min-width: 1240px) {
+  .cb-blocks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cb-blocks > .cb-block.wide, .cb-blocks > .cb-block:not(.wide):nth-child(odd of :not(.wide)):is(:last-child, :has(+ .wide)) { grid-column: 1 / -1; }
+}
+.cb-block { --cb-control: 32px; min-inline-size: 0; }
+@media (max-width: 760px), (pointer: coarse) {
+  .cb-block { --cb-control: 44px; }
+}
+.cb-frame > .edge-in { display: flex; flex-direction: column; background: var(--surface2); }
+.cb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; box-sizing: border-box; min-block-size: 49px; padding: 8px 16px; border-block-end: 1px solid var(--line); }
+.cb-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-inline-size: 0; margin-inline-end: auto; padding-block: 4px; }
+.cb-title > h4 { min-inline-size: 0; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.cb-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-inline-size: 100%; margin-inline-start: auto; }
+.cb-body { container: block / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-content: start; min-inline-size: 0; padding: 12px 16px; font-size: 13.5px; }
+.cb-body > p { margin: 0; overflow-wrap: anywhere; }
+.cb-lead .cb-body { gap: 8px; }
+.cb-rows { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 13.5px; }
+.cb-rows > dt { display: flex; align-items: center; min-inline-size: 0; min-block-size: 44px; color: var(--muted); overflow-wrap: anywhere; }
+.cb-rows > dt > label { min-inline-size: 0; }
+.cb-rows > dd { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 4px 12px; min-inline-size: 0; min-block-size: 44px; margin: 0; overflow-wrap: anywhere; }
+.cb-end { margin-inline-start: auto; }
+.cb-stack { display: grid; gap: 2px; min-inline-size: 0; }
+.cb-row { display: flex; align-items: center; min-block-size: 44px; }
+.cb-note { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.cb-line { overflow-wrap: anywhere; }
+.cb-warn { padding-inline-start: 10px; border-inline-start: 3px solid var(--amber-ink); font-size: 13.5px; overflow-wrap: anywhere; }
+.cb-body > p.cb-warn { margin-block-start: 8px; }
+.cb-halves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 50px; align-items: start; }
+/* 50 px: the 16 px between two blocks, their two 1 px lines and two 16 px paddings, so the names of the halves stand
+   under those of the blocks above. A half with three radio buttons needs the width of a card of two columns. */
+@container block (min-width: 880px) {
+  .cb-halves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container block (max-width: 1205.98px) {
+  .cb-halves.late { grid-template-columns: minmax(0, 1fr); }
+}
+.cb-meter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; inline-size: 100%; font-variant-numeric: tabular-nums; }
+.cb-part { display: grid; grid-template-columns: 8ch minmax(0, 1fr); gap: 12px; align-items: center; inline-size: 100%; font-variant-numeric: tabular-nums; }
+.tk-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; font-variant-numeric: tabular-nums; }
+.tk-sum > b { font-weight: 600; }
+.tk-sum.na > b { font-weight: 500; color: var(--muted); }
+.tk-split { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12.5px; color: var(--muted); }
+.tk-split > span { white-space: nowrap; }
+.tk-model { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.tk-model > small { font-size: 12px; color: var(--muted); }
+.cb-mark-name { display: inline-flex; align-items: flex-start; gap: 8px; min-inline-size: 0; color: var(--ink); }
+.cb-mark-name > .pm { flex: none; margin-block-start: 2px; }
+.cb-mark-name > span { min-inline-size: 0; }
+.cb-empty > .edge-in { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-content: start; box-sizing: border-box; min-block-size: 96px; padding: 16px; background: var(--surface2); }
+.cb-empty > .edge-in > :is(.ic, .pm) { grid-row: span 2; inline-size: 20px; block-size: 20px; color: var(--muted); }
+.cb-empty b { font-family: var(--f-display); font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.cb-empty span { max-inline-size: 60ch; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+
+/* The controls of a block: from 32 px with a mouse and 44 px to a finger or on a narrow window; a button beside a field is
+   as tall as the field, and those that answer a question keep their group's 44 px. */
+.wcard .cb-block :is(.act, .btn) { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; block-size: auto; min-block-size: var(--cb-control); min-inline-size: var(--cb-control); max-inline-size: 100%; padding: 4px 12px; font-size: 13px; line-height: 1.4; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+.wcard .cb-block .btn { padding-inline: 16px; font-size: 14px; }
+.wcard .cb-block :is(.entry-actions, .field) > :is(.act, .btn) { min-block-size: 44px; }
+.wcard .cb-block .fallback-moves > .act { min-block-size: var(--cb-control); }
+.cb-select { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 160px; min-inline-size: 0; max-inline-size: 100%; }
+.cb-select::after {
+  content: ""; position: absolute; inset-inline-end: 14px; inset-block-start: 17px;
+  inline-size: 7px; block-size: 7px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none;
+}
+.cb-select > select { box-sizing: border-box; inline-size: 100%; block-size: 44px; padding-block: 0; padding-inline: 12px 36px; background-image: none; font-size: 14px; }
+.cb-select > select:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
+.cb-select.cb-place { flex: 0 1 96px; }
+.cb-block .field.plan-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; inline-size: 100%; margin: 0; }
+.cb-block .plan-limit > input { flex: 1 1 64px; box-sizing: border-box; inline-size: auto; min-inline-size: 0; block-size: 44px; padding-inline: 12px; font-size: 14px; }
+.cb-block .plan-limit > .bad { flex: 1 1 100%; }
+.cb-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 224px), 1fr)); gap: 0 16px; margin: 0; padding: 0; list-style: none; }
+.cb-block .lend { display: inline-flex; align-items: center; gap: 8px; min-block-size: var(--cb-control); margin: 0; font-size: 13.5px; cursor: pointer; }
 /* A machine's place in the server order: the number in a box, the server's filled, or a dash for a machine with none.
-   In the table's Priority column and in the Priority part of the card, where the CEO's choice stands under it. */
+   In the table's Priority column and in the Server block of the card, where the CEO's choice stands beside it. */
 .k-prio { width: 1%; }
 th.k-prio .sorth { white-space: nowrap; }
-.k-prio .pn, .prio .pn { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 6px; border: 1px solid var(--line2); font-family: var(--f-display); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
-.k-prio .pn.one, .prio .pn.one { background: var(--btn); border-color: var(--btn); color: var(--on-btn); }
+.k-prio .pn, .cb-rows .pn { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 6px; border: 1px solid var(--line2); font-family: var(--f-display); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+.k-prio .pn.one, .cb-rows .pn.one { background: var(--btn); border-color: var(--btn); color: var(--on-btn); }
 .pdash { display: inline-block; width: 12px; height: 2px; margin-block: 10px 0; margin-inline: 6px; background: var(--line2); }
-.prio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; font-size: 13.5px; }
-.prio > * { min-width: 0; }
-.prio > small { font-size: 12.5px; color: var(--muted); }
-.prio-n { display: flex; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
-.prio-n > .pn { flex: none; }
-.prio-n > .pdash { flex: none; margin-block: 8px 0; margin-inline: 0 6px; }
-.pmode { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.pm-opt { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-.pm-opt input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--cyan-ink); }
-.pm-opt input:disabled, .pm-opt:has(input:disabled) { cursor: not-allowed; }
-/* The question about moving the server takes the part's whole width, its answers under the words when they do not fit. */
-.prio > .ask, .prio > .alert, .prio > p, .prio > .entry-actions { justify-self: stretch; }
-
-/* A block in parts: a small heading with a rule, then its meters, facts or list. Both cards use them. */
-.part { display: grid; gap: 8px; min-width: 0; }
-.blk > .part + .part, .blk > .plist + .part, .blk > p + .part { margin-top: 6px; }
-.part-h { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
-.part-h::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-
-/* The lower part of a machine's card (#1027): its blocks side by side as the card widens, one under the other on a
-   phone, each in calm lines of text. Its choices and switches are a touch's height; its buttons stand in groups. */
-.mc-blocks { grid-column: 1 / -1; display: grid; gap: 18px 32px; grid-template-columns: minmax(0, 1fr); align-items: start; min-width: 0; }
-@container card (min-width: 700px) {
-  .mc-blocks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container card (min-width: 1180px) {
-  .mc-blocks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-.mc-blk { gap: 12px; }
-.mc-blk p:not([class]) { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
-.mc-blk .pmode { gap: 0 16px; }
-.mc-blk .pm-opt { min-block-size: 44px; }
-.mc-blk .pmode select { block-size: 44px; }
-.mc-blk .lend { min-block-size: 44px; margin: 0; }
-/* Beside its box, the name of a setting stands level with it, whose line is a touch's height; on a phone it stands above. */
-@media (min-width: 421px) {
-  .mc-blk .facts dt:has(+ dd > .lend) { align-self: start; display: flex; align-items: center; min-block-size: 44px; }
-}
-.mc-blk .facts dd > .muted { font-size: 13px; }
-
-/* A machine's card (#2190): under its top always its load, a short line of what it has free over what runs there; the
-   rest in tabs under it, one panel open. A tab's name wraps on a narrow card; a tab with a problem in it has a mark. */
-.blocks:has(> .mc-now) { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
-.mc-now { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.mc-short { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; font-size: 13px; }
-.mc-short > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; }
-.mc-short dt { color: var(--muted); }
-.mc-short dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.card-tabs { display: grid; gap: 14px; min-width: 0; }
-.card-tablist { display: flex; flex-wrap: wrap; gap: 0 4px; min-width: 0; border-block-end: 1px solid var(--line); }
-.card-tablist > [role="tab"] { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-block-size: 44px; max-inline-size: 100%; margin: 0; padding-block: 8px; padding-inline: 10px; border: 0; background: none; box-shadow: inset 0 -2px 0 transparent; font: inherit; font-family: var(--f-display); font-size: 14px; font-weight: 600; line-height: 1.3; color: var(--muted); text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
-.card-tablist > [role="tab"]:hover { color: var(--ink); }
-.card-tablist > [role="tab"][aria-selected="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--cyan); }
-.card-tablist > [role="tab"]:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: -2px; }
-.tab-mark { flex: none; inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--amber-ink); }
-.card-panel { display: grid; gap: 18px; min-width: 0; }
-.card-panel:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
-.mc-pane { display: grid; gap: 18px 32px; grid-template-columns: minmax(0, 1fr); align-items: start; min-width: 0; }
-@container card (min-width: 700px) {
-  .mc-pane { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cb-rows .pdash { flex: none; margin-block: 0; margin-inline: 0; }
+.pmode { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.pm-opt { display: inline-flex; align-items: center; gap: 8px; min-block-size: var(--cb-control); cursor: pointer; }
+.pm-opt input { -webkit-appearance: none; appearance: none; flex: none; box-sizing: border-box; inline-size: 16px; block-size: 16px; margin: 0; padding: 0; border: 1px solid var(--line2); border-radius: 50%; background: var(--surface2); cursor: pointer; }
+.pm-opt input:checked { border-color: var(--cyan-ink); background: var(--cyan-ink); box-shadow: inset 0 0 0 3px var(--surface2); }
+.pm-opt input:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
+.pm-opt input:disabled, .pm-opt:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+@container block (max-width: 459px) {
+  .cb-rows { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .cb-rows > :is(dt, dd) { min-block-size: 0; }
+  .cb-rows > dd { margin-block-end: 12px; }
+  .cb-rows > dd:last-child { margin-block-end: 0; }
+  .cb-rows .cb-select:not(.cb-place) { flex-basis: 100%; }
+  .pmode { flex-direction: column; align-items: flex-start; }
+  .fallback-list > .entry { grid-template-columns: minmax(0, 1fr); }
+  .fallback-model > :is(.select-wrap, .model-trigger) { flex-basis: 100%; }
 }
 
-/* Connection to the server: whether it holds, in a word and a sentence, then a line for each drop: when, how long the
-   machine was off and why. The codes and what the machine saw wait behind their button. */
+/* Connection to the server: whether it holds, as a word in the block's title, then what a day saw of it and a row for
+   each drop: when, how long the machine was off and why. The codes and what the machine saw wait behind their button. */
 .status.unsteady { color: var(--amber-ink); border-color: currentColor; }
-.mc-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
-.mc-drops { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); font-size: 13.5px; }
-.mc-drops > li { display: grid; gap: 2px 24px; min-width: 0; padding-block: 10px; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
-.mc-drop-when { font-weight: 600; }
-.mc-drop-off { color: var(--muted); }
+.mc-drops { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.mc-drops > li { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 2px 16px; align-items: center; align-content: center; min-inline-size: 0; min-block-size: 44px; overflow-wrap: anywhere; }
+.mc-drop-when { color: var(--muted); font-variant-numeric: tabular-nums; }
+.mc-drop-what { display: flex; flex-wrap: wrap; gap: 0 12px; min-inline-size: 0; }
+.mc-drop-cause { color: var(--muted); }
 .mc-drops > li.away .mc-drop-off { color: var(--amber-ink); }
-.mc-tech { display: grid; gap: 2px; min-width: 0; font-size: 12.5px; color: var(--muted); }
-@container card (min-width: 700px) {
-  .mc-drops { grid-template-columns: max-content max-content minmax(0, 1fr); }
-  .mc-drops > li { grid-column: 1 / -1; grid-template-columns: subgrid; }
-  .mc-tech { grid-column: 1 / -1; }
+.mc-tech { grid-column: 2; display: grid; gap: 2px; min-inline-size: 0; font-size: 12.5px; color: var(--muted); }
+@container block (max-width: 459px) {
+  .mc-drops { gap: 12px; }
+  .mc-drops > li { grid-template-columns: minmax(0, 1fr); min-block-size: 0; }
+  .mc-drop-what { flex-direction: column; }
+  .mc-tech { grid-column: 1; }
 }
 
 /* Meters with big figures, like the pool's: what a machine has, and how much of its limits a plan has used. */
@@ -3323,25 +3358,9 @@ th.k-prio .sorth { white-space: nowrap; }
 .g-f > span { font-size: 12.5px; color: var(--muted); }
 .gauge .bar { height: 5px; }
 .g-s { display: flex; flex-wrap: wrap; column-gap: 10px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-/* A connection's 30 days by model: the name, the whole count and its share, over a thin bar of that share. */
-.models { display: grid; gap: 8px; margin-block-start: 4px; }
-.models h6 { margin: 0; font-size: 12.5px; font-weight: 400; }
-.models ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.models li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; row-gap: 4px; font-size: 13px; }
-.models .mname { flex: 0 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
-.models .dd { flex: 1 0 auto; text-align: end; font-variant-numeric: tabular-nums; }
-.models .dd small { margin-inline-start: 6px; font-size: 12px; color: var(--muted); }
-.models .bar { flex: 1 0 100%; block-size: 3px; }
-.models .bar i { position: static; display: block; block-size: 100%; background: var(--cyan-ink); }
 .gauge.na .g-f b { font-family: var(--f-body); font-size: 13.5px; font-weight: 500; line-height: 1.45; color: var(--muted); }
 @container card (max-width: 300px) { .gauges { grid-template-columns: minmax(0, 1fr); } }
 
-.run-h { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 14px; }
-.run-h h4 { font-size: 14px; }
-.run-count { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12.5px; color: var(--muted); }
-.run-count span { white-space: nowrap; }
-.run-count b { font-family: var(--f-display); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
-.run-count .w b { color: var(--cyan-ink); }
 .empty { display: grid; gap: 3px; padding: 12px 14px; border: 1px dashed var(--line2); }
 .empty b { font-family: var(--f-display); font-weight: 600; font-size: 13.5px; }
 .empty span { font-size: 12.5px; color: var(--muted); }
@@ -3354,32 +3373,7 @@ th.k-prio .sorth { white-space: nowrap; }
 .segs i { height: 8px; border: 1px solid var(--line2); }
 .segs i.here { background: var(--cyan); border-color: var(--cyan); }
 
-/* By department: the groups flow in columns as wide as the block allows. */
-.vb { column-width: 330px; column-gap: 24px; }
-.dg { display: grid; gap: 7px; break-inside: avoid; margin-bottom: 14px; }
-.dg:last-child { margin-bottom: 0; }
-.dg-h { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
-.dg-h h5 { font-size: 13.5px; }
-.dg-h .c { font-size: 12px; color: var(--muted); }
-.ticks { display: inline-flex; gap: 2px; margin-inline-start: auto; }
-.ticks i { width: 5px; height: 12px; background: var(--idle); }
-.ticks i.on { background: var(--cyan); }
-.run-chips { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr)); gap: 6px; }
-.run-chips > li { min-width: 0; }
-.run-open { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.run-open:hover .edge, .run-open:focus-visible .edge { background: var(--cyan); }
-.run-chip { --cut: 8px; height: 100%; }
-.run-chip > .edge-in { background: var(--surface2); padding: 7px 10px; display: grid; gap: 1px; align-content: start; }
-.run-chip.on { background: var(--cyan); }
-.run-chip.on > .edge-in { background: var(--surface); }
-.run-chip .l1 { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.run-chip .l1 b { flex: 1; min-width: 0; font-family: var(--f-display); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
-.run-chip .l2, .run-chip .l3 { padding-inline-start: 21px; font-size: 12px; line-height: 1.35; }
-.run-chip .l2 { color: var(--muted); overflow-wrap: anywhere; }
 .model-line { overflow-wrap: anywhere; }
-.run-chip .l3 { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--muted); }
-.chip-more { width: 100%; height: 100%; min-height: 50px; border: 1px dashed var(--line2); background: none; font-family: var(--f-display); font-weight: 600; font-size: 13px; color: var(--cyan-ink); cursor: pointer; }
-.chip-more:hover { border-color: var(--cyan); }
 
 /* The tasks of a department as a table: a group head across it for each turn, rows that open to the task's details and
    the work under it, and the department's list for later turns, whose rows are dragged or moved by their buttons. */
@@ -3515,10 +3509,8 @@ th.k-prio .sorth { white-space: nowrap; }
 .dt[data-fit="entries"] td[data-label] > .cell-lim { flex: 1; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; }
 .dt[data-fit="entries"] .cell-lim .bar { inline-size: 64px; }
 
-.card-t h3, .blk h4, .dg-h h5 { margin: 0; }
-.g-f, .run-count { margin: 0; }
-.plist li > .pm, .plist li > .mc { margin-top: 3px; }
-.plist .nm b small { font-family: var(--f-body); font-weight: 500; }
+.card-t h3 { margin: 0; }
+.g-f { margin: 0; }
 .ag { display: inline-flex; color: var(--muted); }
 .ag.on { color: var(--cyan); animation: blink 2.2s ease-in-out infinite; }
 .fl { color: var(--cyan); }

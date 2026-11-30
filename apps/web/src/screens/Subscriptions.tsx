@@ -411,9 +411,9 @@ function accountRow(t: Messages, s: SubView): Row {
 
 /* Where the plan is signed in, with the ways to sign it in again while it works; the block above the employees offers
    them while it does not. */
-function signInRow(t: Messages, language: Language, props: PlanProps, fix: boolean): Row | null {
+function signInRow(t: Messages, language: Language, props: PlanProps): Row | null {
   const words = signinWords(t, language, props.sub);
-  const actions = fix ? [] : those(signInAction(t, props), keyAction(t, props));
+  const actions = broken(props.sub) ? [] : those(signInAction(t, props), keyAction(t, props));
   if (!words && !actions.length) return null;
   return ['signin', t.subs.signInRow, <>
     {words}
@@ -422,8 +422,8 @@ function signInRow(t: Messages, language: Language, props: PlanProps, fix: boole
 }
 
 /* The Account block: whose the plan is and how it is signed in, with its test, edit and removal in the title. What a test
-   or a sign-in says, and the question before a removal, stand under the rows. */
-function AccountBlock({ fix, ...props }: PlanProps & { fix: boolean }) {
+   or a sign-in pressed here says, and the question before a removal, stand under the rows. */
+function AccountBlock(props: PlanProps) {
   const t = useT();
   const { language } = useLanguage();
   const { sub: s, me, controls: c } = props;
@@ -441,12 +441,12 @@ function AccountBlock({ fix, ...props }: PlanProps & { fix: boolean }) {
       <Rows rows={[
         ['owner', t.tables.owner, s.owner.name],
         accountRow(t, s),
-        signInRow(t, language, props, fix),
+        signInRow(t, language, props),
         ['serves', t.tables.serves, s.place.kind === 'company' ? t.subs.servesCompany : s.place.name],
         orchestratorRow(t, props),
       ]} />
       {c.test && <TestResult test={c.test} />}
-      {!fix && <SignInNote note={c.note} />}
+      {!broken(s) && <SignInNote note={c.note} />}
       {c.asking && <div ref={question}><RemoveAsk sub={s} controls={c} /></div>}
     </Block>
   );
@@ -511,9 +511,11 @@ function RemoveAsk({ sub: s, controls: c }: Omit<PlanProps, 'me'>) {
   return c.asking ? <Ask text={s.kind === 'api_key' ? t.subs.removeKeyAsk(name) : t.subs.removeAsk(name)} yes={t.subs.yesRemove} onYes={() => c.remove(s)} onNo={() => c.setConfirm(null)} /> : null;
 }
 
-/* A plan works once it is ready and a machine of it is on the line. Until then, or while its sign-in has found nodes
-   too old for it, its card says what to do above its employees. */
-const needsFix = (s: SubView, note: SignNote | null): boolean => s.status !== 'ready' || !s.online || Boolean(note?.command);
+/* A plan works once it is ready and a machine of it is on the line. */
+const broken = (s: SubView): boolean => s.status !== 'ready' || !s.online;
+
+/* Until it works, or while its sign-in has found nodes too old for it, its card says what to do above its employees. */
+const needsFix = (s: SubView, note: SignNote | null): boolean => broken(s) || Boolean(note?.command);
 
 /* What is wrong and where, or the nodes too old for its sign-in with the command that updates them, then what to do
    about it. Its owner sees the steps to its work with the one to take now, unless those nodes come first, and for a plan
@@ -614,7 +616,7 @@ function SubscriptionDetails({ sub: s, me, controls, now }: PlanProps & { now: n
     machines: () => <MachinesPanel sub={s} />,
     settings: () => (
       <Blocks>
-        <AccountBlock sub={s} me={me} controls={controls} fix={fix} />
+        <AccountBlock sub={s} me={me} controls={controls} />
         <PlanFallbacks sub={s} plans={controls.plans} editable={owns(s, me) || changesApi(s, me)} onChange={list => controls.setFallbacks(s, list)} />
         <TasksBlock sub={s} me={me} controls={controls} />
       </Blocks>

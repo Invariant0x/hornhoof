@@ -14,9 +14,9 @@ export function NameWithSign({ name, sign }: { name: string; sign: ReactNode }) 
   return <>{letters.join('')}<span className="name-end">{last}{sign}</span></>;
 }
 
-/* sign: a mark right after the name's last letter; under: a small line under the name. */
-export function CardHead({ mark, name, tier, sign, badges, under, state, line }: { mark: ReactNode; name: string; tier?: string | null; sign?: ReactNode; badges?: ReactNode; under?: ReactNode; state: ReactNode; line?: ReactNode }) {
-  return <header className="card-h"><div className="card-t">{mark}<h3>{sign ? <NameWithSign name={name} sign={sign} /> : name}{tier && <> <small>{tier}</small></> }</h3>{badges}{under && <small className="card-under">{under}</small>}</div><div className="stline">{state}{line && <span>{line}</span>}</div></header>;
+/* The head of a phone's card: its name, then its state and a line under it. */
+export function CardHead({ name, state, line }: { name: string; state: ReactNode; line?: ReactNode }) {
+  return <header className="card-h"><div className="card-t"><h3>{name}</h3></div><div className="stline">{state}{line && <span>{line}</span>}</div></header>;
 }
 
 export function CardFrame({ label, accent, head, children, extra }: { label: string; accent?: boolean; head: ReactNode; children: ReactNode; extra?: ReactNode }) {
