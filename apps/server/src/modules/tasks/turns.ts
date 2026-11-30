@@ -207,19 +207,33 @@ async function namedIn(db: Live['db'], departmentIds: (string | null)[]): Promis
   return places.map(place => `${deptName(place)} (${place.id})`).join(' and ');
 }
 
-/* The turn a number names. Each department numbers its own turns, so the number is read with the department: the one
-   named, or a head's own, and where departments share it, the one whose turn of it is open. */
-async function turnOfNumber(db: Live['db'], companyId: string, number: number, scope: Scope, department?: string): Promise<Turn> {
+/* The department a number is looked up in: a head's own, who names no other, or else the one named, if any. */
+function lookedIn(scope: Scope, department?: string): string | undefined {
   if (scope && department && department !== scope) throw notYourTurns();
-  const found = await db.select().from(turns).where(and(eq(turns.companyId, companyId), eq(turns.number, number)));
-  const within = scope ?? department;
+  return scope ?? department;
+}
+
+/* The turns of a number in that department. A head is refused a number only other departments gave. */
+function turnsThere(found: Turn[], scope: Scope, within?: string): Turn[] {
   const there = within ? found.filter(t => t.departmentId === within) : found;
   if (scope && !there.length && found.length) throw notYourTurns();
+  return there;
+}
+
+/* The one turn meant: where departments share the number, the one whose turn of it is open. */
+async function turnMeant(db: Live['db'], there: Turn[], number: number, within?: string): Promise<Turn> {
   const open = there.filter(t => t.status === 'open');
   if (open.length > 1) throw refuse(409, 'turn_unknown', `Turn ${number} is open in ${await namedIn(db, open.map(t => t.departmentId))}: name the department.`);
   const turn = open[0] ?? there[0];
   if (!turn) throw refuse(404, 'turn_unknown', `There is no turn ${number}${within ? ' in that department' : ''}. Call turns to see them.`);
   return turn;
+}
+
+/* The turn a number names. Each department numbers its own turns, so the number is read with the department. */
+async function turnOfNumber(db: Live['db'], companyId: string, number: number, scope: Scope, department?: string): Promise<Turn> {
+  const within = lookedIn(scope, department);
+  const found = await db.select().from(turns).where(and(eq(turns.companyId, companyId), eq(turns.number, number)));
+  return turnMeant(db, turnsThere(found, scope, within), number, within);
 }
 
 /* A new name or main point for a department's open turn. */
