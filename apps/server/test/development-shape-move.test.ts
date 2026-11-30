@@ -24,7 +24,7 @@ async function oldDepartment() {
   const stages = await db.select().from(pipelineStages).where(eq(pipelineStages.pipelineId, code!.id));
   const idOf = new Map(stages.map(s => [s.name, s.id]));
   await db.transaction(tx => writeStages(tx, code!, OLD_STAGES.map(([name, ownerRole], i) => ({ key: String(i), id: idOf.get(name)!, parent: i ? String(i - 1) : null, name, ownerRole }))));
-  const [team] = await db.select().from(teams).where(and(eq(teams.departmentId, dev!.id), eq(teams.name, 'Hotfix')));
+  const [team] = await db.select().from(teams).where(eq(teams.departmentId, dev!.id));
   await db.update(teams).set({ name: 'Turnkey team', about: 'Each member owns the work and its checks from start to finish.', turnkey: true, urgentOnly: false }).where(eq(teams.id, team!.id));
   await db.update(departments).set({ slotCap: null }).where(eq(departments.id, dev!.id));
   const move = () => db.transaction(tx => moveDevelopmentToBatchShape(tx, app.ctx.templates, dev!.id));

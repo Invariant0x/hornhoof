@@ -5,7 +5,6 @@ kind: member
 tier: fast
 effort: medium
 perProduct: false
-ownUnit: true
 default: true
 order: 90
 skills: [hh-keep-tracker, hh-work-fast]

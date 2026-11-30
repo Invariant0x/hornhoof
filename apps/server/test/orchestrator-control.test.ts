@@ -259,8 +259,7 @@ describe('the orchestrator runs the company as the CEO can in Hornhoof', () => {
     expect((await call(client, 'build_structure', { items: [{ template: 'finance', note: '', staff: false }] })).isError).toBeFalsy();
     const [design] = await db.select().from(departments).where(eq(departments.templateKey, 'design'));
     const [finance] = await db.select().from(departments).where(eq(departments.templateKey, 'finance'));
-    /* The product manager stands in a sub-unit of its own, so it is looked for apart. */
-    const roster = app.ctx.templates.roster('design').filter(r => r.inDefault && !r.ownUnit).map(r => r.id);
+    const roster = app.ctx.templates.roster('design').filter(r => r.inDefault).map(r => r.id);
     const people = await db.select().from(agents).where(and(eq(agents.departmentId, design!.id), isNull(agents.teamId)));
     expect(people.map(a => a.roleKey).sort()).toEqual(roster.sort());
     expect(people.every(a => a.skills.length > 0)).toBe(true);

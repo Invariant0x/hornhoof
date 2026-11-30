@@ -12,12 +12,12 @@ const templates = loadTemplates(DIR);
 const managers = (key: (typeof TEMPLATE_KEYS)[number]) => templates.roster(key).filter(role => role.id.endsWith('-PM'));
 
 describe('the product manager of every department', () => {
-  it.each([...TEMPLATE_KEYS])('%s has exactly one, a fast default member in a sub-unit of its own, on a daily timer that skips a company with no open work, with the tracker skill on', key => {
+  it.each([...TEMPLATE_KEYS])('%s has exactly one, a fast default member outside the sub-unit of a role, on a daily timer that skips a company with no open work, with the tracker skill on', key => {
     const code = DEPARTMENT_TEMPLATES.find(d => d.key === key)!.roleCode;
     const found = managers(key);
     expect(found.map(role => role.id)).toEqual([`${code}-PM`]);
     const pm = found[0]!;
-    expect(pm).toMatchObject({ department: key, kind: 'member', tier: 'fast', inDefault: true, perProduct: false, ownUnit: true });
+    expect(pm).toMatchObject({ department: key, kind: 'member', tier: 'fast', inDefault: true, perProduct: false, ownUnit: false });
     expect(pm.title).toEqual({ en: 'Product manager', ru: 'Продакт-менеджер' });
     expect(pm.timer?.minutes).toBe(1440);
     expect(pm.timer?.forWork).toBe(true);
@@ -31,9 +31,10 @@ describe('the product manager of every department', () => {
     }
   });
 
-  it('shares a sub-unit of its own only with the performance engineer: both serve every pipeline of their department', () => {
-    const apart = [...templates.roles.values()].filter(role => role.ownUnit).map(role => role.id).sort();
-    expect(apart).toEqual([...DEPARTMENT_TEMPLATES.map(dept => `${dept.roleCode}-PM`), 'DEV-PERF'].sort());
+  /* A product manager still owns stages of its department's pipelines, which take nobody from a sub-unit. */
+  it('stands in no sub-unit of its own: only the performance engineer, who owns no stage, does', () => {
+    const apart = [...templates.roles.values()].filter(role => role.ownUnit).map(role => role.id);
+    expect(apart).toEqual(['DEV-PERF']);
   });
 
   it('has the same short body in every department', () => {

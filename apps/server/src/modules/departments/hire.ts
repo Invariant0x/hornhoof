@@ -2,7 +2,7 @@ import { languageOfText, SOURCE_LOCALE } from '@hornhoof/protocol';
 import { pickNextWorldEraName, type WorldNameLanguage } from '@hornhoof/protocol/world';
 import type { Ctx } from '../../app.js';
 import { and, asc, eq, isNull, ne, or, sql } from 'drizzle-orm';
-import { agentChanges, agents, companies, subscriptions, teams } from '../../db/schema.js';
+import { agentChanges, agents, companies, departments, subscriptions, teams } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
 import { modelOnPlan, tierIn } from '../agents/role-model.js';
 import type { Tx } from '../tasks/state.js';
@@ -61,6 +61,8 @@ async function modelByRole(tx: Tx, tier: Parameters<typeof modelOnPlan>[0], subs
 /* The sub-unit of a role kept in one of its own: the one named after the role; else one where employees of that role and
    no others stand or stood, whatever it is called now, urgent and turnkey lanes aside; else one made and named after it. */
 async function unitOfRole(tx: Tx, place: { companyId: string; departmentId: string }, role: Role): Promise<string> {
+  /* Two hires of the role at once make one sub-unit: the second waits on the department's row until the first is in. */
+  await tx.select({ id: departments.id }).from(departments).where(eq(departments.id, place.departmentId)).for('update');
   const named = sql`${teams.name} = ${role.title.en}`;
   const itsOwn = sql`bool_and(${agents.roleKey} = ${role.id}) and not ${teams.urgentOnly} and not ${teams.turnkey}`;
   const [found] = await tx

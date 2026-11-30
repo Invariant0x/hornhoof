@@ -1,10 +1,10 @@
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { agents, departments, teams } from '../src/db/schema.js';
+import { departments, teams } from '../src/db/schema.js';
 import { loadTemplates } from '../src/modules/templates/load.js';
 import { as, sessionFrom, SETUP, testApp } from './helpers.js';
 
@@ -82,15 +82,10 @@ describe('a new company', () => {
     return { app, db, ceo, dev: dev! };
   }
 
-  it('gets a Development department with the pipeline as a tree, five slots, a Hotfix unit that takes only urgent work and the product manager in a unit of its own', async () => {
+  it('gets a Development department with the pipeline as a tree, five slots and one Hotfix unit that takes only urgent work', async () => {
     const { app, db, ceo, dev } = await company();
     expect(dev.slotCap).toBe(5);
-    expect(await db.select().from(teams).where(eq(teams.departmentId, dev.id)).orderBy(asc(teams.name))).toEqual([
-      expect.objectContaining({ name: 'Hotfix', urgentOnly: true, turnkey: false }),
-      expect.objectContaining({ name: 'Product manager', urgentOnly: false, turnkey: false }),
-    ]);
-    const placed = await db.select({ role: agents.roleKey, unit: teams.name }).from(agents).leftJoin(teams, eq(teams.id, agents.teamId)).where(eq(agents.departmentId, dev.id));
-    expect(placed.filter(a => a.unit).map(a => [a.role, a.unit]).sort()).toEqual([['DEV-ENG', 'Hotfix'], ['DEV-PM', 'Product manager']]);
+    expect(await db.select().from(teams).where(eq(teams.departmentId, dev.id))).toEqual([expect.objectContaining({ name: 'Hotfix', urgentOnly: true, turnkey: false })]);
     const org = (await app.inject({ url: '/api/org', ...as(ceo) })).json().departments.find((d: { id: string }) => d.id === dev.id);
     const code = org.pipelines.find((p: { catalogKey: string }) => p.catalogKey === CODE);
     const byName = new Map<string, { id: string; parentId: string | null }>(code.stages.map((s: { name: string; id: string; parentId: string | null }) => [s.name, s]));

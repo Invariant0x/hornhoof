@@ -43,10 +43,7 @@ describe('POST /api/setup staffs the template', () => {
 
     const response = await app.inject({ url: '/api/org', ...as(ceo) });
     const video = response.json().departments.find((d: { templateKey: string }) => d.templateKey === 'video_production');
-    expect(video).toMatchObject({ roleCode: 'VID', calls: [] });
-    /* The team of the template, and the product manager's own sub-unit. */
-    expect(video.teams.map((t: { turnkey: boolean }) => t.turnkey)).toEqual([false, false]);
-    expect(video.teams.map((t: { name: string }) => t.name)).toContain('Product manager');
+    expect(video).toMatchObject({ roleCode: 'VID', calls: [], teams: [expect.objectContaining({ turnkey: false })] });
     expect(video.employees.map((e: { roleId: string }) => e.roleId).sort()).toEqual([
       'VID-BOARD', 'VID-COLOR', 'VID-EDIT', 'VID-GEN', 'VID-HEAD', 'VID-KEEP', 'VID-PM', 'VID-QA', 'VID-REF', 'VID-SOUND', 'VID-WRITE',
     ]);
@@ -117,7 +114,7 @@ describe('POST /api/setup staffs the template', () => {
         echelon: 'review', oneShot: { fanOut: 3, judge: true }, ownerRole: 'MKT-EDIT',
       })]),
     })]), calls: [] });
-    const [generalist, ordinary] = [true, false].map(turnkey => marketing.employees.find((e: { turnkey?: boolean }) => Boolean(e.turnkey) === turnkey));
+    const [generalist, ordinary] = [true, false].map(turnkey => marketing.employees.find((e: { teamId?: string }) => Boolean(e.teamId) === turnkey));
     expect(generalist).toMatchObject({ turnkey: true, state: 'needs_subscription' });
     expect(ordinary).toMatchObject({ turnkey: false, state: 'needs_subscription' });
 
@@ -210,7 +207,7 @@ describe('every ready-made company', () => {
           expect(stage.ownerTitle, step.name).toEqual(app.ctx.templates.roles.get(step.ownerRole)?.title);
           expect(stage.handoffs, step.name).toEqual(destinations.filter((d: { id: string; templateKey: typeof key }) => d.id !== dept.id && step.handoffTo?.includes(d.templateKey)));
           if (key !== unstaffed) {
-            const staff = dept.employees.filter((employee: { roleId: string; teamId?: string }) => !employee.teamId || app.ctx.templates.roles.get(employee.roleId)!.ownUnit);
+            const staff = dept.employees.filter((employee: { teamId?: string }) => !employee.teamId);
             expect(staff, `${stock.key}: ${step.ownerRole}`).toContainEqual(expect.objectContaining({ roleId: step.ownerRole, model: '', provider: null }));
           }
           const inherited = stock.key === catalog.default ? app.ctx.templates.stagesOf(key).stages.find(s => s.stage === step.echelon)?.oneShot : undefined;
@@ -264,14 +261,12 @@ describe('every ready-made company', () => {
       expect(people.filter(a => a.kind === 'head'), dept.templateKey!).toHaveLength(1);
       expect(people.filter(a => a.kind === 'worker').length, dept.templateKey!).toBeGreaterThan(0);
       const roles = listed.find(d => d.template === dept.templateKey)!.staff.flatMap(line => Array<string>(line.count).fill(line.role));
-      const apart = roles.map(role => app.ctx.templates.roles.get(role)!).filter(role => role.ownUnit);
-      expect(people.filter(a => !a.teamId).map(a => a.roleKey).sort(), dept.templateKey!).toEqual(roles.filter(role => !apart.some(r => r.id === role)).sort());
-      /* Each turnkey team of the department's template comes as a sub-unit with its members, as the orchestrator builds it,
-         and a role that serves every pipeline stands in a sub-unit of its own. */
+      expect(people.filter(a => !a.teamId).map(a => a.roleKey).sort(), dept.templateKey!).toEqual(roles.sort());
+      /* Each turnkey team of the department's template comes as a sub-unit with its members, as the orchestrator builds it. */
       const kept = app.ctx.templates.teamsOf(dept.templateKey!);
       const own = made.filter(t => t.departmentId === dept.id);
-      expect(own.map(t => [t.name, t.turnkey]).sort(), dept.templateKey!).toEqual([...kept.map(t => [t.title.en, t.turnkey]), ...apart.map(r => [r.title.en, false])].sort());
-      const members = [...kept.flatMap(t => t.members.flatMap(line => Array<string>(line.count).fill(line.role))), ...apart.map(r => r.id)];
+      expect(own.map(t => [t.name, t.turnkey]), dept.templateKey!).toEqual(kept.map(t => [t.title.en, t.turnkey]));
+      const members = kept.flatMap(t => t.members.flatMap(line => Array<string>(line.count).fill(line.role)));
       expect(people.filter(a => own.some(t => t.id === a.teamId)).map(a => a.roleKey).sort(), dept.templateKey!).toEqual(members.sort());
     }
     /* As many as the template's card says. */
