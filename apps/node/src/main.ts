@@ -59,6 +59,7 @@ import { nodeLifecycle, stopNode } from './lifecycle.js';
 import { lifecycleCommand } from './lifecycle-command.js';
 import { heldJobs } from './held-jobs.js';
 import { nodeLog } from './node-log.js';
+import { KEPT_LOG_BYTES, keepLog } from './kept-logs.js';
 import { AuthorChecks } from './author-check.js';
 import { Stops, type HeldJob } from './stops.js';
 
@@ -849,7 +850,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
 
 export type Io = { stdin: NodeJS.ReadableStream; stdout: NodeJS.WritableStream; stderr: NodeJS.WritableStream };
 
-const USAGE = 'Usage: hornhoof-node run [--builtin] | login | status | set-key | set-server | wait-update | prepare-browser [repo]';
+const USAGE = 'Usage: hornhoof-node run [--builtin] | login | status | set-key | set-server | wait-update | prepare-browser [repo] | keep-log <container>';
 const SET_KEY_LINE = 'set-key expects one line: <server> <id> <provider or machine> <key>';
 const SET_SERVER_LINE = 'set-server expects one line: <server>';
 const WEB_ADDRESS = /^https?:\/\/\S+$/;
@@ -1158,8 +1159,41 @@ async function run(dir: string, builtinMode: boolean, io: Io): Promise<number | 
 async function upkeepCommand(dir: string, args: string[], io: Io): Promise<number> {
   if (args[0] === 'wait-update') return waitUpdate(dir, io);
   if (args[0] === 'prepare-browser') return prepareBrowserCommand(dir, args[1], io);
+  if (args[0] === 'keep-log') return keepLogCommand(dir, args[1] ?? '', io);
   io.stderr.write(USAGE + '\n');
   return 1;
+}
+
+/* The last bytes of what comes on the input, a little more than a kept log holds, so masks that shorten it leave it full. */
+async function inputTail(stdin: NodeJS.ReadableStream, max = KEPT_LOG_BYTES + (KEPT_LOG_BYTES >> 3)): Promise<string> {
+  let kept = Buffer.alloc(0);
+  for await (const chunk of stdin) {
+    kept = Buffer.concat([kept, Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))]);
+    if (kept.length > 2 * max) kept = kept.subarray(kept.length - max);
+  }
+  return kept.subarray(Math.max(0, kept.length - max)).toString('utf8');
+}
+
+/* What the node's own live log hides, read from its folder: its key, the key Hornhoof seals its sign-ins to, and its
+   program's tokens. */
+async function keptSecrets(dir: string): Promise<string[]> {
+  const state = readState(dir);
+  const identity = join(dir, 'node-key');
+  const own = [state?.key, existsSync(identity) ? readFileSync(identity, 'utf8').trim() : null];
+  const program = state?.provider ? await personal(dir, state.provider).secrets().catch(() => []) : [];
+  return [...own, ...program].filter((s): s is string => Boolean(s));
+}
+
+/* The updater, before it removes a container of this node's, pipes that container's log here: the node keeps its tail
+   in its folder for the logs tool, masked as its live log is (#2298). */
+async function keepLogCommand(dir: string, container: string, io: Io): Promise<number> {
+  try {
+    keepLog(join(dir, 'logs'), { container, text: await inputTail(io.stdin), secrets: await keptSecrets(dir), now: Date.now() });
+    return 0;
+  } catch (err) {
+    io.stderr.write(`Could not keep the log of ${container}: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
 }
 
 /* One command line. A running node answers its handle and keeps the process up; the others answer an exit code. */
