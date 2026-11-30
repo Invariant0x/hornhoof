@@ -72,7 +72,7 @@ describe('a plan that keeps its limits by model group', () => {
     serve(AGY);
     render(<Subscriptions me={ME} />);
     const row = await waitFor(() => rowOf('Antigravity'));
-    expect(within(row).getByText('Ready')).toBeInTheDocument();
+    expect(within(row).getByText('Online')).toBeInTheDocument();
     const five = [...row.querySelectorAll('td')].find(td => td.textContent?.includes('Gemini Models: 10%'));
     expect(five?.textContent).toMatch(/^Gemini Models: 10%, resets in /);
     expect(five?.textContent).not.toContain('Claude and GPT models');
@@ -128,7 +128,7 @@ describe('a plan that keeps its limits by model group', () => {
     expect(container.textContent).toMatch(/^Gemini Models: 10%, /);
     expect(container.querySelectorAll('.bar')).toHaveLength(1);
     rerender(<LimitCell sub={plan} name="seven_day" now={Date.parse('2099-11-22T08:01:00.000Z')} />);
-    expect(container.textContent).toMatch(/^Gemini Models: Unknown/);
+    expect(container.textContent).toBe('Gemini Models: \u2013');
     expect(container.textContent).not.toContain('Claude and GPT models');
     expect(container.querySelector('.cell-na')).toBeInTheDocument();
     expect(container.querySelectorAll('.bar')).toHaveLength(0);

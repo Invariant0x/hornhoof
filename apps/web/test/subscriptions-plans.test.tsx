@@ -46,7 +46,7 @@ describe('subscription search and filters', () => {
     await userEvent.click(within(provider).getByRole('button', { name: /Codex.*1/ }));
     expect(screen.getByText('Showing 3 of 4')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Owner' })).getByRole('button', { name: /^Ivan/ }));
-    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Waiting for the login/ }));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Sign-in needed/ }));
     expect(screen.getByText('Showing 1 of 4')).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Codex' })).toBeInTheDocument();
   });
@@ -537,7 +537,7 @@ describe('the card of a plan that does not work', () => {
     mockApi(only(claude));
     render(<Subscriptions me={ME} />);
     await openAll();
-    expect(screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.stline')).toHaveTextContent(/^Ready$/);
+    expect(screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.stline')).toHaveTextContent(/^Online$/);
   });
 
   it("asks before removing a working plan's key from its card, then sends DELETE", async () => {
