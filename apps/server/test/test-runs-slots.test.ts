@@ -48,7 +48,8 @@ describe('reading a part that waits for a machine check slot', () => {
   it('uses the pinned worker count of an assigned part for its lease', async () => {
     const s = await stand();
     const ctx = s.c.app.ctx;
-    await s.release(0); await s.release(1); await s.release(2);
+    /* The first part, of one core, runs on: a machine that runs nothing would take the next whatever its cores. */
+    await s.release(1); await s.release(2);
     const part = s.parts[1]!, { snapshot } = await planningEnvironment();
     const browser = snapshot.description.manifest.suites[0]!;
     browser.run = { program: 'npx', args: ['playwright', 'test', '--workers=2'], cwd: 'web' };
@@ -57,13 +58,18 @@ describe('reading a part that waits for a machine check slot', () => {
     await s.c.db.update(testRuns).set({ environmentSnapshot: snapshot, memoryGb: 4 }).where(eq(testRuns.id, part.runId));
     const selection = { kind: 'suite' as const, suiteId: browser.id, files: ['web/test/a.test.ts'] };
     await s.c.db.update(testParts).set({ environmentSelection: { selection, after: [] } }).where(eq(testParts.id, part.id));
-    const check = s.claims[1]!;
+    const first = s.claims[0]!, check = s.claims[1]!;
+    const hostCores = async (hostCpus: number) => {
+      vi.mocked(ctx.hub.loadOf).mockImplementation(() => ({ ...idle({ cpus: 1, hostCpus, hostLoad: 0 }), at: Date.now() }));
+      await checkQueueLoad(ctx, s.id);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    };
+    /* Two cores free hold the first part's one and not the two the pinned workers ask beside it. */
+    await hostCores(2);
     await receiveCheckRequest(ctx, s.id, check, sql`false`);
-    expect(checkQueueSnapshot(ctx, s.id)).toMatchObject({ holders: [], queue: [{ request: { id: check.id } }] });
-    vi.mocked(ctx.hub.loadOf).mockImplementation(() => ({ ...idle({ cpus: 1, hostCpus: 8, hostLoad: 0 }), at: Date.now() }));
-    await checkQueueLoad(ctx, s.id);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(checkQueueSnapshot(ctx, s.id)).toMatchObject({ holders: [{ request: { id: check.id } }], queue: [] });
+    expect(checkQueueSnapshot(ctx, s.id)).toMatchObject({ holders: [{ request: { id: first.id } }], queue: [{ request: { id: check.id } }] });
+    await hostCores(3);
+    expect(checkQueueSnapshot(ctx, s.id)).toMatchObject({ holders: [{ request: { id: first.id } }, { request: { id: check.id } }], queue: [] });
   });
 
   it.each(['built-in', 'ordinary'] as const)('releases old leases when a new %s node process greets the server', async kind => {
