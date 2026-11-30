@@ -17,14 +17,15 @@ const READ_AT_ONCE = 200;
 const inboxPath = (agentId: string) => `/api/agents/${agentId}/inbox`;
 
 /* How many letters are unread, for the counter on the window's bar: as the employee's card says, again, read with one letter
-   only, each time its inbox changes, and as the open inbox last heard it. liveId: the employee's own id, which the live
+   only, each time its inbox changes or the stream comes back, and as the open inbox last heard it. liveId: the employee's own id, which the live
    messages name, also for the orchestrator's window. */
 export function useInboxCount(agentId: string, liveId: string | undefined, fromCard: number | undefined): [number, (n: number) => void] {
   const [count, setCount] = useState<{ n: number; asked: number } | null>(null);
   const asked = useRef(0);
   useEffect(() => setCount(null), [agentId, fromCard]);
   useStream(m => {
-    if (fromCard === undefined || m.type !== 'inbox' || m.agentId !== liveId) return;
+    const changed = m.type === 'reconnected' || (m.type === 'inbox' && m.agentId === liveId);
+    if (fromCard === undefined || !changed) return;
     const n = ++asked.current;
     api.get<InboxView>(`${inboxPath(agentId)}?limit=1`).then(
       b => setCount(was => (was && was.asked > n ? was : { n: b.unreadCount, asked: n })),

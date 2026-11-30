@@ -60,7 +60,8 @@ describe('the way of a state: window, strip, gone', () => {
   const lose = async (why: 'lost' | 'updating' = 'lost') => {
     vi.stubGlobal('fetch', vi.fn(() => (why === 'lost' ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response(JSON.stringify(MAINTENANCE), { status: 503 })))));
     connection.lost(why);
-    await vi.advanceTimersByTimeAsync(0);
+    /* A server that does not answer is said to be away once a second look in a row finds it so. */
+    await vi.advanceTimersByTimeAsync(why === 'lost' ? 1000 : 0);
   };
   const serverBack = async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"build":"b1"}', { status: 200 })));

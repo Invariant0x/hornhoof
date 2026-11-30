@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { AgentViewer } from '../../auth/agent-view.js';
 import { canReach } from '../../auth/access.js';
-import { tasks, taskWaits, turns, waitNotices } from '../../db/schema.js';
+import { departments, tasks, taskWaits, turns, waitNotices } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
 import { ownNote } from './events.js';
 import { taskSpot } from './state.js';
@@ -14,12 +14,13 @@ import { pageAfter, type WaitPlace } from './wait-views.js';
 
 type WaitCardKind = 'late' | 'final_review' | 'goal_risk' | 'turn_summary' | 'release_tag';
 /* words: what Hornhoof wrote for them, which holds no words of the work itself. turn: the turn a summary or a tag is of, with
-   the version it came out as; tag: the version a tag that released nothing names, and why. A screen says them in the
+   its department, as each numbers its own turns, and the version it came out as; tag: the version a tag that released nothing names, and why. A screen says them in the
    person's language. */
 export type WaitCard = {
   id: string; about: WaitCardKind; taskId: string | null; number: number | null; kind: WaitSourceKind | null; level: number | null; words: string; at: string;
-  turn: { number: number; version: string | null } | null; tag: { version: string; why: 'unrecorded' | 'stale' } | null;
+  turn: { number: number; version: string | null; department: CardDepartment | null } | null; tag: { version: string; why: 'unrecorded' | 'stale' } | null;
 };
+type CardDepartment = Pick<typeof departments.$inferSelect, 'name' | 'templateKey'>;
 type CardPage = { cards: WaitCard[]; next: string | null };
 
 const aboutOf = (card: typeof waitNotices.$inferSelect): WaitCardKind => {
@@ -36,12 +37,19 @@ const olderThan = (place: WaitPlace | null) => (place
 type CardRow = { card: typeof waitNotices.$inferSelect; kind: WaitSourceKind | null; waitTask: string | null };
 const taskIdOf = (row: CardRow): string | null => row.waitTask ?? row.card.guard.turn?.taskId ?? null;
 
-type TurnOf = Pick<typeof turns.$inferSelect, 'id' | 'number' | 'version'>;
+type TurnOf = Pick<typeof turns.$inferSelect, 'id' | 'number' | 'version'> & { department: CardDepartment | null };
 const cardOf = (row: CardRow, task: typeof tasks.$inferSelect, turn: TurnOf | undefined): WaitCard => ({
   id: row.card.id, about: aboutOf(row.card), taskId: task.id, number: task.number, kind: row.kind, level: row.card.level, words: row.card.message.text, at: row.card.createdAt.toISOString(),
-  turn: turn ? { number: turn.number, version: turn.version } : null,
+  turn: turn ? { number: turn.number, version: turn.version, department: turn.department } : null,
   tag: row.card.guard.tag ? { version: row.card.guard.tag.version, why: row.card.guard.tag.why } : null,
 });
+
+/* Each turn with its department's name as the card shows it; a removed department's turn has none. */
+async function turnsOf(db: Ctx['db'], ids: string[]): Promise<TurnOf[]> {
+  const rows = await db.select({ id: turns.id, number: turns.number, version: turns.version, departmentId: departments.id, name: departments.name, templateKey: departments.templateKey })
+    .from(turns).leftJoin(departments, eq(departments.id, turns.departmentId)).where(inArray(turns.id, ids));
+  return rows.map(({ departmentId, name, templateKey, ...turn }) => ({ ...turn, department: departmentId ? { name, templateKey } : null }));
+}
 
 export async function waitCards(ctx: Pick<Ctx, 'db'>, viewer: AgentViewer, page: { limit: number; before: WaitPlace | null }): Promise<CardPage> {
   const rows: CardRow[] = await ctx.db.select({ card: waitNotices, kind: taskWaits.kind, waitTask: taskWaits.taskId }).from(waitNotices)
@@ -52,7 +60,7 @@ export async function waitCards(ctx: Pick<Ctx, 'db'>, viewer: AgentViewer, page:
   const ids = shown.flatMap(row => taskIdOf(row) ?? []);
   const places = ids.length ? await ctx.db.select().from(tasks).where(inArray(tasks.id, ids)) : [];
   const turnIds = shown.flatMap(row => row.card.guard.turn?.id ?? []);
-  const of = turnIds.length ? await ctx.db.select({ id: turns.id, number: turns.number, version: turns.version }).from(turns).where(inArray(turns.id, turnIds)) : [];
+  const of = turnIds.length ? await turnsOf(ctx.db, turnIds) : [];
   const cards = shown.flatMap(row => {
     const task = places.find(t => t.id === taskIdOf(row));
     return task && canReach(viewer.access, taskSpot(task)) ? [cardOf(row, task, of.find(turn => turn.id === row.card.guard.turn?.id))] : [];

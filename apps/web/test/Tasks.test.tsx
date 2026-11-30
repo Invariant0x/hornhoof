@@ -9,7 +9,7 @@ import { fakeStream } from './fake-stream';
 import { taskRoute } from './task-route';
 
 const ALL = '/api/tasks?status=all';
-const PLANNED = { ...TASKS[1]!, id: 't14', number: 14, title: 'Refund button', brief: '', status: 'open' as const, assignee: null, turn: null };
+const PLANNED = { ...TASKS[1]!, id: 't14', number: 14, title: 'Refund button', brief: '', status: 'open' as const, assignee: null, turn: null, turnId: null };
 const SUBTASK = { ...TASKS[1]!, id: 't13', number: 13, title: 'Card form', brief: '', status: 'open' as const, parentId: 't12' };
 const CHECKING_CART = { ...TASKS[1]!, status: 'review' as const, assignee: TASKS[0]!.assignee, echelons: taskRoute('review', TASKS[0]!.assignee!.id) };
 
@@ -19,7 +19,7 @@ function shell(routes: Record<string, unknown> = {}, me: Me = ME) {
     'GET /api/agents/orchestrator': [200, { ...CARD, id: 'a1', kind: 'orchestrator', name: 'Orchestrator', role: null, department: null }],
     'GET /api/requests': [200, decisions(REQUESTS)],
     'GET /api/turns': [200, { turns: [FINISHED_TURN, TURN] }],
-    [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, { ...CLOSED_TASKS[0]!, turn: 2 }] }],
+    [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, { ...CLOSED_TASKS[0]!, turn: 2, turnId: 'u2' }] }],
     ...(routes as Record<string, [number, unknown]>),
   });
   render(
@@ -217,7 +217,7 @@ describe('the tracker', () => {
 const taskRows = (found: HTMLElement) => within(found).getAllByRole('listitem');
 
 describe('task search', () => {
-  const archived = { ...PLANNED, id: 'abcdef14-1234-4567-8901-123456789abc', status: 'done', turn: 2 };
+  const archived = { ...PLANNED, id: 'abcdef14-1234-4567-8901-123456789abc', status: 'done', turn: 2, turnId: 'u2' };
   const mention = { ...SUBTASK, title: 'Notes for #14', brief: 'Check 14 payments.' };
 
   it.each(['14', '#14'])('puts the exact task number first for %s, ahead of word matches', async query => {
@@ -433,6 +433,30 @@ describe('decisions read failure', () => {
 
 describe('turns as releases', () => {
   const DONE_IN_TURN = { ...TASKS[1]!, id: 't16', number: 16, title: 'Price list', brief: '', status: 'done' as const, turn: 3, parentId: null };
+  const SALES_TOO = { ...DEV_ORG, departments: [...DEV_ORG.departments, { ...DEV_ORG.departments[0]!, id: 'd3', name: 'Sales', templateKey: null, employees: [], products: [] }] };
+
+  it.each([
+    ['en', /^Tasks/, 'Turns and releases', 'Department', 'Development', ['Getting ready: turn 3 of Development, the release after v1.2.0', 'Getting ready: turn 3 of Sales, the first release', 'Turn 2 of Development: release v1.2.0'], ['Getting ready: turn 3, the release after v1.2.0', 'Turn 2: release v1.2.0']],
+    ['ru', /^Задачи/, 'Ходы и выпуски', 'Отдел', 'Разработка', ['Готовится: ход 3 отдела «Разработка», выпуск после v1.2.0', 'Готовится: ход 3 отдела «Sales», первый выпуск', 'Ход 2 отдела «Разработка»: выпуск v1.2.0'], ['Готовится: ход 3, выпуск после v1.2.0', 'Ход 2: выпуск v1.2.0']],
+  ])('names the department of each turn while several are in view, as departments number their turns apart (%s)', async (lang, tasks, releases, picker, development, [dev, sales, released], [alone, aloneReleased]) => {
+    localStorage.setItem('hh-lang', lang);
+    try {
+      const user = userEvent.setup();
+      const launch = { ...TURN, id: 'u5', departmentId: 'd3', baseVersion: null, messages: [] };
+      shell({ 'GET /api/org': [200, SALES_TOO], 'GET /api/turns': [200, { turns: [FINISHED_TURN, TURN, launch] }] });
+      await user.click(await screen.findByRole('button', { name: tasks }));
+      await goTo(user, releases);
+      expect(await screen.findByRole('region', { name: dev })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: sales })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: new RegExp(released!) })).toBeInTheDocument();
+      await user.selectOptions(screen.getByRole('combobox', { name: picker }), development);
+      expect(screen.getByRole('region', { name: alone })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: new RegExp(aloneReleased!) })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
+  });
+
   it.each([
     ['en', 'Tasks', 'Turns and releases', 'A turn is everything that goes into one release of the program.', 'Getting ready: turn 3, the release after v1.2.0', '1 of 5 goals done', 'Closed releases', 'Turn 2: release v1.2.0', 'tasks: 1', 'Open question'],
     ['ru', 'Задачи', 'Ходы и выпуски', 'Ход: все, что войдет в один выпуск программы.', 'Готовится: ход 3, выпуск после v1.2.0', 'Готово 1 из 5 целей', 'Закрытые выпуски', 'Ход 2: выпуск v1.2.0', 'задач: 1', 'Открыть вопрос'],
@@ -441,7 +465,7 @@ describe('turns as releases', () => {
     try {
       const user = userEvent.setup();
       const calls = shell({
-        [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, DONE_IN_TURN, { ...CLOSED_TASKS[0]!, turn: 2 }] }],
+        [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, DONE_IN_TURN, { ...CLOSED_TASKS[0]!, turn: 2, turnId: 'u2' }] }],
         'GET /api/tasks/t9': [200, { task: { ...TASK_DETAIL, id: 't9', number: 9, title: 'Pick a payment provider', parentId: null } }],
       });
       await user.click(await screen.findByRole('button', { name: new RegExp(`^${tasks}`) }));
@@ -588,16 +612,16 @@ describe('turns as releases', () => {
 describe('cards for the person', () => {
   const TAG = {
     id: 'c1', about: 'release_tag', taskId: TASKS[0]!.id, number: TASKS[0]!.number, kind: null, level: null, words: 'Server words.', at: '2026-11-14T10:00:00.000Z',
-    turn: { number: 24, version: null }, tag: { version: 'v1.7.0', why: 'unrecorded' },
+    turn: { number: 24, version: null, department: { name: null, templateKey: 'development' } }, tag: { version: 'v1.7.0', why: 'unrecorded' },
   };
-  const STALE = { ...TAG, id: 'c3', tag: { version: 'v1.7.1', why: 'stale' } };
-  const SUMMARY = { ...TAG, id: 'c2', about: 'turn_summary', turn: { number: 23, version: 'v1.6.0' }, tag: null, at: '2026-11-13T10:00:00.000Z' };
+  const STALE = { ...TAG, id: 'c3', turn: { ...TAG.turn, department: null }, tag: { version: 'v1.7.1', why: 'stale' } };
+  const SUMMARY = { ...TAG, id: 'c2', about: 'turn_summary', turn: { number: 23, version: 'v1.6.0', department: TAG.turn.department }, tag: null, at: '2026-11-13T10:00:00.000Z' };
 
   it.each([
-    ['en', 'A version was marked without a release', 'Version v1.7.0 was marked in the code, but its release was not recorded and approved beforehand. So the tasks of Turn 24 are not counted as released, and the turn stays open. The head of the department was told.',
-      'Version v1.7.1 was marked in the code, but the full check or the approval its release relied on no longer holds.', 'Turn 23 is over', 'Turn 23 came out as version v1.6.0. What went into it is under “Turns and releases”.', 'Open task'],
-    ['ru', 'Версия отмечена без записи выпуска', 'Версия v1.7.0 отмечена в коде, но ее выпуск не был записан и одобрен заранее. Поэтому задачи хода 24 не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.',
-      'Версия v1.7.1 отмечена в коде, но полная проверка или одобрение, на которых держался ее выпуск, больше не действуют.', 'Ход 23 закончен', 'Ход 23 вышел версией v1.6.0. Что в него вошло, видно в разделе «Ходы и выпуски».', 'Открыть задачу'],
+    ['en', 'A version was marked without a release', 'Version v1.7.0 was marked in the code, but its release was not recorded and approved beforehand. So the tasks of Turn 24 of Development are not counted as released, and the turn stays open. The head of the department was told.',
+      'Version v1.7.1 was marked in the code, but the full check or the approval its release relied on no longer holds. So the tasks of Turn 24 are not counted', 'Turn 23 of Development is over', 'Turn 23 of Development came out as version v1.6.0. What went into it is under “Turns and releases”.', 'Open task'],
+    ['ru', 'Версия отмечена без записи выпуска', 'Версия v1.7.0 отмечена в коде, но ее выпуск не был записан и одобрен заранее. Поэтому задачи хода 24 отдела «Разработка» не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.',
+      'Версия v1.7.1 отмечена в коде, но полная проверка или одобрение, на которых держался ее выпуск, больше не действуют. Поэтому задачи хода 24 не считаются', 'Ход 23 отдела «Разработка» закончен', 'Ход 23 отдела «Разработка» вышел версией v1.6.0. Что в него вошло, видно в разделе «Ходы и выпуски».', 'Открыть задачу'],
   ])('shows a version marked without a release and a turn that is over in plain words, and opens the task (%s)', async (lang, tagTitle, tagWords, staleWords, summaryTitle, summaryWords, open) => {
     localStorage.setItem('hh-lang', lang);
     try {

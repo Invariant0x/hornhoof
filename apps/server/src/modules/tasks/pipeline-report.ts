@@ -145,10 +145,18 @@ const liveOrKept = async (db: Reader, turn: Turn, files?: Files): Promise<Source
 /* A turn that ran: not one that closed planned, merged into another or with nothing in it. */
 const ran = (t: Turn): boolean => t.status === 'open' || (t.status === 'closed' && !!t.openedAt && !!t.closedAt && t.closedAt > t.openedAt);
 
+/* The turn asked for among those that ran: the one of the number, which departments may share, or with no number the
+   running one, else the last. */
 function pickTurn(rows: Turn[], number: number | undefined): Turn {
   const running = rows.filter(ran);
-  const turn = number === undefined ? (running.find(t => t.status === 'open') ?? running.at(-1)) : running.find(t => t.number === number);
-  if (!turn) throw refuse(404, 'turn_unknown', number === undefined ? 'No turn has run yet.' : `Turn ${number} has not run. Call turns to see them.`);
+  if (number === undefined) {
+    const latest = running.find(t => t.status === 'open') ?? running.at(-1);
+    if (!latest) throw refuse(404, 'turn_unknown', 'No turn has run yet.');
+    return latest;
+  }
+  const [turn, another] = running.filter(t => t.number === number);
+  if (!turn) throw refuse(404, 'turn_unknown', `Turn ${number} has not run. Call turns to see them.`);
+  if (another) throw refuse(409, 'turn_unknown', `Turn ${number} ran in several departments (${[turn, another].map(t => t.departmentId).join(' and ')}): name the department.`);
   return turn;
 }
 
@@ -179,14 +187,14 @@ async function comparedOf(db: Reader, turn: Turn | null | undefined, files?: Fil
 /* A turn is compared with the turns of its own department, the one it belongs to. With no number, the department's running
    turn is read, else its last that ran; with no department either, the earliest running turn, else the last that ran. */
 async function readReport(db: Reader, companyId: string, number: number | undefined, departmentId?: string, files?: Files): Promise<Read> {
-  const rows = await db.select().from(turns).where(eq(turns.companyId, companyId)).orderBy(asc(turns.number));
-  const turn = pickTurn(departmentId && number === undefined ? rows.filter(t => t.departmentId === departmentId) : rows, number);
-  const running = rows.filter(t => ran(t) && t.departmentId === turn.departmentId);
+  const rows = await db.select().from(turns).where(eq(turns.companyId, companyId)).orderBy(asc(turns.openedAt), asc(turns.number));
+  const turn = pickTurn(departmentId ? rows.filter(t => t.departmentId === departmentId) : rows, number);
+  const running = rows.filter(t => ran(t) && t.departmentId === turn.departmentId).sort((a, b) => a.number - b.number);
   const now = await liveOrKept(db, turn, files);
   const previous = await comparedOf(db, running.filter(t => t.number < turn.number).at(-1), files);
   const baseline = await comparedOf(db, baselineOf(running, turn), files);
   return {
-    head: { turn: turnView(turn, now.source), previous: previous.view, baseline: baseline.view, turns: running.map(t => t.number).reverse() },
+    head: { departmentId: turn.departmentId, turn: turnView(turn, now.source), previous: previous.view, baseline: baseline.view, turns: running.map(t => t.number).reverse() },
     now: now.facts,
     previous: previous.facts,
     baseline: baseline.facts,

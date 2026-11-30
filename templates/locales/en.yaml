@@ -498,7 +498,7 @@ skills:
     description: "Where you work, who writes to you, and how and in which language you answer."
   hh-keep-tracker:
     title: "Keep the tracker clear"
-    description: "Keeps the department's tasks, goals and pipelines clear for people: a short title, a why, a responsible person and a goal for each, current numbers, and the work itself left to the head."
+    description: "Keeps the department's tasks, goals and pipelines clear for people and true to the work: a short title, a why, a responsible person and a goal for each, current numbers, one letter to the head on where the tracker and the work differ, and the work itself left to the head."
   hh-lead-tasks:
     title: "Lead through tasks"
     description: "How whoever leads gives each connected result to one owner, splits off only independent parts, keeps the department loaded, wakes people, accepts results by their evidence and keeps work moving through failures."

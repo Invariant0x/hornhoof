@@ -242,7 +242,7 @@ const RITA = { id: 'b2', name: 'Rita', kind: 'worker' as const, role: { en: 'Cod
 const DEV = { id: 'd2', name: 'Development' };
 const line = (over: Partial<TaskLine>): TaskLine => ({
   echelons: taskRoute(over.status === 'review' ? 'review' : 'development', over.assignee?.id ?? 'b1'),
-  id: 't0', number: 0, title: '', brief: '', status: 'open', department: DEV, product: null, assignee: BRUNO, turn: 3, parentId: 't10', waitsFor: [],
+  id: 't0', number: 0, title: '', brief: '', status: 'open', department: DEV, product: null, assignee: BRUNO, turn: 3, turnId: 'u3', parentId: 't10', waitsFor: [],
   createdAt: '2026-10-30T08:00:00.000Z', updatedAt: '2026-10-30T09:00:00.000Z', ...over,
 });
 
