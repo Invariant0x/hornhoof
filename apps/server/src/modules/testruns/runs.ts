@@ -103,7 +103,8 @@ const ENDED_HOW: Record<string, (run: Pick<Run, 'timeoutMs' | 'commitSha'>, p: P
   silent: () => 'it was stopped after too long without output or results',
   upper_limit: run => `it reached the upper time limit of ${took(run.timeoutMs)}`,
   clone_failed: run => (run.commitSha ? 'the pinned commit could not be fetched' : 'the branch could not be cloned'),
-  files_failed: () => "the task's files could not be fetched onto its machine",
+  /* Before the command, the task's files did not come; after a command that passed, what it made did not go (#2295). */
+  files_failed: (_run, p) => (p.exitCode === 0 ? 'its command passed, but what it made did not go on the task, as Hornhoof could not be reached' : "the task's files could not be fetched onto its machine"),
   cancelled: () => 'it was stopped on its machine',
   machine_restarted: () => 'its machine restarted and lost it',
   machine_offline: () => 'its machine went offline',
