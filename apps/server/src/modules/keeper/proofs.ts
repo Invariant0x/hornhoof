@@ -7,9 +7,9 @@ import { above } from './takeover-step.js';
 import { Ticker } from './ticker.js';
 
 /* What lets the machine that leads keep its lease once another machine holds a copy that finished: each second it
-   proves anew that it is still the one the company's name leads to, or that the copy its commits wait for still
-   follows it. With neither for ten seconds its lease lapses, and with a sign that another machine leads it ends at
-   once. */
+   proves anew that it is still the one the company's name leads to, that the copy its commits wait for still follows
+   it, or that every other machine that holds the data does. With none of these for ten seconds its lease lapses, and
+   with a sign that another machine leads it ends at once. */
 
 const EVERY_MS = 1000;
 const PROBE_MS = 5000;
@@ -35,9 +35,7 @@ const LINK_MISS: Record<LinkMiss, string> = {
    newest handover names as the leader before: that one holds a database that led. Until then a machine leads as one
    that keeps the data alone does, with no proof. */
 export async function othersFinished(sql: Sql, networkId: string): Promise<boolean> {
-  /* A database of the build before the network has no copies to speak of, and none of the tables this asks. */
-  const [known] = (await sql.query<{ there: boolean }>(HAS_COPIES)).rows;
-  if (!known?.there) return false;
+  if (!(await knowsCopies(sql))) return false;
   const { rows } = await sql.query<{ there: boolean }>(
     `SELECT EXISTS (
        SELECT FROM machines m
@@ -49,15 +47,43 @@ export async function othersFinished(sql: Sql, networkId: string): Promise<boole
   return rows[0]?.there === true;
 }
 
-/* Whether this database knows of copies and handovers at all. */
+/* The network ids of every other live machine that holds the data, whatever its copy: each of them may come to lead. */
+export async function otherHolders(sql: Sql, networkId: string): Promise<string[]> {
+  if (!(await knowsCopies(sql))) return [];
+  const { rows } = await sql.query<{ networkId: string }>(
+    `SELECT m.network_id AS "networkId" FROM machines m
+      WHERE m.revoked_at IS NULL AND m.role = 'data' AND m.network_id IS NOT NULL AND m.network_id <> $1`,
+    [networkId],
+  );
+  return rows.map(row => row.networkId);
+}
+
+/* Whether this database knows of copies and handovers at all. A database of the build before the network has no copies
+   to speak of, and none of the tables asked above. */
+async function knowsCopies(sql: Sql): Promise<boolean> {
+  const [known] = (await sql.query<{ there: boolean }>(HAS_COPIES)).rows;
+  return known?.there === true;
+}
+
 const HAS_COPIES = `SELECT to_regclass('net.handovers') IS NOT NULL
   AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'machines' AND column_name IN ('role', 'copy_state', 'network_id', 'revoked_at')) = 4 AS there`;
 
 const sameTerm = (a: Term | null, b: Term | null): boolean => a !== null && b !== null && a.number === b.number && a.machine === b.machine && a.split === b.split;
 const newer = (a: Clocks | null, b: Clocks | null): Clocks | null => (a && (!b || a.mono >= b.mono) ? a : b);
 
+function follows(heard: Heard | null, term: Term | null): boolean {
+  return heard?.beat.stance.kind === 'follow' && sameTerm(heard.beat.stance.term, term);
+}
+
 function copyFollows(heard: Heard | null, term: Term | null): Clocks | null {
-  return heard?.beat.stance.kind === 'follow' && sameTerm(heard.beat.stance.term, term) ? heard.sent : null;
+  return follows(heard, term) ? heard!.sent : null;
+}
+
+/* The one sent first of them all; none when there are none, or when one is missing. */
+function oldestOfAll(sent: (Clocks | null)[]): Clocks | null {
+  const all = sent.filter(one => one !== null);
+  if (all.length < sent.length || all.length === 0) return null;
+  return all.reduce((oldest, one) => (one.mono < oldest.mono ? one : oldest));
 }
 
 function heardMiss(beat: Heard['beat'], term: Term | null): string {
@@ -82,6 +108,8 @@ type LeaseProofsOptions = {
   /* A request through the company's link for who holds the lease there, with a nonce of this keeper's. */
   probe: (nonce: string) => Promise<ProbeAnswer>;
   beats: Pick<Beats, 'answer' | 'all'>;
+  /* The network ids of every other live machine that holds the data, as last read; none while that cannot be read. */
+  others: () => string[];
   /* This keeper's own network id, and the term it leads under while it does. */
   self: string;
   term: () => Term | null;
@@ -184,12 +212,23 @@ export class LeaseProofs {
     return b ? copyFollows(this.opts.beats.answer(b), this.opts.term()) : null;
   }
 
+  /* When every other machine that holds the data last said it follows this keeper's term, by the oldest of their
+     newest answers: each heard this keeper lead no earlier than that, so none takes the server within a lease from
+     there. Whether the relay answers makes no difference to it. A machine whose newest beat, its own or an answer, says
+     anything else has taken its word back. */
+  private everyHolderProof(): Clocks | null {
+    const term = this.opts.term();
+    const latest = this.opts.beats.all();
+    return oldestOfAll(this.opts.others().map(id => (follows(latest.get(id) ?? null, term) ? copyFollows(this.opts.beats.answer(id), term) : null)));
+  }
+
   private vouched(): Clocks | null {
-    return newer(this.copyProof(), this.byLink);
+    return newer(newer(this.copyProof(), this.everyHolderProof()), this.byLink);
   }
 
   /* When the newest proof was sent: a question at the link this machine itself answered, a beat whose answer from the
-     copy commits wait for said it follows this keeper's term, or when proofs first became needed under a standing lease. */
+     copy commits wait for said it follows this keeper's term, the oldest of such answers from every other machine that
+     holds the data, or when proofs first became needed under a standing lease. */
   proof(): Clocks | null {
     return newer(this.vouched(), this.began);
   }
@@ -200,7 +239,8 @@ export class LeaseProofs {
     return this.byLink ? 'no new answer from link probe' : LINK_MISS.idle;
   }
 
-  /* Why neither proof renewed the lease: what happened at the link, and why no beat from the named copy vouches for it. */
+  /* Why neither the link nor the named copy renewed the lease: what happened at the link, and why no beat from the
+     named copy vouches for it. */
   missing(): string {
     const b = this.opts.b();
     const heard = b ? this.opts.beats.answer(b) : null;
@@ -209,7 +249,7 @@ export class LeaseProofs {
 
   private missingThresholdMs(): number {
     const every = this.everyMs();
-    if (this.linkMiss !== 'idle') return this.copyProof() ? 2 * every : every;
+    if (this.linkMiss !== 'idle') return (this.copyProof() ?? this.everyHolderProof()) ? 2 * every : every;
     return this.inFlight > 0 ? this.probeMs() + every : 2 * every;
   }
 
