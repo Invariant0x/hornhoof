@@ -603,6 +603,16 @@ describe('the app behind a keeper', () => {
     expect((await app.inject({ url: '/api/health' })).json()).toEqual({ ok: false, version: config.version, commit: config.commit, mode: 'off' });
   });
 
+  it('is well while off on purpose only as long as its keeper says so: a keeper that stopped speaking makes it unwell', async () => {
+    const { app, config, dir } = await appWithKeeper();
+    writeKeeperState(dir, { ...stateOf('off', Date.now()), off: 'leaving' });
+    await until(async () => (await app.inject({ url: '/api/health' })).statusCode === 200);
+    /* The same word, from a keeper that wrote nothing since. */
+    writeKeeperState(dir, { ...stateOf('off', Date.now() - 60_000), off: 'leaving' });
+    await until(async () => (await app.inject({ url: '/api/health' })).statusCode === 503);
+    expect((await app.inject({ url: '/api/health' })).json()).toEqual({ ok: false, version: config.version, commit: config.commit, mode: 'off' });
+  });
+
   const refusesChanges = async (first: Mode, then: Mode, reason: string) => {
     const { app, say, reaches } = await appWithKeeper(first);
     const token = await setUpCompany(app);
