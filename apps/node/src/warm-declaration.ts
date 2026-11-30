@@ -110,10 +110,15 @@ function picks(words: readonly string[]): { root: string; named: string[]; loose
     unknown = false;
     if (ROOTS.has(option)) root = joined ?? words[++i] ?? '';
     else if (joined === undefined && VALUED.has(option)) i++;
-    else unknown = joined === undefined && option !== '--' && !FLAGS.has(option) && !option.startsWith('--no-');
+    else unknown = mayTakeValue(option, joined);
   }
   return { root, named: testWords(named), loose };
 }
+
+/* Whether an option not known here may take the next word as its value: one written apart from any value, and neither the end
+   of options, a known flag nor a negated one. */
+const mayTakeValue = (option: string, joined: string | undefined): boolean =>
+  joined === undefined && option !== '--' && !FLAGS.has(option) && !option.startsWith('--no-');
 
 /* Of a run's words that are no options, those that pick test files: past its subcommand, each without its line. */
 function testWords(words: readonly string[]): string[] {
