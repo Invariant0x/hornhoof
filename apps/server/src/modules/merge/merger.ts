@@ -46,9 +46,6 @@ export async function forkWanted(db: Ctx['db']): Promise<{ id: string; database:
   return row ? { id: row.fork, database: databaseOf(row.source)! } : null;
 }
 
-/* What the merge of a database a restore set aside does with it, as the merge of an old database it covers says. */
-const KEPT_WORDS: Record<MergeRow['status'], string> = { pending: 'brings it back', applied: 'brings it back', merged: 'brought it back', removing: 'leaves it out, as the CEO chose', done: 'is done' };
-
 type MergeRow = { id: string; source: string; label: string; status: 'pending' | 'applied' | 'merged' | 'removing' | 'done'; fork: string | null; tries: number; tried_at: string | Date | null; machine: string | null; created_at: string | Date };
 type CopyMachine = { id: string; hostname: string; network_id: string | null; revoked_at: unknown; copy_old: number | null; role: string | null };
 
@@ -292,7 +289,8 @@ export class Merger {
         break;
       }
       if (own && found.machine === own) {
-        await this.ownOld(found);
+        /* One that cannot be looked at now leaves the merges after it to go on. */
+        await this.ownOld(found).catch((err: unknown) => this.ctx.log.warn({ merge: found.id, error: loggable(err) }, 'Could not look at a merge of an old database of the machine this app runs on. It waits.'));
         continue;
       }
       const at = await this.machineOf(found);
@@ -324,34 +322,43 @@ export class Merger {
     }
   }
 
-  /* The merge of an old database of the machine this app runs on. When the machine took the server while that merge
-     waited, its copy still kept that database under the name a takeover promotes (keeper/copy.ts, follow.ts,
-     taking.ts): the database the machine led on from then is that one, unless a restore since set it aside. The merge
-     is done when that shows: no restore since the first time the machine took the server after the merge began, or
-     the first restore since set it aside and has a merge of its own of it that did not lose it: one that left this
-     server unread (GONE) brought nothing back. Anything else, as a machine that took the server only before the merge
-     began, waits for a person, and says why. Nothing is dropped either way. */
+  /* The merge of an old database of the machine this app runs on. Only a takeover the CEO chose promotes a database
+     that led: a planned switch takes a copy whose subscription follows the leader, and another takeover one that proves
+     it replicated past the old leader's end (keeper/taking.ts), which a database that led never does. So when the first
+     time the machine took the server since the merge began was one the CEO chose, with no restore in between, its copy
+     still kept that database under the name a takeover promotes (keeper/copy.ts swaps it out only once this merge
+     ended): the machine leads on it, unless a restore since set it aside. The merge is done when that shows: no restore
+     since, or the first restore since set it aside and its own merge of it brought it back (merged_at). One that only
+     waits to bring it back is waited for; anything else, as one that left this server unread or was left out, or a
+     machine that took the server otherwise, waits for a person, and says why. Nothing is dropped either way. */
   private async ownOld(row: MergeRow): Promise<void> {
     const q = queryOf(this.ctx.db);
     const now = this.now();
-    const [took] = await q<{ at: string | Date }>('SELECT at FROM net.handovers WHERE to_machine_id = $1::uuid AND at >= $2::timestamptz ORDER BY at LIMIT 1', [row.machine, row.created_at]);
+    const [took] = await q<{ at: string | Date; kind: string }>('SELECT at, kind FROM net.handovers WHERE to_machine_id = $1::uuid AND at >= $2::timestamptz ORDER BY at LIMIT 1', [row.machine, row.created_at]);
     const [named] = await q<{ hostname: string | null }>('SELECT hostname FROM public.machines WHERE id = $1::uuid', [row.machine]);
     const name = named?.hostname || 'This machine';
+    const person = 'the merge waits for a person to decide.';
     let done: string | null = null;
-    let waits = `${name} leads now, and nothing shows that this database is the one it leads on, or one a restore set aside with a merge of its own: the merge waits for a person to decide.`;
-    if (took) {
+    let waits = `${name} leads now, and nothing shows that this database is the one it leads on, or one a restore set aside and merged back: ${person}`;
+    if (took && took.kind !== 'ceo') {
+      waits = `${name} took the server ${timeWords(new Date(took.at), now)} with its copy that followed the leader, not with this database: nothing shows where this database's rows went, so ${person}`;
+    } else if (took) {
+      /* A restore since the merge began and before the takeover may have brought this merge back after it ended. */
+      const [between] = await q<{ at: string | Date }>('SELECT at FROM net.restores WHERE at >= $1::timestamptz AND at < $2::timestamptz ORDER BY at LIMIT 1', [row.created_at, took.at]);
       /* A restore stamped the very moment the machine took the server may have set its database aside: it counts. */
-      const [restore] = await q<{ at: string | Date; kept: string | null }>('SELECT at, kept FROM net.restores WHERE at >= $1::timestamptz ORDER BY at LIMIT 1', [took.at]);
-      if (!restore) done = `${name} leads on this database itself since ${timeWords(new Date(took.at), now)}: its rows are the company server's rows.`;
+      const [restore] = between ? [] : await q<{ at: string | Date; kept: string | null }>('SELECT at, kept FROM net.restores WHERE at >= $1::timestamptz ORDER BY at LIMIT 1', [took.at]);
+      if (between) waits = `A restore of ${timeWords(new Date(between.at), now)} came after this merge began and before ${name} took the server: nothing shows that the database it took the server with holds this one's rows, so ${person}`;
+      else if (!restore) done = `${name} leads on this database itself since ${timeWords(new Date(took.at), now)}, as the CEO chose: its rows are the company server's rows.`;
       else if (restore.kept) {
         /* Gone unread: discover() runs first, so a database not on this server any more is already marked so. */
-        const [kept] = await q<{ label: string; status: MergeRow['status']; lost: boolean }>(
-          "SELECT label, status, (status = 'done' AND merged_at IS NULL AND error IS NOT DISTINCT FROM $2) AS lost FROM net.merges WHERE source = $1",
-          [`${KEPT}${restore.kept}`, GONE],
+        const [kept] = await q<{ label: string; status: MergeRow['status']; merged: boolean }>(
+          'SELECT label, status, merged_at IS NOT NULL AS merged FROM net.merges WHERE source = $1',
+          [`${KEPT}${restore.kept}`],
         );
         const set = `A restore of ${timeWords(new Date(restore.at), now)} set this database aside as ${restore.kept}`;
-        if (kept?.lost) waits = `${set}, and it left this server before its own merge "${kept.label}" brought it back: the merge waits for a person to decide.`;
-        else if (kept) done = `${set}, and its own merge "${kept.label}" ${KEPT_WORDS[kept.status]}.`;
+        if (kept?.merged) done = `${set}, and its own merge "${kept.label}" brought it back.`;
+        else if (kept?.status === 'pending' || kept?.status === 'applied') waits = `${set}, and its own merge "${kept.label}" has not brought it back yet: this merge waits for it.`;
+        else if (kept) waits = `${set}, and its own merge "${kept.label}" brought nothing of it back: ${person}`;
       }
     }
     if (done) {
