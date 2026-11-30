@@ -69,6 +69,19 @@ describe("what the Machines tab says of the company's data", () => {
     expect(await s.lineOf(fresh.id)).toEqual({ line: 'making', progress: 0 });
   });
 
+  it('says of a copy that is whole over a path too weak for commits to wait on that it will not take the server by itself', async () => {
+    const s = await stand();
+    const slow = await s.copy('m-slow', { copyState: 'ready', copyAt: NOW, linkMbps: 1, linkRttMs: 20 });
+    const late = await s.copy('m-late', { copyState: 'ready', copyAt: NOW, linkMbps: 40, linkRttMs: 1600 });
+    const strong = await s.copy('m-strong', { copyState: 'ready', copyAt: NOW, linkMbps: 40, linkRttMs: 20 });
+    const unmeasured = await s.copy('m-unmeasured', { copyState: 'ready', copyAt: NOW });
+    /* A copy that is being made says what it does, and no more. */
+    const making = await s.copy('m-making', { copyState: 'making', copyProgress: 5, linkMbps: 1 });
+    s.keeper([slow, late, strong, unmeasured].map(copy => ({ name: copy.name, state: 'pace' as const })));
+    const views = await dataViews(s.app.ctx, NOW);
+    expect([slow, late, strong, unmeasured, making].map(copy => views.get(copy.id)?.slowPath ?? false)).toEqual([true, true, false, false, false]);
+  });
+
   it('tells a copy that sleeps from one that is behind, catches up or is up to date', async () => {
     const s = await stand();
     const noSender = await s.copy('m-no-sender', { copyState: 'ready', copyAt: ago(600_000) }, false);

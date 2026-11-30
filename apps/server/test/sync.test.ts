@@ -10,7 +10,7 @@ const C = { machine: 'c', networkId: 'c0c0c0c0'.repeat(8), number: 2, copyName: 
 /* The leader's Postgres as far as the controller asks it, as a test sets it, with what was done to it, in order. */
 function catalogOf() {
   const state = {
-    machines: [C] as { machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean }[],
+    machines: [C] as { machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean; linkMbps?: number | null; linkRttMs?: number | null }[],
     replication: [{ name: C.copyName, confirmed: '0/3000000', pid: 41 as number | null, replyTime: 't0' as string | null, syncState: 'async' as string | null }],
     setting: null as string | null,
     position: '0/3000000',
@@ -109,6 +109,23 @@ describe('the sync controller', () => {
     expect(s.state.pulses).toBe(0);
     expect(s.relay.calls.filter(call => call.includes('/route'))).toHaveLength(1);
     expect(s.relay.calls.some(call => call.includes('/sync'))).toBe(false);
+  });
+
+  it('waits for no copy whose path is measured too weak, and names it again once its path measures strong', async () => {
+    const s = await stand();
+    const long = Math.ceil(PACE_FOR_MS / 1000) + 5;
+    s.state.machines = [{ ...C, linkMbps: 1, linkRttMs: 20 }];
+    await s.looks(long, 1000);
+    expect(s.state.setting).toBeNull();
+    expect(s.record()).toMatchObject({ state: 'off', copy: null });
+    s.state.machines = [{ ...C, linkMbps: 40, linkRttMs: 20 }];
+    await s.looks(long, 1000);
+    expect(s.state.setting).toBe(C.copyName);
+    /* Late rather than slow: dropped the same way, and said once. */
+    s.state.machines = [{ ...C, linkMbps: 40, linkRttMs: 2000 }];
+    await s.looks(6, 1000);
+    expect(s.state.setting).toBeNull();
+    expect(s.lines).toEqual([`Stopping synchronous wait on ${C.copyName}: its path is measured too slow or too late for commits to wait on it.`]);
   });
 
   it('names the copy, then says so at the relay', async () => {

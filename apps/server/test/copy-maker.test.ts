@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { COPY_STATE, CopyMaker, copyName, DISK_FULL, ENABLE_FOR_MS, SCHEMA_FILE, type CopyOrder } from '../src/modules/keeper/copy.js';
+import { COPY_STATE, CopyMaker, copyName, DISK_FULL, ENABLE_FOR_MS, PARKED_MS, SCHEMA_FILE, type CopyOrder } from '../src/modules/keeper/copy.js';
 import type { Sql } from '../src/modules/keeper/lease-store.js';
 
 const NETWORK_ID = `99BB2233aabbccdd${'2'.repeat(48)}`;
@@ -1078,6 +1078,7 @@ describe('the maker of a copy', () => {
       s.later(60_000);
     }
     expect(s.kept()).toMatchObject({ attempt: 2, given: 1 });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its changes stopped coming in and would not start again."]);
   });
 
   it('frees the origins of tables whose first copy was broken off before it starts its subscription again', async () => {
@@ -1139,7 +1140,7 @@ describe('the maker of a copy', () => {
     s.loaded();
     await until(s, maker, 'sync');
     /* Every start stops on its first error, which one look still finds it running before. */
-    const seen = await run(s, maker, 4 * 3600);
+    const seen = await run(s, maker, 4 * 3600, () => s.kept().phase === 'parked');
     /* Ten minutes stopped, then the wait before the next request: ten minutes, twice as long each time after. The
        fourth attempt given up in a row is the last: no fifth is asked for. */
     expect(seen.asked.map(({ attempt }) => attempt)).toEqual([2, 3, 4]);
@@ -1151,8 +1152,8 @@ describe('the maker of a copy', () => {
     expect([...s.databases.get('hornhoof')!.subs.keys()]).toEqual([]);
     expect(maker.report()).toMatchObject({ state: 'stopped', error: 'apply', gaveUp: { attempts: 4 } });
     expect(s.state.lines.filter(line => line.includes('gives up this copy'))).toHaveLength(1);
-    /* A parked copy asks for nothing, however long it stands, and holds no slot of the leader's. */
-    s.later(48 * 3600_000);
+    /* A parked copy asks for nothing while its pause lasts, and holds no slot of the leader's. */
+    s.later(PARKED_MS - 60_000);
     for (let n = 0; n < 20; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations });
     expect(s.request()).toBeNull();
     expect(s.kept()).toMatchObject({ attempt: 5, phase: 'parked', given: 4 });
@@ -1202,6 +1203,7 @@ describe('the maker of a copy', () => {
     s.later(60_000);
     await maker.tick({ ...ORDER });
     expect(s.kept()).toMatchObject({ attempt: 2, given: 1, cuts: 0 });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its subscription was stopped 30 times."]);
   });
 
   it('gives up an attempt that goes no further for two hours although nothing stops its subscription, and goes on with one that still grows', async () => {
@@ -1229,6 +1231,7 @@ describe('the maker of a copy', () => {
     s.later(21 * 60_000);
     await maker.tick({ ...ORDER });
     expect(s.kept()).toMatchObject({ attempt: 2, phase: 'drop', given: 1 });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its first copy got no further for two hours."]);
   });
 
   it('counts attempts given up in a row until the copy has been whole for an hour', async () => {
@@ -1289,7 +1292,7 @@ describe('the maker of a copy', () => {
     expect(stable.kept()).toMatchObject({ attempt: 2, phase: 'detach', given: 1, notBefore: null });
   });
 
-  it('makes a copy that was given up again only when the CEO asks for it by hand', async () => {
+  it('makes a copy that was given up again at once when the CEO asks for it by hand', async () => {
     const s = stand();
     s.leader.live = true;
     s.leader.breaks = true;
@@ -1299,9 +1302,9 @@ describe('the maker of a copy', () => {
     await until(s, maker, 'sync');
     await run(s, maker, 6 * 3600, () => s.kept().phase === 'parked');
     expect(s.kept()).toMatchObject({ attempt: 5, phase: 'parked', given: 4 });
-    /* Applies hold again; a copy given up still waits for the word, however long it has stood. */
+    /* Applies hold again; before its pause is over a copy given up waits for the word. */
     s.leader.breaks = false;
-    s.later(72 * 3600_000);
+    s.later(PARKED_MS / 2);
     for (let n = 0; n < 5; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations });
     expect(s.kept()).toMatchObject({ phase: 'parked' });
     expect(s.request()).toBeNull();
@@ -1370,5 +1373,127 @@ describe('the maker of a copy', () => {
     expect(s.kept()).toMatchObject({ attempt: 1, phase: 'ready', given: 0, cuts: 0, parked: null });
     expect(maker.report()).toMatchObject({ state: 'ready', name: NAME });
     expect(maker.report()?.gaveUp).toBeUndefined();
+  });
+
+  /* A copy that was made again and holds every table, while the old database waits for the leader to merge it: for a
+     merge that never passes, as of two databases of different versions, for as long as the machine runs. */
+  async function besideOld(s: ReturnType<typeof stand>, over: Record<string, unknown> = {}) {
+    const first = await following(s);
+    await first.tick({ ...ORDER, slot: 'lost' });
+    await remade(s, first);
+    await first.stop();
+    writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ ...s.kept(), ...over }));
+    return s.maker();
+  }
+  /* Its subscription stops, and no enabling holds, until the attempt is given up. */
+  async function stopsForGood(s: ReturnType<typeof stand>, maker: CopyMaker, order: CopyOrder) {
+    const sub = s.databases.get('hornhoof_next')!.subs.get(NEXT)!;
+    for (let minute = 0; minute <= 10; minute++) {
+      sub.enabled = false;
+      await maker.tick({ ...order });
+      s.later(60_000);
+    }
+  }
+  const WAITING: CopyOrder = { ...ORDER, old: 'waiting' };
+
+  it('starts the count of attempts over after an hour whole, also while the old database waits for its merge', async () => {
+    const s = stand();
+    const maker = await besideOld(s, { given: 3 });
+    s.later(2 * 3600_000 + 27 * 60_000);
+    await maker.tick({ ...WAITING });
+    expect(s.kept()).toMatchObject({ phase: 'ready', given: 0, old: { attempt: 1 } });
+    s.state.lines.length = 0;
+    await stopsForGood(s, maker, WAITING);
+    expect(s.kept()).toMatchObject({ attempt: 3, phase: 'drop', given: 1, parked: null, old: { attempt: 1 } });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its changes stopped coming in and would not start again."]);
+  });
+
+  it('counts no attempt a server update ended, whether the copy was whole beside an old one, alone, or being made', async () => {
+    const updated: CopyOrder = { ...ORDER, migrations: 109 };
+    const beside = stand();
+    const whole = await besideOld(beside, { given: 3 });
+    beside.state.lines.length = 0;
+    await whole.tick({ ...updated, old: 'waiting' });
+    expect(beside.kept()).toMatchObject({ attempt: 3, phase: 'drop', given: 3, parked: null, notBefore: null, old: { attempt: 1 } });
+    expect(beside.state.lines).toEqual(["The company server runs another version of the database now: this machine's copy is made again with it. This counts as no failed attempt."]);
+    /* A copy with no old database beside it is remade at once, and counts nothing either. */
+    const alone = stand();
+    await (await following(alone)).stop();
+    writeFileSync(join(alone.dir, COPY_STATE), JSON.stringify({ ...alone.kept(), given: 3, readyAt: alone.state.now.toISOString() }));
+    await alone.maker().tick(updated);
+    expect(alone.kept()).toMatchObject({ attempt: 2, phase: 'detach', given: 3, parked: null, notBefore: null });
+    /* One that was still being made. */
+    const making = stand();
+    const first = making.maker();
+    await first.tick(null);
+    making.loaded();
+    await until(making, first, 'sync');
+    writeFileSync(join(making.dir, COPY_STATE), JSON.stringify({ ...making.kept(), given: 3 }));
+    await making.maker().tick(updated);
+    expect(making.kept()).toMatchObject({ attempt: 2, phase: 'drop', given: 3, parked: null, notBefore: null });
+  });
+
+  it('counts an attempt whose schema is still not the leader\'s after the update it was made again for', async () => {
+    const s = stand();
+    const updated: CopyOrder = { ...ORDER, migrations: 109 };
+    const maker = s.maker();
+    await maker.tick(null);
+    s.loaded();
+    await until(s, maker, 'sync');
+    await maker.tick(updated);
+    expect(s.kept()).toMatchObject({ attempt: 2, given: 0 });
+    /* The schema loaded for the next attempt has the old count all the same: no update ends this one. */
+    await until(s, maker, 'schema', updated);
+    await maker.tick({ ...updated });
+    s.loaded(2);
+    for (let ticks = 0; ticks < 4 && s.kept().attempt === 2; ticks++) await maker.tick({ ...updated });
+    expect(s.kept()).toMatchObject({ attempt: 3, phase: 'drop', given: 1 });
+    expect(Date.parse(s.kept().notBefore as string) - s.state.now.getTime()).toBe(600_000);
+  });
+
+  it('tries a copy given up for failing again by itself, after a pause that doubles with each further attempt, a day at most', async () => {
+    const s = stand();
+    const maker = await besideOld(s, { given: 3 });
+    await stopsForGood(s, maker, WAITING);
+    await until(s, maker, 'parked', WAITING);
+    const since = Date.parse((s.kept().parked as { since: string }).since);
+    const at = (ms: number) => void (s.state.now = new Date(since + ms));
+    at(PARKED_MS - 1000);
+    await maker.tick({ ...WAITING });
+    /* Not without the leader's word, and not over a path it measures weak. */
+    at(PARKED_MS);
+    await maker.tick(null);
+    await maker.tick({ ...WAITING, weak: 'slow' });
+    expect(s.kept()).toMatchObject({ phase: 'parked', parked: { why: 'failed', attempts: 4 } });
+    s.state.lines.length = 0;
+    await maker.tick({ ...WAITING });
+    expect(s.kept()).toMatchObject({ attempt: 3, phase: 'schema', parked: null, given: 4, old: { attempt: 1 } });
+    expect(s.state.lines).toEqual(["This machine's copy of the company's database is tried again, after the pause since it was given up."]);
+    /* Given up once more, it waits twice as long. */
+    await maker.tick({ ...WAITING });
+    s.loaded(3, 'hornhoof_next');
+    await until(s, maker, 'sync', WAITING);
+    await maker.tick({ ...WAITING, slot: 'lost' });
+    await until(s, maker, 'parked', WAITING);
+    expect(s.kept()).toMatchObject({ parked: { attempts: 5 } });
+    expect(s.state.lines.at(-1)).toContain('tries again by itself in 2 h');
+    const again = Date.parse((s.kept().parked as { since: string }).since);
+    s.state.now = new Date(again + 2 * PARKED_MS - 1000);
+    await maker.tick({ ...WAITING });
+    expect(s.kept().phase).toBe('parked');
+    s.later(1000);
+    await maker.tick({ ...WAITING });
+    expect(s.kept().phase).toBe('schema');
+    /* However many attempts were given up, never longer than a day. */
+    const late = stand();
+    await (await following(late)).stop();
+    writeFileSync(join(late.dir, COPY_STATE), JSON.stringify({ ...late.kept(), phase: 'parked', given: 30, parked: { since: late.state.now.toISOString(), attempts: 30, why: 'failed' } }));
+    const kept = late.maker();
+    late.later(24 * 3600_000 - 1000);
+    await kept.tick({ ...ORDER });
+    expect(late.kept().phase).toBe('parked');
+    late.later(1000);
+    await kept.tick({ ...ORDER });
+    expect(late.kept()).toMatchObject({ phase: 'schema', given: 30 });
   });
 });

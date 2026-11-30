@@ -41,6 +41,8 @@ export const MAX_CUTS = 30;
 export const MAX_GIVEN = 4;
 /* How long a copy must have been whole before the attempts given up ahead of it stop counting. */
 export const STABLE_MS = 3_600_000;
+/* How long a copy given up for failing stands before it is tried again by itself, the first time. */
+export const PARKED_MS = 3_600_000;
 /* An attempt whose first copy takes no more table through and whose database grows by less than this in this long is
    given up, though nothing stopped it: a table that starts again and again from its first row, because a link breaks
    it each time, holds a slot and a snapshot of the leader for as long as it goes on. */
