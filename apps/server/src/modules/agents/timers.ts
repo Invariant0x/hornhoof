@@ -187,7 +187,7 @@ function tellMoveRound(ctx: Ctx, round: MoveRound): void {
 
 /* What is looked at as the app starts leading, without waiting for the first minute round. */
 async function entrySweeps(ctx: Ctx, failed: (what: string) => (err: unknown) => void): Promise<void> {
-  await serverStarted(ctx.db).catch(failed('ending the node connections of the last run failed'));
+  await serverStarted(ctx.db, ctx.hub.openLinks()).catch(failed('ending the node connections of the last run failed'));
   await checkExternalWaits(ctx).catch(failed('ending external task waits failed'));
   await checkWaitHealth(ctx).catch(failed('checking task waits failed'));
   await checkOperatorHealth(ctx).catch(failed('restoring program operator cases failed'));
