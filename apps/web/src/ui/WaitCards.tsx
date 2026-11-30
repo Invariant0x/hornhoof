@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { errorText, useLanguage, useT, type Messages } from '../i18n';
+import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n';
 import { sawCard } from '../tasks';
 import type { WaitCard } from '../types';
 import { clock } from './subscription';
@@ -7,8 +7,9 @@ import { clock } from './subscription';
 /* What a card is called, and what it says in the person's language, from what Hornhoof kept of it. */
 export function cardWords(t: Messages, card: WaitCard): { title: string; text: string } {
   const words = t.tasks.cards, number = card.number ?? 0;
-  if (card.about === 'release_tag' && card.tag && card.turn) return { title: words.tagTitle, text: words.tag(card.tag.version, card.turn.number, card.tag.why) };
-  if (card.about === 'turn_summary' && card.turn) return { title: words.summaryTitle(card.turn.number), text: words.summary(card.turn.number, card.turn.version, t.tracker.side.turns) };
+  const department = card.turn?.department ? deptLabel(t, card.turn.department) : null;
+  if (card.about === 'release_tag' && card.tag && card.turn) return { title: words.tagTitle, text: words.tag(card.tag.version, card.turn.number, card.tag.why, department) };
+  if (card.about === 'turn_summary' && card.turn) return { title: words.summaryTitle(card.turn.number, department), text: words.summary(card.turn.number, card.turn.version, t.tracker.side.turns, department) };
   if (card.about === 'goal_risk') return { title: words.goalTitle, text: words.goal(number) };
   if (card.about === 'final_review') return { title: words.stillOpenTitle, text: words.stillOpen(number) };
   return { title: words.lateTitle, text: words.late(number, card.kind ? words.waitsFor[card.kind] : null) };
