@@ -1,3 +1,4 @@
+import { LOAD_MS } from '@hornhoof/protocol';
 import { TOOL_QUIET_ALARM_MS, type TurnProgram } from '@hornhoof/protocol/map';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
@@ -5,6 +6,7 @@ import { agentEvents, jobs, nodeConnections, nodes, tasks, testParts, testRuns }
 import { only } from '../../db/selections.js';
 import { jobCheckLastEnd, jobCheckQueued } from '../nodes/check-slots.js';
 import type { NodeIdentity } from '../nodes/hub.js';
+import { programThere } from '../nodes/program-room.js';
 import { agentProgramState, signInTurn } from '../tasks/program-state.js';
 import { SILENT_TURN_MS } from '../tasks/silent.js';
 import { notStep } from '../tools/steps.js';
@@ -140,11 +142,25 @@ async function anyJobLive(ctx: Ctx, runningJobs: RunningJob[], activity: Map<str
    quarters, past the 99th percentile of the turns that ended well (5438 s in a week of them on 2026-11-04). */
 const RECENT_WORK_MS = 105 * 60_000;
 
+/* How recent a report of the node is that says what it runs. */
+const SAID_MS = 2 * LOAD_MS;
+
+/* Of the work the database holds as running on the node, what the node itself says it runs, when it said so lately: parts
+   only while it counts any, jobs only while it counts any, and a turn only while it names its agent's program as running
+   or starting there. A part or a turn it says nothing of holds no update back, as one a node lost on its way while the
+   database still holds it (#2287). Without a recent report, all of it, for its own signs to decide. */
+function saidRunning(ctx: Ctx, node: NodeIdentity, work: { runningJobs: RunningJob[]; runningParts: RunningPart[] }, now: number): typeof work {
+  const load = ctx.hub.loadOf(node);
+  if (!load || now - load.at > SAID_MS) return work;
+  const named = (job: RunningJob): boolean => job.kind !== 'conversation' || !job.agentId || programThere(ctx, node, job.agentId, now) !== false;
+  return { runningJobs: load.jobs > 0 ? work.runningJobs.filter(named) : [], runningParts: load.tests > 0 ? work.runningParts : [] };
+}
+
 /* Whether running work on this node still holds a planned update back: a node silent past SILENT_TURN_MS, or one whose
    newest running work it took more than RECENT_WORK_MS ago without any genuinely live turn or test part, updates without
    waiting. */
 export async function hasLiveDrainWork(ctx: Ctx, node: NodeIdentity, now: number): Promise<boolean> {
-  const { runningJobs, runningParts } = await runningWorkOf(ctx, node);
+  const { runningJobs, runningParts } = saidRunning(ctx, node, await runningWorkOf(ctx, node), now);
   if (!runningJobs.length && !runningParts.length) return false;
   const activity = await latestTurnActivityAt(ctx, runningJobs.map(j => j.id));
   const takenAt = lastTakenWorkAt(runningJobs, runningParts);
