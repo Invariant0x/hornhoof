@@ -259,7 +259,7 @@ describe('warm test services (#2091)', () => {
 
   /* #2242: the repository a service was first started from may be gone when it ends. */
   it('starts a dead service again from the repository that asked last, when its first one is gone', async () => {
-    const first = repository(), second = repository(), m = machine({ readyMs: 20_000 });
+    const first = repository(), second = repository(), m = machine();
     await (await m.warm.pieceFor(first.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal()))!.drop();
     rmSync(first.dir, { recursive: true, force: true });
     process.kill(Number(m.lines('starts')[0]), 'SIGKILL');
@@ -270,7 +270,7 @@ describe('warm test services (#2091)', () => {
 
   it('lets go of a dead service none of whose repositories is left, and the next run starts it', async () => {
     const logged: string[] = [];
-    const first = repository(), m = machine({ readyMs: 20_000, log: line => { logged.push(line); } });
+    const first = repository(), m = machine({ log: line => { logged.push(line); } });
     await (await m.warm.pieceFor(first.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal()))!.drop();
     const lock = join(dirname(m.state()), 'supervisor');
     rmSync(first.dir, { recursive: true, force: true });
@@ -292,11 +292,13 @@ describe('warm test services (#2091)', () => {
       writeFileSync(join(repo.dir, 'svc'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" start "$1"\n`, { mode: 0o755 });
       return repo;
     };
-    const first = withProgram(), m = machine({ readyMs: 20_000, log: line => { logged.push(line); } });
+    const first = withProgram(), m = machine({ log: line => { logged.push(line); } });
     await (await m.warm.pieceFor(first.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal()))!.drop();
     rmSync(join(first.dir, 'svc'));
     process.kill(Number(m.lines('starts')[0]), 'SIGKILL');
     await eventually(() => logged.some(line => /could not start/.test(line)));
+    /* What could not even be spawned holds no start: a node of another process on the machine may start it now. */
+    expect(existsSync(join(dirname(m.state()), 'supervisor'))).toBe(false);
     const second = withProgram();
     const piece = await m.warm.pieceFor(second.server, [...VITEST, 'test/a.test.ts'], 'lease-2', signal());
     expect(piece?.env.FAKE_PIECE).toMatch(/^hh_/);

@@ -182,7 +182,7 @@ export class WarmServices {
     clearInterval(this.timer); this.timer = undefined;
     /* Left up, it is no longer this process's to start again: whichever node finds it down next starts it. */
     if (!stopServices) {
-      for (const [home, started] of this.started) { started.stopping = true; started.child.unref(); rmSync(join(home, 'supervisor'), { force: true }); }
+      for (const [home, started] of this.started) { started.stopping = true; started.child.unref(); this.letGoOfStart(home, started); }
       this.started.clear();
     } else await Promise.all([...this.started.keys()].map(home => this.stopService(home)));
     this.files.stop();
@@ -198,7 +198,13 @@ export class WarmServices {
     try { process.kill(-child.pid!, 'SIGTERM'); } catch { /* It ended. */ }
     const timer = setTimeout(() => { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* It ended. */ } }, STOP_MS);
     await ended; clearTimeout(timer);
-    rmSync(join(home, 'supervisor'), { force: true });
+    this.letGoOfStart(home, started);
+  }
+
+  /* The start of a service this process was on goes, unless its spawn failed: that let go of it as it failed, and another
+     process may hold it by now. */
+  private letGoOfStart(home: string, started: Started): void {
+    if (!started.failed) rmSync(join(home, 'supervisor'), { force: true });
   }
 
   private log(line: string): void { this.options.log?.(line); }
@@ -316,7 +322,7 @@ export class WarmServices {
   /* Whether this run is the one to start the service: this process is not on it, or what it was on could not even be
      spawned, and no other live process holds its start. */
   private takesStart(home: string): boolean {
-    if (this.started.get(home)?.failed) this.release(home);
+    if (this.started.get(home)?.failed) this.started.delete(home);
     return !this.started.has(home) && claim(join(home, 'supervisor'));
   }
 
@@ -345,7 +351,13 @@ export class WarmServices {
     closeSync(log);
     const started: Started = { child, stopping: false, since: Date.now() };
     this.started.set(kept.home, started);
-    child.once('error', error => { started.failed = error.message; this.log(`warm services: ${kept.service.id} could not start: ${error.message}`); });
+    /* What could not even be spawned holds no start, so the next run of any process on the machine starts it (#2242); this
+       process keeps why, for the run that waits on it. */
+    child.once('error', error => {
+      started.failed = error.message;
+      if (this.started.get(kept.home) === started) rmSync(join(kept.home, 'supervisor'), { force: true });
+      this.log(`warm services: ${kept.service.id} could not start: ${error.message}`);
+    });
     child.once('exit', () => {
       if (started.stopping || this.closed) return;
       /* One that keeps ending at once is started again less and less often, up to twice a minute. */
