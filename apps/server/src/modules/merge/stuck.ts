@@ -29,9 +29,9 @@ export async function stuckMerges(ctx: Pick<Ctx, 'db'>, now: Date): Promise<Stuc
 }
 
 /* The CEO's, as every merge's decision is: on his own screen, and an agent acting for him sees none. */
-export async function stuckMergeCards(ctx: Pick<Ctx, 'db'>, me: Person, person?: string): Promise<StuckMergeCard[]> {
+export async function stuckMergeCards(ctx: Pick<Ctx, 'db' | 'clock'>, me: Person, person?: string): Promise<StuckMergeCard[]> {
   if (me.via || !me.isOwner || (person && person !== me.id)) return [];
-  return stuckMerges(ctx, new Date());
+  return stuckMerges(ctx, new Date(ctx.clock()));
 }
 
 const told = new WeakMap<object, Map<string, string>>();

@@ -1,6 +1,6 @@
-import { sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { companies } from '../src/db/schema.js';
+import { agents, companies, departments, jobs, subscriptions } from '../src/db/schema.js';
 import { STUCK_MS, STUCK_TRIES, stuckMerges, stuckWords, tellOfStuckMerges } from '../src/modules/merge/stuck.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
@@ -34,6 +34,37 @@ describe('a merge that holds the prune of the journal', () => {
     const res = await s.app.inject({ method: 'GET', url: '/api/requests', ...as(s.ceo) });
     expect(res.statusCode).toBe(200);
     expect(res.json().mergesStuck).toEqual(stuck);
+  });
+
+  it("goes on the CEO's screen by the server's own clock", async () => {
+    const s = await stand();
+    /* By the server's clock the merge that began a minute ago has waited six hours now. */
+    s.app.ctx.clock = () => s.now.getTime() + STUCK_MS;
+    const res = await s.app.inject({ method: 'GET', url: '/api/requests', ...as(s.ceo) });
+    expect(res.json().mergesStuck.map(({ label }: { label: string }) => label)).toEqual([
+      "dev-mac's copy, uploaded on 25 Nov",
+      'the database kept as hornhoof_before_t2',
+      'the database kept as hornhoof_before_t3',
+    ]);
+  });
+
+  it('gives Operations one turn for each merge that holds the prune, and one more only for a merge that comes to hold it later', async () => {
+    const s = await stand();
+    const [sub] = await s.db.select().from(subscriptions);
+    const [ops] = await s.db.insert(departments).values({ companyId: s.acme.id, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [rob] = await s.db.insert(agents).values({ companyId: s.acme.id, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: sub!.id }).returning();
+    const robTurns = async () => (await s.db.select().from(jobs).where(eq(jobs.agentId, rob!.id)).orderBy(asc(jobs.createdAt))).map(job => job.prompt);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    const stuck = await stuckMerges(s.app.ctx, s.now);
+    expect(await robTurns()).toEqual(stuck.map(stuckWords));
+    /* The merge that just began fails often enough to hold the prune too: only it is told of now. */
+    await s.db.execute(sql`UPDATE net.merges SET tries = ${STUCK_TRIES} WHERE source = 'kept:hornhoof_before_t3'`);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    const [, , later] = await stuckMerges(s.app.ctx, s.now);
+    expect(later!.label).toBe('the database kept as hornhoof_before_t3');
+    expect(await robTurns()).toEqual([...stuck.map(stuckWords), stuckWords(later!)]);
   });
 
   it('tells the screens when one comes, once, and tells Operations which merge holds the prune and why, never to give it up', async () => {
