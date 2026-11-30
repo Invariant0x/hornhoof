@@ -36,7 +36,7 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
       await expect(agentCard.getByRole('group', { name: t.subs.limits, exact: true })).toHaveCount(0);
       await expect(agentCard.getByText(/Unknown,|Неизвестно,/)).toHaveCount(0);
     } else {
-      await expect(agentCard.getByRole('group', { name: t.subs.limits, exact: true })).toContainText(t.subs.unknown(lang === 'en' ? '09:44 PM' : '21:44'));
+      await expect(agentCard.getByRole('group', { name: t.subs.limits, exact: true }).getByRole('img', { name: t.subs.noReading })).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`agent-${BEFORE ? 'before' : 'after'}-${lang}-${theme}-${width}.png`), fullPage: true });
@@ -51,7 +51,7 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
       await expect(card.getByText(/No data yet|Пока нет данных/).first()).toBeVisible();
       await expect(card.getByText(/Unknown,|Неизвестно,/)).toHaveCount(0);
     } else {
-      await expect(card.getByRole('group', { name: t.subs.limits, exact: true })).toContainText(t.subs.unknown(lang === 'en' ? '09:44 PM' : '21:44'));
+      await expect(card.getByRole('group', { name: t.subs.limits, exact: true }).getByRole('img', { name: t.subs.noReading })).toBeVisible();
       await expect(card.getByText(t.subs.limitReached(null), { exact: true })).toHaveCount(0);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -73,7 +73,7 @@ test('fresh Antigravity limits replace the stale snapshot without a reload of th
   await page.getByRole('navigation').getByRole('button', { name: en.shell.tabs.subscriptions, exact: true }).click();
   await page.getByRole('button', { name: en.tables.openCard('Antigravity'), exact: true }).click();
   const card = page.getByRole('article', { name: 'Antigravity, Ivan', exact: true });
-  await expect(card).toContainText('Unknown, last data from 09:44 PM');
+  await expect(card.getByRole('img', { name: en.subs.noReading })).toBeVisible();
 
   Object.assign(plan, {
     limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.3, resetsAt: '2026-11-05T02:19:23.000Z' }], complete: true },
@@ -147,8 +147,8 @@ for (const lang of ['en', 'ru'] as const) for (const skin of BUILTIN_SKINS.map(s
     const ivanRow = page.locator('tr.rm', { hasText: 'Ivan' });
     const claraRow = page.locator('tr.rm', { hasText: 'Clara' });
     const maxRow = page.locator('tr.rm').filter({ has: page.locator('td', { hasText: /^Max$/ }) });
-    const claraOffline = t.subs.offlineLimit(lang === 'en' ? '05:22 PM' : '17:22');
-    const maxOffline = t.subs.offlineLimit(lang === 'en' ? '06:51 PM' : '18:51');
+    const claraOffline = t.subs.usedAgo('72%', t.subs.ago.hours(3));
+    const maxOffline = t.subs.usedAgo('55%', t.subs.ago.hours(2));
 
     await expect(ivanRow).toContainText(t.subs.notOnPlan);
     await expect(ivanRow).toContainText('96%');
@@ -172,7 +172,7 @@ for (const lang of ['en', 'ru'] as const) for (const skin of BUILTIN_SKINS.map(s
     await expect(ivanCard).not.toContainText(/Unknown,|Неизвестно,/);
 
     await expect(claraCard).toContainText(t.cards.notes.offline('workstation-eu'));
-    await expect(claraCard).toContainText(claraOffline);
+    await expect(claraCard).toContainText(t.subs.ago.hours(3));
     await expect(claraCard).not.toContainText(/Unknown,|Неизвестно,/);
 
     for (const card of [ivanCard, claraCard]) {

@@ -27,7 +27,7 @@ import { ApiForm } from '../ui/ApiForm';
 import { TokenCount, TokenGauges } from '../ui/Tokens';
 import { Edge } from '../ui/Edge';
 import { LoadFailure } from '../ui/LoadFailure';
-import { clock, limitState, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, waitsThere, windowName, windowUsage } from '../ui/subscription';
+import { clock, limitState, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, windowName, windowUsage } from '../ui/subscription';
 import { keepUnits } from '../ui/units';
 import { replaceSubscription } from './subscription-list';
 import { sayIf } from '@hornhoof/protocol';
@@ -80,7 +80,7 @@ function accountEmail(s: SubView): string | null {
 /* The shares of a plan's limits tasks may be given. */
 const SHARES = [90, 80, 70, 60, 50];
 
-const STATUS_ORDER = ['builtin_offline', 'offline', 'needs_login', 'needs_setup', 'limit', 'waiting_machine', 'ready'];
+const STATUS_ORDER = ['offline', 'needs_login', 'needs_setup', 'limit', 'waiting_machine', 'ready'];
 
 function SubscriptionStatus({ sub, now, showUntil = false }: { sub: SubView; now: number; showUntil?: boolean }) {
   const t = useT();
@@ -134,9 +134,11 @@ function MachinesCell({ sub: s }: { sub: SubView }) {
   const t = useT();
   if (s.kind === 'api_key') return <>{t.subs.builtin}</>;
   if (!s.machines.length) return <span className="muted">{t.subs.noMachine}</span>;
+  /* Only each machine's name with a dot for whether it is online; the plan's own state is in its status column. */
   return <ul className="where-list" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => {
-    const note = s.machines.length > 1 && waitsThere(t, m);
-    return <li key={m.id}>{m.hostname}{note && <span className="muted">, {note}</span>}</li>;
+    const online = m.online || m.hostOnline === true;
+    const said = online ? t.machines.online : t.machines.noConnection;
+    return <li key={m.id} className="where-machine"><i className={`dot ${online ? 'online' : 'offline'}`} role="img" aria-label={said} title={said} /><bdi>{m.hostname}</bdi></li>;
   })}</ul>;
 }
 

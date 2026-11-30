@@ -1,7 +1,7 @@
-import { apiEndpoint, currentLimits, modelsFor, type Account, type ApiEndpoint, type Limits, type ModelOption } from '@hornhoof/protocol';
+import { apiEndpoint, lastLimits, modelsFor, type Account, type ApiEndpoint, type Limits, type ModelOption } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
-import { agents, departments, machines, nodes, people, personAccess, subscriptions, teams, type NodeStatus, type PlanFallback, type Provider, type SUBSCRIPTION_STATUSES, type TARGET_KINDS } from '../../db/schema.js';
+import { agents, departments, jobs, machines, nodes, people, personAccess, subscriptions, teams, type NodeStatus, type PlanFallback, type Provider, type SUBSCRIPTION_STATUSES, type TARGET_KINDS } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
 import { WHOLE_COMPANY } from '../people/views.js';
 import { deptName } from '../departments/templates.js';
@@ -151,13 +151,20 @@ function connectionView(n: NodeRow, online: boolean, contact?: { online: boolean
     ...(contact && { hostOnline: contact.online, hostLastSeenAt: contact.lastSeenAt?.toISOString() ?? null }) };
 }
 
-async function planConnections(db: Db, allNodes: NodeRow[], isOnline: IsOnline, viewer: Viewer | null) {
+/* The plans and their nodes a turn runs on right now: a running turn shows its plan answers, whatever the socket says. */
+async function runningOn(db: Db, planIds: string[]): Promise<{ plans: Set<string>; nodes: Set<string> }> {
+  const rows = planIds.length ? await db.select({ subscriptionId: jobs.subscriptionId, nodeId: jobs.nodeId }).from(jobs)
+    .where(and(inArray(jobs.subscriptionId, planIds), eq(jobs.status, 'running'))) : [];
+  return { plans: new Set(rows.map(r => r.subscriptionId)), nodes: new Set(rows.flatMap(r => r.nodeId ? [r.nodeId] : [])) };
+}
+
+async function planConnections(db: Db, allNodes: NodeRow[], isOnline: IsOnline, viewer: Viewer | null, running: Set<string>) {
   const told = allNodes.length ? await db.select({ id: nodes.id, account: nodes.account, machineId: machines.id, key: machines.machineKey,
     networkId: machines.networkId, reportAt: machines.reportAt, machineOwnerId: machines.personId })
     .from(nodes).innerJoin(machines, eq(machines.id, nodes.machineId)).where(inArray(nodes.id, allNodes.map(n => n.id))) : [];
   const visibleHosts = told.filter(n => viewer?.scopeKind === 'company' || viewer?.id === n.machineOwnerId);
   const contacts = await planHostContacts(db, visibleHosts, isOnline, isOnline.localHostConnected);
-  const connections = new Map(allNodes.map(n => [n.id, connectionView(n, isOnline(nodeIdentity(n.id)), contacts.get(n.machineId))]));
+  const connections = new Map(allNodes.map(n => [n.id, connectionView(n, isOnline(nodeIdentity(n.id)) || running.has(n.id), contacts.get(n.machineId))]));
   return { connections, accountOf: new Map(told.map(n => [n.id, n.account])) };
 }
 
@@ -182,11 +189,12 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
   const orderedDepts = deptRows.map(d => d.id);
   const [orchestrator] = await db.select(only(agents, 'subscriptionId')).from(agents).where(and(eq(agents.kind, 'orchestrator'), companyId ? eq(agents.companyId, companyId) : undefined));
   const allNodes = await planNodes(db, rows.filter(r => r.kind === 'personal').map(r => r.id));
-  const { accountOf, connections } = await planConnections(db, allNodes, isOnline, viewer);
+  const running = await runningOn(db, rows.map(r => r.id));
+  const { accountOf, connections } = await planConnections(db, allNodes, isOnline, viewer, running.nodes);
   return rows.map(r => {
     const mine = allNodes.filter(n => n.subscriptionId === r.id);
     /* A plan's state is of one machine online, else what the plan was last. So it never shows signed in on one machine and
-       online on another, which can take no turn. */
+       online on another, which can take no turn. A turn running on the plan shows it online by itself. */
     const up = mine.filter(n => connections.get(n.id)!.online);
     const shown = shownNode(up);
     return {
@@ -195,12 +203,13 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
       kind: r.kind,
       label: r.label,
       status: shown?.status ?? r.status,
-      online: r.kind === 'api_key' ? isOnline('builtin') : Boolean(shown),
+      online: running.plans.has(r.id) || (r.kind === 'api_key' ? isOnline('builtin') : Boolean(shown)),
       last4: r.last4,
       owner: { id: r.ownerId, name: r.ownerName },
       place: subscriptionPlace(r, ownerDepartments(r.ownerId, access, orderedDepts, teamDept), depts, teamDept),
       machines: mine.map(n => connections.get(n.id)!),
-      limits: currentLimits(r.limits ?? null, r.limitsUpdatedAt),
+      /* The last reading even when it is old: a screen shows its value with its age, and judges a limit by limitsUpdatedAt. */
+      limits: lastLimits(r.limits ?? null),
       limitsUpdatedAt: r.limitsUpdatedAt?.toISOString() ?? null,
       budget: r.budget,
       turnLimit: r.turnLimit,

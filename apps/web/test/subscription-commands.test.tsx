@@ -46,13 +46,13 @@ describe('subscription install commands', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Claude' }));
     await user.click(screen.getByRole('button', { name: 'Show command' }));
     const row = await screen.findByRole('row', { name: 'Claude' });
-    expect(within(row).getByText('Waiting for the machine')).toBeInTheDocument();
+    expect(within(row).getByText('No machine')).toBeInTheDocument();
     const block = screen.getByRole('region', { name: 'Install Claude' });
     expect(await within(block).findByText(commandCode(withKey(COMMAND)))).toBeVisible();
     expect(within(block).getByText('Valid for 21 more hours.')).toBeInTheDocument();
     await user.click(within(block).getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('region', { name: 'Install Claude' })).not.toBeInTheDocument();
-    expect(within(row).getByText('Waiting for the machine')).toBeInTheDocument();
+    expect(within(row).getByText('No machine')).toBeInTheDocument();
     const card = await open();
     expect(await within(card).findByText(commandCode(withKey(COMMAND)))).toBeVisible();
     for (const copy of within(card).getAllByRole('button', { name: 'Copy' })) expect(copy).toBeVisible();

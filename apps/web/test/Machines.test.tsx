@@ -177,8 +177,8 @@ describe('Machines', () => {
   });
 
   it.each([
-    ['en', 'Ivan, limit reached until ', 'Ivan, waiting for the login', 'No plans on this machine yet'],
-    ['ru', 'Ivan, лимит исчерпан до ', 'Ivan, ждет входа', 'На этой машине пока нет подписок'],
+    ['en', 'Ivan, limit reached until ', 'Ivan, sign-in needed', 'No plans on this machine yet'],
+    ['ru', 'Ivan, лимит исчерпан до ', 'Ivan, нужен вход', 'На этой машине пока нет подписок'],
   ])('lists plans with their local states and empty text in %s', async (language, limited, login, empty) => {
     localStorage.setItem('hh-lang', language);
     const limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };

@@ -1,4 +1,4 @@
-import { currentLimits, modelGroup, type LimitGroup, type ProviderId } from '@hornhoof/protocol';
+import { currentLimits, lastLimits, limitsStale, modelGroup, type LimitGroup, type ProviderId } from '@hornhoof/protocol';
 import type { Language, Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
 import type { Limits, PlanStatus, SubView } from '../types';
@@ -18,6 +18,12 @@ const until = (w: Limits['windows'][number]) => w.resetsAt ? Date.parse(w.resets
 const snapshotAt = (s: Pick<SubView, 'limitsUpdatedAt'>, now: number) => s.limitsUpdatedAt === undefined ? new Date(now) : s.limitsUpdatedAt;
 
 export const currentPlanLimits = (s: Pick<SubView, 'limits' | 'limitsUpdatedAt'>, now: number) => currentLimits(s.limits, snapshotAt(s, now), now);
+/* The plan's last reading however old, for the numbers a screen shows: a limit is read about once an hour, and between
+   readings each window shows the value it had. Windows that reset since are over. */
+export const lastPlanLimits = (s: Pick<SubView, 'limits'>, now: number) => lastLimits(s.limits, now);
+/* When the plan's last reading is too old to count as current; null while it is fresh, or when there was none. */
+export const staleSince = (s: Pick<SubView, 'limitsUpdatedAt'>, now: number): string | null =>
+  s.limitsUpdatedAt && limitsStale(s.limitsUpdatedAt, now) ? s.limitsUpdatedAt : null;
 
 const fullestWindow = (windows: Limits['windows']) => [...windows].sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1))[0];
 
@@ -43,9 +49,13 @@ export function limitState(limits: Limits | null, now: number, updatedAt?: strin
   return { reached: true, resetsAt: first ?? null };
 }
 
+/* A plan is online when its node answers, or when a turn runs on it right now, which proves it by itself. */
+export const planOnline = (s: Pick<SubView, 'online' | 'agents'>) => s.online || (s.agents ?? []).some(a => a.busy);
+
+/* Online or offline, else what only a person can do for it: connect a machine, sign in, or run its first setup. */
 export function stateOf(s: SubView, now: number) {
   if (s.status === 'waiting_machine') return 'waiting_machine';
-  if (!s.online) return s.kind === 'api_key' ? 'builtin_offline' : 'offline';
+  if (!planOnline(s)) return 'offline';
   if (s.status !== 'ready') return s.status;
   return s.kind === 'personal' && limitState(s.limits, now, snapshotAt(s, now)).reached ? 'limit' : 'ready';
 }
@@ -84,7 +94,7 @@ export function mainLimitGroup(sub: Pick<SubView, 'provider' | 'agents'>, groups
 
 export function windowUsage(s: SubView, name: string, now: number): number | null {
   if (s.kind === 'api_key') return null;
-  const limits = currentPlanLimits(s, now);
+  const limits = lastPlanLimits(s, now);
   const windows = mainLimitGroup(s, limits?.groups)?.windows ?? limits?.windows;
   return windows?.find(w => w.name === name)?.utilization ?? null;
 }
@@ -97,22 +107,28 @@ export function clock(language: Language, iso: string | null): string | null {
   return new Intl.DateTimeFormat(language, parts).format(at);
 }
 
-export function unknownLimitData(t: Messages, language: Language, s: Pick<SubView, 'limitsUpdatedAt' | 'online' | 'status'>): string {
-  const at = clock(language, s.limitsUpdatedAt ?? null);
-  return s.online === false && s.status !== 'waiting_machine' ? t.subs.offlineLimit(at) : t.subs.unknown(at);
-}
-
-/* What keeps a plan from working on one of its machines, if anything. */
-export function waitsThere(t: Messages, on: { online: boolean; status: PlanStatus }): string | null {
-  if (!on.online) return t.subs.waitsThere.offline;
-  return on.status === 'ready' ? null : t.subs.waitsThere[on.status];
-}
-
+/* The plan on one of its machines: online or offline, else what only a person can do for it there, or until when its
+   limit holds it. */
 export function planStateOnMachine(t: Messages, language: Language, on: { online: boolean; status: PlanStatus }, limits: Limits | null, now: number, updatedAt?: string | Date | null): string {
-  const waiting = waitsThere(t, on);
-  if (waiting) return waiting;
+  if (!on.online) return t.subs.onMachine.offline;
+  if (on.status !== 'ready') return t.subs.onMachine[on.status];
   const limit = limitState(limits, now, updatedAt);
-  return limit.reached ? t.cards.limitUntil(clock(language, limit.resetsAt)) : t.cards.ready;
+  return limit.reached ? t.cards.limitUntil(clock(language, limit.resetsAt)) : t.subs.onMachine.online;
+}
+
+const MINUTE = 60_000;
+
+/* How long ago a reading was taken, in the short words of a limit's cell: minutes, hours, then days. */
+export function readingAge(t: Messages, at: string, now: number): string {
+  const minutes = Math.max(1, Math.floor((now - Date.parse(at)) / MINUTE));
+  if (minutes < 60) return t.subs.ago.minutes(minutes);
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? t.subs.ago.hours(hours) : t.subs.ago.days(Math.floor(hours / 24));
+}
+
+/* The full time of an old reading, for its tooltip. */
+export function readingTime(t: Messages, language: Language, at: string): string {
+  return t.subs.readAt(new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at)));
 }
 
 const WINDOW_MINUTES: Record<string, number> = { five_hour: 300, one_day: 1440, seven_day: 10080 };

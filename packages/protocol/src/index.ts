@@ -150,13 +150,23 @@ function livePart<T extends LimitPart>(part: T, now: number): T {
   return { ...part, status: rejectionOver(part, windows) ? 'allowed' : part.status, windows, ...(windows.length !== part.windows.length ? { complete: false } : {}) };
 }
 
+/* The last snapshot however old it is, with the windows that reset since it was taken dropped: what a person sees, the
+   last value of each window still open. */
+export function lastLimits(limits: Limits | null, now = Date.now()): Limits | null {
+  if (!limits) return null;
+  const current = livePart(limits, now);
+  return limits.groups ? { ...current, groups: limits.groups.map(g => livePart(g, now)) } : current;
+}
+
 /* The last snapshot as it applies now: expired windows are over, and a stale one says nothing current. */
 export function currentLimits(limits: Limits | null, updatedAt: string | Date | null, now = Date.now()): Limits | null {
   if (!limits) return null;
   if (staleSnapshot(updatedAt, now)) return { status: 'allowed', windows: [], complete: false };
-  const current = livePart(limits, now);
-  return limits.groups ? { ...current, groups: limits.groups.map(g => livePart(g, now)) } : current;
+  return lastLimits(limits, now);
 }
+
+/* Whether a snapshot taken then is too old to say anything current. */
+export const limitsStale = (updatedAt: string | Date | null, now = Date.now()) => staleSnapshot(updatedAt, now);
 
 /* The words of a name, an id or a text, in small letters, without numbers alone. */
 const wordsOf = (text: string): Set<string> => new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1 && !/^\d+$/.test(w)));
