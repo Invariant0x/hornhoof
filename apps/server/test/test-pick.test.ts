@@ -42,8 +42,8 @@ describe('picking a machine for a test run', () => {
     }
   });
 
-  it('takes no part on a loaded host, even when its container has idle processors', () => {
-    expect(pickMachine([spot('container', {}, { load: 0, ...{ hostCpus: 16, hostLoad: 15.4 } })], NEED)).toBeNull();
+  it('takes no second part on a loaded host, even when its container has idle processors', () => {
+    expect(pickMachine([spot('container', { usage: { parts: 1, cores: 1, memoryBytes: 0 } }, { load: 0, ...{ hostCpus: 16, hostLoad: 15.4 } })], NEED)).toBeNull();
   });
 
   it('takes the one with the most free processor and memory', () => {
@@ -77,9 +77,16 @@ describe('picking a machine for a test run', () => {
     expect(pickMachine([...left, spot('fits', {}, { load: 7, memFree: 4 * GIB })], NEED)?.key).toBe('fits');
   });
 
-  it('gives nothing new to a machine with fewer free cores than the part uses', () => {
-    expect(pickMachine([spot('loaded', {}, { load: 7.2 })], NEED)).toBeNull();
-    expect(pickMachine([spot('big', {}, { cpus: 64, load: 60 })], { ...NEED, cores: 5 })).toBeNull();
-    expect(pickMachine([spot('loaded', {}, { load: 7.2 }), spot('busy', {}, { load: 7 })], NEED)?.key).toBe('busy');
+  it('gives a machine that runs a part nothing new beyond its free cores', () => {
+    expect(pickMachine([spot('loaded', { usage: { parts: 1, cores: 1, memoryBytes: 0 } }, { load: 7.2 })], NEED)).toBeNull();
+    expect(pickMachine([spot('big', { usage: { parts: 1, cores: 1, memoryBytes: 0 } }, { cpus: 64, load: 60 })], { ...NEED, cores: 5 })).toBeNull();
+    expect(pickMachine([spot('loaded', { usage: { parts: 1, cores: 1, memoryBytes: 0 } }, { load: 7.2 }), spot('busy', { usage: { parts: 1, cores: 1, memoryBytes: 0 } }, { load: 6 })], NEED)?.key).toBe('busy');
+  });
+
+  /* Its load counts its agents too: one that waited for free cores never started a part on a machine that ran none. */
+  it('gives a machine that runs no part one, however loaded, and prefers the freer of two', () => {
+    expect(pickMachine([spot('loaded', {}, { load: 7.2 })], NEED)?.key).toBe('loaded');
+    expect(pickMachine([spot('big', {}, { cpus: 64, load: 60 })], { ...NEED, cores: 80 })?.key).toBe('big');
+    expect(pickMachine([spot('loaded', {}, { load: 7.6 }), spot('less', {}, { load: 7.2 })], NEED)?.key).toBe('less');
   });
 });
