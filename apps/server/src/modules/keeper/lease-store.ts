@@ -3,10 +3,13 @@ import { readerRole, REFUSED_NAME_PATTERN } from '../../db/agent-sql.js';
 import { APP_NAME, KEEPER_NAME, stripSettings } from '../../db/client.js';
 import { keepErrors } from '../../db/confirm.js';
 import { FENCE_TRIGGER, JOURNAL_TRIGGER, type LeaseKind, type LeaseSync, type Term } from '../../db/net.js';
-import { QUERY_MAX_MS } from './lease.js';
+import { queryTimeoutMs, RENEWAL_MAX_MS } from './lease.js';
 
+/* A time of its own for one statement: all of it from when the statement is asked, the wait for the one before, the
+   connect and the statement itself in it. */
+export type Ask = { timeoutMs?: number };
 /* The keeper's own way to the database: plain statements, one after another. */
-export type Sql = { query<R = Record<string, unknown>>(text: string, params?: unknown[]): Promise<{ rows: R[] }> };
+export type Sql = { query<R = Record<string, unknown>>(text: string, params?: unknown[], ask?: Ask): Promise<{ rows: R[] }> };
 
 /* What a session that sets nothing itself commits under in this database, and where that comes from, as Postgres words
    it: 'configuration file' for a postgresql.conf or postgresql.auto.conf, 'command line', 'database' or 'user'. */
@@ -19,8 +22,9 @@ export type LeaseStore = {
      term to take, when the keeper was promised one: exactly it, and nothing changes when it is not this machine's or
      not above every term this database has seen. */
   take(kind: LeaseKind, until: Date, sync?: LeaseSync, term?: Term): Promise<Term>;
-  /* False when the lease is no longer that term's or has ended: a lease that lapsed is never brought back, only taken anew. */
-  renew(term: Term, kind: LeaseKind, until: Date, endSessions: boolean, sync?: LeaseSync): Promise<boolean>;
+  /* False when the lease is no longer that term's or has ended: a lease that lapsed is never brought back, only taken anew.
+     timeoutMs: what the renewal may take in all, the sessions it ends included; each statement's own time without it. */
+  renew(term: Term, kind: LeaseKind, until: Date, endSessions: boolean, sync?: LeaseSync, timeoutMs?: number): Promise<boolean>;
   fence(): Promise<void>;
   /* How many sessions of the app and the agents it ended. */
   endSessions(): Promise<number>;
@@ -204,8 +208,10 @@ async function closeSessions(sql: ClosableSql, bg: ClosableSql, plain?: Closable
   }
 }
 
+/* A timeout that follows the disk can grow while a session stands, and a renewal may take longer than a statement: the
+   session's own limit is the longest either may get. */
 const serverStatementTimeoutMs = (given: number | (() => number), currentMs: number): number =>
-  Math.max(1, Math.ceil(typeof given === 'function' ? Math.max(currentMs, QUERY_MAX_MS) : currentMs));
+  Math.max(1, Math.ceil(typeof given === 'function' ? Math.max(currentMs, RENEWAL_MAX_MS) : currentMs));
 
 /* plain: a session that sets nothing, for what a session gets of the database; without one the keeper's own session says,
    which holds a commit setting of its own. It is closed after each look, since a session keeps the settings it opened with.
@@ -214,21 +220,27 @@ const serverStatementTimeoutMs = (given: number | (() => number), currentMs: num
 export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgroundSql?: ClosableSql; plain?: ClosableSql }): LeaseStore {
   const bg = opts.backgroundSql ?? sql;
   const agentRoles = roleLookup();
-  const endSessions = async (): Promise<number> => (await sql.query<{ ended: number }>(END_SESSIONS, [APP_NAME, await agentRoles(sql)])).rows[0]!.ended;
+  /* left: what is left then of the time the caller has, read once the roles are known. */
+  const endSessions = async (left?: () => Ask | undefined): Promise<number> => {
+    const roles = await agentRoles(sql);
+    return (await sql.query<{ ended: number }>(END_SESSIONS, [APP_NAME, roles], left?.())).rows[0]!.ended;
+  };
   const fence = async (): Promise<void> => {
     await sql.query(FENCE);
     await endSessions();
   };
   return {
     take: (kind, until, sync = 'alone', term) => takeLease(sql, opts.machineId, fence, kind, until, sync, term),
-    async renew(term, kind, until, ending, sync) {
-      const { rows } = await sql.query(RENEW, [term.number, term.machine, term.split, kind, until, sync ?? null]);
+    async renew(term, kind, until, ending, sync, timeoutMs) {
+      const by = timeoutMs === undefined ? null : performance.now() + timeoutMs;
+      const left = (): Ask | undefined => (by === null ? undefined : { timeoutMs: by - performance.now() });
+      const { rows } = await sql.query(RENEW, [term.number, term.machine, term.split, kind, until, sync ?? null], left());
       if (rows.length === 0) return false;
-      if (ending) await endSessions();
+      if (ending) await endSessions(left);
       return true;
     },
     fence,
-    endSessions,
+    endSessions: () => endSessions(),
     problems: async () => (await bg.query<{ line: string }>(PROBLEMS, [REFUSED_NAME_PATTERN, await agentRoles(bg), SOURCE_TABLES])).rows.map(row => row.line),
     async commitSetting() {
       try {
@@ -253,7 +265,10 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
    the disk measures. A commit counts here once this machine wrote it (synchronous_commit local): the lease is a fact
    of this machine alone. Its Postgres session also carries statement_timeout, so a timed-out statement is cancelled on
    the server instead of lingering after the drop. Queries run one after another, each waiting for the one before to
-   settle. plain: a session with no setting of its own, as any session left to the database's would be. */
+   settle. A query asked with a time of its own gets no more than that in all: it is refused once the time is up, even
+   while it still waits for the one before, and the connect it needs and the statement share what is left of it, and
+   it is not sent at all when nothing is left by its turn. plain: a session with no setting of its own, as any session
+   left to the database's would be. */
 export function keeperSql(url: string, opts: { timeoutMs?: number | (() => number); plain?: boolean } = {}): Sql & { close(): Promise<void> } {
   const given = opts.timeoutMs ?? 2000;
   const timeoutMs = (): number => (typeof given === 'function' ? given() : given);
@@ -264,14 +279,14 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
     client = null;
     void gone?.end().catch(() => {});
   };
-  const connected = async (): Promise<pg.Client> => {
+  /* connectMs: what the connect may take; the session's own limit goes by the timeout as given, whatever the query left. */
+  const connected = async (connectMs: number): Promise<pg.Client> => {
     if (client) return client;
-    const ms = timeoutMs();
     const next = new pg.Client({
       connectionString: stripSettings(url),
       application_name: KEEPER_NAME,
-      ...(opts.plain ? {} : { options: `-c synchronous_commit=local -c statement_timeout=${serverStatementTimeoutMs(given, ms)}` }),
-      connectionTimeoutMillis: ms,
+      ...(opts.plain ? {} : { options: `-c synchronous_commit=local -c statement_timeout=${serverStatementTimeoutMs(given, timeoutMs())}` }),
+      connectionTimeoutMillis: connectMs,
     });
     keepErrors(next);
     next.on('error', () => { if (client === next) client = null; });
@@ -279,10 +294,14 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
     client = next;
     return next;
   };
-  const run = async <R>(text: string, params?: unknown[]): Promise<{ rows: R[] }> => {
+  /* by: when the query's own time is up, by the monotonic clock; null for the timeout as given, at each connect and each
+     query. Never 0, which pg reads as no limit at all. */
+  const run = async <R>(text: string, params: unknown[] | undefined, by: number | null): Promise<{ rows: R[] }> => {
+    const left = (): number => (by === null ? timeoutMs() : Math.max(1, Math.ceil(by - performance.now())));
+    if (by !== null && performance.now() >= by) throw outOfTime();
     try {
-      const client = await connected();
-      const statement: pg.QueryConfig & { query_timeout: number } = { text, values: params, query_timeout: timeoutMs() };
+      const client = await connected(left());
+      const statement: pg.QueryConfig & { query_timeout: number } = { text, values: params, query_timeout: left() };
       const { rows } = await client.query(statement);
       return { rows: rows as R[] };
     } catch (err) {
@@ -291,16 +310,43 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
     }
   };
   return {
-    query<R = Record<string, unknown>>(text: string, params?: unknown[]): Promise<{ rows: R[] }> {
-      const answer = last.then(() => run<R>(text, params));
+    query<R = Record<string, unknown>>(text: string, params?: unknown[], ask?: Ask): Promise<{ rows: R[] }> {
+      const by = ask?.timeoutMs === undefined ? null : performance.now() + ask.timeoutMs;
+      const answer = last.then(() => run<R>(text, params, by));
       last = answer.catch(() => {});
-      return answer;
+      return by === null ? answer : inTime(answer, by);
     },
     async close() {
       await last;
       drop();
     },
   };
+}
+
+const outOfTime = (): Error => new Error('Query read timeout: the time this statement was given ran out');
+
+/* The answer, or a refusal once by passes: a query still waiting for the one before it is never waited for past its
+   time. One that runs then ends by its own timeouts and drops its connection. */
+function inTime<T>(answer: Promise<T>, by: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(outOfTime()), Math.max(0, by - performance.now()));
+    answer.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  });
+}
+
+/* The keeper's sessions for the lease and its checks: each statement may take what the disk's fsync p99, as the lease
+   measures it, gives it. */
+export function leaseSql(url: string, fsyncP99: () => number | null): Sql & { close(): Promise<void> } {
+  return keeperSql(url, { timeoutMs: () => queryTimeoutMs(fsyncP99()) });
 }
 
 /* The name a lease is held under on a machine that was given no id. */

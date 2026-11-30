@@ -453,7 +453,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       send?.({ type: 'tasks.read' });
     });
   };
-  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks });
+  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, runningCalls: () => new Set(running.keys()) });
   const load = (): NodeLoad => {
     const { oomKills, ...now } = machine();
     const disk = diskCare.report();

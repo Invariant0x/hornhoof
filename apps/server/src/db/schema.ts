@@ -571,6 +571,19 @@ export const machines = pgTable(
   ],
 );
 
+/* The departments a machine works for, as its owner or the CEO ticked them on its card: the files of their tasks are kept
+   there first, and their employees' turns go to their plans' nodes there. A machine works for the parts of each too. */
+export const machineDepartments = pgTable(
+  'machine_departments',
+  {
+    machineId: uuid('machine_id').notNull().references(() => machines.id, { onDelete: 'cascade' }),
+    departmentId: uuid('department_id').notNull().references(() => departments.id, { onDelete: 'cascade' }),
+    companyId: companyId(),
+    createdAt: createdAt(),
+  },
+  t => [primaryKey({ columns: [t.machineId, t.departmentId] }), index('machine_departments_department').on(t.departmentId)],
+);
+
 /* A one-time code inside an install command. Only its hash is stored. No subscriptions: the machine joins alone. A code
    made for one machine works only there. */
 export const nodeCodes = pgTable('node_codes', {

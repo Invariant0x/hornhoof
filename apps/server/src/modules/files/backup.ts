@@ -38,14 +38,20 @@ export async function backsUpStore(db: FilesDb, machineId: string, sha256?: stri
 }
 
 /* The machine the backup is on: the one picked, while it keeps files, away or not, so what only it keeps is not left
-   behind; else, of those that keep files, other than the leading one and not lost, the last one live copies are placed
-   on, so the backup takes the least from them. None: the leading machine keeps it. */
+   behind, unless, heard from within a day, it came to work for a department while another that works for none can take
+   the backup, as the department's files are to be kept on it; else, of those that keep files, other than the leading one and not lost, the
+   last one live copies are placed on, so the backup takes the least from them, and one that works for no department
+   before one that does. None: the leading machine keeps it. The one it moves off keeps each content until the one picked
+   says it holds it (takeBackupReport), so no content is ever without its backup. */
 export async function pickBackupMachine(db: FilesDb, mine: string | null, now: Date): Promise<string | null> {
   const { machineId } = await backupSettings(db);
   const all = await machineSeats(db, mine, now);
-  if (machineId !== null && all.some(seat => seat.id === machineId && seat.fit && !seat.leader)) return machineId;
+  const able = all.filter(seat => seat.fit && !seat.leader && !seat.lost);
+  const current = all.find(seat => seat.id === machineId && seat.fit && !seat.leader);
+  if (current && (current.lost || current.departments.length === 0 || !able.some(seat => seat.departments.length === 0))) return current.id;
   const here = all.find(seat => seat.leader)?.addresses ?? [];
-  const next = all.filter(seat => seat.fit && !seat.leader && !seat.lost).sort(better(here)).at(-1);
+  const order = better(here);
+  const next = able.sort((a, b) => Number(b.departments.length > 0) - Number(a.departments.length > 0) || order(a, b)).at(-1);
   const picked = next?.id ?? null;
   if (picked !== machineId) await db.execute(sql`INSERT INTO net.file_backup_settings (machine_id) VALUES (${picked}) ON CONFLICT (one) DO UPDATE SET machine_id = EXCLUDED.machine_id`);
   return picked;
