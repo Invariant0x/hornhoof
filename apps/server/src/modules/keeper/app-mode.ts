@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { loggable, modeRefusal, type ModeRefusal } from '../../errors.js';
-import { FRESH_MS, freshState, type KeeperState, type Mode } from './state.js';
+import { FRESH_MS, freshState, type KeeperState, type Mode, type OffReason } from './state.js';
 
 const CHECK_EVERY_MS = 1000;
 
@@ -20,6 +20,8 @@ type AppModeOptions = {
    (tests, a compose file of an older build) leads. Work only a leader does registers with whenLead. */
 export class AppMode {
   private mode: Mode = 'off';
+  /* Why the keeper keeps the app off on purpose, by its last word; null with any other word. */
+  private offReason: OffReason | null = null;
   private readonly hooks: Hook[] = [];
   private readonly atLeaving: (() => unknown)[] = [];
   private readonly atChange: ((from: Mode, to: Mode) => unknown)[] = [];
@@ -35,6 +37,11 @@ export class AppMode {
 
   current(): Mode {
     return this.mode;
+  }
+
+  /* Why the app is off on purpose, while it is; null while it is not off, or is off only until it comes out of it. */
+  offWhy(): OffReason | null {
+    return this.mode === 'off' ? this.offReason : null;
   }
 
   start(): void {
@@ -69,6 +76,7 @@ export class AppMode {
 
   private heard(word: KeeperState): void {
     this.heardAt = Date.parse(word.at);
+    this.offReason = word.mode === 'off' ? (word.off ?? null) : null;
     this.change(word.mode);
   }
 

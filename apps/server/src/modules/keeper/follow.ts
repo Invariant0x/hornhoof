@@ -28,7 +28,7 @@ import { pgSubscription, Taker, writeTaking, type TakerOptions } from './taking.
 import { makeQuestion, Recovery, type Question, type RecoveryOptions } from './question.js';
 import { verifyReplica, verifyReplicaSchema } from './replica-proof.js';
 import { waitForNoCopy } from './promote.js';
-import { writeKeeperState } from './state.js';
+import { writeKeeperState, type OffReason } from './state.js';
 import { CopyUpdating, type CopyUpdatingOptions } from './updating.js';
 import { Watcher, type WatcherOptions } from './watch.js';
 import { WorkerKeeper, type KeeperView, type WorkerKeeperOptions, type WorkerStatus } from './worker.js';
@@ -518,11 +518,11 @@ export class FollowKeeper {
   }
 
   private async lookOnce(): Promise<void> {
-    /* A machine that stops holding the data makes no copy any more, and its app is off: what it holds is the leader's
-       to read, and nobody else's. */
+    /* A machine that stops holding the data makes no copy any more, and its app is off on purpose: what it holds is
+       the leader's to read, and nobody else's. */
     const owed = this.view?.copy?.upload ?? null;
     if (owed) {
-      this.giveWord('off');
+      this.giveWord('off', 'leaving');
       await this.leaving.step(owed);
       return;
     }
@@ -599,14 +599,14 @@ export class FollowKeeper {
   }
 
   /* The app reads once the copy holds every table, and is off until then; it never leads on this keeper's word. With
-     it goes the question to the CEO, while one stands. */
-  private giveWord(mode: 'off' | 'read' | 'maintenance'): void {
+     it goes the question to the CEO, while one stands, and why the app is off when it is meant to stay so. */
+  private giveWord(mode: 'off' | 'read' | 'maintenance', off?: OffReason): void {
     try {
       const question = this.question();
       /* A machine that does not reach hornhoof.org is cut off: its app tells the agents so. Said only where this
          keeper has a relay to ask. */
       const cut = this.asksRelay && this.watcher.relayUp() === false ? { internet: false } : {};
-      writeKeeperState(this.opts.config.controlDir, { mode, at: new Date().toISOString(), link: null, ...cut, ...(question ? { question } : {}) });
+      writeKeeperState(this.opts.config.controlDir, { mode, ...(off ? { off } : {}), at: new Date().toISOString(), link: null, ...cut, ...(question ? { question } : {}) });
       this.wordFails = false;
     } catch (err) {
       if (!this.wordFails) this.opts.log(`The keeper could not write its word to the app: ${reasonOf(err)}`);

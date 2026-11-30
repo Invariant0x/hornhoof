@@ -8,9 +8,15 @@ export const FRESH_MS = 10_000;
 
 export const MODES = ['lead', 'read', 'maintenance', 'off'] as const;
 export type Mode = (typeof MODES)[number];
+/* Why the keeper keeps the app off on purpose, for as long as it says off: leaving, the machine gives what it held of
+   the company's data to the leader and then is wiped. An off that says none is one the app has yet to come out of. */
+export const OFF_REASONS = ['leaving'] as const;
+export type OffReason = (typeof OFF_REASONS)[number];
 
 const KeeperStateShape = z.object({
   mode: z.enum(MODES),
+  /* With off only: why it is meant to stay off. */
+  off: z.enum(OFF_REASONS).optional(),
   at: z.string(),
   link: z.object({ host: z.string().nullable(), fingerprint256: z.string().nullable() }).nullable(),
   /* The doors the keeper holds open to other machines' databases: the port of each, by the machine's network id. */
