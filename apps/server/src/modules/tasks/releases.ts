@@ -12,12 +12,13 @@ import { keepSnapshot } from './pipeline-report.js';
 import { commitApprovalNaming, commitApprovalRequired, exactCommitApproval } from './commit-approval.js';
 import { uncheckedLine, uncheckedLines, type UncheckedItem } from './unchecked.js';
 import { recordTurnSummary } from './wait-goals.js';
-import { lastTurnNumber } from './numbers.js';
+import { nextTurnNumber } from './numbers.js';
 import { recordWaitNotice } from './wait-notices.js';
 import { branchHolds, BranchProofUnavailable, ensureTurnBranch, headOf, integrationTarget, recordOfTag, type BranchProofReader, type IntegrationTarget } from './turn-integration.js';
 import { newerVersion, versionsNewestFirst } from './turn-tags.js';
 import { openTurnOf } from './turn-department.js';
 import { repoAt } from '../departments/repository.js';
+import { deptName } from '../departments/templates.js';
 import { heldLineage } from '../testruns/compare.js';
 import { withRepoCompany } from '../testruns/github-limit.js';
 import { requireCi, type CiResult } from './release-ci.js';
@@ -433,6 +434,7 @@ async function tellOfTag(ctx: Reader, turn: Turn, version: string, commit: strin
   const [goal] = await ctx.db.select().from(tasks).where(and(eq(tasks.turnId, turn.id), isNull(tasks.parentId))).orderBy(asc(tasks.number)).limit(1);
   const [head] = await ctx.db.select(idOnly(agents)).from(agents).where(and(eq(agents.companyId, turn.companyId), eq(agents.departmentId, turn.departmentId!), eq(agents.kind, 'head'), isNull(agents.removedAt), isNull(agents.switchedOffAt))).limit(1);
   const [ceo] = await ctx.db.select(idOnly(people)).from(people).where(and(eq(people.companyId, turn.companyId), eq(people.isOwner, true), eq(people.status, 'active'))).limit(1);
+  const [department] = await ctx.db.select().from(departments).where(eq(departments.id, turn.departmentId!));
   const on = goal ? [{ id: goal.id, number: goal.number }] : [];
   const cause = why === 'unrecorded'
     ? `no release of it was recorded before main moved`
@@ -446,7 +448,7 @@ async function tellOfTag(ctx: Reader, turn: Turn, version: string, commit: strin
   });
   if (ceo && goal) await recordWaitNotice(ctx.db, {
     companyId: turn.companyId, agentId: null, personId: ceo.id, dedupKey: `${key}:ceo`, guard: { tasks: [], turn: { id: turn.id, taskId: goal.id }, tag: { version, commit, why } },
-    message: { personId: null, notification, text: `Version ${version} was marked in the code, but ${why === 'unrecorded' ? 'its release was not recorded and approved beforehand' : 'the approval its release relied on no longer holds'}. So the tasks of Turn ${turn.number} are not counted as released, and the turn stays open. The head of the department was told.` },
+    message: { personId: null, notification, text: `Version ${version} was marked in the code, but ${why === 'unrecorded' ? 'its release was not recorded and approved beforehand' : 'the approval its release relied on no longer holds'}. So the tasks of Turn ${turn.number} of ${deptName(department!)} are not counted as released, and the turn stays open. The head of the department was told.` },
   });
   ctx.log?.warn({ companyId: turn.companyId, turn: turn.number, version, commit, why }, `${version} released nothing of Turn ${turn.number}: ${cause}.`);
 }
@@ -485,7 +487,8 @@ async function closeTurn(ctx: Reader, repo: Repo, turn: Turn, record: Release, v
     const [done] = await tx.update(turns).set({ status: 'closed', version, commit: record.commit, closedAt: new Date() }).where(eq(turns.id, turn.id)).returning();
     await keepSnapshot(tx, done!, ctx.log, ctx.files);
     await recordTurnSummary(tx, done!);
-    const number = (await lastTurnNumber(tx, turn.companyId)) + 1;
+    const [department] = await tx.select().from(departments).where(eq(departments.id, turn.departmentId!));
+    const number = await nextTurnNumber(tx, department!);
     const [next] = await tx.insert(turns).values({ companyId: turn.companyId, departmentId: turn.departmentId, number, goal: 'The next release.', status: 'open', openedAt: new Date(), baseVersion: version, baseCommit: record.commit, startCommit: head }).returning();
     const released = new Set(record.tasks.map(t => t.taskId));
     const left = rows.filter(row => !released.has(row.id));

@@ -38,6 +38,12 @@ A computer set up before 0.8.4 has no such updater yet, and Machines says its no
 
 The orchestrator and the heads wait for such a node for three minutes at most. After that their next turn goes to another machine of their plan or, when the plan has no other, to the node that waits, whose work runs on. Other agents' turns wait for the update.
 
+## Why does a machine say a node has not come back?
+
+A node that stopped for an update and is not back within 5 minutes is marked **Node not back** on its machine, and Operations hears of it once. The machine may be off, or the node cannot reach the company, as when a firewall on that computer stands between them. Run the install command on that machine again without `--join`, or check `docker logs` of the node.
+
+On a computer with the company's core, and on the server's own, the nodes that reach the company through that computer run on a Docker network of their own, `<project>_nodes`, with nothing else of Hornhoof but `front`, which they reach by its name. No firewall rule for a node's container address is needed there, and access comes back by itself after a restart or when a container is made again. A node that runs already moves onto that network the next time an update replaces it.
+
 ## Go back to an earlier build
 
 Versions in the account menu lists the published builds, with the one running now. It goes back to an earlier one the same way.
