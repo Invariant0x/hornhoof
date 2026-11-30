@@ -24,6 +24,10 @@ const KeeperStateShape = z.object({
   internet: z.boolean().optional(),
   /* The question a copy puts to the CEO while the machine that leads is gone and the copy may lack changes. */
   question: QuestionShape.nullable().optional(),
+  /* Said with read: no other machine can lead before this one takes its next term, which it may do in moments, so its
+     app keeps its sockets for that short way back. Left out, as while the server goes to another machine, the app lets
+     them go as it leaves lead: else a person's terminal would act through a machine whose database another leads past. */
+  rejoin: z.boolean().optional(),
 });
 export type KeeperState = z.infer<typeof KeeperStateShape>;
 
