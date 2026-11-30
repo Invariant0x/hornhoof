@@ -5,6 +5,8 @@ import { enqueueTurn, openTypedTurn, pump } from '../src/modules/conversation/qu
 import { createRoute, departmentStages } from '../src/modules/tasks/echelons-store.js';
 import { routeOf } from '../src/modules/tasks/route-records.js';
 import { taskWakeOf } from '../src/modules/tasks/wake-state.js';
+import { holdsTurnForRoom } from '../src/modules/conversation/subscription-room.js';
+import { ownMachine } from '../src/modules/nodes/hub.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
 import { BUILTIN } from './builtin.js';
 import { failureCompany } from './failure-company.js';
@@ -168,6 +170,30 @@ it('counts employees without a department as a group of their own', async () => 
   const active = await Promise.all(devs.map(agent => c.turn(agent.id)));
   expect(await Promise.all(active.map(c.status))).toEqual(Array(4).fill('running'));
   expect(await c.status(await c.turn(loose!.id))).toBe('running');
+});
+
+/* The check under the plan's lock counts the department of the turn's own employee: with the departmentless group full,
+   a developer's turn that its placement found room for goes, where a check of the wrong group would hold it. */
+it('takes a turn under the lock by its own department while the employees without one are full', async () => {
+  const c = await plan();
+  const loose = await c.db.insert(agents).values(['Loose 1', 'Loose 2', 'Loose 3', 'Loose 4'].map(name => (
+    { companyId: c.companyId, name, kind: 'worker' as const, roleKey: 'DEV-BE', departmentId: null, subscriptionId: c.sub.id, model: '' }
+  ))).returning();
+  const active = await Promise.all(loose.map(agent => c.turn(agent.id)));
+  expect(await Promise.all(active.map(c.status))).toEqual(Array(4).fill('running'));
+  const [dev] = await c.team(1);
+  expect(await c.status(await c.turn(dev!.id))).toBe('running');
+});
+
+it('holds a full department under the plan lock and no other group, however many claims ask at once', async () => {
+  const c = await plan();
+  const devs = await c.team(5);
+  const marketer = await c.hireAs('Marketer', 'worker', 'OPS-WATCH', c.ops.id);
+  const [loose] = await c.db.insert(agents).values({ companyId: c.companyId, name: 'Loose', kind: 'worker', roleKey: 'DEV-BE', departmentId: null, subscriptionId: c.sub.id, model: '' }).returning();
+  const active = await Promise.all(devs.slice(0, 4).map(agent => c.turn(agent.id)));
+  expect(await Promise.all(active.map(c.status))).toEqual(Array(4).fill('running'));
+  const held = (agentId: string | null) => c.db.transaction(tx => holdsTurnForRoom(tx, c.sub.id, agentId, BUILTIN, ownMachine(c.ctx.config)));
+  expect(await Promise.all([devs[4]!.id, marketer.id, loose!.id, null].map(held))).toEqual([true, false, false, false]);
 });
 
 it('excludes running one-shot calls from the conversation ceiling', async () => {
