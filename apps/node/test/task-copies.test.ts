@@ -1,11 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { runJob, type ProviderAdapter } from '../src/runner.js';
-import { agentGit, closedCopies, processPaths, removeClosedCopies, standaloneClosedCopy } from '../src/task-copies.js';
+import { agentGit, closedCopies, processPaths, removeClosedCopies, standaloneClosedCopy, type CloneRun } from '../src/task-copies.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
@@ -280,6 +280,110 @@ describe('the closed copies the node did not know or let go', () => {
     } finally {
       child.kill();
     }
+  });
+});
+
+/* #2332 Security: what of a closed copy the node took away or looked through though it was the agent's to keep. */
+describe('the closed copies whose work the node could lose', () => {
+  /* A clone of its own of task <n>, on its pushed branch task-<n>. */
+  const ownClone = (root: string, agent: string, n: number) => {
+    const clone = join(agent, `origin-${n}`);
+    git(root, 'clone', '-q', join(root, 'origin.git'), clone);
+    git(clone, 'checkout', '-q', '-b', `task-${n}`);
+    git(clone, 'commit', '-q', '--allow-empty', '-m', `task-${n}`);
+    git(clone, 'push', '-q', 'origin', `task-${n}`);
+    return clone;
+  };
+
+  it("keeps a clone whose own settings would have the node's fetch take away a branch or a tag on no remote", async () => {
+    const { root, agent } = agentFolder();
+    const settings: [number, string, [string, string][]][] = [
+      [42, 'refs/heads/keep', [['remote.origin.fetch', '+refs/heads/main:refs/heads/keep']]],
+      [43, 'refs/tags/keep', [['remote.origin.prune', 'true'], ['remote.origin.pruneTags', 'true']]],
+    ];
+    for (const [n, ref, config] of settings) {
+      const clone = ownClone(root, agent, n);
+      const kept = git(clone, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'not pushed').trim();
+      git(clone, 'update-ref', ref, kept);
+      for (const [key, value] of config) git(clone, 'config', key, value);
+      const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: n }, agentGit(agent, OWNER)!);
+      expect(copy).toEqual({ path: clone, task: n, removed: false, why: 'unpushed', reason: '1 commit of it is not on the remote' });
+      expect(git(clone, 'rev-parse', ref).trim()).toBe(kept);
+    }
+  });
+
+  it('names nothing outside a copy whose reports folder the agent makes a link to elsewhere once git has named it', async () => {
+    const { root, agent, clone, copy } = agentFolder();
+    const done = copy('shop-44', 'task-44');
+    writeFileSync(join(clone, '.git', 'info', 'exclude'), '.metrics/\n');
+    mkdirSync(join(done, '.metrics'));
+    writeFileSync(join(done, '.metrics', 'crap.edn'), '[]\n');
+    const outside = join(root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'outside-name'), 'elsewhere\n');
+    const agentRun = agentGit(agent, OWNER)!;
+    const run: CloneRun = async (args, cwd) => {
+      const out = await agentRun(args, cwd);
+      if (args.includes('--directory') && cwd === done) {
+        rmSync(join(done, '.metrics'), { recursive: true });
+        symlinkSync(outside, join(done, '.metrics'));
+      }
+      return out;
+    };
+    const { copies } = await closedCopies(clone, agent, { open: [], upTo: 44 }, run);
+    expect(copies).toEqual([expect.objectContaining({ path: done, task: 44 })]);
+    expect(JSON.stringify(copies)).not.toContain('outside-name');
+    expect(existsSync(join(outside, 'outside-name'))).toBe(true);
+  });
+
+  it('keeps a clone whose submodule with a commit on no remote was taken out, or removed from it, while git keeps its repository', async () => {
+    const { root, agent } = agentFolder();
+    const lib = join(root, 'lib.git'), seed = join(root, 'lib-seed');
+    git(root, 'init', '-q', '--bare', '-b', 'main', lib);
+    git(root, 'clone', '-q', lib, seed);
+    git(seed, 'commit', '-q', '--allow-empty', '-m', 'lib');
+    git(seed, 'push', '-q', 'origin', 'HEAD:main');
+    for (const [n, takeOut] of [[45, ['submodule', 'deinit', '-q', '-f', 'lib']], [46, ['rm', '-q', '-f', 'lib']]] as const) {
+      const clone = ownClone(root, agent, n);
+      git(clone, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib');
+      git(clone, 'commit', '-q', '-m', 'lib');
+      git(clone, 'push', '-q', 'origin', `task-${n}`);
+      git(join(clone, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'not pushed');
+      git(clone, ...takeOut);
+      if (takeOut[0] === 'rm') {
+        git(clone, 'commit', '-q', '-m', 'no lib');
+        git(clone, 'push', '-q', 'origin', `task-${n}`);
+      }
+      const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: n }, agentGit(agent, OWNER)!);
+      expect(copy).toEqual({ path: clone, task: n, removed: false, why: 'unpushed', reason: 'git keeps the repository of its submodule lib, which is not checked out, and what of it is on no remote cannot be told' });
+      expect(existsSync(join(clone, '.git', 'modules', 'lib'))).toBe(true);
+    }
+  });
+
+  it('removes a clone whose submodule is checked out and pushed, its repository git keeps among them', async () => {
+    const { root, agent } = agentFolder();
+    const lib = join(root, 'lib.git'), seed = join(root, 'lib-seed');
+    git(root, 'init', '-q', '--bare', '-b', 'main', lib);
+    git(root, 'clone', '-q', lib, seed);
+    git(seed, 'commit', '-q', '--allow-empty', '-m', 'lib');
+    git(seed, 'push', '-q', 'origin', 'HEAD:main');
+    const clone = ownClone(root, agent, 47);
+    git(clone, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib');
+    git(clone, 'commit', '-q', '-m', 'lib');
+    git(clone, 'push', '-q', 'origin', 'task-47');
+    const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 47 }, agentGit(agent, OWNER)!);
+    expect(copy).toEqual({ path: clone, task: 47, removed: true });
+  });
+
+  it('keeps the worktree of a commit on no remote that only a ref of its own worktree holds, which git would remove with it', async () => {
+    const { agent, clone, copy, trees } = agentFolder();
+    const done = copy('shop-48', 'task-48');
+    git(done, 'commit', '-q', '--allow-empty', '-m', 'not pushed');
+    git(done, 'update-ref', 'refs/worktree/keep', 'HEAD');
+    git(done, 'reset', '-q', '--hard', 'origin/task-48');
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 48 }, OWNER);
+    expect(lines).toEqual([`Kept the worktree of closed task #48 at ${done}: it has refs of its own worktree, which go with it.`]);
+    expect(trees()).toEqual([clone, done]);
   });
 });
 

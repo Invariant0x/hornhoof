@@ -66,6 +66,15 @@ describe('a folder handed to a new owner', () => {
     const after = statSync(stored);
     expect([after.uid, after.gid, after.mode & 0o777, after.nlink]).toEqual([before.uid, before.gid, 0o444, 3]);
   });
+
+  it('hands root every file of a tree the node takes for itself, one of two names too, which its former owner could change else', () => {
+    const tree = mkdtempSync(join(tmpdir(), 'hh-chown-'));
+    writeFileSync(join(tree, 'cli.js'), 'run();\n');
+    linkSync(join(tree, 'cli.js'), join(tree, 'other-name.js'));
+    const handed: string[] = [];
+    chownTree(tree, 0, 0, path => void handed.push(relative(tree, path) || '.'));
+    expect(handed.sort()).toEqual(['.', 'cli.js', 'other-name.js']);
+  });
 });
 
 describe('userFor', () => {
