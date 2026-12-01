@@ -325,10 +325,85 @@ describe('a plan whose employees wait on one of its model groups', () => {
     const cell = (limits: Limits, name: string) => render(<LimitCell sub={{ ...SUBS[0]!, limits, limitsUpdatedAt: undefined }} name={name} now={Date.now()} />).container.textContent;
     /* A reset told without a share, beside a week with room. */
     const told: Limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: null, resetsAt: END }, week] };
-    expect([cell(told, 'five_hour'), cell(told, 'seven_day')]).toEqual(['limit reached', expect.stringMatching(/^40%, resets in /)]);
-    /* A complete reading with no week, its five hours with room. */
+    expect([cell(told, 'five_hour'), cell(told, 'seven_day')]).toEqual([expect.stringMatching(/^limit reached, resets in /), expect.stringMatching(/^40%, resets in /)]);
+    /* A complete reading with no week, its five hours with room: they are what the plan waits on, as its card says
+       (#2347), and the week stays what the plan does not have. */
     const five: Limits = { status: 'rejected', windows: [{ ...week, name: 'five_hour' }], complete: true };
-    expect([cell(five, 'five_hour'), cell(five, 'seven_day')]).toEqual([expect.stringMatching(/^40%, resets in /), 'limit reached']);
+    expect([cell(five, 'five_hour'), cell(five, 'seven_day')]).toEqual([expect.stringMatching(/^40%, limit reached, resets in /), 'Not on this plan']);
+  });
+
+  /* What a cell of the list says of its window, the marks of its bar, and the words that the limit is reached with their
+     tooltip. */
+  const listed = (sub: SubView, name: string) => {
+    const { container, unmount } = render(<LimitCell sub={sub} name={name} now={Date.now()} />);
+    const held = [...container.querySelectorAll<HTMLElement>('.limit-held')].map(words => ({ words: words.textContent, title: words.querySelector('[title]')?.getAttribute('title') ?? null }));
+    const said = { words: container.textContent, bar: container.querySelector('.bar')?.className ?? null, held };
+    unmount();
+    return said;
+  };
+  const SOONER = '2099-11-20T00:00:00.000Z';
+  const half = (name: string, utilization: number, resetsAt: string) => ({ name, utilization, resetsAt });
+
+  it('shows a refusal with every window below its end in the list as on the card: the same window, pink, with the same words and reset (#2347)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const refused = { ...WEEK_OUT, windows: [half('five_hour', 0.4, SOONER), half('seven_day', 0.75, END)] };
+    const sub = stuck(refused);
+    const { five, week, windows, refusal, card } = await shown(sub);
+    expect(windows[1]!.reset).toBe(`Limit reached, resets in ${left(Date.now())}`);
+    expect(headWindows(card, GROUP)[1]!.querySelector('.bar')!.className).toBe('bar hi max');
+    expect(refusal).toEqual([]);
+    const words = `limit reached, resets in ${left(Date.now())}`;
+    expect(week).toBe(`${GROUP}: 75%, ${words}`);
+    expect(listed(sub, 'seven_day')).toEqual({ words: week, bar: 'bar hi max', held: [{ words, title: clock('en', END) }] });
+    /* The window with room keeps its own words and bar. */
+    expect(five).toMatch(/^Claude and GPT models: 40%, resets in /);
+    expect(listed(sub, 'five_hour')).toMatchObject({ bar: 'bar', held: [] });
+    expect(onMachine(sub, true)).toEqual({ words: heldUntil(Date.now()), title: clock('en', END) });
+  });
+
+  it('says the same of a plan with one limit for all, in the window it waits on', () => {
+    const limits: Limits = { status: 'rejected', windows: [half('five_hour', 0.4, SOONER), half('seven_day', 0.75, END)] };
+    const sub = { ...SUBS[0]!, limits, limitsUpdatedAt: undefined };
+    expect(listed(sub, 'seven_day')).toMatchObject({ words: expect.stringMatching(/^75%, limit reached, resets in /), bar: 'bar hi max' });
+    expect(listed(sub, 'five_hour')).toMatchObject({ words: expect.stringMatching(/^40%, resets in /), bar: 'bar', held: [] });
+  });
+
+  it('says it in the list too where the window the plan waits on has no column there', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const limits: Limits = { status: 'rejected', windows: [half('five_hour', 0.4, SOONER), half('seven_day', 0.5, SOONER), half('seven_day_opus', 0.8, END)] };
+    const sub = { ...SUBS[0]!, limits, limitsUpdatedAt: undefined };
+    const words = `limit reached, resets in ${left(Date.now())}`;
+    /* The week keeps its share and reset, and says under them that the limit is reached, until when. */
+    expect(listed(sub, 'seven_day')).toEqual({ words: expect.stringMatching(/^50%, resets in .*limit reached, resets in /), bar: 'bar', held: [{ words, title: clock('en', END) }] });
+    expect(listed(sub, 'five_hour')).toMatchObject({ bar: 'bar', held: [] });
+  });
+
+  it("says it on an employee's card too, in the window the plan waits on, in the words of the plan's card", () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const refused = { ...WEEK_OUT, windows: [half('five_hour', 0.4, SOONER), half('seven_day', 0.75, END)] };
+    const { container } = render(<LimitMeters sub={stuck(refused)} now={Date.now()} model="claude-opus-5-5" />);
+    const gauges = [...container.querySelectorAll<HTMLElement>('.gauge')];
+    expect(gauges.map(gauge => gauge.querySelector('.bar')!.className)).toEqual(['bar', 'bar hi max']);
+    const said = gauges[1]!.querySelector('.limit-held > bdi')!;
+    expect(said.textContent).toBe(`Limit reached, resets in ${left(Date.now())}`);
+    expect(said).toHaveAttribute('title', clock('en', END)!);
+    expect(gauges[0]!.querySelector('.limit-held')).toBeNull();
+    /* The window says it: no line over the windows says it twice. */
+    expect(container.querySelector('.part-note')).toBeNull();
+  });
+
+  it("keeps the words over an employee's windows where none of them stops, in the ink of a refusal", () => {
+    const quiet = { ...WEEK_OUT, windows: [SILENT, half('seven_day', 0.4, END)] };
+    const { container } = render(<LimitMeters sub={stuck(quiet)} now={Date.now()} model="claude-opus-5-5" />);
+    expect(container.querySelector('.part-note.limit-held')).toHaveTextContent(/^Limit reached$/);
+    expect(container.querySelector('.bar')!.className).toBe('bar');
+    expect(container.querySelector('.gauge .limit-held')).toBeNull();
   });
 
   it('draws the window a refused plan waits on at its end in the head of its card, whatever share it last read (#2345)', () => {

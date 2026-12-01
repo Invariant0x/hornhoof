@@ -287,6 +287,37 @@ for (const look of LOOKS.filter(look => look.lang === 'en' && !look.dir)) {
   });
 }
 
+/* The waiting plan refused with room in both of its windows (#2347). */
+const roomy = (now: number): SubView => {
+  const plan = waiting(0.75)(now);
+  const [gemini, others] = plan.limits!.groups!;
+  const five = { name: 'five_hour', utilization: 0.4, resetsAt: new Date(now + 4 * HOUR).toISOString() };
+  const spent = { ...others!, windows: [five, others!.windows[1]!] };
+  return { ...plan, limits: { ...plan.limits!, windows: spent.windows, groups: [gemini!, spent] } };
+};
+
+for (const look of LOOKS.filter(look => !look.dir)) {
+  test(`shows a refusal with room in every window one way in the list and on the card, in ${lookName(look)}`, async ({ page }) => {
+    const { row, weekCell, errors } = await opened(page, look, roomy, ['Claude and GPT models: 40%', 'Claude and GPT models: 75%']);
+    const [pink, pinkInk] = await painted(page, ['--pink', '--pink-ink']);
+    const words = weekCell.locator('.limit-held');
+    await expect(weekCell.locator('.bar.max i')).toHaveCSS('background-color', pink!);
+    await expect(words).toHaveCSS('color', pinkInk!);
+    await expect(words.locator('bdi')).toHaveCSS('color', pinkInk!);
+    await expect(row.locator('.limit-held')).toHaveCount(1);
+    expect(await whole(row, 'td')).toEqual([]);
+    const said = (await words.textContent())!;
+    const card = await openCard(page, look);
+    const spent = card.locator('.pl-limit.full');
+    await expect(spent).toHaveCount(1);
+    await expect(spent.locator('.bar.max i')).toHaveCSS('background-color', pink!);
+    await expect(spent.locator('.pl-reset')).toHaveCSS('color', pinkInk!);
+    /* The same words and reset, which start a sentence of their own on the card. */
+    expect((await spent.locator('.pl-reset').textContent())!.toLowerCase()).toBe(said.toLowerCase());
+    expect(errors).toEqual([]);
+  });
+}
+
 /* The waiting plan with a role for its second employee alone. */
 const oneRole = (now: number): SubView => {
   const plan = waiting(1)(now);

@@ -3490,6 +3490,8 @@ th.k-prio .sorth { white-space: nowrap; }
 .cell-lim span { font-size: 12px; color: var(--muted); }
 .cell-lim b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cell-na { font-size: 12px; color: var(--muted); }
+/* That a plan's limit is reached, in the ink of its pink bar, wherever it is said in words (#2347). */
+.limit-held, .cell-lim .limit-held, .part-note.limit-held { color: var(--pink-ink); }
 @container tbl (max-width: 780px) {
   .dt > thead { display: none; }
   .sortbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 10px 14px; border-block-end: 1px solid var(--line2); }

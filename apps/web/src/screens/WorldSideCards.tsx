@@ -302,17 +302,21 @@ const badgeOf = (subscription: WorldLiveSubscription | null, share: PlanShare) =
 function ShareWords({ share }: { share: PlanShare }) {
   const t = useT();
   const now = useNow();
-  if (share.used === null) return <>{share.reached ? t.cards.limitUntil(null) : t.subs.noReading}</>;
+  if (share.used === null) return share.reached ? <span className="limit-held">{t.cards.limitUntil(null)}</span> : <>{t.subs.noReading}</>;
   const used = <><bdi dir="ltr">{`${percent(share.used)}%`}</bdi> {t.cards.used}</>;
   return share.readAt ? <Phrase words={t.subs.usedAgo} values={[used, <Age at={share.readAt} now={now} />]} /> : used;
 }
 
+/* The marks of that bar: those of its share, and pink while the plan or its group is at its limit, though the share it
+   last read is lower (#2347). */
+const shareMark = (used: number, reached: boolean) => (reached ? ' max' : fullness(used));
+
 /* The bar of the list and the plan's card, with how much is used. */
-function ShareBar({ used }: { used: number | null }) {
+function ShareBar({ share: { used, reached } }: { share: PlanShare }) {
   if (used === null) return null;
   const pct = percent(used);
   return (
-    <span className={`bar${fullness(used)}`} data-testid="world-sub-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+    <span className={`bar${shareMark(used, reached)}`} data-testid="world-sub-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
       <i style={{ width: `${pct}%` }} />
     </span>
   );
@@ -325,7 +329,7 @@ function HeldNote({ share, resetsAt }: { share: PlanShare; resetsAt: string | nu
   const now = useNow();
   if (!share.reached || share.used === null || share.used >= 1) return null;
   const said = untilReset(t, language, resetsAt, now, left => t.subs.limitReached(left));
-  return <p className="muted" title={said.title}>{said.words}</p>;
+  return <p className="limit-held" title={said.title}>{said.words}</p>;
 }
 
 /* What the plan has used, in the one measure of the list and the plan's card: the share of the window that speaks for it,
@@ -340,7 +344,7 @@ function PlanShareSection({ subscription, share }: { subscription: WorldLiveSubs
       <div className="world-metric-row">
         <span><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{share.group ?? t.subs.limits}</bdi>, words]} /></span>
       </div>
-      <ShareBar used={share.used} />
+      <ShareBar share={share} />
       <HeldNote share={share} resetsAt={subscription?.resetsAt ?? null} />
     </section>
   );
