@@ -346,6 +346,8 @@ export class Keeper {
   private doors: http.Server[] = [];
   /* A word that cannot be written is said once in the log, not once a second. */
   private wordFails = false;
+  /* What takes the uploads of machines that stopped holding the data, once the peer link is up. */
+  private uploadTaker: UploadTaker | null = null;
   private readonly listener: LinkListener;
   private tunnel: TunnelKeeper | null = null;
   /* What keeper.json says the listener holds. Null until the first read of the link. */
@@ -479,6 +481,7 @@ export class Keeper {
           found: () => hostFound(opts.config.controlDir),
           ownerKey: opts.config.ownerKey,
           backups: () => (this.backups ? { ageKey: this.backups.ageRecipient(), heldBackups: this.backups.reported() } : null),
+          controlDir: opts.config.controlDir,
         })
       : null;
     /* The server's own keeper takes its app's word while it holds no key of its owner: the database is its own. */
@@ -904,10 +907,12 @@ export class Keeper {
   private uploads(): UploadTaker {
     const taker = new UploadTaker({
       controlDir: this.opts.config.controlDir,
+      build: this.opts.config.commit,
       allowed: () => (this.mode() === 'lead' ? (this.peers?.current()?.uploads ?? []) : []),
       log: this.opts.log,
     });
     taker.start();
+    this.uploadTaker = taker;
     return taker;
   }
 
@@ -1017,6 +1022,7 @@ export class Keeper {
     try {
       const mode = this.taking ? 'off' : this.mode();
       if (mode === 'lead') this.relayUp = null;
+      const failed = this.uploadTaker?.failed() ?? [];
       writeKeeperState(dir, {
         mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
         ...(mode === 'read' && this.mayRejoin() ? { rejoin: true } : {}),
@@ -1024,6 +1030,8 @@ export class Keeper {
         ...(this.relayUp === false ? { internet: false } : {}),
         /* How fast this machine sent to each of the others at its best in the last day, for the server order. */
         throughput: this.throughput.best(Date.now()),
+        /* What it could not load of what machines gave back, for their cards. */
+        ...(failed.length ? { uploads: failed } : {}),
       });
       this.wordFails = false;
     } catch (err) {

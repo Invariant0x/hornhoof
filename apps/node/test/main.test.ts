@@ -23,7 +23,7 @@ import { TerminalHost, type TermJob } from '../src/terminal/host.js';
 import { StreamMask } from '../src/terminal/mask.js';
 import { claudeProgram } from '../src/providers/claude-terminal.js';
 import { Tmux } from '../src/terminal/tmux.js';
-import type { ProviderAdapter, RunInput } from '../src/runner.js';
+import { ProgramNotStarted, type ProviderAdapter, type RunInput } from '../src/runner.js';
 import { isRemoved, writeState } from '../src/state.js';
 import type { runTests } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
@@ -1494,6 +1494,27 @@ describe('runNode', () => {
     await vi.advanceTimersByTimeAsync(40);
     await server.wait(() => server.received.some(m => m.type === 'status' && m.workError === null));
     expect(lines).toContain('This machine writes its work folder again and takes turns.');
+  });
+
+  /* agy cannot read its own files once another user owns them: its turn ends before agy starts, and the node says why, which
+     opens a case for Operations on Hornhoof (#2207). */
+  it('ends a turn before its program starts when the program cannot use its own files, and says why as its work error', async () => {
+    const server = await fakeServer();
+    const dir = nodeDir(server.url);
+    const foreign = 'Antigravity CLI cannot read its own files, which belong to another user than the agents\' user 1000: /data/home/.gemini/antigravity-cli/jetski_state.pbtxt.';
+    const ran: string[] = [];
+    const own: ProviderAdapter = { ...adapter, run: async input => { ran.push(input.prompt); return adapter.run(input); } };
+    fakeRounds();
+    const node = await runNode({ dir, adapter: own, log: () => {}, checkWork: async () => foreign, startCheck: () => { throw new ProgramNotStarted(foreign); }, loadMs: 40 });
+    onTestFinished(() => node.stop());
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+
+    server.send({ type: 'job.run', jobId: 'j-agy', subscriptionId: 's1', provider: 'antigravity', prompt: 'hello', sessionId: null, model: null, timeoutMs: NO_LIMIT, secret: null, instructions: null, toolToken: null, workspace: { key: 'a1', repo: null } });
+    await server.wait(() => server.received.some(m => m.type === 'job.done' && m.jobId === 'j-agy'));
+    const done = server.received.findIndex(m => m.type === 'job.done' && m.jobId === 'j-agy');
+    expect(server.received[done]).toMatchObject({ ok: false, unstarted: true, tail: expect.stringContaining('jetski_state.pbtxt') });
+    expect(server.received.slice(0, done).findLast(m => m.type === 'status')).toMatchObject({ workError: foreign });
+    expect(ran).toEqual([]);
   });
 
   it('checks Playwright Chromium before greeting Hornhoof, logs and reports a named failure, and clears it once healthy', async () => {

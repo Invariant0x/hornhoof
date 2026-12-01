@@ -29,6 +29,13 @@ vi.mock('../src/browser.js', async importOriginal => {
   return { ...original, startupBrowserCheck: async () => null };
 });
 
+/* What loginUser answers, when a test sets it: as a docker exec that came without a power of the running node. */
+const loginAs = vi.hoisted(() => ({ answer: null as import('../src/isolation.js').LoginUser | null }));
+vi.mock('../src/isolation.js', async importOriginal => {
+  const original = await importOriginal<typeof import('../src/isolation.js')>();
+  return { ...original, loginUser: (...args: Parameters<typeof original.loginUser>) => loginAs.answer ?? original.loginUser(...args) };
+});
+
 const FAKES = fileURLToPath(new URL('./fakes/', import.meta.url));
 const SERVER = 'https://hornhoof.example.test';
 const KEY = 'node-key-0123456789abcdef';
@@ -358,6 +365,30 @@ describe("a plan whose program asks for a first setup on its machine", () => {
   it('is left out of the sign-in once passed', async () => {
     passed();
     expect(await run(['login'])).toMatchObject({ code: 0, out: 'Logged in.\n' });
+  });
+
+  /* agy run as root would leave its files in the agents' home to root, where the agents' user then cannot read them. */
+  describe('from a root that may not run agy as the user who owns its home', () => {
+    const REFUSED = 'This runs as root without SETUID and SETGID.';
+    const marker = () => join(data, 'agy-started');
+    beforeEach(() => {
+      loginAs.answer = { refused: REFUSED };
+      onTestFinished(() => { loginAs.answer = null; });
+      rmSync(join(bin, 'agy'));
+      writeFileSync(join(bin, 'agy'), `#!/bin/sh\ntouch '${marker()}'\n`);
+      chmodSync(join(bin, 'agy'), 0o755);
+    });
+
+    it('refuses the sign-in and its first setup with the reason, and starts no agy', async () => {
+      const res = await run(['login']);
+      expect(res).toMatchObject({ code: 1, err: `${REFUSED}\n` });
+      expect(existsSync(marker())).toBe(false);
+    });
+
+    it('says so for the status, and starts no agy to look', async () => {
+      expect((await run(['status'])).out).toBe('cannot_switch_user\n');
+      expect(existsSync(marker())).toBe(false);
+    });
   });
 
   /* As the node does not hold a plan for a setup it cannot see, while the sign-in says why it cannot finish it. */

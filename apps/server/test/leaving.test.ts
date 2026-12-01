@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { COPY_STATE } from '../src/modules/keeper/copy.js';
 import { Leaving } from '../src/modules/keeper/leave.js';
@@ -18,7 +19,8 @@ function stand() {
   const controlDir = folder();
   const dir = folder();
   const lines: string[] = [];
-  const state = { now: 0, halts: 0, haltFails: false, answer: 201 as number | Error, puts: [] as { id: string; bytes: string; length: number }[], server: 'https://acme.hornhoof.test' as string | null };
+  /* What the leader answers an offer with: a status, a status with a body, or a failure to reach it. */
+  const state = { now: 0, halts: 0, haltFails: false, answer: 201 as number | { status: number; body: Readable } | Error, puts: [] as { id: string; bytes: string; length: number }[], server: 'https://acme.hornhoof.test' as string | null };
   const leaving = new Leaving({
     controlDir,
     dir,
@@ -29,7 +31,7 @@ function stand() {
     put: async (id, file, length) => {
       state.puts.push({ id, bytes: readFileSync(file, 'utf8'), length });
       if (state.answer instanceof Error) throw state.answer;
-      return state.answer;
+      return typeof state.answer === 'number' ? { status: state.answer } : state.answer;
     },
     server: () => state.server,
     log: line => lines.push(line),
@@ -103,6 +105,63 @@ describe('the keeper of a machine that stops holding the data', () => {
     /* The leader lost that database before it read it: the machine is asked again, and makes a new upload. */
     await s.leaving.step('waiting');
     expect(s.asked()).not.toBe(id);
+  });
+
+  it('says why it stops holding the data as the leader says it, and claims no reason the leader did not give', async () => {
+    const said = async (why?: 'scope' | 'ranked') => {
+      const s = stand();
+      await s.leaving.step('waiting', why);
+      return s.lines;
+    };
+    expect(await said('scope')).toEqual(["This machine's owner does not see the whole company any more: its copy stops, and what it holds goes to the company server."]);
+    expect(await said('ranked')).toEqual(["The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server."]);
+    expect(await said()).toEqual(["This machine holds the company's data no more: its copy stops, and what it holds goes to the company server."]);
+  });
+
+  it('offers the upload it made again after a restart, and asks the updater for no other', async () => {
+    const s = stand();
+    await s.leaving.step('waiting');
+    const id = s.updater();
+    s.state.answer = new Error('the stream to the leader stopped moving');
+    await s.leaving.step('waiting');
+    /* The keeper starts again: the same upload is offered from the start, and nothing new is packed. */
+    const put = async (upload: string, file: string, length: number) => {
+      s.state.puts.push({ id: upload, bytes: readFileSync(file, 'utf8'), length });
+      return { status: 201 };
+    };
+    const again = new Leaving({ controlDir: s.controlDir, dir: s.dir, halt: async () => undefined, put, log: () => undefined, clock: () => s.state.now });
+    await again.step('waiting');
+    expect(s.state.puts.map(put => put.id)).toEqual([id, id]);
+    expect([s.asked(), s.uploads()]).toEqual([null, [`${id}.done`, `${id}.tar.gz`]]);
+  });
+
+  it('keeps what it holds and says why, once the leader could not load it on the build it runs, and offers it again only much later', async () => {
+    const s = stand();
+    await s.leaving.step('waiting');
+    const id = s.updater();
+    const refused = (why: string) => ({ status: 422, body: Readable.from([JSON.stringify({ why })]) });
+    s.state.answer = refused('schema');
+    await s.leaving.step('waiting');
+    /* The leader took it before and could not load it: the machine says why in its words, keeps the file and asks for no other. */
+    expect(s.lines.at(-1)).toBe(
+      "The company server could not load what this machine held: its tables have a column the company server's tables have no more, as they are of an older version. The upload stays here, and is offered again until a build of the company server loads it.",
+    );
+    expect([s.uploads(), s.asked()]).toEqual([[`${id}.done`, `${id}.tar.gz`], null]);
+    /* Not a minute later, as for a leader that is busy: only as long after as after an upload it took. */
+    s.later(UPLOAD_AGAIN_MS);
+    await s.leaving.step('waiting');
+    expect(s.state.puts).toHaveLength(1);
+    s.later(RETRY_UPLOAD_MS);
+    s.state.answer = refused('schema');
+    await s.leaving.step('waiting');
+    expect(s.state.puts).toHaveLength(2);
+    expect(s.lines.filter(line => line.startsWith('The company server could not load'))).toHaveLength(1);
+    /* A word it does not know is said as a load that failed, and claims no reason. */
+    s.later(RETRY_UPLOAD_MS);
+    s.state.answer = refused('the moon');
+    await s.leaving.step('waiting');
+    expect(s.lines.at(-1)).toBe('The company server could not load what this machine held: its load failed. The upload stays here, and is offered again until a build of the company server loads it.');
+    expect([s.uploads(), s.asked(), s.state.puts.length]).toEqual([[`${id}.done`, `${id}.tar.gz`], null, 3]);
   });
 
   it('asks again for an upload the updater could not make', async () => {
