@@ -210,13 +210,20 @@ async function openProductMap(
   await page.route('**/api/org', route => route.fulfill({ json: { ...org, company: { ...ME.company, theme: opts.theme } } }));
   await page.route('**/api/world/state', route => route.fulfill({ json: worldState }));
   await page.route('**/api/version', route => route.fulfill({ json: VERSION }));
+  /* Two decisions of the viewer's own, which the Tasks tab counts: the navigation counts what is assigned to the one who
+     looks, not every open request of the company. */
+  const proposal = (id: string) => ({
+    id, kind: 'staff', agent: { id: 'agent-1', name: 'Orchestrator' }, brief: 'Hire a backend engineer.', department: null,
+    at: '2026-11-22T09:00:00.000Z', ownerPersonId: ME.person.id, canAnswer: true,
+    items: [{ role: 'DEV-BE', name: 'Backend engineer', product: null, model: '', subscription: 's-claude', skills: [] }],
+  });
   await page.route('**/api/requests', route =>
     route.fulfill({
       json: {
         requests: [],
-        proposals: [],
+        proposals: [proposal('prop-1'), proposal('prop-2')],
         machineAccess: [],
-        counts: { byPerson: {}, byAgent: {}, total: 2 },
+        counts: { byPerson: { [ME.person.id]: 2 }, byAgent: {}, total: 2 },
       },
     }),
   );
