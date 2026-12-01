@@ -159,6 +159,13 @@ async function intoPatch(ctx: Reader, task: Task, target: TurnTarget, candidate:
   return { turn: patch.turn, joining: null, patch, integration: { branch: target.repo.branch, commit: input.integrationCommit, approval: patch.release.approvalRequestId, autoProof: null, observedAt: new Date().toISOString(), release: patch.release.id } };
 }
 
+/* Asked again inside the write: the turn the result was read into is still open, and the record of the patch that brought it
+   still stands. */
+async function requireStillBrought(tx: Tx, task: Task, commit: string, joining: IntegrationTarget['turn'], patch: Patched | null): Promise<void> {
+  if (joining) await requireSameTurn(tx, task, joining, commit);
+  if (patch) await requirePatchStands(tx, patch);
+}
+
 async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput) {
   if (!ctx.config || !ctx.readCommit) throw refuse(409, 'repo_invalid', 'The repository integration cannot be verified.');
   const target = await integrationTarget(ctx, task);
@@ -189,8 +196,7 @@ export async function acceptCandidate(ctx: Reader, task: Task, route: Route, age
   const row = await move(ctx, task, { status: 'done', assigneeAgentId: null, closedAt: new Date(), silent: 0, ...(turn ? { turnId: turn.id } : {}) }, {
     kind: 'report', actor: { agentId }, text: summary, data: { done: true, acceptedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, integration } }, returned: true,
   }, async tx => {
-    if (joining) await requireSameTurn(tx, task, joining, candidate.commit);
-    if (patch) await requirePatchStands(tx, patch);
+    await requireStillBrought(tx, task, candidate.commit, joining, patch);
     await requireTaskHead({ db: tx }, task, agentId);
     await requireAuthorReviewSkip({ db: tx, config: ctx.config }, task, route, candidate);
     await requireTestsReport(tx, task, route, candidate);

@@ -269,16 +269,24 @@ export async function recordPatchRelease(ctx: PatchReader, agentId: string, comp
   return patchView(place, await keepPatch(ctx, at, place, ci, results, agentId));
 }
 
+/* The department's repository with its open turn, and the version the package.json of the commit names there; none where
+   either could not be read. */
+async function versionAt(ctx: PatchReader, task: Asker, commit: string) {
+  const at = await openRelease(ctx, task);
+  if (!at) return null;
+  const read = await ctx.readRepoFile?.(at.repo, 'package.json', commit, 10_000);
+  const version = read && !('problem' in read) ? versionNamed(read.text) : null;
+  return typeof version === 'string' ? { at, version } : null;
+}
+
 /* What a patch asks a person to approve, as the card of its commit names it: its merges no checked candidate brought. None
    where the commit is no patch of the department's last release on the branch release-X.N.k its package.json names, and where
    it brings what no approval lets in, which release_turn refuses whatever a person says. */
 async function uncheckedInPatch(ctx: PatchReader, task: Asker, commit: string): Promise<UncheckedItem[] | null> {
-  const at = await openRelease(ctx, task);
-  const read = at ? await ctx.readRepoFile?.(at.repo, 'package.json', commit, 10_000) : null;
-  const version = read && !('problem' in read) ? versionNamed(read.text) : null;
-  if (!at || typeof version !== 'string') return null;
+  const found = await versionAt(ctx, task, commit);
+  if (!found) return null;
   try {
-    const place = await patchPlace(ctx, task.companyId, at, { commit, branch: `release-${version}` });
+    const place = await patchPlace(ctx, task.companyId, found.at, { commit, branch: `release-${found.version}` });
     return (await patchWork(ctx, place, commit)).uncovered;
   } catch (error) {
     if ((error instanceof ApiError && error.status === 409) || error instanceof BranchProofUnavailable) return null;

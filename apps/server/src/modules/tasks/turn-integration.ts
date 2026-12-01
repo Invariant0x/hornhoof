@@ -237,6 +237,14 @@ const approvalStands = (tx: Tx, turn: Turn, record: Release, taskId: string, req
   ? exactCommitApproval(tx, turn.companyId, taskId, record.commit, requestId)
   : commitApprovalNaming(tx, turn.companyId, taskId, record.commit, record.uncovered, requestId);
 
+/* The autonomous release a record relied on still stands: the department keeps it on, its entry names the commit and each
+   checker of what it brings is at work. */
+async function autonomyStands(tx: Tx, turn: Turn, record: Release, entryId: string): Promise<boolean> {
+  const [department] = await tx.select({ on: departments.autonomousRelease }).from(departments).where(eq(departments.id, turn.departmentId!)).for('share');
+  const [entry] = await tx.select(idOnly(autonomousReleases)).from(autonomousReleases).where(and(eq(autonomousReleases.id, entryId), eq(autonomousReleases.commitSha, record.commit)));
+  return !!department?.on && !!entry && (await liveCheckers(tx, record.tasks)) !== null;
+}
+
 /* The approval the record relied on still stands. A record never stands or falls by a run of Hornhoof's machines or by the
    repository's CI read again: what the host said of the commit was read as the release was recorded. A record that kept
    neither a CI result nor a run is none. A release recorded without approval still follows the department's commit rule. */
@@ -245,9 +253,7 @@ export async function recordStands(tx: Tx, turn: Turn, record: Release): Promise
   if (record.approvalRequestId) return Boolean(record.taskId && await approvalStands(tx, turn, record, record.taskId, record.approvalRequestId));
   if (!record.autonomousReleaseId) return !(await commitApprovalRequired(tx, turn.companyId, turn.departmentId, true));
   if (!record.covered) return false;
-  const [department] = await tx.select({ on: departments.autonomousRelease }).from(departments).where(eq(departments.id, turn.departmentId!)).for('share');
-  const [entry] = await tx.select(idOnly(autonomousReleases)).from(autonomousReleases).where(and(eq(autonomousReleases.id, record.autonomousReleaseId), eq(autonomousReleases.commitSha, record.commit)));
-  return !!department?.on && !!entry && (await liveCheckers(tx, record.tasks)) !== null;
+  return autonomyStands(tx, turn, record, record.autonomousReleaseId);
 }
 
 
