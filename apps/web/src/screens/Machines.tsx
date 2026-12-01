@@ -20,6 +20,7 @@ import { HeldTable, SortTable, type TableColumn } from '../ui/SortTable';
 import type { TableSearch } from '../ui/TableTools';
 import { clock, planStateOnMachine, subName } from '../ui/subscription';
 import { MachineAccessBlock } from '../ui/MachineAccessBlock';
+import { LimitSaid } from '../ui/PlanLimits';
 import { useNow } from '../ui/reset';
 import { MachineConnections } from '../ui/MachineConnections';
 import { ProgramVersions } from '../ui/ProgramVersions';
@@ -217,8 +218,8 @@ function LoadLine({ row }: { row: MachineRow }) {
 function MachinePlan({ plan, sub, online, now }: { plan: MachineView['plans'][number]; sub: SubView | undefined; online: boolean; now: number }) {
   const t = useT();
   const { language } = useLanguage();
-  const state = planStateOnMachine(t, language, { ...plan, online: online && plan.online }, sub?.limits ?? null, now, sub?.limitsUpdatedAt);
-  return <li><ProviderMark provider={plan.provider} /><span className="nm"><b>{sub ? subName(t, sub) : PROVIDER_NAMES[plan.provider]}{sub?.tier && <> <small>{sub.tier}</small></>}</b><small>{[sub?.owner.name, state].filter(Boolean).join(', ')}</small></span></li>;
+  const state = planStateOnMachine(t, language, { ...plan, online: online && plan.online }, sub, now);
+  return <li><ProviderMark provider={plan.provider} /><span className="nm"><b>{sub ? subName(t, sub) : PROVIDER_NAMES[plan.provider]}{sub?.tier && <> <small>{sub.tier}</small></>}</b><small><LimitSaid owner={sub?.owner.name} said={state} /></small></span></li>;
 }
 
 function PlansOnMachine({ row, subs }: { row: MachineRow; subs: SubView[] }) {

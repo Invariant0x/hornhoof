@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 import { LOCALE_IDS, say, type Texts } from './locales.js';
-import { currentLimits, type Limits, type ProviderId } from './index.js';
+import { currentLimits, limitState, limitsStale, type LimitGroup, type Limits, type PlanReading, type ProviderId } from './index.js';
 
 export const MAX_AGENT_LEVEL = 30;
 export const STATUE_TASKS_PER_STAGE = 100;
@@ -471,45 +471,33 @@ export function goalMonumentProgress(input: GoalMonumentInput, maxStage = 10): G
   return { progress, stage, maxStage: cap, reached: false, celebrating: false };
 }
 
-/* Computes supply building fullness (0..1) from a subscription's live remaining limit. */
+type SupplyReading = Readonly<PlanReading & { limitsUpdatedAt: string | Date | null }>;
+
+/* The windows still open of the part of a plan that speaks for it: of the whole plan, or of the model group shown. */
+function shownWindows(plan: SupplyReading, group: LimitGroup | null, now: number): Limits['windows'] {
+  const live = currentLimits(plan.limits, plan.limitsUpdatedAt, now);
+  const part = group ? live?.groups?.[plan.limits!.groups!.indexOf(group)] : live;
+  return part?.windows ?? [];
+}
+
+/* Computes supply building fullness (0..1) from a subscription's live remaining limit, as limitState shows the plan. */
 export function subscriptionFullness(
-  sub: Readonly<{ status: string; limits: Limits | null; limitsUpdatedAt: string | Date | null }>,
+  sub: SupplyReading & { readonly status: string },
   now = Date.now(),
 ): SubscriptionFullnessResult {
   if (sub.status !== 'ready') {
     return { fullness: 0, exhausted: true, active: false };
   }
-  const live = currentLimits(sub.limits, sub.limitsUpdatedAt, now);
-  if (!live) {
-    return { fullness: 1, exhausted: false, active: true };
-  }
-  if (live.status === 'rejected') {
+  const state = limitState(sub, now);
+  if (state.reached) {
     return { fullness: 0, exhausted: true, active: true };
   }
-  const utils: number[] = [];
-  for (const w of live.windows) {
-    if (typeof w.utilization === 'number' && Number.isFinite(w.utilization)) {
-      utils.push(clamp(w.utilization, 0, 1));
-    }
-  }
-  if (live.groups) {
-    for (const g of live.groups) {
-      if (g.status === 'rejected') {
-        utils.push(1);
-      } else {
-        for (const w of g.windows) {
-          if (typeof w.utilization === 'number' && Number.isFinite(w.utilization)) {
-            utils.push(clamp(w.utilization, 0, 1));
-          }
-        }
-      }
-    }
-  }
+  const utils = shownWindows(sub, state.group, now).flatMap(w =>
+    typeof w.utilization === 'number' && Number.isFinite(w.utilization) ? [clamp(w.utilization, 0, 1)] : []);
   if (utils.length === 0) {
     return { fullness: 1, exhausted: false, active: true };
   }
-  const maxUsed = Math.max(...utils);
-  const fullness = Math.round(clamp(1 - maxUsed, 0, 1) * 1000) / 1000;
+  const fullness = Math.round(clamp(1 - Math.max(...utils), 0, 1) * 1000) / 1000;
   return {
     fullness,
     exhausted: fullness <= 0.001,
@@ -517,32 +505,47 @@ export function subscriptionFullness(
   };
 }
 
-/* Extracts the earliest future limit-window reset timestamp for a subscription (ISO string or null). */
-export function nextSubscriptionResetAt(
-  limits: Limits | null,
-  limitsUpdatedAt: string | Date | null,
-  now = Date.now(),
-): string | null {
-  const live = currentLimits(limits, limitsUpdatedAt, now);
-  if (!live) return null;
-  let earliestMs = Infinity;
-  let earliestIso: string | null = null;
-  const consider = (resetsAt: string | null) => {
-    if (!resetsAt) return;
-    const ms = Date.parse(resetsAt);
-    if (!Number.isFinite(ms) || ms <= now) return;
-    if (ms < earliestMs) {
-      earliestMs = ms;
-      earliestIso = resetsAt;
-    }
-  };
-  for (const w of live.windows) consider(w.resetsAt);
-  if (live.groups) {
-    for (const g of live.groups) {
-      for (const w of g.windows) consider(w.resetsAt);
-    }
-  }
-  return earliestIso;
+type Window = Limits['windows'][number];
+
+const resetTime = (w: Window): number => (w.resetsAt ? Date.parse(w.resetsAt) : Number.MAX_SAFE_INTEGER);
+
+/* The window that speaks for these: the fullest, else, where none has a share, the first to start over. */
+const speaking = (windows: Limits['windows']): Window | null =>
+  [...windows].sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1) || resetTime(a) - resetTime(b))[0] ?? null;
+
+/* When a plan fills again (ISO string or null): the end of its limit while it is at it, else the reset of the window that
+   speaks for its shown part, where that window is still open. */
+export function nextSubscriptionResetAt(plan: SupplyReading, now = Date.now()): string | null {
+  const state = limitState(plan, now);
+  if (state.reached) return state.resetsAt;
+  return speaking(shownWindows(plan, state.group, now))?.resetsAt ?? null;
+}
+
+/* What a plan has used, as its card on the map says it: the model group it speaks for, none for a plan with one limit;
+   the share of that part's fullest window as the list and the plan's card show it; whether the plan or the group is at
+   its limit; and when the share was read, where it is no longer current. */
+export type PlanShare = Readonly<{ group: string | null; used: number | null; reached: boolean; readAt: string | null }>;
+
+/* When a window's share is the last one read rather than the current one: the reading is old, or the window started over
+   since. */
+function oldReading(at: string | Date | null, read: Window, now: number): string | null {
+  const over = read.resetsAt !== null && Date.parse(read.resetsAt) <= now;
+  return at && (over || limitsStale(at, now)) ? new Date(at).toISOString() : null;
+}
+
+type SharedPlan = SupplyReading & { readonly status: string; readonly kind: string };
+
+/* Whether a plan's card shows limits: the plan works, is paid as a plan and has told of them. */
+const showsLimits = (plan: SharedPlan): boolean => plan.status === 'ready' && plan.kind === 'personal' && plan.limits !== null;
+
+/* The share of a plan that works and keeps limits; an API key and a plan that does not work have none. */
+export function subscriptionShare(plan: SharedPlan, now = Date.now()): PlanShare {
+  if (!showsLimits(plan)) return { group: null, used: null, reached: false, readAt: null };
+  const { group, reached } = limitState(plan, now);
+  const fullest = speaking((group ?? plan.limits!).windows);
+  const said = { group: group?.name ?? null, reached };
+  if (!fullest) return { ...said, used: null, readAt: null };
+  return { ...said, used: fullest.utilization, readAt: oldReading(plan.limitsUpdatedAt, fullest, now) };
 }
 
 /* Sizes a machine's district hub building from its reported CPU cores and RAM bytes. */
@@ -668,6 +671,10 @@ export type WorldLiveSubscription = Readonly<{
   exhausted: boolean;
   active: boolean;
   resetsAt?: string | null;
+  /* What the plan has used, as its card says it. */
+  share?: PlanShare;
+  /* The employees of the plan, those its card lists. */
+  agents?: readonly Readonly<{ id: string; name: string }>[];
 }>;
 
 export type WorldLiveChildGoal = Readonly<{
