@@ -162,6 +162,23 @@ describe('one-shot calls', () => {
     expect(run.prompt).toContain('a fresh clone of https://github.com/acme/shop.git at branch task-1, in ./shop');
   });
 
+  it('tell the node a call only reads, for a clone of the folders its branch changed, and tell the call how to read the rest', async () => {
+    const c = await company();
+    const mac = await c.machine(c.ceo, 'dev-mac');
+    const call = await callerOn(c, c.bruno, mac);
+    expect((await call('start_calls', { brief: 'Review the change.', branch: 'task-1', read: true })).error).toBe(false);
+    const reading = await nextOf(mac.node, 'job.run');
+    expect(reading.workspace).toMatchObject({ key: reading.jobId, read: true, repo: { branch: 'task-1' } });
+    expect(reading.prompt).toContain('git show <revision>:<path>');
+    /* Without a branch there is no clone to read, and a call that writes gets a whole clone. */
+    await call('start_calls', { brief: 'Name the product.', read: true });
+    await call('start_calls', { brief: 'Fix the test.', branch: 'task-1' });
+    const [empty, writing] = [await nextOf(mac.node, 'job.run'), await nextOf(mac.node, 'job.run')];
+    expect(empty.workspace ?? null).toBe(null);
+    expect(writing.workspace?.read).toBeUndefined();
+    expect(writing.prompt).not.toContain('git show <revision>:<path>');
+  });
+
   it('ask each call for a verdict, then hand every answer to one judge call, and wake the caller with its verdict', async () => {
     const c = await company();
     const mac = await c.machine(c.ceo, 'dev-mac');

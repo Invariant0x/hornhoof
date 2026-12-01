@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { repoFolder, type Workspace } from '@hornhoof/protocol';
 import { ownFs, type AgentFs } from './agent-fs.js';
 import { folderBytes } from './disk/clean.js';
@@ -158,9 +158,23 @@ export type CallRepoOptions = {
   signal: AbortSignal;
   log: (line: string) => void;
   retryPauseMs?: number;
+  /* The call only reads the code and the diff of its branch (#2332): its clone holds only the folders the branch changed. */
+  read?: boolean;
 };
 
 type Preparing = Required<Omit<CallRepoOptions, 'mirrors'>> & { workDir: string; repo: Repo; owner: Owner; path: string; mirror: Mirror };
+
+/* git in a call's clone. */
+type CloneRun = (args: string[], cwd: string) => Promise<string>;
+
+/* A reading call's clone holds only the folders its branch changed against the host's default branch, and the files at its
+   top; git shows every other file of every revision. What the branch changed cannot be told: the top only. */
+async function readingOnly(run: CloneRun, target: string): Promise<void> {
+  const base = await run(['merge-base', 'refs/remotes/origin/HEAD', 'HEAD'], target).catch(() => '');
+  const changed = base ? await run(['diff', '--name-only', '-z', base, 'HEAD', '--'], target).catch(() => '') : '';
+  const folders = [...new Set(changed.split('\0').filter(Boolean).map(path => dirname(path)).filter(folder => folder !== '.'))];
+  await run(['sparse-checkout', 'set', '--cone', '--', ...folders], target);
+}
 
 /* What a killed git left half downloaded takes room for nothing. */
 async function dropHalfDownloads(path: string, fs: AgentFs): Promise<void> {
@@ -243,6 +257,7 @@ async function cloneFromMirror(preparing: Preparing, target: string): Promise<vo
     });
     /* The files come out of a clone already pointed at its host, with the way to reach it: a filter may get files there. */
     await run(['remote', 'set-url', 'origin', repo.url], target);
+    if (preparing.read) await readingOnly(run, target);
     await run(['checkout', '--progress', '--force', 'HEAD', '--'], target, gitEnv(repo));
   }, {
     signal, log, pauseMs: preparing.retryPauseMs,
@@ -257,17 +272,18 @@ async function cloneFromMirror(preparing: Preparing, target: string): Promise<vo
 
 /* The repository of a one-shot call, in its folder: cloned from the node's mirror, which was brought up to date after the
    call came, then pointed at its host as any clone of the node's. Returns what the program needs to reach the host. */
-export async function prepareCallRepo(workDir: string, repo: Repo, owner: Owner, { mirrors: root, jobId, fs = ownFs, git = realGit, signal, log, retryPauseMs = RETRY_PAUSE_MS }: CallRepoOptions): Promise<Record<string, string>> {
+export async function prepareCallRepo(workDir: string, repo: Repo, owner: Owner, { mirrors: root, jobId, fs = ownFs, git = realGit, signal, log, retryPauseMs = RETRY_PAUSE_MS, read = false }: CallRepoOptions): Promise<Record<string, string>> {
   const target = join(workDir, repoFolder(repo.url));
   const pointed = () => prepareRepo(workDir, repo, owner, git, signal);
   if (existsSync(target)) return pointed();
   if (!root) {
     const env = await twice(pointed, { signal, log, pauseMs: retryPauseMs, clear: () => fs.remove(target) });
+    if (read) await readingOnly((args, cwd) => git(args, { cwd, user: owner.user, env: gitRunEnv(owner, gitEnv({ url: repo.url, token: '' }), workDir), signal }), target);
     await markCloned(target, workDir, repo, owner, git, signal);
     return env;
   }
   const path = mirrorPath(root, repo.url);
-  const preparing: Preparing = { workDir, repo, owner, path, mirror: mirrorAt(path), jobId, fs, git, signal, log, retryPauseMs };
+  const preparing: Preparing = { workDir, repo, owner, path, mirror: mirrorAt(path), jobId, fs, git, signal, log, retryPauseMs, read };
   await download(preparing);
   await cloneFromMirror(preparing, target);
   await markCloned(target, workDir, repo, owner, git, signal);
