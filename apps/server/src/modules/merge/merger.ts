@@ -103,6 +103,19 @@ export class Merger {
     return Boolean(row);
   }
 
+  /* Before the kept merge commits, a restored queue may still contain messages already delivered on the old database. */
+  async holdsTelegram(): Promise<boolean> {
+    if (!this.ctx.restores.ready() || readRestoreStatus(this.ctx.config.controlDir)?.state === 'running') return true;
+    const [row] = await queryOf(this.ctx.db)(
+      `SELECT 1 FROM net.merges WHERE source LIKE 'kept:%' AND status = 'pending'
+       UNION ALL
+       SELECT 1 FROM (SELECT kept FROM net.restores ORDER BY at DESC LIMIT 1) r
+       WHERE r.kept IS NOT NULL AND NOT EXISTS (SELECT 1 FROM net.merges WHERE source = 'kept:' || r.kept)
+       LIMIT 1`,
+    );
+    return Boolean(row);
+  }
+
   /* A row for every database a restore set aside that has none yet. While a restore still runs nothing is told of the
      database it keeps: the updater says which one that is, and from when the restored one is, only when it is done. */
   async discover(): Promise<void> {
@@ -219,6 +232,7 @@ export class Merger {
     } catch (err) {
       this.ctx.log.warn({ error: loggable(err) }, 'Could not look at the merges. Trying again in a minute.');
     }
+    await this.ctx.telegram.resume();
     await this.parked();
   }
 

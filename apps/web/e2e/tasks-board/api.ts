@@ -60,6 +60,7 @@ const task = (title: string, place: { id: string; name: string } | null, extra: 
     parentId: null, waitsFor: [], createdAt: '2026-11-14T08:00:00.000Z', updatedAt: '2026-11-14T09:00:00.000Z',
     responsible: place === SALES ? MARIA : IVAN, goal: null, why: '', dueAt: null, pipelineId: null, pipelineStageId: null,
     time: { inStatusSince: '2026-11-14T08:00:00.000Z', workSeconds: 3600, waitsOn: [] }, ...extra,
+    turnId: extra.turn === null ? null : `u${extra.turn ?? 3}`,
   };
 };
 
@@ -199,7 +200,7 @@ export async function serveOutsideWork(page: Page) {
     grew = false;
     for (const x of TASKS) if (x.parentId && tree.has(x.parentId) && !tree.has(x.id)) { tree.add(x.id); grew = true; }
   }
-  const tasks = TASKS.map(x => (tree.has(x.id) ? { ...x, department: null, turn: null } : x));
+  const tasks = TASKS.map(x => (tree.has(x.id) ? { ...x, department: null, turn: null, turnId: null } : x));
   await page.route('**/api/**', route => {
     if (new URL(route.request().url()).pathname !== '/api/tasks') return route.fallback();
     return route.fulfill({ json: { tasks } });

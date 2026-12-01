@@ -119,9 +119,16 @@ function mutationFingerprints(prints: UnitFingerprint[], mutation: Awaited<Retur
   });
 }
 
-async function runtimeOutput(program: string, args: string[], context: CacheContext): Promise<string | null> {
+/* probeMs: how long one program may take to answer. cut: set once one was stopped at that limit, which tells nothing of
+   its runtime, as on a machine too busy to answer in time. */
+type RuntimeProbe = CacheContext & { probeMs?: number; cut?: boolean };
+async function runtimeOutput(program: string, args: string[], context: RuntimeProbe): Promise<string | null> {
   checkCacheContext(context);
-  return new Promise(resolve => execFile(program, args, { cwd: context.cacheRoot, env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: context.cacheRoot }, timeout: Math.max(1, Math.min(2000, context.deadline - Date.now())), signal: context.signal, maxBuffer: 16 * 1024 }, (error, stdout) => resolve(error ? null : stdout.trim())));
+  const timeout = Math.max(1, Math.min(context.probeMs ?? 2000, context.deadline - Date.now()));
+  return new Promise(resolve => execFile(program, args, { cwd: context.cacheRoot, env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: context.cacheRoot }, timeout, signal: context.signal, maxBuffer: 16 * 1024 }, (error, stdout) => {
+    if (error?.killed) context.cut = true;
+    resolve(error ? null : stdout.trim());
+  }));
 }
 let libcVersion: string | undefined;
 const libc = (): string => libcVersion ??= (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime ?? 'unknown';
@@ -130,18 +137,18 @@ function capability(id: string, version: string, build: unknown): RuntimeCapabil
   return { id, version, fingerprint: digest(JSON.stringify({ platform: process.platform, arch: process.arch, libc: libc(), build })),
     platform: { os: process.platform, arch: process.arch, libc: libc() === 'unknown' ? 'other' : 'glibc' } };
 }
-async function pythonRuntime(context: CacheContext): Promise<RuntimeCapability[]> {
+async function pythonRuntime(context: RuntimeProbe): Promise<RuntimeCapability[]> {
   const output = await runtimeOutput('/usr/bin/python3', ['-I', '-c', 'import json,sys,sysconfig;print(json.dumps({"version":".".join(map(str,sys.version_info[:3])),"build":sys.version,"abi":sysconfig.get_config_var("SOABI")}))'], context);
   if (!output) return [];
   const info = JSON.parse(output) as { version: string; build: string; abi: string };
   return [capability('python', info.version, info)];
 }
-async function postgresRuntime(context: CacheContext): Promise<RuntimeCapability[]> {
+async function postgresRuntime(context: RuntimeProbe): Promise<RuntimeCapability[]> {
   const output = await runtimeOutput('/usr/lib/postgresql/17/bin/postgres', ['--version'], context);
   const version = output && /PostgreSQL\)\s+(\d+(?:\.\d+){1,2})/.exec(output)?.[1];
   return version ? [capability('postgres', version, output)] : [];
 }
-export async function trustedTestRuntimes(context: CacheContext): Promise<RuntimeCapability[]> {
+export async function trustedTestRuntimes(context: RuntimeProbe): Promise<RuntimeCapability[]> {
   const npm = await runtimeOutput('/usr/local/bin/npm', ['--userconfig=/dev/null', '--globalconfig=/dev/null', '--version'], context);
   const node = capability('node', process.versions.node, { abi: process.versions, npm });
   const [python, postgres] = await Promise.all([pythonRuntime(context), postgresRuntime(context)]);
@@ -283,10 +290,47 @@ export function harnessVersion(description: EnvironmentDescription): string {
 }
 export const harnessPlatform = (): string => `${process.platform}-${process.arch}`;
 export type TestCapabilities = { testEnvironmentVersion?: 1; testRuntimes?: RuntimeCapability[]; testHarness?: 1 };
-export async function nodeTestCapabilities(dir: string, user: JobUser | null): Promise<TestCapabilities> {
+/* The machine's runtimes, or null when the list is not whole: a program stopped at its limit or a deadline that ran out
+   tells nothing of the runtimes it did not reach. */
+export async function probeTestRuntimes(context: CacheContext & { probeMs?: number }): Promise<RuntimeCapability[] | null> {
+  const probe: RuntimeProbe = { ...context, cut: false };
+  try {
+    const runtimes = await trustedTestRuntimes(probe);
+    return probe.cut ? null : runtimes;
+  } catch {
+    return null;
+  }
+}
+type RuntimeLimits = { deadlineMs: number; probeMs: number };
+/* The node starts with what its first look finds in the start's limits. A list that is not whole by then is looked for
+   again in the background, each look given longer than the last, until it is whole, and the node then tells Hornhoof.
+   Until then the node names no runtimes: Hornhoof sends it no part a runtime missing from a half list would fail, and a
+   description looks for its own. */
+export const RUNTIME_LOOKS = { start: { deadlineMs: 10_000, probeMs: 2_000 }, again: [{ deadlineMs: 60_000, probeMs: 20_000 }, { deadlineMs: 300_000, probeMs: 120_000 }], waitMs: [30_000, 120_000, 600_000] };
+export async function learnTestRuntimes(capabilities: TestCapabilities, probe: (limits: RuntimeLimits) => Promise<RuntimeCapability[] | null>, changed: () => void, looks = RUNTIME_LOOKS): Promise<void> {
+  const first = await probe(looks.start);
+  if (first) {
+    capabilities.testRuntimes = first;
+    return;
+  }
+  const lookAgain = (attempt: number) => {
+    setTimeout(() => {
+      const limits = looks.again[Math.min(attempt, looks.again.length - 1)]!;
+      void probe(limits).catch(() => null).then(runtimes => {
+        if (!runtimes) return lookAgain(attempt + 1);
+        capabilities.testRuntimes = runtimes;
+        changed();
+      });
+    }, looks.waitMs[Math.min(attempt, looks.waitMs.length - 1)]).unref();
+  };
+  lookAgain(0);
+}
+export async function nodeTestCapabilities(dir: string, user: JobUser | null, changed: () => void = () => {}): Promise<TestCapabilities> {
   if (!user || user.uid === 0 || user.uid === process.getuid?.()) return {};
   const cacheRoot = await privateCacheRoot(join(dir, 'cache'));
-  return { testEnvironmentVersion: 1, testHarness: 1, testRuntimes: await trustedTestRuntimes({ cacheRoot, signal: new AbortController().signal, deadline: Date.now() + 10_000, log: () => {} }) };
+  const capabilities: TestCapabilities = { testEnvironmentVersion: 1, testHarness: 1 };
+  await learnTestRuntimes(capabilities, limits => probeTestRuntimes({ cacheRoot, signal: new AbortController().signal, deadline: Date.now() + limits.deadlineMs, probeMs: limits.probeMs, log: () => {} }), changed);
+  return capabilities;
 }
 type TestRunMessage = Extract<ServerMessage, { type: 'tests.run' }>;
 type DescribeMessage = Extract<ServerMessage, { type: 'tests.describe' }>;

@@ -29,7 +29,7 @@ async function fixture() {
   return { app, db, run: run!, reply, stored, snapshot: { ...snapshot, description } };
 }
 
-/* The driver's recorded error when the 5 s limit ended run 116's reuse lookup. Drizzle keeps it as a cause. */
+/* The driver's recorded error when the 15 s limit ended run 116's reuse lookup. Drizzle keeps it as a cause. */
 const transactionTimeout = () => new Error('Failed query', { cause: Object.assign(new Error('terminating connection due to transaction timeout'), { code: '25P04', severity: 'FATAL' }) });
 
 function failQuery(match: RegExp, failure: Error) {
@@ -43,7 +43,7 @@ function failQuery(match: RegExp, failure: Error) {
 }
 
 it.each([
-  { error: transactionTimeout(), code: 'transaction_timeout', detail: 'The database ended the environment description lookup or save at its 5 s transaction limit.' },
+  { error: transactionTimeout(), code: 'transaction_timeout', detail: 'The database ended the environment description lookup or save at its 15 s transaction limit.' },
   { error: new Error('Internal write failure with private SQL'), code: 'save_failed', detail: 'The server could not prepare or save the environment description.' },
 ])('reports a failed save as $code and leaves no published description or parts', async ({ error, code, detail }) => {
   const f = await fixture();

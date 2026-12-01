@@ -18,6 +18,7 @@ import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, ru
 import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
 import { machineLoad, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
+import { agentBusy } from './disk/agent-folders.js';
 import { startDiskCare } from './disk/care.js';
 import { CallRoom } from './call-room.js';
 import { removalWatch } from './removal.js';
@@ -33,7 +34,7 @@ import { keyboardApk } from './phones/keyboard.js';
 import { CheckedInstalls } from './program-check.js';
 import { LOGIN_KEY, LoginTerminal, type LoginSetup } from './login.js';
 import { readSignedIn, SignInProgress, StepWatch, stepsFile } from './login-steps.js';
-import { dataDir, isRemoved, markRemoved, readState, rememberSession, writeState, type NodeState } from './state.js';
+import { atFront, dataDir, isRemoved, markRemoved, readState, rememberSession, writeState, type NodeState } from './state.js';
 import { waitUpdate } from './wait-update.js';
 import { SETUP_CHECK_MS, SetupWait } from './setup-wait.js';
 import { harnessRemote } from './test-harness.js';
@@ -220,6 +221,9 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
   return version > (known?.version ?? 0) ? { version, recipients, digest: digestOf(held) } : known;
 }
 
+/* The agent whose folder a job works in, or null for a job of none. */
+const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
+
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
 export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), machine = () => machineLoad({ dir }) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
   if (!builtin && isRemoved(dir)) {
@@ -228,7 +232,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   }
   /* How this node came up, the same in every hello of this run: Hornhoof tells from it why the turns it ran are gone. */
   const boot = bootFacts(Date.now(), uptime(), hostname());
-  const state = builtin ?? readState(dir);
+  const state = builtin ?? atFront(readState(dir));
   if (!state) throw new Error(`No node settings in ${dir}/node.json. Run the install command from Hornhoof again.`);
   /* The key Hornhoof seals this node's sign-ins to. */
   const keyPair = await nodeIdentity(dir);
@@ -258,7 +262,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   const holdsSignIn = single !== null && !builtin;
 
   /* Each running job with the way to call it off and the promise of its end, and the same for parts of test runs. */
-  const running = new Map<string, HeldJob & { done: Promise<void> }>();
+  const running = new Map<string, HeldJob & { done: Promise<void>; agent: string | null }>();
   /* A Stop Hornhoof sends for a job: the node tells its end at once and only once. */
   const stops = new Stops({
     held: jobId => running.get(jobId),
@@ -394,7 +398,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   const workAtStart = await checkWork().catch(err => message(err));
   if (workAtStart) log(`This machine cannot write its work folder: ${workAtStart}`);
   let workError: string | null | undefined = workAtStart === null ? null : undefined;
-  const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
+  /* A list of runtimes the start left incomplete is completed later, and Hornhoof hears of it with the status. */
+  const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser, () => tellStatus()).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
   const partUser = new TestPartUser();
   const authorChecks = new AuthorChecks(dir, testUser, partUser, emit);
   const testMessages = new NodeTestMessages({ dir, describe: describeEnvironment, capabilities: testCapabilities, stopped: () => stopped, testing, unconfirmed: { has: partId => outbox.doneParts().includes(partId) }, run: testOne, harness: syncOne, emit });
@@ -449,7 +454,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       send?.({ type: 'tasks.read' });
     });
   };
-  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks });
+  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent), runningCalls: () => new Set(running.keys()) });
   const load = (): NodeLoad => {
     const { oomKills, ...now } = machine();
     const disk = diskCare.report();
@@ -550,6 +555,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check -- job.run is handled right after the switch
     switch (m.type) {
       case 'term.open': {
+        diskCare.noteTurn(m.agentKey);
         const shows = m.agentKey === LOGIN_KEY ? login : host;
         if (!shows) return void send?.({ type: 'term.exit', termId: m.termId });
         return shows.open(m).catch(() => void send?.({ type: 'term.exit', termId: m.termId }));
@@ -599,8 +605,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     }
     if (stopped || running.has(m.jobId)) return;
     const controller = new AbortController();
+    diskCare.noteTurn(agentOf(m));
     const done = runOne(m, controller.signal);
-    running.set(m.jobId, { stop: controller, done, sessionId: m.sessionId });
+    running.set(m.jobId, { stop: controller, done, sessionId: m.sessionId, agent: agentOf(m) });
     await done;
   }
 
@@ -706,6 +713,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     /* The end counts as running from here, so a hello while the limits are read does not give the job up. */
     stops.ended(done);
     running.delete(m.jobId);
+    diskCare.noteTurn(agentOf(m));
     /* A turn that ended before its program started may have met a work folder the node cannot write: Hornhoof hears it with
        the status below, before the end of the turn, and gives the node no turn until a write there works again. */
     if (done.unstarted) await lookAtWork();

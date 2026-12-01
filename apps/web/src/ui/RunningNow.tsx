@@ -5,6 +5,7 @@ import type { Me, Running, RunningAgent } from '../types';
 import { EmptyBox } from './Cards';
 import { Edge } from './Edge';
 import { AgentIcon, ProviderMark } from './icons';
+import { ModelLine } from './ModelLine';
 import { useNow } from './reset';
 import { sayIf } from '@hornhoof/protocol';
 
@@ -41,6 +42,7 @@ function AgentChip({ agent: a, me, now }: { agent: RunningAgent; me: Me; now: nu
   const chip = <Edge className={`run-chip${a.busy ? ' on' : ''}`} cut={8} halo={a.canOpen}>
     <span className="l1"><span className={`ag${a.busy ? ' on' : ''}`}><AgentIcon /></span><b>{a.name}</b><ProviderMark provider={a.provider} /></span>
     {role && role !== a.name && <span className="l2">{role}</span>}
+    <ModelLine className="l2" shown={a} />
     <span className="l3"><AgentActivity agent={a} me={me} now={now} /></span>
   </Edge>;
   return a.canOpen ? <button type="button" className="run-open" aria-label={t.window.openAgent(a.name)} onClick={() => openAgent(a.id)}>{chip}</button> : chip;

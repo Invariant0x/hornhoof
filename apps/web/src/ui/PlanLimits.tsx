@@ -4,7 +4,7 @@ import type { Limits, SubView } from '../types';
 import { Bar, percent, Share } from './Bar';
 import { Gauge, Part } from './Cards';
 import { ResetTime, ResetWords, resetDurationAt } from './reset';
-import { currentPlanLimits, limitState, MAIN_WINDOWS, mainLimitGroup, unknownLimitData, windowParts } from './subscription';
+import { limitStateNow, MAIN_WINDOWS, mainLimitGroup, readBefore, readingAge, readingTime, windowParts } from './subscription';
 import { keepUnits } from './units';
 
 /* A window's name whole, in the direction of its own words, with its number and unit in one piece that reads left to right,
@@ -21,25 +21,34 @@ function windowUse(limits: Limits | null, name: string) {
   return { w, used: w?.utilization ?? null, at: w?.resetsAt ?? null };
 }
 
-/* What a window with no known share says: that the plan does not have it where the plan names every window it has, else
-   what is known of its data. */
-function NoShare({ sub, limits, named }: { sub: SubView; limits: Limits | null; named: boolean }) {
+/* What a window with no known share says: that the plan does not have it where the plan names every window it has, else a
+   dash, as it was never read. */
+function NoShare({ limits, named }: { limits: Limits | null; named: boolean }) {
+  const t = useT();
+  if (limits?.complete && !named) return <>{t.subs.notOnPlan}</>;
+  return <span role="img" aria-label={t.subs.noReading} title={t.subs.noReading}>{'\u2013'}</span>;
+}
+
+/* How long ago an old reading was taken, its full time in the tooltip. */
+function Age({ at, now }: { at: string; now: number }) {
   const t = useT();
   const { language } = useLanguage();
-  return <>{limits?.complete && !named ? t.subs.notOnPlan : unknownLimitData(t, language, sub)}</>;
+  return <bdi title={readingTime(t, language, at)}>{keepUnits(readingAge(t, at, now))}</bdi>;
 }
 
 function LimitGauge({ sub, name, limits, now }: { sub: SubView; name: string; limits: Limits | null; now: number }) {
   const t = useT();
-  const { w, used } = windowUse(limits, name);
-  const figure = used === null ? <NoShare sub={sub} limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>;
-  return <Gauge label={<WindowName name={name} />} figure={figure} unit={used === null ? undefined : t.cards.used} empty={used === null} used={used} sub={w && <ResetTime at={w.resetsAt} now={now} />} />;
+  const { w, used, at } = windowUse(limits, name);
+  const old = readBefore(sub, at, now);
+  const figure = used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>;
+  const under = w && (old && used !== null ? <Age at={old} now={now} /> : <ResetTime at={w.resetsAt} now={now} />);
+  return <Gauge label={<WindowName name={name} />} figure={figure} unit={used === null ? undefined : t.cards.used} empty={used === null} used={used} sub={under} />;
 }
 
 /* The gauges of the plan's limits as a whole, or of one group of its models. */
 function Gauges({ sub, limits, now }: { sub: SubView; limits: Limits | null; now: number }) {
   const t = useT();
-  const state = limitState(limits, now);
+  const state = limitStateNow(sub, limits, now);
   const names = [...MAIN_WINDOWS, ...(limits?.windows ?? []).filter(w => !MAIN_WINDOWS.includes(w.name) && w.utilization !== null).map(w => w.name)];
   return <div className="gauges" role="group" aria-label={state.reached ? t.subs.limitReached(resetDurationAt(t, state.resetsAt, now)) : t.subs.limits}>{names.map(name => <LimitGauge key={name} sub={sub} name={name} limits={limits} now={now} />)}</div>;
 }
@@ -55,7 +64,7 @@ const groupsOf = (limits: Limits | null): LimitGroup[] => limits?.groups ?? [];
 export function LimitMeters({ sub, now, model }: { sub: SubView; now: number; model?: string }) {
   const t = useT();
   if (sub.kind === 'api_key') return <p className="part-note">{t.subs.noPlanLimits}</p>;
-  const limits = currentPlanLimits(sub, now);
+  const { limits } = sub;
   const groups = groupsOf(limits);
   if (!groups.length) return <Gauges sub={sub} limits={limits} now={now} />;
   const own = modelGroup(groups, model);
@@ -72,23 +81,27 @@ function GroupParts({ sub, groups, now }: { sub: SubView; groups: LimitGroup[]; 
    else one for the plan. */
 export function PlanLimitParts({ sub, now }: { sub: SubView; now: number }) {
   const t = useT();
-  const groups = sub.kind === 'api_key' ? undefined : currentPlanLimits(sub, now)?.groups;
+  const groups = sub.kind === 'api_key' ? undefined : sub.limits?.groups;
   if (!groups?.length) return <Part title={t.subs.limits}><LimitMeters sub={sub} now={now} /></Part>;
   return <GroupParts sub={sub} groups={groups} now={now} />;
 }
 
 /* A window's used share, then when it resets, as one phrase of the dictionary, whole in the direction of its words: the
-   separator stays by the share it follows. */
-function UsedAndReset({ used, at, now }: { used: number; at: string | null; now: number }) {
+   separator stays by the share it follows. A share that is no longer current gives how long ago it was read in place of
+   the reset. */
+function UsedAndReset({ sub, used, at, now }: { sub: SubView; used: number; at: string | null; now: number }) {
   const t = useT();
-  return <Phrase words={t.subs.usedAndReset} values={[<b><bdi dir="ltr">{`${percent(used)}%`}</bdi></b>, <ResetWords at={at} now={now} />]} />;
+  const share = <b><bdi dir="ltr">{`${percent(used)}%`}</bdi></b>;
+  const old = readBefore(sub, at, now);
+  if (old) return <Phrase words={t.subs.usedAgo} values={[share, <Age at={old} now={now} />]} />;
+  return <Phrase words={t.subs.usedAndReset} values={[share, <ResetWords at={at} now={now} />]} />;
 }
 
 /* One window of the plan's limits in the list: its used share, then when it resets. */
 function LimitLine({ sub, name, limits, now }: { sub: SubView; name: string; limits: Limits | null; now: number }) {
   const { w, used, at } = windowUse(limits, name);
-  if (used === null) return <span className="cell-na"><NoShare sub={sub} limits={limits} named={Boolean(w)} /></span>;
-  return <span className="cell-lim"><Bar used={used} /><span><bdi><UsedAndReset used={used} at={at} now={now} /></bdi></span></span>;
+  if (used === null) return <span className="cell-na"><NoShare limits={limits} named={Boolean(w)} /></span>;
+  return <span className="cell-lim"><Bar used={used} /><span><bdi><UsedAndReset sub={sub} used={used} at={at} now={now} /></bdi></span></span>;
 }
 
 /* One window of the plan's main model group in the list: its bar when known, then the group's name, share and reset. */
@@ -96,15 +109,15 @@ function GroupLine({ sub, name, limits, now, group }: { sub: SubView; name: stri
   const t = useT();
   const { w, used, at } = windowUse(limits, name);
   if (used === null) {
-    return <span className="cell-na"><bdi><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{group}</bdi>, <NoShare sub={sub} limits={limits} named={Boolean(w)} />]} /></bdi></span>;
+    return <span className="cell-na"><bdi><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{group}</bdi>, <NoShare limits={limits} named={Boolean(w)} />]} /></bdi></span>;
   }
-  return <span className="cell-lim"><Bar used={used} /><span><bdi><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{group}</bdi>, <UsedAndReset used={used} at={at} now={now} />]} /></bdi></span></span>;
+  return <span className="cell-lim"><Bar used={used} /><span><bdi><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{group}</bdi>, <UsedAndReset sub={sub} used={used} at={at} now={now} />]} /></bdi></span></span>;
 }
 
 export function LimitCell({ sub, name, now }: { sub: SubView; name: string; now: number }) {
   const t = useT();
   if (sub.kind === 'api_key') return <span className="cell-na">{t.subs.noPlanLimits}</span>;
-  const limits = currentPlanLimits(sub, now);
+  const { limits } = sub;
   const main = mainLimitGroup(sub, limits?.groups);
   if (!main) return <LimitLine sub={sub} name={name} limits={limits} now={now} />;
   return <GroupLine sub={sub} name={name} limits={groupLimits(main)} now={now} group={main.name} />;

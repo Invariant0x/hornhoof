@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { box } from './api';
-import { LONG, noSideScroll, openMachines, SIZES, within, WORDS } from './machine-priority-steps';
+import { LONG, noSideScroll, openCardSettings, openMachines, SIZES, within, WORDS } from './machine-priority-steps';
 
 /* The Priority part of a machine's card: its place, the choice and why. */
 
@@ -9,7 +9,7 @@ for (const language of ['en', 'ru'] as const) for (const theme of ['light', 'dar
   const w = WORDS[language];
   const shot = (name: string) => `${name}-${language}-${theme}-${width}.png`;
   const card = (page: Page, hostname: string) => page.getByRole('article', { name: hostname });
-  const open = (page: Page, hostname: string) => page.getByRole('button', { name: `${w.open} ${hostname}`, exact: true }).click();
+  const open = (page: Page, hostname: string) => openCardSettings(page, language, hostname);
 
   test(`shows the place, the choice and why in the cards, ${place}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });

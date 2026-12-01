@@ -1,17 +1,17 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../api';
 import { HIDDEN } from '@hornhoof/protocol/redaction';
-import { errorText, useLanguage, useT, type Messages } from '../i18n';
-import { useOrg } from '../org';
+import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n';
+import { departmentHead, mapPeople, useOrg } from '../org';
 import { routePath } from '../routes';
 import { knownLine, knownSubtasks, placeName, useGoals, usePipelines, useTask } from '../tasks';
-import { graphPath } from '../tracker';
+import { doerOf, graphPath } from '../tracker';
 import { humanStatus, isClosed } from '../task-tree';
 import type { GoalView, Org, TaskDetail, TaskLine, TaskStatus, WaitingRequest } from '../types';
 import { Field } from './Field';
 import { useLoadFailure } from './LoadFailure';
 import { Busy, Hold, Idle, LoadState, useLoad, type Load } from './Loading';
-import { TaskEdit } from './TrackerForms';
+import { responsibleChoices, TaskEdit, useSend } from './TrackerForms';
 import { dueText, sinceSeconds, spanText } from './tracker-words';
 import { FoldedMarkdown, Markdown } from './Markdown';
 import { namedReadOnly, Requests, wordsAnswer } from './Requests';
@@ -37,7 +37,39 @@ function WorkLabels({ task }: { task: TaskDetail }) {
   return labels.length > 0 && <p className="muted">{labels.join(', ')}</p>;
 }
 
-function TaskWaitingSection({ waiting, org, onOpen, onChanged, inline }: { waiting: Waiting; org: Org | null; onOpen: (id: string) => void; onChanged: () => void; inline?: boolean }) {
+function QuestionRecipient({ request, org, refresh, current }: { request: WaitingRequest; org: Org | null; refresh: () => void; current: { id: string; name: string } }) {
+  const t = useT();
+  const [picked, setPicked] = useState(request.ownerPersonId);
+  const { busy, failure, send } = useSend(refresh);
+  const people = responsibleChoices(org, request.task.department?.id ?? null, current);
+  const names = t.tracker.card;
+  return <details className="req-more">
+    <summary>{names.changeDecider}</summary>
+    <form className="tp-comment" onSubmit={event => {
+      event.preventDefault();
+      void send(() => api.put(`/api/tasks/${request.task.id}/question-recipient`, {
+        request: request.id, expected: request.namedRecipient ?? null, to: picked,
+      }));
+    }}>
+      <Field label={names.whoDecides}>{props => <select {...props} value={picked} onChange={e => setPicked(e.target.value)}>
+        {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+      </select>}</Field>
+      {failure != null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+      <button type="submit" className="btn small" disabled={busy || picked === request.ownerPersonId}>{t.common.save}</button>
+    </form>
+  </details>;
+}
+
+function QuestionDestination({ request, org, refresh, editable }: { request: WaitingRequest; org: Org | null; refresh: () => void; editable?: boolean }) {
+  const t = useT();
+  const current = mapPeople(org).find(person => person.id === request.ownerPersonId) ?? { id: request.ownerPersonId, name: t.tasks.someone };
+  return <>
+    <small>{t.tracker.card.decisionPerson(current.name)}</small>
+    {editable && request.canReaddress && <QuestionRecipient key={current.id} current={current} request={request} org={org} refresh={refresh} />}
+  </>;
+}
+
+function TaskWaitingSection({ waiting, org, onOpen, onChanged, inline, canAssign }: { canAssign?: boolean; waiting: Waiting; org: Org | null; onOpen: (id: string) => void; onChanged: () => void; inline?: boolean }) {
   const t = useT();
   const requests = inline ? waiting.requests.filter(request => request.canAnswer || namedReadOnly(request)) : waiting.requests.map(request => ({ ...request, canAnswer: false }));
   if (requests.length === 0) return null;
@@ -50,6 +82,7 @@ function TaskWaitingSection({ waiting, org, onOpen, onChanged, inline }: { waiti
         requests={requests}
         inline={inline}
         viewerId={waiting.viewerId}
+        destination={request => <QuestionDestination request={request} org={org} refresh={waiting.onRequestsChanged} editable={canAssign} />}
         onChanged={() => {
           waiting.onRequestsChanged();
           onChanged();
@@ -136,9 +169,9 @@ export function CardBar({ done, total, label }: { done: number; total: number; l
 }
 
 /* The person who answers for a task or a goal: their mark and their name. */
-export function Answers({ person }: { person: { id: string; name: string } | null | undefined }) {
+export function Answers({ person, empty }: { person: { id: string; name: string } | null | undefined; empty?: string }) {
   const t = useT();
-  return person ? <><PersonMark person={person} decorative /><bdi>{person.name}</bdi></> : <>{t.tracker.nobody}</>;
+  return person ? <><PersonMark person={person} decorative /><bdi>{person.name}</bdi></> : <bdi>{empty ?? t.tracker.nobody}</bdi>;
 }
 
 /* A fact under its name, the name labelling it for screen readers. */
@@ -163,8 +196,65 @@ function QueueFact({ task }: { task: TaskLine }) {
   return task.queue ? <Fact name={words.queue}>{words.queueText(task.queue.ahead, task.queue.openTurn)}</Fact> : null;
 }
 
+function departmentLead(task: TaskLine, words: Messages['tracker']['card'], org?: Org | null): string {
+  if (!task.department) return org?.orchestrator?.name ?? words.companyLead;
+  const id = task.department.id;
+  return departmentHead(org?.departments.find(dept => dept.id === id))?.name ?? words.departmentLead;
+}
+
+type TaskWithCreator = TaskLine & Partial<Pick<TaskDetail, 'createdBy' | 'mayEdit' | 'version' | 'revision'>>;
+
+/* Who answers for the task, changed in place by whoever may edit it: a person who reaches its place, or a department head,
+   who then gets its questions. */
+function ResponsiblePicker({ task, org, onChanged }: { task: TaskWithCreator & { version: number; revision: number }; org: Org | null; onChanged: () => void }) {
+  const t = useT();
+  const words = t.tracker.card;
+  const current = task.responsibleAgent ? `agent:${task.responsibleAgent.id}` : task.responsible ? `person:${task.responsible.id}` : '';
+  const [picked, setPicked] = useState(current);
+  const { busy, failure, send } = useSend(onChanged);
+  const people = responsibleChoices(org, task.department?.id ?? null, task.responsible);
+  const heads = (org?.departments ?? []).flatMap(dept => {
+    const head = departmentHead(dept);
+    return head ? [{ id: head.id, name: words.headOf(head.name, deptLabel(t, dept)) }] : [];
+  });
+  return <details className="req-more">
+    <summary>{words.changeResponsible}</summary>
+    <form className="tp-comment" onSubmit={event => {
+      event.preventDefault();
+      const [kind, id] = picked.split(':');
+      void send(() => api.patch(`/api/tasks/${task.id}`, { version: task.version, revision: task.revision, ...(kind === 'agent' ? { responsibleAgent: id } : { responsible: id }) }));
+    }}>
+      <Field label={words.responsible}>{props => <select {...props} value={picked} onChange={e => setPicked(e.target.value)}>
+        {!current && <option value="">{t.tracker.nobody}</option>}
+        <optgroup label={words.responsiblePeople}>
+          {people.map(person => <option key={person.id} value={`person:${person.id}`}>{person.name}</option>)}
+        </optgroup>
+        {heads.length > 0 && <optgroup label={words.responsibleHeads}>
+          {heads.map(head => <option key={head.id} value={`agent:${head.id}`}>{head.name}</option>)}
+        </optgroup>}
+      </select>}</Field>
+      {failure != null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+      <button type="submit" className="btn small" disabled={busy || !picked || picked === current}>{t.common.save}</button>
+    </form>
+  </details>;
+}
+
+function TaskPeople({ task, org, onChanged }: { task: TaskWithCreator; org?: Org | null; onChanged?: () => void }) {
+  const t = useT();
+  const words = t.tracker.card;
+  const { version, revision } = task;
+  return <>
+    <Fact name={words.askedBy}><Answers person={task.askedBy ?? task.createdBy} empty={words.notRecorded} /></Fact>
+    <Fact name={words.responsible}>
+      {task.responsibleAgent ? <bdi>{task.responsibleAgent.name}</bdi> : <Answers person={task.responsible} empty={departmentLead(task, words, org)} />}
+      {task.mayEdit && onChanged && typeof version === 'number' && typeof revision === 'number' && <ResponsiblePicker key={`${version}:${revision}`} task={{ ...task, version, revision }} org={org ?? null} onChanged={onChanged} />}
+    </Fact>
+    <Fact name={words.executor}><bdi>{doerOf(task)?.name ?? t.tracker.nobody}</bdi></Fact>
+  </>;
+}
+
 /* Who answers for it and who does it, its pipeline and its due day with how long it is in its status, a name beside each. */
-function CardFacts({ task, status }: { task: TaskLine; status: ReturnType<typeof humanStatus> }) {
+function CardFacts({ task, status, org, onChanged }: { task: TaskWithCreator; org?: Org | null; status: ReturnType<typeof humanStatus>; onChanged?: () => void }) {
   const t = useT();
   const { language } = useLanguage();
   const { pipelines } = usePipelines(!!task.pipelineId);
@@ -176,10 +266,8 @@ function CardFacts({ task, status }: { task: TaskLine; status: ReturnType<typeof
   return (
     <div role="group" aria-label={words.facts}>
       <dl className="tp-card-facts">
-        <Fact name={words.askedBy}><Answers person={task.askedBy} /></Fact>
-        <Fact name={words.decides}><Answers person={task.responsible} /></Fact>
+        <TaskPeople task={task} org={org} onChanged={onChanged} />
         <QueueFact task={task} />
-        <Fact name={words.executor}><bdi>{task.executor?.name ?? task.assignee?.name ?? t.tracker.nobody}</bdi></Fact>
         {pipeline && <Fact name={words.pipeline}>{stage ? words.pipelineStage(pipeline.name, stage.name) : pipeline.name}</Fact>}
         {due ? <Fact name={words.due}><DueDay due={due} />{inStatus && ` · ${inStatus}`}</Fact> : inStatus && <Fact name={words.time}>{inStatus}</Fact>}
       </dl>
@@ -342,6 +430,7 @@ function TaskBody({ task, onOpen, onClose, active, onChanged, waiting, leads }: 
             <span aria-hidden="true">…</span>
           </button>
         </div>
+        {task.brief && <p className="tp-brief" dir="auto">{task.brief}</p>}
         <p className="tp-state"><StatusPill state={STATE_CLASS[status]}>{t.tracker.groups[status]}</StatusPill></p>
         {task.why && <p className="tp-why" dir="auto">{task.why}</p>}
         {task.subtasks.length > 0 && <CardBar done={done} total={task.subtasks.length} label={t.tracker.list.subtasks(done, task.subtasks.length)} />}
@@ -350,15 +439,14 @@ function TaskBody({ task, onOpen, onClose, active, onChanged, waiting, leads }: 
         if (next !== 'secret') selection.current = '';
         setView(next);
       }} onClose={closeMenu} onOpen={onOpen} onChanged={onChanged} waiting={waiting} />
-      <CardFacts task={task} status={status} />
+      <CardFacts task={task} status={status} org={org} onChanged={onChanged} />
       <GraphFromHere id={task.id} onGraph={leads.onGraph} />
-      {task.brief && <p className="tp-brief" dir="auto">{task.brief}</p>}
       {task.body && <FoldedMarkdown text={task.body} />}
       <Subtasks task={task} onOpen={onOpen} />
       <Relations task={task} onOpen={onOpen} />
       <Materials task={task} />
       <ShortTaskLog task={task} asksYou={asksYou} heading={words.history} />
-      <TaskWaitingSection inline waiting={waiting} org={org} onOpen={onOpen} onChanged={onChanged} />
+      <TaskWaitingSection inline canAssign={task.mayAssignQuestions} waiting={waiting} org={org} onOpen={onOpen} onChanged={onChanged} />
     </>
   );
 }

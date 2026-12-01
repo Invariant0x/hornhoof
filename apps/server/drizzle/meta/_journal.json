@@ -1198,6 +1198,76 @@
       "when": 1795631214986,
       "tag": "0172_hot_query_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "7",
+      "when": 1795700686897,
+      "tag": "0175_subscription_turn_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1795867746267,
+      "tag": "0176_attachment_version_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "7",
+      "when": 1795873541636,
+      "tag": "0177_chat_history_and_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1795874987712,
+      "tag": "0178_org_rework_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1795876108466,
+      "tag": "0179_telegram_incoming",
+      "breakpoints": true
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1795876708466,
+      "tag": "0180_task_responsible_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1795959136955,
+      "tag": "0181_company_mcp_servers",
+      "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1795997339530,
+      "tag": "0182_machine_departments",
+      "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1796006243701,
+      "tag": "0183_department_turn_numbers",
+      "breakpoints": true
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1796044388529,
+      "tag": "0184_department_turn_limit",
+      "breakpoints": true
     }
   ]
 }

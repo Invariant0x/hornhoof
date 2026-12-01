@@ -9,7 +9,7 @@ import { TerminalHost } from '../src/terminal/host.js';
 import { codexProgram } from '../src/providers/codex-terminal.js';
 import { Tmux } from '../src/terminal/tmux.js';
 import { userMessage } from './fakes/word-receipts.mjs';
-import { job, onClock, untilOnClock } from './terminal-host-helpers.js';
+import { job, listsAtStart, onClock, untilOnClock } from './terminal-host-helpers.js';
 import { codexPrompt } from './real-screens.js';
 
 const stops: (() => Promise<void>)[] = [];
@@ -119,6 +119,7 @@ it('types the words into a Claude Code whose start the node could not prove came
     owner: () => ({ owns: async () => false }),
     operator: { dir: join(home, 'operator'), send: () => true, connected: () => true },
   });
+  listsAtStart(host);
   await host.start();
   const starts: number[] = [];
   /* The start reaches the bridge on a real socket: while it is on its way there and back, the clock stands still. */

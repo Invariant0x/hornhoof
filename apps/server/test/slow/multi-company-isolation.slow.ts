@@ -224,7 +224,7 @@ describe('Two companies on the same two computers lead, copy, and switch leader 
 
       const subB: OwnSubscription = {
         enabled: async () => stateB.subEnabled,
-        applying: async () => stateB.subEnabled && stateB.subApplying,
+        applied: async () => 'F/FFFFFFFF', applying: async () => stateB.subEnabled && stateB.subApplying,
         disable: async () => {
           stateB.subEnabled = false;
         },

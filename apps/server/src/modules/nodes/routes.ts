@@ -7,6 +7,8 @@ import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { seesAgentId, viewerOf } from '../../auth/agent-view.js';
 import { requirePerson } from '../../auth/session.js';
+import { departmentsHad } from '../../auth/departments.js';
+import { departmentsOfMachines, departmentsWithoutMachine, setMachineDepartments } from '../departments/machines.js';
 import type { Db } from '../../db/client.js';
 import { hashToken, newToken } from '../../crypto/tokens.js';
 import { agents, companies, machines, nodeCodes, nodes, people, subscriptions, tasks, testParts, testRuns, type Provider } from '../../db/schema.js';
@@ -19,6 +21,7 @@ import { companyFolder, isServerComputer, issueTicket } from '../network/join.js
 import { seenAccess } from '../computer/seen.js';
 import { replicasOf } from '../copies/measured.js';
 import { areaOf } from '../files/area.js';
+import { seats } from '../files/place.js';
 import { askMove, cancelMove, moveView } from '../copies/move.js';
 import { setPriority } from '../copies/priority.js';
 import { askCopyRetry } from '../copies/retry.js';
@@ -33,8 +36,11 @@ import { connectionRoutes } from './connection-routes.js';
 import { disconnectMachines, refuseLeader } from './disconnect.js';
 import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, type NodeHub, type NodeIdentity } from './hub.js';
 import { nodeImageOfBuild } from './image.js';
+import { machineContact } from './machine-contact.js';
+import { silenceOnCards } from './machine-silent.js';
 import { machineFolders } from './machine-disk.js';
 import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
+import { nodesNotBack, type NotBack } from './not-back.js';
 import { machineProgramNodes, machineProgramState, machineProgramRoutes, programsFor } from './programs.js';
 import { machineDrain, nodeDrain } from '../updates/drain.js';
 
@@ -75,14 +81,26 @@ function cardBuiltin(
 const buildLine = (image: string, build: LeaderBuild): string => `build ${build.tag} ${image}@${build.digest} ${image}-node@${build.nodeDigest} ${image}-updater@${build.updaterDigest}\n`;
 
 const IdParams = z.object({ id: z.uuid() });
+
+/* The machine's nodes that did not come back from an update; nothing on a machine with none. */
+function notBackOn(away: NotBack[], machineId: string) {
+  const own = away.filter(node => node.machineId === machineId);
+  return own.length ? { notBack: own.map(({ provider, since }) => ({ provider, since: since.toISOString() })) } : {};
+}
+
 export const LendBody = z.object({ lendsTests: z.boolean() }).strict();
 /* The ticks of a machine's card: whether it takes the company's test runs, and whether it keeps the company's backups. */
-/* The ticks of a machine's card, and the area of its disk the company's files may take: bytes, 0 for none, or null for
-   the default. */
+/* The ticks of a machine's card, the area of its disk the company's files may take: bytes, 0 for none, or null for
+   the default, and the departments it works for. */
 const TicksBody = z
-  .object({ lendsTests: z.boolean().optional(), keepsBackups: z.boolean().optional(), fileStoreLimitBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional() })
+  .object({
+    lendsTests: z.boolean().optional(),
+    keepsBackups: z.boolean().optional(),
+    fileStoreLimitBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+    departments: z.array(z.uuid()).max(200).optional(),
+  })
   .strict()
-  .refine(ticks => ticks.lendsTests !== undefined || ticks.keepsBackups !== undefined || ticks.fileStoreLimitBytes !== undefined, 'Say which setting to change.');
+  .refine(ticks => ticks.lendsTests !== undefined || ticks.keepsBackups !== undefined || ticks.fileStoreLimitBytes !== undefined || ticks.departments !== undefined, 'Say which setting to change.');
 
 /* The area a machine gives the company's files, what they take there and what the disk they lie on has free; none for a
    machine without a keeper, which keeps none. */
@@ -271,14 +289,14 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const me = await requirePerson(req, db);
     const live = and(eq(machines.companyId, me.companyId), isNull(machines.revokedAt), shownMachine(config));
     const rows = await db
-      .select({ ...STORE_COLUMNS, hostname: machines.hostname, os: machines.os, arch: machines.arch, kind: machines.kind, lendsTests: machines.lendsTests, ownerId: people.id, ownerName: people.name, machineKey: machines.machineKey, webPort: machines.webPort, path: machines.path, keepsBackups: machines.keepsBackups, heldBackups: machines.heldBackups, role: machines.role, uploadState: machines.uploadState })
+      .select({ ...STORE_COLUMNS, reportAt: machines.reportAt, hostname: machines.hostname, os: machines.os, arch: machines.arch, kind: machines.kind, lendsTests: machines.lendsTests, ownerId: people.id, ownerName: people.name, machineKey: machines.machineKey, webPort: machines.webPort, path: machines.path, keepsBackups: machines.keepsBackups, heldBackups: machines.heldBackups, role: machines.role, uploadState: machines.uploadState })
       .from(machines)
       .innerJoin(people, eq(people.id, machines.personId))
       .where(me.scopeKind === 'company' ? live : and(live, eq(machines.personId, me.id)))
       .orderBy(machines.createdAt);
     const served = await machineNodes(db, me.companyId);
+    const away = await nodesNotBack(ctx, me.companyId, new Date(ctx.clock()));
     const on = (machineId: string) => served.filter(n => n.machineId === machineId);
-    const latest = (seen: (Date | null)[]) => seen.reduce<Date | null>((a, b) => (b && (!a || b > a) ? b : a), null);
     /* What runs on each machine now: the employees whose program lives there, busy while a turn of theirs runs, and the
        parts of test and work runs it takes. A company key's employees are on the built-in node. */
     const placed = await runningAgents(ctx, me);
@@ -303,8 +321,9 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const serverMachine = me.scopeKind === 'company' ? programHost : null;
     /* The server's own row, which no card shows, keeps the files it holds: its area is on the card of the computer it runs
        on, or on the built-in card where it runs on none. */
-    const [ownStoreRow] = ownRow ? await db.select(STORE_COLUMNS).from(machines).where(and(eq(machines.id, ownRow.id), eq(machines.companyId, me.companyId))) : [];
+    const [ownStoreRow] = ownRow ? await db.select({ ...STORE_COLUMNS, role: machines.role, reportAt: machines.reportAt }).from(machines).where(and(eq(machines.id, ownRow.id), eq(machines.companyId, me.companyId))) : [];
     const ownStore = ownStoreRow ? storeCard(ownStoreRow) : null;
+    const silence = silenceOnCards(ctx, serverMachine, ownStoreRow);
     /* Who holds the company's data, and each machine's part in it: for those who see the whole company. The card of
        the computer the server itself runs on says what the server's own row says. */
     const held = me.scopeKind === 'company' ? await holding(ctx) : null;
@@ -346,6 +365,12 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const knownCopyAgents = copyAgentIds.length
       ? new Map((await db.select({ id: agents.id, name: agents.name }).from(agents).where(and(eq(agents.companyId, me.companyId), inArray(agents.id, copyAgentIds)))).map(r => [r.id, r.name]))
       : new Map<string, string>();
+    /* The departments each machine works for, those this person may tick on a card of theirs, and those of the company
+       that no machine keeping files works for, for someone who sees it all. */
+    const worksFor = await departmentsOfMachines(db, me.companyId);
+    const tickable = (await departmentsHad(db, me)).map(d => ({ id: d.id, name: d.name, templateKey: d.templateKey }));
+    const keeping = async () => (await seats(db, await ctx.files.machineId(db))).filter(seat => seat.fit).map(seat => seat.id);
+    const unserved = me.scopeKind === 'company' ? await departmentsWithoutMachine(db, me.companyId, await keeping()) : [];
     const copyNamesOf = (copies: { agent: string }[] | undefined) => {
       const entries = (copies ?? []).flatMap(c => (knownCopyAgents.has(c.agent) ? [[c.agent, knownCopyAgents.get(c.agent)!] as const] : []));
       return entries.length ? { copyNames: Object.fromEntries(entries) } : {};
@@ -370,10 +395,12 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
               refusedBy,
               access: accessOf(ownRow?.id),
               fileStore: serverMachine ? null : ownStore,
+              ...silence.builtin(),
             }
           : null,
       machines: rows.map(m => {
         const state = statesByMachine.get(m.id)!;
+        const programs = machineProgramState(hub, on(m.id).map(n => n.id), m.id, programHost, own, m.networkId);
         return {
           id: m.id,
           hostname: m.hostname,
@@ -385,12 +412,16 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           serverInstall: isServerInstall(m.machineKey),
           ...state,
           ...copyNamesOf(state.load?.disk?.copies),
-          ...machineProgramState(hub, on(m.id).map(n => n.id), m.id, programHost, own, m.networkId),
+          ...programs,
+          programsOnline: programs.online,
+          ...machineContact(m, on(m.id), programs.online || state.online),
+          ...silence.machine(m),
+          ...notBackOn(away, m.id),
           otherBuild: otherBuild(hub, on(m.id).map(n => n.id), config.nodeBuild),
-          lastSeenAt: latest(on(m.id).map(n => n.lastSeenAt)),
           plans: on(m.id).flatMap(n => (n.subscriptionId && n.provider ? [{ id: n.subscriptionId, provider: n.provider, status: n.status, online: hub.isOnline(nodeIdentity(n.id)) }] : [])),
           folders: machineFolders(hub, on(m.id), cardBuiltin(held !== null, m, serverMachine, own)),
           lendsTests: m.lendsTests,
+          departments: (worksFor.get(m.id) ?? []).filter(dept => tickable.some(d => d.id === dept)),
           /* Where the company opens on that machine, and how the machine reaches the server; none without the core. */
           core: m.networkId ? { webPort: m.webPort, path: m.path } : null,
           needsCore: needsCore(m),
@@ -410,6 +441,8 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
         };
       }),
       ...(held ? { copies: held.copies } : {}),
+      departments: tickable,
+      withoutMachine: unserved,
       /* Whether this person sees the order the server passes on in. */
       priority: held !== null,
       /* The request to move the server, for everyone who sees machines, and whether this person may ask for one: the CEO
@@ -490,17 +523,18 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.patch('/api/machines/:id', async req => {
     const me = await requirePerson(req, db);
     const { id } = IdParams.parse(req.params);
-    const { fileStoreLimitBytes: limit, ...ticks } = TicksBody.parse(req.body);
+    const { fileStoreLimitBytes: limit, departments: chosen, ...ticks } = TicksBody.parse(req.body);
     const area = limit === undefined ? {} : { fileStoreLimitBytes: limit };
-    /* What a machine gives the company's files is its owner's decision or the CEO's, never one a head carries out. */
-    if (limit !== undefined && me.viaHead) throw notCeo();
+    /* What a machine gives the company's files, and the departments it works for, are its owner's decision or the CEO's,
+       never one a head carries out. */
+    if ((limit !== undefined || chosen !== undefined) && me.viaHead) throw notCeo();
     const said = { lendsTests: machines.lendsTests, keepsBackups: machines.keepsBackups, fileStoreLimitBytes: machines.fileStoreLimitBytes };
     /* The server's own row, which no card shows, takes only its area, and only from the CEO, by himself or through the
        orchestrator. */
     const own = await findThisMachine(db, config);
     if (own?.id === id) {
       const [row] = await db.select(idOnly(machines)).from(machines).where(and(eq(machines.id, id), eq(machines.companyId, me.companyId)));
-      if (!row || limit === undefined || Object.keys(ticks).length > 0) throw new ApiError(404, 'not_found', 'This machine does not exist.', 'machine_unknown');
+      if (!row || limit === undefined || chosen !== undefined || Object.keys(ticks).length > 0) throw new ApiError(404, 'not_found', 'This machine does not exist.', 'machine_unknown');
       if (!me.isOwner) throw notCeo();
       return (await db.update(machines).set(area).where(eq(machines.id, id)).returning(said))[0];
     }
@@ -510,9 +544,15 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       /* More room on another person's machine is the CEO's to give; less, anyone who may change the machine gives. */
       if (areaOf(limit) > areaOf(machine.fileStoreLimitBytes) && machine.personId !== me.id && !me.isOwner) throw notCeo();
     }
-    const [now] = await db.update(machines).set({ ...ticks, ...area }).where(eq(machines.id, id)).returning(said);
+    /* A machine works for the departments of the company the person has, and keeps the others it worked for. */
+    const named = chosen === undefined ? [] : (await departmentsHad(db, me)).map(d => d.id);
+    if (chosen?.some(dept => !named.includes(dept))) throw new ApiError(403, 'forbidden', 'This department is not one you have.', 'not_your_department');
+    const [now] = Object.keys({ ...ticks, ...area }).length
+      ? await db.update(machines).set({ ...ticks, ...area }).where(eq(machines.id, id)).returning(said)
+      : await db.select(said).from(machines).where(eq(machines.id, id));
+    if (chosen !== undefined) await setMachineDepartments(db, machine, [...new Set(chosen)], named);
     if (ticks.lendsTests) await pumpTests(ctx);
-    return now;
+    return chosen === undefined ? now : { ...now, departments: ((await departmentsOfMachines(db, me.companyId)).get(id) ?? []).filter(dept => named.includes(dept)) };
   });
 
   const imageOf = (part: 'node' | 'updater') => nodeImageOfBuild({

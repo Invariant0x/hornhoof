@@ -11,7 +11,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
    which keeps a picture of the screen it shows. `api` reads a page as ever there, and its route turns a change away. */
 export const READ_TOOLS: ReadonlySet<string> = new Set([
   'company', 'staffing_options', 'tasks', 'task', 'turns', 'agents', 'failures', 'test_run', 'work_run', 'notebook', 'improvements', 'database', 'api', 'pool',
-  'machines', 'briefing', 'backlog', 'merge_conflicts', 'approval_policy', 'test_harness', 'find_tool', 'source', 'logs',
+  'machines', 'briefing', 'backlog', 'merge_conflicts', 'approval_policy', 'test_harness', 'search', 'execute', 'find_tool', 'source', 'logs',
 ]);
 
 /* What a tool that changes something answers on a machine that only reads for a moment, should a call reach it past
@@ -36,9 +36,10 @@ export function cutOff(server: McpServer, o: { text?: string; keep?: ReadonlySet
 /* The name of the tool a request calls: the params.name of a JSON-RPC body whose method is tools/call, else none. */
 export function callName(body: unknown): string | null {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
-  const { method, params } = body as { method?: unknown; params?: { name?: unknown; arguments?: { name?: unknown } } | null };
+  const { method, params } = body as { method?: unknown; params?: { name?: unknown; arguments?: { name?: unknown; changes?: unknown } } | null };
   if (method !== 'tools/call' || typeof params?.name !== 'string') return null;
   /* A tool the orchestrator calls through use_tool is judged as itself. */
-  const through = params.name === 'use_tool' ? params.arguments?.name : undefined;
+  if (params.name === 'execute' && params.arguments?.changes === true) return 'execute_changes';
+  const through = params.name === 'use_tool' || params.name === 'execute' ? params.arguments?.name : undefined;
   return typeof through === 'string' ? through : params.name;
 }

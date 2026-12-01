@@ -7,11 +7,12 @@ import { Readable } from 'node:stream';
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { orchestratorHeaders } from '../src/auth/internal.js';
-import { agents, attachments, departments, machines, people } from '../src/db/schema.js';
+import { agents, attachments, departments, machineDepartments, machines, people, tasks } from '../src/db/schema.js';
 import { Files } from '../src/modules/files/files.js';
 import { fileStoreState, pooledCapacity, setCopies } from '../src/modules/files/copies.js';
 import { floorOf, headroomOf, TRANSIT_LEAST_BYTES, transitRoomOf } from '../src/modules/files/area.js';
-import { apartFromBackup, type Seat } from '../src/modules/files/place.js';
+import { apartFromBackup, pick, type Seat } from '../src/modules/files/place.js';
+import { backupSettings } from '../src/modules/files/backup-settings.js';
 import { checkOwnCopies, dropDue, storeRound } from '../src/modules/files/sweep.js';
 import { FILE_PATH, FileHolder, type FileLink } from '../src/modules/keeper/file-holder.js';
 import { LeaderFiles } from '../src/modules/keeper/leader-files.js';
@@ -21,6 +22,8 @@ import { sha256Of } from './files-fixture.js';
 import { sealV1 } from './seal-v1.js';
 import { checkPictureRoom, TASK_FILES_BYTES } from '../src/modules/tasks/file-policy.js';
 import { as, invitePerson, until } from './helpers.js';
+import { hideSecretIn, storedTexts } from '../src/modules/tasks/hide-secret.js';
+import { preserveNote } from '../src/modules/tasks/long-text.js';
 
 /* The files of the store as they go between the company's machines: the leading app and its keeper on one machine, and
    the keepers of the machines that hold the files, which reach them through the peer link. Synthetic bytes only. */
@@ -603,7 +606,7 @@ describe('where the files of the store are kept', () => {
   });
 
   it('keeps no live copy on the machine that keeps the store backup while the others are as many as the copies asked for', () => {
-    const seat = (id: string, over: Partial<Seat> = {}): Seat => ({ id, leader: false, fit: true, online: true, lost: false, addresses: [], relayed: false, area: 100, assigned: 0, room: 100, capacity: 100, backup: false, ...over });
+    const seat = (id: string, over: Partial<Seat> = {}): Seat => ({ id, leader: false, fit: true, online: true, lost: false, addresses: [], relayed: false, area: 100, assigned: 0, room: 100, capacity: 100, backup: false, departments: [], ...over });
     const all = [seat('a', { leader: true }), seat('b'), seat('c')];
     expect(apartFromBackup(all, ['c'], 2).map(one => [one.id, one.fit, one.backup])).toEqual([['a', true, false], ['b', true, false], ['c', false, true]]);
     expect(apartFromBackup(all, ['c'], 3).map(one => [one.id, one.fit, one.backup])).toEqual([['a', true, false], ['b', true, false], ['c', true, true]]);
@@ -787,5 +790,139 @@ describe('where the files of the store are kept', () => {
     expect(pooledCapacity([100 * GIB, 10 * GIB, 10 * GIB], 3)).toBe(10 * GIB);
     expect(pooledCapacity([30, 30, 30], 2)).toBe(45);
     expect(pooledCapacity([10 * GIB], 2)).toBe(0);
+  });
+});
+
+describe("the files of a department's tasks", () => {
+  let numbered = 0;
+  /* A department, a task of it and an employee, under another department or none. */
+  const department = async (s: Awaited<ReturnType<typeof stand>>, name: string, parentId: string | null = null) => {
+    const [dept] = await s.db.insert(departments).values({ companyId: s.acme.id, name, roleCode: name.slice(0, 3).toUpperCase(), parentId }).returning();
+    const [task] = await s.db.insert(tasks).values({ companyId: s.acme.id, number: ++numbered, title: `${name} work`, departmentId: dept!.id }).returning();
+    const [agent] = await s.db.insert(agents).values({ companyId: s.acme.id, departmentId: dept!.id, kind: 'worker', name: `${name} worker`, model: 'claude-opus-5-5' }).returning();
+    return { id: dept!.id, task: task!.id, agent: agent!.id };
+  };
+  const worksFor = (s: Awaited<ReturnType<typeof stand>>, machineId: string, departmentId: string) => s.db.insert(machineDepartments).values({ machineId, departmentId, companyId: s.acme.id });
+  /* A row that names a file on a task, put there by an employee. */
+  const named = (s: Awaited<ReturnType<typeof stand>>, kept: { sha256: string; size: number }, agentId: string, taskId: string | null) =>
+    s.db.insert(attachments).values({ companyId: s.acme.id, agentId, taskId, name: taskId ? `${kept.sha256.slice(0, 8)}.bin` : null, mediaType: 'application/octet-stream', sha256: kept.sha256, size: kept.size });
+
+  it("keeps a file of a department's task on a machine that works for that department, and its other copy on another machine", async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const [desk, laptop] = [await s.worker('desk'), await s.worker('laptop')];
+    /* One off site, which a file of no department takes after the leading machine. */
+    const away = await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    await worksFor(s, laptop, sales.id);
+    const kept = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: sales.task, agentId: sales.agent });
+    const targets = await s.targetsOf(kept.sha256);
+    expect(targets.filter(id => [desk, laptop].includes(id))).toHaveLength(1);
+    expect(targets.filter(id => ![desk, laptop].includes(id))).toEqual([s.server.id]);
+    /* The same file kept as often again for no department: the leading machine, and the one off site. */
+    const plain = await s.app.ctx.files.putBytes(s.db, randomBytes(3000));
+    expect(await s.targetsOf(plain.sha256)).toEqual([s.server.id, away].sort());
+    /* The holder of the department's machine takes its copy as any holder does. */
+    const holds = targets.find(id => id !== s.server.id)!;
+    await s.holderOn(holds).holder.lookOnce();
+    expect(await s.copiesOf(kept.sha256)).toEqual([s.server.id, holds].sort());
+  });
+
+  it("keeps a file put on a task by a department's employee, and one of a part of a department, on a machine of that department", async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const north = await department(s, 'Sales north', sales.id);
+    const desk = await s.worker('desk');
+    await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    const byAgent = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { agentId: sales.agent });
+    const ofPart = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: north.task, agentId: north.agent });
+    expect([await s.targetsOf(byAgent.sha256), await s.targetsOf(ofPart.sha256)]).toEqual([[s.server.id, desk].sort(), [s.server.id, desk].sort()]);
+  });
+
+  it('places a file of a department no machine works for as any file', async () => {
+    const s = await stand();
+    const [sales, marketing] = [await department(s, 'Sales'), await department(s, 'Marketing')];
+    const desk = await s.worker('desk');
+    const away = await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    const kept = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: marketing.task, agentId: marketing.agent });
+    expect(await s.targetsOf(kept.sha256)).toEqual([s.server.id, away].sort());
+  });
+
+  it("places the copies the round adds to a file a department's task names on a machine of that department, and moves no file placed before", async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    /* The store's backup stays on a machine of its own, which keeps no live copy. */
+    const vault = await s.worker('vault');
+    await s.db.execute(sql`INSERT INTO net.file_backup_settings (machine_id) VALUES (${vault})`);
+    const desk = await s.worker('desk');
+    const away = await s.worker('away', { path: 'relay' });
+    const before = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: sales.task, agentId: sales.agent });
+    await named(s, before, sales.agent, sales.task);
+    await setCopies(s.db, 1, 'person:test');
+    const later = await s.app.ctx.files.putBytes(s.db, randomBytes(3000));
+    await named(s, later, sales.agent, sales.task);
+    expect([await s.targetsOf(before.sha256), await s.targetsOf(later.sha256)]).toEqual([[s.server.id, away].sort(), [s.server.id]]);
+
+    /* Desk works for Sales from now on: the round adds the copy the file was short of there, and leaves the one kept as
+       often as asked where it is. */
+    await worksFor(s, desk, sales.id);
+    await setCopies(s.db, 2, 'person:test');
+    await s.round();
+    await s.round();
+    expect([await s.targetsOf(before.sha256), await s.targetsOf(later.sha256)]).toEqual([[s.server.id, away].sort(), [s.server.id, desk].sort()]);
+  });
+
+  it('keeps the store\'s backup on a machine that works for no department, which the files of a department would leave last', async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const desk = await s.worker('desk');
+    const away = await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    await s.round();
+    expect((await backupSettings(s.db)).machineId).toBe(away);
+    const kept = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: sales.task, agentId: sales.agent });
+    expect(await s.targetsOf(kept.sha256)).toEqual([s.server.id, desk].sort());
+  });
+
+  it("picks one machine of the file's department while none it is on works for it, and the others as any file's", () => {
+    const seat = (id: string, more: Partial<Seat> = {}): Seat => ({
+      id, leader: false, fit: true, online: true, lost: false, addresses: ['10.0.0.2'], relayed: false, area: 100, assigned: 0, room: 100, capacity: 100, backup: false, departments: [], ...more,
+    });
+    const all = () => [seat('lead', { leader: true }), seat('desk', { departments: ['sales'] }), seat('laptop', { departments: ['sales', 'ops'] }), seat('far', { relayed: true })];
+    expect(pick({ sealedSize: 10, targets: [], departments: ['sales'] }, all(), 2)).toEqual(['desk', 'lead']);
+    expect(pick({ sealedSize: 10, targets: [], departments: ['ops'] }, all(), 3)).toEqual(['laptop', 'lead', 'far']);
+    expect(pick({ sealedSize: 10, targets: ['laptop'], departments: ['sales'] }, all(), 1)).toEqual(['lead']);
+    expect(pick({ sealedSize: 10, targets: [], departments: ['hr'] }, all(), 2)).toEqual(['lead', 'far']);
+    /* A machine of the department with no room for the file, or away, takes none of it. */
+    expect(pick({ sealedSize: 10, targets: [], departments: ['sales'] }, [seat('lead', { leader: true }), seat('desk', { departments: ['sales'], room: 5 }), seat('laptop', { departments: ['sales'], online: false })], 1)).toEqual(['lead']);
+  });
+
+  it("keeps on a machine of the department a file a person sends its employee, a long text of its task and a text a secret was hidden in", async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    const desk = await s.worker('desk');
+    const away = await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    const ours = [s.server.id, desk].sort();
+    /* The bytes go to the store before a row names them, so the department goes with them. */
+    const sent = await s.app.inject({ method: 'POST', url: `/api/agents/${sales.agent}/pictures?name=plan.bin`, payload: randomBytes(3000), headers: { 'content-type': 'application/octet-stream' }, ...as(s.ceo) });
+    expect(sent.statusCode, sent.body).toBe(201);
+    const [file] = await s.db.select().from(attachments).where(eq(attachments.agentId, sales.agent));
+    expect(await s.targetsOf(file!.sha256!)).toEqual(ours);
+    const said = await preserveNote(s.db, { id: sales.task, companyId: s.acme.id }, { kind: 'comment', actor: { agentId: sales.agent }, text: 'Every word of the plan. '.repeat(400) }, s.app.ctx.config);
+    expect(said.data.fullTexts).toHaveLength(1);
+    const [text] = await s.db.select().from(attachments).where(eq(attachments.taskId, sales.task));
+    expect([text!.mediaType, await s.targetsOf(text!.sha256!)]).toEqual(['text/plain', ours]);
+    const secret = 'sk-test-0000-department-secret';
+    const notes = await s.app.ctx.files.putBytes(s.db, Buffer.from(`token ${secret} here`), { taskId: sales.task, agentId: sales.agent });
+    const [row] = await s.db.insert(attachments).values({ companyId: s.acme.id, agentId: sales.agent, taskId: sales.task, name: 'notes.txt', mediaType: 'text/plain', sha256: notes.sha256, size: notes.size }).returning();
+    await s.db.transaction(tx => hideSecretIn(tx as unknown as typeof s.db, s.acme.id, s.owner.id, secret, storedTexts(s.app.ctx, tx)));
+    const [hidden] = await s.db.select().from(attachments).where(eq(attachments.id, row!.id));
+    expect(hidden!.sha256).not.toBe(notes.sha256);
+    expect(await s.targetsOf(hidden!.sha256!)).toEqual(ours);
+    /* A file of no department, as before: the leading machine, then the one off site. */
+    expect(await s.targetsOf((await s.app.ctx.files.putBytes(s.db, randomBytes(3000))).sha256)).toEqual([s.server.id, away].sort());
   });
 });

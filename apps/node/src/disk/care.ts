@@ -4,6 +4,7 @@ import { TaskStates, type DiskReport } from '@hornhoof/protocol';
 import { setDiskRecheck, suspendCheckSlots } from '../check-queue.js';
 import type { JobUser } from '../isolation.js';
 import { agentGit } from '../task-copies.js';
+import { AgentTurns, copiesRoom, IdleFolders } from './agent-folders.js';
 import { checkTemp } from './clean.js';
 import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
@@ -39,6 +40,11 @@ type Options = {
   disk: () => Disk | null | Promise<Disk | null>;
   /* Fresh open, paused, and blocked task numbers from Hornhoof, so finished copies go before the threshold without a turn. */
   readTasks?: () => Promise<TaskStates | null>;
+  /* Whether anything of an agent runs on the node now: a turn, or its program in a terminal. Without it no agent's whole
+     folder goes, only the worktrees of closed tasks. */
+  busy?: (agent: string) => boolean;
+  /* The one-shot calls the node runs now: the folders of the others, such as those a restart left, go. */
+  runningCalls?: () => ReadonlySet<string>;
   everyMs?: number;
   firstMs?: number;
 };
@@ -52,10 +58,17 @@ const readTasks = (file: string): TaskStates | null => {
   }
 };
 
+/* The folders of agents who work here no more, where the node can tell whose program runs: none without busy. What the
+   working copies take counts from the keeper's last report. */
+function idleFolders(turns: AgentTurns, env: NodeJS.ProcessEnv, busy: Options['busy'], keeper: () => DiskKeeper | null): IdleFolders | undefined {
+  if (!busy) return undefined;
+  return new IdleFolders({ turns, busy, room: copiesRoom(env), used: () => keeper()?.report?.parts.workingCopies ?? null });
+}
+
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
-export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS }: Options) {
+export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS }: Options) {
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -69,12 +82,15 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     }
   };
   let keeper: DiskKeeper | null = null;
+  /* When each agent last had a turn here, in the node's own folder, so the folders of agents who work here no more go. */
+  const turns = new AgentTurns(join(dir, 'disk-agents.json'), log);
+  const idle = idleFolders(turns, env, busy, () => keeper);
   keeper = new DiskKeeper({
     disk,
     settings: diskSettings(env),
     cleaners: [
       checkTemp(dir, checking),
-      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false }),
+      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
       recordings(dir),
     ],
     docker: () => readDockerDisk(dir),
@@ -114,6 +130,10 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     /* The company's open tasks as a turn names them. */
     noteTasks(next: TaskStates | undefined): void {
       saveTasks(next);
+    },
+    /* An agent had a turn here, or a person opened its terminal, now; a job of no agent names none. */
+    noteTurn(agent: string | null): void {
+      turns.note(agent);
     },
     stop(): void {
       clearTimeout(first);

@@ -54,6 +54,7 @@ import { setupRoutes } from './modules/setup/routes.js';
 import { subscriptionRoutes } from './modules/subscriptions/routes.js';
 import { signinRoutes } from './modules/subscriptions/signin.js';
 import { loadTemplates, type Templates } from './modules/templates/load.js';
+import { companyMcpRoutes } from './modules/mcp-servers/routes.js';
 import { mcpRoutes } from './modules/tools/mcp.js';
 import { UpdateCheck } from './modules/updates/check.js';
 import { UpdaterControl } from './modules/updates/control.js';
@@ -230,7 +231,8 @@ function publicRoutes(app: FastifyInstance, { config, db, mode }: Ctx): void {
   app.get('/robots.txt', async (_req, reply) => reply.type('text/plain; charset=utf-8').send('User-agent: *\nDisallow: /\n'));
 }
 
-/* A node or a terminal connected while leading sends nothing more once the app stops leading; 1012 tells it to come back. */
+/* A node or a terminal connected while leading sends nothing more once the app is gone from lead: at once when it left
+   lead with no way back, else once the short way back did not bring it back. 1012 tells it to come back. */
 function closeOpenSockets(app: FastifyInstance): void {
   for (const client of app.websocketServer.clients) client.close(1012, 'Hornhoof takes no changes now.');
 }
@@ -343,8 +345,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   ctx.hub = new NodeHub({
     pingMs: deps.config.nodePingMs,
     onMessage: whileLeading(ctx.mode, (id, msg, transport) => receiveNodeMessage(ctx, id, msg, transport)),
-    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. */
-    onNumbered: async (id, stream, msg, transport) => ctx.mode.current() === 'lead' && (await handleNumbered(ctx, id, stream, msg, transport)),
+    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. One that comes on a
+       short way back to lead waits for it. */
+    onNumbered: async (id, stream, msg, transport) => (await ctx.mode.leads()) && (await handleNumbered(ctx, id, stream, msg, transport)),
     onTerminal: (id, msg) => ctx.terminals.fromNode(id, msg),
     onClose: whileLeading(ctx.mode, id => handleNodeClose(ctx, id)),
     onConnected: whileLeading(ctx.mode, (id, link, at) => nodeConnected(ctx, id, link, at)),
@@ -407,11 +410,6 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   ctx.mode.whenLead(() => nameBuiltinWork(ctx).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, "Could not name the built-in node's earlier work as this machine's.")), () => undefined);
   ctx.mode.whenLead(() => joinServerMachines(ctx.db, ctx.config).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not join existing server and node machine rows.')), () => undefined);
   ctx.mode.whenLead(() => ctx.updates.start(), () => ctx.updates.stop());
-  /* The heads' bots listen only while this app leads: a message one takes is written down, and two apps asking
-     Telegram for the same bot's messages would take them from each other. A bot stops before the database and the
-     nodes go, so a message it is taking reaches its agent first. */
-  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
-  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What Hornhoof does for assistants writes what it collects, so it runs only while this app leads, as the heads' bots
      do. */
   ctx.mode.whenLead(() => ctx.assistants.start(), () => ctx.assistants.stop());
@@ -433,6 +431,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     await ctx.totalLoss.tidy().catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not clear what was sent for a recovery.'));
   };
   ctx.mode.whenLead(settleRestore, () => clearTimeout(carryTimer));
+  /* The heads' bots listen only while this app leads, after a restore has marked the database it set aside. */
+  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
+  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What the databases that came back hold is brought back while this app leads, a look a minute. */
   ctx.mode.whenLead(() => ctx.merger.start(), () => ctx.merger.stop());
   /* On a machine that just took the server over, the orchestrator hears of it once and tells the CEO. */
@@ -456,7 +457,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     () => clearInterval(holdersTimer),
   );
   app.addHook('onClose', async () => clearInterval(holdersTimer));
-  ctx.mode.whenLeaving(() => closeOpenSockets(app));
+  /* A keeper that takes its next term at once, with no other machine able to lead meanwhile, has the app back in lead
+     within moments: the sockets stay for that, and only for that. */
+  ctx.mode.whenGone(() => closeOpenSockets(app));
   app.addHook('onReady', async () => {
     ctx.mode.start();
     await ctx.mode.settled();
@@ -504,6 +507,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   jobRoutes(app, ctx);
   streamRoutes(app, ctx);
   mcpRoutes(app, ctx);
+  companyMcpRoutes(app, ctx);
   conversationRoutes(app, ctx);
   notebookRoutes(app, ctx);
   briefingRoutes(app, ctx);

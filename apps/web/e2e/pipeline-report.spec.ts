@@ -42,6 +42,7 @@ const ROWS: PipelineRow[] = [
   line('tests', 'tests.package.apps/server', 'seconds', 2100.1, 2500, 2500),
 ];
 const REPORT: DepartmentPipeline = {
+  departmentId: 'd2',
   turn: turn(9, 'Payments', 'live'),
   previous: turn(8, 'Waits', 'closed'),
   baseline: turn(7, 'Reviews', 'rebuilt'),

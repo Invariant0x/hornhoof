@@ -25,7 +25,7 @@ async function dataKeeper(): Promise<Running> {
   const { KEEPER_NAME, openDb } = await import('./db/client.js');
   const { publishedFrom } = await import('./modules/keeper/identity.js');
   const { Keeper } = await import('./modules/keeper/keeper.js');
-  const { keeperSql, leaseOfMachine } = await import('./modules/keeper/lease-store.js');
+  const { keeperSql, leaseOfMachine, leaseSql } = await import('./modules/keeper/lease-store.js');
   const { replicaPassword } = await import('./modules/keeper/replica.js');
   const { pgCatalog } = await import('./modules/keeper/sync.js');
   const { Relay } = await import('./modules/link/relay.js');
@@ -33,7 +33,6 @@ async function dataKeeper(): Promise<Running> {
   const { KEEPER_DIR } = await import('./modules/keeper/machine-keys.js');
   const { InternetMeasures } = await import('./modules/keeper/internet.js');
   const { commitProbe, Measures, PROBE_TIMEOUT_MS } = await import('./modules/keeper/measures.js');
-  const { queryTimeoutMs } = await import('./modules/keeper/lease.js');
   const { pgSubscription, probeLink, Promoter } = await import('./modules/keeper/taking.js');
   const { othersFinished } = await import('./modules/keeper/proofs.js');
   const { termOf } = await import('./modules/keeper/promote.js');
@@ -51,7 +50,7 @@ async function dataKeeper(): Promise<Running> {
     busy: () => keeper?.backupsBusy() ?? false,
     ...(config.databaseUrl ? { probe: commitProbe(keeperSql(config.databaseUrl, { timeoutMs: PROBE_TIMEOUT_MS })) } : {}),
   });
-  const paced = (url: string) => keeperSql(url, { timeoutMs: () => queryTimeoutMs(measures.leaseFsyncP99()) });
+  const paced = (url: string) => leaseSql(url, () => measures.leaseFsyncP99());
   /* Where this machine's database listens, for the peers that keep data too. */
   const dbTarget = (): { host: string; port: number } | null => {
     if (!config.databaseUrl) return null;
@@ -118,8 +117,12 @@ async function dataKeeper(): Promise<Running> {
             const sql = keeperSql(config.databaseUrl!, { timeoutMs: 20_000 });
             const relay = new Relay(config.relayUrl);
             /* The one subscription this database follows the old leader with. */
-            const subscribed = async (): Promise<string | null> =>
-              (await sql.query<{ name: string }>('SELECT s.subname::text AS name FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid WHERE d.datname = current_database() ORDER BY 1 LIMIT 1')).rows[0]?.name ?? null;
+            const subscribed = async (): Promise<string | null> => {
+              const { rows } = await sql.query<{ name: string }>(
+                'SELECT s.subname::text AS name FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid WHERE d.datname = current_database()');
+              const prefix = `copy_${config.machineId!.slice(0, 16).toLowerCase()}_`;
+              return rows.length === 1 && rows[0]!.name.startsWith(prefix) ? rows[0]!.name : null;
+            };
             return new Promoter({
               dir: KEEPER_DIR, controlDir: config.controlDir, sql, machine: { networkId: config.machineId! },
               registered: async () => {

@@ -34,10 +34,15 @@ export function inDepartment(tasks: TaskLine[], filter: string): TaskLine[] {
 /* A turn of a department that keeps a repository comes out as a release; that of one without stays outside releases. */
 const releasing = (turn: TurnView) => turn.releases !== false && turn.departmentId !== null;
 
+/* Departments number their turns apart, so a task's turn is told by its id, and turns of several are put in order by
+   time. */
+const byTime = (at: (turn: TurnView) => string | null) => (a: TurnView, b: TurnView) => (at(a) ?? '').localeCompare(at(b) ?? '') || a.number - b.number;
+const opened = byTime(turn => turn.openedAt), cameOut = byTime(turn => turn.closedAt);
+
 /* The next release of a turn's department: its work still going, which goes into it as it is done, and that done in its turn. */
 function preparing(turn: TurnView, tree: TaskTree[], asksYou?: Asks): Preparing {
-  const going = tree.filter(g => !isClosed(g.task) && (g.task.department?.id === turn.departmentId || g.task.turn === turn.number));
-  return { turn, going: split(going, asksYou).open, done: tree.filter(g => isClosed(g.task) && g.task.turn === turn.number).sort(newestFirst) };
+  const going = tree.filter(g => !isClosed(g.task) && (g.task.department?.id === turn.departmentId || g.task.turnId === turn.id));
+  return { turn, going: split(going, asksYou).open, done: tree.filter(g => isClosed(g.task) && g.task.turnId === turn.id).sort(newestFirst) };
 }
 
 /* Each releasing department's next release getting ready. Then the work of the departments without releases and of the
@@ -46,14 +51,14 @@ function preparing(turn: TurnView, tree: TaskTree[], asksYou?: Asks): Preparing 
    release. */
 export function byRelease(tasks: TaskLine[], turns: TurnView[], asksYou?: Asks): Releases {
   const tree = taskTrees(tasks);
-  const open = turns.filter(t => t.status === 'open' && releasing(t)).sort((a, b) => a.number - b.number);
-  const released = turns.filter(t => t.status === 'closed' && releasing(t)).sort((a, b) => b.number - a.number);
+  const open = turns.filter(t => t.status === 'open' && releasing(t)).sort(opened);
+  const released = turns.filter(t => t.status === 'closed' && releasing(t)).sort((a, b) => cameOut(b, a));
   const departments = new Set(open.map(t => t.departmentId));
-  const numbers = new Set<number | null>([...open, ...released].map(t => t.number));
-  const releases = (node: TaskTree) => departments.has(node.task.department?.id ?? null) || numbers.has(node.task.turn);
+  const known = new Set([...open, ...released].map(t => t.id));
+  const releases = (node: TaskTree) => departments.has(node.task.department?.id ?? null) || known.has(node.task.turnId ?? '');
   return {
     preparing: open.map(turn => preparing(turn, tree, asksYou)),
     outside: split(tree.filter(g => !releases(g)), asksYou),
-    released: released.map(turn => ({ turn, trees: tree.filter(g => g.task.turn === turn.number).sort(newestFirst) })).filter(r => r.trees.length > 0),
+    released: released.map(turn => ({ turn, trees: tree.filter(g => g.task.turnId === turn.id).sort(newestFirst) })).filter(r => r.trees.length > 0),
   };
 }

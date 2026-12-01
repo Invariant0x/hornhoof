@@ -377,7 +377,7 @@ describe('Department view', () => {
     expect(card).toHaveTextContent('2');
     await user.click(card);
     expect(await screen.findByRole('heading', { level: 1, name: 'Waits for Sasha' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'View as' })).toHaveValue('p3');
+    expect(screen.queryByRole('combobox', { name: 'View as' })).toBeNull();
     expect(screen.getByRole('region', { name: 'Waiting for you' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 2, name: 'Development' })).not.toBeInTheDocument();
   });
@@ -1338,7 +1338,7 @@ describe('Department work tree', () => {
     await user.click(label);
     const card = await screen.findByRole('dialog');
     expect(card).toHaveTextContent('waits: Image build, until 14:50');
-    expect(card.querySelector('.ast')).not.toHaveClass('alarm');
+    expect(card.querySelector('.now-line')).not.toHaveClass('alarm');
     expect(within(graph).getAllByRole('button', { name: /waits: Image build, until 14:50/ }).length).toBeGreaterThan(0);
   });
 
@@ -1912,6 +1912,8 @@ describe("what an agent's program does, and the server's alarms about its turn",
     ['a silent node', now => ({ program: program(now, 'tool', 45, 'Bash'), alarm: { reason: 'node_silent', since: ago(now, 31) } }), 'node silent 31 min', 'нода молчит 31 мин', true],
   ];
   const stateOf = (where: HTMLElement) => where.querySelector('.ast');
+  /* The tree's card says it as plain words in its value column. */
+  const cardStateOf = (where: HTMLElement) => where.querySelector('.now-line');
   /* Every clock of the page moves only when the test moves it. Testing Library's findBy* and userEvent wait on a timer of
      that clock, so the test clicks with fireEvent and looks with vi.waitFor, which moves the clock 50 ms a look. */
   function heldClock() {
@@ -1948,10 +1950,11 @@ describe("what an agent's program does, and the server's alarms about its turn",
       await screen.findByRole('group');
       await user.click(lane());
       const card = await screen.findByRole('dialog');
-      expect(stateOf(card)).toHaveTextContent(text);
-      expect(stateOf(card)!.classList.contains('alarm')).toBe(alarm);
-      /* Where a phone's label cuts it short, the whole of it is a touch away. */
-      expect(stateOf(card)).toHaveAttribute('title', text);
+      expect(cardStateOf(card)).toHaveTextContent(text);
+      expect(cardStateOf(card)!.classList.contains('alarm')).toBe(alarm);
+      /* The card shows all of its words, wrapped, so no tooltip stands over the card. */
+      expect(cardStateOf(card)).not.toHaveAttribute('title');
+      expect(stateOf(card)).toBeNull();
     });
 
     it('says in the tree that an agent without a running turn waits for a task, and nothing of it on the schema, which says so already', async () => {
@@ -1965,7 +1968,7 @@ describe("what an agent's program does, and the server's alarms about its turn",
       await user.click(screen.getByRole('button', { name: tree }));
       await screen.findByRole('group');
       await user.click(lane());
-      expect(stateOf(await screen.findByRole('dialog'))).toHaveTextContent(lang === 'en' ? 'waiting for a task' : 'ждет задачу');
+      expect(cardStateOf(await screen.findByRole('dialog'))).toHaveTextContent(lang === 'en' ? 'waiting for a task' : 'ждет задачу');
     });
   });
 

@@ -6,6 +6,7 @@ import type { ToolPrivacy, ToolPrivacyPolicy } from '@hornhoof/protocol';
 import type { OperatorDelivery, OperatorInputLine, OperatorQuestion, OperatorServerMessage } from '@hornhoof/protocol/program-operator';
 import { agyRules, COLORS_NOT_TAKEN, colorsNotTaken, pastColors, SETUP_NEEDED } from '../providers/antigravity.js';
 import { toldPlace } from '../program-folder.js';
+import { MCP_START_MS } from '../providers/mcp-start.js';
 import { claudeEvents, claudeInterrupted } from '../providers/claude.js';
 import type { ProgramRetry } from '@hornhoof/protocol/map';
 import { contentText, isRecord } from '../providers/events.js';
@@ -821,10 +822,28 @@ export class TerminalHost {
   private async runRequested(a: Agent, job: TermJob, turn: Turn, tools: Promise<unknown> | null, goesOn: boolean, ended: Deferred<string>): Promise<RunResult> {
     /* Nothing to type: the turn only starts the program for the person who opened its window. */
     if (!job.input.prompt) return this.started(a, turn, tools, goesOn ? null : job.input.sessionId === null);
-    const missing = await this.toolsMissing(a, job);
+    const missing = job.program.kind === 'claude' && job.input.tools ? await this.claudeTools(a, job) : await this.toolsMissing(a, job);
     if (missing) return missing;
     if (job.program.kind === 'kimi') a.completionStart = this.opts.tmux.programCursor(a.name).catch(() => null);
     return (await this.typePrompt(a, job, job.input.prompt)) ?? this.turnEnd(a, job, ended, turn);
+  }
+
+  /* Telegram and the web deliver through the same terminal. Keep the original prompt until this
+     Claude session has its tools, so a short answer cannot acknowledge work it could not attempt. */
+  private async claudeTools(a: Agent, job: TermJob): Promise<RunResult | null> {
+    const until = Date.now() + Math.min(MCP_START_MS, job.input.timeoutMs);
+    while (!this.bridge.listedSince(job.key, a.startedAt)) {
+      if (job.input.signal?.aborted) return this.failedTurn(a, job, 'cancelled');
+      if (this.bridge.toolsRefusedSince(job.key, a.startedAt)) return this.withoutTools(a, job);
+      if (!(await this.opts.tmux.alive(a.name))) return this.failedStart(a, job);
+      if (Date.now() >= until) {
+        a.hash = null;
+        a.failure = failure('tools', "Claude did not connect to Hornhoof's tools in time. The assignment was not sent.");
+        return this.failedTurn(a, job, 'agent_failed');
+      }
+      await sleep(this.pollMs);
+    }
+    return null;
   }
 
   /* agy 1.4.12 connects to the MCP servers of its folder only once it takes its first input or opens its /mcp panel, and

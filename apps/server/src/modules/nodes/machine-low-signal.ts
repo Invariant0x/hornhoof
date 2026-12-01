@@ -1,3 +1,4 @@
+import { saying } from '../../locales/index.js';
 import type { DiskReport } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
@@ -7,6 +8,7 @@ import { onAgent } from '../conversation/line.js';
 import { liveSubscription } from '../conversation/placement.js';
 import { insertTurn, pump } from '../conversation/queue.js';
 import { builtinOf, ownBuiltin } from './hub.js';
+import { tellOfFoldersKept } from './folders-kept-signal.js';
 import { machinesLow, type MachineLow } from './machine-low.js';
 
 /* What the minute round does with the machines short of disk space: screens hear when a card comes or goes, and
@@ -32,7 +34,9 @@ function heldByUnownedSpace(disk: DiskReport): boolean {
   return nonAutoCleaned > 0 && disk.free + autoCleanable < requiredBytes(disk);
 }
 
-async function operationsResponder(ctx: Ctx, companyId: string): Promise<(typeof agents.$inferSelect) | null> {
+/* The Operations employee a signal about a machine goes to: its fixer, else the program operator, else its head, the first
+   whose plan can run a turn now. */
+export async function operationsResponder(ctx: Ctx, companyId: string): Promise<(typeof agents.$inferSelect) | null> {
   const ops = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), eq(departments.templateKey, 'operations')));
   const below = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), inArray(departments.parentId, ops)));
   const staff = await ctx.db
@@ -105,7 +109,7 @@ async function signalOperationsLow(ctx: Ctx, companyId: string, cards: MachineLo
         message: {
           personId: null,
           text: prompt,
-          notification: { source: 'machine', tasks: [], detail: { en: `${target.label}: low on disk space`, ru: `${target.label}: мало места на диске` } },
+          notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.lowDisk(target.label)) },
         },
       }),
     );
@@ -126,5 +130,6 @@ export async function tellOfMachinesLow(ctx: Ctx): Promise<void> {
       ctx.bus.publish(id, { type: 'requests', machines: true });
     }
     await signalOperationsLow(ctx, id, cards);
+    await tellOfFoldersKept(ctx, id, () => operationsResponder(ctx, id));
   }
 }

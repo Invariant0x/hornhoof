@@ -62,6 +62,7 @@ export type Config = {
   /* Hosts on the internal network, by name or address, that the server may ask for a compatible API's models: the
      server's operator allows each one. Every other internal address stays out of reach. */
   apiInternalHosts: string[];
+  mcpInternalOrigins: string[];
   /* The keeper container's host name: only requests from it may say they came in over https. */
   tunnelHost?: string;
   /* Set by compose when a keeper sits in front: the app then takes its mode from the keeper's word. */
@@ -142,6 +143,7 @@ const Env = z.object({
   TRANSCRIBE_URL: webAddress('TRANSCRIBE_URL must be an http:// or https:// address, like https://api.openai.com/v1/audio/transcriptions.'),
   TRANSCRIBE_KEY: z.preprocess(unset, z.string().min(1).optional()),
   TRANSCRIBE_MODEL: z.preprocess(unset, z.string().min(1).max(100).optional()),
+  MCP_INTERNAL_ORIGINS: z.string().optional(),
   API_INTERNAL_HOSTS: z.preprocess(
     unset,
     z.string().regex(/^\s*[A-Za-z0-9.:-]{1,253}\s*(,\s*[A-Za-z0-9.:-]{1,253}\s*)*$/, 'API_INTERNAL_HOSTS must be host names or addresses, separated by commas, like localhost,10.0.0.7.').optional(),
@@ -269,6 +271,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     ...(set.TRANSCRIBE_URL ? { transcribeUrl: set.TRANSCRIBE_URL } : {}),
     ...(set.TRANSCRIBE_KEY ? { transcribeKey: set.TRANSCRIBE_KEY } : {}),
     transcribeModel: set.TRANSCRIBE_MODEL ?? 'whisper-1',
+    mcpInternalOrigins: (set.MCP_INTERNAL_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean),
     apiInternalHosts: (set.API_INTERNAL_HOSTS ?? '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean),
     tunnelHost: set.TUNNEL_HOST,
     keeper: set.HORNHOOF_KEEPER === 'on',

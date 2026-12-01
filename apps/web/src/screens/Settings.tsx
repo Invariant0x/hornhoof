@@ -24,20 +24,20 @@ import { unavailableFailure } from './RouteUnavailable';
 type Group = 'appearance' | SettingsGroup;
 const GROUPS: readonly Group[] = ['profile', 'appearance', 'integrations', 'passwords', 'company'];
 /* What the window asks the server once it opens: a group shows only when the server gives this person what it holds. */
-const PROBES: readonly string[] = [...INTEGRATIONS.map(tool => tool.probe), VAULT_PATH];
 
-/* The addresses of PROBES the server answered, or null until every one did. */
-function useReached(): ReadonlySet<string> | null {
+/* Probe the integration routes available to this person before showing their groups. */
+function useReached(owner: boolean): ReadonlySet<string> | null {
   const [reached, setReached] = useState<ReadonlySet<string> | null>(null);
   useEffect(() => {
     let live = true;
-    void Promise.allSettled(PROBES.map(path => api.get(path))).then(answers => {
-      if (live) setReached(new Set(PROBES.filter((_, at) => answers[at]!.status === 'fulfilled')));
+    const probes = [...INTEGRATIONS.filter(tool => !tool.ownerOnly || owner).map(tool => tool.probe), VAULT_PATH];
+    void Promise.allSettled(probes.map(path => api.get(path))).then(answers => {
+      if (live) setReached(new Set(probes.filter((_, at) => answers[at]!.status === 'fulfilled')));
     });
     return () => {
       live = false;
     };
-  }, []);
+  }, [owner]);
   return reached;
 }
 
@@ -315,7 +315,7 @@ export function Settings({ me, group, onGroup = nothing, onRenamed, onCompanyThe
   const box = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const close = useSteady(onClose);
-  const reached = useReached();
+  const reached = useReached(me.person.isOwner);
 
   /* Only the body scrolls: it keeps the same 18 px for a scrollbar in every browser. */
   useScrollbarRoom(scroll);

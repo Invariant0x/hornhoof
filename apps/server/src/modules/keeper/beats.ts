@@ -17,8 +17,9 @@ export const BEAT_WAIT_MS = 900;
    relay's record names as the copy commits wait for, when it names one. follow: it keeps a copy and takes nothing,
    under the term it follows. attempting: it is taking the server over. handing: it hands the server to that machine in
    a planned switch. idle: it would lead, and holds no lease now. */
+export type ReplicationProof = { lsn: string; epoch: number; generation: number };
 export type Stance =
-  | { kind: 'lead'; term: Term; lease: LeaseKind; sync: string | null; until: number }
+  | { kind: 'lead'; term: Term; lease: LeaseKind; sync: string | null; until: number; checkpoint?: ReplicationProof }
   | { kind: 'follow'; term: Term | null }
   | { kind: 'attempting' }
   | { kind: 'handing'; to: string }
@@ -33,7 +34,7 @@ export type Heard = { beat: Beat; at: number; sent: Clocks | null };
 
 const NETWORK_ID = z.string().regex(/^[0-9a-f]{32}([0-9a-f]{32})?$/);
 const StanceShape = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('lead'), term: TermShape, lease: z.enum(['normal', 'split', 'maintenance']), sync: NETWORK_ID.nullable(), until: z.number() }),
+  z.object({ kind: z.literal('lead'), term: TermShape, lease: z.enum(['normal', 'split', 'maintenance']), sync: NETWORK_ID.nullable(), until: z.number(), checkpoint: z.object({ lsn: z.string().regex(/^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$/), epoch:z.number().int().nonnegative(), generation:z.number().int().nonnegative() }).optional() }),
   z.object({ kind: z.literal('follow'), term: TermShape.nullable() }),
   z.object({ kind: z.literal('attempting') }),
   z.object({ kind: z.literal('handing'), to: NETWORK_ID }),

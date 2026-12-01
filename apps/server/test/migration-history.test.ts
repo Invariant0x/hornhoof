@@ -6,7 +6,8 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { applyMissingMigrations, MIGRATIONS } from '../src/db/client.js';
+import { MIGRATIONS, migrateInOrder } from '../src/db/client.js';
+import { migrationsUpTo } from './migrations-fixture.js';
 import { freshPglite } from './helpers-db.js';
 
 type Entry = { idx: number; version: string; when: number; tag: string; breakpoints: boolean };
@@ -39,7 +40,7 @@ async function oldMigrations(history: typeof mainHistory): Promise<string> {
 function changedByLaterMigrations(table: string, rows: SnapshotRow[]): unknown[] {
   /* Migration 0125 gives no subscription an address or protocol of its own: only a compatible API, which none was, names one.
      Migration 0131 gives every plan no fallbacks of its own. */
-  if (table === 'subscriptions') return rows.map(row => ({ row: { ...row.row, limits_updated_at: null, base_url: null, api_protocol: null, fallbacks: [] } }));
+  if (table === 'subscriptions') return rows.map(row => ({ row: { ...row.row, limits_updated_at: null, base_url: null, api_protocol: null, fallbacks: [], turn_limit: 4 } }));
   /* Every head and member gets the speed skill its role lists, and everyone the machine of a built-in node, empty.
      Migration 0124 gives every card an empty inbox mode of its own, every company the inbox and every turn no inbox wake.
      The tracker's migration gives every card no nudge of its timer yet. */
@@ -67,11 +68,27 @@ function changedByLaterMigrations(table: string, rows: SnapshotRow[]): unknown[]
     asked_by_person_id: null, subtask_reason: null,
     /* Migration 0165: no task waits in a queue before there is one. */
     queued_at: null,
+    /* Migration 0180: no head answers for an old task. */
+    responsible_agent_id: null,
     ...(row.external_wait ? { external_wait: { ...(row.external_wait as object), operation: expect.stringMatching(/^[0-9a-f-]{36}$/) as string } } : {}),
   } }));
 }
 
 describe('migration histories merged in turn 5', () => {
+  it('ends a fresh install and one of the turn before with the index of retries that wait', async () => {
+    const retryIndex = async (client: PGlite) => (await client.query(`select 1 from pg_indexes where indexname = 'jobs_agent_conversation_retry_waiting'`)).rows.length;
+    const fresh = await freshPglite();
+    onTestFinished(() => fresh.close());
+    await migrateInOrder(drizzle(fresh), { migrationsFolder: MIGRATIONS }, migrate);
+    expect(await retryIndex(fresh)).toBe(1);
+    const recent = await freshPglite();
+    onTestFinished(() => recent.close());
+    await migrateInOrder(drizzle(recent), { migrationsFolder: await migrationsUpTo('0171_file_store_backup') }, migrate);
+    expect(await retryIndex(recent)).toBe(0);
+    await migrateInOrder(drizzle(recent), { migrationsFolder: MIGRATIONS }, migrate);
+    expect(await retryIndex(recent)).toBe(1);
+  });
+
   it.each(['main', 'turn-5'] as const)('upgrades an existing %s installation with all retained rows and one record per migration', async branch => {
     const source = await freshPglite();
     onTestFinished(() => source.close());
@@ -116,8 +133,7 @@ describe('migration histories merged in turn 5', () => {
     const copy = new PGlite({ loadDataDir: await source.dumpDataDir('none') });
     onTestFinished(() => copy.close());
     const db = drizzle(copy);
-    await migrate(db, { migrationsFolder: MIGRATIONS });
-    await applyMissingMigrations(db, { migrationsFolder: MIGRATIONS });
+    await migrateInOrder(db, { migrationsFolder: MIGRATIONS }, migrate);
 
     for (const [index, table] of tables.entries()) {
       const omitted = table in newColumns ? newColumns[table as keyof typeof newColumns] : [];
@@ -136,11 +152,11 @@ describe('migration histories merged in turn 5', () => {
     ]));
     const indexes = await copy.query<{ indexname: string }>(`select indexname from pg_indexes where indexname in (
       'agent_events_failure_case', 'agent_events_operations_pending', 'agent_events_program_history', 'agent_events_silent_job',
-      'tasks_turn_id', 'tasks_product_id', 'tasks_external_wait_until', 'node_codes_active_owner')`);
-    expect(indexes.rows).toHaveLength(8);
+      'tasks_turn_id', 'tasks_product_id', 'tasks_external_wait_until', 'node_codes_active_owner', 'jobs_agent_conversation_retry_waiting')`);
+    /* 0172's index on the not_before of 0046 too: the migration a merged branch left below the newest record goes first. */
+    expect(indexes.rows).toHaveLength(9);
 
-    await migrate(db, { migrationsFolder: MIGRATIONS });
-    await applyMissingMigrations(db, { migrationsFolder: MIGRATIONS });
+    await migrateInOrder(db, { migrationsFolder: MIGRATIONS }, migrate);
     expect((await db.execute(sql`select id, hash, created_at from drizzle.__drizzle_migrations order by id`)).rows).toEqual(recorded);
     const sourceRecorded = (await oldDb.execute(sql`select id, hash, created_at from drizzle.__drizzle_migrations order by id`)).rows;
     expect(sourceRecorded).toEqual(recordedBefore);

@@ -134,24 +134,21 @@ it('keeps a pipeline chevron beside the first line of its full name', async () =
   expect(decl('.tr-pipelines .tr-item-name > .ic', 'margin-block-start') ?? '').toContain('1lh');
 });
 
-describe('My tasks and View as', () => {
-  it("lands on the person's own open tasks and goals, and shows another person's with View as", async () => {
-    const user = userEvent.setup();
-    shell();
+describe('My tasks', () => {
+  it("keeps the CEO on their own tasks with search and all three views, including on an old viewer link", async () => {
+    shell('/tasks?person=p2');
     const list = await main();
     await waitFor(() => expect(within(list).getAllByRole('listitem').map(li => li.getAttribute('aria-label'))).toEqual(['#23 Refund button', '#24 Fix the login page']));
     /* Goals have their own page: none of them is piled into the tasks. */
     expect(screen.queryByRole('region', { name: 'Your goals' })).not.toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Waiting for you' })).toBeInTheDocument();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'View as' }), 'p2');
-    expect(location.search).toBe('?person=p2');
-    /* Her subtasks stand open under their task, as "Subtasks: show" says. */
-    await waitFor(() => expect(within(list).getAllByRole('listitem').map(li => li.getAttribute('aria-label'))).toEqual(['#21 Take card payments', '#22 Card form']));
-    expect(screen.queryByRole('region', { name: 'Goals of Maria' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'View as' })).not.toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'View' })).getAllByRole('radio')).toHaveLength(3);
   });
 
-  it('offers View as only to the CEO and the CEO delegate', async () => {
+  it('keeps the viewer switch out of a department member’s tracker', async () => {
     shell('/tasks', {}, { ...ME, person: { ...ME.person, scopeKind: 'listed', isOwner: false } });
     await main();
     expect(screen.queryByRole('combobox', { name: 'View as' })).not.toBeInTheDocument();
@@ -185,13 +182,22 @@ describe('My tasks and View as', () => {
     expect(waiting).not.toHaveTextContent(/Fix the login page|Run the checks|Deployment/);
   });
 
-  it("opens another person's screen from the address for the CEO delegate", async () => {
-    shell('/tasks?person=p2', {}, { ...ME, person: { ...ME.person, isOwner: false, isCeoDelegate: true } });
-    const list = await main();
-    await waitFor(() => expect(within(list).getAllByRole('listitem').map(li => li.getAttribute('aria-label'))).toEqual(['#21 Take card payments', '#22 Card form']));
+  it('counts the tasks opened by the responsible person row', async () => {
+    const user = userEvent.setup();
+    shell('/tasks');
+    const side = await screen.findByRole('navigation', { name: 'Task lists' });
+    const maria = await within(side).findByRole('button', { name: /Maria.*2/ });
+    await user.click(maria);
+    expect(await within(await main()).findAllByRole('listitem')).toHaveLength(2);
   });
 
-  it('shows people with wait counts and opens department goals, dates and tasks without a pipeline', async () => {
+  it("keeps the delegate on their own tasks when opening an old viewer link", async () => {
+    shell('/tasks?person=p2', {}, { ...ME, person: { ...ME.person, isOwner: false, isCeoDelegate: true } });
+    const list = await main();
+    await waitFor(() => expect(within(list).getAllByRole('listitem').map(li => li.getAttribute('aria-label'))).toEqual(['#23 Refund button', '#24 Fix the login page']));
+  });
+
+  it('shows people with assigned task counts and opens department goals, dates and tasks without a pipeline', async () => {
     const user = userEvent.setup();
     shell('/tasks?department=d2', { 'GET /api/tasks?status=all': [200, { tasks: [
       ...TASKS, line({ id: 'dated', number: 42, title: 'Deliver the list', dueAt: '2026-12-01T00:00:00.000Z' }),
@@ -199,12 +205,12 @@ describe('My tasks and View as', () => {
     const side = await screen.findByRole('navigation', { name: 'Task lists' });
     expect(within(side).getByRole('heading', { name: 'Responsible' })).toBeInTheDocument();
     await act(async () => {});
-    const ivan = within(side).getByRole('button', { name: 'Ivan 1' });
+    const ivan = within(side).getByRole('button', { name: 'Ivan 3' });
     expect(ivan.querySelector('.tr-avatar')).toBeInTheDocument();
-    expect(ivan.querySelector('.tr-count')).toHaveClass('attention');
+    expect(ivan.querySelector('.tr-count')).not.toHaveClass('attention');
     /* Under each name, what the person answers for: the CEO the whole company, Maria her department. */
     expect(ivan).toHaveAccessibleDescription('CEO, whole company');
-    expect(within(side).getByRole('button', { name: 'Maria' })).toHaveAccessibleDescription('Development');
+    expect(within(side).getByRole('button', { name: 'Maria 2' })).toHaveAccessibleDescription('Development');
     expect(within(side).getByRole('button', { name: /^My tasks / }).querySelector('.tr-count')).not.toHaveClass('attention');
     const dept = within(side).getByRole('button', { name: 'Development' });
     expect(dept.querySelector('.tr-dept-mark')).toBeInTheDocument();
@@ -244,12 +250,7 @@ describe('the views and the card', () => {
     await act(async () => {});
     const title = screen.getByRole('heading', { level: 1, name: 'Development / Payments way' });
     expect(title.querySelector('.tr-dept-mark')).toHaveAttribute('data-tone', 'accent');
-    const picker = screen.getByRole('combobox', { name: 'View as' });
-    expect(within(picker).getByRole('option', { name: 'Me, Ivan' })).toBeInTheDocument();
-    expect(screen.getByRole('searchbox', { name: 'Search tasks' }).closest('header')).toContainElement(picker);
-    await user.selectOptions(picker, 'p2');
-    expect(location.search).toBe('?department=d2&pipeline=pl1&person=p2');
-    expect(screen.getByRole('heading', { level: 1, name: 'Development / Payments way' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'View as' })).not.toBeInTheDocument();
     const tabs = screen.getByRole('group', { name: 'View' });
     /* List, Board and Graph, as the mockup's tabs, nothing more on the row. */
     expect(within(tabs).getAllByRole('radio').map(tab => tab.parentElement?.textContent)).toEqual(['List', 'Board', 'Graph']);
@@ -337,7 +338,7 @@ describe('the views and the card', () => {
     expect(path).toHaveTextContent('Card payments');
     expect(panel).toHaveTextContent('Shops sell online.');
     const facts = within(within(panel).getByRole('group', { name: 'Facts' }));
-    expect(facts.getByRole('definition', { name: 'Decides' })).toHaveTextContent('Maria');
+    expect(facts.getByRole('definition', { name: 'Responsible' })).toHaveTextContent('Maria');
     await waitFor(() => expect(facts.getByRole('definition', { name: 'Pipeline' })).toHaveTextContent('Payments way · stage Build'));
     expect(within(within(panel).getByRole('region', { name: 'Links' })).getByRole('link', { name: '#23 Refund button' })).toHaveAttribute('title', 'Needed for');
     await user.click(within(within(panel).getByRole('region', { name: 'Subtasks' })).getByRole('link', { name: '#22 Card form' }));
@@ -617,7 +618,7 @@ describe('making work in a department', () => {
   });
 });
 
-it('fits the lists directly beside the main header with its breadcrumb, viewer and search', async () => {
+it('fits the lists directly beside the main header with its breadcrumb and search', async () => {
   shell('/tasks?department=d2&pipeline=pl1');
   await main();
   const side = screen.getByRole('navigation', { name: 'Task lists' });
@@ -626,18 +627,17 @@ it('fits the lists directly beside the main header with its breadcrumb, viewer a
   const tracker = side.parentElement;
   expect(tracker).toHaveClass('fit');
   expect(tracker?.firstElementChild).toBe(side);
-  expect(header).toContainElement(screen.getByRole('combobox', { name: 'View as' }));
+  expect(within(header!).queryByRole('combobox')).toBeNull();
   expect(header?.lastElementChild).toContainElement(screen.getByRole('searchbox', { name: 'Search tasks' }));
   expect(screen.getByRole('group', { name: 'View' })).toContainElement(screen.getByRole('radio', { name: 'Board' }));
   expect(screen.getByRole('group', { name: 'Filters' })).toContainElement(screen.getByRole('combobox', { name: 'Status' }));
 });
 
-/* The CEO sees on Waits for me what agents ask the people the CEO decides for too, as the assistant CEO's question, and the
-   cards Hornhoof kept: the count beside it is what the page shows. */
+/* Both assigned requests and kept cards count toward the personal queue. */
 it('counts on Waits for me everything the page shows under it', async () => {
   shell('/tasks?show=waits', {
     'GET /api/requests': [200, decisions([{
-      id: 'r2', text: 'Which header?', kind: 'question', task: { ...LOGIN, department: LOGIN.department }, ownerPersonId: 'p-assistant', canAnswer: true,
+      id: 'r2', text: 'Which header?', kind: 'question', task: { ...LOGIN, department: LOGIN.department }, ownerPersonId: IVAN.id, canAnswer: true,
       agent: BRUNO, commit: null, commitUrl: null, images: [], options: [], link: null, explained: null, explaining: false, at: LOGIN.createdAt,
     }])],
     'GET /api/wait-cards': [200, { cards: [{ id: 'c1', about: 'late', taskId: null, number: null, kind: null, level: null, at: LOGIN.createdAt, turn: null, tag: null }], next: null }],
@@ -690,16 +690,15 @@ describe('what waits for people', () => {
   const routes = { 'GET /api/org': [200, WITH_THEO], 'GET /api/requests': [200, decisions([FOR_THEO, FOR_IVAN, FOR_ANYONE])] };
   const articles = (region: HTMLElement) => within(region).getAllByRole('article').map(a => a.getAttribute('aria-label'));
 
-  it("leaves a question asked of another person by name out of the viewer's own list and count, and keeps the rest", async () => {
+  it("keeps shared decisions assigned to another person off the viewer's own list and count", async () => {
     shell('/tasks?show=waits', routes);
     const waiting = await screen.findByRole('region', { name: 'Waiting for you' });
-    await within(waiting).findByText('Which header?');
+    await within(waiting).findByText('How much may a refund be?');
     expect(articles(waiting)).toEqual(['#23 Refund button']);
-    expect(within(waiting).getByRole('button', { name: /Which header/, expanded: false })).toBeInTheDocument();
+    expect(waiting).not.toHaveTextContent('Which header?');
     expect(waiting).not.toHaveTextContent('Which bank for the cards?');
-    /* The refund button's question and the login page, which waits for Ivan and asks a question too, once. */
     const side = screen.getByRole('navigation', { name: 'Task lists' });
-    expect(within(side).getByRole('button', { name: 'Waits for me 2' })).toBeInTheDocument();
+    expect(within(side).getByRole('button', { name: 'Waits for me 1' })).toBeInTheDocument();
   });
 
   it("does not show another person's named question as the CEO's own task wait, even with an older task summary", async () => {
@@ -739,10 +738,44 @@ describe('what waits for people', () => {
     expect(request).toHaveTextContent(/Asked:\s*.*Theo/);
   });
 
+  it('keeps the original Russian question visible when its saved explanation is English', async () => {
+    localStorage.setItem('hh-lang', 'ru');
+    const original = asked('original', LOGIN, 'Какой вариант согласовать?', { explained: 'Which version should we approve?' });
+    shell('/tasks?show=waits', { ...routes, 'GET /api/requests': [200, decisions([original])] });
+    const article = await screen.findByRole('article');
+    expect(within(article).getByText('Какой вариант согласовать?', { selector: 'p.req-text' })).toBeVisible();
+  });
+
+  it('shows the Russian explanation of an English question in the collapsed personal queue', async () => {
+    localStorage.setItem('hh-lang', 'ru');
+    const english = asked('translation', LOGIN, 'Which headline is ready?', { explained: 'Какой заголовок готов?' });
+    shell('/tasks?show=waits', { ...routes, 'GET /api/requests': [200, decisions([FOR_IVAN, english])] });
+    const waiting = await screen.findByRole('region', { name: ru.tasks.waiting });
+    const strip = await within(waiting).findByRole('button', { expanded: false });
+    expect(strip).toHaveTextContent('Какой заголовок готов?');
+  });
+
+  it('shows urgent questions before normal questions, oldest first within a priority', async () => {
+    const user = userEvent.setup();
+    const urgent = { ...LOGIN, urgent: true };
+    const recent = asked('recent', urgent, 'New urgent question?', { at: '2026-11-25T12:00:00Z' });
+    const older = asked('older', urgent, 'Older urgent question?', { at: '2026-11-24T12:00:00Z' });
+    shell('/tasks?show=waits', {
+      ...routes,
+      'GET /api/tasks?status=all': [200, { tasks: [urgent, REFUND] }],
+      'GET /api/requests': [200, decisions([FOR_IVAN, recent, older])],
+    });
+    const waiting = await screen.findByRole('region', { name: 'Waiting for you' });
+    const active = await within(waiting).findByRole('article');
+    expect(active).toHaveTextContent('Older urgent question?');
+    await user.click(within(waiting).getByRole('button', { name: 'Defer' }));
+    expect(within(waiting).getByRole('article')).toHaveTextContent('New urgent question?');
+  });
+
   it('opens one queue card, moves a deferred card to the end, and advances on an accepted answer', async () => {
     const user = userEvent.setup();
     const third = asked('r-third', PAY, 'Which currency?', {});
-    const received = [FOR_IVAN, FOR_ANYONE, third];
+    const received = [FOR_IVAN, { ...FOR_ANYONE, ownerPersonId: IVAN.id }, third];
     let finishRefresh!: () => void;
     const refresh = new Promise<void>(resolve => { finishRefresh = resolve; });
     let answered = false;
@@ -803,7 +836,7 @@ describe('what waits for people', () => {
     expect(articles(waiting)).toEqual(['#21 Take card payments']);
   });
 
-  it("names the person of a filter in the page's title alone, and Me takes the filter off", async () => {
+  it("names the person of a filter in the page's title alone, and the personal queue opens from the sidebar", async () => {
     const user = userEvent.setup();
     shell('/tasks?show=waits&person=p-theo', routes);
     const waiting = await screen.findByRole('region', { name: 'Waiting for you' });
@@ -813,7 +846,7 @@ describe('what waits for people', () => {
        person nor a way to everyone's decisions. */
     expect(waiting).not.toHaveTextContent('Decisions for Theo');
     expect(screen.queryByRole('button', { name: "Show everyone's decisions" })).toBeNull();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'View as' }), 'Me, Ivan');
+    await user.click(within(screen.getByRole('navigation', { name: 'Task lists' })).getByRole('button', { name: /^Waits for me/ }));
     expect(screen.getByRole('heading', { level: 1, name: 'Waits for me' })).toBeInTheDocument();
     expect(articles(screen.getByRole('region', { name: 'Waiting for you' }))).toEqual(['#23 Refund button']);
   });
@@ -842,7 +875,7 @@ describe('what waits for people', () => {
     const external = { ...LOGIN, time: { ...LOGIN.time!, waitsOn: LOGIN.time!.waitsOn.map(wait => ({ ...wait, event: 'ceo' as const })) } };
     shell('/tasks?show=waits', { ...routes, 'GET /api/tasks?status=all': [200, { tasks: [external, REFUND, FORM, PAY] }] });
     const side = await screen.findByRole('navigation', { name: 'Task lists' });
-    await screen.findByText('Which header?');
+    await screen.findByText('How much may a refund be?');
     await user.click(within(side).getByRole('button', { name: 'Waiting for people 3' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Waiting for people' })).toBeInTheDocument();
     const people = screen.getByRole('region', { name: 'Waiting for people' });
@@ -949,7 +982,7 @@ describe('what waits for people', () => {
       [ivanPolicy, 'Bruno asks you to approve this'],
       [ivanQuestion, 'Bruno asks'],
     ] as const) {
-      shell('/tasks?show=waits', { ...routes, 'GET /api/requests': [200, decisions([req])] });
+      shell('/tasks?show=waits', { ...routes, 'GET /api/tasks?status=all': [200, { tasks: [] }], 'GET /api/requests': [200, decisions([req])] });
       const waiting = await screen.findByRole('region', { name: 'Waiting for you' });
       expect(await within(waiting).findByText(expected)).toBeInTheDocument();
       cleanup();
@@ -986,7 +1019,7 @@ describe('what waits for people', () => {
       expect(headerOf('#23 Refund button')).toHaveTextContent('Bruno просит вас это одобрить');
       cleanup();
 
-      shell('/tasks?show=waits', { ...routes, 'GET /api/requests': [200, decisions([ivanPolicy])] });
+      shell('/tasks?show=waits', { ...routes, 'GET /api/tasks?status=all': [200, { tasks: [] }], 'GET /api/requests': [200, decisions([ivanPolicy])] });
       const waiting = await screen.findByRole('region', { name: 'Ждут вас' });
       expect(await within(waiting).findByText('Bruno просит вас это одобрить')).toBeInTheDocument();
       cleanup();
@@ -1019,7 +1052,7 @@ const loginDecisions = decisions([{
 it('keeps a question action with its title and wait in Turns', async () => {
   const user = userEvent.setup();
   shell('/tasks?show=turns', {
-    'GET /api/tasks?status=all': [200, { tasks: [{ ...LOGIN, turn: TURN.number }, { ...PAY, turn: TURN.number }] }],
+    'GET /api/tasks?status=all': [200, { tasks: [{ ...LOGIN, turn: TURN.number, turnId: TURN.id }, { ...PAY, turn: TURN.number, turnId: TURN.id }] }],
     'GET /api/turns': [200, { turns: [TURN] }],
     'GET /api/tasks/t24': [200, { task: detail(LOGIN) }],
     'GET /api/requests': [200, loginDecisions],

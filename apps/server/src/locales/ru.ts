@@ -40,8 +40,12 @@ export const ru: ServerWords = {
     fileTooBig: (name, limit) => `Файл ${name} слишком большой: бот получает из Telegram файлы до ${limit} МБ. Пришлите ссылку или разбейте на части.`,
     bigFile: (name, url, days) => `Файл ${name} больше 50 МБ, столько Telegram не передает. По ссылке его можно скачать ${days} дней: ${url}`,
     noRoom: name => `Файл ${name} не дошел: в Hornhoof закончилось место для файлов компании. Спросите об этом владельца компании.`,
+    machineOffline: agent => `Машина, на которой работает ${agent}, сейчас не в сети. Напишите снова, когда она подключится.`,
     notReady: agent => `${agent} сейчас не может ответить. Откройте Hornhoof, чтобы узнать почему, или напишите позже.`,
     failed: 'Ваше сообщение не дошло. Напишите его, пожалуйста, еще раз чуть позже.',
+    planLimit: agent => `${agent}: лимит подписки исчерпан. Напишите снова после обновления лимита.`,
+    tooMany: agent => `${agent}: слишком много запросов. Напишите снова чуть позже.`,
+    toolsUnavailable: agent => `${agent} не смог подключиться к нужным инструментам Hornhoof. Попросите владельца машины проверить подключение.`,
     noAnswer: agent => `${agent}: ответить в этот раз не получилось. Откройте Hornhoof, чтобы узнать почему, или напишите еще раз.`,
   },
 
@@ -55,6 +59,12 @@ export const ru: ServerWords = {
   },
 
   notices: {
+    lowDisk: machine => `${machine}: мало места на диске`,
+    serviceTrouble: (machine, service) => `${machine}: служба ${service} не работает`,
+    mergeHoldsPrune: merge => `Слияние (${merge}) не дает очищать историю базы`,
+    silentMachine: machine => `${machine}: нет отчета`,
+    nodeNotBack: machine => `${machine}: узел не вернулся после обновления`,
+    keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
     releaseCi: 'CI выпуска',

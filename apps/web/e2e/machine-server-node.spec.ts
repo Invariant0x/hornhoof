@@ -356,14 +356,19 @@ for (const look of LOOKS) {
     await page.getByRole('button', { name: t.tables.openCard('rack-01'), exact: true }).click();
     const card = page.getByRole('article', { name: 'rack-01', exact: true });
     await expect(card).toBeVisible();
+    /* The blocks stand in the Settings tab of the card, the plans in its Plans tab (#2190). */
+    const settingsTab = card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.settings}`) });
+    await settingsTab.click();
 
     const serverBlock = card.getByRole('region', { name: t.cards.serverBlock });
     await expect(serverBlock).toBeVisible();
     await expect(serverBlock.getByText(t.machines.copy.ready, { exact: true })).toBeVisible();
     await expect(serverBlock.getByRole('button', { name: t.machines.move.here, exact: true })).toBeVisible();
 
-    const plansList = card.locator('.blk-side ul.plist > li');
+    await card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.plans}`) }).click();
+    const plansList = card.locator('ul.plist > li');
     await expect(plansList).toHaveCount(2);
+    await settingsTab.click();
 
     const ownerBlock = card.getByRole('region', { name: t.cards.ownerBlock });
     await expect(ownerBlock.getByRole('checkbox', { name: t.machines.lendLabel('rack-01') })).toBeChecked();

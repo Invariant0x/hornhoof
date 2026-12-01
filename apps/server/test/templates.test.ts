@@ -59,6 +59,12 @@ describe('templates', () => {
     expect(body('dsn-brand-consistency')).toMatch(/generated pictures[\s\S]*approved references[\s\S]*character sheets/i);
   });
 
+  it('keeps a decision on the original task when the person answers an existing question', () => {
+    const lead = body('hh-lead-tasks');
+    expect(lead).toContain('record_answer on the original request');
+    expect(lead).toContain('Resume the existing task');
+  });
+
   it('keeps deterministic testing in the testing policy and out of role identities', () => {
     expect(body('dev-testing-policy')).toMatch(/we test our program, not the operating system and not other programs/);
     expect(body('dev-testing-policy')).toMatch(/time in a test is virtual only/);
@@ -177,6 +183,9 @@ describe('templates', () => {
     expect(resources).toMatch(/account holder[\s\S]*protected setup/);
     expect(body('orch-company')).toMatch(/declared document or repository form/);
     expect(body('hh-task-flow')).toMatch(/document[\s\S]*attach[\s\S]*name no commit[\s\S]*when the department has a repository/);
+    expect(body('hh-task-flow')).toMatch(/finished picture, video, document or other file[\s\S]*hh-attach --task N FILE[\s\S]*file store/);
+    expect(body('hh-task-flow')).toMatch(/after it is attached, delete your own drafts and intermediate files[\s\S]*keep only what the task's repository needs/i);
+    expect(body('vid-work-pipeline')).toMatch(/keep usable drafts and recordings until the finished work is attached/i);
     expect(body('hh-head')).toMatch(/keeps no repository[\s\S]*"tell_orchestrator"/);
   });
 

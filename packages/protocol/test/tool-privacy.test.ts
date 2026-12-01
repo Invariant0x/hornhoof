@@ -65,10 +65,10 @@ describe('sensitive tool telemetry', () => {
     expect(privacy.event({ kind: 'text', text: 'Ready with private-result-marker.' })).toEqual({ kind: 'text', text: 'Ready with [hidden].' });
   });
 
-  it('protects a sensitive tool called through the orchestrator shelf', () => {
+  it.each(['hornhoof.use_tool', 'mcp__hornhoof__execute'])('protects a sensitive tool called through %s', name => {
     const privacy = new ToolPrivacy();
     const input = JSON.stringify({ name: 'vault_save', arguments: { password: 'private-shelf-marker' } });
-    expect(privacy.event({ kind: 'tool', name: 'hornhoof.use_tool', input })).toMatchObject({ input: '{"name":"vault_save","arguments":{"password":"[hidden]"}}' });
+    expect(privacy.event({ kind: 'tool', name, input })).toMatchObject({ input: '{"name":"vault_save","arguments":{"password":"[hidden]"}}' });
     expect(privacy.event({ kind: 'text', text: 'Saved private-shelf-marker.' })).toEqual({ kind: 'text', text: 'Saved [hidden].' });
   });
 

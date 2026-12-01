@@ -21,7 +21,7 @@ const servers: Server[] = [];
 afterEach(() => servers.splice(0).forEach(server => server.close()));
 
 /* busy: a busy Hornhoof, which answers that call of a program connecting only once the test lets it. */
-async function hornhoof(busy: 'initialize' | 'tools/list' | null = null): Promise<{ url: string; heard: Heard[]; waiting: () => number; answer: () => void }> {
+async function hornhoof(busy: 'initialize' | 'tools/list' | null = null, refuseList = false): Promise<{ url: string; heard: Heard[]; waiting: () => number; answer: () => void }> {
   const heard: Heard[] = [];
   const waiting: (() => void)[] = [];
   let holds = busy !== null;
@@ -32,7 +32,11 @@ async function hornhoof(busy: 'initialize' | 'tools/list' | null = null): Promis
       const msg = JSON.parse(body) as { id?: number; method: string };
       heard.push({ method: msg.method, auth: req.headers.authorization ?? '' });
       const answer = () => {
-        res.writeHead(200, { 'content-type': 'application/json' });
+        res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+        if (refuseList && msg.method === 'tools/list') {
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32001, message: 'Tools unavailable' } }));
+          return;
+        }
         res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id ?? null, result: msg.method === 'tools/list' ? { tools: [{ name: 'task' }] } : {} }));
       };
       if (holds && msg.method === busy) waiting.push(answer);
@@ -52,7 +56,7 @@ type Terminal = Awaited<ReturnType<typeof liveTerminal>>;
 /* A call of the program to its tools, on its way while the clock moves as far as the bridge holds it for a turn. */
 function calling(c: Terminal, id: number, method: string): Promise<{ result?: unknown; error?: { code: number } }> {
   return c.carry(async () => {
-    const res = await fetch(c.host['bridge'].agent('receipt').mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id, method }) });
+    const res = await fetch(c.host['bridge'].agent('receipt').mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify({ jsonrpc: '2.0', id, method }) });
     return res.json() as Promise<{ result?: unknown; error?: { code: number } }>;
   });
 }
@@ -80,7 +84,7 @@ async function connectsAsClaude(c: Terminal, stop = new AbortController()): Prom
   const limit = setTimeout(() => stop.abort(), Number(/^MCP_TIMEOUT='(\d+)'$/m.exec(env)?.[1]) || 30_000);
   try {
     for (const [id, method] of [[1, 'initialize'], [2, 'tools/list']] as const) {
-      const res = await fetch(c.host['bridge'].agent('receipt').mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id, method }), signal: stop.signal });
+      const res = await fetch(c.host['bridge'].agent('receipt').mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify({ jsonrpc: '2.0', id, method }), signal: stop.signal });
       await res.json();
     }
     return 'listed';
@@ -101,12 +105,31 @@ describe("a program's connection to Hornhoof's tools", () => {
     /* Hornhoof has the program's first call, and answers it 31 seconds later. */
     await until(() => up.waiting() === 1);
     for (let second = 0; second < 31; second++) await vi.advanceTimersByTimeAsync(1000);
+    const beforeConnection = [...c.submitted];
     up.answer();
     expect(await c.on(connecting)).toBe('listed');
+    expect(beforeConnection).toEqual([]);
+    await c.until(() => c.sent.some(m => m.type === 'job.program' && m.state === 'thinking'));
+    expect(c.submitted).toEqual(['HANG']);
     /* With them its turn does its work. */
     expect(await call(c, 3, 'tools/call')).toEqual({ jsonrpc: '2.0', id: 3, result: {} });
     c.finish();
     expect(await c.on(c.running)).toMatchObject({ ok: true, result: 'Done.' });
+  });
+
+  it('returns a tools failure without submitting the assignment when Claude never lists its tools', async () => {
+    const c = await liveTerminal('claude', 'queued', { connects: true, timeoutMs: 1500 });
+    expect(await c.on(c.running)).toMatchObject({ ok: false, failure: { kind: 'tools' } });
+    expect(c.submitted).toEqual([]);
+  });
+
+  it('keeps the assignment when the HTTP request succeeds but listing the tools fails', async () => {
+    const up = await hornhoof(null, true);
+    const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url }, connects: true, timeoutMs: 1500 });
+    expect(await call(c, 2, 'tools/list')).toMatchObject({ error: { code: -32001 } });
+    await c.pass(1800);
+    expect(c.submitted).toEqual([]);
+    expect(await c.on(c.running)).toMatchObject({ ok: false, failure: { kind: 'tools', retryable: true } });
   });
 
   it.each(['initialize', 'tools/list'] as const)('ends the turn of a program that gave up on %s before Hornhoof answered as one without tools, and starts it again in its session for the next turn', async method => {
@@ -125,13 +148,13 @@ describe("a program's connection to Hornhoof's tools", () => {
     /* Hornhoof's answer comes after all, to a program that no longer waits for it: it gave the program no tools. */
     up.answer();
     await until(() => kept.mock.calls.some(([, body]) => String(body).includes(method)));
-    /* Its model ends the turn, which had no tools: the server repeats a turn that ends so. */
-    c.finish();
+    expect(c.submitted).toEqual([]);
     expect(await c.on(c.running)).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools' } });
     expect(c.launch).toHaveBeenCalledTimes(1);
     const next = c.run('NEXT', 'job-next');
     await c.until(() => c.launch.mock.calls.length === 2);
     expect(c.log).toHaveBeenCalledWith("Agent receipt (claude) could not reach Hornhoof's tools when its program connected, so the program starts again in its session.");
+    await c.until(() => c.host['agent']('receipt').up);
     expect(await c.on(c.carry(() => connectsAsClaude(c)))).toBe('listed');
     await c.until(() => c.sent.some(m => m.type === 'job.program' && m.jobId === 'job-next' && m.state === 'thinking'));
     c.finish();
@@ -142,9 +165,9 @@ describe("a program's connection to Hornhoof's tools", () => {
     const up = await hornhoof();
     let over = false;
     let connecting = null as Promise<unknown[]> | null;
-    const c = await liveTerminal('claude', 'queued', {
+    const c = await liveTerminal('codex', 'queued', {
       host: { hornhoof: up.url }, connects: true,
-      /* The node reads the plan's limits once the program ended its turn. On a busy machine Claude Code may connect to its
+      /* The node reads the plan's limits once the program ended its turn. On a busy machine Codex may connect to its
          tools only after that, as it did after a turn of under 6 s that had started it. */
       limits: async () => {
         if (over && !connecting) connecting = new Promise(resolve => setImmediate(resolve)).then(async () => [await calling(c, 1, 'initialize'), await calling(c, 2, 'tools/list')]);
@@ -163,6 +186,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     const up = await hornhoof();
     const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url }, connects: true, watched: true });
     await connect(c);
+    await c.until(() => c.sent.some(m => m.type === 'job.program' && m.state === 'thinking'));
     c.finish();
     await c.on(c.running);
     /* A program started again between turns, as a person's window or a restart does, connects with no turn open. */
@@ -174,7 +198,7 @@ describe("a program's connection to Hornhoof's tools", () => {
 
   it('lets the first program of an agent connect between two turns once the next turn opens, rather than fail its tools for good', async () => {
     const up = await hornhoof();
-    const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url, toolsMs: 1000 }, connects: true, watched: true });
+    const c = await liveTerminal('codex', 'queued', { host: { hornhoof: up.url, toolsMs: 1000 }, connects: true, watched: true });
     c.finish();
     await c.on(c.running);
     /* The program connects only now, as one does whose turn was called off as it started, and the node knows no answer. */
@@ -191,7 +215,7 @@ describe("a program's connection to Hornhoof's tools", () => {
 
   it('starts a program that was turned away as it connected again in its session, and says so, as it has no tools until then', async () => {
     const up = await hornhoof();
-    const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url, toolsMs: 100 }, connects: true, watched: true });
+    const c = await liveTerminal('codex', 'queued', { host: { hornhoof: up.url, toolsMs: 100 }, connects: true, watched: true });
     c.finish();
     await c.on(c.running);
     /* The program connects only now, long after its turn, no turn opens while it waits, and the node knows no answer. */
@@ -200,7 +224,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     expect(c.launch).toHaveBeenCalledTimes(1);
     const next = c.run('NEXT', 'job-next');
     await c.until(() => c.launch.mock.calls.length === 2);
-    expect(c.log).toHaveBeenCalledWith("Agent receipt (claude) could not reach Hornhoof's tools when its program connected, so the program starts again in its session.");
+    expect(c.log).toHaveBeenCalledWith("Agent receipt (codex) could not reach Hornhoof's tools when its program connected, so the program starts again in its session.");
     expect(await connect(c)).toEqual([{ jsonrpc: '2.0', id: 1, result: {} }, { jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'task' }] } }]);
     await c.until(() => c.sent.some(m => m.type === 'job.program' && m.jobId === 'job-next' && m.state === 'thinking'));
     c.finish();
@@ -213,6 +237,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     const link = overLink();
     const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url, toolsOutside: link.outside }, connects: true, watched: true });
     await connect(c);
+    await c.until(() => c.sent.some(m => m.type === 'job.program' && m.state === 'thinking'));
     c.finish();
     await c.on(c.running);
     /* The turn's own calls went with its token. */
@@ -230,6 +255,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     const link = overLink();
     const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url, toolsOutside: link.outside }, connects: true, watched: true });
     await connect(c);
+    await c.until(() => c.sent.some(m => m.type === 'job.program' && m.state === 'thinking'));
     c.finish();
     await c.on(c.running);
     /* A person types into the agent's terminal: Claude Code says so in its hook and waits there while Hornhoof opens a turn. */
