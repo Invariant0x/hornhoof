@@ -524,15 +524,15 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     expect(read('request.json').id).toBe(request.id);
     /* A machine that owes what it held hears the leader's schema too: its count of migrations and that build, of one
        view, which it packs what it held at (#2277). The view of a worker that owes nothing confirms none. */
-    expect(w.leaderSchema()).toBeNull();
+    expect(w.keeper.leaderSchema()).toBeNull();
     await c.db.update(machines).set({ uploadState: 'waiting' }).where(eq(machines.id, w.machine));
-    await until(() => w.leaderSchema() !== null);
+    await until(() => w.keeper.leaderSchema() !== null);
     const [counted] = (await c.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`)).rows;
-    expect(w.leaderSchema()).toEqual({ migrations: counted!.n, digest: 'sha256:app' });
+    expect(w.keeper.leaderSchema()).toEqual({ migrations: counted!.n, digest: 'sha256:app' });
     /* With the leader gone, what it confirmed is no word of the company server's any more. */
     await c.stop();
     await until(() => w.status().leader === null);
-    expect(w.leaderSchema()).toBeNull();
+    expect(w.keeper.leaderSchema()).toBeNull();
   });
 
   it("pins its owner's key only from a ticket that let it in, and reports the pin's print", async () => {
