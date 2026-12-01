@@ -1253,6 +1253,16 @@ describe('Machines', () => {
   });
 
   it.each([
+    ['en', (date: string) => `The company server could not load what this machine gave back (${date}): its tables have a column the company server's tables have no more, as they are of an older version. It takes it again once it runs another build.`],
+    ['ru', (date: string) => `Сервер компании не смог загрузить то, что машина отдала (${date}): в ее таблицах есть столбец, которого в таблицах сервера уже нет, они старой версии. Он возьмет это снова, когда будет работать на другой сборке.`],
+  ])('tells the CEO the company server could not load what a machine gave back, and why, in %s', async (language, line) => {
+    const since = '2026-11-10T09:30:00.000Z';
+    shown(language, [{ ...MACHINES[0]!, data: held({ upload: { why: 'schema', since } }) }]);
+    const card = await openSettings('dev-laptop');
+    expect(within(card).queryByText(line(clock(language as 'en' | 'ru', since)!))).toBeInTheDocument();
+  });
+
+  it.each([
     ['en', 'rack-01 leads. mac keeps a copy and takes over if rack-01 stops.', 'rack-01 leads. mac and deb keep copies; deb takes over if rack-01 stops.', (time: string) => `Only rack-01 holds changes since ${time}.`],
     ['ru', 'rack-01 ведет компанию. mac хранит копию и возьмет сервер, если rack-01 остановится.', 'rack-01 ведет компанию. mac и deb хранят копии; deb возьмет сервер, если rack-01 остановится.', (time: string) => `Только rack-01 хранит изменения с ${time}.`],
   ])('says who holds the company in %s', async (language, one, two, only) => {
@@ -1431,6 +1441,30 @@ describe('Machines', () => {
       render(<Machines me={ME} />);
       expect(within(await openCard('dev-laptop')).getByText(/Waiting since 21:30 for agents to finish before the update: 2 turns left\./)).toBeInTheDocument();
     });
+  });
+});
+
+describe('a machine whose reports stopped', () => {
+  const longAgo = () => new Date(Date.now() - 6 * DAY).toISOString();
+
+  it.each([
+    ['en', 'No report, last one 6 days ago'],
+    ['ru', 'Нет отчета, последний был 6 дней назад'],
+  ])('is marked in its row and on its card in %s with how long ago the last one came', async (language, mark) => {
+    localStorage.setItem('hh-lang', language);
+    lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, silentSince: longAgo() }, { ...MACHINES[1]!, silentSince: null }], builtin: BUILTIN }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(within(await openCard('dev-laptop')).getByText(mark)).toBeInTheDocument();
+    /* The row that holds the open card is named by it too: the machine's own row carries the name itself. */
+    const row = screen.getAllByRole('row', { name: 'dev-laptop' }).find(one => one.getAttribute('aria-label') === 'dev-laptop')!;
+    expect(within(row).getByText(mark)).toBeInTheDocument();
+    expect(screen.getAllByText(mark)).toHaveLength(2);
+  });
+
+  it("is marked on the server's own card", async () => {
+    lists({}, { ...BUILTIN, silentSince: longAgo() });
+    render(<Machines me={ME} />);
+    expect(within(await openCard('Built-in node')).getByText('No report, last one 6 days ago')).toBeInTheDocument();
   });
 });
 

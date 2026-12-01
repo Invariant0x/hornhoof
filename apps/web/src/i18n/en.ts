@@ -921,7 +921,8 @@ export const en = {
     notOnPlan: 'Not on this plan',
     noPlanLimits: 'Pay as you go, no plan limits',
     share: 'Tasks may use',
-    turnLimit: 'Concurrent turns per machine',
+    turnLimit: 'Department turns per machine',
+    turnLimitHint: "How many turns of one department's employees this plan runs at once on one machine. Other departments count apart; the orchestrator and employees without a department count as one more group.",
     turnLimitProblem: 'Enter a whole number from 1 to 5.',
     shareLabel: (name: string) => `Share of ${name} for tasks`,
     shareAll: 'the whole limit',
@@ -1244,6 +1245,7 @@ export const en = {
     lastSeen: (ago: string) => `Last seen ${ago}`,
     noConnection: 'Offline',
     lastSeenNow: 'Last seen a moment ago',
+    noReport: (ago: string) => `No report, last one ${ago}`,
     /* A machine's part in holding the company's data: its copy, its place, why it holds none, and who holds the company. */
     copy: {
       making: (percent: number) => `Copy: being made, ${percent}%`,
@@ -1272,9 +1274,18 @@ export const en = {
       stoppedGaveUp: (attempts: number, since: string | null) =>
         `Copy: given up after ${attempts} failed attempts in a row${since ? ` (${since})` : ''}. Nothing more is copied to this machine until it is asked for.`,
       left: (date: string) => `Stopped holding the company's data on ${date}. If it may be in other hands, change the company secret and the API keys.`,
+      unloaded: (why: string, date: string) => `The company server could not load what this machine gave back (${date}): ${why}. It takes it again once it runs another build.`,
       one: (leader: string, copy: string) => `${leader} leads. ${copy} keeps a copy and takes over if ${leader} stops.`,
       many: (leader: string, copies: string, next: string) => `${leader} leads. ${copies} keep copies; ${next} takes over if ${leader} stops.`,
       onlySince: (leader: string, time: string) => `Only ${leader} holds changes since ${time}.`,
+    },
+    /* Why the company server could not load what a machine gave back, as its card says it. */
+    unloadedWhy: {
+      schema: "its tables have a column the company server's tables have no more, as they are of an older version",
+      rows: "the rows of one of its tables did not go into the company server's table",
+      content: "what it sent cannot be read as the company's tables",
+      server: 'the company server could not make a database for it',
+      other: 'the load failed',
     },
     priority: {
       cannot: 'Cannot take the server',
@@ -1596,7 +1607,7 @@ export const en = {
     limitUntil: (at: string) => `The plan is at its limit. Turns wait until ${at} and go on by themselves then.`,
     budgetUntil: (at: string) => `The plan used the share set for tasks. Task turns wait until ${at}; messages from people still go.`,
     machineDrain: 'The machine is finishing its work before an update. New turns wait and go on by themselves after it.',
-    subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit})`,
+    subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit} in the department)`,
     memoryWait: 'The machine reported a shortage of memory. Turns wait and go on by themselves once it reports none, and what already runs there goes on.',
     /* The notes at the foot of an agent's window, each led by a word in a frame that says what kind of note it is. */
     notes: {
@@ -2166,6 +2177,10 @@ export const en = {
     copyGaveUpLate: (at: string) => `The connection between this machine and the company server answers too late to carry a copy, so none is made over it (${at}).`,
     copyGaveUpDo: 'Check the machine and its connection to the internet, then press "Try again" on its card in Machines.',
     copyGaveUpPathDo: 'It goes on by itself once the connection is measured fast enough. Until then the machine holds no copy.',
+    mergeStuck: (merge: string) => `Bringing back ${merge} does not go through, and the database's history is not cleaned meanwhile`,
+    mergeStuckSince: (at: string, tries: number) => `Waiting since ${at}, ${plural('en', tries, { one: `tried ${tries} time`, other: `tried ${tries} times` })}. Until it goes through, the history of changes in the database is kept whole and keeps growing.`,
+    mergeStuckError: (error: string) => `The last try said: ${error}`,
+    mergeStuckDo: 'Operations is notified to find out why. Nothing it brings back is dropped: only you can decide to give it up.',
     machineAway: (host: string, owner: string | null) => (owner ? `Machine ${host} (${owner}) is offline` : `Machine ${host} is offline`),
     machineAwaySince: (at: string, agents: number) => `Offline since ${at}. Agents on it: ${agents}.`,
     machineAwayKinds: { orchestrator: 'orchestrator', head: 'head' },
