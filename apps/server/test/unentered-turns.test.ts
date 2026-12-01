@@ -4,6 +4,7 @@ import { jobs, tasks } from '../src/db/schema.js';
 import { enqueueTurn } from '../src/modules/conversation/queue.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
 import { createRoute, routeOf, routeSnapshot } from '../src/modules/tasks/echelons-store.js';
+import { mapOf, turnAlarms } from '../src/modules/tasks/program-state.js';
 import { reconcile } from '../src/modules/tasks/reconcile.js';
 import { taskWakeOf } from '../src/modules/tasks/wake-state.js';
 import { BUILTIN } from './builtin.js';
@@ -33,14 +34,17 @@ async function atWork() {
   return { ...c, task: task!, id, t0: Date.now() - 60 * MIN };
 }
 
-/* The turn went out at the given time, and its node tells what its program does then: whether the turn's words went in,
-   and when the program last gave a sign of life, here at work it took up before this turn. */
-async function waits(c: Company, id: string, at: number, { entered, signAt }: { entered?: boolean; signAt: number }) {
+/* What the node tells of the program: whether the turn's words went in, when the program last gave a sign of life, here
+   at work it took up before this turn, and its state, thinking unless said. */
+type Told = { entered?: boolean; signAt: number; state?: 'thinking' | 'tool' | 'asking' };
+
+/* The turn went out at the given time, and its node tells what its program does then. */
+async function waits(c: Company, id: string, at: number, told: Told) {
   await c.db.update(jobs).set({ startedAt: new Date(at) }).where(eq(jobs.id, id));
-  await tells(c, id, at, { entered, signAt });
+  await tells(c, id, at, told);
 }
-const tells = (c: Company, id: string, at: number, { entered, signAt }: { entered?: boolean; signAt: number }) =>
-  handleNodeMessage(c.ctx, BUILTIN, { type: 'job.program', jobId: id, state: 'thinking', since: at, screenAt: at, signAt, ...(entered === undefined ? {} : { entered }) }, new Date(at));
+const tells = (c: Company, id: string, at: number, { entered, signAt, state = 'thinking' }: Told) =>
+  handleNodeMessage(c.ctx, BUILTIN, { type: 'job.program', jobId: id, state, since: at, screenAt: at, signAt, ...(entered === undefined ? {} : { entered }) }, new Date(at));
 
 const calledOff = (c: Company, id: string) => c.sent.mock.calls.some(([, m]) => m.type === 'job.cancel' && m.jobId === id);
 const againOf = async (c: Company, id: string) => (await c.turnsOf()).filter(j => j.continueOf === id);
@@ -118,6 +122,24 @@ describe('a turn this net leaves alone', () => {
     await reconcile(c.ctx, new Date(c.t0 + 3 * QUIET));
     expect(calledOff(c, c.id)).toBe(false);
     expect(await againOf(c, c.id)).toEqual([]);
+  });
+
+  /* A tool may run long and quiet, and a person may take long to answer: the node does not restart such a program either. */
+  it.each(['tool', 'asking'] as const)('whose program is at work in a call (%s), however quiet', async state => {
+    const c = await atWork();
+    await waits(c, c.id, c.t0, { entered: false, signAt: c.t0 - 30 * MIN, state });
+    await tells(c, c.id, c.t0 + 3 * QUIET, { entered: false, signAt: c.t0 - 30 * MIN, state });
+    await reconcile(c.ctx, new Date(c.t0 + 3 * QUIET));
+    expect(calledOff(c, c.id)).toBe(false);
+    expect(await againOf(c, c.id)).toEqual([]);
+  });
+
+  it('whose program is at a quiet tool: the silent watch still tells of it', async () => {
+    const c = await atWork();
+    await waits(c, c.id, c.t0, { entered: false, signAt: c.t0 - 30 * MIN, state: 'tool' });
+    await tells(c, c.id, c.t0 + 3 * QUIET, { entered: false, signAt: c.t0 - 30 * MIN, state: 'tool' });
+    await reconcile(c.ctx, new Date(c.t0 + 3 * QUIET));
+    expect(mapOf(turnAlarms, c.ctx).get(c.id)).toMatchObject({ reason: 'program_stalled' });
   });
 
   it('of a node that does not say whether its words went in', async () => {

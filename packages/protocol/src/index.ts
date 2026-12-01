@@ -582,8 +582,8 @@ const NodeMessage = z.discriminatedUnion('type', [
      nodes send neither signAt nor retry. screenAt: when its screen last changed, now only for people to see. Times are
      the node's, in milliseconds since 1970. A program that is gone says how it ended, its exit code or the signal that
      ended it, null both when its session went whole, and its last screen. entered: whether the turn's words went into the
-     program, false while the turn waits behind other work of the program or its words wait to be taken (#2300); older
-     nodes do not say. */
+     program (#2300): false while the node holds the turn, not yet opened, behind other work of the program, so calling
+     it off stops nothing the program does; true once the program took them; not said otherwise, nor by older nodes. */
   z.object({
     type: z.literal('job.program'),
     jobId: z.string(),

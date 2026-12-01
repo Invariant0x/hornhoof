@@ -142,7 +142,7 @@ function alarmWithCheckQueue(ctx: Ctx, turn: Watched, task: { externalWait: type
   const detected = alarmForTask(turn, task, nowMs);
   if (missingProgramReport(detected)) return detected;
   /* A quiet program whose turn's words did not go in is the unentered net's: it calls the turn off and tells Operations. */
-  if (waitsToEnter(ctx, job.id) || jobCheckQueued(ctx, job.id, nowMs)) return null;
+  if (waitsToEnter(mapOf(turnPrograms, ctx).get(job.id)) || jobCheckQueued(ctx, job.id, nowMs)) return null;
   return afterQueuedCheck(program, detected, jobCheckLastEnd(ctx, job.id, nowMs), nowMs);
 }
 

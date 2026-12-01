@@ -26,8 +26,12 @@ export function clearTurnProgram(ctx: Ctx, jobId: string): GoneProgram | null {
   return gone;
 }
 
-/* Whether the turn's node says its words have not gone into its program: the unentered net's to call off (#2300). */
-export const waitsToEnter = (ctx: Ctx, jobId: string): boolean => mapOf(turnPrograms, ctx).get(jobId)?.entered === false;
+/* A program at a tool or asking a person is at work, however quiet: the node does not restart it either (#2293). */
+const AT_WORK: ReadonlySet<TurnProgram['state']> = new Set(['tool', 'asking']);
+
+/* Whether the turn's node says its words have not gone into its program, which is in no call: the unentered net's to call
+   off (#2300). A quiet program at work stays the silent watch's. */
+export const waitsToEnter = (stored: StoredProgram | undefined): boolean => stored?.entered === false && !AT_WORK.has(stored.program.state);
 
 /* Since when the turn's node says its program is gone, in this server's time; null while it says the program is there. */
 export function programGoneSince(ctx: Ctx, jobId: string): number | null {

@@ -6,16 +6,16 @@ import { originalPromptOf } from '../conversation/requested-prompt.js';
 import { builtinOf, nodeIdentity, ownMachine } from '../nodes/hub.js';
 import { sayAgain } from '../program-operator/recovery.js';
 import { notifyFailure } from './failures.js';
-import { mapOf, turnPrograms, type Job } from './program-state.js';
+import { mapOf, turnPrograms, waitsToEnter, type Job } from './program-state.js';
 import { logTurnFact } from './turn-log.js';
 import { cancelJob } from './wake.js';
 
 /* #2300: a turn of Hornhoof whose words never went into its agent's program, as when it waits on the node behind work of
-   the program no turn was opened for (#2293) or its words wait to be taken, while that program gives no sign of life for
-   UNENTERED_TURN_MS, is called off, and its words go again in the same session, at most UNENTERED_RETRIES times; then
-   Operations hears of it once, and the turn waits on. The node says whether the words went in: a turn whose words went
-   in, or of a node that does not say, is the other watches'. The node's own restart of such a program after 3 minutes
-   (#2293) comes first. */
+   the program no turn was opened for (#2293), while that program gives no sign of life for UNENTERED_TURN_MS and is in
+   no tool call or question, is called off, and its words go again in the same session, at most UNENTERED_RETRIES times;
+   then Operations hears of it once, and the turn waits on. The node says whether the words went in: a turn whose words
+   went in, one the node opened, or one of a node that does not say, is the other watches'. The node's own restart of such
+   a program after 3 minutes (#2293) comes first. */
 export const UNENTERED_TURN_MS = 5 * 60_000;
 export const UNENTERED_RETRIES = 2;
 const MINUTES = UNENTERED_TURN_MS / 60_000;
@@ -29,8 +29,8 @@ const quietSince = (job: Job, signAt: number | null) => Math.max(signAt ?? 0, (j
 /* Whether the turn's machine is away: its turns are failed apart, when it does not come back. */
 const away = (ctx: Ctx, job: Job) => ctx.hub.awaySince(job.nodeId ? nodeIdentity(job.nodeId) : builtinOf(job.builtinMachine ?? ownMachine(ctx.config))) !== null;
 
-/* The turns whose node says their words did not go in. */
-const unentered = (ctx: Ctx) => [...mapOf(turnPrograms, ctx)].flatMap(([id, stored]) => (stored.entered === false ? [{ id, signAt: stored.program.signAt }] : []));
+/* The turns whose node says their words did not go in, behind a program in no call. */
+const unentered = (ctx: Ctx) => [...mapOf(turnPrograms, ctx)].flatMap(([id, stored]) => (waitsToEnter(stored) ? [{ id, signAt: stored.program.signAt }] : []));
 
 /* Those of them that still run, not called off by Hornhoof already, on a node that is there. */
 const stillRunning = (ctx: Ctx, ids: string[]) =>

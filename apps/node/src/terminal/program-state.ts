@@ -132,6 +132,8 @@ export class ProgramWatch {
   private signAt: number | undefined;
   /* Whether the turn's words went into the program (#2300); undefined while the host does not say. */
   private entered: boolean | undefined;
+  /* The turn no longer waits for the program: this watch says no more whether its words went in. */
+  private left = false;
   private retry: ProgramRetry | null = null;
   private state: ProgramState | null = null;
   private tool: string | undefined;
@@ -154,11 +156,12 @@ export class ProgramWatch {
     this.tell(now);
   }
 
-  /* took: the job of the turn whose words the program took, null when it took none of a turn of Hornhoof's. */
+  /* took: the job of the turn whose words the program took, null when it took none of a turn of Hornhoof's, undefined when
+     the host does not say. */
   look(now: number, screen: string | null, pending: Pending | null, running: boolean, signAt?: number, retry: ProgramRetry | null = null, took?: string | null): ProgramState {
     if (screen !== this.screen) Object.assign(this, { screen, screenAt: now });
     const retryChanged = JSON.stringify(this.retry) !== JSON.stringify(retry);
-    const entered = took === undefined ? undefined : took === this.jobId;
+    const entered = took === undefined || this.left ? undefined : took === this.jobId;
     const enteredChanged = entered !== this.entered;
     this.signAt = signAt;
     this.retry = retry;
@@ -185,6 +188,15 @@ export class ProgramWatch {
     if (this.screen !== null) Object.assign(this, { screen: null, screenAt: now });
     this.changed(now, 'gone', null);
     this.ended = { exitCode: exit?.code ?? null, signal: exit?.signal ?? null, screen };
+    this.tell(now);
+  }
+
+  /* The turn waits for the program no more: Hornhoof hears at once that this watch no longer says its words did not go in,
+     and a look still on its way says it no more either (#2300). */
+  leave(now: number): void {
+    this.left = true;
+    if (this.entered === undefined) return;
+    this.entered = undefined;
     this.tell(now);
   }
 

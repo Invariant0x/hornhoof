@@ -329,8 +329,13 @@ type Look = { at: number; call: Pending | null; retry?: ProgramRetry | null };
 type ObservedProgram = { watch: ProgramWatch; look: Look };
 /* A program may change how a prompt's lines and spaces look, not its words. */
 /* The prompt Hornhoof typed, whole or the part of it a program got. */
-/* The turn whose words the program took, for whether a waiting turn's words went in (#2300): none while it took none. */
-const tookTurn = (a: Pick<Agent, 'took' | 'turn'>): string | null => (a.took ? a.turn?.jobId ?? null : null);
+/* What a report says of whether a turn's words went in (#2300): the job of the turn whose words the program took; none while
+   the turn waiting is one the node has not opened, so calling it off stops nothing the program does; nothing else, as
+   calling off a turn the node opened presses Escape into the program, which may answer a person's words meanwhile. */
+const tookTurn = (a: Pick<Agent, 'took' | 'turn'>, waiting?: string | null): string | null | undefined => {
+  if (a.took && a.turn?.jobId) return a.turn.jobId;
+  return waiting && a.turn?.jobId !== waiting ? null : undefined;
+};
 const typedPrompt = (prompt: string, typed: string) => flat(typed).includes(flat(prompt)) || flat(prompt).includes(flat(typed));
 const heardWords = (receipt: WordReceipt) => receipt.state === 'queued' || receipt.state === 'taken';
 
@@ -924,9 +929,10 @@ export class TerminalHost {
     const deadline = Date.now() + job.input.timeoutMs;
     const { watch, look } = this.observeProgram(a, job.input.jobId);
     for (this.drain(a); a.busy && !job.input.signal?.aborted && Date.now() < deadline; this.drain(a)) {
-      await Promise.race([this.reportProgram(a, watch, look), sleep(this.pollMs)]);
+      await Promise.race([this.reportProgram(a, watch, look, job.input.jobId), sleep(this.pollMs)]);
       await sleep(this.pollMs);
     }
+    watch.leave(Date.now());
     await a.settling;
     await a.cancelling;
   }
@@ -936,10 +942,11 @@ export class TerminalHost {
     this.drain(a);
     while (a.busy && !job.input.signal?.aborted) {
       if (!(await this.agyTurnStillBlocks(a))) break;
-      await this.reportProgram(a, watch, look);
+      await this.reportProgram(a, watch, look, job.input.jobId);
       await sleep(this.pollMs);
       this.drain(a);
     }
+    watch.leave(Date.now());
     await a.settling;
     await a.cancelling;
   }
@@ -1608,8 +1615,9 @@ export class TerminalHost {
     return await this.failedTurn(a, job, job.signedOut.test(await this.shownNow(a)) ? 'not_logged_in' : 'agent_failed', screen);
   }
 
-  /* Reports the program's own state when its call changes or a report is due, else every lookMs. The screen is diagnostic. */
-  private async reportProgram(a: Agent, watch: ProgramWatch, look: Look): Promise<void> {
+  /* Reports the program's own state when its call changes or a report is due, else every lookMs. The screen is diagnostic.
+     waiting: the job of the turn that waits for the program, while it does. */
+  private async reportProgram(a: Agent, watch: ProgramWatch, look: Look, waiting?: string | null): Promise<void> {
     const turn = a.turn;
     const now = Date.now();
     const call = this.pendingCall(a);
@@ -1620,7 +1628,7 @@ export class TerminalHost {
     if (screen === null || a.turn !== turn) return;
     this.observeAgyIdle(a, screen);
     look.call = this.pendingCall(a);
-    watch.look(now, screen, look.call, this.programRunning(a), a.signAt, a.retry, tookTurn(a));
+    watch.look(now, screen, look.call, this.programRunning(a), a.signAt, a.retry, tookTurn(a, waiting));
     if (this.atInterruption(a, screen)) this.interrupted(a);
     this.agyFailed(a);
   }

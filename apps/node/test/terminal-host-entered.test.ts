@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type { NodeMessage } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { job } from './terminal-host-helpers.js';
@@ -9,6 +10,7 @@ import { atWork, cleanups, SESSION } from './terminal-host-receipts-helpers.js';
 type Report = Extract<NodeMessage, { type: 'job.program' }>;
 type Open = Extract<NodeMessage, { type: 'turn.open' }>;
 const NEXT = 'From Hornhoof: the next message.';
+const MINE = 'what about the limits';
 /* Each test calls its waiting turn off as it ends, so a turn that still waits never holds the cleanup. */
 const calls: AbortController[] = [];
 
@@ -30,6 +32,30 @@ async function waitingBehindWork() {
   const turn = c.host.run({ ...job('receipt', NEXT, { jobId: 'job-next', workDir: c.workDir, sessionId: SESSION, timeoutMs: 2 * 3_600_000, signal: call.signal }), home: c.home });
   await c.pass(1_000);
   return { ...c, turn };
+}
+
+/* A person sends words while the node, which opened Hornhoof's next turn, waits to type its prompt: the program answers
+   them first. Calling the turn off now would press Escape into that answer. */
+async function personAnswered() {
+  const c = await atWork('claude', 'queued');
+  const child = Object.assign(new EventEmitter(), { stdin: { write: () => {} }, stdout: new EventEmitter(), kill: () => {} });
+  vi.spyOn(c.tmux, 'attach').mockReturnValue(child as never);
+  vi.spyOn(c.tmux, 'run').mockResolvedValue('');
+  await c.on(c.host.open({ type: 'term.open', termId: 'view', agentKey: 'receipt', cols: 80, rows: 24, write: true }));
+  const press = (data: string, pressedIn?: string) => c.host.input({ type: 'term.input', termId: 'view', data, ...(pressedIn ? { pressedIn } : {}) });
+  c.finish();
+  await c.on(c.running);
+  const a = c.host['agents'].get('receipt')!;
+  press(MINE);
+  await c.tmux.paste('a-receipt', MINE);
+  const call = new AbortController();
+  calls.push(call);
+  const turn = c.host.run({ ...job('receipt', NEXT, { jobId: 'job-2', workDir: c.workDir, sessionId: SESSION, timeoutMs: 3_600_000, signal: call.signal }), home: c.home });
+  await c.until(() => a.promptWaits === true);
+  press('\r', 'job-2');
+  await c.tmux.keys('a-receipt', 'C-u');
+  await c.on(c.host['hook']('receipt', 'prompt', { prompt: MINE }));
+  return { ...c, a, turn };
 }
 
 describe("the node's report of a turn's program says whether the turn's words went in", () => {
@@ -56,5 +82,29 @@ describe("the node's report of a turn's program says whether the turn's words we
     await c.until(() => c.host['agents'].get('receipt')?.turn?.jobId === 'job-next' && c.host['agents'].get('receipt')?.took === true);
     await c.pass(1_000);
     expect(reportsOf(c.sent, 'job-next').at(-1), 'told at once, not a minute later').toMatchObject({ entered: true });
+  });
+
+  it('are no more said not to have gone in once the turn waits no more', async () => {
+    const c = await waitingBehindWork();
+    c.finish();
+    await c.until(() => c.host['agents'].get('receipt')?.turn?.jobId === 'job-next' && c.host['agents'].get('receipt')?.took === true);
+    await c.pass(1_000);
+    const said = reportsOf(c.sent, 'job-next').map(r => r.entered);
+    const left = said.lastIndexOf(false) + 1;
+    expect(left, 'the turn waited').toBeGreaterThan(0);
+    expect(said.length, 'reports came after the wait').toBeGreaterThan(left + 1);
+    expect(said[left], 'the end of the wait is told at once').toBeUndefined();
+    expect(said.slice(left), 'and no report after it says the words did not go in').not.toContain(false);
+    expect(said.at(-1)).toBe(true);
+  });
+
+  it("say nothing of them while a turn the node opened waits for the program's answer to a person, which calling it off would stop", async () => {
+    const c = await personAnswered();
+    await c.pass(10_000);
+    expect(c.a.turn?.jobId, 'the node opened the turn').toBe('job-2');
+    expect(c.a.personWords, 'the program answers the person').toBe(true);
+    const reports = reportsOf(c.sent, 'job-2');
+    expect(reports.length, 'the turn reports the program').toBeGreaterThan(0);
+    expect(reports.filter(r => r.entered === false)).toEqual([]);
   });
 });
