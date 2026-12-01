@@ -168,7 +168,7 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
 
   it("drops no word of the leader's copy order, the CEO's retry and a path measured weak included", () => {
     /* Every field there is: one the keeper's reading does not name never reaches the maker of the copy. */
-    const copy: Required<CopyOrder> = { slot: 'missing', leaderSize: 1, migrations: 2, old: 'waiting', upload: null, lastAttempt: 3, leader: 'leader', join: null, applied: null, retry: true, weak: 'late' };
+    const copy: Required<CopyOrder> = { slot: 'missing', leaderSize: 1, migrations: 2, old: 'waiting', upload: null, uploadWhy: 'ranked', lastAttempt: 3, leader: 'leader', join: null, applied: null, retry: true, weak: 'late' };
     expect(viewIn({ copy })).toEqual({ copy });
     /* A word of another shape, as a newer server might say, takes nothing else of the order away. */
     expect(viewIn({ copy: { ...copy, retry: 'later', weak: 'narrow' } })?.copy).toEqual({ ...copy, retry: undefined, weak: undefined });
