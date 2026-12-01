@@ -249,12 +249,14 @@ describe('a test run', () => {
     await call('run_tests', { branch: 'main', command: 'make test' });
     const cut = await nextOf(ivan.node, 'tests.run');
     ivan.node.send(done(cut, { ok: false, exitCode: null, error: 'cancelled', log: 'Stopped.\n' }));
-    await nextOf(ivan.node, 'tests.ack');
+    /* The part may go out again before its stop is acknowledged: what comes before the acknowledgement is kept. */
+    let again: Extract<ServerMessage, { type: 'tests.run' }> | undefined;
+    for (let said = await ivan.node.next(); said.type !== 'tests.ack'; said = await ivan.node.next()) if (said.type === 'tests.run') again = said;
     const [part] = await c.db.select().from(testParts);
     expect(part).toMatchObject({ part: 1, status: expect.stringMatching(/^(queued|running)$/) });
     expect(part!.id).not.toBe(cut.partId);
     expect(await c.wokeWith(c.bruno.id)).toBeNull();
-    const again = await nextOf(ivan.node, 'tests.run');
+    again ??= await nextOf(ivan.node, 'tests.run');
     expect(again).toMatchObject({ partId: part!.id, command: 'make test' });
     ivan.node.send(done(again));
     await until(async () => (await c.wokeWith(c.bruno.id)) !== null);
