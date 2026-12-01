@@ -8,7 +8,7 @@ import type { ServerMessage } from '@hornhoof/protocol';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { jobs, oneShotCalls } from '../src/db/schema.js';
+import { departments, jobs, oneShotCalls } from '../src/db/schema.js';
 import { sendWaitingCalls } from '../src/modules/calls/calls.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
 import { connectNode, mcp, nextOf, until, type FakeNode } from './helpers.js';
@@ -55,6 +55,22 @@ async function judgeDue(s: Awaited<ReturnType<typeof stand>>) {
   return (await s.callJobs(true))[0]!;
 }
 
+/* Bruno's turn runs on another machine of his plan, and the plan's machine the calls go to restarts for its update. */
+async function restarting(s: Awaited<ReturnType<typeof stand>>) {
+  await s.c.db.update(jobs).set({ nodeId: null }).where(eq(jobs.id, s.turn.id));
+  expect(await s.ask()).toMatchObject({ ready: true, drain: { state: 'restarting' } });
+}
+
+/* The machine restarts in a new container and greets Hornhoof again. */
+async function backFromUpdate(s: Awaited<ReturnType<typeof stand>>) {
+  s.mac.node.close();
+  await until(() => !s.c.app.ctx.hub.isOnline(nodeIdentity(s.mac.nodeId)));
+  const back = await connectNode(s.c.url, s.mac.key);
+  onTestFinished(() => back.close());
+  back.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], load: idle(), tests: [], work: true, boot: { startedAt: new Date().toISOString(), machineUpAt: '2026-11-30T08:00:00.000Z', container: 'node-dev-mac' } });
+  return back;
+}
+
 describe('one-shot calls and a machine that updates', () => {
   it('go in to a machine that waits for its update while the turn that started them runs there', async () => {
     const s = await stand();
@@ -81,6 +97,27 @@ describe('one-shot calls and a machine that updates', () => {
     answer(back, run, 'The link to the shop is broken.\nVERDICT: {"pass": false, "reason": "one link is broken"}');
     await until(async () => (await s.c.wokeWith(s.c.bruno.id)) !== null);
     expect(await s.c.wokeWith(s.c.bruno.id)).toMatch(/The judge's verdict: did not pass: one link is broken\./);
+  });
+
+  it("go out, once their machine is back, with a fresh clone of the branch they named, of the task's repository", async () => {
+    const s = await stand();
+    await restarting(s);
+    expect(await s.call('start_calls', { brief: 'Read the README and list what is missing.', branch: 'task-1' })).toMatchObject({ error: false, text: expect.stringContaining("Your plan's machine is updating") });
+    expect(await s.callJobs(false)).toEqual([expect.objectContaining({ status: 'queued', error: null, waitsForMachine: expect.any(Date) })]);
+    const back = await backFromUpdate(s);
+    const run = await nextOf(back, 'job.run');
+    expect(run).toMatchObject({ call: true, workspace: { repo: { url: 'https://github.com/acme/shop.git', branch: 'task-1' } } });
+    expect(run.prompt).toContain('a fresh clone of https://github.com/acme/shop.git at branch task-1');
+  });
+
+  it("end, saying so, when the task's repository was taken away while they waited", async () => {
+    const s = await stand();
+    await restarting(s);
+    expect(await s.call('start_calls', { brief: 'Read the README and list what is missing.', branch: 'task-1' })).toMatchObject({ error: false });
+    await s.c.db.update(departments).set({ repoUrl: null }).where(eq(departments.companyId, s.c.task.companyId));
+    await backFromUpdate(s);
+    await until(async () => (await s.callJobs(false))[0]?.status === 'failed');
+    expect(await s.callJobs(false)).toEqual([expect.objectContaining({ status: 'failed', error: 'machine_offline', tail: "Its task's repository, to clone task-1 from, is not set any more." })]);
   });
 
   it('end, saying how long they waited, when their machine is not back from its update within the limit', async () => {
