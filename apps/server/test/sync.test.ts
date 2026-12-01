@@ -111,20 +111,23 @@ describe('the sync controller', () => {
     expect(s.relay.calls.some(call => call.includes('/sync'))).toBe(false);
   });
 
-  it('waits for no copy whose path is measured too weak, and names it again once its path measures strong', async () => {
+  it('waits for a copy over a weak path while no copy over a strong path keeps pace, and lets it go once one does', async () => {
     const s = await stand();
     const long = Math.ceil(PACE_FOR_MS / 1000) + 5;
+    const D = { machine: 'd', networkId: 'd0d0d0d0'.repeat(8), number: 3, copyName: 'copy_d0d0d0d0d0d0d0d0_1', ready: true };
+    /* Alone, a copy over a slow path is the one commits wait for, so a confirmed change lies on two machines. */
     s.state.machines = [{ ...C, linkMbps: 1, linkRttMs: 20 }];
     await s.looks(long, 1000);
-    expect(s.state.setting).toBeNull();
-    expect(s.record()).toMatchObject({ state: 'off', copy: null });
-    s.state.machines = [{ ...C, linkMbps: 40, linkRttMs: 20 }];
-    await s.looks(long, 1000);
     expect(s.state.setting).toBe(C.copyName);
-    /* Late rather than slow: dropped the same way, and said once. */
-    s.state.machines = [{ ...C, linkMbps: 40, linkRttMs: 2000 }];
-    await s.looks(6, 1000);
-    expect(s.state.setting).toBeNull();
+    expect(s.lines).toEqual([]);
+    /* Late rather than slow, beside a copy over a strong path that has not kept pace long enough yet: it stays. */
+    s.state.machines = [{ ...C, linkMbps: 40, linkRttMs: 2000 }, { ...D, linkMbps: 40, linkRttMs: 20 }];
+    s.state.replication.push({ ...s.state.replication[0]!, name: D.copyName });
+    await s.looks(3, 1000);
+    expect(s.state.setting).toBe(C.copyName);
+    /* Once that one kept pace, the weak one is let go, said once, and the strong one named. */
+    await s.looks(long, 1000);
+    expect(s.state.setting).toBe(D.copyName);
     expect(s.lines).toEqual([`Stopping synchronous wait on ${C.copyName}: its path is measured too slow or too late for commits to wait on it.`]);
   });
 
