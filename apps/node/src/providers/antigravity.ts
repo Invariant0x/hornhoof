@@ -271,11 +271,13 @@ function laterReset(current: string | null, next: string | null): boolean {
   return next !== null && (current === null || Date.parse(next) > Date.parse(current));
 }
 
-/* A window with a share speaks over one with none. */
-const shareOf = (w: AgyWindow): number => w.utilization ?? -1;
+/* What a window weighs: its share, or silent for a switched-off bucket that tells none. */
+const shareOf = (w: AgyWindow, silent = -1): number => w.utilization ?? silent;
 
-function fullerWindow(current: AgyWindow, next: AgyWindow): AgyWindow {
-  const [was, is] = [shareOf(current), shareOf(next)];
+/* Across groups a window with a share speaks over one with none. In one group a bucket agy switched off refuses its window,
+   so it speaks as a full one over an open bucket of the same name, and the window takes no share or reset of the open one. */
+function fullerWindow(current: AgyWindow, next: AgyWindow, silent = -1): AgyWindow {
+  const [was, is] = [shareOf(current, silent), shareOf(next, silent)];
   if (is !== was) return is > was ? next : current;
   return was >= 1 && laterReset(current.resetsAt, next.resetsAt) ? next : current;
 }
@@ -299,7 +301,7 @@ function groupWindows(group: unknown): AgyWindow[] {
   const byName = new Map<string, AgyWindow>();
   for (const entry of bucketsOf(group)) {
     const w = agyBucket(entry);
-    if (w) byName.set(w.name, byName.has(w.name) ? fullerWindow(byName.get(w.name)!, w) : w);
+    if (w) byName.set(w.name, byName.has(w.name) ? fullerWindow(byName.get(w.name)!, w, 1) : w);
   }
   return byRank(byName.values());
 }

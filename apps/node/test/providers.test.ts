@@ -943,11 +943,16 @@ describe('Antigravity CLI', () => {
       expect(limits.windows[0]).toEqual(geminiFive);
     }
 
-    /* A bucket with data speaks for its window over a silent one of the same name, whichever comes first. */
+    /* In one group a bucket switched off speaks for its window over an open one of the same name, whichever comes first: the
+       window refuses, and takes neither the open one's share nor its reset. One switched off that names its reset keeps it. */
     const open = { window: '5h', remaining_fraction: 1, reset_time: '2026-11-19T22:00:00Z' };
     const silent = { window: '5h', disabled: true };
     for (const buckets of [[open, silent], [silent, open]]) {
-      expect(agyUsageLimits(usage([{ buckets }]))).toEqual({ status: 'rejected', windows: [{ name: 'five_hour', utilization: 0, resetsAt: '2026-11-19T22:00:00.000Z' }], complete: true });
+      expect(agyUsageLimits(usage([{ buckets }]))).toEqual({ status: 'rejected', windows: [{ name: 'five_hour', utilization: null, resetsAt: null }], complete: true });
+    }
+    const timedOff = { ...silent, reset_time: '2026-11-19T23:00:00Z' };
+    for (const buckets of [[open, silent, timedOff], [timedOff, silent, open]]) {
+      expect(agyUsageLimits(usage([{ buckets }]))!.windows).toEqual([{ name: 'five_hour', utilization: 1, resetsAt: '2026-11-19T23:00:00.000Z' }]);
     }
   });
 

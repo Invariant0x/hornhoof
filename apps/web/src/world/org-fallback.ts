@@ -62,7 +62,7 @@ export function snapshotFromOrg(org: Org): WorldLiveSnapshot {
   const subscriptions: WorldLiveSubscription[] = [];
   const orchSub = org.orchestrator?.subscription ?? null;
   if (orchSub) {
-    /* The orchestrator is the one employee on the plan known here, so its limit is read by his model. */
+    /* The orchestrator is the one employee on the plan known here, so its limit is read by its model. */
     const plan = { ...orchSub, limitsUpdatedAt: orchSub.limitsUpdatedAt ?? null, agents: [org.orchestrator!] };
     const full = subscriptionFullness(plan, now);
     subscriptions.push({

@@ -239,6 +239,10 @@ describe('a plan whose employees wait on one of its model groups', () => {
   const heldUntil = (now: number) => `Claude and GPT models: limit reached, resets in ${keepUnits(resetDuration(en, Date.parse(END) - now))}`;
 
   it('shows that group with the same numbers and reset in the list and on the card, and nothing for the window the provider said nothing of', async () => {
+    /* The list's words and the card's are read at two moments: a clock that stands keeps an hour from passing between. */
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
     const sub = stuck(WEEK_OUT);
     const { five, week, inRow, part, gauges } = await shown(sub);
     expect(inRow).toEqual([week]);
@@ -305,5 +309,16 @@ describe('a plan whose employees wait on one of its model groups', () => {
     expect(text({ status: 'allowed', windows: [] })).toBe('\u2013');
     /* A reset told without a share is told. */
     expect(text({ status: 'allowed', windows: [week, { name: 'five_hour', utilization: null, resetsAt: END }] })).toBe('\u2013');
+  });
+
+  it('keeps the refusal of a plan with one limit for all in sight in its list, in a window with no share, as a group does', () => {
+    const week = { name: 'seven_day', utilization: 0.4, resetsAt: END };
+    const cell = (limits: Limits, name: string) => render(<LimitCell sub={{ ...SUBS[0]!, limits, limitsUpdatedAt: undefined }} name={name} now={Date.now()} />).container.textContent;
+    /* A reset told without a share, beside a week with room. */
+    const told: Limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: null, resetsAt: END }, week] };
+    expect([cell(told, 'five_hour'), cell(told, 'seven_day')]).toEqual(['limit reached', expect.stringMatching(/^40%, resets in /)]);
+    /* A complete reading with no week, its five hours with room. */
+    const five: Limits = { status: 'rejected', windows: [{ ...week, name: 'five_hour' }], complete: true };
+    expect([cell(five, 'five_hour'), cell(five, 'seven_day')]).toEqual([expect.stringMatching(/^40%, resets in /), 'limit reached']);
   });
 });

@@ -212,19 +212,22 @@ function partLimit(part: Pick<Limits, 'status' | 'windows'> | null | undefined):
   return { reached: part?.status === 'rejected', resetsAt: endingWindow(part?.windows ?? [])?.resetsAt ?? null };
 }
 
-/* The groups of a plan that its employees run on, the one most of them run on first, else in the provider's order. */
+/* The groups of a plan that its employees run on, the one most of them run on first, else in the provider's order. One on
+   a model of no group goes by the plan's own limits, which speak for its fullest group, as limitsForModel reads them: it
+   waits on every group, so it counts on each. */
 function usedGroups(groups: readonly LimitGroup[], agents: PlanReading['agents']): LimitGroup[] {
   const on = (agents ?? []).map(agent => modelGroup(groups, agent.model));
-  const count = (group: LimitGroup) => on.filter(g => g === group).length;
+  const count = (group: LimitGroup) => on.filter(g => g === group || g === null).length;
   return groups.filter(group => count(group) > 0).sort((a, b) => count(b) - count(a));
 }
 
-/* What speaks for a plan with nobody on a known group: while every group is at its limit, the first to start over; else
-   the provider's own group or the first, which holds nobody back. */
+/* What speaks for a plan with nobody on it: while every group is at its limit, the first to start over; else of the groups
+   with room the provider's own or the first, so the group shown is never one at its limit that holds nobody back. */
 function idleGroup(states: PlanLimit[], provider: ProviderId | undefined): PlanLimit {
   if (states.every(s => s.reached)) return [...states].sort((a, b) => resetTime(a.resetsAt) - resetTime(b.resetsAt))[0]!;
-  const own = modelGroup(states.map(s => s.group!), provider && PROVIDER_OWN_MODELS[provider]);
-  return { ...(states.find(s => s.group === own) ?? states[0]!), reached: false };
+  const open = states.filter(s => !s.reached);
+  const own = modelGroup(open.map(s => s.group!), provider && PROVIDER_OWN_MODELS[provider]);
+  return open.find(s => s.group === own) ?? open[0]!;
 }
 
 /* The group that speaks for a plan with model groups, of the groups its employees run on. */
@@ -235,8 +238,8 @@ function shownGroup(states: PlanLimit[], used: LimitGroup[], provider: ProviderI
 
 /* The state of a plan's limit, the one every view of it shows: the list, the card, the plan on a machine and the map. A
    plan that keeps its limits by model group is shown by one group, which comes with its numbers as reported: of those its
-   employees run on, one at its limit, the one most run on where several are, else the one most run on. With nobody on a
-   known group it is at its limit only while every group is. Only a reading still current stops a plan; one with no time,
+   employees run on, one at its limit, the one most run on where several are, else the one most run on. With nobody on it,
+   it is at its limit only while every group is. Only a reading still current stops a plan; one with no time,
    from an older server, counts as just taken. */
 export function limitState(plan: PlanReading, now = Date.now()): PlanLimit {
   const current = currentLimits(plan.limits, takenAt(plan, now), now);
