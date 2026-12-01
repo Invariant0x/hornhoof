@@ -150,10 +150,23 @@ async function send(ctx: Ctx, { call, job, place, repo }: Sending, since = new D
     withTurn: await turnRunsThere(ctx, call, place),
     ...(repo ? { workspace: { key: job.id, repo } } : {}),
   });
-  if (sent) return 'sent';
+  if (sent) {
+    await calledOffMeanwhile(ctx, job, place);
+    return 'sent';
+  }
   if (await waitsForUpdate(ctx, job, place, since)) return 'waits';
   await endCall(ctx, job, NO_MACHINE);
   return 'failed';
+}
+
+/* A call stopped while it went out: the stop's word to its node may have come before the call itself, which the node then
+   runs, so the node hears it again. A stop writes its end before it tells the node, so one or the other comes after the
+   call (#2295). */
+async function calledOffMeanwhile(ctx: Ctx, job: Job, place: Sending['place']): Promise<void> {
+  const [now] = await ctx.db.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, job.id));
+  if (!now || !ended(now)) return;
+  const node = await nodeOfCall(ctx, place);
+  if (node) ctx.hub.send(node, { type: 'job.cancel', jobId: job.id });
 }
 
 /* A call that did not go out ends here, saying why, and its batch hears of it as of any end. */
@@ -454,15 +467,19 @@ export async function callsView(ctx: Ctx, job: ToolJob, input: { batch?: string;
   return input.batch ? batches[0]! : { task: task.number, batches };
 }
 
-/* A call its node has not started yet: the node is told to drop it, and it ends here at once. */
+/* A call its node has not started yet: it ends here at once, and then its node is told to drop it, so a call that goes out
+   meanwhile, and reads its end after it went, or comes before this word, is dropped either way (#2295). */
 async function stopUnstarted(ctx: Ctx, job: Job): Promise<void> {
+  const [stopped] = await ctx.db.update(jobs).set({ status: 'failed', error: 'cancelled', result: 'Stopped.', waitsForMachine: null, finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'))).returning({ id: jobs.id });
+  /* One that started meanwhile is stopped as any running one is. */
+  if (!stopped) {
+    await ctx.callEffects.cancelJob(ctx, job.id);
+    return;
+  }
   const [sub] = await ctx.db.select().from(subscriptions).where(eq(subscriptions.id, job.subscriptionId));
   const node = sub ? identityOf(sub, job.nodeId, job.builtinMachine, ownBuiltin(ctx.config)) : null;
   if (node) ctx.hub.send(node, { type: 'job.cancel', jobId: job.id });
-  const [stopped] = await ctx.db.update(jobs).set({ status: 'failed', error: 'cancelled', result: 'Stopped.', waitsForMachine: null, finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'))).returning({ id: jobs.id });
-  /* One that started meanwhile is stopped as any running one is. */
-  if (stopped) await callEnded(ctx, job.id);
-  else await ctx.callEffects.cancelJob(ctx, job.id);
+  await callEnded(ctx, job.id);
 }
 
 /* Stops every call of a batch that waits or runs. */

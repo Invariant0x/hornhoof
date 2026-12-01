@@ -8,7 +8,7 @@ import type { ServerMessage } from '@hornhoof/protocol';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { departments, jobs, oneShotCalls } from '../src/db/schema.js';
+import { departments, jobs, nodes, oneShotCalls } from '../src/db/schema.js';
 import { sendWaitingCalls } from '../src/modules/calls/calls.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
 import { connectNode, mcp, nextOf, until, type FakeNode } from './helpers.js';
@@ -71,6 +71,28 @@ async function backFromUpdate(s: Awaited<ReturnType<typeof stand>>) {
   return back;
 }
 
+/* What the server tells nodes of one job, in order, whether it reached a node or not. beforeRun: what happens as the job is
+   about to go out, before it does; cancel tells its node to drop it there and then. */
+function toldOf(s: Awaited<ReturnType<typeof stand>>, jobId: string, beforeRun: (cancel: () => void) => void): string[] {
+  const hub = s.c.app.ctx.hub;
+  const real = hub.send.bind(hub);
+  const told: string[] = [];
+  const spy = vi.spyOn(hub, 'send').mockImplementation((node, msg, written) => {
+    if (!('jobId' in msg) || msg.jobId !== jobId) return real(node, msg, written);
+    if (msg.type === 'job.run') beforeRun(() => { told.push('job.cancel'); real(node, { type: 'job.cancel', jobId }); });
+    told.push(msg.type);
+    return real(node, msg, written);
+  });
+  onTestFinished(() => { spy.mockRestore(); });
+  return told;
+}
+
+/* Whatever the server does on the node's hello has ended: it handles a node's words in order, and this next one it shows. */
+async function helloHandled(s: Awaited<ReturnType<typeof stand>>, back: FakeNode) {
+  back.send({ type: 'status', loggedIn: false, limits: null });
+  await until(async () => (await s.c.db.select({ status: nodes.status }).from(nodes).where(eq(nodes.id, s.mac.nodeId)))[0]?.status === 'needs_login');
+}
+
 describe('one-shot calls and a machine that updates', () => {
   it('go in to a machine that waits for its update while the turn that started them runs there', async () => {
     const s = await stand();
@@ -108,6 +130,39 @@ describe('one-shot calls and a machine that updates', () => {
     const run = await nextOf(back, 'job.run');
     expect(run).toMatchObject({ call: true, workspace: { repo: { url: 'https://github.com/acme/shop.git', branch: 'task-1' } } });
     expect(run.prompt).toContain('a fresh clone of https://github.com/acme/shop.git at branch task-1');
+  });
+
+  it('are dropped by their node when a stop comes as they go out after the wait, its word to the node before them', async () => {
+    const s = await stand();
+    await restarting(s);
+    await s.call('start_calls', { brief: 'Count the words.' });
+    const [waiting] = await s.callJobs(false);
+    /* The stop is written as the call leaves its wait, and its word reaches the node before the call does. */
+    const told = toldOf(s, waiting!.id, cancel => {
+      cancel();
+      void s.c.db.update(jobs).set({ status: 'failed', error: 'cancelled', result: 'Stopped.', finishedAt: new Date() }).where(eq(jobs.id, waiting!.id)).then(() => undefined);
+    });
+    await helloHandled(s, await backFromUpdate(s));
+    expect(told).toEqual(['job.cancel', 'job.run', 'job.cancel']);
+  });
+
+  it('tell the node to drop a waiting call only once its stop is written', async () => {
+    const s = await stand();
+    await restarting(s);
+    const started = await s.call('start_calls', { brief: 'Count the words.' });
+    const batch = /batch ([0-9a-f-]{36})/.exec(started.text)![1]!;
+    const [waiting] = await s.callJobs(false);
+    const seen: (string | undefined)[] = [];
+    const hub = s.c.app.ctx.hub;
+    const real = hub.send.bind(hub);
+    const spy = vi.spyOn(hub, 'send').mockImplementation((node, msg, written) => {
+      if (msg.type === 'job.cancel' && msg.jobId === waiting!.id) void s.c.db.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, waiting!.id)).then(([row]) => seen.push(row?.status));
+      return real(node, msg, written);
+    });
+    onTestFinished(() => { spy.mockRestore(); });
+    expect(await s.call('stop_calls', { batch })).toMatchObject({ error: false });
+    await until(() => seen.length === 1);
+    expect(seen).toEqual(['failed']);
   });
 
   it("end, saying so, when the task's repository was taken away while they waited", async () => {
