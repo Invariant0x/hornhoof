@@ -36,6 +36,8 @@ describe("a machine's ceiling of turns at once", () => {
     const turns = [];
     for (const agent of [builders[0]!, sellers[0]!, builders[1]!, sellers[1]!]) turns.push(await c.turn(agent.id));
     expect(await Promise.all(turns.map(c.status))).toEqual(['running', 'running', 'running', 'queued']);
+    const { state } = (await c.app.inject({ url: `/api/agents/${sellers[1]!.id}/events`, ...c.as(c.ceo) })).json();
+    expect(state.subscriptionWait, 'the window says the machine is full').toEqual({ label: c.sub.label, running: 3, limit: 3, machine: true });
 
     await c.finish(turns[0]!);
     expect(await c.status(turns[3]!)).toBe('running');

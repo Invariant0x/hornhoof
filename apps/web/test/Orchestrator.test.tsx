@@ -258,7 +258,8 @@ describe('AgentWindow', () => {
     [{ label: 'Codex', running: 9, limit: 9, machine: true }, 'Waiting for room on the machine (9 of 9 turns of all its plans and departments)'],
   ])('says what room his turn waits for (%j)', async (subscriptionWait, text) => {
     open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, subscriptionWait } }] });
-    expect(await screen.findByText(text)).toBeInTheDocument();
+    /* The line any build shows for a turn that waits for room, so an older one fails on its words rather than waiting. */
+    expect((await screen.findByText(/^Waiting for room on /)).textContent).toBe(text);
   });
 
   it('says that his plan is at its limit and that his turns wait until it starts over', async () => {
