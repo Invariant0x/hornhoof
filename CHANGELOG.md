@@ -5,6 +5,14 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.15] - 2026-12-01
+
+### Fixed
+
+- One slow read of the database on a busy disk no longer ends the server's lease: the renewal has its own connection and tries again within the lease's time.
+- An employee in a plan's queue is ranked by the most urgent of its waiting turns.
+- Before the updater stops a running command, it writes one event that says why: whether the request file was there and read, how the admission checks and the keeper's state came out, and how much grace was left, with no secrets in it.
+
 ## [0.45.14] - 2026-12-01
 
 ### Fixed
