@@ -198,22 +198,31 @@ for (const look of LOOKS) {
       const group = 'Claude and GPT models';
       const held = t.cards.limitUntil(null);
       const share = `${group}: ${week * 100}%`;
-      /* With a full week the five hours say they have no reading; else they say the group is at its limit. */
-      const first = week === 1 ? `${group}: \u2013` : t.subs.groupShare(group, held);
-      const { row, cell, weekCell, errors } = await opened(page, look, waiting(week), [first, share]);
-      await expect(cell).toHaveText(first);
+      /* The provider told nothing of the five hours: with a full week their cell is empty, else it says the group is at
+         its limit, as no window shows it. */
+      const { row, weekCell, errors } = await opened(page, look, waiting(week), [share, share]);
+      const five = weekCell.locator('xpath=preceding-sibling::td[1]');
+      await expect(five).toHaveText(week === 1 ? '' : t.subs.groupShare(group, held));
       await expect(weekCell.locator('.bar.max')).toHaveCount(week === 1 ? 1 : 0);
       await expect(row).not.toContainText('Gemini Models');
-      expect(await whole(cell, '.cell-na')).toEqual([]);
+      expect(await whole(five, '.cell-na')).toEqual([]);
       expect(await whole(weekCell, '.cell-lim')).toEqual([]);
       const card = await openCard(page, look);
       const part = card.locator('.part').filter({ has: page.getByRole('heading', { name: t.subs.groupLimits(group) }) });
-      await expect(part.locator('.gauge').first().locator('.g-f b')).toHaveText('\u2013');
-      await expect(part.locator('.gauge').first().locator('.g-s')).toHaveCount(0);
-      await expect(part.locator('.gauge').nth(1).locator('.g-f b')).toHaveText(`${week * 100}%`);
+      await expect(part.locator('.gauge .g-l')).toHaveText([t.subs.days(7)]);
+      await expect(part.locator('.gauge .g-f b')).toHaveText([`${week * 100}%`]);
       await expect(part.locator('.part-note')).toHaveCount(week === 1 ? 0 : 1);
-      await expect(card).toContainText(t.subs.groupShare(group, held));
+      /* The card and its machine say the same words: until the reset in its one form, the exact time in their tooltip. */
+      const said = card.locator('.stline > span:last-child > span, .plist small > span');
+      const until = week === 1 ? t.subs.usedAndReset(held, t.subs.resetsIn('')).trim() : held;
+      await expect(said).toHaveCount(2);
+      for (const line of await said.all()) {
+        await expect(line).toContainText(t.subs.groupShare(group, until));
+        if (week === 1) await expect(line).toHaveAttribute('title', /\d/);
+        else await expect(line).not.toHaveAttribute('title', /./);
+      }
       await expect(card).not.toContainText(t.subs.resetUnknown);
+      await expect(card).not.toContainText('\u2013');
       expect(await whole(card, '.part')).toEqual([]);
       expect(errors).toEqual([]);
     });

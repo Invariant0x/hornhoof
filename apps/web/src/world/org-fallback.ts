@@ -21,6 +21,7 @@ import {
   outfitTierFromLevel,
   residenceStageFromAcceptedTasks,
   subscriptionFullness,
+  subscriptionShare,
   type WorldLiveActiveCall,
   type WorldLiveAgent,
   type WorldLiveDepartment,
@@ -74,6 +75,7 @@ export function snapshotFromOrg(org: Org): WorldLiveSnapshot {
       exhausted: full.exhausted,
       active: full.active,
       resetsAt: nextSubscriptionResetAt(plan, now),
+      share: subscriptionShare(plan, now),
     });
   } else if (org.orchestrator?.planned) {
     subscriptions.push({
@@ -86,6 +88,8 @@ export function snapshotFromOrg(org: Org): WorldLiveSnapshot {
       exhausted: false,
       active: true,
       resetsAt: null,
+      /* Nothing of a planned plan's limits is read yet. */
+      share: { group: null, used: null, reached: false, readAt: null },
     });
   }
 

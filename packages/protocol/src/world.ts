@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 import { LOCALE_IDS, say, type Texts } from './locales.js';
-import { currentLimits, limitState, type LimitGroup, type Limits, type PlanReading, type ProviderId } from './index.js';
+import { currentLimits, limitState, limitsStale, type LimitGroup, type Limits, type PlanReading, type ProviderId } from './index.js';
 
 export const MAX_AGENT_LEVEL = 30;
 export const STATUE_TASKS_PER_STAGE = 100;
@@ -505,13 +505,47 @@ export function subscriptionFullness(
   };
 }
 
-/* When a plan fills again (ISO string or null): the end of its limit while it is at it, else the earliest future window
-   reset of the part that speaks for it. */
+type Window = Limits['windows'][number];
+
+const resetTime = (w: Window): number => (w.resetsAt ? Date.parse(w.resetsAt) : Number.MAX_SAFE_INTEGER);
+
+/* The window that speaks for these: the fullest, else, where none has a share, the first to start over. */
+const speaking = (windows: Limits['windows']): Window | null =>
+  [...windows].sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1) || resetTime(a) - resetTime(b))[0] ?? null;
+
+/* When a plan fills again (ISO string or null): the end of its limit while it is at it, else the reset of the window that
+   speaks for its shown part, where that window is still open. */
 export function nextSubscriptionResetAt(plan: SupplyReading, now = Date.now()): string | null {
   const state = limitState(plan, now);
   if (state.reached) return state.resetsAt;
-  const ahead = shownWindows(plan, state.group, now).flatMap(w => (w.resetsAt && Date.parse(w.resetsAt) > now ? [w.resetsAt] : []));
-  return ahead.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+  return speaking(shownWindows(plan, state.group, now))?.resetsAt ?? null;
+}
+
+/* What a plan has used, as its card on the map says it: the model group it speaks for, none for a plan with one limit;
+   the share of that part's fullest window as the list and the plan's card show it; whether the plan or the group is at
+   its limit; and when the share was read, where it is no longer current. */
+export type PlanShare = Readonly<{ group: string | null; used: number | null; reached: boolean; readAt: string | null }>;
+
+/* When a window's share is the last one read rather than the current one: the reading is old, or the window started over
+   since. */
+function oldReading(at: string | Date | null, read: Window, now: number): string | null {
+  const over = read.resetsAt !== null && Date.parse(read.resetsAt) <= now;
+  return at && (over || limitsStale(at, now)) ? new Date(at).toISOString() : null;
+}
+
+type SharedPlan = SupplyReading & { readonly status: string; readonly kind: string };
+
+/* Whether a plan's card shows limits: the plan works, is paid as a plan and has told of them. */
+const showsLimits = (plan: SharedPlan): boolean => plan.status === 'ready' && plan.kind === 'personal' && plan.limits !== null;
+
+/* The share of a plan that works and keeps limits; an API key and a plan that does not work have none. */
+export function subscriptionShare(plan: SharedPlan, now = Date.now()): PlanShare {
+  if (!showsLimits(plan)) return { group: null, used: null, reached: false, readAt: null };
+  const { group, reached } = limitState(plan, now);
+  const fullest = speaking((group ?? plan.limits!).windows);
+  const said = { group: group?.name ?? null, reached };
+  if (!fullest) return { ...said, used: null, readAt: null };
+  return { ...said, used: fullest.utilization, readAt: oldReading(plan.limitsUpdatedAt, fullest, now) };
 }
 
 /* Sizes a machine's district hub building from its reported CPU cores and RAM bytes. */
@@ -637,6 +671,10 @@ export type WorldLiveSubscription = Readonly<{
   exhausted: boolean;
   active: boolean;
   resetsAt?: string | null;
+  /* What the plan has used, as its card says it. */
+  share?: PlanShare;
+  /* The employees of the plan, those its card lists. */
+  agents?: readonly Readonly<{ id: string; name: string }>[];
 }>;
 
 export type WorldLiveChildGoal = Readonly<{

@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import type { WorldLiveSubscription } from '@hornhoof/protocol/world';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { WorldSideCards, type WorldSelection } from '../src/screens/WorldSideCards';
+import { clock } from '../src/ui/subscription';
 import { buildDepartmentFocus } from '../src/world/department-focus';
 import { createHornhoofLiveFixture, syncLiveSnapshotToCity } from '../src/world/live-sync';
 import { createResidentSimulation } from '../src/world/residents';
@@ -248,3 +250,104 @@ describe('Stage 8 WorldSideCards (all 6 entity cards + Department Mode)', () => 
     }
   });
 });
+
+/* The card on the map said «Remaining limit 0%», «Wed 05:07 PM» and one employee, while the plan's card said 100% used,
+   how long until the reset and four (#2339). Made-up numbers. */
+describe("the map's card of a plan", () => {
+  const NOW = '2099-11-19T20:00:00.000Z';
+  const END = '2099-11-21T00:00:00.000Z';
+  const GROUP = 'Claude and GPT models';
+  const open = (over: Partial<WorldLiveSubscription>) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(NOW));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { live, synced, sim } = buildFixtureScene();
+    const building = synced.city.buildings.find(b => b.kind === 'supply')!;
+    const id = building.entityId!;
+    const plan = { ...live.subscriptions.find(s => s.id === id)!, active: true, resetsAt: END, ...over };
+    const snapshot = { ...live, subscriptions: [plan] };
+    const onSelectAgent = vi.fn();
+    const view = render(
+      <LanguageProvider>
+        <WorldSideCards me={ME} org={DEV_ORG} snapshot={snapshot} selection={{ kind: 'subscription', subscriptionId: id, building }} departmentFocus={null} residents={sim.residents} wakeStatus={null}
+          canRelocateBuilding={() => false} onClose={vi.fn()} onSelectAgent={onSelectAgent} onSelectDepartment={vi.fn()} onWakeAgent={vi.fn()} onStartRelocate={vi.fn()} onOpenAgent={vi.fn()} onOpenOrchestrator={vi.fn()} />
+      </LanguageProvider>,
+    );
+    const card = screen.getByTestId('world-side-card');
+    const badge = () => card.querySelector('.world-card-badge')?.textContent ?? null;
+    const used = () => screen.queryByTestId('world-sub-remaining')?.closest('.world-metric-row')?.textContent?.replace(/\u00a0/g, ' ') ?? null;
+    const bar = () => screen.queryByTestId('world-sub-bar');
+    return { ...view, card, badge, used, bar, live, onSelectAgent };
+  };
+  const share = (used: number | null, reached: boolean, group: string | null = GROUP, readAt: string | null = null) => ({ group, used, reached, readAt });
+
+  it("says the group's share used, with the bar of the list, and until when in the one form of a reset", () => {
+    const { card, badge, used, bar } = open({ fullness: 0, exhausted: true, share: share(1, true) });
+    expect(used()).toBe(`${GROUP}: 100% used`);
+    expect(badge()).toBe('100%');
+    expect(bar()).toHaveClass('bar', 'max');
+    expect(bar()!.querySelector('i')!.style.width).toBe('100%');
+    expect(bar()).toHaveAttribute('aria-valuenow', '100');
+    expect(card.textContent).not.toContain('Remaining');
+    const reset = screen.getByTestId('world-sub-reset');
+    expect(reset.textContent).toBe('resets in 1\u00a0day 4\u00a0h');
+    expect(reset.querySelector('[title]')).toHaveAttribute('title', clock('en', END)!);
+    expect(card.textContent).not.toContain(clock('en', END));
+    expect(within(card).queryByText(/^Limit reached/)).toBeNull();
+  });
+
+  it('keeps the share of a refused group that no window shows full, and says it is at its limit', () => {
+    const { card, used, badge, bar } = open({ fullness: 0, exhausted: true, share: share(0.4, true) });
+    expect(used()).toBe(`${GROUP}: 40% used`);
+    expect(badge()).toBe('40%');
+    expect(bar()!.querySelector('i')!.style.width).toBe('40%');
+    const note = card.querySelector('p[title]')!;
+    expect(note.textContent).toBe('Limit reached, resets in 1\u00a0day 4\u00a0h');
+    expect(note).toHaveAttribute('title', clock('en', END)!);
+  });
+
+  it('draws no share where none was told: the limit reached in words, or no reading yet', () => {
+    const held = open({ fullness: 0, exhausted: true, share: share(null, true) });
+    expect(held.used()).toBe(`${GROUP}: limit reached`);
+    expect(held.badge()).toBeNull();
+    expect(held.bar()).toBeNull();
+    held.unmount();
+    const unread = open({ fullness: 1, exhausted: false, resetsAt: null, share: share(null, false, null) });
+    expect(unread.used()).toBe('Limits: No reading yet');
+    expect(unread.bar()).toBeNull();
+    expect(screen.getByTestId('world-sub-reset').textContent).toBe('No scheduled refill');
+  });
+
+  it('says how long ago an old share was read, and what an API key or a plan that does not work has none of', () => {
+    const old = open({ fullness: 1, resetsAt: null, share: share(0.3, false, null, '2099-11-19T17:00:00.000Z') });
+    expect(old.used()).toBe('Limits: 30% used, 3 h ago');
+    old.unmount();
+    const key = open({ kind: 'api_key', fullness: 1, resetsAt: null, share: share(null, false, null) });
+    expect(within(key.card).getByText('Pay as you go, no plan limits')).toBeInTheDocument();
+    expect(key.badge()).toBeNull();
+    expect(key.used()).toBeNull();
+    key.unmount();
+    const signedOut = open({ status: 'needs_login', active: false, fullness: 0, resetsAt: null, share: share(null, false, null) });
+    expect(signedOut.used()).toBeNull();
+    expect(signedOut.badge()).toBeNull();
+  });
+
+  it('reads a share from the fill of a snapshot that gives none', () => {
+    const { used, badge } = open({ fullness: 0.84, share: undefined });
+    expect(used()).toBe('Limits: 16% used');
+    expect(badge()).toBe('16%');
+  });
+
+  it("lists the employees of the plan as its card does, opening those who stand on the map", () => {
+    const there = createHornhoofLiveFixture().agents[0]!;
+    const { card, onSelectAgent } = open({ share: share(1, true), agents: [{ id: there.id, name: there.name }, { id: 'a-own', name: 'Ava' }] });
+    expect(within(card).getByRole('heading', { name: 'Working on this subscription (2)' })).toBeInTheDocument();
+    const [first, second] = within(card).getAllByRole('listitem');
+    fireEvent.click(within(first!).getByRole('button', { name: there.name }));
+    expect(onSelectAgent).toHaveBeenCalledWith(there.id);
+    expect(first).toHaveTextContent(`Lv ${there.level}`);
+    expect(second!.textContent).toBe('Ava');
+    expect(within(second!).queryByRole('button')).toBeNull();
+  });
+});
+

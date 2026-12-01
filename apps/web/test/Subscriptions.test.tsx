@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { JobView, Me, SubView } from '../src/types';
+import { clock } from '../src/ui/subscription';
 import { ME, MACHINE, mockApi, SUBS, withKey } from './api-mock';
 import { decl } from './css';
 import { commandCode } from './command-code';
@@ -20,9 +21,9 @@ afterEach(() => localStorage.clear());
 
 describe('Subscriptions', () => {
   it.each([
-    ['en', 'Until ', ', in 2 h 10 min. Its agents wait until then.', 'resets in 2\u00a0h 10\u00a0min', 'Ivan, limit reached until ', 'Built-in node', 'comes with the server'],
-    ['ru', 'До ', ', еще 2 ч 10 мин. До тех пор ее агенты ждут.', 'до сброса 2\u00a0ч 10\u00a0мин', 'Ivan, лимит исчерпан до ', 'Встроенная нода', 'идет вместе с сервером'],
-  ])('uses the quoted state, meter and machine-list wording in %s', async (language, until, sentence, reset, localState, builtin, comesWith) => {
+    ['en', 'Limit reached, resets in 2\u00a0h 10\u00a0min', 'resets in 2\u00a0h 10\u00a0min', 'Ivan, limit reached, resets in 2\u00a0h 10\u00a0min', 'Built-in node', 'comes with the server'],
+    ['ru', 'Лимит исчерпан, до сброса 2\u00a0ч 10\u00a0мин', 'до сброса 2\u00a0ч 10\u00a0мин', 'Ivan, лимит исчерпан, до сброса 2\u00a0ч 10\u00a0мин', 'Встроенная нода', 'идет вместе с сервером'],
+  ])('uses the quoted state, meter and machine-list wording in %s', async (language, sentence, reset, localState, builtin, comesWith) => {
     localStorage.setItem('hh-lang', language);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(new Date('2026-11-02T10:00:00Z'));
@@ -33,7 +34,12 @@ describe('Subscriptions', () => {
     await openAll();
     const plan = rowOf('Claude');
     const line = plan.querySelector('.stline > span:last-child')!;
-    expect.soft(line.textContent).toMatch(new RegExp(`^${until}.+${sentence.replaceAll('.', '\\.')}$`));
+    expect.soft(line.textContent).toBe(sentence);
+    /* The exact time is in the tooltip of those words, nowhere on the card. */
+    const exact = clock(language as 'en' | 'ru', limits.windows[0]!.resetsAt)!;
+    expect.soft(line.querySelector('[title]')?.getAttribute('title')).toBe(exact);
+    expect.soft(plan.querySelector('.plist [title]')?.getAttribute('title')).toBe(exact);
+    expect.soft(plan.textContent).not.toContain(exact);
     expect.soft(plan.querySelector('.g-s')?.textContent).toBe(reset);
     const machines = plan.querySelector('.plist')!;
     expect.soft(machines.textContent).toContain(localState);
@@ -201,7 +207,7 @@ describe('Subscriptions', () => {
     /* A key and a plan that are offline stand together, by name whichever way the column is sorted. */
     expect(order()).toEqual(['Claude', 'Kimi', 'Antigravity', 'Codex', 'Anthropic key ending 9f3a', 'GLM']);
     await openAll();
-    expect(within(rowOf('Claude')).getByText(/^Until .+Its agents wait until then\.$/)).toBeInTheDocument();
+    expect(within(rowOf('Claude')).getByText(/^Limit reached, resets in /)).toBeInTheDocument();
     expect(rowOf('Claude').querySelector('.card-h .until')).not.toBeInTheDocument();
     expect(within(rowOf('Claude')).getByRole('group', { name: /^Limit reached, resets in / })).toBeInTheDocument();
     expect(within(rowOf('Codex')).getByText('On dev-laptop. Only Ivan can sign in.')).toBeInTheDocument();
@@ -274,10 +280,8 @@ describe('Subscriptions', () => {
     const rows = async (name: string) => meterRows(rowOf(name));
     const [claudeFive, claudeSeven, ...claudeMore] = await rows('Claude');
     expect(claudeFive).toHaveTextContent(/^5 hours30%usedReset time unknown$/);
-    expect(claudeSeven).toHaveTextContent(/^7 days\u2013$/);
-    expect(within(claudeSeven as HTMLElement).getByRole('img', { name: 'No reading yet' })).toBeInTheDocument();
-    expect(claudeSeven!.querySelector('.bar')).not.toBeInTheDocument();
-    expect(claudeMore.map(r => r.textContent)).toEqual(['7\u00a0days, Opus100%usedReset time unknown']);
+    /* The seven days nobody told of are not shown at all, so the window told beside the five hours comes next. */
+    expect([claudeSeven!, ...claudeMore].map(r => r.textContent)).toEqual(['7\u00a0days, Opus100%usedReset time unknown']);
     const [codexFive, codexSeven] = await rows('Codex');
     expect(codexFive).toHaveTextContent(/^5 hoursNot on this plan$/);
     expect(codexSeven).toHaveTextContent(/^7 days73%usedReset time unknown$/);
@@ -293,7 +297,7 @@ describe('Subscriptions', () => {
     render(<Subscriptions me={ME} />);
     await openAll();
     expect(within(rowOf('Claude')).getByText('Online')).toBeInTheDocument();
-    expect(within(rowOf('Claude')).getByText(/Its agents wait until /)).toBeInTheDocument();
+    expect(within(rowOf('Claude')).getByText(/^Limit reached, resets in /)).toBeInTheDocument();
     expect(within(rowOf('Claude')).getByRole('group', { name: /^Limit reached/ })).toBeInTheDocument();
     expect(within(rowOf('Claude')).queryByText('Limit reached')).not.toBeInTheDocument();
   });
@@ -310,7 +314,7 @@ describe('Subscriptions', () => {
     const row = rowOf(label);
     /* Only a current reading stops a plan: its limits do not say it reached one, nor does its card make its agents wait. */
     expect(within(row).queryByRole('group', { name: /^Limit reached/ })).not.toBeInTheDocument();
-    expect(within(row).queryByText(/Its agents wait/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/^Limit reached/)).not.toBeInTheDocument();
     expect(meterRows(row)[0]).toHaveTextContent(/^5 hours100%used5 min ago$/);
   });
 
@@ -356,13 +360,13 @@ describe('Subscriptions', () => {
     expect(seven).toHaveTextContent(/^7 days40%usedresets in /);
     /* Only a current reading stops a plan: its limits do not say it reached one, nor does its card make its agents wait. */
     expect(within(row).queryByRole('group', { name: /^Limit reached/ })).not.toBeInTheDocument();
-    expect(within(row).queryByText(/Its agents wait/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/^Limit reached/)).not.toBeInTheDocument();
   });
 
   it("sets apart only the percent sign of a plan's used share in its meter, with its unit beside the figure", async () => {
     const limits = {
       status: 'allowed' as const,
-      windows: [{ name: 'five_hour', utilization: null, resetsAt: null }, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-04T00:00:00.000Z' }],
+      windows: [{ name: 'five_hour', utilization: null, resetsAt: '2099-11-03T00:00:00.000Z' }, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-04T00:00:00.000Z' }],
       complete: true,
     };
     mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }],  'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, limits }] }] });
@@ -431,7 +435,7 @@ describe('Subscriptions', () => {
     render(<Subscriptions me={ME} />);
     await openAll();
     expect(within(rowOf('Claude')).getByRole('group', { name: /^Limit reached/ })).toBeInTheDocument();
-    expect(within(rowOf('Claude')).getByText(/Its agents wait until /)).toBeInTheDocument();
+    expect(within(rowOf('Claude')).getByText(/^Limit reached, resets in /)).toBeInTheDocument();
   });
 
   it('says Offline for an API key whose node is down', async () => {

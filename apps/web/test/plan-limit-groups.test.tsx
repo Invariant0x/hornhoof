@@ -1,11 +1,13 @@
 import { limitState } from '@hornhoof/protocol';
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { en } from '../src/i18n/en';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { Limits, RunningAgent, SubView } from '../src/types';
 import { LimitCell, LimitMeters } from '../src/ui/PlanLimits';
+import { resetDuration } from '../src/ui/reset';
 import { clock, planStateOnMachine, stateOf, windowUsage } from '../src/ui/subscription';
+import { keepUnits } from '../src/ui/units';
 import { ME, RUNNING_AGENTS, SUBS } from './api-mock';
 import { lists, openAll, openCards, rowOf, waitFor } from './subscriptions-helpers';
 
@@ -220,40 +222,88 @@ describe('a plan whose employees wait on one of its model groups', () => {
     serve(sub);
     render(<Subscriptions me={ME} />);
     const row = await waitFor(() => rowOf('Antigravity'));
-    const cells = [...row.querySelectorAll('td')].map(td => td.textContent ?? '').filter(text => /models:/i.test(text));
+    const [five, week] = ['five_hour', 'seven_day'].map(name => {
+      const { container, unmount } = render(<LimitCell sub={sub} name={name} now={Date.now()} />);
+      const text = container.textContent ?? '';
+      unmount();
+      return text;
+    });
+    const inRow = [...row.querySelectorAll('td')].map(td => td.textContent ?? '').filter(text => /models:/i.test(text));
     openCards();
     const card = rowOf('Antigravity');
     const part = within(card).getByRole('heading', { name: 'Limits: Claude and GPT models' }).closest('section')!;
-    const gauges = [...part.querySelectorAll('.gauge')].map(g => ({ share: g.querySelector('.g-f')!.textContent, reset: g.querySelector('.g-s')?.textContent ?? null }));
-    return { cells, card, part, gauges };
+    const gauges = [...part.querySelectorAll('.gauge')].map(g => ({ window: g.querySelector('.g-l')!.textContent, share: g.querySelector('.g-f')!.textContent, reset: g.querySelector('.g-s')?.textContent ?? null }));
+    return { five: five!, week: week!, inRow, card, part: part as HTMLElement, gauges };
   };
+  const END = '2099-11-21T00:00:00.000Z';
+  const heldUntil = (now: number) => `Claude and GPT models: limit reached, resets in ${keepUnits(resetDuration(en, Date.parse(END) - now))}`;
 
-  it('shows that group with the same numbers and reset in the list and on the card, and says it on the card and its machine', async () => {
+  it('shows that group with the same numbers and reset in the list and on the card, and nothing for the window the provider said nothing of', async () => {
     const sub = stuck(WEEK_OUT);
-    const { cells, card, part, gauges } = await shown(sub);
-    expect(cells).toHaveLength(2);
-    const [five, week] = cells;
-    expect(five).toBe('Claude and GPT models: \u2013');
+    const { five, week, inRow, part, gauges } = await shown(sub);
+    expect(inRow).toEqual([week]);
+    expect(five).toBe('');
     expect(week).toMatch(/^Claude and GPT models: 100%, resets in /);
-    expect(gauges[1]!.share).toBe('100%used');
-    expect(week).toBe(`Claude and GPT models: 100%, ${gauges[1]!.reset}`);
-    /* The window the provider said nothing of is no full window with an unknown reset. */
-    expect(gauges[0]).toEqual({ share: '\u2013', reset: null });
+    expect(gauges).toHaveLength(1);
+    expect(gauges[0]).toMatchObject({ window: '7\u00a0days', share: '100%used' });
+    expect(week).toBe(`Claude and GPT models: 100%, ${gauges[0]!.reset}`);
     expect(part.textContent).not.toContain('Reset time unknown');
-    const held = `Claude and GPT models: limit reached until ${clock('en', '2099-11-21T00:00:00.000Z')}`;
-    expect(within(card).getAllByText(held, { exact: false }).length).toBeGreaterThan(0);
-    expect(card.querySelector('.plist small')!.textContent).toContain(held);
-    expect(planStateOnMachine(en, 'en', sub.machines[0] ?? { online: true, status: 'ready' }, sub, Date.now())).toContain(held);
+    expect(part.textContent).not.toContain('\u2013');
+  });
+
+  it('says until when on the card and its machine in the one form of a reset, the exact time in a tooltip', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const sub = stuck(WEEK_OUT);
+    const { card } = await shown(sub);
+    const held = heldUntil(Date.now());
+    const exact = clock('en', END)!;
+    expect(held).toContain('resets in 1\u00a0day 4\u00a0h');
+    const said = card.querySelector('.stline > span:last-child > span')!;
+    expect(said.textContent).toBe(held);
+    expect(said).toHaveAttribute('title', exact);
+    const onMachine = card.querySelector('.plist small span')!;
+    expect(onMachine.textContent).toBe(held);
+    expect(onMachine).toHaveAttribute('title', exact);
+    expect(card.textContent).not.toContain(exact);
+    expect(planStateOnMachine(en, 'en', sub.machines[0] ?? { online: true, status: 'ready' }, sub, Date.now())).toEqual({ words: held, title: exact });
+    expect(planStateOnMachine(en, 'en', { online: false, status: 'ready' }, sub, Date.now())).toEqual({ words: 'offline' });
   });
 
   it('keeps a refusal that no window shows in sight as the state of the group, naming no reset', async () => {
-    const quiet = { ...WEEK_OUT, windows: [SILENT, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-21T00:00:00.000Z' }], complete: true };
+    const quiet = { ...WEEK_OUT, windows: [SILENT, { name: 'seven_day', utilization: 0.4, resetsAt: END }], complete: true };
     const sub = stuck(quiet);
     expect(limitState(sub, Date.now())).toEqual({ group: quiet, reached: true, resetsAt: null });
-    const { cells, part, gauges } = await shown(sub);
-    expect(cells[0]).toBe('Claude and GPT models: limit reached');
-    expect(cells[1]).toMatch(/^Claude and GPT models: 40%, resets in /);
-    expect(gauges[0]).toEqual({ share: '\u2013', reset: null });
-    expect(within(part as HTMLElement).getByText('Limit reached')).toBeInTheDocument();
+    const { five, week, card, part, gauges } = await shown(sub);
+    expect(five).toBe('Claude and GPT models: limit reached');
+    expect(week).toMatch(/^Claude and GPT models: 40%, resets in /);
+    expect(gauges.map(g => g.window)).toEqual(['7\u00a0days']);
+    expect(within(part).getByText('Limit reached')).toBeInTheDocument();
+    const said = card.querySelector('.stline > span:last-child > span')!;
+    expect(said.textContent).toBe('Claude and GPT models: limit reached');
+    expect(said).not.toHaveAttribute('title');
+  });
+
+  it('draws no window of a refused group that told of none, and still says the group is at its limit', async () => {
+    const mute = { ...WEEK_OUT, windows: [SILENT, { name: 'seven_day', utilization: null, resetsAt: null }], complete: true };
+    const { five, week, part, gauges } = await shown(stuck(mute));
+    expect([five, week]).toEqual(['Claude and GPT models: limit reached', 'Claude and GPT models: limit reached']);
+    expect(gauges).toEqual([]);
+    expect(part.querySelector('.gauges')).toBeNull();
+    expect(within(part).getByText('Limit reached')).toBeInTheDocument();
+  });
+
+  it('draws no window a part told nothing of beside one it told, and keeps what the plan does not have and what was never read', () => {
+    const week = { name: 'seven_day', utilization: 0.4, resetsAt: END };
+    const text = (limits: Limits) => render(<LimitCell sub={{ ...SUBS[0]!, limits, limitsUpdatedAt: undefined }} name="five_hour" now={Date.now()} />).container.textContent;
+    /* Told only the week, with more windows maybe: no five hours are shown. */
+    expect(text({ status: 'allowed', windows: [week] })).toBe('');
+    /* A complete reading without the window says the plan has none. */
+    expect(text({ status: 'allowed', windows: [week], complete: true })).toBe('Not on this plan');
+    /* Nothing read yet keeps its dash. */
+    expect(text({ status: 'allowed', windows: [] })).toBe('\u2013');
+    /* A reset told without a share is told. */
+    expect(text({ status: 'allowed', windows: [week, { name: 'five_hour', utilization: null, resetsAt: END }] })).toBe('\u2013');
   });
 });

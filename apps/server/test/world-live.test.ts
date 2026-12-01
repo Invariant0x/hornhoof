@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import {
   agents,
+  assistants,
   companies,
   departments,
   goals,
@@ -414,12 +415,25 @@ describe('Stage 4 live read-only world API and God\'s Word relocation', () => {
     const shown = async (model: string) => {
       await db.update(agents).set({ subscriptionId: plan!.id, model }).where(eq(agents.kind, 'orchestrator'));
       const state = (await app.inject({ url: '/api/world/state', ...as(ceo) })).json();
-      const { fullness, exhausted, resetsAt } = state.subscriptions.find((s: { id: string }) => s.id === plan!.id);
-      return { fullness, exhausted, resetsAt };
+      const { fullness, exhausted, resetsAt, share } = state.subscriptions.find((s: { id: string }) => s.id === plan!.id);
+      return { fullness, exhausted, resetsAt, share };
     };
 
-    expect(await shown('claude-sonnet-5-5')).toEqual({ fullness: 0, exhausted: true, resetsAt: week });
-    expect(await shown('gemini-4-argon')).toEqual({ fullness: 0.96, exhausted: false, resetsAt: gemini.windows[0]!.resetsAt });
+    const held = { group: others.name, used: 1, reached: true, readAt: null };
+    expect(await shown('claude-sonnet-5-5')).toEqual({ fullness: 0, exhausted: true, resetsAt: week, share: held });
+    /* A share and its reset are those of one window, the fullest: here the week. */
+    expect(await shown('gemini-4-argon')).toEqual({ fullness: 0.96, exhausted: false, resetsAt: gemini.windows[1]!.resetsAt, share: { group: gemini.name, used: 0.04, reached: false, readAt: null } });
+
+    /* The map lists the plan's employees as its card does, a person's own assistant too, and reads the limit by them all. */
+    const [helper] = await db.insert(people).values({ companyId: company!.id, name: 'Ava', status: 'active', scopeKind: 'listed', isAgent: true, assistantOf: owner!.id }).returning();
+    const [own] = await db.insert(agents).values({ companyId: company!.id, kind: 'assistant', name: 'Ava', model: 'claude-opus-5-5', subscriptionId: plan!.id }).returning();
+    await db.insert(assistants).values({ personId: helper!.id, companyId: company!.id, program: 'avaclone', agentId: own!.id });
+    expect((await shown('gemini-4-argon')).share).toEqual(held);
+    const onMap = (await app.inject({ url: '/api/world/state', ...as(ceo) })).json().subscriptions.find((s: { id: string }) => s.id === plan!.id).agents;
+    const card = (await app.inject({ url: '/api/subscriptions', ...as(ceo) })).json().subscriptions.find((s: { id: string }) => s.id === plan!.id);
+    expect(onMap).toEqual(card.agents.map((a: { id: string; name: string }) => ({ id: a.id, name: a.name })));
+    expect(onMap.map((a: { id: string }) => a.id)).toContain(own!.id);
+    expect(onMap).toHaveLength(2);
   });
 
   it('creates real small relocation tasks for department/agent/orchestrator and moves coordinates ONLY when accepted, staying on cancel', async () => {

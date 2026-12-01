@@ -534,7 +534,6 @@ export const en = {
       yes: 'Yes',
       no: 'No',
       pendingMove: (num: number) => `Pending relocation task #${num}.`,
-      remaining: 'Remaining limit',
       resetsAt: 'Next refill',
       noResetTime: 'No scheduled refill',
       whoWorksHere: 'Working on this subscription',
@@ -1105,7 +1104,6 @@ export const en = {
     limitUntil: (at: string | null) => `limit reached${at ? ` until ${at}` : ''}`,
     minutes: (n: number) => `${n} min`, hours: (n: number) => `${n} h`,
     notes: {
-      limit: (at: string, duration: string) => `Until ${at}, in ${duration}. Its agents wait until then.`,
       limitUnknown: 'Its agents wait until the limit resets.',
       offline: (host: string) => host ? `Waiting for the subscription to reconnect on ${host}.` : 'Waiting for a subscription connection.',
       login: (host: string, owner: string) => `On ${host}. Only ${owner} can sign in.`,
