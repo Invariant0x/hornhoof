@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NodeMessage } from '@hornhoof/protocol';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listenIn } from '../../../test-support/ports.mjs';
 import { until } from './terminal-host-helpers.js';
 import { cleanups, liveTerminal } from './terminal-host-live-helpers.js';
@@ -15,6 +15,10 @@ import { cleanups, liveTerminal } from './terminal-host-live-helpers.js';
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
+/* A node its owner started with MCP_TIMEOUT hands the program that limit, and its launch then names none: these tests are
+   of the node's own limit, whatever the machine that runs them was started with. */
+beforeEach(() => vi.stubEnv('MCP_TIMEOUT', ''));
+afterEach(() => vi.unstubAllEnvs());
 
 type Heard = { method: string; auth: string };
 const servers: Server[] = [];
