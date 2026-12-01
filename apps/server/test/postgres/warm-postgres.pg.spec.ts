@@ -1,11 +1,12 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { answering, removeSocketFolder, stopCluster } from './cluster.js';
 import { databaseName } from './helpers.js';
 
 /* #2091: our declared warm PostgreSQL 17, run as the node runs it. A piece is a prefix of database and role names, and
@@ -19,15 +20,10 @@ let server: ReturnType<typeof spawn>;
 
 beforeAll(async () => {
   server = spawn(process.execPath, [SCRIPT, 'start', state], { stdio: 'inherit', detached: true });
-  for (;;) {
-    if (await service('ready').then(() => true, () => false)) return;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
+  await answering(server, () => service('ready').then(() => true, () => false));
 });
 afterAll(async () => {
-  const ended = new Promise(resolve => server.once('exit', resolve));
-  process.kill(-server.pid!, 'SIGTERM');
-  await ended;
+  await stopCluster(server);
   rmSync(state, { recursive: true, force: true });
 });
 
@@ -68,22 +64,33 @@ it('answers on a short socket of its own when the machine keeps it in a long fol
   const cluster = spawn(process.execPath, [SCRIPT, 'start', long], { stdio: 'inherit', detached: true });
   let host = '';
   try {
-    for (;;) {
-      if (await at('ready').then(() => true, () => false)) break;
-      if (cluster.exitCode !== null) throw new Error(`The cluster ended with ${cluster.exitCode}.`);
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
+    await answering(cluster, () => at('ready').then(() => true, () => false));
     const given = env((await at('create', '', PIECE)).stdout);
     host = new URL(given.TEST_DATABASE_URL!).searchParams.get('host')!;
     expect(Buffer.byteLength(join(host, '.s.PGSQL.5432'))).toBeLessThanOrEqual(100);
     const admin = new pg.Pool({ connectionString: given.TEST_DATABASE_URL, max: 1 });
     try { expect((await admin.query('SELECT 1 AS one')).rows[0]).toEqual({ one: 1 }); } finally { await admin.end(); }
   } finally {
-    const ended = new Promise(resolve => cluster.once('exit', resolve));
-    process.kill(-cluster.pid!, 'SIGTERM');
-    await ended;
+    await stopCluster(cluster);
     rmSync(base, { recursive: true, force: true });
-    if (host && !host.startsWith(base)) rmSync(host, { recursive: true, force: true });
+    if (host && !host.startsWith(base)) removeSocketFolder(host, long);
+  }
+});
+
+/* #2242: with no PostgreSQL that runs, the wait ends and says so. */
+it('says that a cluster whose PostgreSQL does not start ended, rather than waiting for it', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'hh-warm-pg-broken-'));
+  for (const program of ['postgres', 'initdb', 'pg_isready']) writeFileSync(join(bin, program), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const empty = join(bin, 'state');
+  mkdirSync(empty);
+  const env = { ...process.env, HH_PG_BIN: bin };
+  const broken = spawn(process.execPath, [SCRIPT, 'start', empty], { stdio: 'ignore', detached: true, env });
+  try {
+    await expect(answering(broken, () => run(process.execPath, [SCRIPT, 'ready', empty], { env }).then(() => true, () => false)))
+      .rejects.toThrow(/PostgreSQL ended with exit 1 before it answered/);
+  } finally {
+    await stopCluster(broken);
+    rmSync(bin, { recursive: true, force: true });
   }
 });
 
