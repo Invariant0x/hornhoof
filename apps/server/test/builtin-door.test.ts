@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -30,7 +33,9 @@ const OWN_KEYS = [NODE_KEY, keyOf(OWN)];
 
 /* A company whose CEO works on the server, and Anna's desk: another machine that keeps a copy of the company's data. */
 async function company(tunnelHost: string) {
-  const { app, db } = await testApp({ NODE_KEY, TUNNEL_HOST: tunnelHost, HORNHOOF_MACHINE_ID: OWN, NODE_PING_MS: '2147483647' });
+  /* A server update writes who it waits for into the folder it shares with the updater. */
+  const control = mkdtempSync(join(tmpdir(), 'hh-builtin-door-'));
+  const { app, db } = await testApp({ NODE_KEY, TUNNEL_HOST: tunnelHost, HORNHOOF_MACHINE_ID: OWN, NODE_PING_MS: '2147483647', HORNHOOF_CONTROL_DIR: control });
   onTestFinished(() => app.close());
   await setUpCompany(app);
   const [acme] = await db.select().from(companies);
@@ -92,7 +97,7 @@ describe("the server's own built-in node", () => {
     const strangers = [through('192.168.7.20'), through('127.0.0.1', { 'x-forwarded-proto': 'https' }), { 'x-hornhoof-via': desk }];
     for (const headers of strangers)
       for (const key of OWN_KEYS) await expect(connectNode(url, key, { headers }), `${key} ${JSON.stringify(headers)}`).rejects.toThrow(/401/);
-    expect([own.ws.readyState, app.ctx.hub.builtins()]).toEqual([own.ws.OPEN, [OWN]]);
+    expect([own.ws.readyState, app.ctx.hub.isOnline(builtinOf(OWN))]).toEqual([own.ws.OPEN, true]);
     /* Its own next connection takes the place of this one, as before. */
     const next = await connectNode(url, NODE_KEY);
     onTestFinished(() => next.close());
@@ -106,7 +111,7 @@ describe("another machine's built-in node", () => {
     const url = await listen(app);
     const node = await connectNode(url, keyOf(DESK), { headers: through('192.168.7.30', { 'x-hornhoof-via': desk }) });
     onTestFinished(() => node.close());
-    expect(app.ctx.hub.builtins()).toEqual([DESK]);
+    expect(app.ctx.hub.isOnline(builtinOf(DESK))).toBe(true);
   });
 
   it('is taken for the owner of the company too, whatever their list of teams', async () => {
@@ -126,7 +131,7 @@ describe("another machine's built-in node", () => {
       await sees(scope, status);
       await expect(connectNode(url, keyOf(DESK), { headers }), `${scope} ${status}`).rejects.toThrow(/401/);
     }
-    expect([node.ws.readyState, app.ctx.hub.builtins()]).toEqual([node.ws.OPEN, [DESK]]);
+    expect([node.ws.readyState, app.ctx.hub.isOnline(builtinOf(DESK))]).toEqual([node.ws.OPEN, true]);
   });
 
   it('is refused for a machine the company does not have, or took away', async () => {
