@@ -36,10 +36,11 @@ function Age({ at, now }: { at: string; now: number }) {
   return <bdi title={readingTime(t, language, at)}>{keepUnits(readingAge(t, at, now))}</bdi>;
 }
 
-/* What stands under a window's share: how long ago an old share was read, else when the window resets. A window with
-   neither a share nor a reset is one its provider told nothing of, so nothing stands under it. */
-function under(w: Limits['windows'][number] | undefined, used: number | null, old: string | null, now: number) {
-  if (!w || (used === null && w.resetsAt === null)) return undefined;
+/* What stands under a window's share: how long ago an old share was read, else when the window resets. Where the limits
+   refuse, a window with neither a share nor a reset is one its provider switched off and told nothing of, so nothing
+   stands under it. */
+function under(w: Limits['windows'][number] | undefined, used: number | null, old: string | null, refused: boolean, now: number) {
+  if (!w || (refused && used === null && w.resetsAt === null)) return undefined;
   return old && used !== null ? <Age at={old} now={now} /> : <ResetTime at={w.resetsAt} now={now} />;
 }
 
@@ -48,7 +49,7 @@ function LimitGauge({ sub, name, limits, now }: { sub: SubView; name: string; li
   const { w, used, at } = windowUse(limits, name);
   const old = readBefore(sub, at, now);
   const figure = used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>;
-  return <Gauge label={<WindowName name={name} />} figure={figure} unit={used === null ? undefined : t.cards.used} empty={used === null} used={used} sub={under(w, used, old, now)} />;
+  return <Gauge label={<WindowName name={name} />} figure={figure} unit={used === null ? undefined : t.cards.used} empty={used === null} used={used} sub={under(w, used, old, limits?.status === 'rejected', now)} />;
 }
 
 /* Whether the plan or its group is at its limit with no full window, so no bar of these limits says so. */

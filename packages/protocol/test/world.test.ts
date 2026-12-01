@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { limitState } from '../src/index.js';
 import {
   ALL_HORNHOOF_ROLE_KEYS,
   HUMAN_WAKE_COOLDOWN_MS,
@@ -445,5 +446,12 @@ describe('canonical world formulas (single source of truth)', () => {
     expect(nextSubscriptionResetAt(plan('pro-1'), now)).toBe('2026-11-24T10:00:00.000Z');
     expect(subscriptionFullness(plan('pro-1', 'opus-1'), now)).toEqual({ fullness: 0, exhausted: true, active: true });
     expect(nextSubscriptionResetAt(plan('pro-1', 'opus-1'), now)).toBe('2026-11-23T10:00:00.000Z');
+
+    /* With nobody on a known group a plan has room while one group has, shown by the provider's own group or the first. */
+    expect(limitState(plan(), now)).toEqual({ group: pro, reached: false, resetsAt: null });
+    const gemini = { ...pro, name: 'Gemini', windows: week(0.4, '2026-11-25T10:00:00.000Z') };
+    expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [opus, gemini] } }, now)).toEqual({ group: gemini, reached: false, resetsAt: null });
+    const proOut = { ...pro, status: 'rejected' as const, windows: week(1, '2026-11-24T10:00:00.000Z') };
+    expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [proOut, opus] } }, now)).toEqual({ group: opus, reached: true, resetsAt: '2026-11-23T10:00:00.000Z' });
   });
 });
