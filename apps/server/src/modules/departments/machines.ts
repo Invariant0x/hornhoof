@@ -60,6 +60,17 @@ export async function agentMachines(db: Tx, agentId: string, opts: { keys?: bool
   ).map(row => ({ id: row.id, networkId: row.network_id }));
 }
 
+/* The machines ticked for an agent's department or one above it by ticks none of which counts now: their owner lost the
+   department, so they take none of the agent's turns (#2324) until they have it again or the tick goes. A machine with
+   another tick for it that counts is not one of them, nor one ticked only for other departments. */
+export async function idleMachines(db: Tx, agentId: string): Promise<Set<string>> {
+  const own = sql`SELECT g.id, g.department_id FROM public.agents g WHERE g.id = ${agentId}`;
+  return new Set(rowsOf<{ id: string }>(
+    await db.execute(sql`${upFrom(own)} SELECT m.id FROM up JOIN public.machine_departments md ON md.department_id = up.id
+      JOIN public.machines m ON m.id = md.machine_id GROUP BY m.id HAVING NOT bool_or(${tickCounts})`),
+  ).map(row => row.id));
+}
+
 /* The top-level departments of the company with employees, in them or in their parts, that no machine keeping files
    works for: their files and turns go to the company's other machines. keeping: the machines that keep files now, as
    the store sees them (files/place.ts seats), so one ticked that keeps none, as one with no keeper or the one the store's

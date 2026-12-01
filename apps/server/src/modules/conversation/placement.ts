@@ -11,7 +11,7 @@ import { roomFor } from '../nodes/program-room.js';
 import { ABOUT_AS_FREE, freedom } from '../testruns/pick.js';
 import { nodesOnHold } from '../program-operator/start-holds.js';
 import { heldMachines, installingMachines, nextToInstall, nextToInstallHolds } from '../network/follow.js';
-import { agentMachines } from '../departments/machines.js';
+import { agentMachines, idleMachines } from '../departments/machines.js';
 export const conversationOf = (agentId: string) => and(eq(jobs.agentId, agentId), eq(jobs.kind, 'conversation'));
 
 export async function liveSubscription(ctx: { db: Pick<Ctx['db'], 'select'> }, agentId: string) {
@@ -138,7 +138,8 @@ export const lookRoom = (ctx: Ctx, agent: PlacedAgent) => (node: NodeIdentity) =
    freest of the plan's nodes that is, unless the agent has work in progress on its own and waits for it. None while no
    node can take it. Either goes to a machine that works for the agent's department first (departments/machines.ts),
    from one elsewhere too, unless the agent has work in progress there; a key, only to one whose owner sees the whole
-   company. A turn that would start a new program goes to no
+   company. A plan's goes to no machine whose owner lost the agent's department since it was ticked for it. A turn that
+   would start a new program goes to no
    machine whose kernel killed a process for want of memory since its node's report before; roomy: whether a node has room, which the agent's state also asks as if every
    node had. */
 export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string; kind: 'personal' | 'api_key' }, roomy = (node: NodeIdentity) => roomFor(ctx, node, agent.id), accepts?: (node: NodeIdentity, machineId: string) => boolean): Promise<Placement | null> {
@@ -150,7 +151,7 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string;
     const node = builtinOf(machine);
     return !nodeHeldFrom(ctx, node, agent.roleKey, isLeader(agent)) && roomy(node) ? { node, machineId: machine, nodeId: null, builtinMachine: machine, moves: agent.nodeId !== null || agent.builtinMachine !== machine } : null;
   }
-  const all = await planNodes(ctx.db, [sub.id]);
+  const all = await agentPlanNodes(ctx, agent.id, sub.id);
   /* A node that cannot write its work folder takes no turn until Operations or the node itself lifts its hold. */
   const onHold = await nodesOnHold(ctx, all.map(n => n.id));
   const candidates = all.filter(n => !onHold.has(n.id) && (!accepts || accepts(nodeIdentity(n.id), n.machineId)));
@@ -163,6 +164,14 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string;
   const pick = (own && (ours.has(own.machineId) || theirs.length === 0) ? own : null)
     ?? (await waitsForOwnNode(ctx, agent, all) ? (own ?? null) : (await freest(ctx, theirs)) ?? (await freest(ctx, able)) ?? (await heldNodeFor(ctx, agent, open, roomy)));
   return pick ? { node: nodeIdentity(pick.id), machineId: pick.machineId, nodeId: pick.id, builtinMachine: null, moves: pick.id !== agent.nodeId } : null;
+}
+
+/* The nodes of the plan the agent's turns may go to: none on a machine its department ticked whose owner lost that
+   department since (departments/machines.ts), not even its own with work in progress there, so it goes to another. */
+export async function agentPlanNodes(ctx: Pick<Ctx, 'db'>, agentId: string, planId: string): Promise<NodeRow[]> {
+  const all = await planNodes(ctx.db, [planId]);
+  const idle = await idleMachines(ctx.db, agentId);
+  return all.filter(n => !idle.has(n.machineId));
 }
 
 /* A next-to-install machine can still take a leader's work under the existing hold rules. */

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { describe, expect, it } from 'vitest';
 import { agents, companies, departments, jobs, machineDepartments, machines, nodes as nodeRows, people, personAccess, subscriptions, tasks } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
+import { pump } from '../src/modules/conversation/queue.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
 import { as, connectNode, invitePerson, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 
@@ -336,6 +337,66 @@ describe("a department's employees on the machines that work for it", () => {
     await write(app, ceo, bruno.id, 'Now on the laptop');
     expect((await nextRun(lap)).prompt).toContain('Now on the laptop');
     expect(mac.queued()).toBe(0);
+  });
+
+  /* These machines go to Lia, who sees only the departments named: Design, made for her here, unless others are named. */
+  const liaOwns = async (s: Awaited<ReturnType<typeof planOnTwoMachines>>, hostnames: string[], named?: string[]) => {
+    const [design] = await s.db.insert(departments).values({ companyId: s.acme.id, templateKey: 'design', roleCode: 'DES' }).returning();
+    await invitePerson(s.app, s.ceo, { name: 'Lia', email: 'lia@acme.com', access: { departments: named ?? [design!.id] } });
+    const [lia] = await s.db.select({ id: people.id }).from(people).where(eq(people.name, 'Lia'));
+    await s.db.update(machines).set({ personId: lia!.id }).where(inArray(machines.hostname, hostnames));
+    return { lia: lia!, design: design! };
+  };
+
+  it('moves an employee off its own node on a machine whose owner lost its department, to another node of its plan', async () => {
+    const s = await planOnTwoMachines();
+    const { app, db, ceo, nodes, mac, lap, bruno, worksFor } = s;
+    await db.update(agents).set({ nodeId: nodes.laptop.nodeId }).where(eq(agents.id, bruno.id));
+    await liaOwns(s, ['dev-laptop']);
+    /* A tick of Development on Lia's laptop from before she came to see Design only. */
+    await worksFor('dev-laptop');
+    await write(app, ceo, bruno.id, 'Leave the laptop');
+    await until(() => mac.queued() + lap.queued() === 1);
+    expect([mac.queued(), lap.queued()]).toEqual([1, 0]);
+    finish(mac, await nextRun(mac), 'bruno-on-mac');
+    await until(async () => !(await state(app, ceo, bruno.id)).busy);
+    expect(await nodeOf(db, bruno.id)).toBe(nodes.mac.nodeId);
+  });
+
+  it('sends no turn to machines whose owner lost the department, though the employee has work in progress there, and says it waits for a machine', async () => {
+    const s = await planOnTwoMachines();
+    const { app, db, ceo, plan, nodes, mac, lap, bruno, acme, worksFor } = s;
+    await db.update(agents).set({ nodeId: nodes.laptop.nodeId }).where(eq(agents.id, bruno.id));
+    await db.insert(tasks).values({ companyId: bruno.companyId, number: 1, title: 'Checkout API', executorAgentId: bruno.id, assigneeAgentId: bruno.id, status: 'working' });
+    const { lia } = await liaOwns(s, ['dev-mac', 'dev-laptop']);
+    await worksFor('dev-mac');
+    await worksFor('dev-laptop');
+    /* A turn waits for him, as a task or a timer queues one, and the queue takes it up. */
+    const [turn] = await db.insert(jobs).values({ companyId: bruno.companyId, subscriptionId: plan, agentId: bruno.id, kind: 'conversation', prompt: 'Go on with the checkout', timeoutMs: 900000, status: 'queued' }).returning();
+    await pump(app.ctx, bruno.id);
+    expect((await db.select(only(jobs, 'status')).from(jobs).where(eq(jobs.id, turn!.id)))[0]).toEqual({ status: 'queued' });
+    expect((await state(app, ceo, bruno.id)).reason).toBe('waiting_machine');
+    /* Once Lia has the department again, its ticks count and the turn goes to his own node. */
+    await db.insert(personAccess).values({ companyId: acme.id, personId: lia.id, departmentId: bruno.departmentId! });
+    await pump(app.ctx, bruno.id);
+    expect((await nextRun(lap)).prompt).toContain('Go on with the checkout');
+    expect(mac.queued()).toBe(0);
+  });
+
+  it.each([
+    ['works for its department by a tick that counts', 'development', 'development'],
+    ['works for no department', 'design', null],
+    ["is ticked for another department, which its owner lost", 'development', 'design'],
+  ] as const)('keeps an employee on its own node on a machine that %s', async (_, sees, ticked) => {
+    const s = await planOnTwoMachines();
+    const { app, db, ceo, nodes, mac, lap, bruno, worksFor } = s;
+    await db.update(agents).set({ nodeId: nodes.laptop.nodeId }).where(eq(agents.id, bruno.id));
+    const dev = bruno.departmentId!;
+    const { design } = await liaOwns(s, ['dev-laptop'], sees === 'development' ? [dev] : undefined);
+    if (ticked) await worksFor('dev-laptop', ticked === 'development' ? dev : design.id);
+    await write(app, ceo, bruno.id, 'Stay on the laptop');
+    await until(() => mac.queued() + lap.queued() === 1);
+    expect([mac.queued(), lap.queued()]).toEqual([0, 1]);
   });
 
   it('starts a new employee of a department on its machine, though another of the plan holds fewer', async () => {

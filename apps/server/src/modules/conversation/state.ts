@@ -1,6 +1,6 @@
 import { orchestratorOf } from './turn-records.js';
 import { modelLimitUntil, shareUntil } from './limits.js';
-import { placement, outdated, holdsWork, liveSubscription, programNode, conversationOf, lookRoom, type Placement } from './placement.js';
+import { placement, outdated, holdsWork, liveSubscription, programNode, conversationOf, lookRoom, agentPlanNodes, type Placement } from './placement.js';
 import { countOnly, idOnly } from '../../db/selections.js';
 import type { MachineDrain } from '@hornhoof/protocol';
 import type { Limits } from '@hornhoof/protocol';
@@ -83,7 +83,8 @@ export const notAway = (ctx: Ctx, node: NodeIdentity): boolean => ctx.hub.isRead
    in progress waits for its own machine alone. */
 export async function waitsFor(ctx: Ctx, agent: { id: string; nodeId: string | null }, sub: { id: string; kind: 'personal' | 'api_key' }): Promise<AgentState['reason']> {
   if (sub.kind === 'api_key') return ctx.hub.builtins().length > 0 || notAway(ctx, ownBuiltin(ctx.config)) ? null : 'machine_offline';
-  const all = await planNodes(ctx.db, [sub.id]);
+  /* A machine whose owner lost the agent's department is none of its plan's for it: with only such ones, it waits for one. */
+  const all = await agentPlanNodes(ctx, agent.id, sub.id);
   if (!all.length) return 'waiting_machine';
   const why = (n: NodeRow): AgentState['reason'] => (n.status !== 'ready' ? n.status : outdated(n.version) ? 'node_outdated' : notAway(ctx, nodeIdentity(n.id)) ? null : 'machine_offline');
   const own = all.find(n => n.id === agent.nodeId);
