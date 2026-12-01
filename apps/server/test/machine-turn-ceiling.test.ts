@@ -1,7 +1,7 @@
 import type { NodeLoad } from '@hornhoof/protocol';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { agents, departments, subscriptions } from '../src/db/schema.js';
+import { agents, departments, machines, nodes, subscriptions } from '../src/db/schema.js';
 import { enqueueTurn } from '../src/modules/conversation/queue.js';
 import { holdsTurnForRoom } from '../src/modules/conversation/subscription-room.js';
 import { ownMachine } from '../src/modules/nodes/hub.js';
@@ -13,7 +13,7 @@ import { failureCompany } from './failure-company.js';
    departments on 8 cores, so its checks found no room. A machine runs no more turns at once than its processors and its
    memory allow, of all its plans and departments together; a department's own limit holds below it. */
 const GIB = 2 ** 30;
-/* What a node says of its machine: 2 cores leave one for a check and run 3 turns; 8 cores and 16 GiB run 9. */
+/* What a node says of its machine: 6 cores leave one past a check's five and run 3 turns; 8 cores and 16 GiB run 9. */
 const machine = (cpus: number, gib: number): NodeLoad & { at: number } => ({ cpus, load: 0, tests: 0, jobs: 0, memFree: gib * GIB, memTotal: gib * GIB, at: Date.now() });
 
 async function atMachine(load: (NodeLoad & { at: number }) | null) {
@@ -30,7 +30,7 @@ async function atMachine(load: (NodeLoad & { at: number }) | null) {
 
 describe("a machine's ceiling of turns at once", () => {
   it('holds the turns of two departments on one machine together, and a freed place goes to the one that waits', async () => {
-    const c = await atMachine(machine(2, 32));
+    const c = await atMachine(machine(6, 16));
     const builders = await c.team(c.dev.id, 'DEV-BE', 2);
     const sellers = await c.team(c.sales.id, 'MKT-WRITE', 2);
     const turns = [];
@@ -44,7 +44,7 @@ describe("a machine's ceiling of turns at once", () => {
   });
 
   it("shares it between the plans of one machine: a place one plan frees goes to another plan's turn that waits", async () => {
-    const c = await atMachine(machine(2, 32));
+    const c = await atMachine(machine(6, 16));
     const [other] = await c.db.insert(subscriptions).values({ companyId: c.companyId, ownerPersonId: c.sub.ownerPersonId, kind: 'api_key', provider: c.sub.provider, label: 'Second plan', status: 'ready' }).returning();
     const builders = await c.team(c.dev.id, 'DEV-BE', 2);
     const sellers = await c.team(c.sales.id, 'MKT-WRITE', 2);
@@ -57,14 +57,36 @@ describe("a machine's ceiling of turns at once", () => {
     expect(await c.status(turns[3]!), "the first plan's turn takes the place of the second plan's").toBe('running');
   });
 
+  it("holds a plan whose own node said nothing yet under the ceiling the node of another plan on its machine said", async () => {
+    const c = await atMachine(null);
+    await c.db.update(subscriptions).set({ kind: 'personal', provider: 'claude' }).where(eq(subscriptions.id, c.sub.id));
+    const [other] = await c.db.insert(subscriptions).values({ companyId: c.companyId, ownerPersonId: c.sub.ownerPersonId, kind: 'personal', provider: 'claude', label: 'Second plan', status: 'ready' }).returning();
+    const [box] = await c.db.insert(machines).values({ companyId: c.companyId, personId: c.sub.ownerPersonId, machineKey: 'shared-box', role: 'worker' }).returning();
+    const nodeOf = async (subscriptionId: string, key: string) =>
+      (await c.db.insert(nodes).values({ companyId: c.companyId, machineId: box!.id, subscriptionId, keyHash: key, status: 'ready', version: '0.44.3' }).returning())[0]!;
+    const told = await nodeOf(c.sub.id, 'told');
+    const silent = await nodeOf(other!.id, 'silent');
+    /* The first plan's node said what the machine has; the second plan's node just came and said nothing yet. */
+    vi.mocked(c.ctx.hub.loadOf).mockImplementation(id => (id.kind === 'node' && id.nodeId === told.id ? machine(6, 16) : null));
+    const builders = await c.team(c.dev.id, 'DEV-BE', 3);
+    const [seller] = await c.team(c.sales.id, 'MKT-WRITE', 1);
+    for (const agent of builders) await c.db.update(agents).set({ nodeId: told.id }).where(eq(agents.id, agent.id));
+    await c.db.update(agents).set({ subscriptionId: other!.id, nodeId: silent.id }).where(eq(agents.id, seller!.id));
+    const turns = [];
+    for (const agent of [...builders, seller!]) turns.push(await c.turn(agent.id));
+    expect(await Promise.all(turns.map(c.status))).toEqual(['running', 'running', 'running', 'queued']);
+    const { state } = (await c.app.inject({ url: `/api/agents/${seller!.id}/events`, ...c.as(c.ceo) })).json();
+    expect(state.subscriptionWait, 'the window says the machine is full').toEqual({ label: 'Second plan', running: 3, limit: 3, machine: true });
+  });
+
   it("says under the plan's lock that the machine is full, whoever's turns fill it", async () => {
-    const c = await atMachine(machine(2, 32));
+    const c = await atMachine(machine(6, 16));
     const builders = await c.team(c.dev.id, 'DEV-BE', 2);
     const [seller, late] = await c.team(c.sales.id, 'MKT-WRITE', 2);
     for (const agent of builders) await c.turn(agent.id);
     const own = ownMachine(c.ctx.config);
-    /* The claim is given the machine's ceiling as its node said it: 3 turns on 2 cores. */
-    const holds = (agentId: string | null) => holdsTurnForRoom(c.db, c.sub.id, agentId, BUILTIN, own, 3);
+    /* The claim is given the machine's ceiling as its node said it: 3 turns on 6 cores. */
+    const holds = (agentId: string | null) => holdsTurnForRoom(c.db, c.sub.id, agentId, BUILTIN, own, async () => 3);
     expect(await holds(seller!.id), 'one place is left').toBe(false);
     await c.turn(seller!.id);
     expect(await Promise.all([late!.id, builders[0]!.id, null].map(holds)), 'asked at once').toEqual([true, true, true]);
@@ -72,7 +94,7 @@ describe("a machine's ceiling of turns at once", () => {
 
   /* The Orchestrator, 01.12: heads and the orchestrator do not wait for hours behind the workers on a full machine. */
   it("puts a head's turn on a full machine ahead of the workers' turns that waited longer", async () => {
-    const c = await atMachine(machine(2, 32));
+    const c = await atMachine(machine(6, 16));
     const builders = await c.team(c.dev.id, 'DEV-BE', 4);
     const turns = [];
     for (const agent of builders) turns.push(await c.turn(agent.id));
@@ -84,7 +106,7 @@ describe("a machine's ceiling of turns at once", () => {
   });
 
   it("puts the orchestrator's turn of another plan ahead of the workers of the plan that freed the place", async () => {
-    const c = await atMachine(machine(2, 32));
+    const c = await atMachine(machine(6, 16));
     const [other] = await c.db.insert(subscriptions).values({ companyId: c.companyId, ownerPersonId: c.sub.ownerPersonId, kind: 'api_key', provider: c.sub.provider, label: 'Second plan', status: 'ready' }).returning();
     const [found] = await c.db.select().from(agents).where(and(eq(agents.companyId, c.companyId), eq(agents.kind, 'orchestrator')));
     const orchestrator = found ?? (await c.db.insert(agents).values({ companyId: c.companyId, name: 'Orla', kind: 'orchestrator', subscriptionId: other!.id, model: '' }).returning())[0]!;
@@ -100,7 +122,7 @@ describe("a machine's ceiling of turns at once", () => {
   });
 
   it("shows the machine's ceiling and its running turns on its card, and none for a machine that said nothing", async () => {
-    const c = await atMachine(machine(2, 32));
+    const c = await atMachine(machine(6, 16));
     const builders = await c.team(c.dev.id, 'DEV-BE', 2);
     for (const agent of builders) await c.turn(agent.id);
     const card = async () => (await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin;

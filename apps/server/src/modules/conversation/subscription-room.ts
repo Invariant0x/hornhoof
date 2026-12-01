@@ -1,10 +1,10 @@
 import { machineTurnCeiling, type NodeLoad } from '@hornhoof/protocol';
-import { and, count, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { Db } from '../../db/client.js';
 import { agents, jobs, nodes, subscriptions } from '../../db/schema.js';
-import { ownMachine, type NodeHub, type NodeIdentity } from '../nodes/hub.js';
-import { hostResources } from '../nodes/host-load.js';
+import { nodeIdentity, ownMachine, type NodeHub, type NodeIdentity, type SaidLoad } from '../nodes/hub.js';
+import { hostResources, latestReport } from '../nodes/host-load.js';
 import { roomFor } from '../nodes/program-room.js';
 import { lookRoom, placement, type PlacedAgent, type Placement } from './placement.js';
 
@@ -12,6 +12,7 @@ type Reader = Pick<Db, 'select'>;
 type Locker = Pick<Db, 'select' | 'execute'>;
 type Plan = Pick<typeof subscriptions.$inferSelect, 'id' | 'kind' | 'label' | 'turnLimit'>;
 type MachineRoom = (node: NodeIdentity, machineId: string) => boolean;
+type Ceiling = (node: NodeIdentity, machineId: string) => number | null;
 /* The turns that count together against a plan's limit on a machine: those of one department's employees. The orchestrator
    and the employees of no department are one more group, null. */
 type Counted = PlacedAgent & { departmentId: string | null };
@@ -50,7 +51,23 @@ function belowLimit(running: Running, limit: number): MachineRoom {
    and then only each department's limit holds there (#2309). */
 const ceilingOf = (load: NodeLoad | null): number | null => (load ? machineTurnCeiling(hostResources(load)) : null);
 
-export const machineCeiling = (hub: Pick<NodeHub, 'loadOf'>, node: NodeIdentity): number | null => ceilingOf(hub.loadOf(node));
+/* The ceilings of these machines (of every one, given none), from the newest word any node of a machine said: the nodes of
+   its plans share its processors and memory, so a plan whose own node said nothing yet still counts under the ceiling its
+   card shows. Its built-in node counts apart, by its own word, as its turns do. */
+async function ceilings(db: Reader, hub: Pick<NodeHub, 'loadOf'>, machineIds?: string[]): Promise<Ceiling> {
+  const rows = machineIds?.length === 0 ? [] : await db.select({ id: nodes.id, machineId: nodes.machineId }).from(nodes)
+    .where(machineIds ? inArray(nodes.machineId, machineIds) : undefined);
+  const said = new Map<string, SaidLoad[]>();
+  for (const row of rows) {
+    const load = hub.loadOf(nodeIdentity(row.id));
+    if (load) said.set(row.machineId, [...(said.get(row.machineId) ?? []), load]);
+  }
+  return (node, machineId) => ceilingOf(node.kind === 'builtin' ? hub.loadOf(node) : latestReport(said.get(machineId) ?? []) ?? null);
+}
+
+export async function machineCeiling(db: Reader, hub: Pick<NodeHub, 'loadOf'>, node: NodeIdentity, machineId: string): Promise<number | null> {
+  return (await ceilings(db, hub, node.kind === 'node' ? [machineId] : []))(node, machineId);
+}
 
 /* What a machine's card says of its turns: how many of all its plans and departments run there, and its ceiling; none
    while its node said nothing of its processors. */
@@ -61,15 +78,15 @@ export function turnsView(running: number, load: NodeLoad | null): MachineTurns 
   return ceiling === null ? null : { running, ceiling };
 }
 
-function belowCeiling(hub: Pick<NodeHub, 'loadOf'>, running: Running): MachineRoom {
-  return (node, machineId) => running(node, machineId) < (machineCeiling(hub, node) ?? Infinity);
+function belowCeiling(ceiling: Ceiling, running: Running): MachineRoom {
+  return (node, machineId) => running(node, machineId) < (ceiling(node, machineId) ?? Infinity);
 }
 
 /* Room for the agent's department on the plan at a machine, and for one more turn of all on the machine. */
 async function roomOn(ctx: Ctx, agent: Counted, plan: Plan): Promise<MachineRoom> {
   const own = ownMachine(ctx.config);
   const department = belowLimit(await runningByMachine(ctx.db, own, plan.id, agent.departmentId), plan.turnLimit);
-  const machine = belowCeiling(ctx.hub, await runningByMachine(ctx.db, own));
+  const machine = belowCeiling(await ceilings(ctx.db, ctx.hub), await runningByMachine(ctx.db, own));
   return (node, machineId) => department(node, machineId) && machine(node, machineId);
 }
 
@@ -87,7 +104,7 @@ export async function subscriptionWait(ctx: Ctx, agent: Counted, plan: Plan): Pr
   const own = ownMachine(ctx.config);
   const n = (await runningByMachine(ctx.db, own, plan.id, agent.departmentId))(place.node, place.machineId);
   if (n >= plan.turnLimit) return { label: plan.label, running: n, limit: plan.turnLimit };
-  const ceiling = machineCeiling(ctx.hub, place.node);
+  const ceiling = await machineCeiling(ctx.db, ctx.hub, place.node, place.machineId);
   return ceiling === null ? null : { label: plan.label, running: (await runningByMachine(ctx.db, own))(place.node, place.machineId), limit: ceiling, machine: true };
 }
 
@@ -99,16 +116,18 @@ export async function lockTurnLimit(db: Reader, subscriptionId: string): Promise
 }
 
 /* Whether the agent's department has no place left on the plan at the machine, or the machine none under its ceiling,
-   asked under the plan's lock and the machine's: the plans of one machine take its places one at a time. ceiling: the
-   machine's, null while its node said nothing of it. */
-export async function holdsTurnForRoom(db: Locker, subscriptionId: string, agentId: string | null, node: NodeIdentity, own: string, ceiling: number | null = null): Promise<boolean> {
+   asked under the plan's lock and the machine's: the plans of one machine take its places one at a time. ceilingOf: the
+   machine's ceiling, null while none of its nodes said anything of it. */
+export async function holdsTurnForRoom(db: Locker, subscriptionId: string, agentId: string | null, node: NodeIdentity, own: string, ceilingOf: (machineId: string) => Promise<number | null> = async () => null): Promise<boolean> {
   const limit = await lockTurnLimit(db, subscriptionId);
   if (limit === null) return true;
   const [machine] = node.kind === 'node' ? await db.select({ id: nodes.machineId }).from(nodes).where(eq(nodes.id, node.nodeId)) : [];
   const machineId = node.kind === 'builtin' ? node.machine : machine?.id;
   if (!machineId) return true;
   const running = await runningByMachine(db, own, subscriptionId, await groupOf(db, agentId));
-  return running(node, machineId) >= limit || (ceiling !== null && (await machineFull(db, node, machineId, own, ceiling)));
+  if (running(node, machineId) >= limit) return true;
+  const ceiling = await ceilingOf(machineId);
+  return ceiling !== null && (await machineFull(db, node, machineId, own, ceiling));
 }
 
 /* Whether the machine runs its ceiling of turns, counted under a lock of its own, which a claim of any plan there takes. */
