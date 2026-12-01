@@ -5,7 +5,7 @@ import { keeperSql, leaseOfMachine, leaseStore } from '../src/modules/keeper/lea
 import { pgCatalog } from '../src/modules/keeper/sync.js';
 import { slowPostgres, type SlowPostgres, type Waiting } from './slow-postgres.js';
 
-/* The lease on a busy disk, as on a-host on 29.11 while a dump ran: a renewal's commit waited for the disk longer than the
+/* The lease on a busy disk, as on a leading machine on 29.11 while a dump ran: a renewal's commit waited for the disk longer than the
    2 s a statement of the lease had, the keeper gave it up and started over, and after 10 s the lease was fenced.
    The clock is fake and the fake Postgres answers only when the test lets it, so what comes first is decided here and
    never by how fast the machine runs. */
