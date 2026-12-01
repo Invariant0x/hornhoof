@@ -17,6 +17,9 @@ export type MachineRow = Omit<MachineView, 'owner' | 'lendsTests'> & {
   keyTurns?: MachineTurns | null;
 };
 
+/* The turns of the built-in node against its machine's ceiling; none from an older server or one that said nothing. */
+const turnsOf = (builtin: BuiltinView | null): MachineTurns | null => builtin?.turns ?? null;
+
 /* The server merges work in map order; older responses still keep built-in work apart. */
 function combinedRunning(machine: Running, builtin: Running): Running {
   const agents = new Map([...machine.agents, ...builtin.agents].map(a => [a.id, a]));
@@ -52,7 +55,7 @@ function joinedMachineRow(machine: MachineView, builtin: BuiltinView | null, key
     ...machineNotes(machine, builtin),
     plans: [...machine.plans, ...(builtin ? keys : [])],
     running: builtin ? combinedRunning(machine.running, builtin.running) : machine.running,
-    keyTurns: builtin?.turns ?? null,
+    keyTurns: turnsOf(builtin),
   };
 }
 
@@ -61,7 +64,7 @@ export function machineRows(machines: MachineView[], builtin: BuiltinView | null
   const keys = subs.filter(s => s.kind === 'api_key').map(s => ({ id: s.id, provider: s.provider, status: s.status === 'needs_login' ? 'needs_login' as const : 'ready' as const, online: s.online }));
   const rows = machines.map(m => joinedMachineRow(m, m.id === host ? builtin : null, keys));
   if (!builtin || machines.some(m => m.id === host)) return rows;
-  return [...rows, { id: 'builtin', hostname: builtinName, source: null, server: true, openAt: builtin.webPort ?? null, refusedBy: builtin.refusedBy ?? [], access: builtin.access ?? null, owner: null, lendsTests: null, os: 'linux', arch: '', online: builtin.online, lastSeenAt: null, plans: keys, load: builtin.load, turns: builtin.turns ?? null, ...(builtin.copyNames ? { copyNames: builtin.copyNames } : {}), replicas: builtin.replicas, running: builtin.running, programs: builtin.programs, browserError: builtin.browserError || null, checkError: builtin.checkError || null, drain: builtin.drain ?? null, fileStore: builtin.fileStore ?? null, silentSince: builtin.silentSince }];
+  return [...rows, { id: 'builtin', hostname: builtinName, source: null, server: true, openAt: builtin.webPort ?? null, refusedBy: builtin.refusedBy ?? [], access: builtin.access ?? null, owner: null, lendsTests: null, os: 'linux', arch: '', online: builtin.online, lastSeenAt: null, plans: keys, load: builtin.load, turns: turnsOf(builtin), ...(builtin.copyNames ? { copyNames: builtin.copyNames } : {}), replicas: builtin.replicas, running: builtin.running, programs: builtin.programs, browserError: builtin.browserError || null, checkError: builtin.checkError || null, drain: builtin.drain ?? null, fileStore: builtin.fileStore ?? null, silentSince: builtin.silentSince }];
 }
 
 function poolLoads(machines: MachineView[], host: MachineView | null, builtin: BuiltinView | null, apart: BuiltinView | null): NodeLoad[] {
