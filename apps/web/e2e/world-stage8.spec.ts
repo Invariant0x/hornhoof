@@ -216,6 +216,8 @@ async function openProductMap(
         requests: [],
         proposals: [],
         machineAccess: [],
+        /* Two decisions assigned to the viewer: the Tasks tab counts those, not the server's totals. */
+        merges: ['Plans', 'Machines'].map(label => ({ id: `merge-${label}`, label, after: null, open: 1, ownerPersonId: ME.person.id })),
         counts: { byPerson: {}, byAgent: {}, total: 2 },
       },
     }),
@@ -371,7 +373,7 @@ test.describe('Stage 8 themed map chrome, 6 entity side cards, and on-map Depart
           expect(box.logoParts, `${theme} exact dome+dot logo`).toEqual({ dome: 1, base: 1, dot: 1 });
           expect(box.tabLabels).toHaveLength(5);
           expect(box.tabLabels[0]).toBe(words.shell.tabs.map);
-          expect(box.tabLabels[1]).toContain('2');
+          expect(box.tabLabels[1]).toBe(words.tasks.navWaiting(2));
           expect(box.tabLabels[2]).toBe(words.shell.tabs.people);
           expect(box.tabLabels[3]).toBe(words.shell.tabs.subscriptions);
           expect(box.tabLabels[4]).toBe(words.shell.tabs.machines);
