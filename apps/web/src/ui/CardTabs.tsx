@@ -1,10 +1,35 @@
-import { useId, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 
 /* count: how many the tab holds, said once, here; mark: something in the tab needs attention, so the tab says so before
    it is opened. */
 export type CardTab<K extends string> = { key: K; name: string; count?: number; mark?: boolean };
 
 const said = (tab: { name: string; count?: number }) => (tab.count === undefined ? tab.name : `${tab.name} ${tab.count}`);
+
+/* The tab a key goes to from the one at `at`: the arrows to the next or the previous one, mirrored where the page runs
+   right to left, Home and End to the first and the last; null for any other key. */
+function keyTarget(key: string, rtl: boolean, at: number, count: number): number | null {
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  const [next, previous] = rtl ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+  if (key === next) return at + 1;
+  return key === previous ? at - 1 : null;
+}
+
+type TabProps = Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'id' | 'onClick' | 'onKeyDown' | 'aria-controls'> & { tab: { name: string; count?: number; mark?: boolean }; chosen: boolean; marked: (name: string) => string };
+
+/* One tab: its name, its count and its mark on a plate. */
+function Tab({ tab, chosen, marked, ...button }: TabProps) {
+  return (
+    <button {...button} type="button" role="tab" aria-selected={chosen} aria-label={tab.mark ? marked(said(tab)) : undefined} tabIndex={chosen ? 0 : -1}>
+      <span className="tab-face">
+        <span className="tab-name">{tab.name}</span>
+        {tab.count !== undefined && <>{' '}<span className="tab-count">{tab.count}</span></>}
+        {tab.mark && <span className="tab-mark" aria-hidden="true" />}
+      </span>
+    </button>
+  );
+}
 
 /* The tabs of a card under its head, each a whole plate with the cut of a button, the chosen one filled like it (#2223):
    one panel open, chosen by a click or from the keyboard, the arrow keys going to the next or the previous tab (mirrored
@@ -25,29 +50,16 @@ export function CardTabs<K extends string>({ label, tabs, open, onOpen, marked, 
     document.getElementById(tabId(next.key))?.focus();
   };
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const rtl = e.currentTarget.closest('[dir]')?.getAttribute('dir') === 'rtl';
-    const steps: Record<string, number | undefined> = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 };
-    const step = steps[e.key];
-    if (step !== undefined) go(at + step);
-    else if (e.key === 'Home') go(0);
-    else if (e.key === 'End') go(tabs.length - 1);
-    else return;
+    const to = keyTarget(e.key, e.currentTarget.closest('[dir]')?.getAttribute('dir') === 'rtl', at, tabs.length);
+    if (to === null) return;
+    go(to);
     e.preventDefault();
   };
   if (!shown) return null;
   return (
     <div className="card-tabs">
       <div className="card-tablist" role="tablist" aria-label={label}>
-        {tabs.map(tab => (
-          <button key={tab.key} type="button" role="tab" id={tabId(tab.key)} aria-controls={`${id}-panel`} aria-selected={tab.key === shown.key}
-            aria-label={tab.mark ? marked(said(tab)) : undefined} tabIndex={tab.key === shown.key ? 0 : -1} onClick={() => onOpen(tab.key)} onKeyDown={onKeyDown}>
-            <span className="tab-face">
-              <span className="tab-name">{tab.name}</span>
-              {tab.count !== undefined && <>{' '}<span className="tab-count">{tab.count}</span></>}
-              {tab.mark && <span className="tab-mark" aria-hidden="true" />}
-            </span>
-          </button>
-        ))}
+        {tabs.map(tab => <Tab key={tab.key} tab={tab} chosen={tab.key === shown.key} marked={marked} id={tabId(tab.key)} aria-controls={`${id}-panel`} onClick={() => onOpen(tab.key)} onKeyDown={onKeyDown} />)}
       </div>
       <div className="card-panel" role="tabpanel" id={`${id}-panel`} aria-labelledby={tabId(shown.key)} tabIndex={0}>{children}</div>
     </div>

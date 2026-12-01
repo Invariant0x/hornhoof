@@ -39,20 +39,12 @@ function focusAfter(root: HTMLElement, intent: Intent, add: HTMLElement | null):
   return wanted && !wanted.disabled ? wanted : (other ?? null);
 }
 
-/* The block of a plan's fallback plans in their order, each with its model, for whoever may change the plan to order,
-   add and remove; none named means any plan of the company with room. */
-export function PlanFallbacks({ sub, plans, editable, onChange }: { sub: SubView; plans: SubView[]; editable: boolean; onChange: Change }) {
+/* After a saved change of the list the focus goes where the change leaves it, and a move is said to a screen reader.
+   intent: the change to be saved, set before it is sent. */
+function useAfterChange(list: PlanFallback[], plans: SubView[], root: RefObject<HTMLDivElement | null>, add: RefObject<HTMLButtonElement | null>) {
   const t = useT();
-  const list = sub.fallbacks ?? [];
-  const named = namedIn(list, plans);
-  const root = useRef<HTMLDivElement>(null);
-  const add = useRef<HTMLButtonElement>(null);
   const intent = useRef<Intent | null>(null);
   const [said, setSaid] = useState('');
-  const [adding, setAdding] = useState(false);
-  const choices = useId();
-  const free = plans.filter(p => p.id !== sub.id && !list.some(f => f.subscription === p.id));
-  const offers = editable && free.length > 0;
   const order = list.map(f => f.subscription).join(' ');
   useEffect(() => {
     const done = intent.current;
@@ -65,6 +57,32 @@ export function PlanFallbacks({ sub, plans, editable, onChange }: { sub: SubView
     if (plan && at >= 0) setSaid(t.subs.fallbackMoved(planLabel(plan), at + 1));
     /* The list's order is what a saved change shows; the rest is read as it stands then. */
   }, [order]);
+  return { intent, said };
+}
+
+/* The named fallbacks in their order; nothing while none is named. */
+function FallbackList({ named, ...item }: { named: ReturnType<typeof namedIn> } & Pick<Item, 'list' | 'editable' | 'onChange'>) {
+  if (!named.length) return null;
+  return (
+    <ol className="fallback-list">
+      {named.map(({ fallback, plan }, i) => <FallbackItem key={plan.id} {...item} fallback={fallback} plan={plan} place={i + 1} first={i === 0} last={i === named.length - 1} />)}
+    </ol>
+  );
+}
+
+/* The block of a plan's fallback plans in their order, each with its model, for whoever may change the plan to order,
+   add and remove; none named means any plan of the company with room. */
+export function PlanFallbacks({ sub, plans, editable, onChange }: { sub: SubView; plans: SubView[]; editable: boolean; onChange: Change }) {
+  const t = useT();
+  const list = sub.fallbacks ?? [];
+  const named = namedIn(list, plans);
+  const root = useRef<HTMLDivElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const { intent, said } = useAfterChange(list, plans, root, add);
+  const [adding, setAdding] = useState(false);
+  const choices = useId();
+  const free = plans.filter(p => p.id !== sub.id && !list.some(f => f.subscription === p.id));
+  const offers = editable && free.length > 0;
   const change = (next: PlanFallback[], what: Intent | null) => {
     intent.current = what;
     return onChange(next);
@@ -85,13 +103,7 @@ export function PlanFallbacks({ sub, plans, editable, onChange }: { sub: SubView
     <Block title={t.subs.fallbacks} actions={button}>
       <div className="plan-fallbacks" ref={root}>
         <p className="cb-note cb-row" dir="auto">{named.length ? t.subs.fallbacksHint : t.subs.fallbacksAny}</p>
-        {named.length > 0 && (
-          <ol className="fallback-list">
-            {named.map(({ fallback, plan }, i) => (
-              <FallbackItem key={plan.id} fallback={fallback} plan={plan} list={list} place={i + 1} first={i === 0} last={i === named.length - 1} editable={editable} onChange={change} />
-            ))}
-          </ol>
-        )}
+        <FallbackList named={named} list={list} editable={editable} onChange={change} />
         {offers && adding && (
           <ul id={choices} className="choice-list" aria-label={label} onKeyDown={close}>
             {free.map(p => <li key={p.id}><button className="act" type="button" onClick={() => take(p)}><bdi dir="auto">{planLabel(p)}</bdi></button></li>)}

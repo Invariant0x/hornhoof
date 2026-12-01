@@ -35,6 +35,8 @@ export async function fieldsetHeadingOffences(part: Locator): Promise<string[]> 
   );
 }
 
+const withTarget = (words: Words): Words => ({ target: 44, ...words });
+
 export async function offences(part: Locator, words: Words): Promise<string[]> {
   const base = await part.evaluate((root, words) => {
     const out: string[] = [];
@@ -58,7 +60,7 @@ export async function offences(part: Locator, words: Words): Promise<string[]> {
     /* 1. Every control is a target: a button from the target by the target, a field or a list exactly 44 high, a box's
        whole line from the target. A field in a frame with its button (a key, a search) is that frame. A tab of a card is
        44 whatever the target, as its own rule says. */
-    const least = words.target ?? 44;
+    const least = words.target!;
     const framed = '.keybox, .search';
     const wide = (el: Element) => Math.round(rect(el).width);
     for (const b of root.querySelectorAll('button'))
@@ -102,7 +104,7 @@ export async function offences(part: Locator, words: Words): Promise<string[]> {
     /* 5. A number is typed as text: no arrows of the browser. */
     for (const field of root.querySelectorAll('input[type=number]')) if (look(field) !== 'textfield') out.push(`5: ${name(field)} keeps the look ${look(field)}`);
     return out;
-  }, words);
+  }, withTarget(words));
   return [...base, ...(await fieldsetFrameOffences(part)), ...(await fieldsetHeadingOffences(part))];
 }
 

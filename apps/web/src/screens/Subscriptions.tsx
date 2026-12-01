@@ -1,5 +1,5 @@
 import { RouteUnavailable, unavailableFailure } from './RouteUnavailable';
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { api, ApiFailure, isAway } from '../api';
 import { useStream } from '../live';
 import { doneOf, useHeldRows, useLoad } from '../ui/Loading';
@@ -421,23 +421,30 @@ function signInRow(t: Messages, language: Language, props: PlanProps): Row | nul
   </>];
 }
 
+/* The buttons of the Account block's title: the plan's test, an API connection's edit, and removal; none where this
+   person may do none of them. */
+function accountActions(t: Messages, props: PlanProps, removeButton: RefObject<HTMLButtonElement | null>): ReactNode {
+  const { sub: s, me, controls: c } = props;
+  const test = testAction(t, props);
+  const edit = editAction(t, props);
+  const remove = removable(s, me);
+  if (!test && !edit && !remove) return undefined;
+  return <>
+    {test && <ActionButton action={test} className="btn" />}
+    {edit && <ActionButton action={edit} className="act" />}
+    {remove && <button ref={removeButton} className="act danger" type="button" aria-label={t.subs.removeLabel(subName(t, s))} onClick={() => c.setConfirm(s.id)}>{t.subs.remove}</button>}
+  </>;
+}
+
 /* The Account block: whose the plan is and how it is signed in, with its test, edit and removal in the title. What a test
    or a sign-in pressed here says, and the question before a removal, stand under the rows. */
 function AccountBlock(props: PlanProps) {
   const t = useT();
   const { language } = useLanguage();
-  const { sub: s, me, controls: c } = props;
+  const { sub: s, controls: c } = props;
   const { button, question } = useRemoveQuestion(c.asking);
-  const test = testAction(t, props);
-  const edit = editAction(t, props);
-  const remove = removable(s, me);
-  const actions = (test || edit || remove) ? <>
-    {test && <ActionButton action={test} className="btn" />}
-    {edit && <ActionButton action={edit} className="act" />}
-    {remove && <button ref={button} className="act danger" type="button" aria-label={t.subs.removeLabel(subName(t, s))} onClick={() => c.setConfirm(s.id)}>{t.subs.remove}</button>}
-  </> : undefined;
   return (
-    <Block title={t.cards.account} actions={actions}>
+    <Block title={t.cards.account} actions={accountActions(t, props, button)}>
       <Rows rows={[
         ['owner', t.tables.owner, s.owner.name],
         accountRow(t, s),

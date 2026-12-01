@@ -136,6 +136,22 @@ export function PlanHeadLimits({ sub, now }: { sub: SubView; now: number }) {
   );
 }
 
+/* The main windows of these limits whose used share is known. */
+const knownShares = (limits: Limits | null) => MAIN_WINDOWS.flatMap(name => {
+  const { used, at } = windowUse(limits, name);
+  return used === null ? [] : [{ name, used, at }];
+});
+
+/* Those shares in one line, and how long ago they were read where the reading is old. */
+function Shares({ sub, shares, now }: { sub: SubView; shares: ReturnType<typeof knownShares>; now: number }) {
+  const t = useT();
+  const old = shares.map(share => readBefore(sub, share.at, now)).find(Boolean);
+  return <>
+    {shares.length > 0 && <bdi>{shares.map(share => `${windowName(t, share.name)} ${percent(share.used)}%`).join(', ')}</bdi>}
+    {old && <Age at={old} now={now} />}
+  </>;
+}
+
 /* A plan's limits in one line, as the row of a plan on a machine's card says them: each main window with its share, the
    age of an old reading, and until when the plan waits while it is at its end, of whichever window, with no share known
    too. ready: the plan works on the machine; an offline one, or one that waits for a person, says no limit, as its state
@@ -145,19 +161,13 @@ export function LimitSummary({ sub, now, ready }: { sub: SubView; now: number; r
   const { language } = useLanguage();
   if (sub.kind === 'api_key') return null;
   const main = mainLimitGroup(sub, sub.limits?.groups);
-  const limits = main ? groupLimits(main) : sub.limits;
-  const shares = MAIN_WINDOWS.flatMap(name => {
-    const { used, at } = windowUse(limits, name);
-    return used === null ? [] : [{ name, used, at }];
-  });
-  const old = shares.map(share => readBefore(sub, share.at, now)).find(Boolean);
+  const shares = knownShares(main ? groupLimits(main) : sub.limits);
   const state = limitStateNow(sub, sub.limits, now);
   const until = ready && state.reached;
   if (!shares.length && !until) return null;
   return (
     <span className="pl-line">
-      {shares.length > 0 && <bdi>{shares.map(share => `${windowName(t, share.name)} ${percent(share.used)}%`).join(', ')}</bdi>}
-      {old && <Age at={old} now={now} />}
+      <Shares sub={sub} shares={shares} now={now} />
       {until && <span className="warn">{t.cards.limitUntil(clock(language, state.resetsAt))}</span>}
     </span>
   );

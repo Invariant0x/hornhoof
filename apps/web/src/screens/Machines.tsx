@@ -748,27 +748,17 @@ function mayOffer(data: DataView, moving: Moving, target: MoveView | null): bool
   return moving.canMove && mayTake && moving.move?.state !== 'switching' && (!target || target.state === 'failed');
 }
 
-/* The move of the server, on a machine's card: the button of the Server block's title and what its body says and asks. On
-   the machine asked to take it, everyone who sees the part reads how far the move is: its copy being made, the server
-   moving, or why it stayed. The CEO may call a move off while the copy is made, and may ask a machine that has a number
-   to take the server: the question stands in the block. While an answer is sent nothing can be pressed, and a refusal is
-   said under the words. data: none where the card offers no move. */
-function useMove(row: MachineRow, data: DataView | null, moving: Moving, refresh: () => Promise<void>) {
-  const t = useT();
-  const { language } = useLanguage();
-  const words = t.machines.move;
-  const question = useMoveQuestion();
+/* What was sent of the move: nothing can be pressed while its answer is on the way, a refusal is kept to say, and the
+   machines are read again once it is accepted. */
+function useSending(accepted: () => void, refresh: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
-  if (!data) return { action: undefined, body: null };
-  const target = moving.move?.machine === row.id ? moving.move : null;
-  const offered = mayOffer(data, moving, target);
   const send = async (call: () => Promise<unknown>) => {
     setBusy(true);
     setFailure(null);
     try {
       await call();
-      question.setAsking(false);
+      accepted();
       await refresh();
     } catch (err) {
       setFailure(err);
@@ -776,30 +766,65 @@ function useMove(row: MachineRow, data: DataView | null, moving: Moving, refresh
       setBusy(false);
     }
   };
-  const stop = target?.state === 'preparing' && moving.canMove
-    ? <button className="act" type="button" disabled={busy} onClick={() => void send(() => api.del(`/api/machines/${row.id}/move`))}>{words.stop}</button>
-    : undefined;
-  const here = offered && !question.asking
-    ? <button ref={question.hereButton} className="act" type="button" onClick={() => question.setAsking(true)}>{words.here}</button>
-    : undefined;
+  return { busy, failure, send, forget: () => setFailure(null) };
+}
+
+/* A move as the card shows it: target, the move asked of this machine; offered, whether the CEO may ask for one now. */
+type ShownMove = { row: MachineRow; data: DataView; target: MoveView | null; offered: boolean; canMove: boolean; question: ReturnType<typeof useMoveQuestion>; sending: ReturnType<typeof useSending> };
+
+/* The button of the Server block's title: calling the move off while the copy is made, else asking this machine to take
+   the server while that may be asked and the question is not already open. */
+function moveButton(t: Messages, { row, target, offered, canMove, question, sending }: ShownMove): ReactNode {
+  const words = t.machines.move;
+  if (target?.state === 'preparing' && canMove) return <button className="act" type="button" disabled={sending.busy} onClick={() => void sending.send(() => api.del(`/api/machines/${row.id}/move`))}>{words.stop}</button>;
+  return offered && !question.asking ? <button ref={question.hereButton} className="act" type="button" onClick={() => question.setAsking(true)}>{words.here}</button> : undefined;
+}
+
+/* The question whether this machine takes the server, with its two answers. */
+function MoveAsk({ row, question, sending }: ShownMove) {
+  const t = useT();
+  const words = t.machines.move;
   const ask = words.ask(row.hostname);
+  return (
+    <div className="ask">
+      <span className="entry-main">{ask}</span>
+      <div className="entry-actions" role="group" aria-label={ask}>
+        <button ref={question.yesButton} className="btn" type="button" disabled={sending.busy} onClick={() => void sending.send(() => api.post(`/api/machines/${row.id}/move`))}>{words.yes}</button>
+        <button className="btn ghost" type="button" disabled={sending.busy} onClick={() => { sending.forget(); question.goBack(); }}>{words.cancel}</button>
+      </div>
+    </div>
+  );
+}
+
+/* What the block says of the move, the question while it is open, and why the last answer was refused. */
+function MoveWords(move: ShownMove) {
+  const t = useT();
+  const { language } = useLanguage();
+  const { row, data, target, offered, question, sending } = move;
+  const asking = offered && question.asking;
   /* A move asked of a machine that is not connected waits for it, a day at the most. */
-  const waits = !row.online && ((offered && question.asking) || target?.state === 'preparing');
-  const body = <>
+  const waits = !row.online && (asking || target?.state === 'preparing');
+  return <>
     {moveLines(t, language, row, data, target).map(line => <p key={line} className="cb-line">{line}</p>)}
     {waits && <Waits words={t.machines.moveRunsOnline} />}
-    {offered && question.asking && (
-      <div className="ask">
-        <span className="entry-main">{ask}</span>
-        <div className="entry-actions" role="group" aria-label={ask}>
-          <button ref={question.yesButton} className="btn" type="button" disabled={busy} onClick={() => void send(() => api.post(`/api/machines/${row.id}/move`))}>{words.yes}</button>
-          <button className="btn ghost" type="button" disabled={busy} onClick={() => { setFailure(null); question.goBack(); }}>{words.cancel}</button>
-        </div>
-      </div>
-    )}
-    {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+    {asking && <MoveAsk {...move} />}
+    {sending.failure !== null && <p className="alert" role="alert">{errorText(t, sending.failure)}</p>}
   </>;
-  return { action: stop ?? here, body };
+}
+
+/* The move of the server, on a machine's card: the button of the Server block's title and what its body says and asks. On
+   the machine asked to take it, everyone who sees the part reads how far the move is: its copy being made, the server
+   moving, or why it stayed. The CEO may call a move off while the copy is made, and may ask a machine that has a number
+   to take the server: the question stands in the block. While an answer is sent nothing can be pressed, and a refusal is
+   said under the words. data: none where the card offers no move. */
+function useMove(row: MachineRow, data: DataView | null, moving: Moving, refresh: () => Promise<void>) {
+  const t = useT();
+  const question = useMoveQuestion();
+  const sending = useSending(() => question.setAsking(false), refresh);
+  if (!data) return { action: undefined, body: null };
+  const target = moving.move?.machine === row.id ? moving.move : null;
+  const move = { row, data, target, offered: mayOffer(data, moving, target), canMove: moving.canMove, question, sending };
+  return { action: moveButton(t, move), body: <MoveWords {...move} /> };
 }
 
 /* The CEO's button to make a copy again on a machine whose keeper gave its copy up. */
@@ -880,27 +905,40 @@ function copyValue({ row, me, refresh }: Omit<ServerProps, 'order'>, lines: stri
   </>;
 }
 
+/* Number 1 is wherever the server runs, and moves only with the server: nothing to choose or move there. */
+const movable = (row: MachineRow, kind: PriorityKind): DataView | null => (kind && kind !== 'server' ? row.data ?? null : null);
+
+type ServerFactsProps = ServerProps & { place: 'server' | 'unfit' | 'placed' | null; copy: string[] };
+
+/* The machine's place in the order and its copy of the data, beside the CEO's choice of the order. */
+function ServerFacts({ row, me, order, refresh, place, copy }: ServerFactsProps) {
+  const t = useT();
+  return (
+    <Halves late>
+      <Rows rows={[
+        place && ['priority', t.cards.priority, placeValue(t, row, place)],
+        copy.length > 0 && ['copy', t.cards.copyPart, copyValue({ row, me, refresh }, copy)],
+      ]} />
+      {place === 'placed' && me.person.isOwner && <Rows rows={[['order', t.machines.priority.order, <PriorityChoice row={row} data={row.data!} last={order.last} refresh={refresh} />]]} />}
+    </Halves>
+  );
+}
+
 /* The wide block of the Settings tab: what the machine is for the company's server, its place in the order and its copy
    of the data beside the CEO's choice of the order, and the move of the server in the title. A machine with no part in
    either has no such block. */
-function ServerBlock({ row, me, order, refresh }: ServerProps) {
+function ServerBlock(props: ServerProps) {
   const t = useT();
   const { language } = useLanguage();
+  const { row, order, refresh } = props;
   const kind = priorityKind(row, order);
   const copy = copyLines(t, language, row, order);
-  /* Number 1 is wherever the server runs, and moves only with the server: nothing to choose or move there. */
-  const move = useMove(row, kind && kind !== 'server' ? row.data ?? null : null, order.moving, refresh);
+  const move = useMove(row, movable(row, kind), order.moving, refresh);
   if (!kind && !copy.length) return null;
-  const place = kind && kind !== 'asked' ? kind : null;
+  const place = kind === 'asked' ? null : kind;
   return (
     <Block wide title={t.cards.serverBlock} actions={move.action}>
-      <Halves late>
-        <Rows rows={[
-          place && ['priority', t.cards.priority, placeValue(t, row, place)],
-          copy.length > 0 && ['copy', t.cards.copyPart, copyValue({ row, me, refresh }, copy)],
-        ]} />
-        {place === 'placed' && me.person.isOwner && <Rows rows={[['order', t.machines.priority.order, <PriorityChoice row={row} data={row.data!} last={order.last} refresh={refresh} />]]} />}
-      </Halves>
+      <ServerFacts {...props} place={place} copy={copy} />
       {orderLine(kind, order) && <p className="cb-note">{t.machines.priority.line}</p>}
       {move.body}
     </Block>
@@ -926,16 +964,18 @@ function CopiesLine({ copies }: { copies: CopiesView }) {
 /* What is wrong with the machine's nodes themselves: one not back from an update, their browser, or their checks. */
 const nodeTrouble = (row: MachineRow) => Boolean(row.notBack || row.browserError || row.checkError);
 
+/* Whether Resources has something to say: a low disk, a node's trouble, short memory or a node the network refused. */
+function resourceTrouble(row: MachineRow): boolean {
+  const disk = row.online ? row.load?.disk : undefined;
+  return Boolean(disk?.low || nodeTrouble(row) || row.load?.memoryShort || row.refusedBy.length > 0);
+}
+
 /* Where a card's problems are said in words, so the tab that holds them carries a mark as the head carries a badge: the
    disk, a node not back, the browser, paused checks, memory and the network under Resources; checks taken off and another build under
    Settings, beside the switch and the programs that set them right; no connection under Connection. */
 function problemTabs(row: MachineRow): Set<MachineTab> {
-  const marked = new Set<MachineTab>();
-  const disk = row.online ? row.load?.disk : undefined;
-  if (disk?.low || nodeTrouble(row) || row.load?.memoryShort || row.refusedBy.length > 0) marked.add('resources');
-  if (row.lendsTests === false || row.otherBuild) marked.add('settings');
-  if (!row.online) marked.add('connections');
-  return marked;
+  const marks: [MachineTab, boolean][] = [['resources', resourceTrouble(row)], ['settings', row.lendsTests === false || Boolean(row.otherBuild)], ['connections', !row.online]];
+  return new Set(marks.filter(([, marked]) => marked).map(([tab]) => tab));
 }
 
 /* The tabs of a machine's card: the count of its employees while it is online, and a mark on a tab with a problem. The

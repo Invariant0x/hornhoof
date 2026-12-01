@@ -222,6 +222,21 @@ describe("the tabs of a machine's card (#2190)", () => {
     expect(block(card, 'Company use')).toBeInTheDocument();
   });
 
+  it('mirrors the arrows of the tabs where the page runs right to left, and leaves every other key alone', async () => {
+    document.documentElement.dir = 'rtl';
+    onTestFinished(() => { document.documentElement.removeAttribute('dir'); });
+    show();
+    const card = await open();
+    const tabs = within(card).getAllByRole('tab');
+    tabs[0]!.focus();
+    expect(fireEvent.keyDown(tabs[0]!, { key: 'ArrowLeft' })).toBe(false);
+    expect(tabs[1]).toHaveFocus();
+    fireEvent.keyDown(tabs[1]!, { key: 'ArrowRight' });
+    expect(tabs[0]).toHaveFocus();
+    expect(fireEvent.keyDown(tabs[0]!, { key: 'ArrowDown' })).toBe(true);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+  });
+
   /* The server still names those placed on an offline machine: the tab shows them with Open, as the card did before its
      tabs, and says the machine is offline only when nobody is there. */
   it('count no employees and mark the connection while the machine is offline, and still show who is placed there', async () => {

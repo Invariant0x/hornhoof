@@ -18,6 +18,17 @@ type State = 'open' | 'full' | 'closed';
 
 const stateOf = (view: ComputerAccessView): State => (view.open ? (view.scope === 'all_agents' ? 'full' : 'open') : 'closed');
 
+/* The notes under the rows: why the computer is closed, what open access means for tasks, and what a Mac asks. */
+function AccessNotes({ view, state }: { view: ComputerAccessView; state: State }) {
+  const t = useT();
+  const c = t.machines.computer;
+  return <>
+    {!view.open && <Line className="cb-note">{c.closedText}</Line>}
+    {state === 'open' && view.employees.length > 0 && <Line className="cb-note">{c.forTasks}</Line>}
+    {view.open && view.machine.os === 'darwin' && <Line className="cb-note">{t.window.computerMac}</Line>}
+  </>;
+}
+
 /* What is behind the state: to whom the computer is open and with what rights, and the notes that go with it. */
 function AccessFacts({ view, state }: { view: ComputerAccessView; state: State }) {
   const t = useT();
@@ -28,9 +39,7 @@ function AccessFacts({ view, state }: { view: ComputerAccessView; state: State }
       view.open && ['to', c.openTo, <Words>{state === 'full' ? c.forTeam : c.theOrchestrator}</Words>],
       view.open && ['rights', c.rights, <Words>{c.rightsFull}</Words>],
     ]} />
-    {!view.open && <Line className="cb-note">{c.closedText}</Line>}
-    {state === 'open' && view.employees.length > 0 && <Line className="cb-note">{c.forTasks}</Line>}
-    {view.open && view.machine.os === 'darwin' && <Line className="cb-note">{t.window.computerMac}</Line>}
+    <AccessNotes view={view} state={state} />
   </>;
 }
 
