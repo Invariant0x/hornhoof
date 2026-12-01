@@ -559,7 +559,6 @@ export const ru: Messages = {
       yes: 'Да',
       no: 'Нет',
       pendingMove: num => `Ожидает принятия задача #${num}.`,
-      remaining: 'Осталось лимита',
       resetsAt: 'Пополнение',
       noResetTime: 'Нет ближайшего сброса',
       whoWorksHere: 'Кто работает с этой подписки',

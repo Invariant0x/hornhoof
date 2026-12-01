@@ -534,7 +534,6 @@ export const en = {
       yes: 'Yes',
       no: 'No',
       pendingMove: (num: number) => `Pending relocation task #${num}.`,
-      remaining: 'Remaining limit',
       resetsAt: 'Next refill',
       noResetTime: 'No scheduled refill',
       whoWorksHere: 'Working on this subscription',

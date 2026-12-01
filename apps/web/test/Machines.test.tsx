@@ -286,8 +286,8 @@ describe('Machines', () => {
   });
 
   it.each([
-    ['en', 'limit reached until ', 'Sign-in needed', 'No plans on this machine yet'],
-    ['ru', 'лимит исчерпан до ', 'Нужен вход', 'На этой машине пока нет подписок'],
+    ['en', 'limit reached, resets in 1\u00a0h ', 'Sign-in needed', 'No plans on this machine yet'],
+    ['ru', 'лимит исчерпан, до сброса 1\u00a0ч ', 'Нужен вход', 'На этой машине пока нет подписок'],
   ])('lists plans with their local states and empty text in %s', async (language, limited, login, empty) => {
     localStorage.setItem('hh-lang', language);
     const limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };
@@ -310,7 +310,10 @@ describe('Machines', () => {
     const claudeRow = (mac: HTMLElement) => [...mac.querySelectorAll('.cb-rows > dt')].find(name => name.textContent?.includes('Claude'))!.nextElementSibling!;
     lists({ 'GET /api/subscriptions': [200, { subscriptions }] });
     const { unmount } = render(<Machines me={ME} />);
-    expect(claudeRow(inTab(await openCard('dev-laptop'), 'plans'))).toHaveTextContent('limit reached until ');
+    const held = claudeRow(inTab(await openCard('dev-laptop'), 'plans'));
+    expect(held).toHaveTextContent('limit reached, resets in 1 h ');
+    /* The exact time is in the tooltip of those words (#2339). */
+    expect(within(held as HTMLElement).getByText(/^limit reached, resets in /)).toHaveAttribute('title', clock('en', limits.windows[0]!.resetsAt)!);
     unmount();
     const away = MACHINES.map(m => m.id === 'm1' ? { ...m, plans: m.plans.map(plan => ({ ...plan, online: false })) } : m);
     lists({ 'GET /api/subscriptions': [200, { subscriptions }], 'GET /api/machines': [200, { machines: away, builtin: BUILTIN }] });

@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { limitState } from '../src/index.js';
 import {
   ALL_HORNHOOF_ROLE_KEYS,
   HUMAN_WAKE_COOLDOWN_MS,
@@ -21,6 +22,7 @@ import {
   outfitTierFromLevel,
   residenceStageFromAcceptedTasks,
   subscriptionFullness,
+  subscriptionShare,
 } from '../src/world.js';
 
 describe('canonical world formulas (single source of truth)', () => {
@@ -415,29 +417,94 @@ describe('canonical world formulas (single source of truth)', () => {
     ).toBe('idle');
   });
 
-  it('extracts earliest future subscription reset timestamp across windows and groups', () => {
+  it('extracts the earliest future reset of the part of a plan that its employees run on, and the end of its limit', () => {
     const now = Date.parse('2026-11-22T10:00:00.000Z');
-    const updated = '2026-11-22T09:58:00.000Z';
-    expect(
-      nextSubscriptionResetAt(
-        {
-          status: 'allowed',
-          windows: [
-            { name: 'five_hour', utilization: 0.7, resetsAt: '2026-11-22T14:00:00.000Z' },
-            { name: 'seven_day', utilization: 0.3, resetsAt: '2026-11-26T10:00:00.000Z' },
-          ],
-          groups: [
-            {
-              name: 'opus',
-              status: 'allowed',
-              windows: [{ name: 'five_hour', utilization: 0.9, resetsAt: '2026-11-22T12:30:00.000Z' }],
-            },
-          ],
-        },
-        updated,
-        now,
-      ),
-    ).toBe('2026-11-22T12:30:00.000Z');
-    expect(nextSubscriptionResetAt(null, null, now)).toBeNull();
+    const limitsUpdatedAt = '2026-11-22T09:58:00.000Z';
+    const windows = [
+      { name: 'five_hour', utilization: 0.7, resetsAt: '2026-11-22T14:00:00.000Z' },
+      { name: 'seven_day', utilization: 0.3, resetsAt: '2026-11-26T10:00:00.000Z' },
+    ];
+    expect(nextSubscriptionResetAt({ limits: { status: 'allowed', windows }, limitsUpdatedAt }, now)).toBe('2026-11-22T14:00:00.000Z');
+    /* The reset is that of the window whose share is shown: the fullest, here the week. */
+    const week = [{ ...windows[0]!, utilization: 0.2 }, windows[1]!];
+    expect(nextSubscriptionResetAt({ limits: { status: 'allowed', windows: week }, limitsUpdatedAt }, now)).toBe('2026-11-26T10:00:00.000Z');
+    /* At its limit it says when the limit ends, as the plan's card does: the last of the full windows. */
+    const full = [{ ...windows[0]! }, { ...windows[1]!, utilization: 1 }];
+    expect(nextSubscriptionResetAt({ limits: { status: 'rejected', windows: full }, limitsUpdatedAt }, now)).toBe('2026-11-26T10:00:00.000Z');
+    expect(nextSubscriptionResetAt({ limits: null, limitsUpdatedAt: null }, now)).toBeNull();
+  });
+
+  it("measures a plan with model groups by the group its employees run on", () => {
+    const now = Date.parse('2026-11-22T10:00:00.000Z');
+    const week = (utilization: number, resetsAt: string) => [{ name: 'seven_day', utilization, resetsAt }];
+    const opus = { name: 'opus', status: 'rejected' as const, windows: week(1, '2026-11-23T10:00:00.000Z') };
+    const pro = { name: 'pro', status: 'allowed' as const, windows: week(0.2, '2026-11-24T10:00:00.000Z') };
+    const plan = (...models: string[]) => ({
+      status: 'ready',
+      provider: 'antigravity' as const,
+      agents: models.map(model => ({ model })),
+      limits: { status: 'rejected' as const, windows: opus.windows, groups: [pro, opus] },
+      limitsUpdatedAt: '2026-11-22T09:58:00.000Z',
+    });
+    expect(subscriptionFullness(plan('pro-1'), now)).toEqual({ fullness: 0.8, exhausted: false, active: true });
+    expect(nextSubscriptionResetAt(plan('pro-1'), now)).toBe('2026-11-24T10:00:00.000Z');
+    expect(subscriptionFullness(plan('pro-1', 'opus-1'), now)).toEqual({ fullness: 0, exhausted: true, active: true });
+    expect(nextSubscriptionResetAt(plan('pro-1', 'opus-1'), now)).toBe('2026-11-23T10:00:00.000Z');
+
+    /* With nobody on a known group a plan has room while one group has, shown by the provider's own group or the first. */
+    expect(limitState(plan(), now)).toEqual({ group: pro, reached: false, resetsAt: null });
+    const gemini = { ...pro, name: 'Gemini', windows: week(0.4, '2026-11-25T10:00:00.000Z') };
+    expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [opus, gemini] } }, now)).toEqual({ group: gemini, reached: false, resetsAt: null });
+    const proOut = { ...pro, status: 'rejected' as const, windows: week(1, '2026-11-24T10:00:00.000Z') };
+    expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [proOut, opus] } }, now)).toEqual({ group: opus, reached: true, resetsAt: '2026-11-23T10:00:00.000Z' });
+    /* Nor is it shown by a group at its limit while another has room, the provider's own one either. */
+    const geminiOut = { ...gemini, status: 'rejected' as const, windows: week(1, '2026-11-25T10:00:00.000Z') };
+    expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [geminiOut, pro] } }, now)).toEqual({ group: pro, reached: false, resetsAt: null });
+
+    /* One on a model of no group goes by the plan's own limits, so it waits on any group at its limit. */
+    for (const model of ['', 'mystery-9']) {
+      expect(limitState(plan('pro-1', model), now)).toEqual({ group: opus, reached: true, resetsAt: '2026-11-23T10:00:00.000Z' });
+      expect(subscriptionFullness(plan('pro-1', model), now)).toEqual({ fullness: 0, exhausted: true, active: true });
+    }
+  });
+
+  it('says what a plan has used as its card does: the fullest window of the part that speaks for it', () => {
+    const now = Date.parse('2026-11-22T10:00:00.000Z');
+    const read = '2026-11-22T09:58:00.000Z';
+    const window = (name: string, utilization: number | null, resetsAt: string | null) => ({ name, utilization, resetsAt });
+    const opus = { name: 'opus', status: 'rejected' as const, windows: [window('five_hour', null, null), window('seven_day', 1, '2026-11-23T10:00:00.000Z')] };
+    const pro = { name: 'pro', status: 'allowed' as const, windows: [window('five_hour', 0.2, '2026-11-22T14:00:00.000Z'), window('seven_day', 0.3, '2026-11-24T10:00:00.000Z')] };
+    const plan = (model: string, groups = [pro, opus]) => ({
+      status: 'ready',
+      kind: 'personal',
+      provider: 'antigravity' as const,
+      agents: [{ model }],
+      limits: { status: 'rejected' as const, windows: opus.windows, groups },
+      limitsUpdatedAt: read,
+    });
+    expect(subscriptionShare(plan('opus-1'), now)).toEqual({ group: 'opus', used: 1, reached: true, readAt: null });
+    expect(subscriptionShare(plan('pro-1'), now)).toEqual({ group: 'pro', used: 0.3, reached: false, readAt: null });
+    expect(nextSubscriptionResetAt(plan('pro-1'), now)).toBe('2026-11-24T10:00:00.000Z');
+
+    /* A refusal that no window shows keeps the share its provider told, and a group that told nothing has none. */
+    const quiet = { ...opus, windows: [opus.windows[0]!, window('seven_day', 0.4, '2026-11-23T10:00:00.000Z')] };
+    expect(subscriptionShare(plan('opus-1', [pro, quiet]), now)).toEqual({ group: 'opus', used: 0.4, reached: true, readAt: null });
+    const silent = { ...opus, windows: [opus.windows[0]!] };
+    expect(subscriptionShare(plan('opus-1', [pro, silent]), now)).toEqual({ group: 'opus', used: null, reached: true, readAt: null });
+
+    /* An old reading, or a window that started over since, keeps its share and says when it was read. */
+    const later = Date.parse('2026-11-23T12:00:00.000Z');
+    expect(subscriptionShare(plan('pro-1'), later)).toEqual({ group: 'pro', used: 0.3, reached: false, readAt: read });
+    expect(nextSubscriptionResetAt(plan('pro-1'), later)).toBeNull();
+    const over = { ...pro, windows: [window('seven_day', 0.9, '2026-11-22T09:59:00.000Z')] };
+    expect(subscriptionShare({ ...plan('pro-1', [over, opus]), limitsUpdatedAt: new Date(read) }, now)).toEqual({ group: 'pro', used: 0.9, reached: false, readAt: read });
+
+    /* A plan with one limit for all names no group; one that does not work, or an API key, has no share. */
+    const one = { ...plan('pro-1'), limits: { status: 'allowed' as const, windows: pro.windows } };
+    expect(subscriptionShare(one, now)).toEqual({ group: null, used: 0.3, reached: false, readAt: null });
+    const none = { group: null, used: null, reached: false, readAt: null };
+    expect(subscriptionShare({ ...one, status: 'needs_login' }, now)).toEqual(none);
+    expect(subscriptionShare({ ...one, kind: 'api_key' }, now)).toEqual(none);
+    expect(subscriptionShare({ ...one, limits: null, limitsUpdatedAt: null }, now)).toEqual(none);
   });
 });

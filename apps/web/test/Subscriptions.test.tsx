@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { JobView, Me, SubView } from '../src/types';
+import { clock } from '../src/ui/subscription';
 import { ME, MACHINE, mockApi, SUBS, withKey } from './api-mock';
 import { decl } from './css';
 import { commandCode } from './command-code';
@@ -38,6 +39,10 @@ describe('Subscriptions', () => {
     await openAll();
     const plan = rowOf('Claude');
     expect.soft(plan.querySelector('.pl-limit.full .pl-reset')?.textContent).toBe(full);
+    /* The exact time is in the tooltip of those words, nowhere on the card. */
+    const exact = clock(language as 'en' | 'ru', limits.windows[0]!.resetsAt)!;
+    expect.soft(plan.querySelector('.pl-limit.full .pl-reset [title]')?.getAttribute('title')).toBe(exact);
+    expect.soft(plan.textContent).not.toContain(exact);
     planTab(plan, machinesTab!);
     const facts = (host: string) => [owner!, machine!, plan_!].map(label => fact(region(plan, host), label));
     expect(facts('dev-laptop')).toEqual(['Ivan', online, online]);
@@ -279,10 +284,8 @@ describe('Subscriptions', () => {
     const rows = async (name: string) => meterRows(rowOf(name));
     const [claudeFive, claudeSeven, ...claudeMore] = await rows('Claude');
     expect(claudeFive).toHaveTextContent(/^5 hours30%Reset time unknown$/);
-    expect(claudeSeven).toHaveTextContent(/^7 days\u2013$/);
-    expect(within(claudeSeven as HTMLElement).getByRole('img', { name: 'No reading yet' })).toBeInTheDocument();
-    expect(claudeSeven!.querySelector('.cb-bar')).not.toBeInTheDocument();
-    expect(claudeMore.map(r => r.textContent)).toEqual(['7\u00a0days, Opus100%Reset time unknown']);
+    /* The seven days nobody told of are not shown at all, so the window told beside the five hours comes next. */
+    expect([claudeSeven!, ...claudeMore].map(r => r.textContent)).toEqual(['7\u00a0days, Opus100%Reset time unknown']);
     const [codexFive, codexSeven] = await rows('Codex');
     expect(codexFive).toHaveTextContent(/^5 hoursNot on this plan$/);
     expect(codexSeven).toHaveTextContent(/^7 days73%Reset time unknown$/);
@@ -367,7 +370,7 @@ describe('Subscriptions', () => {
   it("sets apart only the percent sign of a plan's used share in the head of its card", async () => {
     const limits = {
       status: 'allowed' as const,
-      windows: [{ name: 'five_hour', utilization: null, resetsAt: null }, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-04T00:00:00.000Z' }],
+      windows: [{ name: 'five_hour', utilization: null, resetsAt: '2099-11-03T00:00:00.000Z' }, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-04T00:00:00.000Z' }],
       complete: true,
     };
     mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }],  'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, limits }] }] });
