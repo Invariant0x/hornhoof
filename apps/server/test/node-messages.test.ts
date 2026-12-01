@@ -118,6 +118,8 @@ describe("each machine's built-in node", () => {
 
   it("keeps an agent on its machine's built-in node", async () => {
     const c = await live(null);
+    /* Machine B is the company owner's: an API key's turn goes to another machine's node only while its owner, active,
+       sees the whole company (builtin-key-holder.test.ts). otherMachine writes it down as the owner's. */
     const other = await connectNode(c.url, keyOf(B), { headers: await otherMachine(c.db, B) });
     other.send(hello());
     await until(() => c.app.ctx.hub.builtins().length === 2);

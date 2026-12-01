@@ -1,7 +1,7 @@
-import { and, eq, exists, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { Db } from '../../db/client.js';
-import { agents, jobs, machines, subscriptions, testParts } from '../../db/schema.js';
+import { agents, jobs, machines, people, subscriptions, testParts } from '../../db/schema.js';
 import { idOnly, only } from '../../db/selections.js';
 import { heldBuiltins } from '../network/follow.js';
 import { builtinOf, ownMachine, UNNAMED_BUILTIN } from './hub.js';
@@ -16,7 +16,9 @@ type Reader = Pick<Db, 'select'>;
    null when no built-in node is ready. */
 export async function pickBuiltin(ctx: Ctx, db: Reader, current: string | null, accepts?: (machine: string) => boolean, ours?: { machines: string[]; stays: boolean }): Promise<string | null> {
   const own = ownMachine(ctx.config);
-  const there = (machine: string): boolean => (accepts?.(machine) ?? true) && ctx.hub.isReady(builtinOf(machine));
+  /* The key travels with the turn: another machine's node takes it only while that machine's owner may hold it. */
+  const holders = await keyHolders(db);
+  const there = (machine: string): boolean => (machine === own || holders.has(machine)) && (accepts?.(machine) ?? true) && ctx.hub.isReady(builtinOf(machine));
   if (ours?.machines.length) {
     const installing = await heldBuiltins(ctx, db);
     const takes = (machine: string): boolean => there(machine) && (machine === own || !installing.has(machine));
@@ -33,9 +35,29 @@ export async function pickBuiltin(ctx: Ctx, db: Reader, current: string | null, 
   const installing = await heldBuiltins(ctx, db);
   if (current && current !== own && there(current) && !installing.has(current)) return current;
   if (there(own)) return own;
-  const ready = ctx.hub.builtins().filter(machine => machine !== own && (accepts?.(machine) ?? true) && !installing.has(machine));
+  const ready = ctx.hub.builtins().filter(machine => machine !== own && there(machine) && !installing.has(machine));
   if (ready.length === 0) return null;
   return (await byServerOrder(db, ready))[0] ?? null;
+}
+
+/* The machines, by network id, whose built-in node may take an API key's turn besides the one this server runs on: those
+   whose owner, active, sees the whole company now, as one who holds the company's data does (copies/holds.ts). A machine
+   whose owner came to see less keeps its node key and still signs its node in (nodes/socket.ts), so its node is passed
+   over whichever way a turn would reach it: as where the agent's program is, or as the ready one first in order. */
+async function keyHolders(db: Reader, companyId?: string): Promise<Set<string>> {
+  const rows = await db.select({ networkId: machines.networkId }).from(machines).innerJoin(people, eq(people.id, machines.personId))
+    .where(and(isNull(machines.revokedAt), isNotNull(machines.networkId), eq(people.status, 'active'), or(eq(people.isOwner, true), eq(people.scopeKind, 'company')), companyId ? eq(machines.companyId, companyId) : undefined));
+  return new Set(rows.flatMap(row => (row.networkId ? [row.networkId] : [])));
+}
+
+/* Why an API key's job does not go to a machine whose owner may not hold the key. */
+export const KEY_NOT_HELD = "The machine this turn runs on may not hold the plan's API key: its owner no longer sees the whole company. Do the work in your own turn.";
+
+/* Whether the built-in node of this machine may get the API key of this company with a job, however the job came to it: the
+   server's own always, another machine's only while its owner, active, sees the whole company. None named is the server's
+   own. Read only for another machine. */
+export async function mayHoldKey(ctx: Ctx, db: Reader, companyId: string, machine: string | null): Promise<boolean> {
+  return machine === null || machine === ownMachine(ctx.config) || (await keyHolders(db, companyId)).has(machine);
 }
 
 /* Machines by network id in the server order, those with no place last. */

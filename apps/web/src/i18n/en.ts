@@ -1416,6 +1416,7 @@ export const en = {
     departments: 'Departments',
     departmentsNote: "The files of their tasks are kept here first, and their employees' turns go to their plans here.",
     departmentLabel: (host: string, department: string) => `${host} works for ${department}`,
+    departmentIdle: (department: string) => `${department} does not count here: the machine's owner does not see this department. Give them the department or choose another machine.`,
     withoutMachine: (n: number, names: string) =>
       plural('en', n, {
         one: `The department ${names} has no machine of its own, so its files and work go to the company's other machines. Tick it on the card of a machine that works for it.`,
@@ -3238,6 +3239,7 @@ export const en = {
     decision_not_allowed: 'This decision is taken by its department\'s owner or people, the CEO or the CEO delegate.',
     owner_ceo_only: 'Only the CEO or the CEO delegate names who owns a department.',
     owner_no_access: 'Only an active person with access to this department can own it. Give them access first.',
+    machine_owner_lacks_department: "The machine's owner does not see this department. Give them the department or choose another machine.",
     owner_on_department: 'A product has no owner or rules of its own: it goes by the department that holds it.',
     policy_not_allowed: 'The people who run this department, the CEO or the CEO delegate can change its approval policy.',
     policy_invalid: 'Choose one of the three ways. "No approval within limits" takes a limit of 0 or more.',
