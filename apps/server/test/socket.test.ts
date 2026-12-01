@@ -10,7 +10,7 @@ import { agentProgramState } from '../src/modules/tasks/silent.js';
 import { as, connectNode, listen, openStream, setUpCompany, testApp, until } from './helpers.js';
 import { createHmac } from 'node:crypto';
 import { builtinOf } from '../src/modules/nodes/hub.js';
-import { BUILTIN } from './builtin.js';
+import { BUILTIN, otherMachine } from './builtin.js';
 
 /* No round of pings comes during a test unless it says so: the longest wait a timer takes. */
 async function liveCompany(pingMs = '2147483647') {
@@ -42,14 +42,16 @@ describe('node socket', () => {
 
   it('names a built-in node by its machine, and one with the bare key of a node from before as its own', async () => {
     const NODE_KEY = 'k'.repeat(40);
-    const { app } = await testApp({ NODE_KEY, NODE_PING_MS: '2147483647' });
+    const { app, db } = await testApp({ NODE_KEY, TUNNEL_HOST: 'localhost', NODE_PING_MS: '2147483647' });
+    await setUpCompany(app);
     const url = await listen(app);
     const machine = 'a1b2c3d4'.repeat(4);
+    const headers = await otherMachine(db, machine);
     const signed = (id: string, key = NODE_KEY) => createHmac('sha256', key).update(`hornhoof builtin node ${id}`).digest('hex');
     const online = () => [app.ctx.hub.isOnline(builtinOf(machine)), app.ctx.hub.isOnline(BUILTIN)];
 
     /* Each machine's built-in node signs in with a key made for its machine, and is that machine's. */
-    const byMachine = await connectNode(url, `builtin.${machine}.${signed(machine)}`);
+    const byMachine = await connectNode(url, `builtin.${machine}.${signed(machine)}`, { headers });
     expect(online()).toEqual([true, false]);
     /* A node of a build before sends the key bare: it is the one of the machine this server runs on. */
     const bare = await connectNode(url, NODE_KEY);
@@ -62,7 +64,7 @@ describe('node socket', () => {
     const other = 'f'.repeat(32);
     const flipped = signed(machine).replace(/^./, first => (first === '0' ? '1' : '0'));
     for (const key of [`builtin.${machine}.${flipped}`, `builtin.${other}.${signed(machine)}`, `builtin.${machine}.${signed(machine, 'another-key')}`, `builtin.short.${signed('short')}`])
-      await expect(connectNode(url, key), key).rejects.toThrow(/401/);
+      await expect(connectNode(url, key, { headers }), key).rejects.toThrow(/401/);
   });
 
   it('follows the login state and shows the node online while connected', async () => {

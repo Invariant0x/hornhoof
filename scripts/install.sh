@@ -672,6 +672,46 @@ wait_for_node() {
   return 1
 }
 
+# move_nodes_when_free: each node named in MOVES, one "name id provider server reason" line each, goes to IMAGE as soon
+# as its own work has ended. Every node's wait starts at once, so a node with nothing to end never waits for the work of
+# another node on this machine. A wait that fails leaves its node as it is, as one wait_for_node refused.
+MOVES=''
+move_nodes_when_free() {
+  local waits name id provider server reason pending=' ' pids='' pid
+  [ -n "$MOVES" ] || return 0
+  waits=$(mktemp -d)
+  while read -r name id provider server reason; do
+    [ -n "$name" ] || continue
+    (
+      code=0
+      (SERVER=$server; wait_for_node "$name") > "$waits/$name.said" 2>&1 || code=$?
+      # Written whole before it has its name, so the loop below never reads it half written.
+      printf '%s\n' "$code" > "$waits/$name.part" && mv -f "$waits/$name.part" "$waits/$name.code"
+    ) &
+    pids="$pids $!"
+    pending="$pending$name "
+  done <<< "$MOVES"
+  while [ -n "${pending// /}" ]; do
+    for name in $pending; do
+      [ -f "$waits/$name.code" ] || continue
+      pending=${pending/ $name / }
+      cat "$waits/$name.said"
+      read -r name id provider server reason <<< "$(grep "^$name " <<< "$MOVES")"
+      SERVER=$server
+      if [ "$(cat "$waits/$name.code")" = 0 ]; then
+        move_node "$name"
+        start_node "$name" "$id" "$provider" '' "$reason"
+      else
+        LEFT="$LEFT $name"
+      fi
+    done
+    [ -z "${pending// /}" ] || sleep 1
+  done
+  for pid in $pids; do wait "$pid" || true; done
+  rm -rf -- "${waits:?}"
+  MOVES=''
+}
+
 node_status() {
   "${DOCKER[@]}" exec "$1" node "$NODE_MAIN" status 2> /dev/null && return 0
   if "${DOCKER[@]}" cp "$1:/data/removed" - > /dev/null 2>&1; then echo removed; else echo offline; fi
@@ -1142,11 +1182,9 @@ node_mode() {
       named_free "$id" || continue
       provider=${name#hornhoof-}
       provider=${provider%-*}
-      if wait_for_node "$name"; then
-        move_node "$name"
-        start_node "$name" "$id" "$provider"
-      fi
+      MOVES="$MOVES$name $id $provider $SERVER node_update"$'\n'
     done
+    move_nodes_when_free
   fi
 
   if [ -z "$FROM_UPDATER" ] && [ -n "$STARTED$LEFT" ]; then nodes_updater; fi
@@ -2738,11 +2776,12 @@ core_services() {
 }
 
 # The company's nodes on this machine, whichever of its addresses each joined through, go to the node image of the core's
-# build: each only when it runs another, with its work let end first.
+# build: each only when it runs another, with its work let end first, and each as soon as its own work has ended.
 worker_nodes_update() {
   local env_file="$SERVER_DIR/.env" entry name id provider seen=' ' front
   IMAGE="${HORNHOOF_NODE_IMAGE:-$NODE_REF}"
   front=$(port_of "$env_file")
+  local_front "$front"
   while IFS= read -r SERVER; do
     [ -n "$SERVER" ] || continue
     sweep_old_nodes
@@ -2754,13 +2793,10 @@ worker_nodes_update() {
       [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" != "$IMAGE" ] || continue
       provider=${name#hornhoof-}
       provider=${provider%-*}
-      local_front "$front"
-      if wait_for_node "$name"; then
-        move_node "$name"
-        start_node "$name" "$id" "$provider" '' hornhoof_update
-      fi
+      MOVES="$MOVES$name $id $provider $SERVER hornhoof_update"$'\n'
     done
   done <<< "$(core_servers "$env_file")"
+  move_nodes_when_free
 }
 
 # --- Start --------------------------------------------------------------------------------------

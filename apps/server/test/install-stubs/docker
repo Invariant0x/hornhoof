@@ -537,8 +537,30 @@ case "$1" in
     fi ;;
   run)
     case "${2:-}" in -d) node_starts "$@" ;; esac
-    # STUB_WAIT_UPDATE is what the node's wait-update ends with.
-    WORD=wait-update; if has "$@"; then exit "${STUB_WAIT_UPDATE:-0}"; fi
+    # STUB_WAIT_UPDATE is what the node's wait-update ends with. STUB_WAIT_BUSY names a node whose work ends late: its
+    # wait-update ends free once another node was started meanwhile. Asked by the installer's own shell, which waits for it
+    # alone and so never gets to another node, it ends unfree at once. Asked from a shell the installer started for this
+    # wait beside the others, it waits for that start however long it takes, and ends once that shell is gone. Which shell
+    # asks is read from the processes, not from a clock (#2287): a shell the installer started runs the same command line
+    # as the one that started it, and the installer's own was started by the test. Where there is no /proc, as on macOS,
+    # it waits as for a shell of its own.
+    WORD=wait-update
+    if has "$@" && [ -n "${STUB_WAIT_BUSY:-}" ]; then
+      case " $* " in
+        *" -v ${STUB_WAIT_BUSY}:/data:ro "*)
+          caller=$PPID
+          if [ -r "/proc/$caller/cmdline" ]; then
+            above=$(awk '{ print $4 }' "/proc/$caller/stat" 2> /dev/null)
+            [ -n "$above" ] && [ "$(tr '\0' ' ' < "/proc/$caller/cmdline")" = "$(tr '\0' ' ' < "/proc/$above/cmdline" 2> /dev/null)" ] || exit 1
+          fi
+          until grep '^docker run -d ' "$STUB_LOG" | grep -qv -- "--name $STUB_WAIT_BUSY "; do
+            kill -0 "$caller" 2> /dev/null || exit 1
+            sleep 0.05
+          done
+          exit 0 ;;
+      esac
+    fi
+    if has "$@"; then exit "${STUB_WAIT_UPDATE:-0}"; fi
     if [ -n "${STUB_CONTROL_VOLUMES:-}" ]; then
       ctrl_vol='' ctrl_cmd='' prev=''
       for a in "$@"; do

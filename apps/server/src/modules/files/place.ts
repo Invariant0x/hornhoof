@@ -4,7 +4,7 @@ import type { Db } from '../../db/client.js';
 import { sameHome } from '../backups/holders.js';
 import { DEFAULT_AREA_BYTES, floorOf, headroomOf } from './area.js';
 import { storeBackupMachines } from './backup-settings.js';
-import { fileDepartments, type FileOwner } from '../departments/machines.js';
+import { fileDepartments, tickCounts, type FileOwner } from '../departments/machines.js';
 
 /* Where the files of the store are kept. Each file is picked machines to keep it: as many as the copies setting asks, as
    far as the company has machines that keep files, each copy on another machine. A file of a department's task goes
@@ -35,7 +35,7 @@ const arrayOf = (value: string[] | string | null): string[] =>
 /* A machine of the company as the store sees it. fit: it keeps files, its area being more than none. online: heard from
    just now, or the leading one. lost: not heard from for a day. room: what more it can be picked for (headroomOf):
    its area past what its files take and what it is still to fetch, and no more than its disk keeps above the floor. backup: it keeps the store's backup (backup.ts).
-   departments: the ones it works for. */
+   departments: the ones it works for, by a tick that counts now (departments/machines.ts). */
 export type Seat = {
   id: string;
   leader: boolean;
@@ -78,7 +78,7 @@ export async function machineSeats(db: Tx, leader: string | null, now = new Date
         AND NOT EXISTS (SELECT 1 FROM net.file_copies c WHERE c.sha256 = t.sha256 AND c.machine_id = m.id)), 0)
         + coalesce((SELECT sum(b.sealed_size) FROM net.file_backups b WHERE m.id = (SELECT s.machine_id FROM net.file_backup_settings s) AND b.drop_at IS NULL
           AND (b.kept_at IS NULL OR b.machine_id IS DISTINCT FROM m.id)), 0) AS pending,
-      coalesce((SELECT array_agg(md.department_id) FROM machine_departments md WHERE md.machine_id = m.id), '{}') AS departments
+      coalesce((SELECT array_agg(md.department_id) FROM machine_departments md WHERE md.machine_id = m.id AND ${tickCounts}), '{}') AS departments
       FROM machines m JOIN people p ON p.id = m.person_id
       WHERE m.revoked_at IS NULL AND m.network_id IS NOT NULL AND m.role IN ('data', 'worker') AND p.status = 'active' ORDER BY m.id`),
   );
