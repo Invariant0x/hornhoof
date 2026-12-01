@@ -4,6 +4,7 @@ import { LanguageProvider } from '../src/i18n';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { JobView, PlanFallback, SubView } from '../src/types';
 import { ME, mockApi, SUBS } from './api-mock';
+import { decl } from './css';
 import { waitFor, userEvent, lists, rowOf, openAll } from './subscriptions-helpers';
 
 vi.mock('../src/ui/AgentTerminal', () => ({
@@ -37,9 +38,36 @@ describe("a working plan's card, lower part", () => {
     expect(bands).toEqual(['plan-settings', 'plan-fallbacks', 'plan-card-actions']);
     expect(within(card.querySelector<HTMLElement>('.plan-settings')!).getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
     expect(within(card.querySelector<HTMLElement>('.plan-fallbacks')!).getByRole('heading', { name: 'Fallback plans' })).toBeInTheDocument();
-    /* Tasks may use stands over its field, as a label of it. */
+    /* Tasks may use stands beside its field, as a label of it. */
     expect(within(card).getByLabelText('Share of Claude for tasks')).toHaveRole('combobox');
     expect(card.querySelector('.plan-settings label')).toHaveTextContent('Tasks may use');
+  });
+
+  it('lays the settings in the grid of the facts: each name in a dt, its field in the dd beside it, Save beside the number', async () => {
+    lists();
+    render(<Subscriptions me={ME} />);
+    await openAll();
+    const card = rowOf('Claude');
+    const grid = card.querySelector<HTMLElement>('.plan-settings > dl.facts')!;
+    expect(grid).toHaveClass('plan-facts');
+    expect([...grid.children].map(c => c.tagName)).toEqual(['DT', 'DD', 'DT', 'DD']);
+    const [shareName, shareValue, limitName, limitValue] = [...grid.children] as HTMLElement[];
+    const share = within(grid).getByRole('combobox', { name: 'Share of Claude for tasks' });
+    const limit = within(grid).getByRole('spinbutton', { name: 'Department turns per machine' });
+    const save = within(grid).getByRole('button', { name: 'Save' });
+    expect(shareName!.querySelector('label')).toHaveTextContent('Tasks may use');
+    expect(shareName!.querySelector('label')).toHaveAttribute('for', share.id);
+    expect(shareValue).toContainElement(share);
+    expect(limitName!.querySelector('label')).toHaveTextContent('Department turns per machine');
+    expect(limitName!.querySelector('label')).toHaveAttribute('for', limit.id);
+    expect(limitValue).toContainElement(limit);
+    /* Save is the number's neighbour in one form, its row of the value column, and what is wrong comes after both. */
+    expect(save.parentElement).toBe(limit.parentElement);
+    expect(limit.nextElementSibling).toBe(save);
+    expect(decl('.plan-facts > dd', 'grid-template-columns')).toBe('subgrid');
+    expect(decl('.plan-facts .plan-limit', 'grid-template-columns')).toBe('subgrid');
+    expect(decl('.plan-facts .plan-limit > .bad', 'grid-column')).toBe('1 / -1');
+    expect(decl('.plan-settings .plan-facts', 'grid-template-columns')).toBe('var(--facts-label) minmax(0, max-content) auto');
   });
 
   it('fills Run a test alone; the other actions are secondary and Remove, apart, ends the foot', async () => {

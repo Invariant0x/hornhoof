@@ -6,6 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { PRIVATE_TURN_LOST } from '@hornhoof/protocol';
 import type { Ctx } from '../src/app.js';
 import { hashToken } from '../src/crypto/tokens.js';
 import type { Db } from '../src/db/client.js';
@@ -52,8 +53,9 @@ async function company(env: NodeJS.ProcessEnv = { TUNNEL_HOST: 'localhost' }) {
   return { app, db, job, aJob, call, notes, calls };
 }
 
-async function mcp(app: FastifyInstance, token: string, invocation?: string): Promise<Client> {
+async function mcp(app: FastifyInstance, token: string, invocation?: string, legacy = true): Promise<Client> {
   const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`);
+  if (legacy) url.searchParams.set('catalog', 'legacy');
   const headers = { Authorization: `Bearer ${token}`, ...(invocation ? { [INVOCATION]: invocation } : {}) };
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
@@ -87,6 +89,44 @@ describe('a tool call with an invocation id', () => {
     expect(await c.notes()).toHaveLength(1);
     expect(await c.calls()).toMatchObject([{ id, jobId: c.job.id, answer: first }]);
     expect(await listed(c.db, `tool:${id}`)).toMatchObject({ first: `tool:${id}:0` });
+  });
+
+  it('records a program once when it makes two notebook changes and the caller retries', async () => {
+    const c = await company();
+    const id = randomUUID();
+    const args = { changes: true, code: "call('remember', {text:'First note'}); call('remember', {text:'Second note'}); return 2;" };
+    const first = await c.call('execute', args, id);
+    expect(first).toEqual(say('2'));
+    expect(await c.call('execute', args, id)).toEqual(first);
+    expect(await c.notes()).toHaveLength(2);
+  });
+
+  it('can retry an edit program over a direct company connection with a client key', async () => {
+    const c = await company();
+    const args = { changes: true, requestKey: randomUUID(), code: "call('remember',{text:'Local note'}); return 1;" };
+    expect(await c.call('execute', args)).toEqual(say('1'));
+    expect(await c.call('execute', args)).toEqual(say('1'));
+    expect(await c.notes()).toHaveLength(1);
+  });
+
+  it('keeps the explicit program key across separate requests through the company proxy', async () => {
+    const c = await company();
+    const args = { changes: true, requestKey: randomUUID(), code: "call('remember',{text:'One proxy retry'}); return true;" };
+    const first = await c.call('execute', args, randomUUID());
+    expect(first).toEqual(say('true'));
+    expect(await c.call('execute', args, randomUUID())).toEqual(first);
+    expect(await c.notes()).toHaveLength(1);
+  });
+
+  it('returns the completed edits after a later failure and keeps them once on replay', async () => {
+    const c = await company();
+    const id = randomUUID();
+    const args = { changes: true, code: "call('remember',{text:'Only once'}); call('missing');" };
+    const result = await c.call('execute', args, id);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain('Completed calls: remember.');
+    expect(await c.call('execute', args, id)).toEqual(result);
+    expect(await c.notes()).toHaveLength(1);
   });
 
   it('runs two calls with two ids, and a call without an id as before', async () => {
@@ -145,7 +185,8 @@ describe('a tool call with an invocation id', () => {
     const [head] = await c.db.insert(agents).values({ companyId: c.job.companyId, kind: 'head', name: 'Hana', model: '', roleKey: 'OPS-HEAD' }).returning();
     const [sub] = await c.db.select().from(subscriptions);
     await c.db.insert(jobs).values({ companyId: c.job.companyId, subscriptionId: sub!.id, agentId: head!.id, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken('head-token-0123456789abcdef0123456789abc') });
-    const names = new Set<string>();
+    const compact = await mcp(c.app, TOKEN, undefined, false);
+    const names = new Set((await compact.listTools()).tools.map(t => t.name));
     for (const token of [TOKEN, 'head-token-0123456789abcdef0123456789abc']) for (const tool of (await (await mcp(c.app, token)).listTools()).tools) names.add(tool.name);
     expect([...STARTS_FIRST].filter(name => !names.has(name))).toEqual([]);
   });
@@ -279,5 +320,31 @@ describe('the database tool with an invocation id', () => {
     const xact = (table: string, op: string) => c.db.execute(sql`select xact from net.journal where tbl = ${table} and op = ${op} order by at`).then(answer => rowsOf<{ xact: string }>(answer).map(row => row.xact));
     expect(await xact('tool_calls', 'insert')).toEqual((await xact('agents', 'update')).slice(-1));
     expect(await listed(c.db, `tool:${id}`)).toMatchObject({ steps: 1, first: `tool:${id}:0` });
+  });
+});
+
+describe('a turn whose private values were lost', () => {
+  /* A server of the test's own whose turn lost the values it hid: a tool registered on it answers as the guard lets it. */
+  const lostCall = (name: string) => {
+    const server = new McpServer({ name: 'test', version: '0.0.0' });
+    let registered!: (extra: unknown) => Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }>;
+    server.registerTool = ((_name: string, _config: unknown, cb: typeof registered) => void (registered = cb)) as never;
+    const protection = { lost: true, sensitive: async () => undefined, input: <T>(value: T) => value, hide: <T>(value: T) => value, execution: () => false };
+    guardTools(server, { db: undefined } as unknown as Ctx, { id: randomUUID() }, null, protection);
+    const ran = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ran' }] }));
+    (server.registerTool as unknown as (name: string, config: object, cb: () => Promise<unknown>) => void)(name, {}, ran);
+    return { call: () => registered({}), ran };
+  };
+
+  it.each(['execute', 'database', 'api'])('refuses %s, which could carry a secret out or repeat a change', async name => {
+    const { call, ran } = lostCall(name);
+    expect(await call()).toMatchObject({ isError: true, content: [{ text: PRIVATE_TURN_LOST }] });
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('still answers a tool that only reads', async () => {
+    const { call, ran } = lostCall('tasks');
+    expect(await call()).toMatchObject({ content: [{ text: 'ran' }] });
+    expect(ran).toHaveBeenCalledOnce();
   });
 });

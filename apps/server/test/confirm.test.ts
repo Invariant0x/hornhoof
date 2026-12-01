@@ -204,16 +204,16 @@ describe('logTimeouts', () => {
     client.emit('error', withCode('25P04'));
     client.answer = { error: withCode('25P04') };
     await expect(client.asPg.query('select 1')).rejects.toMatchObject({ code: '25P04' });
-    expect(lines).toEqual(['The 5 s limit ended a transaction of GET /api/org after 120 ms.']);
+    expect(lines).toEqual(['The 15 s limit ended a transaction of GET /api/org after 120 ms.']);
   });
 
   it('names it when a query hears of the limit, and says when no request runs it', async () => {
     const client = timed();
     await client.asPg.query('BEGIN');
-    after(5001);
+    after(15001);
     client.answer = { error: withCode('25P04') };
-    await expect(client.asPg.query('select pg_sleep(6)')).rejects.toMatchObject({ code: '25P04' });
-    expect(lines).toEqual(['The 5 s limit ended a transaction of work outside a request after 5001 ms.']);
+    await expect(client.asPg.query('select pg_sleep(16)')).rejects.toMatchObject({ code: '25P04' });
+    expect(lines).toEqual(['The 15 s limit ended a transaction of work outside a request after 15001 ms.']);
   });
 
   it('says nothing of a session that ended otherwise', async () => {
@@ -257,9 +257,9 @@ describe('logTimeouts', () => {
     expect(lines).toEqual(['A transaction of GET /api/org ran 2100 ms.']);
 
     lines.length = 0;
-    client.answer = { during: () => after(5001), error: withCode('25P04') };
+    client.answer = { during: () => after(15001), error: withCode('25P04') };
     await expect(requestRoute.run('GET /api/org', () => client.asPg.query('select 1'))).rejects.toMatchObject({ code: '25P04' });
-    expect(lines).toEqual(['The 5 s limit ended a transaction of GET /api/org after 5001 ms.']);
+    expect(lines).toEqual(['The 15 s limit ended a transaction of GET /api/org after 15001 ms.']);
   });
 
   it('says nothing of a slow query inside a transaction before it ends', async () => {

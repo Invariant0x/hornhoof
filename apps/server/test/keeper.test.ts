@@ -279,7 +279,8 @@ describe('the keeper', () => {
     expect(page.status).toBe(503);
     expect(page.headers['retry-after']).toBe('10');
     expect(page.headers['content-type']).toBe('text/html; charset=utf-8');
-    expect(page.body).toContain('<p>Updating</p>');
+    expect(page.body).toContain('role="status"');
+    expect(page.body).toContain('<span class="boot-label">Updating…</span>');
     expect(page.body).not.toMatch(/[А-Яа-яЁё]/);
 
     statusSays(dir, 'done', 'finished');
@@ -403,6 +404,9 @@ describe('the keeper', () => {
     await expect(send(front, { path: '/' })).rejects.toMatchObject({ code: 'ECONNREFUSED' });
     await until(() => wordIn(k.dir) === 'read');
     expect([k.keeper.mode(), parts.leads(), parts.term(), count('fence')]).toEqual(['read', false, null, 1]);
+    /* Its app is not on the way back: the server goes to another machine, and the sockets here go at once. No other
+       machine holds the data here, so only the handing over says so. */
+    expect(readKeeperState(k.dir)?.rejoin).toBeUndefined();
     /* It tells the other machines that keep data which one the server goes to. */
     expect(k.keeper.beats().own().stance).toEqual({ kind: 'handing', to: target.networkId });
     const renewed = count('renew');

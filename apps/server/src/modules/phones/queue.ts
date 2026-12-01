@@ -8,7 +8,7 @@ import { nodeIdentity } from '../nodes/hub.js';
 import { taskByRef } from '../tasks/lookup.js';
 import { pendingPhoneReadiness, refreshPhoneReadiness } from './readiness.js';
 import { phoneCapable, phoneRequest } from './rpc.js';
-import { phoneById, phoneComputerUnavailable, phoneDenied, phoneGone, phoneInvalid, phoneMissing, phoneNotConnected, phoneOffline, type CompanyPhone, type PhoneSession } from './store.js';
+import { phoneById, phoneComputerUnavailable, phoneDenied, phoneGone, phoneMissing, phoneNotConnected, phoneOffline, phoneTaskNeeded, type CompanyPhone, type PhoneSession } from './store.js';
 import { phoneConnection } from './presence.js';
 import { idOnly } from '../../db/selections.js';
 /* An employee or assistant that borrows a phone, and the turn it runs. */
@@ -51,7 +51,7 @@ export async function acquirePhone(ctx: Ctx, me: PhoneAgent, phoneId: string, ta
   const phone = await phoneById(ctx, me.companyId, phoneId);
   const job = await liveJob(ctx, me);
   const task = await taskByRef(ctx, me.companyId, job.taskId ?? taskRef ?? '');
-  if (!task) throw phoneInvalid();
+  if (!task) throw phoneTaskNeeded(job.taskId ? undefined : taskRef);
   // A task of another person's assistant remains private even within the company.
   const privateIds = [task.assigneeAgentId, task.executorAgentId].filter((v): v is string => Boolean(v));
   if (privateIds.length && (await ctx.db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, privateIds), eq(agents.kind, 'assistant'), ne(agents.id, me.id)))).length) throw phoneDenied();

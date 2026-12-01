@@ -142,6 +142,80 @@ describe('GET /api/stream', () => {
     stream.close();
   });
 
+  /* The log says who ended a stream, so a page that showed no connection can be traced to its cause (#2262). */
+  async function logged(env: NodeJS.ProcessEnv) {
+    const lines: string[] = [];
+    const { app, db } = await testApp({ NODE_KEY, ...env }, { level: 'info', stream: { write: (line: string) => void lines.push(line) } });
+    await listen(app);
+    const ceo = await setUpCompany(app);
+    const closes = () => lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.msg === 'A stream closed.');
+    return { app, db, ceo, closes };
+  }
+
+  it('writes to the log why each stream closed: the page left, the person lost access, or the server closes', async () => {
+    const { app, db, ceo, closes } = await logged({ STREAM_PING_MS: NO_PING_MS });
+    const left = await openStream(app, ceo);
+    left.close();
+    await until(() => closes().length === 1);
+    expect(closes()[0]).toMatchObject({ level: 30, why: 'page_left', overLink: false, openMs: expect.any(Number) });
+
+    const [sales] = await db.insert(departments).values({ companyId: (await db.select().from(companies))[0]!.id, name: 'Sales', roleCode: 'SAL' }).returning();
+    const head = await invitePerson(app, ceo, { name: 'Maria', email: 'maria@acme.com', access: { departments: [sales!.id] } });
+    const disabled = await openStream(app, head);
+    const maria = (await app.inject({ url: '/api/people', ...as(ceo) })).json().people.find((p: { name: string }) => p.name === 'Maria');
+    await app.inject({ method: 'PATCH', url: `/api/people/${maria.id}`, payload: { status: 'disabled' }, ...as(ceo) });
+    await until(() => disabled.ended() && closes().length === 2);
+    expect(closes()[1]).toMatchObject({ level: 30, why: 'access_ended' });
+
+    const last = await openStream(app, ceo);
+    await app.close();
+    await until(() => last.ended() && closes().length === 3);
+    expect(closes()[2]).toMatchObject({ level: 30, why: 'server_closing' });
+  });
+
+  it('writes the failure of a check that ended a stream, as of a database that did not answer', async () => {
+    const { app, ceo, closes } = await logged({});
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const stream = await openStream(app, ceo);
+    const failing = vi.spyOn(app.ctx.db, 'select').mockImplementationOnce(() => { throw new Error('terminating connection due to transaction timeout'); });
+    onTestFinished(() => { failing.mockRestore(); });
+    await vi.advanceTimersByTimeAsync(app.ctx.config.streamPingMs);
+    await until(() => stream.ended() && closes().length === 1);
+    expect(closes()[0]).toMatchObject({ level: 40, why: 'check_failed', err: { message: 'terminating connection due to transaction timeout' } });
+  });
+
+  /* A page hidden at once ends its stream while the person is still looked at, before anything listens for its end (#2262). */
+  it('keeps nothing for a stream whose page left while the person was looked at, and says it left', async () => {
+    const lines: string[] = [];
+    const { app } = await testApp({ NODE_KEY, STREAM_PING_MS: NO_PING_MS }, { level: 'info', stream: { write: (line: string) => void lines.push(line) } });
+    let arrived!: () => void, release!: () => void, gone!: Promise<unknown>;
+    const there = new Promise<void>(done => { arrived = done; });
+    const held = new Promise<void>(done => { release = done; });
+    app.addHook('preHandler', async (req, reply) => {
+      if (req.url !== '/api/stream') return;
+      gone = new Promise(done => reply.raw.once('close', done));
+      arrived();
+      await held;
+    });
+    const base = (await listen(app)).replace('ws://', 'http://').replace('/api/nodes/socket', '');
+    const ceo = await setUpCompany(app);
+    const closes = () => lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.msg === 'A stream closed.');
+    let heard = false;
+    const subscribe = app.ctx.bus.subscribe.bind(app.ctx.bus);
+    vi.spyOn(app.ctx.bus, 'subscribe').mockImplementation((companyId, fn) => { heard = true; return subscribe(companyId, fn); });
+    const page = new AbortController();
+    const asked = fetch(`${base}/api/stream`, { headers: { cookie: `hh_session=${ceo}` }, signal: page.signal }).catch(() => null);
+    await there;
+    page.abort();
+    await asked;
+    await gone;
+    release();
+    await until(() => closes().length > 0 || heard);
+    expect(heard).toBe(false);
+    expect(closes()).toEqual([expect.objectContaining({ level: 30, why: 'page_left' })]);
+  });
+
   it('counts an agent with a running conversation as working, on the map and in the stream', async () => {
     const { app, db, url, ceo, orchestrator, companyId } = await company();
     const [sub] = await db.select().from(subscriptions);

@@ -37,7 +37,9 @@ export type TaskLine = {
   department: Place;
   product: Place;
   assignee: AgentRef | null;
+  /* The turn it went into: its number in its department, and its id, as departments number their turns apart. */
   turn: number | null;
+  turnId: string | null;
   parentId: string | null;
   /* The numbers of the tasks it comes after that are not done yet: until they are, it waits. */
   waitsFor: number[];
@@ -57,6 +59,8 @@ export type TaskLine = {
   /* The goal it serves, through the task at the top of its work; who answers for it; why it exists; by when. */
   goal: GoalRef | null;
   responsible: { id: string; name: string } | null;
+  /* A department head who answers for it in place of a person. */
+  responsibleAgent: AgentRef | null;
   /* The person whose request started the tree the task is in; none for work agents started themselves. */
   askedBy: { id: string; name: string } | null;
   why: string;
@@ -135,7 +139,7 @@ async function names(ctx: Pick<Ctx, 'db' | 'templates'>, rows: Task[], sees: (t:
   const waitAgents = [...waits.values()].flat().map(wait =>
     wait.kind === 'external' && wait.sourceKey.startsWith('question:') ? wait.ownerAgentId : reviewerOf(wait));
   const employees = rows.flatMap(t => t.externalWait?.on?.kind === 'employee' ? [t.externalWait.on.employee] : []);
-  const agentIds = [...new Set([...rows.flatMap(t => [t.assigneeAgentId, t.executorAgentId, t.createdByAgentId]), ...partExecutors, ...waitAgents, ...employees, ...more].filter((x): x is string => Boolean(x)))];
+  const agentIds = [...new Set([...rows.flatMap(t => [t.assigneeAgentId, t.executorAgentId, t.createdByAgentId, t.responsibleAgentId]), ...partExecutors, ...waitAgents, ...employees, ...more].filter((x): x is string => Boolean(x)))];
   const placeIds = [...new Set(rows.flatMap(t => [t.departmentId, t.productId]).filter((x): x is string => Boolean(x)))];
   const turnIds = [...new Set(rows.map(t => t.turnId).filter((x): x is string => Boolean(x)))];
   const agentRows = agentIds.length ? await ctx.db.select({ id: agents.id, name: agents.name, kind: agents.kind, roleKey: agents.roleKey }).from(agents).where(inArray(agents.id, agentIds)) : [];
@@ -190,6 +194,7 @@ const line = (t: Task, n: Names, sees: (t: Task) => boolean): TaskLine => ({
   assignee: n.agent(t.assigneeAgentId),
   executor: n.agent(t.executorAgentId),
   turn: n.turn(t.turnId),
+  turnId: t.turnId,
   parentId: t.parentId,
   waitsFor: n.after(t).filter(a => a.status !== 'done' && sees(a)).map(a => a.number),
   waits: shownWaits(n.waits(t), id => n.after(t).some(a => a.id === id && sees(a))),
@@ -209,6 +214,7 @@ const line = (t: Task, n: Names, sees: (t: Task) => boolean): TaskLine => ({
   queue: n.queue(t),
   goal: n.goal(t),
   responsible: n.person(t.responsiblePersonId),
+  responsibleAgent: n.agent(t.responsibleAgentId),
   askedBy: n.person(t.askedByPersonId),
   why: t.why,
   dueAt: t.dueAt?.toISOString() ?? null,

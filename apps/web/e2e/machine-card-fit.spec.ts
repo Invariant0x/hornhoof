@@ -2,12 +2,14 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import type { Language, Messages } from '../src/i18n';
 import type { BuiltinView, MachineView, Org, ShownCommand, SubView } from '../src/types';
 import { ME, serveApi, serveOwnerKey } from './api';
+import { openCardTab } from './machine-card-tabs';
 
 /* The open card on Machines of a computer that joined before machines had the
    company's core. Its button Make ... a full machine of the company ran past the card's right edge at 32 px, and the
    command it showed widened the table until the whole table stood as entries under Sort by. Its buttons now stay inside
    the card at a touch's height, the command wraps inside the card, and the table stays a table before and after; at the
-   width of a phone the table stands as entries as before, its buttons inside the card. */
+   width of a phone the table stands as entries as before, its buttons inside the card. The long button stands in the
+   card's Settings tab, Add my plan in its Plans tab (#2190): each tab, and the buttons of each, inside the card. */
 test.describe.configure({ timeout: 0 });
 
 const NOW = Date.parse('2026-11-15T12:00:00.000Z');
@@ -26,7 +28,7 @@ const MACHINES: MachineView[] = [
   machine('m3', 'build-box', { owner: { id: 'p2', name: 'Olga' }, os: 'linux', arch: 'x86_64' }),
 ];
 const BUILTIN: BuiltinView = { online: true, load: null, running: { agents: [], parts: [] }, machine: { id: 'm1', hostname: 'build-host' } };
-/* A plan of his on another machine, so the card offers Add my plan beside the long button. */
+/* A plan of his on another machine, so the card's Plans tab offers Add my plan. */
 const SUBS: SubView[] = [{
   id: 's1', provider: 'claude', kind: 'personal', label: 'Claude', status: 'ready', online: true, last4: null, owner: OWNER, place: COMPANY,
   machines: [{ id: 'm1', hostname: 'build-host', status: 'ready', online: true }], limits: null, limitsUpdatedAt: null, budget: null,
@@ -100,9 +102,17 @@ async function makeCore(page: Page, t: Messages, wide: boolean, before?: (card: 
   const button = card.getByRole('button', { name: t.machines.makeCore(HOST), exact: true });
   const where = wide ? 'desk' : 'phone';
   await page.getByRole('button', { name: t.tables.openCard(HOST), exact: true }).click();
-  await expect(button).toBeVisible();
+  await expect(card).toBeVisible();
   if (wide) await expectTable(page, `${where}: card open`);
-  for (const act of await card.locator('.machine-actions .act').all()) await expectInside(card, act, `${where}: ${await act.innerText()}`, true);
+  for (const tab of await card.getByRole('tab').all()) await expectInside(card, tab, `${where}: tab ${await tab.innerText()}`, true);
+  /* Add my plan in the Plans tab, then the long button and Disconnect in the Settings tab, where it is pressed. */
+  for (const [tab, first] of [['plans', t.machines.addPlan], ['settings', t.machines.makeCore(HOST)]] as const) {
+    const panel = await openCardTab(card, t, tab);
+    const acts = panel.locator('.machine-actions .act');
+    await expect(acts.first()).toHaveText(first);
+    for (const act of await acts.all()) await expectInside(card, act, `${where}: ${tab}: ${await act.innerText()}`, true);
+  }
+  await expect(button).toBeVisible();
   await before?.(card);
   await button.click();
   const command = card.locator('.add-plan');

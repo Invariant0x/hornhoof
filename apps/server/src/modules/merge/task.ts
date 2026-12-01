@@ -1,5 +1,6 @@
 import type { Ctx } from '../../app.js';
 import type { Db } from '../../db/client.js';
+import { deptName } from '../departments/templates.js';
 import { createTask, updateTask } from '../tasks/engine.js';
 import { wakeAll } from '../tasks/wake.js';
 import type { CodeLine, Counts } from './apply.js';
@@ -11,12 +12,19 @@ import { rangeWords, timeWords } from './words.js';
 
 /* How many conflicts a task's text holds; the tool lists the rest. */
 const LISTED = 100;
-const NUMBERED: Record<string, (here: number, was: number, label: string) => string> = {
+const NUMBERED: Record<string, (here: number, was: number, label: string, department: string) => string> = {
   tasks: (here, was, label) => `Task #${here} here was #${was} on ${label}.`,
-  turns: (here, was, label) => `Turn ${here} here was ${was} on ${label}.`,
+  turns: (here, was, label, department) => `Turn ${here}${department} here was ${was} on ${label}.`,
   test_runs: (here, was, label) => `Test run ${here} here was ${was} on ${label}.`,
   notebook_notes: (here, was, label) => `Note ${here} here was ${was} on ${label}.`,
 };
+
+/* " of <department>" for a turn, as departments number their turns apart; nothing for one of a removed department. */
+async function turnDepartment(db: Db, turn: string): Promise<string> {
+  const [row] = await queryOf(db)<{ name: string | null; templateKey: Parameters<typeof deptName>[0]['templateKey'] }>(
+    'SELECT d.name, d.template_key AS "templateKey" FROM public.turns t JOIN public.departments d ON d.id = t.department_id WHERE t.id = $1::uuid', [turn]);
+  return row ? ` of ${deptName(row)}` : '';
+}
 
 type MergeRow = { id: string; label: string; path: Path | null; counts: Partial<Counts>; code: CodeLine[]; from_at: string | Date | null; to_at: string | Date | null; task_id: string | null };
 type ConflictRow = { tbl: string; why: string; task_id: string | null; would_delete: boolean };
@@ -49,7 +57,7 @@ async function renumbered(db: Db, merge: MergeRow): Promise<string[]> {
     const say = NUMBERED[row.tbl];
     if (!say || !row.key.id || typeof row.was?.number !== 'number') continue;
     const [here] = await q<{ number: number }>(`SELECT number FROM public."${row.tbl}" WHERE id = $1::uuid`, [row.key.id]);
-    if (here) lines.push(say(here.number, row.was.number, merge.label));
+    if (here) lines.push(say(here.number, row.was.number, merge.label, row.tbl === 'turns' ? await turnDepartment(db, row.key.id) : ''));
   }
   return lines;
 }

@@ -436,8 +436,8 @@ describe('GET /api/subscriptions', () => {
     await db.insert(jobs).values({ companyId: development.companyId, subscriptionId: sub.id, agentId: vera.id, taskId: task!.id, prompt: 'review', status: 'done', timeoutMs: 1000, startedAt: since, finishedAt: new Date('2026-11-01T10:05:00Z'), answersCeo: true });
     const shown = (await list(app, ceo)).find((s: { id: string }) => s.id === sub.id);
     expect(shown.agents).toEqual([
-      { id: bruno.id, canOpen: true, name: 'Bruno', busy: true, title: { en: 'Backend engineer', ru: 'Бэкенд-разработчик' }, department: { id: development.id, name: 'Development' }, provider: 'claude', model: 'claude-sonnet-5-5', since: since.toISOString(), task: { number: 12, title: 'Checkout API' }, withCeo: true },
-      { id: vera.id, canOpen: true, name: 'Vera', busy: false, title: { en: 'Backend engineer', ru: 'Бэкенд-разработчик' }, department: { id: marketing.id, name: 'Marketing' }, provider: 'claude', model: '', since: null, task: null, withCeo: false },
+      { id: bruno.id, canOpen: true, name: 'Bruno', busy: true, title: { en: 'Backend engineer', ru: 'Бэкенд-разработчик' }, department: { id: development.id, name: 'Development' }, provider: 'claude', model: 'claude-sonnet-5-5', modelName: 'Claude Sonnet 5.5', effort: 'xhigh', since: since.toISOString(), task: { number: 12, title: 'Checkout API' }, withCeo: true },
+      { id: vera.id, canOpen: true, name: 'Vera', busy: false, title: { en: 'Backend engineer', ru: 'Бэкенд-разработчик' }, department: { id: marketing.id, name: 'Marketing' }, provider: 'claude', model: '', modelName: null, effort: 'xhigh', since: null, task: null, withCeo: false },
     ]);
     expect((await list(app, maria))[0].agents[0].task).toBeNull();
     const org = (await app.inject({ url: '/api/org', ...as(ceo) })).json();
@@ -451,17 +451,15 @@ describe('GET /api/subscriptions', () => {
     expect((await list(app, maria)).map((s: { owner: { name: string } }) => s.owner.name)).toEqual(['Maria']);
   });
 
-  it.each(['claude', 'codex', 'kimi', 'antigravity'])('does not return an expired rejection as current for %s', async provider => {
+  it.each(['claude', 'codex', 'kimi', 'antigravity'])('returns an old rejection of %s only with the time it was read', async provider => {
     const { app, db, ceo } = await companyWithMaria();
     const id = (await connect(app, ceo, [provider])).json().subscriptions[0].id;
-    await db.update(subscriptions).set({
-      limits: { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: '2026-11-03T00:53:03.947Z' }], complete: true },
-    }).where(eq(subscriptions.id, id));
+    const limits = { status: 'rejected' as const, windows: [{ name: 'five_hour', utilization: 1, resetsAt: '2026-11-03T00:53:03.947Z' }], complete: true };
+    await db.update(subscriptions).set({ limits, limitsUpdatedAt: new Date('2026-11-03T00:40:00.000Z') }).where(eq(subscriptions.id, id));
 
     const shown = (await list(app, ceo)).find((s: { id: string }) => s.id === id);
 
-    expect(shown.limits).toEqual({ status: 'allowed', windows: [], complete: false });
-    expect(shown).toHaveProperty('limitsUpdatedAt');
+    expect(shown).toMatchObject({ limits, limitsUpdatedAt: '2026-11-03T00:40:00.000Z' });
   });
 
   it('never returns the key or its ciphertext', async () => {

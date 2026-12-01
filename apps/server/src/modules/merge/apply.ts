@@ -13,6 +13,7 @@ import {
   liveMergeReader, NeedMoreFromSource, noteMoreNeeded, prepareSource, type CodeLine, type MergeReader, type SourceRequest,
 } from './snapshot.js';
 import type { MergeSource } from './source.js';
+import { recoverTelegram } from './telegram.js';
 import type { Files } from '../files/files.js';
 import { nameOf, valueWords } from './words.js';
 import { fingerprintMask, maskCompanyRows, maskJson, maskRow, type Fingerprint, type Mask, type StoredTexts } from '../tasks/hide-secret.js';
@@ -59,7 +60,7 @@ export type Unit = {
 const CLASS_23 = /^23/;
 const LOCK_NOT_TAKEN = '55P03';
 const NO_FILE = 'Its file was not kept.';
-const TASK_NUMBERS: Record<string, string> = { tasks: 'task_numbers_used', turns: 'turn_numbers_used' };
+const TASK_NUMBERS: Record<string, string> = { tasks: 'task_numbers_used' };
 const ENDED_TASKS = ['done', 'cancelled'];
 const UNITS = 'merge_units';
 const UNIT = 'merge_unit';
@@ -532,10 +533,12 @@ class Merge {
     if (shape) throw new MergeRefused(shape);
     for (const name of this.facts.tables.keys()) ruleOf(name);
     if ((await src.companyId()) !== merge.companyId) throw new MergeRefused(ANOTHER_COMPANY);
+    if (merge.kept) await q('LOCK TABLE public.telegram_incoming IN EXCLUSIVE MODE');
 
     await this.plan();
     const brought = await this.hidden();
     await this.write();
+    if (merge.kept) await recoverTelegram(q, src, this.facts, merge.companyId);
     const carried = await this.carry();
     await this.backups();
     /* A value hidden there and new here is looked for once in this side's own rows of the company, in this transaction. */

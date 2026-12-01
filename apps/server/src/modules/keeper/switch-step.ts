@@ -125,7 +125,7 @@ export function nextHandStep(s: HandSample): HandAction {
 export type Taking = {
   switch: string; from: { networkId: string; hostname?: string }; term: Term; at: number; deadline: number;
   phase: 'offered' | 'go' | 'promoted' | 'aborted'; w: string | null; copies: string[] | null; slots: Record<string, string> | null; why: 'no_link' | null;
-  kind?: 'planned' | 'takeover' | 'ceo'; heard?: number | null; reach?: string | null; full?: boolean; generation?: number;
+  kind?: 'planned' | 'takeover' | 'ceo'; minimumLsn?: string; heard?: number | null; reach?: string | null; full?: boolean; generation?: number;
 };
 
 /* foreign: for a takeover, another registration of the company's name was seen since the window this copy decided on. */

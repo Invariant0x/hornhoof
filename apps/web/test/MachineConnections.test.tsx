@@ -557,13 +557,15 @@ describe('the machines screen and the history of a machine', () => {
     return screen.getByRole('article', { name });
   };
 
-  it('puts it in the card of the machine, and asks for it only once the card is open', async () => {
+  it("puts it in the Connection tab of the machine's card, and asks for it only once that tab is open", async () => {
     const calls = lists();
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     await shownTable();
     expect(calls.filter(c => c.path === PATH)).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Open the card of dev-laptop' }));
     const card = screen.getByRole('article', { name: 'dev-laptop' });
+    expect(calls.filter(c => c.path === PATH)).toEqual([]);
+    fireEvent.click(within(card).getByRole('tab', { name: 'Connection' }));
     expect(await within(card).findByText(/^5 drops in the last 24 hours/)).toBeInTheDocument();
     expect(within(card).getByRole('heading', { name: heading.en })).toBeInTheDocument();
     expect(calls.filter(c => c.path === PATH)).toHaveLength(1);
@@ -576,6 +578,7 @@ describe('the machines screen and the history of a machine', () => {
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     fireEvent.click(screen.getByRole('button', { name: 'Open the card of dev-laptop' }));
+    fireEvent.click(within(screen.getByRole('article', { name: 'dev-laptop' })).getByRole('tab', { name: 'Connection' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(calls.filter(c => c.path === PATH)).toHaveLength(1);
     online = false;
@@ -586,6 +589,7 @@ describe('the machines screen and the history of a machine', () => {
   it('has none for the built-in node, which has no machine of its own', async () => {
     const calls = lists({}, []);
     const card = await open('Built-in node');
+    expect(within(card).queryByRole('tab', { name: 'Connection' })).toBeNull();
     expect(within(card).queryByRole('heading', { name: heading.en })).toBeNull();
     expect(calls.filter(c => c.path.endsWith('/connections'))).toEqual([]);
   });

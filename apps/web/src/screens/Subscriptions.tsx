@@ -1,5 +1,5 @@
 import { RouteUnavailable, unavailableFailure } from './RouteUnavailable';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { api, ApiFailure, isAway } from '../api';
 import { useStream } from '../live';
 import { doneOf, useHeldRows, useLoad } from '../ui/Loading';
@@ -27,8 +27,7 @@ import { ApiForm } from '../ui/ApiForm';
 import { TokenCount, TokenGauges } from '../ui/Tokens';
 import { Edge } from '../ui/Edge';
 import { LoadFailure } from '../ui/LoadFailure';
-import { clock, limitState, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, waitsThere, windowName, windowUsage } from '../ui/subscription';
-import { PlanSteps } from '../ui/PlanSteps';
+import { clock, limitStateNow, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, windowName, windowUsage } from '../ui/subscription';
 import { keepUnits } from '../ui/units';
 import { replaceSubscription } from './subscription-list';
 import { sayIf } from '@hornhoof/protocol';
@@ -81,14 +80,12 @@ function accountEmail(s: SubView): string | null {
 /* The shares of a plan's limits tasks may be given. */
 const SHARES = [90, 80, 70, 60, 50];
 
-const STATUS_ORDER = ['builtin_offline', 'offline', 'needs_login', 'needs_setup', 'limit', 'waiting_machine', 'ready'];
+const STATUS_ORDER = ['offline', 'needs_login', 'needs_setup', 'waiting_machine', 'ready'];
 
-function SubscriptionStatus({ sub, now, showUntil = false }: { sub: SubView; now: number; showUntil?: boolean }) {
+function SubscriptionStatus({ sub }: { sub: SubView }) {
   const t = useT();
-  const { language } = useLanguage();
-  const state = stateOf(sub, now);
-  const at = showUntil && state === 'limit' ? clock(language, limitState(sub.limits, now).resetsAt) : null;
-  return <><span className={`status ${state}`}>{state === 'limit' ? t.subs.limitReached(null) : t.subs.states[state]}</span>{at && <small className="until">{t.cards.until(at)}</small>}</>;
+  const state = stateOf(sub);
+  return <span className={`status ${state}`}>{t.subs.states[state]}</span>;
 }
 
 /* How the connection is paid, as a sign by its name; its words are its name and tooltip. */
@@ -115,14 +112,14 @@ const ltrPiece = (text: string) => `\u2066${text}\u2069`;
 /* A limit's column. An API has no plan limits: it says so once across both limit columns, under the name of both. */
 function limitColumn(t: Messages, now: number, key: string): TableColumn<SubView> {
   const span = key === 'five_hour' ? (s: SubView) => (s.kind === 'api_key' ? { columns: 2, label: t.subs.limits } : null) : undefined;
-  return { key, label: ltrPiece(windowName(t, key)), direction: -1, value: s => windowUsage(s, key, now), cell: s => <LimitCell sub={s} name={key} now={now} />, span };
+  return { key, label: ltrPiece(windowName(t, key)), direction: -1, value: s => windowUsage(s, key), cell: s => <LimitCell sub={s} name={key} now={now} />, span };
 }
 
 function subscriptionColumns(t: Messages, now: number): TableColumn<SubView>[] {
   return [
     { key: 'name', label: t.subs.columns.subscription, direction: 1, value: s => [shortName(t, s), s.owner.name], cell: s => <SubscriptionName sub={s} /> },
     { key: 'owner', label: t.tables.owner, direction: 1, value: s => s.owner.name, cell: s => s.owner.name },
-    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(stateOf(s, now)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} now={now} showUntil /> },
+    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(stateOf(s)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} /> },
     { key: 'serves', label: t.tables.serves, direction: 1, value: s => [s.place.kind === 'company' ? 0 : 1, s.place.name], cell: s => s.place.kind === 'company' ? t.people.wholeCompany : s.place.name },
     { key: 'machines', label: t.subs.columns.machine, direction: -1, value: s => s.kind === 'api_key' ? null : s.machines.length, cell: s => <MachinesCell sub={s} /> },
     ...['five_hour', 'seven_day'].map(key => limitColumn(t, now, key)),
@@ -135,9 +132,11 @@ function MachinesCell({ sub: s }: { sub: SubView }) {
   const t = useT();
   if (s.kind === 'api_key') return <>{t.subs.builtin}</>;
   if (!s.machines.length) return <span className="muted">{t.subs.noMachine}</span>;
+  /* Only each machine's name with a dot for whether it is online; the plan's own state is in its status column. */
   return <ul className="where-list" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => {
-    const note = s.machines.length > 1 && waitsThere(t, m);
-    return <li key={m.id}>{m.hostname}{note && <span className="muted">, {note}</span>}</li>;
+    const online = m.online || m.hostOnline === true;
+    const said = online ? t.machines.online : t.machines.noConnection;
+    return <li key={m.id} className="where-machine"><i className={`dot ${online ? 'online' : 'offline'}`} role="img" aria-label={said} title={said} /><bdi>{m.hostname}</bdi></li>;
   })}</ul>;
 }
 
@@ -149,12 +148,26 @@ function PlanMachines({ sub: s, now }: { sub: SubView; now: number }) {
   return <>{s.machines.length ? <ul className="plist" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => <li key={m.id}><MachineMark /><span className="nm"><b>{m.hostname}</b><small>{s.owner.name}, {planStateOnMachine(t, language, m, s.limits, now, s.limitsUpdatedAt)}</small></span></li>)}</ul> : <p className="part-note" dir="auto">{t.subs.noMachine}</p>}{line && <p className="part-note" dir="auto">{line}</p>}</>;
 }
 
-/* What the head of the card says under the state: until when a plan at its limit waits, or where an offline plan waits. */
+function hostContactLine(t: Messages, language: Language, machines: SubView['machines']): string {
+  const connected = machines.find(m => m.hostOnline);
+  if (connected) return t.cards.notes.hostConnected(connected.hostname);
+  const host = machines.length === 1 ? machines[0] : undefined;
+  if (host?.hostLastSeenAt) {
+    const at = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(host.hostLastSeenAt));
+    return t.cards.notes.hostLastContact(host.hostname, at);
+  }
+  if (host?.hostOnline === false) return t.cards.notes.hostContactUnknown(host.hostname);
+  return t.cards.notes.offline(host?.hostname ?? '');
+}
+
+/* What the head of the card says under the state: until when a plan at its limit waits, or where an offline plan waits.
+   Only a reading still current stops a plan. */
 function stateLine(t: Messages, language: Language, s: SubView, now: number): string | null {
-  const state = stateOf(s, now);
-  if (state === 'offline' && s.status === 'ready') return t.cards.notes.offline(s.machines.length === 1 ? s.machines[0]!.hostname : '');
-  if (state !== 'limit') return null;
-  const limit = limitState(s.limits, now);
+  const state = stateOf(s);
+  if (state === 'offline') return hostContactLine(t, language, s.machines);
+  if (state !== 'ready' || s.kind !== 'personal') return null;
+  const limit = limitStateNow(s, s.limits, now);
+  if (!limit.reached) return null;
   const at = clock(language, limit.resetsAt);
   const duration = resetDurationAt(t, limit.resetsAt, now);
   return at && duration ? t.cards.notes.limit(at, duration) : t.cards.notes.limitUnknown;
@@ -189,13 +202,13 @@ function PlanAccount({ sub: s }: { sub: SubView }) {
   ]} /></Part>;
 }
 
-function subscriptionFilters(t: Messages, now: number, subs: SubView[]): FilterGroup<SubView>[] {
-  const labels: Record<string, string> = { ...t.subs.states, limit: t.subs.limitReached(null) };
+function subscriptionFilters(t: Messages, subs: SubView[]): FilterGroup<SubView>[] {
+  const labels: Record<string, string> = t.subs.states;
   const groups: FilterGroup<SubView>[] = [
     { key: 'pay', label: t.subs.payFilter, values: s => [s.kind], text: kind => t.subs.pay[kind as SubView['kind']] ?? kind, mark: kind => <PayIcon kind={kind as SubView['kind']} /> },
     providerFilter(t.tables.provider, s => [s.provider]),
     { key: 'owner', label: t.tables.owner, values: s => [s.owner.id], text: id => subs.find(s => s.owner.id === id)?.owner.name ?? id },
-    { key: 'status', label: t.tables.status, values: s => [stateOf(s, now)], text: value => labels[value] ?? value },
+    { key: 'status', label: t.tables.status, values: s => [stateOf(s)], text: value => labels[value] ?? value },
   ];
   /* Each group starts with All, as the Type one does. */
   return groups.map(group => ({ ...group, all: t.tables.all }));
@@ -253,6 +266,7 @@ type PlanControls = {
   note: SignNote | null;
   keying: boolean;
   setBudget: (sub: SubView, budget: number | null) => unknown;
+  setTurnLimit: (sub: SubView, limit: number) => Promise<boolean>;
   setFallbacks: (sub: SubView, fallbacks: PlanFallback[]) => unknown;
   /* Every plan of the company this person sees, which a plan's fallbacks are named from. */
   plans: SubView[];
@@ -278,8 +292,48 @@ type PlanControls = {
 
 type PlanProps = { sub: SubView; me: Me; controls: PlanControls };
 
-/* The share of the plan's limits its tasks may use, a field under its label in a band of its own. */
-function PlanSettings({ sub: s, me, controls }: PlanProps) {
+/* The turn limit as a row of the settings' grid: its name, then its field with Save beside it and what is wrong with it under
+   both. */
+function PlanTurnLimit({ value, save }: { value: number; save(limit: number): Promise<boolean> }) {
+  const t = useT();
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const [saving, setSaving] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const limit = Number(draft ?? value);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 5) {
+      setInvalid(true);
+      field.current?.focus();
+      return;
+    }
+    setSaving(true);
+    try {
+      if (await save(limit)) setDraft(null);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <>
+    <dt><label htmlFor={id}>{t.subs.turnLimit}</label></dt>
+    <dd>
+      <form className="field plan-limit" noValidate onSubmit={event => void submit(event)} aria-busy={saving}>
+        <input id={id} ref={field} type="number" min={1} max={5} step={1} value={draft ?? String(value)} disabled={saving}
+          aria-describedby={invalid ? `${id}-note` : undefined} aria-invalid={invalid || undefined}
+          onChange={event => { setDraft(event.target.value); setInvalid(false); }} />
+        <button type="submit" className="btn ghost" disabled={saving || draft === null}>{saving ? t.common.saving : t.common.save}</button>
+        {invalid && <span id={`${id}-note`} className="bad" dir="auto">{t.subs.turnLimitProblem}</span>}
+      </form>
+    </dd>
+  </>;
+}
+
+/* What a plan may run on each machine and how much of its usage budget tasks may spend, in the label and value grid of the
+   card's facts: each name in its column, its field beside it. */
+function PlanSettings({ sub: s, me, controls, showBudget }: PlanProps & { showBudget: boolean }) {
   const t = useT();
   const heading = useId();
   const field = useId();
@@ -287,20 +341,25 @@ function PlanSettings({ sub: s, me, controls }: PlanProps) {
   return (
     <section className="plan-settings" aria-labelledby={heading}>
       <h4 id={heading}>{t.tables.settings}</h4>
-      <div className="field">
-        {editable ? <>
-          <label htmlFor={field}>{t.subs.share}</label>
-          <span className="select-wrap">
-            <select id={field} className="sel" aria-label={t.subs.shareLabel(subName(t, s))} value={s.budget === null ? '' : String(s.budget)} onChange={e => controls.setBudget(s, e.target.value ? Number(e.target.value) : null)}>
-              <option value="">{t.subs.shareAll}</option>
-              {SHARES.map(n => <option key={n} value={String(n)}>{`${n}%`}</option>)}
-            </select>
-          </span>
+      <dl className="facts plan-facts">
+        {showBudget && (editable ? <>
+          <dt><label htmlFor={field}>{t.subs.share}</label></dt>
+          <dd>
+            <span className="select-wrap">
+              <select id={field} className="sel" aria-label={t.subs.shareLabel(subName(t, s))} value={s.budget === null ? '' : String(s.budget)} onChange={e => controls.setBudget(s, e.target.value ? Number(e.target.value) : null)}>
+                <option value="">{t.subs.shareAll}</option>
+                {SHARES.map(n => <option key={n} value={String(n)}>{`${n}%`}</option>)}
+              </select>
+            </span>
+          </dd>
         </> : <>
-          <span className="label">{t.subs.share}</span>
-          <span>{s.budget === null ? t.subs.shareAll : `${s.budget}%`}</span>
-        </>}
-      </div>
+          <dt>{t.subs.share}</dt>
+          <dd>{s.budget === null ? t.subs.shareAll : `${s.budget}%`}</dd>
+        </>)}
+        {editable || changesApi(s, me)
+          ? <PlanTurnLimit key={s.id} value={s.turnLimit ?? 4} save={limit => controls.setTurnLimit(s, limit)} />
+          : <><dt>{t.subs.turnLimit}</dt><dd>{s.turnLimit ?? 4}</dd></>}
+      </dl>
     </section>
   );
 }
@@ -478,8 +537,8 @@ function PlanFix(props: PlanProps) {
   return (
     <section className="blk blk-fix">
       {!c.note?.command && <p>{fixWords(t, s)}</p>}
-      {!c.note?.command && !s.connecting && s.owner.id === me.person.id && <PlanSteps sub={s} command={c.command} signing={Boolean(c.signing)} />}
-      <SubscriptionInstall sub={s} ownerId={me.person.id} command={c.command} onNew={() => c.newCommand(s)} />
+      <SubscriptionInstall sub={s} ownerId={me.person.id} command={c.command}
+        showSteps={!c.note?.command && !s.connecting && s.owner.id === me.person.id} signing={Boolean(c.signing)} onNew={() => c.newCommand(s)} />
       <SignInNote note={c.note} />
       <div className="machine-actions">{[signInAction(t, props), keyAction(t, props)].map(a => a && <ActionButton key={a.key} action={a} className="act" />)}<RemoveButtons {...props} /></div>
       <RemoveAsk sub={s} controls={c} />
@@ -502,7 +561,7 @@ function PlanWorking({ sub: s, me, controls, now }: PlanProps & { now: number })
       <h4>{t.cards.machinesOf}</h4>
       <PlanMachines sub={s} now={now} />
     </section>
-    {s.kind === 'personal' && <PlanSettings sub={s} me={me} controls={controls} />}
+    <PlanSettings sub={s} me={me} controls={controls} showBudget={s.kind === 'personal'} />
     <PlanFallbacks sub={s} plans={controls.plans} editable={s.owner.id === me.person.id || me.person.scopeKind === 'company' || changesApi(s, me)} onChange={list => controls.setFallbacks(s, list)} />
     <PlanFoot sub={s} me={me} controls={controls} />
   </>;
@@ -513,9 +572,12 @@ function SubscriptionDetails({ sub: s, me, controls, now }: PlanProps & { now: n
   const { language } = useLanguage();
   return (
     <CardFrame label={`${subName(t, s)}, ${s.owner.name}`} accent={s.isOrchestrator}
-      head={<CardHead mark={<ProviderMark provider={s.provider} protocol={s.api?.protocol} />} name={shortName(t, s)} sign={<KindSign kind={s.kind} />} under={s.isOrchestrator && t.subs.orchestrator} state={<SubscriptionStatus sub={s} now={now} />} line={stateLine(t, language, s, now)} />}
+      head={<CardHead mark={<ProviderMark provider={s.provider} protocol={s.api?.protocol} />} name={shortName(t, s)} sign={<KindSign kind={s.kind} />} under={s.isOrchestrator && t.subs.orchestrator} state={<SubscriptionStatus sub={s} />} line={stateLine(t, language, s, now)} />}
       extra={<PlanExtra sub={s} controls={controls} now={now} />}>
-      {needsFix(s, controls.note) ? <PlanFix sub={s} me={me} controls={controls} /> : <PlanWorking sub={s} me={me} controls={controls} now={now} />}
+      {needsFix(s, controls.note) ? <>
+        <PlanFix sub={s} me={me} controls={controls} />
+        <PlanSettings sub={s} me={me} controls={controls} showBudget={false} />
+      </> : <PlanWorking sub={s} me={me} controls={controls} now={now} />}
     </CardFrame>
   );
 }
@@ -647,6 +709,16 @@ export function Subscriptions({ me, onHome }: { me: Me; onHome?: () => void }) {
       setSubs(list => replaceSubscription(list, subscription, 'update'));
     });
 
+  const setTurnLimit = async (sub: SubView, turnLimit: number): Promise<boolean> => {
+    let kept = false;
+    await run(async () => {
+      const { subscription } = await api.patch<{ subscription: SubView }>(`/api/subscriptions/${sub.id}`, { turnLimit });
+      setSubs(list => replaceSubscription(list, subscription, 'update'));
+      kept = true;
+    });
+    return kept;
+  };
+
   const setFallbacks = (sub: SubView, fallbacks: PlanFallback[]) =>
     run(async () => {
       const { subscription } = await api.patch<{ subscription: SubView }>(`/api/subscriptions/${sub.id}`, { fallbacks });
@@ -717,7 +789,7 @@ export function Subscriptions({ me, onHome }: { me: Me; onHome?: () => void }) {
           name={s => subName(t, s)}
           initialSort={{ key: 'status', direction: 1 }}
           search={plansSearch(t, language)}
-          filters={subscriptionFilters(t, now, plans)}
+          filters={subscriptionFilters(t, plans)}
           card={s => <SubscriptionDetails sub={s} me={me} now={now} controls={{
             command: commands ? commandForPlan(commands, s, now) : undefined,
             test: tests[s.id], asking: confirm === s.id,
@@ -726,7 +798,7 @@ export function Subscriptions({ me, onHome }: { me: Me; onHome?: () => void }) {
             keying: keyFor === s.id,
             editing: editFor === s.id, setEditFor,
             saved: subscription => { setEditFor(null); setSubs(list => replaceSubscription(list, subscription, 'update')); }, places,
-            setBudget, setFallbacks, plans, runTest, makeOrchestrator, signIn, setKeyFor, newCommand, setConfirm, remove, endSignIn, stopSignIn, retryConnection, cancelConnection,
+            setBudget, setTurnLimit, setFallbacks, plans, runTest, makeOrchestrator, signIn, setKeyFor, newCommand, setConfirm, remove, endSignIn, stopSignIn, retryConnection, cancelConnection,
             done: () => { setKeyFor(null); void load(); },
           }} />}
         />

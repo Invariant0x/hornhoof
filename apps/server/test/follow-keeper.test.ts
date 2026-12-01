@@ -26,7 +26,7 @@ import { PEERS_FILE } from '../src/modules/keeper/worker.js';
 import { HOLD } from '../src/net/proxy.js';
 import { issueCertificate, makeAuthority, makeCrl } from '../src/modules/network/authority.js';
 import { renewedMessage } from '../src/modules/network/renewal.js';
-import { as, TEST_SECRET, until as untilState } from './helpers.js';
+import { as, createTestSql, TEST_SECRET, until as untilState } from './helpers.js';
 import { ask, company, folder, heldIn, HOST_ID, hostIdOf, MAC, prepareCompany, SLEEPER, worker, workerRound, type Company } from './worker-keeper-fixture.js';
 import { controlledTime, fetchApp, manualTime, registerStep, until } from './worker-keeper-time.js';
 
@@ -91,6 +91,17 @@ async function rounds(count: number, msEach = 1): Promise<void> {
     vi.setSystemTime(Date.now() + msEach - 1);
     await until(() => true);
   }
+}
+
+/* The rest of the cluster is empty. The promoted database has the release schema. */
+async function migratedCluster() {
+  const { sql } = await createTestSql();
+  const empty = emptyCluster();
+  return (database: string) => {
+    const stub = empty.sql(database);
+    return { ...stub, query: <R>(text: string, params?: unknown[]) =>
+      text.includes('AS stamp, hash') || text.includes('name, theme FROM public.companies') ? sql.query<R>(text, params) : stub.query<R>(text) };
+  };
 }
 
 /* A machine that joined, was given the data by the server, and whose keeper is started anew as one that follows: as its
@@ -303,9 +314,10 @@ describe('the keeper of a machine that keeps a copy', () => {
     const sub = { enabled: true, did: [] as string[] };
     let exits = 0;
     const f = await follower(c, {
+      sql: await migratedCluster(),
       taker: {
         copyReady: () => true,
-        subscription: { enabled: async () => sub.enabled, applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void ((sub.enabled = true), sub.did.push('enable')) },
+        subscription: { enabled: async () => sub.enabled, applied: async () => 'F/FFFFFFFF', applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void ((sub.enabled = true), sub.did.push('enable')) },
         exit: () => void (exits += 1),
       },
     });
@@ -396,8 +408,9 @@ describe('the keeper of a machine that keeps a copy', () => {
     const f = await follower(
       c,
       {
+        sql: await migratedCluster(),
         beatEveryMs: 20, clocks,
-        taker: { subscription: { enabled: async () => sub.enabled, applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void (sub.enabled = true) }, exit: () => void (exits += 1) },
+        taker: { subscription: { enabled: async () => sub.enabled, applied: async () => 'F/FFFFFFFF', applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void (sub.enabled = true) }, exit: () => void (exits += 1) },
         watcher: {
           everyMs: 20, ready: () => true,
           link: () => ({ name: 'acme', key: 'k'.repeat(32) }),

@@ -35,6 +35,7 @@ const publicRoutes = new Map([
   ['POST /api/feedback/inbound', "public feedback receiver, only on Hornhoof's own installation: a report of the strict shape, at most 16 KB with a shared ingress budget, which adds a signal to the inbox and does nothing else"],
 ]);
 const guards: { name: string; path: RegExp; rule: string }[] = [
+  { name: 'mcpOwner', path: /^\/api\/company\/mcp-servers(?:\/(?:preview|:name))?$/, rule: 'the signed-in company owner manages remote tool connections' },
   { name: 'requirePerson', path: /^\/api\//, rule: 'human session and company scope' },
   { name: 'agentFor', path: /^\/api\/agents\//, rule: 'human session and reachable agent' },
   { name: 'programFor', path: /^\/api\/agents\/:id\/terminal$/, rule: 'human session and the plan the program really runs on' },

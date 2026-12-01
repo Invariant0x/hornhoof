@@ -91,7 +91,7 @@ describe('the server closes a turn by the tag of its release', () => {
     expect((await f.db.select().from(waitNotices)).filter(n => n.dedupKey.startsWith(`turn_summary:${closed!.id}:`))).toHaveLength(1);
     await deliverWaitNotices(f.ctx);
     const cards = (await f.app.inject({ method: 'GET', url: '/api/wait-cards', ...as(f.ceoToken) })).json().cards;
-    expect(cards).toEqual([expect.objectContaining({ about: 'turn_summary', taskId: f.task.id, turn: { number: f.turn.number, version: 'v1.7.0' }, tag: null })]);
+    expect(cards).toEqual([expect.objectContaining({ about: 'turn_summary', taskId: f.task.id, turn: { number: f.turn.number, version: 'v1.7.0', department: { name: null, templateKey: 'development' } }, tag: null })]);
   });
 
   it('does nothing more on a tag it already closed a turn by', async () => {
@@ -141,7 +141,7 @@ describe('the server closes a turn by the tag of its release', () => {
     /* The CEO sees it among their cards. */
     await deliverWaitNotices(f.ctx);
     const cards = (await f.app.inject({ method: 'GET', url: '/api/wait-cards', ...as(f.ceoToken) })).json().cards;
-    expect(cards).toEqual([expect.objectContaining({ about: 'release_tag', taskId: f.task.id, number: f.task.number, turn: { number: f.turn.number, version: null }, tag: { version: 'v1.7.0', why: 'unrecorded' } })]);
+    expect(cards).toEqual([expect.objectContaining({ about: 'release_tag', taskId: f.task.id, number: f.task.number, turn: { number: f.turn.number, version: null, department: { name: null, templateKey: 'development' } }, tag: { version: 'v1.7.0', why: 'unrecorded' } })]);
   });
 
   /* A record never stands or falls by a run of Hornhoof's machines, or by what the repository's CI says as the tag is read: the host

@@ -109,7 +109,7 @@ describe("the company's notebook", () => {
     const [orchestrator] = await db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
     const [sub] = await db.select().from(subscriptions);
     await db.insert(jobs).values({ companyId: acme!.id, subscriptionId: sub!.id, agentId: orchestrator!.id, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken(TOKEN) });
-    const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`);
+    const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp?catalog=legacy`);
     const client = new Client({ name: 'test', version: '0.0.0' });
     await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
     onTestFinished(() => client.close());
@@ -238,6 +238,8 @@ describe("a department's notebook", () => {
     expect(now.text).toContain('## Department notebook');
     expect(now.text).toContain('[#1] Tests first.');
     const method = now.parts.find(p => p.id === 'hh-notebook')!.text;
+    expect(method).toContain('read it back before giving the person its note number');
+    expect(method).toContain('include the current rule in the task brief');
     expect(method).toMatch(/After compaction, read the relevant notebook with "notebook" rather than guessing/);
     expect(now.text).toContain(method);
     /* A note does not start its program again: it reads the notebook with its tool. */
@@ -271,7 +273,7 @@ describe("a department's notebook", () => {
       await db.insert(jobs).values({ companyId: acme.id, subscriptionId: sub!.id, agentId, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', toolTokenHash: hashToken(token) });
     const connect = async (token: string) => {
       const client = new Client({ name: 'test', version: '0.0.0' });
-      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp?catalog=legacy`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
       onTestFinished(() => client.close());
       type Result = { content: { text: string }[]; isError?: boolean };
       return { names: async () => (await client.listTools()).tools.map(t => t.name), call: async (name: string, args: Record<string, unknown> = {}) => (await client.callTool({ name, arguments: args })) as Result };

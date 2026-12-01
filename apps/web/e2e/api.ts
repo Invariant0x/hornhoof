@@ -50,7 +50,7 @@ export const TASKS: TaskLine[] = Array.from({ length: 30 }, (_, i) => ({
   echelons: taskRoute(),
   id: `t${i + 1}`, number: i + 1, title: `Checkout step ${i + 1}`,
   brief: 'Take card payments in the shop, refund them on request and show every payment on the order page with its state.',
-  status: 'working', department: DEV, product: null, assignee: BRUNO, turn: 3,
+  status: 'working', department: DEV, product: null, assignee: BRUNO, turn: 3, turnId: 'u3',
   parentId: null, waitsFor: [], createdAt: '2026-10-30T08:00:00.000Z', updatedAt: '2026-10-30T09:00:00.000Z',
 }));
 
@@ -113,6 +113,7 @@ const ROUTES: Record<string, unknown> = {
   /* No GitHub key is saved, so the orchestrator creates no repository. */
   '/api/repo-host': { host: null },
   '/api/google-sheets': { google: null },
+  '/api/company/mcp-servers': {servers:[], agents:[]},
   /* The company's saved sign-ins: none yet. Any person of the company reads them, and Settings asks to know whether to show
      Passwords. */
   '/api/vault': { entries: [] },

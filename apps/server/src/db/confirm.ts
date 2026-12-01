@@ -178,7 +178,7 @@ class TransactionLog {
   failed(err: unknown): void {
     if (this.limitTold || !this.open || !hasCode(err, LIMIT_ENDED_IT)) return;
     this.limitTold = true;
-    this.log(`The 5 s limit ended a transaction of ${this.open.route} after ${this.ranMs(this.open)} ms.`);
+    this.log(`The 15 s limit ended a transaction of ${this.open.route} after ${this.ranMs(this.open)} ms.`);
   }
 
   private ranMs(open: OpenTransaction): number {

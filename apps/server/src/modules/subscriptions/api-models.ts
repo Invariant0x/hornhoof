@@ -51,7 +51,7 @@ export function internalAddress(url: URL, allowed: readonly string[]): boolean {
 const resolveAll: Resolve = async host => (await resolveName(host, { all: true, verbatim: true })).map(entry => entry.address);
 
 /* A lookup that answers the addresses already checked, so a second answer of the name server cannot move the connection. */
-function pinned(addresses: string[]): LookupFunction {
+export function pinned(addresses: string[]): LookupFunction {
   const found = addresses.map(address => ({ address, family: isIP(address) }));
   return (_host, options, answer) => {
     if (options.all) return answer(null, found);

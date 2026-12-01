@@ -1,6 +1,6 @@
 import type { LeaseKind, LeaseSync, Term } from '../../db/net.js';
 import type { CommitSetting, LeaseStore } from './lease-store.js';
-import { lateTickMs, LEASE_MS, leaseValid, nextLeaseStep, type Clocks, type Held, type LeaseStep } from './lease.js';
+import { lateTickMs, LEASE_MS, leaseValid, nextLeaseStep, renewalTimeoutMs, type Clocks, type Held, type LeaseStep } from './lease.js';
 import type { Mode } from './state.js';
 import { reasonOf as messageOf } from './machine-keys.js';
 
@@ -95,6 +95,11 @@ export class LeaseHolder {
   standing(): { term: Term; kind: LeaseKind; until: number } | null {
     if (!this.held || !leaseValid(this.held, this.now())) return null;
     return { term: this.held.term, kind: this.held.kind, until: this.held.sent.wall + LEASE_MS };
+  }
+
+  /* Whether it still holds a lease it has not let go of, standing or run out: one that ran out is fenced at the next tick. */
+  holding(): boolean {
+    return this.held !== null;
   }
 
   /* Whether the last write of the lease failed for a full disk. */
@@ -214,9 +219,12 @@ export class LeaseHolder {
     }
   }
 
+  /* A renewal is waited for as long as the next tick can still come in time, so a commit that waits for a busy disk is
+     not given up for one more that waits as long. */
   private async renew(lease: LeaseStore, step: Extract<LeaseStep, { do: 'renew' }>, flag: LeaseSync): Promise<void> {
     const held = this.held!;
-    const renewed = await lease.renew(held.term, step.kind, new Date(step.sent.wall + LEASE_MS), step.endSessions, flag).catch((err: unknown) => {
+    const within = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
+    const renewed = await lease.renew(held.term, step.kind, new Date(step.sent.wall + LEASE_MS), step.endSessions, flag, within).catch((err: unknown) => {
       this.diskFull = isDiskFull(err);
       this.sayOnce('renew', `Could not renew the lease: ${messageOf(err)}.`);
       return false;

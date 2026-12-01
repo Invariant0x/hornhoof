@@ -47,6 +47,9 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   pending_wakes: skip('work'),
   sign_in_attempts: skip('people'),
   link_tls: skip('access'),
+  /* Keep the leader's current remote grants. Replaying an old side must not
+     re-enable a disconnected endpoint or merge fields of two sealed grants. */
+  company_mcp_servers: skip('access'),
   wait_notices: skip('work'),
   harness_builds: skip('machines'),
   harness_products: skip('machines'),
@@ -55,6 +58,9 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   ...each(['program_instances', 'program_deliveries', 'program_operator_cases', 'program_operator_signals'], skip('work')),
   /* An answer a bot still owed when its database was set aside is not sent later, out of its time. */
   telegram_replies: skip('work'),
+  /* Peer and uploaded databases do not own the leader's bot queue. A kept restore reconciles it with the polling
+     position in its own step, so old input cannot be copied as ordinary rows. */
+  telegram_incoming: skip('work'),
   /* The leader keeps its own last observation of each chat's language. */
   telegram_chat_languages: skip('work'),
   /* What an assistant was told, and what is still being collected for it, is the feed of the database that leads: its
@@ -117,6 +123,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 
   machines: rows('machines', { hereOnly: ['computer_closed'] }),
   computer_runs: rows('machines'),
+  machine_departments: rows('machines'),
 
   ...each(['requests', 'task_waits'], rows('protected', { task: 'task_id' })),
   ...each(['request_internal', 'proposals', 'approval_policies', 'wait_policies'], rows('protected')),
@@ -131,7 +138,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   tasks: rows('work', { number: ['company_id'], task: 'id' }),
   goals: rows('work', { number: ['company_id'] }),
   ...each(['pipelines', 'pipeline_stages'], rows('work')),
-  turns: rows('work', { number: ['company_id'], task: 'task_id' }),
+  turns: rows('work', { number: ['company_id', 'department_id'], task: 'task_id' }),
   test_runs: rows('work', { number: ['company_id'], task: 'task_id' }),
   notebook_notes: rows('work', { number: ['company_id', 'department_id'] }),
   ...each(['jobs', 'attachments', 'task_routes', 'one_shot_calls'], rows('work', { task: 'task_id' })),

@@ -1,17 +1,32 @@
 import { useState } from 'react';
-import { errorText, useLanguage, useT, type Messages } from '../i18n';
+import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n';
 import { sawCard } from '../tasks';
 import type { WaitCard } from '../types';
 import { clock } from './subscription';
 
-/* What a card is called, and what it says in the person's language, from what Hornhoof kept of it. */
-export function cardWords(t: Messages, card: WaitCard): { title: string; text: string } {
+type CardWords = { title: string; text: string };
+
+/* The words of a card about a turn, its release tag or what came of it; none for a card about a task. */
+function turnWords(t: Messages, { about, turn, tag }: WaitCard): CardWords | null {
+  if (!turn) return null;
+  const words = t.tasks.cards;
+  const department = turn.department ? deptLabel(t, turn.department) : null;
+  if (about === 'release_tag' && tag) return { title: words.tagTitle, text: words.tag(tag.version, turn.number, tag.why, department) };
+  if (about === 'turn_summary') return { title: words.summaryTitle(turn.number, department), text: words.summary(turn.number, turn.version, t.tracker.side.turns, department) };
+  return null;
+}
+
+/* The words of a card about a task: a goal at risk, a task still open, or one that waits too long. */
+function taskWords(t: Messages, card: WaitCard): CardWords {
   const words = t.tasks.cards, number = card.number ?? 0;
-  if (card.about === 'release_tag' && card.tag && card.turn) return { title: words.tagTitle, text: words.tag(card.tag.version, card.turn.number, card.tag.why) };
-  if (card.about === 'turn_summary' && card.turn) return { title: words.summaryTitle(card.turn.number), text: words.summary(card.turn.number, card.turn.version, t.tracker.side.turns) };
   if (card.about === 'goal_risk') return { title: words.goalTitle, text: words.goal(number) };
   if (card.about === 'final_review') return { title: words.stillOpenTitle, text: words.stillOpen(number) };
   return { title: words.lateTitle, text: words.late(number, card.kind ? words.waitsFor[card.kind] : null) };
+}
+
+/* What a card is called, and what it says in the person's language, from what Hornhoof kept of it. */
+export function cardWords(t: Messages, card: WaitCard): CardWords {
+  return turnWords(t, card) ?? taskWords(t, card);
 }
 
 /* One card: what it is about, when it came, the task it is on and that the person saw it. */

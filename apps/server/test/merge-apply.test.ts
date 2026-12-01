@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Ctx } from '../src/app.js';
 import type { Db } from '../src/db/client.js';
 import {
-  agentChanges, agentEvents, agents, attachments, companies, computerRuns, departments, jobs, machineAccess, machines, mapReturns, nodes, notebookNotes, people, personAccess, programInstances,
+  agentChanges, agentEvents, agents, attachments, companies, companyMcpServers, computerRuns, departments, jobs, machineAccess, machines, mapReturns, nodes, notebookNotes, people, personAccess, programInstances,
   programOperatorCases, sessions, subscriptions, taskEvents, tasks, teams, testParts, testRuns, turns, worldLayouts,
 } from '../src/db/schema.js';
 import { idOnly, only } from '../src/db/selections.js';
@@ -368,12 +368,13 @@ describe('a merge applied', () => {
     const s = await stand();
     const [sales] = await s.db.insert(departments).values({ ...s.on, name: 'Sales', roleCode: 'SAL' }).returning();
     const fork = await s.sides.fork();
-    /* Each department runs turns of its own: Development's is open here, and Sales opened one there. */
-    const [there] = await fork.db.insert(turns).values({ ...s.on, departmentId: sales!.id, number: 2, goal: 'Sell', status: 'open' }).returning();
+    /* Each department runs turns of its own and numbers them itself: Development's turn 1 is open here, and Sales opened its
+       turn 1 there. */
+    const [there] = await fork.db.insert(turns).values({ ...s.on, departmentId: sales!.id, number: 1, goal: 'Sell', status: 'open' }).returning();
     const task = await s.task(fork.db, 3, 'A sale', { departmentId: sales!.id, turnId: there!.id });
     const { id, result } = await s.merge(fork);
     expect(result.counts).toMatchObject({ added: 2, conflicts: 0 });
-    expect((await s.db.select().from(turns).where(eq(turns.id, there!.id)))[0]).toMatchObject({ status: 'open', departmentId: sales!.id, closedAt: null });
+    expect((await s.db.select().from(turns).where(eq(turns.id, there!.id)))[0]).toMatchObject({ status: 'open', number: 1, departmentId: sales!.id, closedAt: null });
     expect((await s.db.select().from(tasks).where(eq(tasks.id, task.id)))[0]).toMatchObject({ turnId: there!.id });
     expect((await s.db.select().from(turns).where(eq(turns.status, 'open'))).map(found => found.id).sort()).toEqual([s.turn.id, there!.id].sort());
     expect(await s.checked(fork, id)).toEqual({ ok: true, missing: [] });
@@ -790,6 +791,15 @@ describe('a merge applied', () => {
         expect(await s.checked(fork, id)).toEqual({ ok: false, missing: [{ table: 'tasks', key: { id: s.one.id } }] });
       }
     }
+  });
+
+  it('keeps a disconnected MCP server out of the company when another database still grants it', async () => {
+    const s = await stand();
+    const fork = await s.sides.fork();
+    await fork.db.insert(companyMcpServers).values({ ...s.on, name: 'old-service', url: 'https://orders.example/mcp', agentIds: [], operations: {}, grantEnc: 'old-sealed-record' });
+    const { id } = await s.merge(fork, { kept: true });
+    expect(await s.db.select().from(companyMcpServers)).toEqual([]);
+    expect(await s.checked(fork, id)).toEqual({ ok: true, missing: [] });
   });
 
   it('never adds sessions after a restore', async () => {

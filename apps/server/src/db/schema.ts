@@ -90,8 +90,8 @@ export const companies = pgTable('companies', {
   /* The ready-made template the CEO started from, so the orchestrator's greeting knows it. Null when the CEO started empty. */
   template: text('template', { enum: COMPANY_TEMPLATE_KEYS }),
   singleton: boolean('singleton').notNull().default(true).unique(),
-  /* Task and turn numbers the company gave before their rows were removed by hand: new ones go on after them, so a branch
-     task-N or turn-N never names two pieces of work. */
+  /* Task numbers the company gave before their rows were removed by hand: new ones go on after them, so a branch task-N
+     never names two pieces of work. The turn floor is read no more, as each department numbers its own turns. */
   taskNumbersUsed: integer('task_numbers_used').notNull().default(0),
   turnNumbersUsed: integer('turn_numbers_used').notNull().default(0),
   /* A company from before the tracker gets its open tasks' responsible people and a product manager in each department
@@ -101,6 +101,14 @@ export const companies = pgTable('companies', {
   theme: text('theme').notNull().default('cyberpunk'),
   createdAt: createdAt(),
 });
+
+/* Only the company owner connects a remote service and grants its operations to agents. */
+export const companyMcpServers = pgTable('company_mcp_servers', {
+  id: id(), companyId: companyId(), name: text('name').notNull(), url: text('url').notNull(),
+  grantEnc: text('grant_enc').notNull(), agentIds: uuid('agent_ids').array().notNull(),
+  operations: jsonb('operations').$type<Record<string, 'read' | 'change'>>().notNull(),
+  revision: uuid('revision').notNull().defaultRandom(),
+}, t => [unique('company_mcp_server_name').on(t.companyId, t.name)]);
 
 /* company: the person reaches the whole company. listed: the departments and teams in person_access. */
 export const SCOPE_KINDS = ['company', 'listed'] as const;
@@ -563,6 +571,19 @@ export const machines = pgTable(
   ],
 );
 
+/* The departments a machine works for, as its owner or the CEO ticked them on its card: the files of their tasks are kept
+   there first, and their employees' turns go to their plans' nodes there. A machine works for the parts of each too. */
+export const machineDepartments = pgTable(
+  'machine_departments',
+  {
+    machineId: uuid('machine_id').notNull().references(() => machines.id, { onDelete: 'cascade' }),
+    departmentId: uuid('department_id').notNull().references(() => departments.id, { onDelete: 'cascade' }),
+    companyId: companyId(),
+    createdAt: createdAt(),
+  },
+  t => [primaryKey({ columns: [t.machineId, t.departmentId] }), index('machine_departments_department').on(t.departmentId)],
+);
+
 /* A one-time code inside an install command. Only its hash is stored. No subscriptions: the machine joins alone. A code
    made for one machine works only there. */
 export const nodeCodes = pgTable('node_codes', {
@@ -583,6 +604,10 @@ export const nodeCodes = pgTable('node_codes', {
 }, t => [index('node_codes_active_owner').on(t.personId).where(sql`${t.usedAt} is null`)]);
 
 /* needs_setup: signed in, but its program waits for a first setup only the plan's owner may pass on the machine. */
+export const MIN_SUBSCRIPTION_TURNS = 1;
+export const MAX_SUBSCRIPTION_TURNS = 5;
+export const DEFAULT_SUBSCRIPTION_TURNS = 4;
+
 export const SUBSCRIPTION_STATUSES = ['waiting_machine', 'needs_login', 'needs_setup', 'ready'] as const;
 
 export const subscriptions = pgTable(
@@ -609,6 +634,7 @@ export const subscriptions = pgTable(
     /* The share of each limit window, in percent, that task turns may use; past it they wait for the window to start
        over while people's own messages still go. Null: the whole limit. */
     budget: integer('budget'),
+    turnLimit: integer('turn_limit').notNull().default(DEFAULT_SUBSCRIPTION_TURNS),
     /* The models its node says it can run; null until a node reports them. An API connection's are the ones it was given. */
     models: jsonb('models').$type<ModelOption[]>(),
     /* The plans its employees go on to, in this order, when it reaches its limit or the share set for tasks, each with the
@@ -625,7 +651,10 @@ export const subscriptions = pgTable(
     removedAt: timestamp('removed_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  t => [index('subscriptions_owner_person_id').on(t.ownerPersonId)],
+  t => [
+    index('subscriptions_owner_person_id').on(t.ownerPersonId),
+    check('subscriptions_turn_limit_range', sql`${t.turnLimit} between 1 and 5`),
+  ],
 );
 
 /* One plan a plan's employees go on to at its limit: model null runs the one their role asks for there. */
@@ -890,6 +919,8 @@ export const jobs = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   t => [index('jobs_subscription_id').on(t.subscriptionId), index('jobs_task_id').on(t.taskId), index('jobs_agent_id_status').on(t.agentId, t.status),
+    index('jobs_subscription_running_turns').on(t.subscriptionId, t.nodeId, t.builtinMachine)
+      .where(sql`${t.kind} = 'conversation' and ${t.status} = 'running'`),
     /* What the quiet check of a department asks of its conversations (whether one runs, when the last one ended), answered from the index alone. */
     index('jobs_conversation_activity').on(t.agentId, t.companyId, t.status, t.startedAt, t.finishedAt).where(sql`${t.kind} = 'conversation'`),
     index('jobs_agent_conversation_ended').on(t.companyId, t.agentId, sql`coalesce(${t.finishedAt}, ${t.createdAt})`, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} in ('done', 'failed')`),
@@ -1019,6 +1050,8 @@ export const agentEvents = pgTable(
     createdAt: createdAt(),
   },
   t => [
+    index('agent_events_visible_history').on(t.agentId, t.seq).where(sql`data->>'operatorEvidenceId' is null`),
+    index('agent_events_chat_receipt').on(sql`(data->>'chatReceipt')`).where(sql`data->>'chatReceipt' is not null`),
     index('agent_events_agent_id_seq').on(t.agentId, t.seq), index('agent_events_job_id').on(t.jobId),
     index('agent_events_program_history').on(t.jobId, t.createdAt).where(sql`${t.kind} in ('program', 'failed')`),
     index('agent_events_silent_job').on(sql`(${t.data}->>'silentJob')`).where(sql`${t.kind} = 'message' and ${t.data} ? 'silentJob'`),
@@ -1063,6 +1096,24 @@ export const telegramChatLanguages = pgTable(
 
 /* A person's message that came through a bot, whose answer goes back to their chat: the turn it went into, the events
    already handled, and the language the bot speaks to them in. */
+/* The next Telegram poll may acknowledge an update once its encrypted input is on disk. */
+export const telegramIncoming = pgTable(
+  'telegram_incoming',
+  {
+    id: id(),
+    botId: uuid('bot_id').notNull().references(() => telegramBots.id, { onDelete: 'cascade' }),
+    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    chatId: bigint('chat_id', { mode: 'number' }).notNull(),
+    payloadEnc: text('payload_enc').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [
+    unique('telegram_incoming_update').on(t.botId, t.updateId),
+    index('telegram_incoming_chat_order').on(t.botId, t.chatId, t.updateId),
+  ],
+);
+
 export const telegramReplies = pgTable(
   'telegram_replies',
   {
@@ -1104,7 +1155,7 @@ export const proposals = pgTable('proposals', {
 ]);
 
 /* A release of one top-level department: its open turn gathers the results accepted into its branch turn-<number>, and the
-   tag of its recorded release closes it. Each department has one open at a time, numbered across the company. */
+   tag of its recorded release closes it. Each department has one open at a time and numbers its turns itself. */
 export const TURN_STATUSES = ['open', 'closed'] as const;
 /* id is the message's agent event; words kept before it was recorded have none. */
 export type TurnMessage = { id?: string; by: string; text: string; at: string };
@@ -1144,7 +1195,7 @@ export const turns = pgTable(
     closedBecause: text('closed_because'),
   },
   t => [
-    unique('turns_company_number').on(t.companyId, t.number),
+    unique('turns_department_number').on(t.companyId, t.departmentId, t.number),
     unique('turns_company_id').on(t.companyId, t.id),
     uniqueIndex('turns_one_open').on(t.companyId, t.departmentId).where(sql`status = 'open'`),
     check('turns_department', sql`${t.status} = 'closed' OR ${t.departmentId} IS NOT NULL`),
@@ -1284,6 +1335,8 @@ export const tasks = pgTable(
     goalId: uuid('goal_id').references((): AnyPgColumn => goals.id),
     /* The person who answers for it, named when it is made: it changes attention, counts and filters, never rights. */
     responsiblePersonId: uuid('responsible_person_id').references(() => people.id),
+    /* A department head who answers for it instead of a person: the task's questions go to it, not to people. */
+    responsibleAgentId: uuid('responsible_agent_id').references(() => agents.id),
     /* The person whose request started the tree this task is in, inherited down the tree and empty for work agents started themselves:
        the person's list of what they asked for. responsible_person_id is who decides. */
     askedByPersonId: uuid('asked_by_person_id').references(() => people.id),
@@ -1310,6 +1363,7 @@ export const tasks = pgTable(
     unique('tasks_company_number').on(t.companyId, t.number),
     index('tasks_goal_id').on(t.goalId),
     index('tasks_responsible').on(t.responsiblePersonId),
+    check('tasks_one_responsible', sql`${t.responsiblePersonId} IS NULL OR ${t.responsibleAgentId} IS NULL`),
     index('tasks_asked_by').on(t.askedByPersonId),
     index('tasks_queued').on(t.departmentId, t.queuedAt),
     check('tasks_subtask_reason_known', sql`${t.subtaskReason} is null or ${t.subtaskReason} in ('independent_result', 'other_owner', 'parallel_block')`),
@@ -1396,7 +1450,10 @@ export const taskEvents = pgTable(
     data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
   },
-  t => [index('task_events_task_id').on(t.taskId)],
+  t => [
+    index('task_events_task_id').on(t.taskId),
+    index('task_events_company_rework').on(t.companyId, t.createdAt, t.taskId).where(sql`kind = 'submitted' and data->'candidate'->>'parentId' is not null`),
+  ],
 );
 
 export const GOAL_STATUSES = ['active', 'reached', 'dropped'] as const;

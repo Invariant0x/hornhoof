@@ -1,7 +1,8 @@
-import { Fragment, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { sayIf } from '@hornhoof/protocol';
 import { useLanguage, useT, type Language } from '../i18n';
 import type { Department, DepartmentTree, TreeAgent } from '../types';
+import { Facts } from '../ui/Cards';
 import { ProviderMark } from '../ui/icons';
 import { TaskFindings, WorkflowStages } from '../ui/TaskWorkflow';
 import { AgentState } from '../ui/AgentState';
@@ -21,19 +22,6 @@ export function TreeWho({ agent, department }: { agent: TreeAgent; department: D
   );
 }
 
-function Details({ pairs }: { pairs: [string, ReactNode][] }) {
-  return (
-    <dl>
-      {pairs.map(([name, value]) => (
-        <Fragment key={name}>
-          <dt>{name}</dt>
-          <dd>{value}</dd>
-        </Fragment>
-      ))}
-    </dl>
-  );
-}
-
 function TurnCard({ tree, department }: Pick<Props, 'tree' | 'department'>) {
   const L = useT().dept.tree, turn = tree.turn!;
   const pairs: [string, ReactNode][] = [
@@ -43,7 +31,7 @@ function TurnCard({ tree, department }: Pick<Props, 'tree' | 'department'>) {
   return (
     <>
       <h4>{turn.branch}</h4>
-      <Details pairs={pairs} />
+      <Facts items={pairs} />
       <p className="say">{L.turnSay(turn.number, treeClock(turn.startedAt), trunkBranch(department))}</p>
     </>
   );
@@ -52,13 +40,11 @@ function TurnCard({ tree, department }: Pick<Props, 'tree' | 'department'>) {
 function LaneDescription({ agent, tree, department, line }: { agent: TreeAgent; tree: DepartmentTree; department: Department; line?: DepartmentTree['lines'][number] }) {
   const L = useT().dept.tree, external = line?.externalWait;
   if (external && external.until > tree.now) {
-    const text = taskWaitText(useT(), external, treeClock(external.until));
-    return <span className="ast calm" title={text}>{text}</span>;
+    return <span className="now-line calm">{taskWaitText(useT(), external, treeClock(external.until))}</span>;
   }
   const wait = tree.waiting?.find(w => w.agent.id === agent.id);
-  if (!wait) return <AgentState agent={department.employees.find(e => e.id === agent.id)} serverNow={tree.now} />;
-  const text = L.waitingFor(wait.waitsForAgent.name, treeClock(wait.from));
-  return <span className="ast calm" title={text}>{text}</span>;
+  if (!wait) return <AgentState agent={department.employees.find(e => e.id === agent.id)} serverNow={tree.now} plain />;
+  return <span className="now-line calm">{L.waitingFor(wait.waitsForAgent.name, treeClock(wait.from))}</span>;
 }
 
 function rowTitle(row: Pick<TreeRow, 'line' | 'activity'>, L: ReturnType<typeof useT>['dept']['tree']): string {
@@ -73,9 +59,10 @@ function LaneTask({ row, onOpenTask }: { row: Pick<TreeRow, 'line' | 'activity'>
   return <button type="button" className="linkish" onClick={() => onOpenTask(taskId)}>{number !== undefined && `#${number}`} {rowTitle(row, L)}</button>;
 }
 
-function LaneRole({ employee, language }: { employee: Department['employees'][number] | undefined; language: Language }) {
+/* The lane's role, unless it says no more than the name. */
+function laneRole(employee: Department['employees'][number] | undefined, language: Language): string | null {
   const role = sayIf(employee?.title, language);
-  return role && role !== employee?.name ? <p className="say">{role}</p> : null;
+  return role && role !== employee?.name ? role : null;
 }
 
 function workflowOwner(id: string, department: Department, tree: DepartmentTree): string {
@@ -87,15 +74,17 @@ function LaneCard({ tree, department, pick, onOpenTask, onClose }: Props) {
   const row = lanesOf(tree).find(r => r.agent?.id === pick.agentId);
   if (!row?.agent) return null;
   const employee = department.employees.find(e => e.id === row.agent!.id);
+  const role = laneRole(employee, language);
+  /* Role, task and what the agent does now stand in one label and value grid, as on the other cards. */
   const pairs: [string, ReactNode][] = [
+    ...(role ? [[L.cRole, role] as [string, ReactNode]] : []),
     [L.cTask, <LaneTask row={row} onOpenTask={onOpenTask} />],
     [L.cNow, <LaneDescription agent={row.agent} tree={tree} department={department} line={row.line} />],
   ];
   return (
     <>
       <h4><button type="button" className="linkish name-link" onClick={() => { openAgent(row.agent!.id); onClose?.(); }}><TreeWho agent={row.agent!} department={department} /></button></h4>
-      <LaneRole employee={employee} language={language} />
-      <Details pairs={pairs} />
+      <Facts items={pairs} />
       {row.line && <>
         <WorkflowStages workflow={row.line.echelons} resolveOwner={id => workflowOwner(id, department, tree)}
           departmentTask={{ number: row.line.number, calls: department.calls }} />
