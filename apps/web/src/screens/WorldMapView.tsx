@@ -8,7 +8,6 @@ import type { WorldLiveSnapshot } from '@hornhoof/protocol/world';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useLanguage, useT } from '../i18n';
-import { useStream } from '../live';
 import type { Department, Me, Org } from '../types';
 import { AgentState } from '../ui/AgentState';
 import { Bar, percent } from '../ui/Bar';
@@ -38,6 +37,7 @@ import { useShellTop } from '../ui/shellBars';
 import { orchestratorStatus, useMapRoom } from './Map';
 import { clock } from './Subscriptions';
 import { WorldLoadingScreen, type WorldLoadProgress } from './WorldLoadingScreen';
+import { useWorldState } from './world-state';
 import { WorldSideCards, type WorldSelection } from './WorldSideCards';
 
 export type WorldMapViewProps = Readonly<{
@@ -123,7 +123,7 @@ export function WorldMapView({
   const company = me.person.scopeKind === 'company';
 
   const fallbackSnapshot = useMemo(() => snapshotFromOrg(org), [org]);
-  const [serverSnapshot, setServerSnapshot] = useState<WorldLiveSnapshot | null>(null);
+  const [serverSnapshot, fetchWorldState] = useWorldState(org);
   const snapshot = serverSnapshot ?? fallbackSnapshot;
 
   const [zoom, setZoom] = useState<number>(1.0);
@@ -160,30 +160,6 @@ export function WorldMapView({
   const onOpenOrchestratorRef = useRef(onOpenOrchestrator);
   onOpenOrchestratorRef.current = onOpenOrchestrator;
   const wakeGateRef = useRef<HumanWakeGate>(new HumanWakeGate());
-
-  /* Load authoritative read-only world snapshot from /api/world/state and keep it fresh via SSE. */
-  const fetchWorldState = useCallback(() => {
-    void api
-      .get<WorldLiveSnapshot>('/api/world/state')
-      .then(data => {
-        if (data && data.company && Array.isArray(data.departments)) {
-          setServerSnapshot(data);
-        }
-      })
-      .catch(() => {
-        /* Falls back cleanly to snapshotFromOrg(org) in offline or minimal mock setups. */
-      });
-  }, []);
-
-  useEffect(() => {
-    fetchWorldState();
-  }, [fetchWorldState, org.company.id, org.departments.length, org.agents.total, org.agents.working]);
-
-  useStream(msg => {
-    if (msg.type === 'org' || msg.type === 'company_theme') {
-      fetchWorldState();
-    }
-  });
 
   /* Map any clicked building cleanly to its entity side card or Department Mode. */
   const selectBuilding = useCallback(

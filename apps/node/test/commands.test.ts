@@ -502,6 +502,22 @@ describe('run on a machine without a plan', () => {
   });
 });
 
+describe('run on a node that shares a network with the front of its computer', () => {
+  it('connects to the front the installer names, and keeps the address it joined through', async () => {
+    const server = await fakeServer();
+    const joined = 'http://127.0.0.1:1';
+    await run(['set-key'], `${joined} node-1 machine ${KEY}\n`);
+    vi.stubEnv('HORNHOOF_FRONT_URL', server.url);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    const node = await command(['run'], io().io);
+    if (typeof node === 'number') throw new Error(`run ended with ${node}`);
+    onTestFinished(() => node.stop());
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+    expect(server.headers[0]).toBe(`Bearer ${KEY}`);
+    expect(readState(data)!.server).toBe(joined);
+  });
+});
+
 describe('unknown commands', () => {
   it('lists the commands', async () => {
     const res = await run(['dance']);

@@ -1052,7 +1052,7 @@ const loginDecisions = decisions([{
 it('keeps a question action with its title and wait in Turns', async () => {
   const user = userEvent.setup();
   shell('/tasks?show=turns', {
-    'GET /api/tasks?status=all': [200, { tasks: [{ ...LOGIN, turn: TURN.number }, { ...PAY, turn: TURN.number }] }],
+    'GET /api/tasks?status=all': [200, { tasks: [{ ...LOGIN, turn: TURN.number, turnId: TURN.id }, { ...PAY, turn: TURN.number, turnId: TURN.id }] }],
     'GET /api/turns': [200, { turns: [TURN] }],
     'GET /api/tasks/t24': [200, { task: detail(LOGIN) }],
     'GET /api/requests': [200, loginDecisions],

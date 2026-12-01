@@ -259,7 +259,10 @@ describe('the report', () => {
     expect(dev.department?.department.id).toBe(c.dev.id);
     expect(dev).not.toHaveProperty('whole');
     expect(dev).not.toHaveProperty('departments');
+    /* Design's own turn 7 holds no task; sales has no turn 7, whatever development numbered so. */
+    await c.turn(7, 'closed', 0, 120, 'Design seven', other!.id);
     expect((await departmentPipeline(c.db, c.companyId, other!.id, 7)).department).toBeNull();
+    await expect(departmentPipeline(c.db, c.companyId, c.sales.id, 7)).rejects.toMatchObject({ status: 404 });
   });
 
   it('leaves another company out', async () => {
@@ -284,6 +287,8 @@ describe('who reads the report', () => {
   it('gives the numbers of a whole department to everyone of the company, as the CEO reads them, whatever they reach', async () => {
     const c = await company();
     await closedTurn(c);
+    const salesSeven = await c.turn(7, 'closed', 0, 120, 'Sales seven', c.sales.id);
+    await c.task(salesSeven.id, 60, { departmentId: c.sales.id, executorAgentId: c.sam.id, assigneeAgentId: c.sam.id });
     const [product] = await c.db.insert(departments).values({ companyId: c.companyId, name: 'Shop', parentId: c.dev.id, roleCode: 'DEV', position: 1 }).returning();
     const people = [
       await invitePerson(c.app, c.ceoToken, { name: 'Lena', email: 'lena@acme.example', access: { departments: [c.sales.id] } }),
