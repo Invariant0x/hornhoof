@@ -43,7 +43,7 @@ async function stand() {
   };
   const keeper = (copies: KeeperCopy[], at = NOW) => writeKeeperState(control, { mode: 'lead', at: at.toISOString(), link: null, copies });
   const lineOf = async (id: string) => (await dataViews(app.ctx, NOW)).get(id)?.copy;
-  return { app, db, acme: acme!, owner: owner!, leader, copy, keeper, lineOf, slots };
+  return { app, db, acme: acme!, owner: owner!, leader, control, copy, keeper, lineOf, slots };
 }
 
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
@@ -139,6 +139,20 @@ describe("what the Machines tab says of the company's data", () => {
     expect(views.get(phone!.id)).toEqual({ number: null, why: null, pin: null, unfit: { why: 'phone' }, copy: null, leftAt: null, led: null });
     expect(views.get(small!.id)).toEqual({ number: null, why: null, pin: null, unfit: null, copy: null, leftAt: null, led: null });
     expect(views.get(left!.id)).toMatchObject({ number: null, copy: null, leftAt: ago(86_400_000).toISOString() });
+  });
+
+  it('says the company server could not load what a machine gave back, why in a word of its own, and since when, as its keeper says it', async () => {
+    const s = await stand();
+    const gave = await s.copy('m-gave', { role: 'worker', uploadState: 'waiting', serverOrder: null });
+    const other = await s.copy('m-other', { role: 'worker', uploadState: 'waiting', serverOrder: null });
+    const since = ago(600_000).toISOString();
+    const word = (at: Date) => writeKeeperState(s.control, { mode: 'lead', at: at.toISOString(), link: null, uploads: [{ machine: '1'.repeat(64), why: 'schema', since }] });
+    word(NOW);
+    const views = await dataViews(s.app.ctx, NOW);
+    expect([views.get(gave.id)?.upload, views.get(other.id)?.upload, views.get(s.leader.id)?.upload]).toEqual([{ why: 'schema', since }, undefined, undefined]);
+    /* A keeper that stopped speaking is not taken at its word. */
+    word(ago(60_000));
+    expect((await dataViews(s.app.ctx, NOW)).get(gave.id)?.upload).toBeUndefined();
   });
 
   it('says why a machine that holds the data has no place', async () => {

@@ -96,9 +96,14 @@ export type CopyReport = {
    its wipe. lastAttempt: the attempt the machine's row names its copy by; null where it never kept one. leader: the
    network id of the leader whose view this is. join: the slot that leader made for this machine when it took the
    server in a planned switch, for a copy that held everything the leader before had written; none else. applied: how
-   far a handover from this machine applied its log on the server. A leader of a build before names none of the last three. */
+   far a handover from this machine applied its log on the server. A leader of a build before names none of the last three.
+   uploadWhy: why a machine that owes an upload stopped holding the data: its owner sees the whole company no more, or the
+   ranking gave its copy to other machines; a leader of a build before names none. */
+export const UPLOAD_WHYS = ['scope', 'ranked'] as const;
+export type UploadWhy = (typeof UPLOAD_WHYS)[number];
 export type CopyOrder = {
   slot: 'ok' | 'lost' | 'missing' | null; leaderSize: number | null; migrations: number | null; old: 'waiting' | 'merged' | 'done' | null; upload: 'waiting' | 'received' | 'wipe' | null;
+  uploadWhy?: UploadWhy;
   lastAttempt: number | null;
   leader?: string;
   join?: string | null;

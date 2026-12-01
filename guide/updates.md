@@ -76,6 +76,17 @@ To take the link back, on a build that has public links:
    docker compose exec -T app node apps/server/dist/cli.js link <name> < key-file
    ```
 
+## What if a part of Hornhoof stops?
+
+The updater looks after the services of the install: front, the keeper, the app, the database and the built-in node. One that stands stopped for two minutes, or keeps restarting or stays unhealthy for five minutes (the database for half an hour), is started again. The database is the one it never starts once it stands stopped: whoever stopped it may be copying or moving its files, and a database started on files half copied is broken. Operations hears of it, and whoever stopped it starts it again. The updater writes that in its log, and Operations hears of it. When three restarts do not hold, it tries once an hour and says so.
+
+It leaves alone only what it stops itself, as during an update or a restore of a backup, and what is written down as stopped until a time. A service other than the database that anyone else stops, by hand or by a command on the computer, is started again; while such a command still runs, the app waits for its end. To keep a service stopped, write it down first, next to `compose.yaml`, with the time it ends in seconds since 1970, a week ahead at most. The company hears that it is held, and until when; at that time it is started again. A line with a later time, or one that cannot be read, holds nothing. For an hour:
+
+```sh
+echo "app $(($(date +%s) + 3600))" >> stopped-services
+docker compose stop app
+```
+
 ## What if the updater restarts in the middle?
 
 An updater that restarts in the middle of an update goes on with it.

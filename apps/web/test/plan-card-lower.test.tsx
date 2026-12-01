@@ -53,12 +53,12 @@ describe("a working plan's card, lower part", () => {
     expect([...grid.children].map(c => c.tagName)).toEqual(['DT', 'DD', 'DT', 'DD']);
     const [shareName, shareValue, limitName, limitValue] = [...grid.children] as HTMLElement[];
     const share = within(grid).getByRole('combobox', { name: 'Share of Claude for tasks' });
-    const limit = within(grid).getByRole('spinbutton', { name: 'Concurrent turns per machine' });
+    const limit = within(grid).getByRole('spinbutton', { name: 'Department turns per machine' });
     const save = within(grid).getByRole('button', { name: 'Save' });
     expect(shareName!.querySelector('label')).toHaveTextContent('Tasks may use');
     expect(shareName!.querySelector('label')).toHaveAttribute('for', share.id);
     expect(shareValue).toContainElement(share);
-    expect(limitName!.querySelector('label')).toHaveTextContent('Concurrent turns per machine');
+    expect(limitName!.querySelector('label')).toHaveTextContent('Department turns per machine');
     expect(limitName!.querySelector('label')).toHaveAttribute('for', limit.id);
     expect(limitValue).toContainElement(limit);
     /* Save is the number's neighbour in one form, its row of the value column, and what is wrong comes after both. */

@@ -342,6 +342,8 @@ export class Keeper {
   private doors: http.Server[] = [];
   /* A word that cannot be written is said once in the log, not once a second. */
   private wordFails = false;
+  /* What takes the uploads of machines that stopped holding the data, once the peer link is up. */
+  private uploadTaker: UploadTaker | null = null;
   private readonly listener: LinkListener;
   private tunnel: TunnelKeeper | null = null;
   /* What keeper.json says the listener holds. Null until the first read of the link. */
@@ -405,8 +407,9 @@ export class Keeper {
       ? new Reentry({
           self: opts.config.machineId ?? '',
           needed: () => this.neededNow,
-          /* With a lease, in the middle of a switch either way, there is nothing to come back to. */
-          idle: () => this.holder.standing() !== null || this.taking || (this.hander?.holds() ?? false),
+          /* With a lease, in the middle of a switch either way, there is nothing to come back to. A lease that ran out
+             and is not fenced yet counts as held: the fence comes at the next tick, and the way back starts from it. */
+          idle: () => this.holder.holding() || this.taking || (this.hander?.holds() ?? false),
           ownTerm: proofs.ownTerm,
           beats: this.beating,
           b: () => this.recordNamed(),
@@ -425,7 +428,11 @@ export class Keeper {
             const link = this.ownLink();
             return link ? linkClientId(link.name, networkId) : null;
           },
-          follow: proofs.follow,
+          /* Another machine leads: the app hears at once that this one is not on its way back, before the keeper goes. */
+          follow: async () => {
+            this.giveWord();
+            await proofs.follow();
+          },
           now: opts.now,
           log: opts.log,
         })
@@ -470,6 +477,7 @@ export class Keeper {
           found: () => hostFound(opts.config.controlDir),
           ownerKey: opts.config.ownerKey,
           backups: () => (this.backups ? { ageKey: this.backups.ageRecipient(), heldBackups: this.backups.reported() } : null),
+          controlDir: opts.config.controlDir,
         })
       : null;
     /* The server's own keeper takes its app's word while it holds no key of its owner: the database is its own. */
@@ -745,7 +753,8 @@ export class Keeper {
       commit: config.commit,
       identity: this.identity,
       mode: () => this.mode(),
-      keepsPeerTunnel: () => this.hander?.keepsPeerTunnel?.() ?? false,
+      /* Also while the way back goes by the registration this keeper kept from its lease: that lasts moments. */
+      keepsPeerTunnel: () => (this.hander?.keepsPeerTunnel?.() ?? false) || (this.reentry?.keeps() ?? false),
       settings,
       ports,
       host,
@@ -892,10 +901,12 @@ export class Keeper {
   private uploads(): UploadTaker {
     const taker = new UploadTaker({
       controlDir: this.opts.config.controlDir,
+      build: this.opts.config.commit,
       allowed: () => (this.mode() === 'lead' ? (this.peers?.current()?.uploads ?? []) : []),
       log: this.opts.log,
     });
     taker.start();
+    this.uploadTaker = taker;
     return taker;
   }
 
@@ -934,14 +945,35 @@ export class Keeper {
     return this.opts.proofs ? this.neededNow === false : (this.sync?.listed() ?? 0) === 0;
   }
 
+  /* Whether no other machine can lead before this one is back: its lease still stands or is not fenced yet, its link's
+     client runs on holding the company's name for its next term, or no other machine could lead at all. Never while it
+     hands the server over. */
+  private mayRejoin(): boolean {
+    if (this.hander?.holds()) return false;
+    return this.holder.holding() || (this.reentry?.keeps() ?? false) || this.sole();
+  }
+
   /* A lease of this machine ended. With another machine holding the data, the link's frpc stops for a while: the
      machine that holds the latest changes may take the company's name over meanwhile. Where none could, the company
      stays reached here while this machine takes its next term. */
   private leaseEnded(): void {
-    /* Where a lease takes proofs, the link's client stops with the lease and stays stopped until the way back in. */
-    this.entryTunnel = false;
+    const kept = this.keptRegistration();
+    /* Where a lease takes proofs, the link's client runs on while it holds the name at the registration it held under
+       the lease: the way back goes by that first, and stops the client should the name not be as it was. Else the
+       client stops with the lease and stays stopped until the way back in. */
+    if (kept) this.reentry!.keep(kept);
+    else this.entryTunnel = false;
     if (!this.sole() && (this.sync?.listed() ?? 0) > 0) this.linkPausedUntil = performance.now() + (this.opts.sync?.linkPauseMs ?? LINK_PAUSE_MS);
     this.giveWord();
+  }
+
+  /* What the way back may go by as a lease ends: the registration this keeper's own client held the company's name at
+     while it led, and the term it held last. None where a lease takes no proof, or its client does not run. */
+  private keptRegistration(): Parameters<Reentry['keep']>[0] | null {
+    if (this.neededNow !== true || !this.reentry || !this.entryTunnel) return null;
+    const registration = this.sync?.lastRegistration() ?? null;
+    const term = this.holder.lastTerm();
+    return registration && term ? { ...registration, term } : null;
   }
 
   /* The link's settings for its frpc: none while the frpc is to stay stopped, so the tunnel keeper ends it, and the
@@ -984,12 +1016,16 @@ export class Keeper {
     try {
       const mode = this.taking ? 'off' : this.mode();
       if (mode === 'lead') this.relayUp = null;
+      const failed = this.uploadTaker?.failed() ?? [];
       writeKeeperState(dir, {
         mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
+        ...(mode === 'read' && this.mayRejoin() ? { rejoin: true } : {}),
         /* A machine that holds no lease and does not reach hornhoof.org is cut off: its app tells the agents so. */
         ...(this.relayUp === false ? { internet: false } : {}),
         /* How fast this machine sent to each of the others at its best in the last day, for the server order. */
         throughput: this.throughput.best(Date.now()),
+        /* What it could not load of what machines gave back, for their cards. */
+        ...(failed.length ? { uploads: failed } : {}),
       });
       this.wordFails = false;
     } catch (err) {
