@@ -232,8 +232,9 @@ export class WorkerKeeper {
   private front: http.Server | null = null;
   private timers: NodeJS.Timeout[] = [];
   private view: View | null = null;
-  /* The server's build as the leader's last view named it; none until one does. */
-  private build: LeaderBuild | null = null;
+  /* The company server's schema as the last view of the leader in reach confirmed it: the count of its migrations and
+     the digest of the build it runs, both of that one view, and the leader it came from (#2277). */
+  private confirmed: { from: string; migrations: number; digest: string } | null = null;
   private readonly revoked = new Set<string>();
   private disconnected = false;
   private stopped = false;
@@ -359,9 +360,11 @@ export class WorkerKeeper {
     return this.view;
   }
 
-  /* The build the company server runs, as the leader's last view named it. */
-  leaderBuild(): LeaderBuild | null {
-    return this.build;
+  /* The schema the leader in reach confirmed in its last view; none while that view named either part not, and none
+     once another machine leads or none is in reach, as what one leader said is no word of another. */
+  leaderSchema(): { migrations: number; digest: string } | null {
+    const said = this.confirmed;
+    return said && said.from === this.leader()?.machine ? { migrations: said.migrations, digest: said.digest } : null;
   }
 
   status(): WorkerStatus {
@@ -744,14 +747,19 @@ export class WorkerKeeper {
     }
   }
 
+  /* What one view of the leader in reach confirms of its schema, both parts of it or nothing. */
+  private confirm(answer: unknown, build: LeaderBuild | null): void {
+    const migrations = viewIn(answer)?.copy?.migrations ?? null;
+    const from = this.leader()?.machine;
+    this.confirmed = build && migrations !== null && from ? { from, migrations, digest: build.digest } : null;
+  }
+
   /* The leader's view, which alone also says what build the server runs and whether this machine may install it now. */
   private takeView(answer: unknown): void {
     this.mergeView(answer);
     const follow = Follow.safeParse(answer);
-    if (follow.success) {
-      this.build = follow.data.build;
-      this.following.heard(follow.data.build, follow.data.go);
-    }
+    if (follow.success) this.following.heard(follow.data.build, follow.data.go);
+    this.confirm(answer, follow.success ? follow.data.build : null);
     if (this.view) this.opts.onView?.(this.view);
     if ((this.opts.role ?? 'worker') === 'worker') void this.become();
     /* A keeper that keeps a copy needs the certificate that says so: with a worker's, no data machine opens its

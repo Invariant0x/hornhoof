@@ -288,7 +288,7 @@ same_build() {
   local want=$1 digest=$2 image
   UPLOAD_WHY="The count of the company server's migrations is no number."
   [[ "$want" =~ ^[1-9][0-9]{0,5}$ ]] || return 1
-  UPLOAD_WHY="The company server did not say which build it runs: this machine waits for its update before it gives what it holds."
+  UPLOAD_WHY="The company server in reach has not confirmed the build it runs: this machine waits for that before it gives what it holds."
   [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
   image=$(running keeper "$IMAGE")
   UPLOAD_WHY="This machine runs another build than the company server: it waits for its update before it gives what it holds."

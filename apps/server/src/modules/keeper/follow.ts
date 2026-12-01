@@ -546,10 +546,13 @@ export class FollowKeeper {
     await this.keepReplica();
   }
 
-  /* The schema the leader is at, as its view says it: the count of its migrations and the build they are of. */
+  /* The schema the leader in reach confirmed: the count of its migrations and the build they are of. Without that, only
+     the count its view says, which the updater packs nothing at. */
   private leaderSchema(): LeaderSchema | null {
+    const confirmed = this.worker.leaderSchema();
+    if (confirmed) return confirmed;
     const migrations = this.view?.copy?.migrations ?? null;
-    return migrations === null ? null : { migrations, digest: this.worker.leaderBuild()?.digest ?? null };
+    return migrations === null ? null : { migrations, digest: null };
   }
 
   /* One step of giving up the data at a time, beside the looks: what the machine held may take an hour to reach the

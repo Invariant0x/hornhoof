@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, uti
 import { availableParallelism, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
 import { certificates, machines } from '../src/db/schema.js';
@@ -512,8 +512,6 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     await until(() => existsSync(control('request.json')));
     const request = read('request.json');
     expect(request).toMatchObject({ version: '0.19.0', tag: build.tag, digest: 'sha256:app', nodeDigest: 'sha256:node', updaterDigest: 'sha256:updater' });
-    /* The keeper keeps that build, whose digest a machine that gives up what it holds packs it on (#2277). */
-    expect(w.leaderBuild()).toEqual(build);
     expect(existsSync(control('go.json'))).toBe(false);
     /* The updater downloaded it and waits: the keeper says so, and the server gives this machine its turn. */
     writeFileSync(control('status.json'), JSON.stringify({ id: request.id, version: '0.19.0', state: 'running', step: 'wait', log: '', at: '' }));
@@ -524,6 +522,17 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     expect(go.until! * 1000 - Date.now()).toBeGreaterThan(14 * 60_000);
     expect((await c.rowOf(w.machine)).goCommit).toBe(build.tag);
     expect(read('request.json').id).toBe(request.id);
+    /* A machine that owes what it held hears the leader's schema too: its count of migrations and that build, of one
+       view, which it packs what it held at (#2277). The view of a worker that owes nothing confirms none. */
+    expect(w.leaderSchema()).toBeNull();
+    await c.db.update(machines).set({ uploadState: 'waiting' }).where(eq(machines.id, w.machine));
+    await until(() => w.leaderSchema() !== null);
+    const [counted] = (await c.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`)).rows;
+    expect(w.leaderSchema()).toEqual({ migrations: counted!.n, digest: 'sha256:app' });
+    /* With the leader gone, what it confirmed is no word of the company server's any more. */
+    await c.stop();
+    await until(() => w.status().leader === null);
+    expect(w.leaderSchema()).toBeNull();
   });
 
   it("pins its owner's key only from a ticket that let it in, and reports the pin's print", async () => {

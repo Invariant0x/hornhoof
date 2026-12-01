@@ -148,7 +148,7 @@ describe('the updater and what a machine held when it stopped holding the data',
   it("packs nothing, and says why, while this machine runs another build than the company server or its build is of another schema", async () => {
     const cases: { over?: object; env?: Record<string, string>; said: string }[] = [
       { over: { digest: DIGESTS['0.4.1'] }, said: 'This machine runs another build than the company server: it waits for its update before it gives what it holds.' },
-      { over: { digest: undefined }, said: 'The company server did not say which build it runs: this machine waits for its update before it gives what it holds.' },
+      { over: { digest: undefined }, said: 'The company server in reach has not confirmed the build it runs: this machine waits for that before it gives what it holds.' },
       { env: { STUB_BUILD_MIGRATIONS: '22' }, said: "This build has 22 migrations and the company server's schema 23: this machine waits for its update to the company server's build before it gives what it holds." },
       { env: { STUB_HANDOVER_COPY: 'fail' }, said: "The working copy of this machine's database could not be made." },
     ];
