@@ -25,12 +25,14 @@ import { isVersionCommit } from './version-commit.js';
 /* A patch X.N.k of the department's last release, Turn N tagged vX.N.0. Its holder records it before main moves, on branch
    release-X.N.k, as a turn's release is recorded: the same CI, approval and record, kept on Turn N. It brings work of the
    department's tasks that passed all their stages, the merges that brought it and the version commit, and nothing else:
-   nothing from the open turn's branch, and no approval lets in a commit no check covers. A merge that brought no checked
-   candidate goes in only with a person's approval of a card naming it, as for a turn. Its tag closes nothing and the open
+   nothing from the open turn's branch, and no approval lets in a commit no check covers. A merge that brought anything but
+   the checked change of a candidate goes in only with a person's approval of a card naming it, as for a turn. Its tag closes nothing and the open
    turn stays open (turn-integration.ts); each task it brought is closed with report on a commit of it, and joins Turn N. */
 
 type Turn = typeof turns.$inferSelect;
 type Repo = IntegrationTarget['repo'];
+/* The readers of a patch: those of a release, and the files of a commit, which prove what a merge brought. */
+type PatchReader = Reader & Partial<Pick<Ctx, 'readTree'>>;
 type Compared = { sha: string; parents: string[] };
 type Asker = Pick<Task, 'companyId' | 'productId' | 'departmentId'>;
 export type PatchInput = ReleaseInput & { branch: string };
@@ -138,18 +140,67 @@ async function readyResults(ctx: Reader, { open }: Place, brought: Set<string>):
   return results;
 }
 
-/* What no check covers of the patch: gaps no approval lets in, and merges that brought no checked candidate, which only a
-   person's approval of a card naming them lets in, as for a turn. A merge that brought checked candidates, as a release
-   branch takes one with "Merge #N", and the version commit are covered. */
+/* What no check covers of the patch: gaps no approval lets in, and merges that brought more than checked candidates, which
+   only a person's approval of a card naming them lets in, as for a turn. A merge that brought only the checked change of
+   candidates, as a release branch takes one with "Merge #N", and the version commit are covered. */
 type Gaps = { gaps: UncheckedItem[]; merges: UncheckedItem[] };
+/* Each file of a commit by its kind, mode and content. */
+type Files = Map<string, string>;
 
-async function patchGaps(ctx: Reader, place: Place, commit: string, results: Ready[], brought: Compared[]): Promise<Gaps> {
-  const candidates = new Set(results.map(result => result.candidate.commit));
+/* The files of commits as GitHub names them, each read once; none where it did not name every file whole. */
+function filesOf(ctx: PatchReader, repo: Repo): (commit: string) => Promise<Files | null> {
+  const read = new Map<string, Promise<Files | null>>();
+  const one = async (commit: string): Promise<Files | null> => {
+    const tree = await ctx.readTree?.(repo, commit, 10_000);
+    return tree?.complete && tree.entries ? new Map(tree.entries.map(entry => [entry.path, `${entry.type} ${entry.mode} ${entry.sha}`])) : null;
+  };
+  return commit => {
+    if (!read.has(commit)) read.set(commit, one(commit));
+    return read.get(commit)!;
+  };
+}
+
+/* The checked candidates a merge brings after its first parent, or none where any parent after the first is not one. */
+function mergedCandidates(merge: Compared, candidates: Map<string, EchelonCandidate>): EchelonCandidate[] | null {
+  const checked = merge.parents.slice(1).map(parent => candidates.get(parent));
+  return checked.length > 0 && checked.every((candidate): candidate is EchelonCandidate => candidate !== undefined) ? checked : null;
+}
+
+/* The files a candidate's checks covered the change of: those of its base and of its commit. */
+type Change = { base: Files; head: Files };
+
+async function changeOf(files: (commit: string) => Promise<Files | null>, candidate: EchelonCandidate): Promise<Change | null> {
+  const [base, head] = await Promise.all([files(candidate.baseCommit), files(candidate.commit)]);
+  return base && head ? { base, head } : null;
+}
+
+/* A file the merge holds as its first parent does, or as a candidate's checked change made it from the file as its base held it. */
+const keptOrChecked = (path: string, own: Files, line: Files, changes: Change[]): boolean =>
+  own.get(path) === line.get(path) || changes.some(({ base, head }) => line.get(path) === base.get(path) && own.get(path) === head.get(path));
+
+/* Whether a merge brought only the checked change of candidates: each of its parents after the first is one, and every file
+   it holds otherwise than its first parent does, added, changed or removed, its first parent holds as that candidate's base
+   does and the merge as the candidate does. Nothing of the merge's own goes in so, as a conflict resolved by hand or a
+   change written into it, and no change of the line is undone with an older file of a candidate. Files not all read prove
+   nothing. */
+async function bringsOnlyChecked(files: (commit: string) => Promise<Files | null>, merge: Compared, candidates: Map<string, EchelonCandidate>): Promise<boolean> {
+  const checked = mergedCandidates(merge, candidates);
+  const first = merge.parents[0];
+  if (!checked || !first) return false;
+  const [own, line] = await Promise.all([files(merge.sha), files(first)]);
+  const changes = await Promise.all(checked.map(candidate => changeOf(files, candidate)));
+  if (!own || !line || !changes.every((change): change is Change => change !== null)) return false;
+  return [...new Set([...own.keys(), ...line.keys()])].every(path => keptOrChecked(path, own, line, changes));
+}
+
+async function patchGaps(ctx: PatchReader, place: Place, commit: string, results: Ready[], brought: Compared[]): Promise<Gaps> {
+  const candidates = new Map(results.map(result => [result.candidate.commit, result.candidate]));
+  const files = filesOf(ctx, place.repo);
   const found: Gaps = { gaps: [], merges: [] };
   for (const item of await coverage(ctx, place.repo, place.base, commit, results)) {
     const own = item.kind === 'commit' || item.kind === 'merge' ? brought.find(c => c.sha === item.commit) : undefined;
     if (item.kind === 'merge') {
-      if (!own?.parents.slice(1).every(parent => candidates.has(parent))) found.merges.push(item);
+      if (!own || !(await bringsOnlyChecked(files, own, candidates))) found.merges.push(item);
     } else if (!own || !(await isVersionCommit(ctx, place.repo, own, place.version))) found.gaps.push(item);
   }
   return found;
@@ -157,7 +208,7 @@ async function patchGaps(ctx: Reader, place: Place, commit: string, results: Rea
 
 /* The work the patch brings over main, each of it checked, and its merges no checked candidate brought. A refusal names every
    commit no check covers and no approval lets in. */
-async function patchWork(ctx: Reader, place: Place, commit: string): Promise<{ results: Ready[]; uncovered: UncheckedItem[] }> {
+async function patchWork(ctx: PatchReader, place: Place, commit: string): Promise<{ results: Ready[]; uncovered: UncheckedItem[] }> {
   const brought = await commitsBetween(ctx, place.repo, place.base, commit);
   if (!brought) throw refuse(409, 'repo_invalid', `The commits between ${place.repo.branch} at ${place.base} and ${commit} could not all be read. Try again.`);
   await requireNoOpenWork(ctx, place, commit, brought);
@@ -204,7 +255,7 @@ const patchView = ({ repo, version, released, open }: Place, record: Release) =>
 });
 
 /* The record of a patch, asked by the holder of its release task in the department before main moves. */
-export async function recordPatchRelease(ctx: Reader, agentId: string, companyId: string, input: PatchInput) {
+export async function recordPatchRelease(ctx: PatchReader, agentId: string, companyId: string, input: PatchInput) {
   const task = await holderTask(ctx, agentId, companyId, input.task);
   const target = await releaseTarget(ctx, task, agentId);
   const place = await patchPlace(ctx, task.companyId, target, input);
@@ -221,7 +272,7 @@ export async function recordPatchRelease(ctx: Reader, agentId: string, companyId
 /* What a patch asks a person to approve, as the card of its commit names it: its merges no checked candidate brought. None
    where the commit is no patch of the department's last release on the branch release-X.N.k its package.json names, and where
    it brings what no approval lets in, which release_turn refuses whatever a person says. */
-async function uncheckedInPatch(ctx: Reader, task: Asker, commit: string): Promise<UncheckedItem[] | null> {
+async function uncheckedInPatch(ctx: PatchReader, task: Asker, commit: string): Promise<UncheckedItem[] | null> {
   const at = await openRelease(ctx, task);
   const read = at ? await ctx.readRepoFile?.(at.repo, 'package.json', commit, 10_000) : null;
   const version = read && !('problem' in read) ? versionNamed(read.text) : null;
@@ -236,6 +287,6 @@ async function uncheckedInPatch(ctx: Reader, task: Asker, commit: string): Promi
 }
 
 /* What the card of an approval of the commit names that no check covers: of the release of the open turn, else of a patch. */
-export async function uncheckedToApprove(ctx: Reader, task: Asker, commit: string): Promise<UncheckedItem[] | null> {
+export async function uncheckedToApprove(ctx: PatchReader, task: Asker, commit: string): Promise<UncheckedItem[] | null> {
   return await uncheckedInRelease(ctx, task, commit) ?? uncheckedInPatch(ctx, task, commit);
 }

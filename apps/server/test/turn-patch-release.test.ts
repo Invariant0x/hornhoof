@@ -35,10 +35,22 @@ const filesAt = (version: string, log = changelog(version === '1.7.0' ? ['1.7.0'
 
 type Commit = { sha: string; parents: string[] };
 
+/* The files of the base the candidate FIX was checked from, of R, of FIX and of MERGE, which holds merged, or whose files
+   GitHub does not name whole where merged is null. Where the base is before R, R changed logic/rules.ts over it. */
+const mergeTrees = (R: string, merged: Record<string, string> | null, base = R): Record<string, Record<string, string>> => ({
+  [base]: { 'logic/totals.ts': 'totals-0', 'logic/rules.ts': 'rules-0' },
+  [R]: { 'logic/totals.ts': 'totals-0', 'logic/rules.ts': base === R ? 'rules-0' : 'rules-1' },
+  [FIX]: { 'logic/totals.ts': 'totals-1', 'logic/rules.ts': 'rules-0' },
+  ...(merged ? { [MERGE]: merged } : {}),
+});
+/* A merge of FIX that holds exactly what merging it gives. */
+const CLEAN = { 'logic/totals.ts': 'totals-1', 'logic/rules.ts': 'rules-0' };
+const mergingFix = (R: string): Commit[] => [{ sha: FIX, parents: [R] }, { sha: MERGE, parents: [R, FIX] }, { sha: VERSIONED, parents: [MERGE] }];
+
 /* Turn N released as v1.7.0, the next turn open, and a patch task whose checked candidate FIX passed every stage on
    release-1.7.1, with the version commit on top of it. line replaces what release-1.7.1 brings over R, its last commit the
    version commit. */
-async function patching(options: { line?: Commit[] | ((R: string) => Commit[]); ready?: boolean; versioned?: Record<string, string> } = {}) {
+async function patching(options: { line?: Commit[] | ((R: string) => Commit[]); ready?: boolean; versioned?: Record<string, string>; base?: string } = {}) {
   const f = await released({ approval: false });
   await f.round();
   const next = await f.open();
@@ -58,7 +70,7 @@ async function patching(options: { line?: Commit[] | ((R: string) => Commit[]); 
   f.repo.between[`${parent}..${VERSIONED}`] = [line.at(-1)!];
   f.repo.paths = { [`${parent}..${VERSIONED}`]: VERSION_FILES };
   f.repo.files = { [parent]: filesAt('1.7.0'), [VERSIONED]: options.versioned ?? filesAt('1.7.1') };
-  await submit(f.ctx, f.author.id, task.id, { summary: 'Fix the totals.', evidence: 'Focused checks.', review: { baseCommit: f.R } });
+  await submit(f.ctx, f.author.id, task.id, { summary: 'Fix the totals.', evidence: 'Focused checks.', review: { baseCommit: options.base ?? f.R } });
   await verdict(f.ctx, f.reviewer.id, task.id, { pass: true, comment: 'Checked the candidate.', reviewedCommit: FIX });
   if (options.ready !== false) await report(f.ctx, f.tester.id, task.id, verified((await f.detail(task.id)).echelons));
   const record = (args: Record<string, unknown> = {}) => f.recordRelease({ commit: VERSIONED, branch: BRANCH, ...args });
@@ -181,13 +193,55 @@ describe('release_turn records a patch of the last release before main moves', (
   });
 
   it('takes the merge that brought the checked candidate by autonomous release, as 0.45.12 was built, with no person', async () => {
-    const f = await patching({ line: R => [{ sha: FIX, parents: [R] }, { sha: MERGE, parents: [R, FIX] }, { sha: VERSIONED, parents: [MERGE] }] });
+    const f = await patching({ line: mergingFix });
+    f.repo.trees = mergeTrees(f.R, CLEAN);
     await f.autonomous();
     expect(await f.record()).toMatchObject({ isError: false });
     expect(await f.patches()).toEqual([expect.objectContaining({ commit: VERSIONED, covered: true, uncovered: [], approvalRequestId: null, autonomousReleaseId: expect.any(String) as unknown })]);
     await f.ship();
     expect(await f.letters()).toEqual([]);
     expect((await f.accept()).task).toMatchObject({ status: 'done', turnId: f.turn.id });
+  });
+
+  it.each<[string, Record<string, string> | null]>([
+    ['a file of its own', { ...CLEAN, 'logic/evil.ts': 'evil' }],
+    ['a change of its own in a file the candidate changed', { ...CLEAN, 'logic/totals.ts': 'totals-2' }],
+    ['a file removed that the candidate keeps', { 'logic/totals.ts': 'totals-1' }],
+    ['files GitHub did not name whole', null],
+  ])('takes a merge of the checked candidate with %s only with a person approving the card that names it', async (_, merged) => {
+    const f = await patching({ line: mergingFix });
+    f.repo.trees = mergeTrees(f.R, merged);
+    await f.autonomous();
+    const unseen = await f.record();
+    expect(unseen.isError).toBe(true);
+    for (const word of ['ask_person', `${MERGE} is a merge made outside every checked candidate.`]) expect(unseen.text).toContain(word);
+    expect(await f.patches()).toEqual([]);
+    const asked = await f.approve(VERSIONED);
+    expect(await f.record()).toMatchObject({ isError: false });
+    expect(await f.patches()).toEqual([expect.objectContaining({ covered: false, uncovered: [`${MERGE} is a merge made outside every checked candidate.`], approvalRequestId: asked.id, autonomousReleaseId: null })]);
+  });
+
+  it('asks a person for a merge with a change of its own also where the department asks no approval of a commit', async () => {
+    const f = await patching({ line: mergingFix });
+    f.repo.trees = mergeTrees(f.R, { ...CLEAN, 'logic/evil.ts': 'evil' });
+    const unseen = await f.record();
+    expect(unseen.isError).toBe(true);
+    expect(unseen.text).toContain(`${MERGE} is a merge made outside every checked candidate.`);
+    expect(await f.patches()).toEqual([]);
+  });
+
+  it.each<[string, Record<string, string>, boolean]>([
+    ['keeps the change of the line', { ...CLEAN, 'logic/rules.ts': 'rules-1' }, true],
+    ['undoes the change of the line with the older file of the candidate', CLEAN, false],
+  ])('of a candidate checked from before the release, covers a merge that %s: %s', async (_, merged, covered) => {
+    const f = await patching({ line: mergingFix, base: BASE });
+    f.repo.between[`${BASE}..${FIX}`] = [{ sha: FIX, parents: [BASE] }];
+    f.repo.trees = mergeTrees(f.R, merged, BASE);
+    await f.autonomous();
+    const recorded = await f.record();
+    expect(recorded.isError).toBe(!covered);
+    if (!covered) expect(recorded.text).toContain(`${MERGE} is a merge made outside every checked candidate.`);
+    expect(await f.patches()).toHaveLength(covered ? 1 : 0);
   });
 
   it('takes a merge that brought no checked candidate only with a person approving the card that names it', async () => {

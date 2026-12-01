@@ -25,6 +25,8 @@ export type Repository = {
   /* The files a comparison changes, one file of the work by default, and what a commit keeps in each file the server reads. */
   paths?: Record<string, string[]>;
   files?: Record<string, Record<string, string>>;
+  /* The files of a commit by their content, as GitHub names a commit's tree; a commit not named here is read in part only. */
+  trees?: Record<string, Record<string, string>>;
   /* What the repository's CI says of each commit, by default green with three checks, and the commits the server asked it of. */
   ci?: CiAt | ((commit: string) => CiAt);
   asked?: string[];
@@ -79,6 +81,12 @@ export function serveEach(ctx: Ctx, repoAt: (url: string) => Repository): void {
     if (repo.cut.has(key)) return { complete: false, reason: 'incomplete-comparison' };
     if (repo.capped?.has(key)) return { complete: false, reason: 'too-many-files', lineage: { baseSha: want.base, headSha: want.head, commits } };
     return { complete: true, baseSha: want.base, headSha: want.head, paths: repo.paths?.[key] ?? ['logic/totals.ts'], diff: '@@ -1 +1 @@\n-old\n+new', commits };
+  };
+  ctx.readTree = async (at, commit) => {
+    const tree = repoAt(at.url).trees?.[commit];
+    if (!tree) return { complete: false, reason: 'incomplete-tree' };
+    const entries = Object.entries(tree).map(([path, content]) => ({ path, type: 'blob', mode: '100644', sha: content }));
+    return { complete: true, paths: entries.map(entry => entry.path), entries };
   };
   ctx.readRepoFile = async (at, path, commit) => {
     const text = repoAt(at.url).files?.[commit]?.[path];
