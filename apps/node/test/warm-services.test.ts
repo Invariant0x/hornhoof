@@ -69,8 +69,8 @@ function machine(options: Partial<ConstructorParameters<typeof WarmServices>[0]>
       try { process.kill(-pid, 'SIGKILL'); } catch { /* It ended. */ }
       await eventually(() => !alive(pid));
     }
-    /* A sweep the timer began just before close may still be running a command that writes into the folder: close does not
-       wait for it, so the folder is taken away again until it is empty. */
+    /* close waits for a sweep still going (#2322); a command a service left running may still write into the folder, so it
+       is taken away again until it is empty. */
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   /* The service's own folder, {state}, in the node's records of it. */
@@ -491,6 +491,14 @@ describe('the sweep of warm services, and where their commands run (#2322)', () 
     expect(order).toEqual(['swept', 'closed']);
   });
 
+  it('sweeps no more once it closed, and leaves a piece whose owner is gone to the next node', async () => {
+    const m = await swept();
+    const piece = await m.orphan();
+    await m.warm.close({ stopServices: false });
+    expect(await m.warm.sweep()).toBe(0);
+    expect([m.pieces(), readdirSync(m.owners)]).toEqual([[piece], [piece]]);
+  });
+
   it("writes a run's owner record whole, so a sweep that reads it meanwhile never takes the run for gone", async () => {
     const m = await swept();
     const torn: string[] = [];
@@ -519,7 +527,24 @@ describe('the sweep of warm services, and where their commands run (#2322)', () 
     /* A folder of the repository only root may enter. */
     mkdirSync(join(repo.dir, 'locked'), { mode: 0o700 });
     const m = machine({ user: { uid: 1000, gid: 1000 } });
-    await expect(m.warm.pieceFor(repo.server, [...VITEST], 'lease-locked', signal())).rejects.toThrow(/could not be built/);
+    const failed = await m.warm.pieceFor(repo.server, [...VITEST], 'lease-locked', signal()).then(() => null, (error: Error) => error.message);
+    expect(failed, 'the build fails').toMatch(/could not be built/);
+    /* For the folder, which the agents' user may not enter: not for anything else its command might fail on. */
+    expect(failed).toMatch(/cd\b.*locked/);
+  });
+
+  it.skipIf(process.getuid?.() !== 0)("enters a folder whose name a shell would read as more than a name, as the agents' user", async () => {
+    const odd = '-odd $HOME dir';
+    const at = (command: { program: string; args: string[] }) => ({ ...command, cwd: odd });
+    const made = { program: process.execPath, args: ['-e', 'process.stdout.write(`FAKE_PIECE=${process.argv[1]}\\nFAKE_URL=${process.cwd()} ${process.getuid()}\\n`)', '{piece}'] };
+    const none = { program: process.execPath, args: ['-e', ''] };
+    const repo = repository(declaration({ start: undefined, ready: undefined, build: { inputs: ['apps/server/drizzle/**'], command: at(none) }, piece: { create: at(made), drop: at(none), list: at(none), env: ['FAKE_PIECE', 'FAKE_URL'] } }));
+    chmodSync(repo.dir, 0o755);
+    mkdirSync(join(repo.dir, odd), { mode: 0o755 });
+    const m = machine({ user: { uid: 1000, gid: 1000 } });
+    const piece = await m.warm.pieceFor(repo.server, [...VITEST], 'lease-odd', signal());
+    expect(piece!.env.FAKE_URL).toBe(`${join(repo.dir, odd)} 1000`);
+    await piece!.drop();
   });
 
   it('forgets the record of a gone owner whose piece the service no longer lists, and keeps a live one', async () => {
