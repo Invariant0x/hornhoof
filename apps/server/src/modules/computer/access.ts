@@ -23,11 +23,13 @@ const isEmployee = (kind: AgentKind): boolean => kind === 'head' || kind === 'wo
 
 type RunAgent = { id: string; kind: AgentKind; taskId: string | null; jobId: string | null };
 
-/* Whether a task's waiting turn went out inside the turn: marked gone while it ran, as an agent runs one turn at a time. */
+/* Whether a task's waiting turn went out inside the turn: marked gone while it ran, as an agent runs one turn at a time.
+   Only the agent's own conversation turn carries one: a tools step that runs beside it takes no task along. */
 function carriedBy(tx: Db, companyId: string, agentId: string, jobId: string | null): SQL | undefined {
   if (!jobId) return undefined;
   const carrier = alias(jobs, 'carrier'), gone = alias(jobs, 'gone');
   return exists(tx.select(idOnly(gone)).from(gone).innerJoin(carrier, eq(carrier.id, jobId)).where(and(
+    eq(carrier.kind, 'conversation'), eq(carrier.agentId, agentId),
     eq(gone.agentId, agentId), eq(gone.companyId, companyId), eq(gone.taskId, tasks.id), eq(gone.status, 'done'), eq(gone.result, GONE_ALONG),
     gte(gone.startedAt, carrier.startedAt), or(isNull(carrier.finishedAt), lte(gone.startedAt, carrier.finishedAt)),
   )));

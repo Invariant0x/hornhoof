@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, tasks, testParts, testRuns } from '../../db/schema.js';
 import type { NodeIdentity } from '../nodes/hub.js';
@@ -7,7 +7,6 @@ import { liveSubscription } from '../conversation/queue.js';
 import { headOf } from '../tasks/failure-recipients.js';
 import { alreadyAlerted, busyAgentIds, enqueueProgramAlarm, screenReader, when } from '../tasks/silent.js';
 import { saying } from '../../locales/index.js';
-import { only } from '../../db/selections.js';
 import { WAIT_MS } from './constants.js';
 
 const sending = new WeakMap<Ctx, Set<string>>();
@@ -26,7 +25,7 @@ export async function alertSilentPart(ctx: Ctx, node: NodeIdentity, partId: stri
   const { id, kind, number, companyId, agentId, taskId } = testRuns;
   const [row] = await ctx.db.select({ part: testParts.part, machine: testParts.machineName, startedAt: testParts.startedAt, run: { id, kind, number, companyId, agentId, taskId }, task: tasks.number }).from(testParts)
     .innerJoin(testRuns, eq(testRuns.id, testParts.runId)).innerJoin(tasks, eq(tasks.id, testRuns.taskId))
-    .where(and(eq(testParts.id, partId), eq(testParts.status, 'running'), isNotNull(testParts.startedAt), partsOfNode(ctx, node)));
+    .where(and(eq(testParts.id, partId), eq(testParts.status, 'running'), isNotNull(testParts.startedAt), isNull(tasks.paused), partsOfNode(ctx, node)));
   if (!row) return;
   const { run, part } = row;
   const caseId = `run-part:${run.id}:${part}`;
@@ -49,13 +48,15 @@ export async function alertSilentPart(ctx: Ctx, node: NodeIdentity, partId: stri
 
 type QueuedRun = Pick<typeof testRuns.$inferSelect, 'id' | 'kind' | 'number' | 'companyId' | 'agentId' | 'taskId'>;
 
-/* Told once a run, so that a machine is brought on or another way chosen before its waiting parts end unserved. */
+/* Told once a run, so that a machine is brought on or another way chosen before its waiting parts end unserved. Not while
+   its task is paused, as a pause lets no turn reach anybody: once it is resumed, a run that still waits is told of. */
 export async function alertQueuedRun(ctx: Ctx, run: QueuedRun, since: Date): Promise<void> {
   const caseId = `run-queue:${run.id}`;
+  const [task] = await ctx.db.select({ number: tasks.number, paused: tasks.paused }).from(tasks).where(eq(tasks.id, run.taskId));
+  if (!task || task.paused) return;
   if (await alreadyAlerted(ctx, caseId)) return;
   const to = await runReader(ctx, run.companyId, run.agentId);
-  const [task] = await ctx.db.select(only(tasks, 'number')).from(tasks).where(eq(tasks.id, run.taskId));
-  if (!to || !task) return;
+  if (!to) return;
   const work = run.kind === 'work';
   const text = `Hornhoof: ${work ? 'Work' : 'Test'} run ${run.number} of task #${task.number} has waited for a machine since ${when(since.toISOString())}. ` +
     `A part that waits ${WAIT_MS / 3_600_000} hours ends unserved. Read ${work ? 'work_run' : 'test_run'} ${run.number} for what holds it, then bring a machine on or have it checked another way.`;

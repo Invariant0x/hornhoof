@@ -189,6 +189,19 @@ describe('a run that ends while the one who started it waits', () => {
     expect(await alarms()).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Hornhoof: Test run 1 of task #\d+ has waited for a machine since .+ UTC\. A part that waits 2 hours ends unserved\./) })]);
   });
 
+  it('tells nobody of a waiting run while its task is paused, and tells the head once it is resumed', async () => {
+    const c = await company();
+    await waitingOn(c, RUN_TOOLS[0]);
+    const alarms = async () => (await c.db.select(only(agentEvents, 'data')).from(agentEvents).where(eq(agentEvents.kind, 'message')))
+      .map(row => row.data as { silentJob?: string }).filter(data => data.silentJob?.startsWith('run-queue:'));
+    await c.db.update(tasks).set({ paused: { at: new Date().toISOString(), reason: 'Held for a decision.', by: { agentId: c.head.id }, root: c.task.id } }).where(eq(tasks.id, c.task.id));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 31 * 60_000));
+    expect(await alarms()).toEqual([]);
+    await c.db.update(tasks).set({ paused: null }).where(eq(tasks.id, c.task.id));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 32 * 60_000));
+    expect(await alarms()).toHaveLength(1);
+  });
+
   it('wakes the agent when a test run was lost as often as it may be', async () => {
     const c = await company();
     const ivan = await c.machine(c.ceo, 'dev-mac');
