@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { orchestratorHeaders } from '../src/auth/internal.js';
-import { agents, attachments, departments, machineDepartments, machines, people, tasks } from '../src/db/schema.js';
+import { agents, attachments, departments, machineDepartments, machines, people, personAccess, tasks } from '../src/db/schema.js';
 import { Files } from '../src/modules/files/files.js';
 import { fileStoreState, pooledCapacity, setCopies } from '../src/modules/files/copies.js';
 import { floorOf, headroomOf, TRANSIT_LEAST_BYTES, transitRoomOf } from '../src/modules/files/area.js';
@@ -848,6 +848,37 @@ describe("the files of a department's tasks", () => {
     await worksFor(s, desk, sales.id);
     const kept = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: marketing.task, agentId: marketing.agent });
     expect(await s.targetsOf(kept.sha256)).toEqual([s.server.id, away].sort());
+  });
+
+  it("gives a department's new files to its machine no more once that machine's owner lost the department, and leaves the sealed copies it holds there", async () => {
+    const s = await stand();
+    const sales = await department(s, 'Sales');
+    await invitePerson(s.app, s.ceo, { name: 'Ann', email: 'ann@acme.com', access: { departments: [sales.id] } });
+    const [ann] = await s.db.select({ id: people.id }).from(people).where(eq(people.name, 'Ann'));
+    /* The store's backup stays on a machine of its own, so it never moves onto desk once desk works for no department. */
+    const vault = await s.worker('vault');
+    await s.db.execute(sql`INSERT INTO net.file_backup_settings (machine_id) VALUES (${vault})`);
+    const desk = await s.worker('desk', { personId: ann!.id });
+    const away = await s.worker('away', { path: 'relay' });
+    await worksFor(s, desk, sales.id);
+    const plain = randomBytes(3000);
+    const before = await s.app.ctx.files.putBytes(s.db, plain, { taskId: sales.task, agentId: sales.agent });
+    await named(s, before, sales.agent, sales.task);
+    expect(await s.targetsOf(before.sha256)).toEqual([s.server.id, desk].sort());
+    const { holder } = s.holderOn(desk);
+    await holder.lookOnce();
+    expect(await s.copiesOf(before.sha256)).toEqual([s.server.id, desk].sort());
+
+    /* Ann sees Sales no more: its next file goes as any file does, and desk keeps what it holds, sealed, until it moves. */
+    await s.db.delete(personAccess).where(eq(personAccess.personId, ann!.id));
+    const after = await s.app.ctx.files.putBytes(s.db, randomBytes(3000), { taskId: sales.task, agentId: sales.agent });
+    expect(await s.targetsOf(after.sha256)).toEqual([s.server.id, away].sort());
+    await s.round();
+    expect([await s.targetsOf(before.sha256), await s.copiesOf(before.sha256)]).toEqual([[s.server.id, desk].sort(), [s.server.id, desk].sort()]);
+    await holder.lookOnce();
+    const held = await readFile(holder.store.path(before.sha256));
+    const [file] = rowsOf<{ sealed_sha256: string }>(await s.db.execute(sql`SELECT sealed_sha256 FROM net.files WHERE sha256 = ${before.sha256}`));
+    expect([createHash('sha256').update(held).digest('hex'), held.includes(plain.subarray(0, 64))]).toEqual([file!.sealed_sha256, false]);
   });
 
   it("places the copies the round adds to a file a department's task names on a machine of that department, and moves no file placed before", async () => {
