@@ -2011,7 +2011,8 @@ reserved_other_cidrs() {
 
 # select_subnet_pair <kept default> <kept internal> [<force keep>]: reads blocked CIDRs and routes on stdin and prints two
 # non-overlapping /24 subnets, keeping the given ones when they remain valid and outside every blocked range (or unconditionally
-# when force keep is set for an automatic update running on the live network).
+# when force keep is set for an automatic update running on the live network). A new one comes from 10.200 to 10.254 or
+# 172.29 to 172.31, never from 192.168, which home networks use and may use next.
 select_subnet_pair() {
   awk -v kept_def="$1" -v kept_int="$2" -v force_keep="${3:-}" '
     function parse_range(tok,    slash, ip_part, p, n, oct, i, v, ip, size) {
@@ -2101,9 +2102,6 @@ select_subnet_pair() {
         for (c = 0; c <= 255 && (picked_def == "" || picked_int == ""); c++) {
           try_pick("172." b "." c ".0/24")
         }
-      }
-      for (c = 200; c <= 254 && (picked_def == "" || picked_int == ""); c++) {
-        try_pick("192.168." c ".0/24")
       }
       if (picked_def != "" && picked_int != "") {
         print picked_def " " picked_int
@@ -2219,7 +2217,7 @@ warn_updater_subnet_overlap() {
   done <<< "$hits"
 }
 
-NO_SUBNET="No free Docker subnet for Hornhoof that avoids this computer's networks and other Docker projects. Free a private network range, then run this command again."
+NO_SUBNET="No free Docker subnet for Hornhoof that avoids this computer's networks and other Docker projects. Free a part of 10.200.0.0 to 10.254.255.255 or 172.29.0.0 to 172.31.255.255, then run this command again."
 
 # choose_nodes_subnet <kept> <force keep> <blocked> [<taken>...]: the subnet of the network the project's nodes share with
 # its front, in CHOSEN_NODES_SUBNET: the one it has while that one stays free, else the first free outside every blocked

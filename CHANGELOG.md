@@ -5,6 +5,13 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.16] - 2026-12-01
+
+### Fixed
+
+- Database reconciliation can finish when the machine that supplied the earlier database now leads and its earlier changes are already present.
+- The installer avoids 192.168.x.x for Hornhoof Docker networks. The installation guide explains how to replace an overlapping network.
+
 ## [0.45.15] - 2026-12-01
 
 ### Fixed
