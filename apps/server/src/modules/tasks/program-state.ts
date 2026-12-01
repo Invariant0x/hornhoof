@@ -4,8 +4,9 @@ import { jobs } from '../../db/schema.js';
 import { dropTurnSign } from './turn-signs.js';
 export type Job = typeof jobs.$inferSelect;
 export type GoneProgram = { state: 'gone'; exitCode: number | null; signal: string | null; screen: string | null };
-/* goneAt: when the node first said, in this server's time, that the program is gone, while it still says so. */
-export type StoredProgram = { program: TurnProgram; gone: GoneProgram | null; goneAt: number | null };
+/* goneAt: when the node first said, in this server's time, that the program is gone, while it still says so. entered:
+   whether the turn's words went into the program, null when the node does not say (#2300). */
+export type StoredProgram = { program: TurnProgram; gone: GoneProgram | null; goneAt: number | null; entered: boolean | null };
 
 export const turnPrograms = new WeakMap<Ctx, Map<string, StoredProgram>>();
 export const turnAlarms = new WeakMap<Ctx, Map<string, TurnAlarm>>();
@@ -24,6 +25,9 @@ export function clearTurnProgram(ctx: Ctx, jobId: string): GoneProgram | null {
   dropTurnSign(ctx, jobId);
   return gone;
 }
+
+/* Whether the turn's node says its words have not gone into its program: the unentered net's to call off (#2300). */
+export const waitsToEnter = (ctx: Ctx, jobId: string): boolean => mapOf(turnPrograms, ctx).get(jobId)?.entered === false;
 
 /* Since when the turn's node says its program is gone, in this server's time; null while it says the program is there. */
 export function programGoneSince(ctx: Ctx, jobId: string): number | null {
