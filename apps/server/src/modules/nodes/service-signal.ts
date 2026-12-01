@@ -103,27 +103,32 @@ export async function tellOfServices(ctx: Ctx, machine: Reporting | undefined, t
   const { companyId } = machine;
   const responder = await operationsResponder(ctx, companyId);
   if (!responder) return;
-  for (const { trouble, start, rest } of fresh) {
-    const room = await onAgent(ctx, responder.id, async () => {
-      if (!(await sentBefore(ctx, companyId, responder.id, start))) {
-        if (await toldToday(ctx, companyId, responder.id, machine.id) >= MACHINE_TURNS_A_DAY) return false;
-        const prompt = `${start} ${rest}`;
-        await insertTurn(ctx, {
-          companyId,
-          agentId: responder.id,
-          prompt,
-          createdBy: null,
-          message: {
-            personId: null,
-            text: prompt,
-            notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.serviceTrouble(HOST_NAME.test(machine.hostname) ? machine.hostname : words.notices.machineNoName, trouble.service)) },
-          },
-        });
-      }
-      heard.add(start);
-      return true;
-    });
+  for (const signal of fresh) {
+    const room = await onAgent(ctx, responder.id, () => tellOne(ctx, machine, responder.id, signal, heard));
     if (!room) break;
   }
   await pump(ctx, responder.id);
+}
+
+/* One trouble told to Operations in a turn of its own, unless it was told before; false once the machine had its turns
+   of the day. */
+async function tellOne(ctx: Ctx, machine: Reporting, responderId: string, { trouble, start, rest }: { trouble: ServiceTrouble; start: string; rest: string }, heard: Set<string>): Promise<boolean> {
+  const { companyId } = machine;
+  if (!(await sentBefore(ctx, companyId, responderId, start))) {
+    if (await toldToday(ctx, companyId, responderId, machine.id) >= MACHINE_TURNS_A_DAY) return false;
+    const prompt = `${start} ${rest}`;
+    await insertTurn(ctx, {
+      companyId,
+      agentId: responderId,
+      prompt,
+      createdBy: null,
+      message: {
+        personId: null,
+        text: prompt,
+        notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.serviceTrouble(HOST_NAME.test(machine.hostname) ? machine.hostname : words.notices.machineNoName, trouble.service)) },
+      },
+    });
+  }
+  heard.add(start);
+  return true;
 }
