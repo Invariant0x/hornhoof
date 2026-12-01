@@ -3,7 +3,7 @@ import type { Ctx } from '../../app.js';
 import { agentEvents, agents, jobs, machines, nodes } from '../../db/schema.js';
 import { onAgent } from '../conversation/line.js';
 import { originalPromptOf } from '../conversation/requested-prompt.js';
-import { builtinOf, nodeIdentity } from '../nodes/hub.js';
+import { builtinOf, nodeIdentity, ownMachine } from '../nodes/hub.js';
 import { sayAgain } from '../program-operator/recovery.js';
 import { notifyFailure } from './failures.js';
 import { mapOf, turnPrograms, type Job } from './program-state.js';
@@ -26,18 +26,24 @@ type Unentered = { job: Job; agent: Agent; since: number };
 
 const quietSince = (job: Job, signAt: number | null) => Math.max(signAt ?? 0, (job.startedAt ?? job.createdAt).getTime());
 
-/* The running turns whose words did not go in and whose program has been quiet that long; not one Hornhoof already called
-   off, nor one on a machine it cannot reach, whose turns are failed apart. */
-async function unenteredTurns(ctx: Ctx, nowMs: number): Promise<Unentered[]> {
-  const programs = mapOf(turnPrograms, ctx);
-  const ids = [...programs].flatMap(([id, stored]) => (stored.entered === false ? [id] : []));
-  if (!ids.length) return [];
-  const rows = await ctx.db.select({ job: jobs, agent: agents }).from(jobs).innerJoin(agents, eq(agents.id, jobs.agentId)).leftJoin(nodes, eq(nodes.id, jobs.nodeId))
+/* Whether the turn's machine is away: its turns are failed apart, when it does not come back. */
+const away = (ctx: Ctx, job: Job) => ctx.hub.awaySince(job.nodeId ? nodeIdentity(job.nodeId) : builtinOf(job.builtinMachine ?? ownMachine(ctx.config))) !== null;
+
+/* The turns whose node says their words did not go in. */
+const unentered = (ctx: Ctx) => [...mapOf(turnPrograms, ctx)].flatMap(([id, stored]) => (stored.entered === false ? [{ id, signAt: stored.program.signAt }] : []));
+
+/* Those of them that still run, not called off by Hornhoof already, on a node that is there. */
+const stillRunning = (ctx: Ctx, ids: string[]) =>
+  ctx.db.select({ job: jobs, agent: agents }).from(jobs).innerJoin(agents, eq(agents.id, jobs.agentId)).leftJoin(nodes, eq(nodes.id, jobs.nodeId))
     .where(and(inArray(jobs.id, ids), eq(jobs.kind, 'conversation'), eq(jobs.status, 'running'), or(isNull(jobs.error), sql`${jobs.error} <> 'cancelled'`), or(isNull(jobs.nodeId), eq(nodes.status, 'ready'))));
-  return rows.flatMap(({ job, agent }) => {
-    const node = job.nodeId ? nodeIdentity(job.nodeId) : job.builtinMachine ? builtinOf(job.builtinMachine) : null;
-    const since = quietSince(job, programs.get(job.id)?.program.signAt ?? null);
-    return (node && ctx.hub.awaySince(node) !== null) || nowMs - since < UNENTERED_TURN_MS ? [] : [{ job, agent, since }];
+
+/* The running turns whose words did not go in and whose program has been quiet that long; not one on a machine away. */
+async function unenteredTurns(ctx: Ctx, nowMs: number): Promise<Unentered[]> {
+  const waiting = new Map(unentered(ctx).map(turn => [turn.id, turn.signAt]));
+  if (!waiting.size) return [];
+  return (await stillRunning(ctx, [...waiting.keys()])).flatMap(({ job, agent }) => {
+    const since = quietSince(job, waiting.get(job.id) ?? null);
+    return nowMs - since < UNENTERED_TURN_MS || away(ctx, job) ? [] : [{ job, agent, since }];
   });
 }
 
@@ -68,12 +74,15 @@ async function callOff(ctx: Ctx, { job, agent, since }: Unentered, attempt: numb
   await cancelJob(ctx, job.id);
 }
 
-/* Where the turn waits, for Operations to find: its node and the machine of it, or the built-in node of its machine. */
-async function placeOf(ctx: Ctx, job: Job): Promise<string> {
-  if (!job.nodeId) return `the built-in node${job.builtinMachine ? ` of machine ${job.builtinMachine}` : ''}`;
-  const [found] = await ctx.db.select({ host: machines.hostname }).from(nodes).leftJoin(machines, eq(machines.id, nodes.machineId)).where(eq(nodes.id, job.nodeId));
-  return `node ${job.nodeId}${found?.host ? ` on ${found.host}` : ''}`;
+/* A plan's node, by its id and the name of its machine. */
+async function nodePlace(ctx: Ctx, nodeId: string): Promise<string> {
+  const hosts = await ctx.db.select({ host: machines.hostname }).from(nodes).innerJoin(machines, eq(machines.id, nodes.machineId)).where(eq(nodes.id, nodeId));
+  return [`node ${nodeId}`, ...hosts.map(({ host }) => `on ${host}`)].join(' ');
 }
+
+/* Where the turn waits, for Operations to find: its plan's node, or the built-in node of its machine. */
+const placeOf = (ctx: Ctx, job: Job): Promise<string> | string =>
+  job.nodeId ? nodePlace(ctx, job.nodeId) : `the built-in node of machine ${job.builtinMachine ?? ownMachine(ctx.config)}`;
 
 /* The tries are used up: Operations hears of it once for all the turns that said the words, and the last one waits on. */
 async function tellOperations(ctx: Ctx, { job, agent, since }: Unentered, first: string): Promise<void> {

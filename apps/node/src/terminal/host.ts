@@ -329,6 +329,8 @@ type Look = { at: number; call: Pending | null; retry?: ProgramRetry | null };
 type ObservedProgram = { watch: ProgramWatch; look: Look };
 /* A program may change how a prompt's lines and spaces look, not its words. */
 /* The prompt Hornhoof typed, whole or the part of it a program got. */
+/* The turn whose words the program took, for whether a waiting turn's words went in (#2300): none while it took none. */
+const tookTurn = (a: Pick<Agent, 'took' | 'turn'>): string | null => (a.took ? a.turn?.jobId ?? null : null);
 const typedPrompt = (prompt: string, typed: string) => flat(typed).includes(flat(prompt)) || flat(prompt).includes(flat(typed));
 const heardWords = (receipt: WordReceipt) => receipt.state === 'queued' || receipt.state === 'taken';
 
@@ -1618,7 +1620,7 @@ export class TerminalHost {
     if (screen === null || a.turn !== turn) return;
     this.observeAgyIdle(a, screen);
     look.call = this.pendingCall(a);
-    watch.look(now, screen, look.call, this.programRunning(a), a.signAt, a.retry, a.took ? a.turn?.jobId ?? null : null);
+    watch.look(now, screen, look.call, this.programRunning(a), a.signAt, a.retry, tookTurn(a));
     if (this.atInterruption(a, screen)) this.interrupted(a);
     this.agyFailed(a);
   }
