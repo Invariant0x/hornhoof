@@ -4,7 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { en } from '../src/i18n/en';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { Limits, RunningAgent, SubView } from '../src/types';
-import { LimitCell, LimitMeters, LimitSummary } from '../src/ui/PlanLimits';
+import { LimitCell, LimitMeters, LimitSummary, PlanHeadLimits } from '../src/ui/PlanLimits';
 import { resetDuration } from '../src/ui/reset';
 import { clock, stateOf, windowUsage } from '../src/ui/subscription';
 import { keepUnits } from '../src/ui/units';
@@ -329,5 +329,16 @@ describe('a plan whose employees wait on one of its model groups', () => {
     /* A complete reading with no week, its five hours with room. */
     const five: Limits = { status: 'rejected', windows: [{ ...week, name: 'five_hour' }], complete: true };
     expect([cell(five, 'five_hour'), cell(five, 'seven_day')]).toEqual([expect.stringMatching(/^40%, resets in /), 'limit reached']);
+  });
+
+  it('draws the window a refused plan waits on at its end in the head of its card, whatever share it last read (#2345)', () => {
+    const five: Limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: 0.4, resetsAt: END }], complete: true };
+    const { container } = render(<PlanHeadLimits sub={{ ...SUBS[0]!, limits: five, limitsUpdatedAt: undefined }} now={Date.now()} />);
+    const spent = [...container.querySelectorAll<HTMLElement>('.pl-limit.full')];
+    expect(spent).toHaveLength(1);
+    expect(spent[0]!.querySelector('.pl-reset')).toHaveTextContent(/^Limit reached/);
+    /* Its bar keeps the share it read, in the pink of a limit at its end. */
+    expect(spent[0]!.querySelector('.bar')!.className).toBe('bar max');
+    expect(spent[0]!.querySelector('.bar > i')!.getAttribute('style')).toBe('width: 40%;');
   });
 });

@@ -2,7 +2,7 @@ import { limitState, modelGroup, type LimitGroup } from '@hornhoof/protocol';
 import type { ReactNode } from 'react';
 import { Phrase, useLanguage, useT, type Messages } from '../i18n';
 import type { Limits, SubView } from '../types';
-import { Bar, percent, Share } from './Bar';
+import { Bar, fullness, percent, Share } from './Bar';
 import { Gauge, Part } from './Cards';
 import { ResetTime, ResetWords, resetDurationAt } from './reset';
 import { clock, holdingWords, MAIN_WINDOWS, readBefore, readingAge, readingTime, windowName, windowParts, type LimitWords } from './subscription';
@@ -140,6 +140,12 @@ function HeadReset({ at, old, full, now }: { at: string | null; old: string | nu
 
 type HeadWindow = { sub: SubView; name: string; label: ReactNode; limits: Limits | null; now: number };
 
+/* A window's bar in the head: the list's, with its marks, and in the pink of a limit at its end wherever the window stops
+   the plan, though the share it last read is lower, as a plan refused before it is full has (#2345). */
+function HeadBar({ used, full }: { used: number; full: boolean }) {
+  return <Bar used={used} className={full && fullness(used) !== ' max' ? 'max' : undefined} />;
+}
+
 /* One window of the plan's limits in the head of its card (#2223): its name, its share as one number at the end, its bar,
    the one the list draws (#2345), and when it starts over. A window at its end says so in the ink of that bar's pink; one
    read long ago keeps its number and says how old it is. */
@@ -152,7 +158,7 @@ function HeadLimit({ sub, name, label, limits, now }: HeadWindow) {
       <dt>{label}</dt>
       <dd className={used === null ? 'pl-value na' : 'pl-value'}>{used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>}</dd>
       {/* A window with no known share keeps its bar's room, so the lines of the windows stay level. */}
-      <dd className="pl-bar">{used !== null && <Bar used={used} />}</dd>
+      <dd className="pl-bar">{used !== null && <HeadBar used={used} full={full} />}</dd>
       {w && <dd className="pl-reset"><HeadReset at={w.resetsAt} old={old} full={full} now={now} /></dd>}
     </dl>
   );
