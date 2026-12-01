@@ -676,7 +676,9 @@ export const Repo = z.object({
 export const MAX_OPEN_TASKS = 10_000;
 export const TaskStates = z.object({ open: z.array(z.number().int().positive()).max(MAX_OPEN_TASKS), upTo: z.number().int().min(0) });
 export type TaskStates = z.infer<typeof TaskStates>;
-const Workspace = z.object({ key: Id, repo: Repo.nullable(), repositoryScope: RepositoryScope.optional(), tasks: TaskStates.optional() });
+/* read: a one-shot call that only reads the code and the diff of its branch. Its copy holds only the folders the branch
+   changed against the repository's default branch, the rest readable through git, and the node installs nothing there. */
+const Workspace = z.object({ key: Id, repo: Repo.nullable(), repositoryScope: RepositoryScope.optional(), tasks: TaskStates.optional(), read: z.boolean().optional() });
 const SkillFile = z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), description: z.string().min(1), body: z.string() });
 export type SkillFile = z.infer<typeof SkillFile>;
 export type Workspace = z.infer<typeof Workspace>;
