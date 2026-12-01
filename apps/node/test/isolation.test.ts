@@ -2,7 +2,7 @@ import { fsyncSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { agentUser, ensurePasswd, FIRST_UID, prepareFolder, secureNode, userFor, type FolderOps } from '../src/isolation.js';
+import { agentUser, ensurePasswd, FIRST_UID, loginUser, prepareFolder, secureNode, userFor, type FolderOps } from '../src/isolation.js';
 import { builtinAdapters } from '../src/providers/index.js';
 import { claudeAdapter } from '../src/providers/claude.js';
 import { codexAdapter } from '../src/providers/codex.js';
@@ -138,6 +138,46 @@ describe('agentUser', () => {
     expect(agentUser(system(0, ALL & ~(1 << 19)))).toBeNull();
     expect(agentUser(system(0, ALL & ~(1 << 7)))).toBeNull();
     expect(agentUser(system(0, ALL, 'root:x:0:0:root:/root:/bin/bash\n'))).toBeNull();
+  });
+});
+
+/* The install command signs a plan in with docker exec, which may come without a power the running node has. */
+describe('loginUser', () => {
+  const ALL = 0x800eb;
+  const SWITCH = (1 << 6) | (1 << 7);
+  const system = (uid: number, caps: number, home: { uid: number; gid: number; folder?: boolean } | null) => {
+    const dir = tmp();
+    writeFileSync(join(dir, 'status'), `Name:\tnode\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\nCapEff:\t${caps.toString(16).padStart(16, '0')}\n`);
+    writeFileSync(join(dir, 'passwd'), 'root:x:0:0:root:/root:/bin/bash\nnode:x:1000:1000::/home/node:/bin/bash\n');
+    const ownerOf = (path: string) => (path === '/data/home' && home ? { folder: true, ...home } : null);
+    return { status: join(dir, 'status'), passwd: join(dir, 'passwd'), ownerOf };
+  };
+
+  it("runs the program as the agents' user wherever the node may run its agents so", () => {
+    expect(loginUser('/data/home', system(0, ALL, { uid: 1000, gid: 1000 }))).toEqual({ user: { uid: 1000, gid: 1000 } });
+  });
+
+  it('runs it as the home\'s owner from a root that may switch user but lacks another power of the node', () => {
+    expect(loginUser('/data/home', system(0, ALL & ~(1 << 19), { uid: 1000, gid: 1000 }))).toEqual({ user: { uid: 1000, gid: 1000 } });
+    expect(loginUser('/data/home', system(0, SWITCH, { uid: 1234, gid: 1235 }))).toEqual({ user: { uid: 1234, gid: 1235 } });
+  });
+
+  it("refuses, naming the home and what to do, a root that may not switch to the user who owns the agents' home", () => {
+    for (const caps of [ALL & ~(1 << 7), ALL & ~(1 << 6), 0]) {
+      const answer = loginUser('/data/home', system(0, caps, { uid: 1000, gid: 1000 }));
+      expect(answer).toEqual({ refused: expect.stringContaining('/data/home') });
+      expect('refused' in answer && answer.refused).toMatch(/SETUID and SETGID/);
+    }
+  });
+
+  it('refuses a home that is not a folder', () => {
+    expect(loginUser('/data/home', system(0, 0, { uid: 1000, gid: 1000, folder: false }))).toEqual({ refused: expect.stringContaining('/data/home') });
+  });
+
+  it('keeps the program as the node itself where its agents run so: a node that is not root, or a home of root or none yet', () => {
+    expect(loginUser('/data/home', system(1000, ALL, { uid: 1000, gid: 1000 }))).toEqual({ user: null });
+    expect(loginUser('/data/home', system(0, 0, { uid: 0, gid: 0 }))).toEqual({ user: null });
+    expect(loginUser('/data/home', system(0, 0, null))).toEqual({ user: null });
   });
 });
 
