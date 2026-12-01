@@ -34,6 +34,7 @@ export function registerCallTools(server: McpServer, ctx: Ctx, job: ToolJob): vo
         count: z.number().int().min(1).optional().describe('How many calls run the same brief, when there are no inputs.'),
         task: TaskRef,
         branch: Branch.optional().describe("A branch of the task's repository each call gets a fresh clone of. Left out, a call starts in an empty folder."),
+        read: z.boolean().optional().describe("true with branch: each call only reads the code and the diff, so its clone holds only the folders the branch changed, the rest readable through git, and nothing is installed there. Leave it out for calls that build, test or push."),
         verdict: z.boolean().optional().describe('true: each call ends its answer with a verdict, pass or not, and why.'),
         judge: z.string().trim().min(1).optional().describe('Instructions for the judge. It sees the workers\' inputs and answers after the batch ends. It has no repository checkout.'),
         minutes: z.number().int().min(1).max(Math.floor(MAX_JOB_TIMEOUT_MS / 60_000)).optional().describe('The time limit of each call in minutes. Leave it out to run until the call answers or is stopped.'),

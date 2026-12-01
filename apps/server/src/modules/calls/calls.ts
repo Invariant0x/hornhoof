@@ -26,7 +26,7 @@ type Repo = NonNullable<Workspace['repo']>;
 /* How much of each answer the caller's wake and the task's history carry; calls gives it whole. */
 const SHOWN_CHARS = 6000;
 
-export type CallsInput = { task?: number | string; brief: string; inputs?: string[]; count?: number; branch?: string; verdict?: boolean; judge?: string; minutes?: number; wait?: boolean };
+export type CallsInput = { task?: number | string; brief: string; inputs?: string[]; count?: number; branch?: string; read?: boolean; verdict?: boolean; judge?: string; minutes?: number; wait?: boolean };
 
 /* Callers that wait in their tool call for their batch to end, by batch. One whose call goes away is woken instead. */
 const waiting = new Map<string, (account: string) => 'delivered' | 'gone'>();
@@ -82,12 +82,16 @@ export function oneShotStageNote(task: Pick<Task, 'number'>, state: Pick<Echelon
 
 const VERDICT_ASK = 'End your answer with one line of its own: VERDICT: {"pass": true or false, "reason": "<one sentence>"}';
 
+/* What a reading call is told of its clone (#2332). */
+const READING = "The clone holds only the folders the branch changed against the repository's default branch. Read the diff with git diff $(git merge-base origin/HEAD HEAD)..HEAD, and any other file of any revision with git show <revision>:<path>. Install nothing: this call reads the code and the diff only.";
+
 /* What a call is sent: who it is and how it works, the brief, its own input, and the verdict when one is asked for. */
-export function callPrompt(c: Pick<Call, 'brief' | 'input' | 'wantsVerdict'>, repo: Pick<Repo, 'url' | 'branch'> | null): string {
+export function callPrompt(c: Pick<Call, 'brief' | 'input' | 'wantsVerdict'>, repo: Pick<Repo, 'url' | 'branch'> | null, read = false): string {
   const parts = [
     'You are a one-shot worker: you get one brief, do it in this run and answer once. Nobody answers questions while you work, and nothing of this run is kept for a next one, so decide on your own and say in your answer what you assumed.',
     OUTSIDE_MATERIAL,
     ...(repo ? [`Your folder holds a fresh clone of ${repo.url} at branch ${repo.branch}, in ./${repoFolder(repo.url)}. Keep the input branch intact. If the brief calls for a push, use a separate branch assigned to this call.`] : []),
+    ...(repo && read ? [READING] : []),
     `Brief:\n${c.brief}`,
     ...(c.input ? [`Input of this call:\n${quote(c.input)}`] : []),
     ...(c.wantsVerdict ? [VERDICT_ASK] : []),
@@ -132,10 +136,10 @@ async function modelOf(ctx: Ctx, agentId: string, subscriptionId: string): Promi
   return row?.model && modelsFor(row.provider, row.models).some(m => m.id === row.model) ? row.model : null;
 }
 
-type Sending = { call: Call; job: Job; place: Pick<Place, 'subscriptionId' | 'nodeId' | 'builtinMachine'>; repo: Repo | null };
+type Sending = { call: Call; job: Job; place: Pick<Place, 'subscriptionId' | 'nodeId' | 'builtinMachine'>; repo: Repo | null; read?: boolean };
 
 /* Each call goes to its node; one that cannot go out ends at once, and its batch hears of it as of any end. */
-async function send(ctx: Ctx, { call, job, place, repo }: Sending): Promise<void> {
+async function send(ctx: Ctx, { call, job, place, repo, read = false }: Sending): Promise<void> {
   const sent = await dispatchJob(ctx, {
     id: job.id,
     ...place,
@@ -146,7 +150,7 @@ async function send(ctx: Ctx, { call, job, place, repo }: Sending): Promise<void
     instructions: null,
     toolToken: null,
     call: true,
-    ...(repo ? { workspace: { key: job.id, repo } } : {}),
+    ...(repo ? { workspace: { key: job.id, repo, ...(read ? { read: true } : {}) } } : {}),
   });
   if (sent) return;
   /* A judge goes where its calls ran, which may have come to be a machine that may not hold the key. */
@@ -162,7 +166,7 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
   const place = await placeOf(ctx, job);
   const found = input.branch ? await repoAt(ctx, [task.productId, task.departmentId]) : null;
   if (input.branch && !found) throw refuse(409, 'repo_invalid', `#${task.number} has no repository to clone ${input.branch} from: its department has none set. Leave out branch to run in an empty folder.`);
-  const repo = found && input.branch ? { ...found.repo, branch: input.branch } : null;
+  const repo = found && input.branch ? { ...found.repo, branch: input.branch } : null, read = input.read === true;
   /* At a one-shot stage its owner holds, the route says how many calls run it and what the judge reads them for. */
   const { stage, oneShot } = await stageOf(ctx, task, job.agentId);
   const judgeBrief = input.judge ?? oneShot?.judge ?? null;
@@ -175,13 +179,13 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
       const values = { brief: input.brief, input: text, wantsVerdict: input.verdict === true };
       const [row] = await tx
         .insert(jobs)
-        .values({ companyId: job.companyId, subscriptionId: place.subscriptionId, nodeId: place.nodeId, builtinMachine: place.builtinMachine, kind: 'call', prompt: callPrompt(values, repo), timeoutMs })
+        .values({ companyId: job.companyId, subscriptionId: place.subscriptionId, nodeId: place.nodeId, builtinMachine: place.builtinMachine, kind: 'call', prompt: callPrompt(values, repo, read), timeoutMs })
         .returning();
       const [call] = await tx
         .insert(oneShotCalls)
         .values({ companyId: job.companyId, batch, number: i + 1, jobId: row!.id, callerAgentId: job.agentId, callerJobId: job.id, taskId: task.id, departmentId: task.productId ?? task.departmentId, stage, ...values, judgeBrief })
         .returning();
-      out.push({ call: call!, job: row!, place, repo });
+      out.push({ call: call!, job: row!, place, repo, read });
     }
     return out;
   });
