@@ -84,6 +84,10 @@ describe('who repairs a finding', () => {
     }
     expect(body('dev-gates')).toMatch(/nothing returns to the developer who wrote the code/);
     expect(body('dev-task-flow')).toMatch(/fix what they find on the turn branch themselves, with no return to you/);
+    /* Both skills a developer reads tell the two cases apart the same way: a route that lists checks, skipped ones too,
+       is handed in with submit, and its developer pushes nothing to a turn branch. */
+    expect(body('dev-gates')).toMatch(/Where task\.echelons lists no Review, Security or Tests stage for the task, a coding task's own route is Development only/);
+    expect(body('dev-gates')).toMatch(/Where it lists one, even a skipped one, the task has checks of its own: the developer hands it in with submit and pushes nothing to a turn branch/);
   });
 
   it('lets Tests take the main line or the turn of its own department into a candidate whose own change passed and check it again there', () => {

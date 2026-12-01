@@ -269,7 +269,7 @@ describe('templates', () => {
     expect(body('dev-adversarial')).toMatch(/only preview or sandbox builds your task names, never production and never real customer data/);
     expect(body('dev-threat-model')).toMatch(/trust boundaries[\s\S]*Name the safeguard[\s\S]*case with no safeguard is a finding/i);
     expect(body('dev-security-review')).toMatch(/Report only weak spots you confirmed in the code/);
-    expect(body('dev-gates')).toMatch(/Review, Security and Tests run once each on the whole turn branch/);
+    expect(body('dev-gates')).toMatch(/Review, Security and Tests then run once each on the whole turn branch/);
     expect(body('dev-gates')).toMatch(/Tests verifies the exact final candidate including[\s\S]*repairs/);
     expect(body('dev-review-verdict')).toMatch(/only the fixes[\s\S]*paths they affect/);
     expect(body('dev-qa-acceptance')).toMatch(/exact candidate[\s\S]*do not assume[\s\S]*shared turn/);
