@@ -33,7 +33,7 @@ export const visitorFromFront =
   async (req: http.IncomingMessage): Promise<Record<string, string>> => {
     const fromFront = await isAddressOf(frontHost, socketAddress(req));
     const visitor = (fromFront && firstForwarded(req)) || socketAddress(req);
-    const node = (await isAddressOf(nodeHost, visitor)) ? { [NODE_MARK]: '1' } : {};
+    const node: Record<string, string> = (await isAddressOf(nodeHost, visitor)) ? { [NODE_MARK]: '1' } : {};
     return { 'x-forwarded-for': visitor, ...(fromFront ? invocationOf(req) : {}), ...node };
   };
 
