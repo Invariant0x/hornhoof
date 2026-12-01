@@ -7,7 +7,7 @@ import { countOnly, idOnly, only } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { agentChanges, agentEvents, agents, jobs, requests, subscriptions, taskEvents, tasks, testRuns } from '../../db/schema.js';
 import { agentState } from '../conversation/state.js';
-import { insertTurn, keepLetter, openTypedTurn, pump, turnRefused } from '../conversation/queue.js';
+import { insertTurn, keepLetter, openTypedTurn, pump, pumpWaiting, turnRefused } from '../conversation/queue.js';
 import { type TurnMessage } from '../conversation/turn-types.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
 import { modelLimitUntil, refusedLimits } from '../conversation/limits.js';
@@ -758,6 +758,7 @@ export async function afterJob(ctx: Ctx, jobId: string): Promise<void> {
   await explainEnded(ctx, jobId);
   await leaveIfOff(ctx, job.agentId);
   await pump(ctx, job.agentId, job.subscriptionId);
+  await pumpWaiting(ctx, job.subscriptionId);
 }
 
 /* What the program itself says in a turn: only that shows it got the turn's prompt. A typed mark is a person's Enter or

@@ -251,6 +251,16 @@ describe('AgentWindow', () => {
     expect(screen.queryByText(/shortage of memory/)).not.toBeInTheDocument();
   });
 
+  /* #2309: a turn waits for a place of its department on the plan, or for one on its machine, counted over all its plans
+     and departments. */
+  it.each([
+    [{ label: 'Codex', running: 4, limit: 4 }, 'Waiting for room on Codex (4 of 4 in the department)'],
+    [{ label: 'Codex', running: 9, limit: 9, machine: true }, 'Waiting for room on the machine (9 of 9 turns of all its plans and departments)'],
+  ])('says what room his turn waits for (%j)', async (subscriptionWait, text) => {
+    open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, subscriptionWait } }] });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
   it('says that his plan is at its limit and that his turns wait until it starts over', async () => {
     open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, limitUntil: '2026-10-31T19:20:00Z' } }] });
     expect(await screen.findByText(/^The plan is at its limit\. Turns wait until .+ and go on by themselves then\.$/)).toBeInTheDocument();

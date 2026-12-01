@@ -1,0 +1,89 @@
+import type { NodeLoad } from '@hornhoof/protocol';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it, vi } from 'vitest';
+import { agents, departments, subscriptions } from '../src/db/schema.js';
+import { enqueueTurn } from '../src/modules/conversation/queue.js';
+import { holdsTurnForRoom } from '../src/modules/conversation/subscription-room.js';
+import { ownMachine } from '../src/modules/nodes/hub.js';
+import { handleNodeMessage } from '../src/modules/nodes/messages.js';
+import { BUILTIN } from './builtin.js';
+import { failureCompany } from './failure-company.js';
+
+/* #2309: the limit of a plan's turns is one department's on a machine (#2252), and a machine ran 19 turns of several
+   departments on 8 cores, so its checks found no room. A machine runs no more turns at once than its processors and its
+   memory allow, of all its plans and departments together; a department's own limit holds below it. */
+const GIB = 2 ** 30;
+/* What a node says of its machine: 2 cores leave one for a check and run 3 turns; 8 cores and 16 GiB run 9. */
+const machine = (cpus: number, gib: number): NodeLoad & { at: number } => ({ cpus, load: 0, tests: 0, jobs: 0, memFree: gib * GIB, memTotal: gib * GIB, at: Date.now() });
+
+async function atMachine(load: (NodeLoad & { at: number }) | null) {
+  const c = await failureCompany();
+  vi.spyOn(c.ctx.hub, 'loadOf').mockReturnValue(load);
+  const [sales] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'marketing', roleCode: 'MKT' }).returning();
+  const team = (departmentId: string, role: string, size: number) =>
+    Promise.all(Array.from({ length: size }, (_, i) => c.hire(`${role} ${i + 1}`, 'worker', role, departmentId)));
+  const turn = (agentId: string) => enqueueTurn(c.ctx, { companyId: c.companyId, agentId, prompt: 'Start work.', createdBy: null });
+  const status = async (jobId: string) => (await c.jobOf(jobId)).status;
+  const finish = (jobId: string) => handleNodeMessage(c.ctx, BUILTIN, { type: 'job.done', jobId, ok: true, sessionId: 'test-session', result: 'Done.', tail: '', error: null });
+  return { ...c, sales: sales!, team, turn, status, finish };
+}
+
+describe("a machine's ceiling of turns at once", () => {
+  it('holds the turns of two departments on one machine together, and a freed place goes to the one that waits', async () => {
+    const c = await atMachine(machine(2, 32));
+    const builders = await c.team(c.dev.id, 'DEV-BE', 2);
+    const sellers = await c.team(c.sales.id, 'MKT-WRITE', 2);
+    const turns = [];
+    for (const agent of [builders[0]!, sellers[0]!, builders[1]!, sellers[1]!]) turns.push(await c.turn(agent.id));
+    expect(await Promise.all(turns.map(c.status))).toEqual(['running', 'running', 'running', 'queued']);
+
+    await c.finish(turns[0]!);
+    expect(await c.status(turns[3]!)).toBe('running');
+  });
+
+  it("shares it between the plans of one machine: a place one plan frees goes to another plan's turn that waits", async () => {
+    const c = await atMachine(machine(2, 32));
+    const [other] = await c.db.insert(subscriptions).values({ companyId: c.companyId, ownerPersonId: c.sub.ownerPersonId, kind: 'api_key', provider: c.sub.provider, label: 'Second plan', status: 'ready' }).returning();
+    const builders = await c.team(c.dev.id, 'DEV-BE', 2);
+    const sellers = await c.team(c.sales.id, 'MKT-WRITE', 2);
+    for (const agent of sellers) await c.db.update(agents).set({ subscriptionId: other!.id }).where(eq(agents.id, agent.id));
+    const turns = [];
+    for (const agent of [sellers[0]!, sellers[1]!, builders[0]!, builders[1]!]) turns.push(await c.turn(agent.id));
+    expect(await Promise.all(turns.map(c.status))).toEqual(['running', 'running', 'running', 'queued']);
+
+    await c.finish(turns[0]!);
+    expect(await c.status(turns[3]!), "the first plan's turn takes the place of the second plan's").toBe('running');
+  });
+
+  it("says under the plan's lock that the machine is full, whoever's turns fill it", async () => {
+    const c = await atMachine(machine(2, 32));
+    const builders = await c.team(c.dev.id, 'DEV-BE', 2);
+    const [seller, late] = await c.team(c.sales.id, 'MKT-WRITE', 2);
+    for (const agent of builders) await c.turn(agent.id);
+    const own = ownMachine(c.ctx.config);
+    /* The claim is given the machine's ceiling as its node said it: 3 turns on 2 cores. */
+    const holds = (agentId: string | null) => holdsTurnForRoom(c.db, c.sub.id, agentId, BUILTIN, own, 3);
+    expect(await holds(seller!.id), 'one place is left').toBe(false);
+    await c.turn(seller!.id);
+    expect(await Promise.all([late!.id, builders[0]!.id, null].map(holds)), 'asked at once').toEqual([true, true, true]);
+  });
+
+  it("keeps a department's own limit below the ceiling as it was", async () => {
+    const c = await atMachine(machine(8, 16));
+    await c.db.update(subscriptions).set({ turnLimit: 2 }).where(eq(subscriptions.id, c.sub.id));
+    const builders = await c.team(c.dev.id, 'DEV-BE', 3);
+    const [seller] = await c.team(c.sales.id, 'MKT-WRITE', 1);
+    const turns = [];
+    for (const agent of [...builders, seller!]) turns.push(await c.turn(agent.id));
+    expect(await Promise.all(turns.map(c.status))).toEqual(['running', 'running', 'queued', 'running']);
+  });
+
+  it('leaves a machine that tells nothing of its processors as it was: only the limit of each department', async () => {
+    const c = await atMachine(null);
+    const builders = await c.team(c.dev.id, 'DEV-BE', 5);
+    const sellers = await c.team(c.sales.id, 'MKT-WRITE', 4);
+    const turns = [];
+    for (const agent of [...sellers, ...builders]) turns.push(await c.turn(agent.id));
+    expect(await Promise.all(turns.map(c.status))).toEqual([...Array(8).fill('running'), 'queued']);
+  });
+});

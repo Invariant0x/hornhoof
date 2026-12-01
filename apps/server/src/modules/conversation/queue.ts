@@ -6,7 +6,7 @@ import { runsNow, NoSubscription } from './turn-records.js';
 import { modelLimitUntil, resets } from './limits.js';
 import { holdsWork, agentOnNode, liveSubscription, nodeOfAgent, conversationOf, type AgentTarget } from './placement.js';
 import { onAgent, onSubscription } from './line.js';
-import { holdsTurnForRoom, lockTurnLimit } from './subscription-room.js';
+import { holdsTurnForRoom, lockTurnLimit, machineCeiling } from './subscription-room.js';
 import { TURN_TIMEOUT_MS, INBOX_PROMPT, GONE_ALONG } from './constants.js';
 import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { idOnly, only } from '../../db/selections.js';
@@ -497,17 +497,17 @@ async function waitsForTasks(ctx: Ctx, job: { id: string; agentId: string | null
    the tasks that go out along with it, begins a new cycle: a server that stops once the turn went out never brings the
    line's old return back, and a turn whose cycle cannot be kept is not taken. The lines when one began a cycle. */
 async function take(ctx: Ctx, job: Queued, along: readonly Along[], sending: Sending): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
-  return ctx.db.transaction(tx => takeCurrent(tx, ctx.config, job, along, sending));
+  return ctx.db.transaction(tx => takeCurrent(tx, ctx.config, job, along, sending, node => machineCeiling(ctx.hub, node)));
 }
 
 /* The turn's machine installs its build now: the turn is not taken and waits, and goes out when the machine is done. */
 const HELD = 'held';
 
-async function takeCurrent(tx: Tx, own: { machineId: string | null }, job: Queued, along: readonly Along[], sending: Sending): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
+async function takeCurrent(tx: Tx, own: { machineId: string | null }, job: Queued, along: readonly Along[], sending: Sending, ceilingOf: (node: NodeIdentity) => number | null): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
   if (await discardStaleTurns(tx, [job, ...along.map(j => ({ ...j, agentId: job.agentId }))])) return null;
   if ((await holdsMachine(tx, sending.nodeId)) || (await holdsBuiltin(tx, own, sending.builtinMachine))) return HELD;
   const node = sending.nodeId ? nodeIdentity(sending.nodeId) : builtinOf(sending.builtinMachine ?? ownMachine(own));
-  if (await holdsTurnForRoom(tx, sending.subscriptionId, job.agentId, node, ownMachine(own))) return HELD;
+  if (await holdsTurnForRoom(tx, sending.subscriptionId, job.agentId, node, ownMachine(own), ceilingOf(node))) return HELD;
   const [row] = await tx
     .update(jobs)
     .set({ ...sending, requestedPrompt: job.prompt, status: 'running', startedAt: new Date() })
@@ -687,10 +687,11 @@ export async function pump(ctx: Ctx, agentId: string, releasedPlan?: string): Pr
   if (current) await pumpPlan(ctx, current, agentId);
 }
 
-/* Every plan with turns waiting, after a machine came back or a subscription changed. */
-export async function pumpWaiting(ctx: Ctx): Promise<void> {
+/* Every plan with turns waiting, after a machine came back or a subscription changed; but the plan given, after a turn of it
+   ended and freed a place on its machine that a turn of another plan there may wait for (#2309). */
+export async function pumpWaiting(ctx: Ctx, but?: string): Promise<void> {
   const waiting = await ctx.db.selectDistinct(only(agents, 'subscriptionId')).from(jobs)
-    .innerJoin(agents, eq(agents.id, jobs.agentId)).where(and(queuedConversation, isNull(agents.removedAt)));
+    .innerJoin(agents, eq(agents.id, jobs.agentId)).where(and(queuedConversation, isNull(agents.removedAt), but ? ne(agents.subscriptionId, but) : undefined));
   for (const { subscriptionId } of waiting) if (subscriptionId) await pumpPlan(ctx, subscriptionId);
 }
 

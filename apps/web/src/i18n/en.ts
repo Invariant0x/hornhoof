@@ -1599,6 +1599,7 @@ export const en = {
     budgetUntil: (at: string) => `The plan used the share set for tasks. Task turns wait until ${at}; messages from people still go.`,
     machineDrain: 'The machine is finishing its work before an update. New turns wait and go on by themselves after it.',
     subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit} in the department)`,
+    machineTurnsWait: (running: string, limit: string) => `Waiting for room on the machine (${running} of ${limit} turns of all its plans and departments)`,
     memoryWait: 'The machine reported a shortage of memory. Turns wait and go on by themselves once it reports none, and what already runs there goes on.',
     /* The notes at the foot of an agent's window, each led by a word in a frame that says what kind of note it is. */
     notes: {

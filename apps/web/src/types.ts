@@ -338,7 +338,8 @@ export type OrchestratorState = {
   machineDrain?: MachineDrain | null;
   /* Its machine is short of free memory for its program to start; its turns wait and go on by themselves after. */
   memoryWait?: boolean;
-  subscriptionWait?: { label: string; running: number; limit: number } | null;
+  /* machine: the turn waits for the machine's ceiling, over all its plans and departments (#2309). */
+  subscriptionWait?: { label: string; running: number; limit: number; machine?: true } | null;
   reason: 'no_subscription' | 'waiting_machine' | 'needs_login' | 'needs_setup' | 'node_outdated' | 'machine_offline' | null;
   browserError?: string | null;
   busy: boolean;

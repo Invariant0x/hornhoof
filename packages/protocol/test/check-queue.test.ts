@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkCapacity, CheckQueueRequest, CheckQueueReply, fitsCheck } from '../src/check-queue.js';
+import { checkCapacity, CheckQueueRequest, CheckQueueReply, fitsCheck, machineTurnCeiling } from '../src/check-queue.js';
 import { parseNodeMessage, parseServerMessage } from '../src/index.js';
 
 describe('check admission measured CPU budget', () => {
@@ -35,5 +35,14 @@ describe('check admission measured CPU budget', () => {
     expect(parseNodeMessage(JSON.stringify({ ...reporting, checkLeases }))).toEqual({ ...reporting, checkLeases });
     expect(parseNodeMessage(JSON.stringify(reporting))).toEqual(reporting);
     expect(parseNodeMessage(JSON.stringify({ ...reporting, checkLeases: { ...checkLeases, ids: ['invalid'] } }))).toEqual(reporting);
+  });
+});
+
+/* #2309: the turns of all its plans and departments a machine runs at once, as its processors and its memory allow once one
+   check has its own: on 8 cores, 13 to 16 turns left the checks no room on 30.11. */
+describe("a machine's ceiling of turns at once", () => {
+  const GIB = 2 ** 30;
+  it.each([[8, 16, 9], [8, 32, 9], [8, 8, 2], [4, 16, 3], [16, 32, 26], [2, 32, 3], [1, 4, 1]])('runs on %i cores and %i GiB at most %i', (cpus, gib, turns) => {
+    expect(machineTurnCeiling({ cpus, memTotal: gib * GIB })).toBe(turns);
   });
 });
