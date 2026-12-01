@@ -5,6 +5,16 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.17] - 2026-12-01
+
+### Fixed
+
+- Claude gets its first instruction only once Hornhoof's tools are ready, and waits for them as long as Claude Code allows.
+- Two checks nested in one slot each get their own warm service data, so one no longer deletes the other's.
+- The node reads an agent's repository for warm checks without following links, as the agents' user, within size limits and without blocking; with no agents' user it runs nothing a repository declares.
+- A warm service that stopped is started again from the current repository, and a stopped check releases the node's reader and the service's start lock.
+- The PGlite test template is built under a lock, and cleanup leaves templates a running check uses.
+
 ## [0.45.16] - 2026-12-01
 
 ### Fixed
