@@ -72,7 +72,7 @@ export class MachineIdentity {
   private readonly stopping = new AbortController();
 
   constructor(private readonly opts: IdentityOptions) {
-    this.measures = opts.measures ?? new Measures({ dir: opts.dir, sampleMs: opts.sampleMs, internet: opts.internet });
+    this.measures = opts.measures ?? new Measures({ dir: opts.dir, sampleMs: opts.sampleMs, internet: opts.internet, log: opts.log });
   }
 
   /* The fsync p99 of this machine's disk the lease goes by: of every sample, those taken while the machine dumped its

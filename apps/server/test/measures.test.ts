@@ -2,13 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { availableParallelism, tmpdir, totalmem, uptime } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { COMMIT_PROBE, KEEP_SAMPLES, Measures, SAMPLE_MS, commitProbe, fsyncP99, keepLatest } from '../src/modules/keeper/measures.js';
+import { COMMIT_PROBE, KEEP_SAMPLES, Measures, SAMPLE_MS, STOP_GRACE_MS, commitProbe, fsyncP99, keepLatest } from '../src/modules/keeper/measures.js';
 import { fileSteps, holdFileStep } from './held-step.js';
 import { createTestSql } from './helpers.js';
 
 const PROBE_FILE = 'fsync-probe';
 const folders: string[] = [];
 const running: Measures[] = [];
+const held: { release: () => void }[] = [];
 
 function tempFolder(): string {
   const folder = mkdtempSync(join(tmpdir(), 'hh-measures-'));
@@ -22,6 +23,14 @@ function measuresOn(dir: string, sampleMs?: number): Measures {
   return measures;
 }
 
+/* Holds the next sync of a file until the test lets it go, or until the test ends: a test that fails while it holds one
+   leaves no stop waiting on it. */
+async function holdSync(): Promise<Awaited<ReturnType<typeof holdFileStep>>> {
+  const write = await holdFileStep('sync');
+  held.push(write);
+  return write;
+}
+
 /* The sampling clock is virtual: a sample starts only when the test moves it by a period, and runs to its end on the real
    disk. A tick moves the clock one period of 1 ms and lets every sample begun so far end, taken or refused. */
 async function tick(sample: { mock: { results: { value: unknown }[] } }): Promise<void> {
@@ -33,6 +42,7 @@ async function tick(sample: { mock: { results: { value: unknown }[] } }): Promis
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  for (const write of held.splice(0)) write.release();
   await Promise.all(running.splice(0).map((measures) => measures.stop()));
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
@@ -260,6 +270,59 @@ describe('Measures', () => {
     write.release();
     await Promise.all([stopped, sample]);
     expect(ended).toBe(true);
+  });
+
+  /* #2344 */
+  it('says once in the log that its stop waits for the disk, from STOP_GRACE_MS on, and still ends only after the write', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dir = tempFolder(), lines: string[] = [];
+    const measures = new Measures({ dir, log: line => lines.push(line) });
+    running.push(measures);
+    const write = await holdSync();
+    const sample = measures.sample();
+    await write.reached;
+    let ended = false;
+    const stopped = measures.stop().then(() => void (ended = true));
+    await vi.advanceTimersByTimeAsync(STOP_GRACE_MS - 1);
+    expect(lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lines).toEqual([`The keeper waits to stop until the disk ends a measure's write into ${dir}, which it has not in ${STOP_GRACE_MS / 1000} s.`]);
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+    expect(lines).toHaveLength(1);
+    expect(ended).toBe(false);
+    write.release();
+    await Promise.all([stopped, sample]);
+    expect(ended).toBe(true);
+    /* Nothing writes into the folder after the stop, so it goes whole. */
+    rmSync(dir, { recursive: true });
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('says nothing of a stop that has no write to wait for', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const lines: string[] = [];
+    const measures = new Measures({ dir: tempFolder(), log: line => lines.push(line) });
+    await measures.sample();
+    await measures.stop();
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+    expect(lines).toEqual([]);
+  });
+
+  it('waits for no write in its stop once the process leaves for good, as a keeper whose kind changes does, and leaves the folder as it is', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dir = tempFolder(), lines: string[] = [];
+    const measures = new Measures({ dir, log: line => lines.push(line) });
+    running.push(measures);
+    const write = await holdSync();
+    const sample = measures.sample();
+    await write.reached;
+    measures.leave();
+    await measures.stop();
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+    expect(lines).toEqual([]);
+    expect(existsSync(join(dir, PROBE_FILE))).toBe(true);
+    write.release();
+    await sample;
   });
 
   it('writes nothing into its folder for a sample asked once it is stopped', async () => {
