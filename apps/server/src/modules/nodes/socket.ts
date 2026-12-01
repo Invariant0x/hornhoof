@@ -3,11 +3,11 @@ import { ACKS_HEADER, TOOLS_HEADER } from '@hornhoof/protocol';
 import { and, eq, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Ctx } from '../../app.js';
-import { cameOverHttps, clientAddress, isAddressOf } from '../../auth/tunnel.js';
+import { cameOverHttps, clientAddress } from '../../auth/tunnel.js';
 import { hashToken } from '../../crypto/tokens.js';
 import { machines, nodes, people } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
-import { askerOf, NODE_MARK, NODE_SERVICE, VIA } from '../network/via.js';
+import { askerOf, isOwnService, NODE_MARK, NODE_SERVICE, VIA } from '../network/via.js';
 import { builtinOf, ownMachine, type NodeIdentity } from './hub.js';
 
 /* Results can be long; anything bigger than this closes the socket. */
@@ -42,7 +42,7 @@ const LOOPBACK = /^(127\.|::1$)/;
 async function fromThisMachine(ctx: Ctx, req: FastifyRequest, services: readonly string[]): Promise<boolean> {
   if (req.headers[VIA] !== undefined || (await cameOverHttps(req, ctx.config))) return false;
   const sender = await clientAddress(req, ctx.config);
-  return LOOPBACK.test(sender) || (await Promise.all(services.map(name => isAddressOf(name, sender)))).includes(true);
+  return LOOPBACK.test(sender) || (await Promise.all(services.map(name => isOwnService(name, sender)))).includes(true);
 }
 
 /* Another machine's comes over that machine's own peer link, whose certificate the keeper saw, from that machine's node

@@ -26,6 +26,25 @@ vi.mock('node:dns/promises', async importOriginal => {
   const lookup = async (name: string, options: object) => (SERVICES[name] ? [{ address: SERVICES[name], family: 4 }] : real.lookup(name, options));
   return { ...real, lookup };
 });
+/* This container's own networks: the default network of the install, where its services are, beside loopback. */
+vi.mock('node:os', async importOriginal => {
+  const real = await importOriginal<typeof import('node:os')>();
+  const networkInterfaces = () => ({
+    lo: [{ address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: true, cidr: '127.0.0.1/8' }],
+    eth0: [{ address: '172.30.0.3', netmask: '255.255.255.0', family: 'IPv4', mac: '02:00:00:00:00:03', internal: false, cidr: '172.30.0.3/24' }],
+  });
+  return { ...real, networkInterfaces };
+});
+
+/* A machine where the service does not run: Docker asks the computer's own DNS for its name, which may give that name to
+   a device of the local network. */
+function namedOnTheNetwork(service: string, address: string): void {
+  const before = SERVICES[service]!;
+  SERVICES[service] = address;
+  onTestFinished(() => {
+    SERVICES[service] = before;
+  });
+}
 
 const NODE_KEY = 'builtin-door-key-0123456789abcdef';
 const OWN = 'a0'.repeat(16);
@@ -93,6 +112,13 @@ describe("the server's own built-in node", () => {
     for (const [from, answer] of Object.entries(refused)) expect(await answer, from).toBeNull();
   });
 
+  it.each(OWN_KEYS)("is refused to a computer of the network that the computer's DNS calls node, with %s", async key => {
+    const { app } = await company('keeper');
+    namedOnTheNetwork('node', '192.168.7.30');
+    expect(await asked(app, key, SERVICES.keeper!, through('192.168.7.30'))).toBeNull();
+    expect(await asked(app, key, '192.168.7.30')).toBeNull();
+  });
+
   it('lets the updater of this install speak with the node key where its route names it', async () => {
     const { app } = await company('keeper');
     const ask = (sender: string) =>
@@ -100,6 +126,9 @@ describe("the server's own built-in node", () => {
     expect((await ask(SERVICES.updater!)).statusCode).toBe(200);
     expect((await ask(SERVICES.node!)).statusCode).toBe(200);
     expect((await ask('192.168.7.20')).statusCode).toBe(401);
+    /* Where the updater does not run, its name says nothing of a computer of the network. */
+    namedOnTheNetwork('updater', '192.168.7.30');
+    expect((await ask('192.168.7.30')).statusCode).toBe(401);
   });
 
   it('keeps its live socket when someone else comes with the node key', async () => {
@@ -132,6 +161,12 @@ describe("another machine's built-in node", () => {
     expect(await asked(app, keyOf(DESK), SERVICES.keeper!, await throughFrontDoorOf(desk, SERVICES.node!))).toEqual(builtinOf(DESK));
     for (const sender of ['192.168.7.30', SERVICES.updater!, SERVICES.front!])
       expect(await asked(app, keyOf(DESK), SERVICES.keeper!, await throughFrontDoorOf(desk, sender)), sender).toBeNull();
+  });
+
+  it("is refused to a computer of that machine's network that its DNS calls node, where no built-in node runs", async () => {
+    const { app, desk } = await company('keeper');
+    namedOnTheNetwork('node', '192.168.7.30');
+    expect(await asked(app, keyOf(DESK), SERVICES.keeper!, await throughFrontDoorOf(desk, '192.168.7.30'))).toBeNull();
   });
 
   it("keeps its live socket when a visitor of that machine's front door comes with its key", async () => {

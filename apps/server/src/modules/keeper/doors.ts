@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { isAddressOf } from '../../auth/tunnel.js';
 import { DB_DOOR_PORT } from '../../net/db-door.js';
 import { firstForwarded, INVOCATION, socketAddress, UUID, updatingAnswer, type Refusal } from '../../net/proxy.js';
-import { NODE_MARK, NODE_SERVICE } from '../network/via.js';
+import { isOwnService, NODE_MARK, NODE_SERVICE } from '../network/via.js';
 
 /* What every keeper's doors share, the keeper of a machine that keeps data and a worker's alike. */
 
@@ -33,7 +33,7 @@ export const visitorFromFront =
   async (req: http.IncomingMessage): Promise<Record<string, string>> => {
     const fromFront = await isAddressOf(frontHost, socketAddress(req));
     const visitor = (fromFront && firstForwarded(req)) || socketAddress(req);
-    const node: Record<string, string> = (await isAddressOf(nodeHost, visitor)) ? { [NODE_MARK]: '1' } : {};
+    const node: Record<string, string> = (await isOwnService(nodeHost, visitor)) ? { [NODE_MARK]: '1' } : {};
     return { 'x-forwarded-for': visitor, ...(fromFront ? invocationOf(req) : {}), ...node };
   };
 

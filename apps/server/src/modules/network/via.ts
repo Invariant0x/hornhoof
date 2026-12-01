@@ -1,5 +1,7 @@
+import { BlockList, isIP } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import type { FastifyRequest } from 'fastify';
-import { fromTunnel } from '../../auth/tunnel.js';
+import { fromTunnel, isAddressOf } from '../../auth/tunnel.js';
 import type { Config } from '../../config.js';
 import { UUID } from '../../net/proxy.js';
 
@@ -31,6 +33,27 @@ export const KEEPER_MARK = 'x-hornhoof-keeper';
 export const NODE_MARK = 'x-hornhoof-node';
 /* The service of an install that runs its built-in node. */
 export const NODE_SERVICE = 'node';
+
+/* Whether the address is on a network this container is on, as the services of its own install are. */
+function onOwnNetwork(address: string): boolean {
+  const family = isIP(address);
+  if (family === 0) return false;
+  const own = new BlockList();
+  for (const nic of Object.values(networkInterfaces()).flat()) {
+    if (!nic || nic.internal || !nic.cidr) continue;
+    const [network, prefix] = nic.cidr.split('/');
+    own.addSubnet(network!, Number(prefix), nic.family === 'IPv4' ? 'ipv4' : 'ipv6');
+  }
+  return own.check(address, family === 4 ? 'ipv4' : 'ipv6');
+}
+
+/* Whether a service of this install, by its name, sent from the address. Docker answers a name it does not know, as
+   node on a machine whose built-in node does not run, from the computer's own DNS, which may give that name to a device
+   of the local network; so the address must also be on a network of this container (#2313). That is asked first, so a
+   visitor from elsewhere costs no lookup. */
+export async function isOwnService(name: string | null, address: string): Promise<boolean> {
+  return onOwnNetwork(address) && (await isAddressOf(name, address));
+}
 
 /* Who asks the routes that are a keeper's alone: this machine's keeper, or a peer machine's keeper and nobody who came
    through that machine. */
