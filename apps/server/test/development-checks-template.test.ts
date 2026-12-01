@@ -121,7 +121,7 @@ describe('turnkey work', () => {
 
   it('tells a developer that a coding task without checks of its own has Development only, and to hand the branch on and go to the next task', () => {
     const flow = body('dev-task-flow');
-    expect(flow).toMatch(/Where task\.echelons gives the task no checks of its own, a coding task's own route is Development only/);
+    expect(flow).toMatch(/Where task\.echelons lists no Review, Security or Tests stage for the task, a coding task's own route is Development only/);
     expect(flow).toMatch(/own route is Development only[\s\S]*Review, Security and Tests[\s\S]*once, on the whole turn branch/);
     expect(flow).toMatch(/with no return to you/);
     expect(flow).toMatch(/Go straight on to your next task/);
