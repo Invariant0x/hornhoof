@@ -478,6 +478,8 @@ async function slowLinkStand(opts: {
     /* The other machines that hold the data, and whether that can be read: slow is a read that runs out of its time,
        true one the database refuses. */
     others: [] as string[], unread: false as boolean | 'slow',
+    /* Whether a copy finished can be read, in the same words. */
+    neededUnread: false as boolean | 'slow',
     /* The database stands still: nothing asked of it is answered in its time. */
     still: false,
   };
@@ -505,7 +507,11 @@ async function slowLinkStand(opts: {
     computer: { openEveryMs: 3_600_000, closedEveryMs: 3_600_000 },
     throughput: { start: () => undefined, stop: () => undefined, best: () => ({}) },
     proofs: {
-      needed: async () => (state.still ? unanswered(5000) : state.needed),
+      needed: async () => {
+        if (state.still || state.neededUnread === 'slow') return unanswered(5000);
+        if (state.neededUnread) throw new Error('the database does not answer');
+        return state.needed;
+      },
       others: async () => {
         if (state.still || state.unread === 'slow') return unanswered(5000);
         if (state.unread) throw new Error('the database does not answer');
@@ -766,6 +772,42 @@ describe('keeping the lease while the database stands still', () => {
     expect(leading(keeper)).toEqual(['lead', 1, true]);
     expect((keeper.beats().own().stance as { until: number }).until).toBeGreaterThan(Date.now() + LEASE_MS / 2);
     expect(lease.calls.filter(call => call.method === 'take')).toHaveLength(1);
+  });
+
+  it('keeps it as the only machine that could lead only by a word asked for within a minute of its last renewal', async () => {
+    const { keeper, lease, state } = await slowLinkStand({ probeMs: 100 });
+    const fences = () => lease.calls.filter(call => call.method === 'fence').length;
+    await vi.advanceTimersByTimeAsync(5000);
+    /* Whether a copy finished cannot be read in its time for a while, though renewals commit: the word read before that
+       none did still says no other machine could lead. */
+    state.neededUnread = 'slow';
+    await vi.advanceTimersByTimeAsync(40_000);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(3 * LEASE_MS);
+    expect([...leading(keeper), fences()]).toEqual(['lead', 1, true, 0]);
+    /* Read once more, and then not for longer than a minute: a copy may have finished since (#2335). */
+    state.still = false;
+    state.neededUnread = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    state.neededUnread = 'slow';
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
+  });
+
+  it('keeps it as the only machine that could lead by no word read before one the database refused, though renewals commit since', async () => {
+    const { keeper, lease, state } = await slowLinkStand({ probeMs: 100 });
+    const fences = () => lease.calls.filter(call => call.method === 'fence').length;
+    await vi.advanceTimersByTimeAsync(5000);
+    /* The database answers, but not whether a copy finished: that is no slow database, and one may finish meanwhile. */
+    state.neededUnread = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
   });
 
   it('ends a lease it keeps at once when another machine says it leads under a higher term, though none was known to be able to', async () => {

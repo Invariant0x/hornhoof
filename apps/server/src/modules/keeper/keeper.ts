@@ -322,6 +322,10 @@ export class Keeper {
      a lease kept past its time goes by, since a database that stands still gives no new list. None once a read after it
      failed for anything but its time. */
   private holdersSeen: { list: string[]; asked: number } | null = null;
+  /* When the last read that found no other machine holding a copy that finished was asked for, by the same clock: a lease
+     kept past its time goes by that word no longer than by a list (#2335). None once a read found one, or a read after
+     it failed for anything but its time. */
+  private noneFinishedAsked: number | null = null;
   /* The way back to leading wants the link's client to run, to take the company's name. */
   private entryTunnel = false;
   /* The generation of the company's name at which this keeper's own client last held it. */
@@ -584,13 +588,25 @@ export class Keeper {
     if (list) this.holdersSeen = { list, asked };
   }
 
+  /* Whether another machine holds a copy that finished, read anew, or null where the read fails. A database that answers
+     without it is no slow database: the word read before that none did says nothing for a kept lease any more. */
+  private async readFinished(needed: () => Promise<boolean>): Promise<boolean | null> {
+    const asked = this.opts.now?.().mono ?? performance.now();
+    const answer = await needed().catch((err: unknown) => {
+      if (!timedOut(err)) this.noneFinishedAsked = null;
+      return null;
+    });
+    if (answer !== null) this.noneFinishedAsked = answer ? null : asked;
+    return answer;
+  }
+
   /* Which other machines hold the data, and whether one of them holds a copy that finished, read anew. A list that
      cannot be had is empty, so nothing is proved by it; whether a proof is needed keeps the last answer. */
   private async readNeeded(): Promise<void> {
     const { proofs } = this.opts;
     if (!proofs) return;
     await this.readHolders(() => proofs.others());
-    const needed = await proofs.needed().catch(() => null);
+    const needed = await this.readFinished(() => proofs.needed());
     if (needed === null) return;
     const began = needed && this.neededNow === false;
     this.neededNow = needed;
@@ -979,10 +995,19 @@ export class Keeper {
      it leads above it, or answers at the link, takes that back either way. */
   private noRival(term: Term, renewed: Clocks): string | null {
     if (this.leaseProofs?.ended(term)) return null;
-    if (this.sole()) return 'no other machine could lead';
+    if (this.soleBy(renewed)) return 'no other machine could lead';
     const seen = this.holdersSeen;
     if (!seen || renewed.mono - seen.asked >= HOLDERS_STAND_MS) return null;
     return this.leaseProofs?.allFollow(term, seen.list) ? 'every machine that may lead follows this term' : null;
+  }
+
+  /* Whether no other machine could lead, by a word no older than a list of holders may be for a lease kept past its time:
+     the read that found no copy finished was asked for within HOLDERS_STAND_MS before the last renewal, and none failed
+     since for anything but its time (#2335). Without proofs, as sole() says. */
+  private soleBy(renewed: Clocks): boolean {
+    if (!this.opts.proofs) return this.sole();
+    const asked = this.noneFinishedAsked;
+    return this.neededNow === false && asked !== null && renewed.mono - asked < HOLDERS_STAND_MS;
   }
 
   /* Whether no other machine can lead before this one is back: its lease still stands or is not fenced yet, its link's
