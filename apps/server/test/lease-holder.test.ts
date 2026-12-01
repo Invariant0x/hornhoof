@@ -609,6 +609,82 @@ describe('a lease that takes a proof', () => {
   });
 });
 
+describe('a lease whose database does not answer in time', () => {
+  const TIMEOUT = new Error('Query read timeout');
+  const KEPT_LINE = 'The lease is kept past its time, since the database did not answer its renewal in time (Query read timeout), and no other machine could lead. Nothing is written until a renewal commits.';
+
+  /* A holder whose renewals the test answers, leading, with a database that has gone silent for three leases while no
+     other machine could lead. */
+  async function silent() {
+    const said = { renew: (): Promise<boolean> => Promise.reject(TIMEOUT), rival: false, sync: true, flag: 'alone' as Flag, lateMs: false };
+    const lease = fakeLease({ renew: () => said.renew() });
+    let now = T0;
+    const lines: string[] = [];
+    const ended: number[] = [];
+    const h = new LeaseHolder({
+      lease, updaterBusy: () => false, now: () => now, log: line => lines.push(line), onEnd: () => void ended.push(now.wall),
+      sync: { flag: () => said.flag, renew: () => said.sync }, sole: () => !said.lateMs, noRival: () => (said.rival ? null : 'no other machine could lead'),
+    });
+    const tick = async (ms = 1000): Promise<void> => {
+      now = { wall: now.wall + ms, mono: now.mono + ms };
+      await h.tick();
+    };
+    await h.tick();
+    await h.look();
+    for (let s = 0; s < (3 * LEASE_MS) / 1000; s++) await tick();
+    return { h, lease, lines, ended, said, tick, now: () => now, count: (method: string) => lease.calls.filter(call => call.method === method).length };
+  }
+
+  it('stands past its time under the same term while no other machine can lead, says so once, and is renewed as one its keeper kept', async () => {
+    const k = await silent();
+    expect([k.h.mode(), k.h.term()?.number, k.h.standing()?.until, k.ended, k.count('fence'), k.count('take')]).toEqual(['lead', 1, T0.wall + LEASE_MS, [], 0, 1]);
+    expect(k.lines.filter(line => line.startsWith('The lease is kept'))).toEqual([KEPT_LINE]);
+    /* Every renewal asked past the time says the lease is a kept one: only so may the database bring it back. */
+    expect(k.lease.calls.at(-1)).toMatchObject({ method: 'renew', args: [{ number: 1 }, 'normal', new Date(k.now().wall + LEASE_MS), false, 'alone', 'kept'] });
+    k.said.renew = () => Promise.resolve(true);
+    await k.tick();
+    expect([k.h.mode(), k.h.standing()?.until, k.count('fence')]).toEqual(['lead', k.now().wall + LEASE_MS, 0]);
+    /* Within its time again, it is asked as any lease. */
+    await k.tick();
+    expect(k.lease.calls.at(-1)!.args).toHaveLength(5);
+    /* The next silence is said anew. */
+    k.said.renew = () => Promise.reject(TIMEOUT);
+    for (let s = 0; s < (2 * LEASE_MS) / 1000; s++) await k.tick();
+    expect(k.lines.filter(line => line.startsWith('The lease is kept'))).toEqual([KEPT_LINE, KEPT_LINE]);
+  });
+
+  it('takes a statement cancelled for its time for silence too', async () => {
+    const k = await silent();
+    k.said.renew = () => Promise.reject(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
+    for (let s = 0; s < LEASE_MS / 1000; s++) await k.tick();
+    expect([k.h.mode(), k.h.term()?.number, k.count('fence')]).toEqual(['lead', 1, 0]);
+  });
+
+  const ends: [string, (said: Awaited<ReturnType<typeof silent>>['said']) => void][] = [
+    ['another machine may lead', said => void (said.rival = true)],
+    ['the sync controller says not to renew', said => void (said.sync = false)],
+    ['there is no flag to lead under', said => void (said.flag = null)],
+    ['the database says the lease is no longer this one', said => void (said.renew = () => Promise.resolve(false))],
+    ['the database refuses the renewal', said => void (said.renew = () => Promise.reject(Object.assign(new Error('could not extend file: No space left on device'), { code: '53100' })))],
+  ];
+
+  it.each(ends)('ends it as soon as %s', async (_what, change) => {
+    const k = await silent();
+    change(k.said);
+    /* An answer of the database is heard at the renewal that gets it, and the tick after that ends the lease. */
+    for (let ticks = 0; ticks < 2 && k.count('fence') === 0; ticks++) await k.tick();
+    expect([k.h.mode(), k.h.term(), k.h.standing(), k.count('fence'), k.ended.length]).toEqual(['read', null, null, 1, 1]);
+    expect(k.lines.at(-1)).toContain('The lease ended (no renewal for 10 s)');
+  });
+
+  it('ends it on a late tick where another machine could lead by its silence', async () => {
+    const k = await silent();
+    k.said.lateMs = true;
+    await k.tick(20_000);
+    expect([k.h.mode(), k.count('fence'), k.lines.at(-1)]).toEqual(['read', 1, expect.stringContaining('The lease ended (a tick came 20 s after the one before)')]);
+  });
+});
+
 describe('the setting a session commits under, which net.assert_lease needs to be on', () => {
   const FILE = { setting: 'local', source: 'configuration file' };
 
