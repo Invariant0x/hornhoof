@@ -101,10 +101,15 @@ export type FolderOps = {
   chmod(path: string, mode: number): void;
 };
 
-/* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. */
-function chownTree(path: string, uid: number, gid: number): void {
-  lchownSync(path, uid, gid);
-  if (lstatSync(path).isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid);
+/* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. Nor does a file of more
+   than one name: another name of it may be outside the folder, as the node's stored dependencies are, which worktrees
+   take by hard links, read-only and the node's (#2332). Handed over, they would be the agent's to change for every
+   worktree and test part that takes them. */
+export function chownTree(path: string, uid: number, gid: number, lchown: (path: string, uid: number, gid: number) => void = lchownSync): void {
+  const stat = lstatSync(path);
+  if (!stat.isDirectory() && stat.nlink > 1) return;
+  lchown(path, uid, gid);
+  if (stat.isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid, lchown);
 }
 
 const REAL_OPS: FolderOps = {

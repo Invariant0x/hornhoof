@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { runJob, type ProviderAdapter } from '../src/runner.js';
-import { agentGit, closedCopies, processPaths, removeClosedCopies } from '../src/task-copies.js';
+import { agentGit, closedCopies, processPaths, removeClosedCopies, standaloneClosedCopy } from '../src/task-copies.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
@@ -224,6 +224,36 @@ describe('the closed copies the node did not know or let go', () => {
     const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 30 }, OWNER);
     expect(lines).toEqual([`Removed the worktree of closed task #30 at ${merged}.`]);
     expect(trees()).toEqual([clone]);
+  });
+
+  it('keeps a clone of its own whose commit only a ref of another kind holds, as refs/original', async () => {
+    const { root, agent } = agentFolder();
+    const clone = join(agent, 'origin-40');
+    git(root, 'clone', '-q', join(root, 'origin.git'), clone);
+    git(clone, 'checkout', '-q', '-b', 'task-40');
+    git(clone, 'commit', '-q', '--allow-empty', '-m', 'task-40');
+    git(clone, 'push', '-q', 'origin', 'task-40');
+    const kept = git(clone, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'before a rewrite').trim();
+    git(clone, 'update-ref', 'refs/original/refs/heads/task-40', kept);
+    const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 40 }, agentGit(agent, OWNER)!);
+    expect(copy).toEqual({ path: clone, task: 40, removed: false, why: 'unpushed', reason: '1 commit of it is not on the remote' });
+    expect(existsSync(clone)).toBe(true);
+  });
+
+  it('asks the remote of a repository in its rebuilt folders too, which no longer has a branch the repository remembers', async () => {
+    const { root, agent, clone, copy, trees } = agentFolder();
+    const done = copy('shop-41', 'task-41');
+    writeFileSync(join(clone, '.git', 'info', 'exclude'), 'node_modules/\n');
+    const nested = join(done, 'node_modules', 'lib');
+    git(root, 'clone', '-q', join(root, 'origin.git'), nested);
+    git(nested, 'checkout', '-q', '-b', 'x');
+    git(nested, 'commit', '-q', '--allow-empty', '-m', 'x');
+    git(nested, 'push', '-q', 'origin', 'x');
+    git(join(root, 'origin.git'), 'branch', '-q', '-D', 'x');
+    expect(git(nested, 'branch', '-r').includes('origin/x')).toBe(true);
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 41 }, OWNER);
+    expect(lines).toEqual([`Kept the worktree of closed task #41 at ${done}: in the repository node_modules/lib in what git ignores, 1 commit of it is not on the remote.`]);
+    expect(trees()).toEqual([clone, done]);
   });
 
   it('sees what works where by lsof where there is no /proc, as on a Mac, and nothing where neither answers', async () => {

@@ -136,17 +136,22 @@ export type StayReason = { why: KeptWhy; reason: string; ignored?: string[] };
    worktree's status and commits do not show. remote: the remote itself is asked last whether it has the commits, which the
    clone's own record of the remote's branches does not prove. */
 export async function keepReason(run: CloneRun, path: string, allRefs = false, remote = false): Promise<StayReason | null> {
-  const own = await ownKeepReason(run, path, allRefs, remote);
+  const own = await confirmedReason(run, path, allRefs, remote);
   if (own) return own;
   const submodules = (await run(['submodule', 'foreach', '--quiet', '--recursive', 'pwd'], path)).split('\n').map(line => line.trim()).filter(Boolean);
   for (const submodule of submodules) {
-    const stay = await ownKeepReason(run, submodule, true);
+    const stay = await confirmedReason(run, submodule, true, remote);
     if (!stay) continue;
     const at = relative(path, submodule) || submodule;
     return { ...stay, reason: `in its submodule ${at}, ${stay.reason}`, ...(stay.ignored ? { ignored: stay.ignored.map(entry => `${at}/${entry}`) } : {}) };
   }
-  return remote ? remoteReason(run, path, allRefs) : null;
+  return null;
 }
+
+/* One repository's own reason, and then, where the remote is to be asked, its own remote's word on its commits: a
+   submodule's and a nested repository's too, as the clone's record of any remote does not prove what it has. */
+const confirmedReason = async (run: CloneRun, path: string, allRefs: boolean, remote: boolean): Promise<StayReason | null> =>
+  (await ownKeepReason(run, path, allRefs, remote)) ?? (remote ? remoteReason(run, path, allRefs) : null);
 
 /* Whether the remote has its commits now, as the remote itself says: a branch the remote deleted stays in the clone's own
    record of it. What the clone lacks of the remote's branches it fetches once, before it judges. A remote that cannot be
@@ -159,7 +164,8 @@ async function remoteReason(run: CloneRun, path: string, allRefs: boolean): Prom
     return { why: 'failed', reason: `the remote could not be asked whether it has its commits: ${why(err)}` };
   }
   const tips = [...new Set(listed.split('\n').map(line => line.split('\t')[0]!).filter(sha => /^[0-9a-f]{40}$/.test(sha)))];
-  const ahead = () => run(['rev-list', '--count', '--ignore-missing', ...(allRefs ? ['HEAD', '--branches', '--tags'] : ['HEAD']), '--not', ...tips], path);
+  /* A clone's own refs are all of it but its record of the remote's branches: notes, refs/original and refs of its own too. */
+  const ahead = () => run(['rev-list', '--count', '--ignore-missing', ...(allRefs ? ['--exclude=refs/remotes/*', '--all'] : ['HEAD']), '--not', ...tips], path);
   let count = await ahead();
   if (count !== '0') {
     await run(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin'], path).catch(() => '');
@@ -218,19 +224,14 @@ async function busyReason(run: CloneRun, path: string, held: Holder[] | null): P
   return (await lstat(lock).catch(() => null)) ? { why: 'locked', reason: 'git is at work in it, as its index.lock says' } : null;
 }
 
-/* What a closed task's copy needs before it goes: nothing at work in it, and nothing in it on no remote, the remote asked.
-   Measured by removing, it is looked at again after, as git last left it. */
+/* What a closed task's copy needs before it goes: nothing in it on no remote, the remote asked, and then nothing at work in
+   it, as the processes are right before it goes, looked at anew for each copy that may go. Measured by removing, it is
+   looked at again after, as git last left it and as its processes are then. */
 async function stayReason(run: CloneRun, path: string, allRefs: boolean, held: () => Promise<Holder[] | null>, removing?: (path: string) => Promise<void>): Promise<StayReason | null> {
-  const stay = (await busyReason(run, path, await held())) ?? (await keepReason(run, path, allRefs, true));
+  const stay = (await keepReason(run, path, allRefs, true)) ?? (await busyReason(run, path, await held()));
   if (stay || !removing) return stay;
   await removing(path);
-  return keepReason(run, path, allRefs);
-}
-
-/* What /proc says, read once for all the copies of a clone, and only when one of them may go. */
-function oneLook(look: () => Promise<Holder[] | null>): () => Promise<Holder[] | null> {
-  let seen: Promise<Holder[] | null> | null = null;
-  return () => (seen ??= look());
+  return (await keepReason(run, path, allRefs)) ?? (await busyReason(run, path, await held()));
 }
 
 /* How many entries the look for repositories in a folder git ignores goes through before it gives up. */
@@ -260,13 +261,13 @@ async function nestedRepos(folder: string): Promise<string[] | null> {
 }
 
 /* Why a repository in a folder git ignores as rebuilt stays, as keepReason says of the repository itself. */
-async function nestedKeepReason(run: CloneRun, path: string, folders: string[]): Promise<StayReason | null> {
+async function nestedKeepReason(run: CloneRun, path: string, folders: string[], remote: boolean): Promise<StayReason | null> {
   const home = real(path);
   for (const folder of folders) {
     const repos = await nestedRepos(join(path, folder));
     if (!repos) return { why: 'failed', reason: `it holds too much in ${folder} to tell whether a repository there has work of its own` };
     for (const repo of repos) {
-      const stay = await ignoredRepoReason(run, path, home, repo);
+      const stay = await ignoredRepoReason(run, path, home, repo, remote);
       if (stay) return stay;
     }
   }
@@ -274,10 +275,10 @@ async function nestedKeepReason(run: CloneRun, path: string, folders: string[]):
 }
 
 /* Why one repository in what git ignores stays: it leads outside the repository around it, or keepReason says why. */
-async function ignoredRepoReason(run: CloneRun, path: string, home: string | null, repo: string): Promise<StayReason | null> {
+async function ignoredRepoReason(run: CloneRun, path: string, home: string | null, repo: string, remote: boolean): Promise<StayReason | null> {
   const at = relative(path, repo);
   if (!home || !real(repo)?.startsWith(home + sep)) return { why: 'failed', reason: `a repository in it leads outside it: ${at}` };
-  const stay = await keepReason(run, repo, true);
+  const stay = await keepReason(run, repo, true, remote);
   return stay && { ...stay, reason: `in the repository ${at} in what git ignores, ${stay.reason}`, ignored: [`${at}/`] };
 }
 
@@ -328,7 +329,7 @@ async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean, remo
   if (ignored.length) {
     return { why: 'ignored', reason: `it holds what git ignores and no remote has: ${named(ignored)}`, ignored };
   }
-  return nestedKeepReason(run, path, listed.filter(entry => entry.endsWith('/')));
+  return nestedKeepReason(run, path, listed.filter(entry => entry.endsWith('/')), remote);
 }
 
 function remoteRepoName(url: string): string {
@@ -369,7 +370,7 @@ export async function standaloneClosedCopy(
   run: CloneRun,
   removing?: (path: string) => Promise<void>,
   remove: (path: string) => Promise<void> = path => rm(path, { recursive: true, force: true }),
-  held: () => Promise<Holder[] | null> = oneLook(processPaths),
+  held: () => Promise<Holder[] | null> = processPaths,
 ): Promise<ClosedCopy | null> {
   const folder = real(agentDir), at = real(clone);
   if (!folder || !at?.startsWith(folder + sep)) return null;
@@ -398,7 +399,7 @@ export async function standaloneClosedCopy(
    and every other worktree stay. It names each closed task's worktree, whether it went, and why one that stays could not go.
    When removing is given (e.g. to measure size before removal), the copy is checked again after it returns, right before git
    removes it. One a process of the node's works in stays, and one whose commits the remote itself does not say it has. */
-export async function closedCopies(checkout: string, agentDir: string, tasks: TaskStates, run: CloneRun, removing?: (path: string) => Promise<void>, held = oneLook(processPaths)): Promise<{ copies: ClosedCopy[]; problem: string | null }> {
+export async function closedCopies(checkout: string, agentDir: string, tasks: TaskStates, run: CloneRun, removing?: (path: string) => Promise<void>, held = processPaths): Promise<{ copies: ClosedCopy[]; problem: string | null }> {
   const folder = real(agentDir), open = new Set(tasks.open), copies: ClosedCopy[] = [], cloneBase = basename(checkout);
   if (!folder) return { copies, problem: null };
   const allTrees = treesOf(await run(['worktree', 'list', '--porcelain', '-z'], checkout));
