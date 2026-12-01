@@ -178,11 +178,16 @@ async function changeOf(files: (commit: string) => Promise<Files | null>, candid
 const keptOrChecked = (path: string, own: Files, line: Files, changes: Change[]): boolean =>
   own.get(path) === line.get(path) || changes.some(({ base, head }) => line.get(path) === base.get(path) && own.get(path) === head.get(path));
 
+/* Whether the merge holds the whole checked change of a candidate: every file it changed over its base, added, changed or
+   removed, the merge holds as the candidate does. Part of a checked change is a state no check saw. */
+const holdsWhole = (own: Files, { base, head }: Change): boolean =>
+  [...new Set([...base.keys(), ...head.keys()])].every(path => base.get(path) === head.get(path) || own.get(path) === head.get(path));
+
 /* Whether a merge brought only the checked change of candidates: each of its parents after the first is one, and every file
    it holds otherwise than its first parent does, added, changed or removed, its first parent holds as that candidate's base
    does and the merge as the candidate does. Nothing of the merge's own goes in so, as a conflict resolved by hand or a
-   change written into it, and no change of the line is undone with an older file of a candidate. Files not all read prove
-   nothing. */
+   change written into it, and no change of the line is undone with an older file of a candidate. And it holds the whole
+   change of each of them: none left out, wholly or in part. Files not all read prove nothing. */
 async function bringsOnlyChecked(files: (commit: string) => Promise<Files | null>, merge: Compared, candidates: Map<string, EchelonCandidate>): Promise<boolean> {
   const checked = mergedCandidates(merge, candidates);
   const first = merge.parents[0];
@@ -190,7 +195,7 @@ async function bringsOnlyChecked(files: (commit: string) => Promise<Files | null
   const [own, line] = await Promise.all([files(merge.sha), files(first)]);
   const changes = await Promise.all(checked.map(candidate => changeOf(files, candidate)));
   if (!own || !line || !changes.every((change): change is Change => change !== null)) return false;
-  return [...new Set([...own.keys(), ...line.keys()])].every(path => keptOrChecked(path, own, line, changes));
+  return changes.every(change => holdsWhole(own, change)) && [...new Set([...own.keys(), ...line.keys()])].every(path => keptOrChecked(path, own, line, changes));
 }
 
 async function patchGaps(ctx: PatchReader, place: Place, commit: string, results: Ready[], brought: Compared[]): Promise<Gaps> {

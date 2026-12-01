@@ -207,6 +207,7 @@ describe('release_turn records a patch of the last release before main moves', (
     ['a file of its own', { ...CLEAN, 'logic/evil.ts': 'evil' }],
     ['a change of its own in a file the candidate changed', { ...CLEAN, 'logic/totals.ts': 'totals-2' }],
     ['a file removed that the candidate keeps', { 'logic/totals.ts': 'totals-1' }],
+    ['the checked change left out, a file the candidate changed kept as the line had it', { 'logic/totals.ts': 'totals-0', 'logic/rules.ts': 'rules-0' }],
     ['files GitHub did not name whole', null],
   ])('takes a merge of the checked candidate with %s only with a person approving the card that names it', async (_, merged) => {
     const f = await patching({ line: mergingFix });
