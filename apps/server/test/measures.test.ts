@@ -246,20 +246,29 @@ describe('Measures', () => {
     expect(measures.leaseFsyncP99()).toBeNull();
   });
 
-  it('holds its stop on a write the disk does not end no longer than a keeper gives its doors', async () => {
+  it('holds its stop on a write under way into its folder until the disk ends it, however long that takes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const measures = measuresOn(tempFolder());
     const write = await holdFileStep('sync');
     const sample = measures.sample();
     await write.reached;
     let ended = false;
-    const stopped = Promise.resolve(measures.stop()).then(() => void (ended = true));
-    await vi.advanceTimersByTimeAsync(4_999);
+    const stopped = measures.stop().then(() => void (ended = true));
+    /* A disk that stands still for a day holds it a day: nothing in the folder is left to be written after it. */
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000);
     expect(ended).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(ended).toBe(true);
     write.release();
     await Promise.all([stopped, sample]);
+    expect(ended).toBe(true);
+  });
+
+  it('writes nothing into its folder for a sample asked once it is stopped', async () => {
+    const dir = tempFolder();
+    const measures = measuresOn(dir);
+    await measures.stop();
+    await measures.sample();
+    expect(existsSync(join(dir, PROBE_FILE))).toBe(false);
+    expect(measures.leaseFsyncP99()).toBeNull();
   });
 });
 

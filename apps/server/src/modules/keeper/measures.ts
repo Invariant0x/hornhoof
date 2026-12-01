@@ -10,9 +10,6 @@ export const KEEP_SAMPLES = 4320;
 const PROBE_FILE = 'fsync-probe';
 const PROBE_BYTES = 4096;
 const FEWEST_SAMPLES = 10;
-/* How long a stop waits for a write into the folder that is under way: what a keeper's doors get to end. A disk that
-   stands still holds the stop of its keeper no longer. */
-const STOP_WAIT_MS = 5000;
 
 /* memory and cores: what the keeper's container sees, which on a Mac is what Docker's VM was given. */
 export type MachineMeasures = { uptimeS: number; fsyncP99Ms: number | null; diskFree: number; memory: number; cores: number; filesDiskFree?: number; filesDiskTotal?: number };
@@ -64,6 +61,7 @@ export function commitProbe(sql: Sql & { close?(): Promise<void> }, timeoutMs = 
 
 /* A synced write of new bytes, timed. Once it is to stop it takes no further step, and there is nothing timed. */
 async function timedSyncedWrite(path: string, stopped: () => boolean): Promise<number | null> {
+  if (stopped()) return null;
   const bytes = randomBytes(PROBE_BYTES);
   const file = await open(path, 'w');
   try {
@@ -76,17 +74,6 @@ async function timedSyncedWrite(path: string, stopped: () => boolean): Promise<n
   } finally {
     await file.close();
   }
-}
-
-/* Ends once the work did, or after ms where it has not. */
-function atMost(work: Promise<void>, ms: number): Promise<void> {
-  return new Promise(resolve => {
-    const giveUp = setTimeout(resolve, ms);
-    void work.then(() => {
-      clearTimeout(giveUp);
-      resolve();
-    });
-  });
 }
 
 /* What measures a machine's connection to the internet, started and stopped with the machine's other measures. */
@@ -115,14 +102,15 @@ export class Measures {
     this.opts.internet?.start();
   }
 
-  /* Ends once no write into the folder is under way, so nothing writes there afterwards. The one under way finishes only
-     the step it is in; a step the disk does not end is left after STOP_WAIT_MS. A probe of its own writes none there. */
+  /* Ends once no write into the folder is under way, so nothing writes there afterwards, however long the disk takes: the
+     one under way finishes only the step it is in. A probe of its own, as every keeper with a database has, writes none
+     there and is not waited for. */
   stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.timer);
     this.opts.internet?.stop();
     void this.opts.probe?.close?.().catch(() => undefined);
-    return atMost(this.written, STOP_WAIT_MS);
+    return this.written;
   }
 
   /* The machine's connection to the internet, where it is measured: a measure it has none of yet is left out, so the
