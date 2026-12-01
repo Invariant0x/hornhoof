@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, chownSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
 import type { Command } from '@hornhoof/protocol';
 import { repositoryFiles, type RepositoryFiles } from './agent-fs.js';
@@ -30,6 +31,9 @@ const INPUTS_BYTES = 256 * 1024 * 1024;
 const NO_AGENT_USER = "Warm services need the agents' user on a node that runs as root: what a repository declares never runs as root.";
 const PIECE = /^hh_[0-9a-f]{12}$/;
 const OUTPUT_BYTES = 64 * 1024;
+/* How much of the end of a service's log the node reads when the service does not answer: the service writes the log, as
+   much as it likes. */
+const LOG_END_BYTES = 4096;
 
 type Ran = { code: number | null; stdout: string; stderr: string };
 /* Where a service is kept on the machine: home, the node's own records of it, and state within it, the service's own folder,
@@ -42,6 +46,20 @@ const RESTART_MAX_MS = 30_000;
 const digestOf = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const keyOf = (service: WarmService) => digestOf(JSON.stringify({ start: service.start ?? null, ready: service.ready ?? null, build: service.build ?? null, piece: service.piece })).slice(0, 12);
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+/* The end of a log, read from its end: a regular file only, through no link, with no wait on a pipe, and no more than
+   LOG_END_BYTES of it however large it grew, so a service that writes without end neither stalls the node nor fills its
+   memory (#2242, K3). */
+async function logEnd(file: string): Promise<string> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return '';
+    const length = Math.min(stat.size, LOG_END_BYTES);
+    const { bytesRead, buffer } = await handle.read(Buffer.alloc(length), 0, length, stat.size - length);
+    return buffer.subarray(0, bytesRead).toString('utf8');
+  } finally { await handle.close(); }
+}
 
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
@@ -357,7 +375,7 @@ export class WarmServices {
       if (said.code === 0) return;
       await pause(PROBE_MS);
     }
-    const silence = this.silence(kept);
+    const silence = await this.silence(kept);
     /* One that never answers is not left running for nothing: the next run starts it again. */
     if (launched) await this.stopService(kept.home);
     throw new Error(`${kept.service.id} did not answer within ${readyMs / 1000} s. Its ready check: ${why(said)}. ${silence}`);
@@ -380,10 +398,10 @@ export class WarmServices {
   }
 
   /* Where to look when a service does not answer: what it wrote, when this process starts it, else who holds its start. */
-  private silence(kept: Kept): string {
+  private async silence(kept: Kept): Promise<string> {
     const started = this.started.get(kept.home);
     if (started?.failed) return `It could not start: ${started.failed}.`;
-    if (started) return `Its log ends: ${readFileSync(join(kept.home, 'service.log'), 'utf8').trim().slice(-500) || 'nothing'}`;
+    if (started) return `Its log ends: ${(await logEnd(join(kept.home, 'service.log')).catch(() => '')).trim().slice(-500) || 'nothing'}`;
     try { return `Process ${holderOf(join(kept.home, 'supervisor')).pid} holds its start.`; } catch { return 'No process holds its start.'; }
   }
 

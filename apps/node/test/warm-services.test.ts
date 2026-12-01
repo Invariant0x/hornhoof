@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -325,6 +325,25 @@ describe('warm test services (#2091)', () => {
     await until(() => existsSync(log()) && readFileSync(log(), 'utf8').includes('no database program here'));
     vi.setSystemTime(Date.now() + 3_000);
     await expect(run).rejects.toThrow(/db did not answer within 3 s\. Its ready check: nothing listens\. Its log ends: [\s\S]*no database program here/);
+  });
+
+  /* A service writes its log, as much as it likes: the node, root on a personal machine, reads only its end, whatever its
+     size (#2242, K3). */
+  it('says what a service wrote last however large its log grew, reading only the end of it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const start = { program: process.execPath, args: ['-e', 'console.error("no database program here"); process.exit(1)'], cwd: '.' };
+    const ready = { program: process.execPath, args: ['-e', 'process.exit(2)'], cwd: '.' };
+    const repo = repository(declaration({ start, ready })), m = machine({ readyMs: 3_000 });
+    const run = m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal());
+    run.catch(() => {});
+    const log = () => { const [home] = readdirSync(m.root).filter(entry => entry.startsWith('db-')); return home ? join(m.root, home, 'service.log') : ''; };
+    await until(() => existsSync(log()) && readFileSync(log(), 'utf8').includes('no database program here'));
+    /* Larger than one read of the whole file can hold; sparse, so the test writes next to nothing. */
+    truncateSync(log(), 2.5 * 2 ** 30);
+    appendFileSync(log(), 'the last words\n');
+    vi.setSystemTime(Date.now() + 3_000);
+    await expect(run).rejects.toThrow(/db did not answer within 3 s\. Its ready check: exit 2\. Its log ends: [\s\S]*(the last words|no database program here)/);
   });
 
   it('says a service whose program is not there could not start', async () => {
