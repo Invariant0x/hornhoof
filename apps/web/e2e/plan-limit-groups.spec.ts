@@ -16,7 +16,9 @@ type Look = { lang: ShippedLanguage; skin: BuiltinSkinId; width: number; dir?: '
 const lookName = ({ lang, skin, width, dir }: Look) => `${lang}, ${skin}, ${width}px${dir ? ', RTL' : ''}`;
 
 const HOUR = 3_600_000;
-/* Resets a fixed time from the moment the page opens, so the words of each reset read the same in every engine. */
+/* The page's clock stands at this made-up moment and each reset is a fixed time from it, so the words of every reset, and
+   where they wrap, are the same however long the page takes and in every engine. */
+const NOW = Date.parse('2026-11-19T20:00:00.000Z');
 function grouped(now: number): Limits {
   const at = (hours: number) => new Date(now + hours * HOUR).toISOString();
   const gemini = { name: 'Gemini Models', about: 'Models within this group: Gemini Flash, Gemini Pro', status: 'allowed' as const, windows: [{ name: 'five_hour', utilization: 0.1, resetsAt: at(3) }, { name: 'seven_day', utilization: 0.06, resetsAt: at(110) }], complete: true };
@@ -52,8 +54,9 @@ async function opened(page: Page, look: Look, plan: (now: number) => SubView = a
     localStorage.setItem('hh-theme', skin);
     if (dir) document.addEventListener('DOMContentLoaded', () => { document.documentElement.dir = dir; });
   }, look);
+  await page.clock.setFixedTime(NOW);
   await serveApi(page);
-  await page.route('**/api/subscriptions', route => route.fulfill({ json: { subscriptions: [plan(Date.now())] } }));
+  await page.route('**/api/subscriptions', route => route.fulfill({ json: { subscriptions: [plan(NOW)] } }));
   await page.route('**/api/nodes/commands', route => route.fulfill({ json: { commands: [] } }));
   await page.goto('/');
   const t = DICTIONARIES[look.lang];
