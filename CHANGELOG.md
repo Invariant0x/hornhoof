@@ -5,6 +5,14 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.14] - 2026-12-01
+
+### Fixed
+
+- A machine that comes back after being away starts its app again.
+- The files of Antigravity's first setup belong to the agent's user, and the setup no longer walks folders as root.
+- The timer of the turn queue writes nothing to the database once the app has left lead.
+
 ## [0.45.13] - 2026-11-30
 
 ### Fixed
