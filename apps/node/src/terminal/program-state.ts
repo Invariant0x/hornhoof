@@ -130,6 +130,8 @@ export class ProgramWatch {
   private screen: string | null = null;
   private screenAt = 0;
   private signAt: number | undefined;
+  /* Whether the turn's words went into the program (#2300); undefined while the host does not say. */
+  private entered: boolean | undefined;
   private retry: ProgramRetry | null = null;
   private state: ProgramState | null = null;
   private tool: string | undefined;
@@ -152,15 +154,19 @@ export class ProgramWatch {
     this.tell(now);
   }
 
-  look(now: number, screen: string | null, pending: Pending | null, running: boolean, signAt?: number, retry: ProgramRetry | null = null): ProgramState {
+  /* took: the job of the turn whose words the program took, null when it took none of a turn of Hornhoof's. */
+  look(now: number, screen: string | null, pending: Pending | null, running: boolean, signAt?: number, retry: ProgramRetry | null = null, took?: string | null): ProgramState {
     if (screen !== this.screen) Object.assign(this, { screen, screenAt: now });
     const retryChanged = JSON.stringify(this.retry) !== JSON.stringify(retry);
+    const entered = took === undefined ? undefined : took === this.jobId;
+    const enteredChanged = entered !== this.entered;
     this.signAt = signAt;
     this.retry = retry;
+    this.entered = entered;
     const state = programState(screen, pending, running, retry);
     /* Only a tool or a question has a call to tell. */
     const call = state === 'tool' || state === 'asking' ? pending : null;
-    if (this.changed(now, state, call) || retryChanged || this.due(now)) this.tell(now);
+    if (this.changed(now, state, call) || retryChanged || enteredChanged || this.due(now)) this.tell(now);
     return state;
   }
 
@@ -191,6 +197,6 @@ export class ProgramWatch {
     this.toldAt = now;
     if (!this.jobId || !this.state) return;
     const detail = diagnostics({ ...(this.tool ? { tool: this.tool } : {}), ...this.ended }, this.secrets(), this.values);
-    this.send({ type: 'job.program', jobId: this.jobId, state: this.state, since: this.since, screenAt: this.screenAt, ...(this.signAt !== undefined ? { signAt: this.signAt } : {}), ...(this.state === 'retrying' && this.retry ? { retry: this.retry } : {}), ...detail });
+    this.send({ type: 'job.program', jobId: this.jobId, state: this.state, since: this.since, screenAt: this.screenAt, ...(this.signAt !== undefined ? { signAt: this.signAt } : {}), ...(this.state === 'retrying' && this.retry ? { retry: this.retry } : {}), ...(this.entered !== undefined ? { entered: this.entered } : {}), ...detail });
   }
 }

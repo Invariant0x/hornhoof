@@ -1618,7 +1618,7 @@ export class TerminalHost {
     if (screen === null || a.turn !== turn) return;
     this.observeAgyIdle(a, screen);
     look.call = this.pendingCall(a);
-    watch.look(now, screen, look.call, this.programRunning(a), a.signAt, a.retry);
+    watch.look(now, screen, look.call, this.programRunning(a), a.signAt, a.retry, a.took ? a.turn?.jobId ?? null : null);
     if (this.atInterruption(a, screen)) this.interrupted(a);
     this.agyFailed(a);
   }
