@@ -90,6 +90,30 @@ describe('who repairs a finding', () => {
     expect(body('dev-gates')).toMatch(/Where it lists one, even a skipped one, the task has checks of its own: the developer hands it in with submit and pushes nothing to a turn branch/);
   });
 
+  it('has the checker of a task with checks of its own work on the task branch and leave the turn branch to the head', () => {
+    const [flow] = body('dev-task-flow').split('\n').filter(line => /stage of a task with checks of its own/.test(line));
+    expect(flow).toMatch(/you work on that task's branch at the pinned candidate, not on the turn branch/);
+    expect(flow).toMatch(/hand it on with submit, verdict or report, as the stage asks/);
+    expect(flow).toMatch(/Review and Security fix what they find on that branch; Tests repairs only tests there and reports a defect in the source with done false[^.]*verification\.delta/);
+    expect(flow).toMatch(/Push nothing to a turn branch: only the head fast-forwards it, after the last stage, to the checked commit/);
+    expect(flow).toMatch(/Where the turn branch went on after the hand-in, Tests merges it into the task branch, checks the merge and submits it[^.]*review\.baseCommit/);
+    const gates = body('dev-gates');
+    expect(gates).toMatch(/Its Review, Security and Tests check that task's own branch at the pinned candidate and push nothing to a turn branch either/);
+    expect(gates).toMatch(/where the turn branch went on after the hand-in, Tests merges it into the task branch, checks the merge and submits it/);
+    expect(gates).toMatch(/on the turn branch for a batch and on the task's branch for a task with checks of its own/);
+    expect(gates).toMatch(/for a task with checks of its own it repairs only tests, on the task's branch, and reports a defect in the source with done false/);
+  });
+
+  it('keeps every rule of checking the whole turn branch to a batch, whose tasks have no checks of their own', () => {
+    expect(body('dev-task-flow')).toMatch(/A task whose task\.echelons lists none of them is checked in a batch\. When you hold a batch stage \(Review, Security or Tests\) you work on the whole turn branch, never on a task's branch/);
+    expect(body('dev-task-flow')).toMatch(/In a batch, Tests fixes the defects it finds, in source or in tests, on the turn branch itself/);
+    expect(body('dev-gates')).toMatch(/In a batch, Tests fixes what it finds, in source or in tests, on the turn branch/);
+    for (const id of ['dev-task-flow', 'dev-gates']) {
+      expect(body(id), id).toMatch(/For a task with checks of its own, its own Security stage on its branch takes the place of that read; a required one passes before the head takes the task into the turn/);
+      expect(body(id), id).not.toMatch(/check the whole turn once/);
+    }
+  });
+
   it('lets Tests take the main line or the turn of its own department into a candidate whose own change passed and check it again there', () => {
     for (const id of ['dev-task-flow', 'dev-gates']) {
       expect(body(id), id).toMatch(/own change passed[^.]*main line or the open turn branch of its own department[^.]*merges the current head of that line/);
@@ -131,6 +155,6 @@ describe('turnkey work', () => {
     expect(flow).toMatch(/Go straight on to your next task/);
     expect(flow).not.toMatch(/turnkey|report done true/i);
     /* submit belongs to a task with checks of its own alone. */
-    for (const line of flow.split('\n').filter(line => /\bsubmit\b/i.test(line))) expect(line).toMatch(/has checks of its own/);
+    for (const line of flow.split('\n').filter(line => /\bsubmit\b/i.test(line))) expect(line).toMatch(/checks of its own/);
   });
 });
