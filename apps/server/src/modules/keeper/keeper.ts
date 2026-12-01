@@ -299,6 +299,8 @@ export class Keeper {
   /* Makes the company's backups, once the machine has its key and its key for backups. */
   private backups: BackupKeeper | null = null;
   private backupsTimer: NodeJS.Timeout | null = null;
+  /* The backups being taken up, for which this machine's key is written into the folder. */
+  private takingBackups: Promise<void> = Promise.resolve();
   private backupKeysSaid = false;
   private stopped = false;
   private peers: PeerLink | null = null;
@@ -732,7 +734,7 @@ export class Keeper {
     this.identity?.start();
     this.throughput.start();
     this.carrier?.start();
-    if (this.identity) void this.takeBackups();
+    if (this.identity) this.takingBackups = this.takeBackups();
     if (read) await this.servePeers(read, { peer: at.peer ?? KEEPER_PORTS.peer, peerApp: at.peerApp ?? KEEPER_PORTS.peerApp }, host);
     await this.updater?.start();
     await this.hander?.start();
@@ -782,7 +784,7 @@ export class Keeper {
     await this.updater?.stop();
     await this.sync?.stop();
     if (this.backupsTimer) clearTimeout(this.backupsTimer);
-    await Promise.all([this.backups?.stop(), this.carrier?.stop(), this.links?.stop(), this.peers?.stop(), this.identity?.stop(), this.tunnel?.stop(), this.listener.close(STOP_GRACE_MS), ...this.doors.map(door => closeWithin(door, STOP_GRACE_MS))]);
+    await Promise.all([this.takingBackups, this.backups?.stop(), this.carrier?.stop(), this.links?.stop(), this.peers?.stop(), this.identity?.stop(), this.tunnel?.stop(), this.listener.close(STOP_GRACE_MS), ...this.doors.map(door => closeWithin(door, STOP_GRACE_MS))]);
     await this.opts.lease?.close().catch(() => undefined);
   }
 
@@ -936,7 +938,7 @@ export class Keeper {
     } catch (err) {
       if (!this.backupKeysSaid) log(`The keeper cannot make backups yet: ${reasonOf(err)}. It tries again each minute.`);
       this.backupKeysSaid = true;
-      this.backupsTimer = setTimeout(() => void this.takeBackups(), this.opts.backupKeysRetryMs ?? BACKUP_KEYS_RETRY_MS);
+      this.backupsTimer = setTimeout(() => { this.takingBackups = this.takeBackups(); }, this.opts.backupKeysRetryMs ?? BACKUP_KEYS_RETRY_MS);
       this.backupsTimer.unref();
     }
   }

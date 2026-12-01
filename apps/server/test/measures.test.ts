@@ -3,6 +3,7 @@ import { availableParallelism, tmpdir, totalmem, uptime } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COMMIT_PROBE, KEEP_SAMPLES, Measures, SAMPLE_MS, commitProbe, fsyncP99, keepLatest } from '../src/modules/keeper/measures.js';
+import { fileSteps, holdFileStep } from './held-step.js';
 import { createTestSql } from './helpers.js';
 
 const PROBE_FILE = 'fsync-probe';
@@ -29,9 +30,10 @@ async function tick(sample: { mock: { results: { value: unknown }[] } }): Promis
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
-  for (const measures of running.splice(0)) measures.stop();
+  vi.restoreAllMocks();
+  await Promise.all(running.splice(0).map((measures) => measures.stop()));
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
@@ -143,7 +145,7 @@ describe('Measures', () => {
     for (let taken = 0; taken < 10; taken++) await measures.sample();
     expect(existsSync(join(dir, PROBE_FILE))).toBe(false);
     expect(measures.snapshot().fsyncP99Ms).toBe(4);
-    measures.stop();
+    await measures.stop();
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -192,7 +194,7 @@ describe('Measures', () => {
     await tick(sample);
     await tick(sample);
     expect(sample).toHaveBeenCalledTimes(2);
-    measures.stop();
+    await measures.stop();
     await vi.advanceTimersByTimeAsync(30);
     expect(sample).toHaveBeenCalledTimes(2);
   });
@@ -207,7 +209,7 @@ describe('Measures', () => {
     expect(sample).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(20);
     expect(sample).toHaveBeenCalledTimes(1);
-    measures.stop();
+    await measures.stop();
     finish();
     await new Promise<void>((resolve) => setImmediate(resolve));
     await vi.advanceTimersByTimeAsync(20);
@@ -228,6 +230,36 @@ describe('Measures', () => {
     await tick(sample);
     expect(sample).toHaveBeenCalledTimes(3);
     expect(existsSync(join(dir, PROBE_FILE))).toBe(true);
+  });
+
+  it('once it is to stop, takes no further step of the write under way and keeps no sample of it', async () => {
+    const measures = measuresOn(tempFolder());
+    for (let taken = 0; taken < 9; taken++) await measures.sample();
+    const synced = vi.spyOn(await fileSteps(), 'sync');
+    const write = await holdFileStep('writeFile');
+    const sample = measures.sample();
+    await write.reached;
+    const stopped = measures.stop();
+    write.release();
+    await Promise.all([stopped, sample]);
+    expect(synced).not.toHaveBeenCalled();
+    expect(measures.leaseFsyncP99()).toBeNull();
+  });
+
+  it('holds its stop on a write the disk does not end no longer than a keeper gives its doors', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const measures = measuresOn(tempFolder());
+    const write = await holdFileStep('sync');
+    const sample = measures.sample();
+    await write.reached;
+    let ended = false;
+    const stopped = Promise.resolve(measures.stop()).then(() => void (ended = true));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toBe(true);
+    write.release();
+    await Promise.all([stopped, sample]);
   });
 });
 

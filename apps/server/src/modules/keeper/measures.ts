@@ -10,6 +10,9 @@ export const KEEP_SAMPLES = 4320;
 const PROBE_FILE = 'fsync-probe';
 const PROBE_BYTES = 4096;
 const FEWEST_SAMPLES = 10;
+/* How long a stop waits for a write into the folder that is under way: what a keeper's doors get to end. A disk that
+   stands still holds the stop of its keeper no longer. */
+const STOP_WAIT_MS = 5000;
 
 /* memory and cores: what the keeper's container sees, which on a Mac is what Docker's VM was given. */
 export type MachineMeasures = { uptimeS: number; fsyncP99Ms: number | null; diskFree: number; memory: number; cores: number; filesDiskFree?: number; filesDiskTotal?: number };
@@ -59,17 +62,31 @@ export function commitProbe(sql: Sql & { close?(): Promise<void> }, timeoutMs = 
   };
 }
 
-async function timedSyncedWrite(path: string): Promise<number> {
+/* A synced write of new bytes, timed. Once it is to stop it takes no further step, and there is nothing timed. */
+async function timedSyncedWrite(path: string, stopped: () => boolean): Promise<number | null> {
   const bytes = randomBytes(PROBE_BYTES);
   const file = await open(path, 'w');
   try {
+    if (stopped()) return null;
     const began = performance.now();
     await file.writeFile(bytes);
+    if (stopped()) return null;
     await file.sync();
     return performance.now() - began;
   } finally {
     await file.close();
   }
+}
+
+/* Ends once the work did, or after ms where it has not. */
+function atMost(work: Promise<void>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const giveUp = setTimeout(resolve, ms);
+    void work.then(() => {
+      clearTimeout(giveUp);
+      resolve();
+    });
+  });
 }
 
 /* What measures a machine's connection to the internet, started and stopped with the machine's other measures. */
@@ -82,6 +99,9 @@ export class Measures {
   private leaseSamples: number[] = [];
   private timer: NodeJS.Timeout | undefined;
   private busy = false;
+  private stopped = false;
+  /* The end of the last write into the folder, however it went. */
+  private written: Promise<void> = Promise.resolve();
 
   /* busy: whether the machine keeps its disk busy by itself now: it makes its copy of the company's data or makes it
      again, saves what a database that led held, or dumps and seals a backup. probe: what a sample times, a synced write
@@ -89,15 +109,20 @@ export class Measures {
   constructor(private readonly opts: { dir: string; sampleMs?: number; internet?: Internet; busy?: () => boolean; probe?: Probe; filesDir?: string | null }) {}
 
   start(): void {
+    this.stopped = false;
     this.timer = setInterval(() => void this.sampleUnlessBusy(), this.opts.sampleMs ?? SAMPLE_MS);
     this.timer.unref();
     this.opts.internet?.start();
   }
 
-  stop(): void {
+  /* Ends once no write into the folder is under way, so nothing writes there afterwards. The one under way finishes only
+     the step it is in; a step the disk does not end is left after STOP_WAIT_MS. A probe of its own writes none there. */
+  stop(): Promise<void> {
+    this.stopped = true;
     clearInterval(this.timer);
     this.opts.internet?.stop();
     void this.opts.probe?.close?.().catch(() => undefined);
+    return atMost(this.written, STOP_WAIT_MS);
   }
 
   /* The machine's connection to the internet, where it is measured: a measure it has none of yet is left out, so the
@@ -112,9 +137,17 @@ export class Measures {
      for that same disk. */
   async sample(): Promise<void> {
     const before = this.opts.busy?.() ?? false;
-    const ms = await (this.opts.probe ? this.opts.probe.time() : timedSyncedWrite(join(this.opts.dir, PROBE_FILE)));
+    const ms = await (this.opts.probe ? this.opts.probe.time() : this.timeFolder());
+    if (ms === null) return;
     this.leaseSamples = keepLatest(this.leaseSamples, ms);
     if (!before && !(this.opts.busy?.() ?? false)) this.samples = keepLatest(this.samples, ms);
+  }
+
+  private timeFolder(): Promise<number | null> {
+    const write = timedSyncedWrite(join(this.opts.dir, PROBE_FILE), () => this.stopped);
+    const ended = (): void => undefined;
+    this.written = write.then(ended, ended);
+    return write;
   }
 
   /* The fsync p99 of the disk as the machine reports it, none before there are enough samples. */
