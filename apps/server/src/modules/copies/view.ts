@@ -30,8 +30,8 @@ export type CopyLine =
    as the ranking stored it. pin: the place the CEO gave it by hand, or 'none' when he keeps it from the server. unfit:
    why it cannot take the server. copy: how its copy does; none for the leader. leftAt: when it stopped holding the
    data. led: until when it ran the server, for the machine the server last moved from, once its copy is up to date
-   again. slowPath: its copy is whole, over a path too weak for commits to wait on it, so it cannot take the server by
-   itself. */
+   again. slowPath: its copy is whole, over a path too weak for commits to wait on it, and commits do not wait on it now,
+   so it cannot take the server by itself. */
 export type DataView = {
   number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led: { until: string } | null; slowPath?: true;
 };
@@ -49,10 +49,10 @@ const pinOf = (pin: string | null): DataView['pin'] => (pin === 'none' ? 'none' 
 /* The lines of a copy that holds every table. */
 const WHOLE: ReadonlySet<CopyLine['line']> = new Set<CopyLine['line']>(['ready', 'catching_up', 'behind', 'asleep']);
 
-const slowMark = (row: Row, line: CopyLine | null): Pick<DataView, 'slowPath'> => (line && WHOLE.has(line.line) && weakForCommits(row) ? { slowPath: true } : {});
+const slowMark = (row: Row, line: CopyLine | null, sync: string | null): Pick<DataView, 'slowPath'> => (line && WHOLE.has(line.line) && weakForCommits(row) && row.id !== sync ? { slowPath: true } : {});
 
 /* A machine that keeps a copy, as the line of who holds the company names it. */
-const listed = (row: Row, { lines, sync }: Read): CopiesView['copies'][number] => ({ hostname: row.hostname, sync: row.id === sync, ...slowMark(row, lines.get(row.id) ?? null) });
+const listed = (row: Row, { lines, sync }: Read): CopiesView['copies'][number] => ({ hostname: row.hostname, sync: row.id === sync, ...slowMark(row, lines.get(row.id) ?? null, sync) });
 
 /* Every live machine with the line of its copy. A copy is up to date only on the word of the keeper that leads, which
    reads its own Postgres: a word that is old or missing makes none so. */
@@ -110,7 +110,7 @@ export async function dataViews(ctx: Ctx, now = new Date()): Promise<Map<string,
   return viewsOf(ctx, await read(ctx, now), now);
 }
 
-async function viewsOf(ctx: Ctx, { rows, lines }: Read, now: Date): Promise<Map<string, DataView>> {
+async function viewsOf(ctx: Ctx, { rows, lines, sync }: Read, now: Date): Promise<Map<string, DataView>> {
   const { db } = ctx;
   const [link] = await db.select(only(publicLinks, 'name')).from(publicLinks).limit(1);
   const fit = { link: Boolean(link) };
@@ -123,7 +123,7 @@ async function viewsOf(ctx: Ctx, { rows, lines }: Read, now: Date): Promise<Map<
          that holds the data too, so no card shows a dash with nothing said of it. */
       const reason = row.serverOrder === null && candidate ? unfit(candidate, fit) : null;
       const line = lines.get(row.id) ?? null;
-      return [row.id, { number: row.serverOrder, why: row.serverWhy, pin: pinOf(row.serverPin), unfit: reason, copy: line, leftAt: row.dataLeftAt?.toISOString() ?? null, led: ledOf(row, line, old), ...slowMark(row, line) }];
+      return [row.id, { number: row.serverOrder, why: row.serverWhy, pin: pinOf(row.serverPin), unfit: reason, copy: line, leftAt: row.dataLeftAt?.toISOString() ?? null, led: ledOf(row, line, old), ...slowMark(row, line, sync) }];
     }),
   );
 }

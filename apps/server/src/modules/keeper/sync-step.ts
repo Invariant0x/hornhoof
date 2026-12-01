@@ -89,15 +89,24 @@ function silent(copy: CopySample, s: SyncSample): boolean {
   return dropReason(copy, s) !== null;
 }
 
-/* Why commits stop waiting on a named copy: it is silent, or its path measures too weak while the server is not to move
-   there. */
-export function whyDrop(copy: CopySample, s: SyncSample): DropReason | null {
-  return dropReason(copy, s) ?? (copy.weak && copy.networkId !== s.target ? 'weak' : null);
+/* The copies that hold every table and have kept pace long enough to be named, lowest number first. */
+function keepingPace(s: SyncSample): CopySample[] {
+  return s.others.filter(copy => copy.finished && copy.keptPaceMs >= PACE_FOR_MS).sort((a, b) => a.number - b.number);
 }
 
-/* The lowest-numbered copy that holds every table, over a path strong enough, and has kept pace long enough to be named. */
+/* Why commits stop waiting on a named copy: it is silent, or its path measures too weak while another copy over a
+   strong path is ready to be named instead and the server is not to move there. With no such copy, a weak one that
+   keeps pace is the one commits wait for: a confirmed change then lies on two machines, not on the leader alone. */
+export function whyDrop(copy: CopySample, s: SyncSample): DropReason | null {
+  const stronger = keepingPace(s).some(other => !other.weak && other.name !== copy.name);
+  return dropReason(copy, s) ?? (copy.weak && stronger && copy.networkId !== s.target ? 'weak' : null);
+}
+
+/* The copy to name: the lowest-numbered one over a strong path, else the lowest-numbered one over a weak path, of those
+   that hold every table and have kept pace long enough. */
 function best(s: SyncSample): CopySample | undefined {
-  return s.others.filter(copy => copy.finished && !copy.weak && copy.keptPaceMs >= PACE_FOR_MS).sort((a, b) => a.number - b.number)[0];
+  const ready = keepingPace(s);
+  return ready.find(copy => !copy.weak) ?? ready[0];
 }
 
 /* The copy of the machine the server is to move to, once it may be named: commits wait for it then, whatever its
