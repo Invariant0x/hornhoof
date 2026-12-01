@@ -127,15 +127,24 @@ async function stateOf(db: Store, jobId: string): Promise<TaskWake | null> {
   return wakeIn(message?.data);
 }
 
-/* Retain an unsent job and its explanation; it neither starts work nor triggers afterJob's continuation logic. */
-export async function discardStaleTurn(db: Store, job: TaskTurn): Promise<boolean> {
-  if (!job.taskId || !job.agentId) return false;
+/* What a queued task turn that no longer applies was for; nothing for one that still does. */
+async function staleTurn(db: Store, job: TaskTurn): Promise<{ agentId: string; task: Task; run: string } | null> {
+  if (!job.taskId || !job.agentId) return null;
   const [row] = await db.select({ task: tasks, kind: agents.kind, job: jobs }).from(tasks)
     .innerJoin(agents, eq(agents.id, job.agentId)).innerJoin(jobs, eq(jobs.id, job.id)).where(eq(tasks.id, job.taskId));
   if (!row) throw new Error('A queued task turn lost its task or agent.');
   const state = await stateOf(db, job.id);
-  if (await applies(db, row.task, job.agentId, state)) return false;
-  await recordStale(db, job.id, job.agentId, row.task, runOf(row.job, state), 'queued');
+  return (await applies(db, row.task, job.agentId, state)) ? null : { agentId: job.agentId, task: row.task, run: runOf(row.job, state) };
+}
+
+/* Whether a queued turn would be discarded as stale if it were sent now, asked without discarding it. */
+export const isStaleTurn = async (db: Store, job: TaskTurn): Promise<boolean> => (await staleTurn(db, job)) !== null;
+
+/* Retain an unsent job and its explanation; it neither starts work nor triggers afterJob's continuation logic. */
+export async function discardStaleTurn(db: Store, job: TaskTurn): Promise<boolean> {
+  const stale = await staleTurn(db, job);
+  if (!stale) return false;
+  await recordStale(db, job.id, stale.agentId, stale.task, stale.run, 'queued');
   return true;
 }
 

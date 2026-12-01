@@ -104,6 +104,22 @@ describe('a merge that holds the prune of the journal', () => {
     expect(await robTurns()).toEqual([...stuck.map(stuckWords), stuckWords(later!)]);
   });
 
+  it('forgets a merge Operations heard of once it holds the prune no more, so it would hear of it again', async () => {
+    const s = await stand();
+    const robTurns = await operations(s);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    const stuck = await stuckMerges(s.app.ctx, s.now);
+    /* The upload went through: it holds the prune no more, and Operations hears nothing of that. */
+    await s.db.execute(sql`UPDATE net.merges SET status = 'merged' WHERE source LIKE 'upload:%'`);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    expect(await robTurns()).toEqual(stuck.map(stuckWords));
+    /* Should the same merge hold it again, it is a merge Operations was not told of. */
+    await s.db.execute(sql`UPDATE net.merges SET status = 'pending' WHERE source LIKE 'upload:%'`);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    await tellOfStuckMerges(s.app.ctx, s.now);
+    expect(await robTurns()).toEqual([...stuck.map(stuckWords), stuckWords(stuck[0]!)]);
+  });
+
   it('gives Operations no second turn of a merge when the pump after its turn fails', async () => {
     const s = await stand();
     const robTurns = await operations(s);

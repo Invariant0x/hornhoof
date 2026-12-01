@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { ServiceReport, SERVICES_FILE, type ServiceTrouble } from '../network/service-trouble.js';
 
 /* The old build works on while images download, and while a worker that has them waits for its turn to install, so
    neither the pull nor the wait is among these. */
@@ -20,6 +21,21 @@ function said(dir: string, name: string): z.infer<typeof StatusShape> | { state:
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { state: null } : null;
   }
+}
+
+function serviceTroubles(dir: string): ServiceTrouble[] {
+  try {
+    return ServiceReport.parse(JSON.parse(readFileSync(join(dir, SERVICES_FILE), 'utf8'))).incidents;
+  } catch {
+    return [];
+  }
+}
+
+/* The words of a keeper's report, with what the updater says of services of this install; nothing more where it wrote
+   nothing this keeper can take. */
+export function withServices<T extends object>(words: T, dir: string | undefined): T & { services?: ServiceTrouble[] } {
+  const services = dir === undefined ? [] : serviceTroubles(dir);
+  return services.length > 0 ? { ...words, services } : words;
 }
 
 /* Whether an update runs now, in whatever step: the old build works on while images download, and still no server is

@@ -5,6 +5,7 @@ import { askApp } from './app-call.js';
 import { CertificateKeeper, type HeldCertificate } from './certificate.js';
 import { Hourly, machineKey, reasonOf, type MachineKey } from './machine-keys.js';
 import { Measures, type Internet } from './measures.js';
+import { withServices } from './updater-status.js';
 
 const KEY_RETRY_MS = 60_000;
 const REPORT_EVERY_MS = 20_000;
@@ -41,6 +42,8 @@ export type IdentityOptions = {
   reportAs?: () => { addresses: string[]; peerPort: number; webPort: number };
   /* The machine's key for backups and the bundles it holds, once it has the key. */
   backups?: () => { ageKey: string; heldBackups: string[] } | null;
+  /* The folder shared with the machine's updater, whose word on the services of the install goes with the report. */
+  controlDir?: string;
 };
 
 /* A port as compose gives it in the environment; null for anything that is no port. */
@@ -152,8 +155,9 @@ export class MachineIdentity {
       const [os, hostname] = [this.opts.os ?? found?.os ?? null, this.opts.hostname || found?.hostname || null];
       const told = { ...(os ? { os } : {}), pin: this.opts.ownerKey ? keyPrint(this.opts.ownerKey) : null };
       const body = { ...this.measures.snapshot(), ...(this.opts.commit ? { commit: this.opts.commit.slice(0, 64) } : {}), ...(HOSTNAME.test(hostname ?? '') ? { hostname } : {}), ...told, ...place };
-      /* What only a newer app takes: the machine's key for backups with what it holds, and its way to the internet. */
-      const network = this.measures.network();
+      /* What only a newer app takes: the machine's key for backups with what it holds, its way to the internet, and
+         what its updater says of its services. */
+      const network = withServices(this.measures.network(), this.opts.controlDir);
       const backups = this.opts.backups?.() ?? null;
       /* An app of a build before, which runs for a while during an update, refuses words it does not know: the report
          goes again at once without the newest of them, then without any, so the machine's measures are not lost
