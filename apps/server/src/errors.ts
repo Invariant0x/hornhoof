@@ -15,6 +15,7 @@ export type ErrorReason =
   | 'decision_not_allowed'
   | 'owner_ceo_only'
   | 'owner_no_access'
+  | 'machine_owner_lacks_department'
   | 'owner_on_department'
   | 'policy_not_allowed'
   | 'policy_invalid'

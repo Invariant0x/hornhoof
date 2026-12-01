@@ -11,6 +11,7 @@ import { builtinOf } from '../src/modules/nodes/hub.js';
 import { FOLLOW_RETRY_MS, FOLLOW_TURN_MS, buildSoon, followOf, goodGrant, holdsBuiltin, holdsMachine, installingBuiltins, installingMachines, installs, leaderBuild, machineInstalls, nextToInstall, refreshBuild, releaseHeld, type LeaderBuild } from '../src/modules/network/follow.js';
 import type { Build } from '../src/modules/updates/registry.js';
 import { as, connectNode, listen, nextOf, ownPlan, setUpCompany, testApp, until } from './helpers.js';
+import { overPeerLink } from './builtin.js';
 import { gets } from './test-runs-company.js';
 
 const COMMIT = 'b'.repeat(40);
@@ -440,7 +441,7 @@ describe('a busy worker that waits for its turn to install', () => {
     onTestFinished(() => c.app.close());
     const w = await c.worker('mac');
     const machine = hashToken('mac');
-    const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`);
+    const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(w) });
     onTestFinished(() => node.close());
     node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
     await until(() => c.ctx.hub.isReady(builtinOf(machine)));
@@ -458,9 +459,9 @@ describe('a busy worker that waits for its turn to install', () => {
     const url = await listen(c.app);
     onTestFinished(() => c.app.close());
     const connect = async (name: string) => {
-      await c.worker(name);
+      const row = await c.worker(name);
       const machine = hashToken(name);
-      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(row) });
       onTestFinished(() => node.close());
       node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
       await until(() => c.ctx.hub.isReady(builtinOf(machine)));
@@ -487,7 +488,7 @@ describe('a busy worker that waits for its turn to install', () => {
     const connect = async (name: string) => {
       const id = await c.worker(name);
       const machine = hashToken(name);
-      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(id) });
       onTestFinished(() => node.close());
       node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
       await until(() => c.ctx.hub.isReady(builtinOf(machine)));
@@ -509,14 +510,13 @@ describe('a busy worker that waits for its turn to install', () => {
     const url = await listen(c.app);
     onTestFinished(() => c.app.close());
     const [sales] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'sales', roleCode: 'SAL' }).returning();
-    /* Ann saw the whole company once, so her machine kept the data and the node key; now she has Sales alone, and her
-       built-in node still signs in. */
-    const [ann] = await c.db.insert(people).values({ companyId: c.companyId, name: 'Ann', email: 'ann@acme.test', status: 'active', scopeKind: 'listed' }).returning();
-    await c.db.insert(personAccess).values({ companyId: c.companyId, personId: ann!.id, departmentId: sales!.id });
+    /* Ann saw the whole company when her built-in node signed in, so her machine keeps the data; then she has Sales
+       alone, while that socket of hers is still open. */
+    const [ann] = await c.db.insert(people).values({ companyId: c.companyId, name: 'Ann', email: 'ann@acme.test', status: 'active', scopeKind: 'company' }).returning();
     const connect = async (name: string, personId: string) => {
       const id = await c.worker(name, { personId, role: 'data' });
       const machine = hashToken(name);
-      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(id) });
       onTestFinished(() => node.close());
       node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
       await until(() => c.ctx.hub.isReady(builtinOf(machine)));
@@ -527,6 +527,8 @@ describe('a busy worker that waits for its turn to install', () => {
     const [first, second] = ['mac', 'box'].sort((a, b) => (hashToken(a) < hashToken(b) ? -1 : 1));
     const hers = await connect(first!, ann!.id);
     const ceos = await connect(second!, c.ownerId);
+    await c.db.update(people).set({ scopeKind: 'listed' }).where(eq(people.id, ann!.id));
+    await c.db.insert(personAccess).values({ companyId: c.companyId, personId: ann!.id, departmentId: sales!.id });
     const [key] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'anthropic_api', kind: 'api_key', label: 'Key', status: 'ready', ownerPersonId: c.ownerId }).returning();
     const [seller] = await c.db.insert(agents).values({ companyId: c.companyId, kind: 'worker', name: 'Seller', model: '', departmentId: sales!.id, subscriptionId: key!.id }).returning();
     const placed = async () => (await placement(c.ctx, { id: seller!.id, kind: 'worker', nodeId: null, builtinMachine: null, roleKey: null }, { id: key!.id, kind: 'api_key' }, () => true))?.builtinMachine;

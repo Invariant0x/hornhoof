@@ -256,6 +256,8 @@ async function openCallRepo(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo
 async function openRepo(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo, workDir: string, opening: Opening): Promise<Record<string, string>> {
   const { dir, git, signal, prepareRepoBrowser } = opening;
   const env = msg.call ? await openCallRepo(adapter, msg, repo, workDir, opening) : await prepareRepo(workDir, repo, gitOwner(adapter), git, signal);
+  /* A call that only reads runs nothing of the repository's, so it gets no browser either (#2332). */
+  if (msg.workspace?.read === true) return env;
   await prepareRepoBrowser(join(workDir, repoFolder(repo.url)), adapter.owner?.user ?? null).catch((err: unknown) =>
     writeBrowserError(dir, message(err).replace(/^Playwright browsers could not start:\s*/, '')),
   );
