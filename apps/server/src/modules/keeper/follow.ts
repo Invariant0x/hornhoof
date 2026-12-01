@@ -28,7 +28,7 @@ import { pgSubscription, Taker, writeTaking, type TakerOptions } from './taking.
 import { makeQuestion, Recovery, type Question, type RecoveryOptions } from './question.js';
 import { verifyReplica, verifyReplicaSchema } from './replica-proof.js';
 import { waitForNoCopy } from './promote.js';
-import { writeKeeperState } from './state.js';
+import { writeKeeperState, type OffReason } from './state.js';
 import { CopyUpdating, type CopyUpdatingOptions } from './updating.js';
 import { Watcher, type WatcherOptions } from './watch.js';
 import { WorkerKeeper, type KeeperView, type WorkerKeeperOptions, type WorkerStatus } from './worker.js';
@@ -143,6 +143,9 @@ export class FollowKeeper {
   private view: KeeperView | null = null;
   private timer: NodeJS.Timeout | null = null;
   private working: Promise<void> | null = null;
+  /* The step of giving up the data that runs now: what the machine held may take long to reach the leader. */
+  private leavingNow: Promise<void> | null = null;
+  private leavingFails = false;
   private replicaAt: number | null = null;
   private replicaFails = false;
   private wordFails = false;
@@ -379,6 +382,8 @@ export class FollowKeeper {
     this.timer = null;
     await this.working;
     await Promise.all([this.tunnel?.stop(), this.server?.close().catch(() => undefined), this.door.close(), this.peerDoor.stop(), this.worker.stop(), this.maker.stop()]);
+    /* An upload on its way ends with the sessions it went on. */
+    await this.leavingNow;
     await this.copySql.close().catch(() => undefined);
   }
 
@@ -519,12 +524,12 @@ export class FollowKeeper {
   }
 
   private async lookOnce(): Promise<void> {
-    /* A machine that stops holding the data makes no copy any more, and its app is off: what it holds is the leader's
-       to read, and nobody else's. */
+    /* A machine that stops holding the data makes no copy any more, and its app is off on purpose: what it holds is
+       the leader's to read, and nobody else's. */
     const owed = this.view?.copy?.upload ?? null;
     if (owed) {
-      this.giveWord('off');
-      await this.leaving.step(owed);
+      this.giveWord('off', 'leaving');
+      this.leave(owed);
       return;
     }
     await this.waitForNone();
@@ -542,6 +547,23 @@ export class FollowKeeper {
     await this.keepReplica();
   }
 
+  /* One step of giving up the data at a time, beside the looks: what the machine held may take an hour to reach the
+     leader over the relay, and meanwhile the keeper goes on giving its app its word. A step that fails is said once an
+     outage, and the next look takes another. */
+  private leave(owed: 'waiting' | 'received' | 'wipe'): void {
+    if (this.leavingNow) return;
+    this.leavingNow = this.leaving
+      .step(owed, this.view?.copy?.uploadWhy)
+      .then(
+        () => void (this.leavingFails = false),
+        (err: unknown) => {
+          if (!this.leavingFails) this.opts.log(`The keeper could not give up this machine's copy yet: ${reasonOf(err)}`);
+          this.leavingFails = true;
+        },
+      )
+      .finally(() => { this.leavingNow = null; });
+  }
+
   /* The bundle of this machine's database that led goes to the keeper that leads, as it travels, with its length said
      first; the status that keeper answered. */
   private async putLed(id: string, bundle: { length: number; stream(): Readable }): Promise<number> {
@@ -555,13 +577,13 @@ export class FollowKeeper {
     }
   }
 
-  /* What this machine holds goes to the keeper that leads, on a stream of its own, with its length said first. */
-  private async put(id: string, file: string, length: number): Promise<number> {
+  /* What this machine holds goes to the keeper that leads, on a stream of its own, with its length said first. The
+     answer's body is for the leaving to read or leave. */
+  private async put(id: string, file: string, length: number): Promise<{ status: number; body: Readable }> {
     const body = createReadStream(file);
     try {
       const answer = await this.worker.parts().link.stream('PUT', `${PEER_PATHS.upload}${id}`, body, length);
-      answer.body.destroy();
-      return answer.status;
+      return { status: answer.status, body: answer.body };
     } finally {
       body.destroy();
     }
@@ -600,14 +622,14 @@ export class FollowKeeper {
   }
 
   /* The app reads once the copy holds every table, and is off until then; it never leads on this keeper's word. With
-     it goes the question to the CEO, while one stands. */
-  private giveWord(mode: 'off' | 'read' | 'maintenance'): void {
+     it goes the question to the CEO, while one stands, and why the app is off when it is meant to stay so. */
+  private giveWord(mode: 'off' | 'read' | 'maintenance', off?: OffReason): void {
     try {
       const question = this.question();
       /* A machine that does not reach hornhoof.org is cut off: its app tells the agents so. Said only where this
          keeper has a relay to ask. */
       const cut = this.asksRelay && this.watcher.relayUp() === false ? { internet: false } : {};
-      writeKeeperState(this.opts.config.controlDir, { mode, at: new Date().toISOString(), link: null, ...cut, ...(question ? { question } : {}) });
+      writeKeeperState(this.opts.config.controlDir, { mode, ...(off ? { off } : {}), at: new Date().toISOString(), link: null, ...cut, ...(question ? { question } : {}) });
       this.wordFails = false;
     } catch (err) {
       if (!this.wordFails) this.opts.log(`The keeper could not write its word to the app: ${reasonOf(err)}`);

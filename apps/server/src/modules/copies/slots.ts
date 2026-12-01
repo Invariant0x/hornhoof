@@ -55,14 +55,16 @@ async function oldOf(q: ReturnType<typeof queryOf>, row: { id: string; copyOld?:
 /* What the leader tells a machine that keeps a copy: whether its slot is there and whole, how big the leader's database
    is, to count the copy's progress against, and how many migrations the leader's schema has, so a copy made with
    another schema makes itself again. slot: null while the copy named none. A machine that stopped holding the data is
-   told what it still owes: what it holds, and its wipe once the leader has that merged and saved. lastAttempt: the
+   told what it still owes: what it holds, and its wipe once the leader has that merged and saved, and why it owes that:
+   a row that says when the machine lost the data lost it with its owner's scope (copies/scope.ts leaveData), and one
+   that says nothing had its copy given to other machines by the ranking. lastAttempt: the
    attempt the row's copy is named by, which a machine that was wiped starts above. leader: this machine, whose view
    it is. join: the slot this machine made for the copy when it took the server in the newest planned switch, while the
    copy's row still names an attempt below it: a copy that held everything the leader before had written joins that
    slot, and takes no row again. */
 export async function copyOrder(
   ctx: Ctx,
-  row: { id: string; networkId: string | null; copyName: string | null; copyOld?: number | null; copyOldLed?: number | null; uploadState?: UploadState | null; copyState?: string | null; linkMbps?: number | null; linkRttMs?: number | null },
+  row: { id: string; networkId: string | null; copyName: string | null; copyOld?: number | null; copyOldLed?: number | null; uploadState?: UploadState | null; dataLeftAt: Date | null; copyState?: string | null; linkMbps?: number | null; linkRttMs?: number | null },
 ): Promise<CopyOrder> {
   const q = queryOf(ctx.db);
   const found = row.copyName ? (await ctx.replication.slots()).find(slot => slot.name === row.copyName) : null;
@@ -76,7 +78,9 @@ export async function copyOrder(
   /* A copy that is not whole yet is not kept over a path measured too weak for it. */
   const weak = row.copyState === 'ready' ? null : weakPath(row, sized ? Number(sized.size) : null);
   return {
-    slot, leaderSize: sized ? Number(sized.size) : null, migrations: counted?.n ?? null, ...old, upload, lastAttempt: attempt ? Number(attempt) : null,
+    slot, leaderSize: sized ? Number(sized.size) : null, migrations: counted?.n ?? null, ...old, upload,
+    ...(upload ? { uploadWhy: row.dataLeftAt ? ('scope' as const) : ('ranked' as const) } : {}),
+    lastAttempt: attempt ? Number(attempt) : null,
     applied: await appliedOf(ctx, row.id),
     ...(copyRetryAsked(ctx, row.id) ? { retry: true as const } : {}),
     ...(weak ? { weak } : {}),

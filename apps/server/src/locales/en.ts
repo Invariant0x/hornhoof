@@ -70,6 +70,7 @@ export const en = {
   /* The short line a notice carries beside its source, for the person who reads it in the window of an employee. */
   notices: {
     lowDisk: (machine: string) => `${machine}: low on disk space`,
+    serviceTrouble: (machine: string, service: string) => `${machine}: the ${service} service stopped working`,
     mergeHoldsPrune: (merge: string) => `The merge of ${merge} keeps the database's history from being cleaned`,
     journalGrown: "The database's history has grown too large while merges hold it",
     oldDatabaseKept: (machine: string) => `${machine}: an old database of the company stays there after its merge`,

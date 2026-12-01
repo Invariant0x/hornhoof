@@ -1,11 +1,51 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { COPY_STATE } from './copy.js';
+import type { Readable } from 'node:stream';
+import { z } from 'zod';
+import { COPY_STATE, type UploadWhy } from './copy.js';
 import { reasonOf, writePrivately } from './machine-keys.js';
+import { UPLOAD_FAILS, type UploadFail } from './state.js';
 import { RETRY_UPLOAD_MS, UPLOAD_AGAIN_MS, UPLOAD_FILE, UPLOADS_DIR, WIPE_FILE, WIPED_FILE } from './uploads.js';
 
 const PACKED = '.tar.gz';
+/* What the keeper says as its copy stops, by why the leader says the machine gives up the data; with no reason given,
+   as by a leader of a build before, it claims none. */
+const STOPS = 'its copy stops, and what it holds goes to the company server.';
+const STOPPED: Record<UploadWhy | 'none', string> = {
+  scope: `This machine's owner does not see the whole company any more: ${STOPS}`,
+  ranked: `The company's other machines keep its copies now, so this machine keeps none any more: ${STOPS}`,
+  none: `This machine holds the company's data no more: ${STOPS}`,
+};
+/* Why the leader could not load what this machine held, as the keeper says it. */
+const UNLOADED: Record<UploadFail, string> = {
+  schema: "its tables have a column the company server's tables have no more, as they are of an older version",
+  rows: "the rows of one of its tables did not go into the company server's table",
+  content: "what it sent cannot be read as the company's tables",
+  server: 'the company server could not make a database for it',
+  other: 'its load failed',
+};
+const UnloadedShape = z.object({ why: z.enum(UPLOAD_FAILS) });
+
+/* Why the leader says it could not load the upload, from the little it answers; a word it does not know is a load that
+   failed, and claims no reason. */
+async function unloadedWhy(body: Readable | undefined): Promise<UploadFail> {
+  if (!body) return 'other';
+  let text = '';
+  try {
+    for await (const chunk of body) {
+      text += String(chunk);
+      if (text.length > 1024) return 'other';
+    }
+    const said = UnloadedShape.safeParse(JSON.parse(text));
+    return said.success ? said.data.why : 'other';
+  } catch {
+    return 'other';
+  } finally {
+    body.destroy();
+  }
+}
+
 /* What the keeper's own folder holds of the time this machine kept a copy: how far its copy was, and the settings of
    the clients that reached the other data machines and offered this one to them. */
 const KEEPER_FILES = [COPY_STATE, 'frpc-peer.toml', 'frpc-visit.toml'];
@@ -18,22 +58,23 @@ export type LeavingOptions = {
   halt: () => Promise<void>;
   /* The old databases of the company this machine keeps, which only a person removes. */
   kept: () => Promise<string[]>;
-  /* Sends one packed upload to the keeper that leads, and gives its answer's status. */
-  put: (id: string, file: string, length: number) => Promise<number>;
+  /* Sends one packed upload to the keeper that leads, and gives its answer: the status, and the body to read or leave. */
+  put: (id: string, file: string, length: number) => Promise<{ status: number; body?: Readable }>;
   /* The address of the company's link, https and its host; null without one. A machine the company was installed on
      reaches the company there once it is wiped, as a worker. */
   server?: () => string | null;
   log: (line: string) => void;
   clock?: () => number;
-  /* How long after the leader took an upload it is offered again, and how long after anything else. */
+  /* How long after the leader took an upload, or could not load it, it is offered again, and how long after anything else. */
   againMs?: number;
   retryMs?: number;
 };
 
-/* What the keeper of a machine does once its owner sees the whole company no more, so that the machine may hold the
-   company's data no longer: it stops its copy, asks its updater for everything the copy holds and gives that to the
-   leader, and only when the leader says it has that merged and saved asks its updater to wipe the machine. Until then
-   nothing the machine holds is removed, and none of it while it keeps an old database only a person removes. */
+/* What the keeper of a machine does once it may hold the company's data no longer, as its owner sees the whole company
+   no more or the ranking gave its copy to other machines: it stops its copy, asks its updater for everything the copy
+   holds and gives that to the leader, and only when the leader says it has that merged and saved asks its updater to
+   wipe the machine. Until then nothing the machine holds is removed, and none of it while it keeps an old database only
+   a person removes. */
 export class Leaving {
   private halted = false;
   private readonly said = new Set<string>();
@@ -55,21 +96,21 @@ export class Leaving {
   }
 
   /* One step, by what the leader says this machine still owes: what it holds, nothing while the leader reads that, or
-     its wipe. */
-  async step(owed: 'waiting' | 'received' | 'wipe'): Promise<void> {
-    if (!(await this.halt())) return;
+     its wipe; and why, as the leader says it. */
+  async step(owed: 'waiting' | 'received' | 'wipe', why?: UploadWhy): Promise<void> {
+    if (!(await this.halt(why))) return;
     if (owed === 'waiting') return this.give();
     this.dropUpload();
     if (owed === 'wipe') await this.askWipe();
   }
 
   /* Nothing is read from a copy that still changes. */
-  private async halt(): Promise<boolean> {
+  private async halt(why: UploadWhy | undefined): Promise<boolean> {
     if (this.halted) return true;
     try {
       await this.opts.halt();
       this.halted = true;
-      this.opts.log("This machine's owner does not see the whole company any more: its copy stops, and what it holds goes to the company server.");
+      this.opts.log(STOPPED[why ?? 'none']);
     } catch (err) {
       this.sayOnce('halt', `Could not stop this machine's copy yet: ${reasonOf(err)}`);
     }
@@ -105,15 +146,20 @@ export class Leaving {
   }
 
   /* The same upload is offered until the leader's view says it has it: a leader that took it and could not load it
-     takes it again, and one that loaded it answers so and takes nothing twice. */
+     says so until another build of it takes it again, and one that loaded it answers so and takes nothing twice. */
   private async offer(id: string): Promise<void> {
     const last = this.offered?.id === id ? this.offered : null;
-    if (last && this.clock() - last.at < (last.status === 201 ? (this.opts.againMs ?? RETRY_UPLOAD_MS) : (this.opts.retryMs ?? UPLOAD_AGAIN_MS))) return;
+    if (last && this.clock() - last.at < (last.status === 201 || last.status === 422 ? (this.opts.againMs ?? RETRY_UPLOAD_MS) : (this.opts.retryMs ?? UPLOAD_AGAIN_MS))) return;
     const file = join(this.uploads(), `${id}${PACKED}`);
     let status: number | null = null;
     try {
-      status = await this.opts.put(id, file, statSync(file).size);
+      const answer = await this.opts.put(id, file, statSync(file).size);
+      status = answer.status;
+      /* The leader took it before and could not load it on the build it runs: it stays here, for a build that can. */
+      const why = status === 422 ? await unloadedWhy(answer.body) : null;
+      answer.body?.destroy();
       if (status === 201) this.sayOnce(`taken ${id}`, 'The company server took what this machine held.');
+      else if (why) this.sayOnce(`unloaded ${id} ${why}`, `The company server could not load what this machine held: ${UNLOADED[why]}. The upload stays here, and is offered again until a build of the company server loads it.`);
       else this.sayOnce(`refused ${id} ${status}`, `The company server did not take what this machine holds yet (${status}). It is offered again each minute.`);
     } catch (err) {
       this.sayOnce(`put ${id}`, `Could not send what this machine holds to the company server: ${reasonOf(err)}. It is sent again each minute.`);

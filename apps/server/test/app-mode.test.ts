@@ -743,6 +743,44 @@ describe('the app behind a keeper', () => {
     expect(health.json()).toEqual({ ok: true });
   });
 
+  it('answers health as well while its keeper keeps it off on purpose, says why, and still serves nothing else', async () => {
+    const { app, config, dir } = await appWithKeeper();
+    /* Each word is taken by the app's own look at it, and the health answer read after that one look. */
+    const heard = async (state: KeeperState) => {
+      writeKeeperState(dir, state);
+      await app.ctx.mode.check();
+    };
+    const health = async () => {
+      const res = await app.inject({ url: '/api/health' });
+      return [res.statusCode, res.json()];
+    };
+    await heard({ ...stateOf('off', Date.now()), off: 'leaving' });
+    expect(await health()).toEqual([200, { ok: true, version: config.version, commit: config.commit, mode: 'off', off: 'leaving' }]);
+    const linked = await app.inject({ url: '/api/health', ...viaLink() });
+    expect([linked.statusCode, linked.json()]).toEqual([200, { ok: true }]);
+    const me = await app.inject({ url: '/api/me' });
+    expect([me.statusCode, me.json().error.reason]).toEqual([503, 'starting']);
+    /* The reason goes with the word it came in: a keeper that says another mode, or off with none, says no reason. */
+    await heard(stateOf('read', Date.now()));
+    expect(await health()).toEqual([200, { ok: true, version: config.version, commit: config.commit, mode: 'read' }]);
+    await heard({ ...stateOf('off', Date.now()), off: 'leaving' });
+    await heard(stateOf('off', Date.now()));
+    expect(await health()).toEqual([503, { ok: false, version: config.version, commit: config.commit, mode: 'off' }]);
+  });
+
+  it('is well while off on purpose only as long as its keeper says so: a keeper that stopped speaking makes it unwell', async () => {
+    const { app, config, dir } = await appWithKeeper();
+    const healthAfter = async (state: KeeperState) => {
+      writeKeeperState(dir, state);
+      await app.ctx.mode.check();
+      const res = await app.inject({ url: '/api/health' });
+      return [res.statusCode, res.json()];
+    };
+    expect(await healthAfter({ ...stateOf('off', Date.now()), off: 'leaving' })).toEqual([200, { ok: true, version: config.version, commit: config.commit, mode: 'off', off: 'leaving' }]);
+    /* The same word, from a keeper that wrote nothing since. */
+    expect(await healthAfter({ ...stateOf('off', Date.now() - 60_000), off: 'leaving' })).toEqual([503, { ok: false, version: config.version, commit: config.commit, mode: 'off' }]);
+  });
+
   const refusesChanges = async (first: Mode, then: Mode, reason: string) => {
     const { app, say, reaches } = await appWithKeeper(first);
     const token = await setUpCompany(app);
