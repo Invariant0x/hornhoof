@@ -2,7 +2,7 @@ import { fsyncSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { agentUser, chownTree, ensurePasswd, FIRST_UID, loginUser, prepareFolder, secureNode, userFor, type FolderOps } from '../src/isolation.js';
+import { agentUser, chownTree, ensurePasswd, FIRST_UID, loginUser, prepareFolder, secureNode, takesEntry, userFor, type FolderOps } from '../src/isolation.js';
 import { builtinAdapters } from '../src/providers/index.js';
 import { claudeAdapter } from '../src/providers/claude.js';
 import { codexAdapter } from '../src/providers/codex.js';
@@ -74,6 +74,15 @@ describe('a folder handed to a new owner', () => {
     const handed: string[] = [];
     chownTree(tree, 0, 0, path => void handed.push(relative(tree, path) || '.'));
     expect(handed.sort()).toEqual(['.', 'cli.js', 'other-name.js']);
+  });
+
+  it("hands root a file of two names only where it was the tree's owner's, never another user's the owner gave a name in it", () => {
+    const file = (uid: number, nlink: number) => ({ isDirectory: () => false, nlink, uid });
+    expect(takesEntry(file(1000, 2), 0, 1000)).toBe(true);
+    expect(takesEntry(file(1001, 2), 0, 1000)).toBe(false);
+    expect(takesEntry(file(1001, 1), 0, 1000)).toBe(true);
+    expect(takesEntry(file(1000, 2), 20001, 1000)).toBe(false);
+    expect(takesEntry({ isDirectory: () => true, nlink: 3, uid: 1001 }, 0, 1000)).toBe(true);
   });
 });
 

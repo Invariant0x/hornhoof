@@ -384,6 +384,18 @@ describe('the closed copies whose work the node could lose', () => {
     expect(existsSync(clone)).toBe(true);
   });
 
+  it('keeps a clone whose remote is the clone itself, whose own branches would say every commit of it is on the remote', async () => {
+    const { root, agent } = agentFolder();
+    const clone = join(agent, 'task-50');
+    git(root, 'clone', '-q', join(root, 'origin.git'), clone);
+    git(clone, 'checkout', '-q', '-b', 'task-50');
+    git(clone, 'commit', '-q', '--allow-empty', '-m', 'not pushed');
+    git(clone, 'remote', 'set-url', 'origin', '.');
+    const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 50 }, agentGit(agent, OWNER)!);
+    expect(copy).toEqual({ path: clone, task: 50, removed: false, why: 'unpushed', reason: 'its remote is in the copy itself, and goes with it' });
+    expect(git(clone, 'log', '-1', '--format=%s').trim()).toBe('not pushed');
+  });
+
   it('keeps the worktree of a commit on no remote that only a ref of its own worktree holds, which git would remove with it', async () => {
     const { agent, clone, copy, trees } = agentFolder();
     const done = copy('shop-48', 'task-48');
