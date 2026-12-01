@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import WebSocket from 'ws';
 import type { Db } from '../src/db/client.js';
 import { confirmCommits, NotConfirmed } from '../src/db/confirm.js';
-import { agentEvents, agents, jobs } from '../src/db/schema.js';
+import { agentEvents, agents, jobs, machines, people } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
 import { listed } from '../src/db/sources.js';
 import { ApiError } from '../src/errors.js';
@@ -116,6 +116,10 @@ describe("each machine's built-in node", () => {
 
   it("keeps an agent on its machine's built-in node", async () => {
     const c = await live(null);
+    /* Machine B is the company owner's: an API key's turn goes to another machine's node only while its owner, active,
+       sees the whole company (builtin-key-holder.test.ts). */
+    const [owner] = await c.db.select().from(people).where(eq(people.isOwner, true));
+    await c.db.insert(machines).values({ companyId: owner!.companyId, personId: owner!.id, machineKey: 'b-machine-key', hostname: 'b-host', role: 'data', networkId: B });
     const other = await connectNode(c.url, keyOf(B));
     other.send(hello());
     await until(() => c.app.ctx.hub.builtins().length === 2);
