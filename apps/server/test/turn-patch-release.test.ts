@@ -144,13 +144,24 @@ describe('a patch X.N.k belongs to Turn N, which its tag leaves released', () =>
     expect((await f.letters()).map(n => n.agentId)).toEqual([f.head.id]);
   });
 
-  it('does not name a patch tag as what keeps the open turn open to one refused there', async () => {
+  it('does not name the tag of a recorded patch as what keeps the open turn open to one refused there', async () => {
     const f = await patching();
+    expect((await f.record()).isError).toBe(false);
+    /* The patch brought other work than this result, which so goes to the open turn, whose branch lacks it. */
+    await f.db.update(turnReleases).set({ tasks: [] }).where(eq(turnReleases.commit, VERSIONED));
     await f.ship();
     const refused = await refusal(f.accept(FIX));
     expect(refused).toMatchObject({ status: 409 });
     expect(refused!.message).toContain(`turn-${f.next.number}`);
     expect(refused!.message).not.toContain('v1.7.1');
+  });
+
+  it('names a patch tag no record names as made by hand to one refused there', async () => {
+    const f = await patching();
+    await f.ship();
+    const refused = await refusal(f.accept(FIX));
+    expect(refused).toMatchObject({ status: 409 });
+    expect(refused!.message).toContain(`v1.7.1 was tagged on ${VERSIONED} with no release recorded`);
   });
 });
 
