@@ -91,7 +91,7 @@ describe('the lease on a disk that commits slowly', () => {
     expect(pg.statements.filter(text => RENEW.test(text))).toHaveLength(1);
   });
 
-  it('waits for a renewal on a slow disk as long as the next tick still comes in time, and gives it up just then', async () => {
+  it('waits for a renewal on a slow disk as long as the next tick still comes in time and its lease stands, and gives it up just then', async () => {
     const pg = await slowPostgres({ hold: what => RENEW.test(what), row: rowFor });
     const [sql, background] = [session(pg.url, SLOW_P99), session(pg.url, SLOW_P99)];
     closing(pg, sql, background);
@@ -114,10 +114,14 @@ describe('the lease on a disk that commits slowly', () => {
     expect(holder.standing()!.until).toBe(taken.until + A_TICK);
 
     await after(A_TICK);
+    /* What the lease the first renewal gave has left: the second gets no more, though the disk would give it SLOW, since
+       a renewal that lands after the lease ran out keeps nothing. */
+    const left = holder.standing()!.until - Date.now();
+    expect(left).toBeLessThan(SLOW);
     const given = watched(holder.tick());
     const second = await heldBefore(pg, given.work);
     expect(second?.what ?? 'nothing: the work ended first').toMatch(RENEW);
-    await after(SLOW - 1);
+    await after(left - 1);
     expect(given.ended(), 'a renewal is not given up before its time').toBe(false);
     await after(1);
     expect(given.ended(), 'a renewal is given up once its time is up').toBe(true);
