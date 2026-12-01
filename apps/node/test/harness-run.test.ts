@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 const ids = vi.hoisted(() => ({ jobUid: 2_000_000_000 + (process.getuid?.() ?? 0) % 1_000_000, builderUid: 2_001_000_000 + (process.getuid?.() ?? 0) % 1_000_000, chowned: [] as string[], handedOver: [] as { path: string; dependencies: boolean }[] }));
 import type { HarnessClaim, HarnessUnit, ServerMessage, TestEnvironmentV1 } from '@hornhoof/protocol';
@@ -23,7 +23,7 @@ import { pruneCache } from '../src/test-cache.js';
 import { dependencyCacheKey, environmentCacheKey, harnessVersion, readTestEnvironment } from '../src/test-environment.js';
 import { type HarnessRemote } from '../src/test-harness.js';
 import { agentFs, ownFs } from '../src/agent-fs.js';
-import { runTests, syncHarness, worktreeHarness, type Worktree } from '../src/tests.js';
+import { ownDependencies, runTests, syncHarness, worktreeHarness, type Worktree } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 
 const roots: string[] = [];
@@ -439,18 +439,81 @@ describe("an agent's worktree", () => {
     expect(await leftOver(one)).toEqual([]);
   });
 
-  it("gives them as the agent's own files to change, not as links to what the machine keeps", async () => {
-    const f = await fixture(), one = machine(f, 'one', registry().remote('one')), tree = await worktree(f, one);
+  /* #2332 */
+  it('gives two worktrees of one lockfile the one stored build by read-only links, and a file one replaces stays its own', async () => {
+    const f = await fixture(), one = machine(f, 'one', registry().remote('one')), a = await worktree(f, one), b = await worktree(f, one);
     ids.chowned.length = 0;
+    expect(await worktreeHarness(a, one)).toMatch(PLACED);
+    expect(await worktreeHarness(b, one)).toMatch(PLACED);
+    expect(await installed(f)).toBe(1);
+    const [key] = (await readdir(join(one.dir, 'cache', 'dependencies'))).filter(name => /^[a-f0-9]{64}$/.test(name));
+    const kept = join(one.dir, 'cache', 'dependencies', key!, 'payload', 'node_modules', 'ready'), ready = (tree: Worktree) => join(tree.checkout, 'node_modules', 'ready');
+    const [inA, inB, inStore] = await Promise.all([stat(ready(a)), stat(ready(b)), stat(kept)]);
+    expect([inA.ino, inB.ino]).toEqual([inStore.ino, inStore.ino]);
+    expect(inA.mode & 0o222).toBe(0);
+    /* The folders are the agent's; the stored files stay the node's. */
+    expect(ids.chowned.filter(path => path.endsWith('/node_modules')).length).toBeGreaterThanOrEqual(2);
+    expect(ids.chowned.filter(path => path.endsWith('/node_modules/ready'))).toEqual([]);
+    await expect(writeFile(ready(a), 'spoiled')).rejects.toMatchObject({ code: 'EACCES' });
+    await rm(ready(a));
+    await writeFile(ready(a), 'changed by the agent');
+    expect(await readFile(ready(a), 'utf8')).toBe('changed by the agent');
+    expect([await readFile(kept, 'utf8'), await readFile(ready(b), 'utf8')]).toEqual(['dep', 'dep']);
+    const part = await runTests(await productPart(f, one), one);
+    expect(part, part.log).toMatchObject({ ok: true, environmentReceipt: { dependencies: { hit: true } } });
+    expect(await installed(f)).toBe(1);
+  });
+
+  it('gives a worktree of another lockfile, or of another access, a build of its own', async () => {
+    const f = await fixture(), one = machine(f, 'one', registry().remote('one')), first = await worktree(f, one);
+    expect(await worktreeHarness(first, one)).toMatch(PLACED);
+    const other = await f.commit('package-lock.json', '{"lockfileVersion":3,"name":"other"}'), second = await worktree(f, one, other);
+    expect(await worktreeHarness(second, one)).toMatch(PLACED);
+    expect(await installed(f)).toBe(2);
+    const stranger = { ...(await worktree(f, one, other)), repositoryScope: { ...f.repositoryScope, repositoryOwnerId: '44444444-4444-4444-8444-444444444444' } };
+    expect(await worktreeHarness(stranger, one)).toMatch(PLACED);
+    expect(await installed(f)).toBe(3);
+    const inodes = await Promise.all([first, second, stranger].map(async tree => (await stat(join(tree.checkout, 'node_modules', 'ready'))).ino));
+    expect(new Set(inodes).size).toBe(3);
+  });
+
+  it('keeps nothing of a build that stopped halfway, and the next worktree gets them whole', async () => {
+    const marker = join(tmpdir(), `hh-half-${randomUUID()}`);
+    roots.push(marker);
+    const half = `const f=require('fs');f.mkdirSync('node_modules',{recursive:true});f.writeFileSync('node_modules/half','x');if(!f.existsSync(${JSON.stringify(marker)})){f.writeFileSync(${JSON.stringify(marker)},'');process.exit(4)}`;
+    const f = await fixture(manifest => { manifest.dependencies.install.unshift(sh(half)); }), one = machine(f, 'one'), first = await worktree(f, one);
+    await expect(worktreeHarness(first, one)).rejects.toThrow(/exit 4/);
+    await expect(lstat(join(first.checkout, 'node_modules'))).rejects.toThrow(/ENOENT/);
+    expect((await readdir(join(one.dir, 'cache', 'dependencies')).catch(() => [] as string[])).filter(name => /^[a-f0-9]{64}$/.test(name))).toEqual([]);
+    const second = await worktree(f, one);
+    expect(await worktreeHarness(second, one)).toMatch(PLACED);
+    expect(await readFile(join(second.checkout, 'node_modules', 'ready'), 'utf8')).toBe('dep');
+    expect(await installed(f)).toBe(1);
+    expect(await leftOver(one)).toEqual([]);
+  });
+
+  it("gives copies of the agent's own where the node runs as the agent's user, as it could change what it stores", async () => {
+    expect([ownDependencies({ owner: { uid: 1000, gid: 1000 } }, 1000), ownDependencies({ owner: { uid: 1000, gid: 1000 } }, 0), ownDependencies({ owner: { uid: 1000, gid: 1000 } }, undefined)]).toEqual([true, false, true]);
+    const f = await fixture(), one = machine(f, 'one', registry().remote('one'));
+    const tree = { ...(await worktree(f, one)), owner: { uid: process.getuid!(), gid: process.getgid!() } };
     expect(await worktreeHarness(tree, one)).toMatch(PLACED);
     const ready = join(tree.checkout, 'node_modules', 'ready'), placed = await stat(ready);
     expect(placed.nlink).toBe(1);
     expect(placed.mode & 0o200).toBe(0o200);
-    expect((await stat(join(tree.checkout, 'node_modules', '.bin', 'tool'))).mode & 0o111).toBe(0o111);
-    expect(ids.chowned.some(path => path.endsWith('/node_modules/ready'))).toBe(true);
     await writeFile(ready, 'changed by the agent');
     const part = await runTests(await productPart(f, one), one);
     expect(part, part.log).toMatchObject({ ok: true, environmentReceipt: { dependencies: { hit: true } } });
+  });
+
+  it('leaves npm run deps nothing to install in a worktree that took them by links', async () => {
+    const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'shop' }, 'node_modules/ready-pkg': { version: '1.0.0', resolved: 'https://registry.example/ready-pkg-1.0.0.tgz' } } });
+    const f = await fixture(manifest => { manifest.dependencies.install.push(sh("require('fs').copyFileSync('package-lock.json','node_modules/.package-lock.json')")); });
+    const head = await f.commit('package-lock.json', lock), one = machine(f, 'one', registry().remote('one')), tree = await worktree(f, one, head);
+    expect(await worktreeHarness(tree, one)).toMatch(PLACED);
+    expect((await stat(join(tree.checkout, 'node_modules', '.package-lock.json'))).nlink).toBeGreaterThan(1);
+    const deps = fileURLToPath(new URL('../../../scripts/author-check/modules.mjs', import.meta.url));
+    const asked = execFileSync(process.execPath, ['--input-type=module', '-e', 'const m=await import(process.argv[1]);process.stdout.write(String(m.installedFrom(process.argv[2])))', deps, tree.checkout], { encoding: 'utf8' });
+    expect(asked).toBe('true');
   });
 
   it('waits for the machine that builds them and takes its build', async () => {

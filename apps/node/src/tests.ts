@@ -643,6 +643,13 @@ function forBuildHere(remote: HarnessRemote, elsewhere: AbortController): Harnes
   };
 }
 
+/* #2332: every worktree of the same key takes the one stored build by hard links, as a test part does: one copy on the
+   disk for all of them. The folders are the agent's, so it may add, remove or replace a package; the stored files stay the
+   node's and read-only, so it cannot change them for the next worktree or part. Where the node is the agent's own user it
+   could, and the worktree gets copies of its own, as it does where the manifest shares nothing by links or a link cannot be
+   made. */
+export const ownDependencies = (tree: Pick<Worktree, 'owner'>, uid = process.getuid?.()): boolean => uid === undefined || uid === tree.owner.uid;
+
 /* They are built or taken in a folder of the node's own, which goes to the worktree's owner only once they are all there, and
    the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into. */
 async function placeInWorktree(description: EnvironmentDescription, tree: Worktree, options: WorktreeOptions, deadline: number, signal: AbortSignal): Promise<void> {
@@ -666,7 +673,7 @@ async function placeInWorktree(description: EnvironmentDescription, tree: Worktr
   let handed: string[] | null = null;
   try {
     await privateCacheRoot(join(options.dir, 'cache')); remove(root); prepareFolder(root, null); chmodSync(root, 0o755);
-    const { entry } = await takeOrBuild(description, signal, options, contextFor);
+    const { entry } = await takeOrBuild(description, signal, options, contextFor, ownDependencies(tree));
     const roots = entry ? (entry.ready ?? await readReady(entry, { cacheRoot: join(options.dir, 'cache'), deadline, signal, log: () => {} })).roots : [];
     await fsChown(staging, tree.owner.uid, tree.owner.gid); handed = roots;
     for (const path of roots) {
@@ -680,14 +687,14 @@ async function placeInWorktree(description: EnvironmentDescription, tree: Worktr
    it. A build here gives the cache lock back and then takes the machine's turn, its own lane and the lock again, in the order
    a test part takes them. Where another machine has the unit or builds it by then, the turn goes back and it starts over,
    until the deadline. */
-async function takeOrBuild(description: EnvironmentDescription, signal: AbortSignal, options: WorktreeOptions, contextFor: (phase: AbortSignal, stops?: { taking?: AbortController; elsewhere?: AbortController }) => PreparationContext): Promise<PreparedDependencies> {
+async function takeOrBuild(description: EnvironmentDescription, signal: AbortSignal, options: WorktreeOptions, contextFor: (phase: AbortSignal, stops?: { taking?: AbortController; elsewhere?: AbortController }) => PreparationContext, own: boolean): Promise<PreparedDependencies> {
   const slot = options.slot ?? ((granted, run) => run(granted));
   for (;;) {
     const taking = new AbortController();
-    try { return await prepareDependencies(description, contextFor(signal, { taking }), { own: true }); }
+    try { return await prepareDependencies(description, contextFor(signal, { taking }), { own }); }
     catch (error) { if (!taking.signal.aborted || signal.aborted) throw error; }
     const elsewhere = new AbortController();
-    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere }), { own: true }), { signal: granted })); }
+    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere }), { own }), { signal: granted })); }
     catch (error) { if (!elsewhere.signal.aborted || signal.aborted) throw error; }
   }
 }
