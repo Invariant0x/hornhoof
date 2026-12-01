@@ -10,7 +10,7 @@ import type { Beat, Heard } from '../src/modules/keeper/beats.js';
 import { Keeper } from '../src/modules/keeper/keeper.js';
 import type { Clocks } from '../src/modules/keeper/lease.js';
 import { LEASE_MS } from '../src/modules/keeper/lease.js';
-import { LeaseProofs, othersFinished } from '../src/modules/keeper/proofs.js';
+import { LeaseProofs, otherHolders, othersFinished } from '../src/modules/keeper/proofs.js';
 import { fakeLease } from './fake-lease.js';
 import { createTestSql, ownDatabases, TEST_SECRET } from './helpers.js';
 
@@ -25,7 +25,7 @@ const clocks = (mono: number): Clocks => ({ wall: 1_000_000 + mono, mono });
 
 /* The leading keeper A, with a link whose answer the test sets, the beats it heard, and a clock the test moves. */
 function proofs() {
-  const said = { now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null };
+  const said = { now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[] };
   const answers = new Map<string, Heard>();
   const lasts = new Map<string, Heard>();
   const nonces: string[] = [];
@@ -37,7 +37,7 @@ function proofs() {
       return { machine: said.link === 'other' ? B : A, nonce: said.link === 'stale' ? 'n'.repeat(22) : nonce };
     },
     beats: { answer: id => answers.get(id) ?? null, all: () => lasts },
-    self: A, term: () => said.term, b: () => said.b, now: () => clocks(said.now),
+    self: A, term: () => said.term, b: () => said.b, recorded: () => said.recorded, others: () => said.others, now: () => clocks(said.now),
   });
   const beat = (machine: string, stance: Beat['stance'], host = 'mac'): Beat => ({ machine, host, stance, number: 2, reach: null, ready: true, full: false });
   /* The copy's answer to a beat this keeper sent at that moment. */
@@ -92,6 +92,96 @@ describe('the proofs a leader keeps its lease by', () => {
     p.answer(B, { kind: 'follow', term: TERM }, 1100);
     p.said.term = null;
     expect([p.it.proof(), p.it.ended()]).toEqual([null, null]);
+  });
+
+  it('proves by every other machine that holds the data, as of the oldest of their newest answers', () => {
+    const p = proofs();
+    p.said.b = null;
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* With no other machine known, nobody has said anything. */
+    p.answer(B, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    /* One that has answered nothing keeps the others' word from proving anything. */
+    p.said.others = [B, C];
+    expect(p.it.proof()).toBeNull();
+    p.answer(C, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(900));
+    p.answer(B, follow, 1200);
+    expect(p.it.proof()).toEqual(clocks(950));
+    const otherwise: Beat['stance'][] = [
+      { kind: 'follow', term: { ...TERM, number: 6 } }, { kind: 'follow', term: null }, { kind: 'attempting' },
+      { kind: 'idle', term: TERM }, { kind: 'handing', to: A }, { kind: 'lead', term: TERM, lease: 'normal', sync: null, until: 0 },
+      /* The same number of another machine's term, or of another split, is another term. */
+      { kind: 'follow', term: { ...TERM, machine: C } }, { kind: 'follow', term: { ...TERM, split: !TERM.split } },
+    ];
+    for (const stance of otherwise) {
+      p.answer(C, stance, 1300);
+      expect(p.it.proof(), JSON.stringify(stance)).toBeNull();
+    }
+    p.answer(C, follow, 1300);
+    expect(p.it.proof()).toEqual(clocks(1200));
+    /* A newer beat of its own that says otherwise takes its word back; one that follows still counts the answer. */
+    p.hears(C, { kind: 'attempting' });
+    expect(p.it.proof()).toBeNull();
+    p.hears(C, follow);
+    expect(p.it.proof()).toEqual(clocks(1200));
+    p.hears(C, { kind: 'follow', term: { ...TERM, number: 8 } });
+    expect(p.it.proof()).toBeNull();
+    p.hears(C, follow);
+    /* A beat it sent itself is no answer: it does not say when it heard this keeper. */
+    p.said.others = [B, C, 'd0'.repeat(16)];
+    p.hears('d0'.repeat(16), follow);
+    expect(p.it.proof()).toBeNull();
+    p.said.others = [B, C];
+    p.said.term = null;
+    expect(p.it.proof()).toBeNull();
+  });
+
+  it('asks the copy the relay names too, though the list of machines that hold the data has it no more', () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* B, revoked while the relay could not change its record, is still the copy it names, and the record lets it take
+       over: the others following prove nothing while it is silent. */
+    p.said.b = B;
+    p.said.others = [C];
+    p.answer(C, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    p.answer(B, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(950));
+  });
+
+  it("asks the copy the relay's record names at another generation too, but never this keeper itself", () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* B, named by a record stored at another generation, may still come to lead: C following proves nothing alone. */
+    p.said.b = null;
+    p.said.recorded = B;
+    p.said.others = [C];
+    p.answer(C, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    p.answer(B, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(900));
+    /* A record from before this keeper led names this keeper itself: it does not wait for its own answer. */
+    p.said.recorded = A;
+    p.answer(B, { kind: 'attempting' }, 1000);
+    expect(p.it.proof()).toEqual(clocks(900));
+  });
+
+  it('writes no missing-proof line while every other machine that holds the data vouches each second', async () => {
+    const p = proofs();
+    const lines: string[] = [];
+    p.said.b = null;
+    p.said.others = [B];
+    p.said.link = 'throws';
+    p.said.now = 2000;
+    await p.it.tick();
+    p.answer(B, { kind: 'follow', term: TERM }, 2000);
+    p.said.now = 3000;
+    p.it.reportMissing(clocks(2000).wall + LEASE_MS, line => void lines.push(line));
+    expect(lines).toEqual([]);
+    p.said.now = 4000;
+    p.it.reportMissing(clocks(2000).wall + LEASE_MS, line => void lines.push(line));
+    expect(lines).toEqual(['Lease renewal skipped (missing proof: link probe failed; no sync copy named).']);
   });
 
   it('takes the newer of the two', async () => {
@@ -194,7 +284,7 @@ describe('the proofs a leader keeps its lease by', () => {
     const it = new LeaseProofs({
       probe: nonce => new Promise(resolve => setTimeout(() => resolve({ machine: A, nonce }), delayMs)),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const first = it.tick();
@@ -217,7 +307,7 @@ describe('the proofs a leader keeps its lease by', () => {
     const it = new LeaseProofs({
       probe: nonce => new Promise(resolve => setTimeout(() => resolve({ machine: A, nonce }), 1500)),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const old = it.tick();
@@ -234,7 +324,7 @@ describe('the proofs a leader keeps its lease by', () => {
     const it = new LeaseProofs({
       probe: nonce => new Promise(resolve => setTimeout(() => resolve({ machine: B, nonce }), 1500)),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const old = it.tick();
@@ -257,7 +347,7 @@ describe('the proofs a leader keeps its lease by', () => {
           setTimeout(() => resolve({ machine: A, nonce }), 500);
         }),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const dropped = it.tick();
@@ -305,17 +395,32 @@ describe('whether a lease takes a proof', () => {
     const [own, other] = ['0f0f0f0f-0000-4000-8000-0000000000a1', '0f0f0f0f-0000-4000-8000-0000000000b1'];
     await row(own, A, { copy: 'ready' });
     /* Alone, its own row counts for nothing. */
-    expect(await othersFinished(sql, A)).toBe(false);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
     /* A copy still being made needs none; one that finished once does, whatever became of it since. */
     for (const [copy, needed] of [[null, false], ['making', false], ['ready', true], ['remaking', true], ['stopped', true], ['saving', true]] as const) {
       await row(other, B, { copy });
-      expect([copy, await othersFinished(sql, A)]).toEqual([copy, needed]);
+      expect([copy, await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([copy, needed, [B]]);
     }
-    /* A machine that holds no data, or was disconnected, counts for nothing. */
+    /* A machine that no longer holds the data needs no proof. One that held a copy and has not said it holds nothing now
+       may still come to lead all the same, so it is asked: one moved off the data... */
     await row(other, B, { copy: 'ready', role: 'worker' });
-    expect(await othersFinished(sql, A)).toBe(false);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, [B]]);
+    await row(other, B, { copy: null, role: 'worker' });
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
+    /* ...and one disconnected, while the company's link has not taken the key it changes to then. */
     await row(other, B, { copy: 'ready', revoked: true });
-    expect(await othersFinished(sql, A)).toBe(false);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
+    await sql.query(`INSERT INTO public_links (company_id, name, url, key_enc, tunnel_enc, next_key_enc) VALUES ($1, 'acme', 'https://acme.example', 'k', 't', 'n')`, [company]);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, [B]]);
+    await sql.query('UPDATE public_links SET next_key_enc = NULL');
+    expect(await otherHolders(sql, A)).toEqual([]);
+    /* One that may come to lead but has no network id cannot be asked: there is no list then. */
+    const third = '0f0f0f0f-0000-4000-8000-0000000000c1';
+    await row(other, B, { copy: 'ready' });
+    await row(third, null, { copy: 'ready' });
+    expect(await otherHolders(sql, A)).toEqual([]);
+    await row(third, null, { copy: null, role: null });
+    expect(await otherHolders(sql, A)).toEqual([B]);
     /* The machine the newest handover names as the leader before holds a database that led. */
     await row(other, B, { copy: null });
     await sql.query(`INSERT INTO net.handovers (id, from_machine_id, term_number, term_machine, applied, to_machine_id, at, kind) VALUES (gen_random_uuid(), $1, 7, $2, '0/1', $3, now(), 'takeover')`, [other, B, own]);
@@ -331,7 +436,7 @@ describe('whether a lease takes a proof', () => {
     expect(await othersFinished(older, A)).toBe(false);
     await older.query('ALTER TABLE net.handovers_of_later RENAME TO handovers');
     await older.query('ALTER TABLE machines RENAME COLUMN copy_state TO copy_state_of_later');
-    expect(await othersFinished(older, A)).toBe(false);
+    expect([await othersFinished(older, A), await otherHolders(older, A)]).toEqual([false, []]);
   });
 });
 
@@ -347,7 +452,11 @@ async function slowLinkStand(opts: {
   const appPort = (app.address() as AddressInfo).port;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   vi.setSystemTime(new Date('2026-11-14T01:14:00.000Z'));
-  const state = { needed: false, link: 'self' as 'self' | 'silent' | 'blackhole' };
+  const state = {
+    needed: false, link: 'self' as 'self' | 'silent' | 'blackhole',
+    /* The other machines that hold the data, and whether that can be read. */
+    others: [] as string[], unread: false,
+  };
   const lines: string[] = [];
   const lease = fakeLease({ renew: async () => (opts.renew ? await opts.renew() : true) });
   const keeper = new Keeper({
@@ -369,6 +478,10 @@ async function slowLinkStand(opts: {
     throughput: { start: () => undefined, stop: () => undefined, best: () => ({}) },
     proofs: {
       needed: async () => state.needed,
+      others: async () => {
+        if (state.unread) throw new Error('the database does not answer');
+        return state.others;
+      },
       probe: nonce =>
         new Promise(resolve => {
           if (state.link === 'blackhole') return;
@@ -517,5 +630,88 @@ describe('keeping the lease when the first copy finishes on a slow link', () => 
     }
     expect(lease.calls.filter(call => call.method === 'fence')).toEqual([]);
     expect(lines.filter(line => line.includes('missing proof'))).toEqual([]);
+  });
+});
+
+const D = 'd0'.repeat(16);
+type Says = (machine: string, term: Term) => Beat['stance'] | null;
+const followsIt: Says = (_machine, term) => ({ kind: 'follow', term });
+
+/* The keeper above, leading, with one other machine that holds the data and answers each beat with what the test says.
+   Then the relay falls silent, with no copy named for its commits, while that machine's copy is not whole. */
+async function silentRelay(others: string[] = [B]) {
+  const stand = await slowLinkStand({ probeMs: 100 });
+  const { keeper, state } = stand;
+  const said = { says: followsIt as Says };
+  const beats = keeper.beats()['opts'];
+  beats.peers = () => others.map(networkId => ({ machine: networkId, networkId }));
+  beats.ask = async networkId => {
+    const stance = said.says(networkId, keeper.term() ?? TERM);
+    return stance && { status: 200, body: { machine: networkId, host: 'copy', stance, number: 2, reach: null, ready: false, full: false } };
+  };
+  keeper.beats().start();
+  await vi.advanceTimersByTimeAsync(2000);
+  state.others = others;
+  state.link = 'blackhole';
+  state.needed = true;
+  const fences = () => stand.lease.calls.filter(call => call.method === 'fence').length;
+  return { ...stand, said, fences };
+}
+
+describe('keeping the lease while the relay is silent', () => {
+  it('leads on while every other machine that holds the data answers that it follows its term', async () => {
+    const { keeper, said, fences, lines } = await silentRelay([B, D]);
+    for (let step = 0; step < 60; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([step, keeper.mode(), keeper.term()?.number]).toEqual([step, 'lead', 1]);
+    }
+    expect([fences(), lines.filter(line => line.includes('missing proof'))]).toEqual([0, []]);
+    /* The answers stop: the lease ends within a lease of the last one. */
+    said.says = () => null;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + 1000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  const cannotVouch: [string, Says, string[]][] = [
+    ['says nothing', () => null, [B]],
+    ['is taking the server', () => ({ kind: 'attempting' }), [B]],
+    ['follows another term', (_machine, term) => ({ kind: 'follow', term: { ...term, number: term.number + 5 } }), [B]],
+    ['holds no lease and would lead', (_machine, term) => ({ kind: 'idle', term }), [B]],
+    ['is one of two, and the other follows', (machine, term) => (machine === B ? { kind: 'follow', term } : null), [B, D]],
+  ];
+  it.each(cannotVouch)('ends its lease as before while another machine %s', async (_what, says, others) => {
+    const { keeper, said, fences } = await silentRelay(others);
+    said.says = says;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  it('ends its lease once one machine\'s answer is older than a lease, though the other answers each second', async () => {
+    const { keeper, said, fences } = await silentRelay([B, D]);
+    await vi.advanceTimersByTimeAsync(LEASE_MS);
+    said.says = (machine, term) => (machine === B ? { kind: 'follow', term } : null);
+    await vi.advanceTimersByTimeAsync(LEASE_MS / 2);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    await vi.advanceTimersByTimeAsync(LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  it('ends its lease at once when another machine says it leads under a higher term', async () => {
+    const { keeper, said, lines } = await silentRelay();
+    await vi.advanceTimersByTimeAsync(LEASE_MS);
+    expect(keeper.mode()).toBe('lead');
+    said.says = (machine, term) => ({ kind: 'lead', term: { number: term.number + 1, machine, split: false }, lease: 'normal', sync: null, until: 0 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(keeper.mode()).toBe('read');
+    expect(lines.some(line => line.startsWith('The lease ended (copy leads under term 2)'))).toBe(true);
+  });
+
+  it('ends its lease when which machines hold the data cannot be read', async () => {
+    const { keeper, state, fences } = await silentRelay();
+    await vi.advanceTimersByTimeAsync(LEASE_MS);
+    expect(keeper.mode()).toBe('lead');
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
   });
 });
