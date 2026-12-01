@@ -109,6 +109,13 @@ function best(s: SyncSample): CopySample | undefined {
   return ready.find(copy => !copy.weak) ?? ready[0];
 }
 
+/* Whether a copy that kept pace takes the named one's place: it has a lower number, over a path no weaker. A copy over
+   a strong path stays named while a burst of writes leaves it behind for a moment, or commits would move to a weak path
+   with every burst. */
+function outranks(better: CopySample, named: CopySample): boolean {
+  return better.number < named.number && (named.weak || !better.weak);
+}
+
 /* The copy of the machine the server is to move to, once it may be named: commits wait for it then, whatever its
    number, so that it holds every confirmed change when the server stops. */
 function moveTarget(s: SyncSample): CopySample | undefined {
@@ -138,7 +145,7 @@ function decide(s: SyncSample, m: SyncMemory): { action: SyncAction; flag: Flag 
     const target = moveTarget(s);
     if (target && target.name !== named.name) return dropped();
     const better = best(s);
-    if (better && better.number < named.number && named.networkId !== s.target) return dropped();
+    if (better && outranks(better, named) && named.networkId !== s.target) return dropped();
     if (m.w === null) {
       if (named.syncState !== 'sync') return { action: NONE, flag: 'copy' };
       return { action: m.checkpointed ? { do: 'read_w' } : { do: 'checkpoint' }, flag: 'copy' };

@@ -11,8 +11,8 @@ import { weakForCommits } from './path.js';
 
 /* Operations hears when no copy of the company's data can surely take the server by itself over its path: copies hold
    every table, and each reaches the server over a path too weak for commits to wait on. Commits wait on such a copy
-   only while it keeps pace, and stop whenever it falls behind. Once for as long as that lasts: until a copy over
-   another path holds every table again. */
+   once it has kept pace, and stop once it stops answering, or keeps them waiting while it takes little. Once for as
+   long as that lasts: until a copy over another path holds every table again. */
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 /* By company: true once Operations was told, false once a copy could take the server again; unknown since this server
@@ -38,7 +38,7 @@ function wordsOf(copies: Copy[]): string {
   const named = copies.map(copy => `${copy.hostname} (${copy.id})`).join(', ');
   return (
     `Hornhoof: no copy of the company's database can surely take the server by itself now. Whole copies are on ${named}, and the connection to each is measured too slow or too late. ` +
-    'The server waits on such a copy with every change only while it keeps pace, and stops waiting whenever it falls behind; if the server stops then, nothing takes over until a person says so. ' +
+    'The server waits on such a copy with every change once it has kept pace, and stops waiting once it stops answering or keeps changes waiting while it takes little; if the server stops then, nothing takes over until a person says so. ' +
     'Look at these connections with your Operations tools; a copy is sure to take over again once its connection is measured fast enough.'
   );
 }

@@ -154,6 +154,11 @@ describe('the next step of the sync controller', () => {
     const weakD = { ...D, weak: true };
     expect(said({ others: [weakD, weak], listed: 2, record: OFF }).action).toEqual({ do: 'set', name: C.name });
     expect(said({ others: [weak, { ...D, number: 3 }], listed: 2, setting: D.name, record: { ...ON_C, copy: D_ID } }, { w: '0/1' }).action).toEqual(NONE);
+    /* Not even while a burst of writes leaves it behind for a moment, so commits do not move to the weak path with
+       every burst. */
+    expect(said({ others: [weak, { ...D, keptPaceMs: 0 }], listed: 2, setting: D.name, record: { ...ON_C, copy: D_ID } }, { w: '0/1' }).action).toEqual(NONE);
+    /* A weak one named still gives the place to a lower-numbered weak one that kept pace. */
+    expect(said({ others: [weak, weakD], listed: 2, setting: weakD.name, record: { ...ON_C, copy: D_ID } }, { w: '0/1' }).action).toEqual(POST_OFF);
     expect(said({ others: [C], record: OFF }).action).toEqual({ do: 'set', name: C.name });
     /* A move the CEO asked for names its target whatever its path, and keeps it. */
     expect(said({ others: [weak], record: OFF, target: C_ID }).action).toEqual({ do: 'set', name: C.name });
