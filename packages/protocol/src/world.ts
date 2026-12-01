@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 import { LOCALE_IDS, say, type Texts } from './locales.js';
-import { currentLimits, type Limits, type ProviderId } from './index.js';
+import { currentLimits, limitState, type LimitGroup, type Limits, type PlanReading, type ProviderId } from './index.js';
 
 export const MAX_AGENT_LEVEL = 30;
 export const STATUE_TASKS_PER_STAGE = 100;
@@ -471,45 +471,33 @@ export function goalMonumentProgress(input: GoalMonumentInput, maxStage = 10): G
   return { progress, stage, maxStage: cap, reached: false, celebrating: false };
 }
 
-/* Computes supply building fullness (0..1) from a subscription's live remaining limit. */
+type SupplyReading = Readonly<PlanReading & { limitsUpdatedAt: string | Date | null }>;
+
+/* The windows still open of the part of a plan that speaks for it: of the whole plan, or of the model group shown. */
+function shownWindows(plan: SupplyReading, group: LimitGroup | null, now: number): Limits['windows'] {
+  const live = currentLimits(plan.limits, plan.limitsUpdatedAt, now);
+  const part = group ? live?.groups?.[plan.limits!.groups!.indexOf(group)] : live;
+  return part?.windows ?? [];
+}
+
+/* Computes supply building fullness (0..1) from a subscription's live remaining limit, as limitState shows the plan. */
 export function subscriptionFullness(
-  sub: Readonly<{ status: string; limits: Limits | null; limitsUpdatedAt: string | Date | null }>,
+  sub: SupplyReading & { readonly status: string },
   now = Date.now(),
 ): SubscriptionFullnessResult {
   if (sub.status !== 'ready') {
     return { fullness: 0, exhausted: true, active: false };
   }
-  const live = currentLimits(sub.limits, sub.limitsUpdatedAt, now);
-  if (!live) {
-    return { fullness: 1, exhausted: false, active: true };
-  }
-  if (live.status === 'rejected') {
+  const state = limitState(sub, now);
+  if (state.reached) {
     return { fullness: 0, exhausted: true, active: true };
   }
-  const utils: number[] = [];
-  for (const w of live.windows) {
-    if (typeof w.utilization === 'number' && Number.isFinite(w.utilization)) {
-      utils.push(clamp(w.utilization, 0, 1));
-    }
-  }
-  if (live.groups) {
-    for (const g of live.groups) {
-      if (g.status === 'rejected') {
-        utils.push(1);
-      } else {
-        for (const w of g.windows) {
-          if (typeof w.utilization === 'number' && Number.isFinite(w.utilization)) {
-            utils.push(clamp(w.utilization, 0, 1));
-          }
-        }
-      }
-    }
-  }
+  const utils = shownWindows(sub, state.group, now).flatMap(w =>
+    typeof w.utilization === 'number' && Number.isFinite(w.utilization) ? [clamp(w.utilization, 0, 1)] : []);
   if (utils.length === 0) {
     return { fullness: 1, exhausted: false, active: true };
   }
-  const maxUsed = Math.max(...utils);
-  const fullness = Math.round(clamp(1 - maxUsed, 0, 1) * 1000) / 1000;
+  const fullness = Math.round(clamp(1 - Math.max(...utils), 0, 1) * 1000) / 1000;
   return {
     fullness,
     exhausted: fullness <= 0.001,
@@ -517,32 +505,13 @@ export function subscriptionFullness(
   };
 }
 
-/* Extracts the earliest future limit-window reset timestamp for a subscription (ISO string or null). */
-export function nextSubscriptionResetAt(
-  limits: Limits | null,
-  limitsUpdatedAt: string | Date | null,
-  now = Date.now(),
-): string | null {
-  const live = currentLimits(limits, limitsUpdatedAt, now);
-  if (!live) return null;
-  let earliestMs = Infinity;
-  let earliestIso: string | null = null;
-  const consider = (resetsAt: string | null) => {
-    if (!resetsAt) return;
-    const ms = Date.parse(resetsAt);
-    if (!Number.isFinite(ms) || ms <= now) return;
-    if (ms < earliestMs) {
-      earliestMs = ms;
-      earliestIso = resetsAt;
-    }
-  };
-  for (const w of live.windows) consider(w.resetsAt);
-  if (live.groups) {
-    for (const g of live.groups) {
-      for (const w of g.windows) consider(w.resetsAt);
-    }
-  }
-  return earliestIso;
+/* When a plan fills again (ISO string or null): the end of its limit while it is at it, else the earliest future window
+   reset of the part that speaks for it. */
+export function nextSubscriptionResetAt(plan: SupplyReading, now = Date.now()): string | null {
+  const state = limitState(plan, now);
+  if (state.reached) return state.resetsAt;
+  const ahead = shownWindows(plan, state.group, now).flatMap(w => (w.resetsAt && Date.parse(w.resetsAt) > now ? [w.resetsAt] : []));
+  return ahead.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
 }
 
 /* Sizes a machine's district hub building from its reported CPU cores and RAM bytes. */

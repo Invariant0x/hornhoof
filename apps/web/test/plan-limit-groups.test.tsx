@@ -1,9 +1,11 @@
+import { limitState } from '@hornhoof/protocol';
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { en } from '../src/i18n/en';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { Limits, RunningAgent, SubView } from '../src/types';
 import { LimitCell, LimitMeters } from '../src/ui/PlanLimits';
-import { limitState, limitStateNow, stateOf, windowUsage } from '../src/ui/subscription';
+import { clock, planStateOnMachine, stateOf, windowUsage } from '../src/ui/subscription';
 import { ME, RUNNING_AGENTS, SUBS } from './api-mock';
 import { lists, openAll, openCards, rowOf, waitFor } from './subscriptions-helpers';
 
@@ -57,17 +59,28 @@ describe('a plan that keeps its limits by model group', () => {
     }
   });
 
-  it('has room while one group has room, and is at its limit only while every group is, until the first starts over, staying online', () => {
+  it('with no employee on it, has room while one group has room, and is at its limit only while every group is, shown by the first to start over, staying online', () => {
     const now = Date.parse('2099-11-19T20:00:00.000Z');
-    expect(limitStateNow(AGY, AGY.limits, now).reached).toBe(false);
+    expect(limitState(AGY, now)).toEqual({ group: GEMINI, reached: false, resetsAt: null });
     const geminiOut = { ...GEMINI, status: 'rejected' as const, windows: [{ name: 'seven_day', utilization: 1, resetsAt: '2099-11-23T00:00:00.000Z' }] };
-    const allOut: Limits = { ...GROUPED, groups: [geminiOut, OTHERS] };
-    expect(limitStateNow(AGY, allOut, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
+    const allOut: SubView = { ...AGY, limits: { ...GROUPED, groups: [geminiOut, OTHERS] } };
+    expect(limitState(allOut, now)).toEqual({ group: OTHERS, reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
     /* A limit is no state of the plan: it stays online, and its limits and card say it waits. */
-    expect(stateOf({ ...AGY, limits: allOut })).toBe('ready');
-    expect(limitState(allOut, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
+    expect(stateOf(allOut)).toBe('ready');
     /* A plan with one limit for all reads as before. */
-    expect(limitState({ status: 'rejected', windows: OTHERS.windows }, now)).toEqual({ reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
+    expect(limitState({ limits: { status: 'rejected', windows: OTHERS.windows } }, now)).toEqual({ group: null, reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
+  });
+
+  it('speaks for the group its employees run on: the one at its limit that they use, else the one most of them use', () => {
+    const now = Date.parse('2099-11-19T20:00:00.000Z');
+    const on = (...models: string[]): SubView => ({ ...AGY, agents: models.map((model, i) => agentOn(`a${i}`, model)) });
+    expect(limitState(on('gemini-4-argon', 'gemini-4-argon', 'claude-sonnet-5-5'), now)).toEqual({ group: OTHERS, reached: true, resetsAt: '2099-11-22T08:00:00.000Z' });
+    /* A group at its limit that nobody runs on holds nobody. */
+    expect(limitState(on('gemini-4-argon'), now)).toEqual({ group: GEMINI, reached: false, resetsAt: null });
+    const room = { ...OTHERS, status: 'allowed' as const, windows: [{ name: 'seven_day', utilization: 0.5, resetsAt: '2099-11-22T08:00:00.000Z' }] };
+    expect(limitState({ ...on('gemini-4-argon', 'claude-opus-5-5', 'gpt-oss-120b'), limits: { ...GROUPED, groups: [GEMINI, room] } }, now)).toEqual({ group: room, reached: false, resetsAt: null });
+    /* A reading too old to say anything current stops nobody, and still shows the group they run on. */
+    expect(limitState({ ...on('claude-sonnet-5-5'), limitsUpdatedAt: '2099-11-19T19:00:00.000Z' }, now)).toEqual({ group: OTHERS, reached: false, resetsAt: null });
   });
 
   it("shows one row and one bar for the provider's own model group in the list cell, even when another group is fuller", async () => {
@@ -89,7 +102,7 @@ describe('a plan that keeps its limits by model group', () => {
     expect(week?.querySelector<HTMLElement>('.bar i')?.style.width).toBe('6%');
   });
 
-  it("prefers the provider's own model group regardless of group order or employee models", () => {
+  it('shows the group its employees run on in the list cell, whatever the order of the groups', () => {
     const plan: SubView = {
       ...AGY,
       agents: [agentOn('a1', 'claude-sonnet-5-5'), agentOn('a2', 'gpt-oss-120b')],
@@ -97,29 +110,34 @@ describe('a plan that keeps its limits by model group', () => {
       limitsUpdatedAt: '2099-11-19T20:00:00.000Z',
     };
     const { container } = render(<LimitCell sub={plan} name="five_hour" now={Date.parse('2099-11-19T20:01:00.000Z')} />);
-    expect(container.textContent).toMatch(/^Gemini Models: 10%, resets in /);
-    expect(container.textContent).not.toContain('Claude and GPT models');
+    expect(container.textContent).toMatch(/^Claude and GPT models: 100%, resets in /);
+    expect(container.textContent).not.toContain('Gemini Models');
     expect(container.querySelectorAll('.bar')).toHaveLength(1);
-    expect(container.querySelector<HTMLElement>('.bar i')?.style.width).toBe('10%');
+    expect(container.querySelector<HTMLElement>('.bar i')?.style.width).toBe('100%');
   });
 
-  it('falls back to the group most employees on the plan use when no group matches the provider, else the first group', () => {
-    const alpha = { name: 'Tier Alpha', about: 'Models: alpha-1', status: 'rejected' as const, windows: [{ name: 'five_hour', utilization: 1, resetsAt: '2099-11-19T23:00:00.000Z' }], complete: true };
+  it('shows the group at its limit that employees use, else the one most use, else with nobody on a known group the first', () => {
+    const alpha = { name: 'Tier Alpha', about: 'Models: alpha-1', status: 'allowed' as const, windows: [{ name: 'five_hour', utilization: 0.9, resetsAt: '2099-11-19T23:00:00.000Z' }], complete: true };
     const beta = { name: 'Tier Beta', about: 'Models: beta-fast, beta-pro', status: 'allowed' as const, windows: [{ name: 'five_hour', utilization: 0.2, resetsAt: '2099-11-19T22:00:00.000Z' }], complete: true };
     const now = Date.parse('2099-11-19T20:01:00.000Z');
-    const base: SubView = { ...AGY, limits: { status: 'rejected', windows: alpha.windows, complete: true, groups: [alpha, beta] }, limitsUpdatedAt: '2099-11-19T20:00:00.000Z' };
+    const base: SubView = { ...AGY, limits: { status: 'allowed', windows: alpha.windows, complete: true, groups: [alpha, beta] }, limitsUpdatedAt: '2099-11-19T20:00:00.000Z' };
+    const staff = [agentOn('a1', 'alpha-1'), agentOn('a2', 'beta-pro'), agentOn('a3', 'beta-fast'), agentOn('a4', '')];
 
-    const { container, rerender } = render(<LimitCell sub={{ ...base, agents: [agentOn('a1', 'alpha-1'), agentOn('a2', 'beta-pro'), agentOn('a3', 'beta-fast'), agentOn('a4', '')] }} name="five_hour" now={now} />);
+    const { container, rerender } = render(<LimitCell sub={{ ...base, agents: staff }} name="five_hour" now={now} />);
     expect(container.textContent).toMatch(/^Tier Beta: 20%, resets in /);
     expect(container.textContent).not.toContain('Tier Alpha');
     expect(container.querySelector<HTMLElement>('.bar i')?.style.width).toBe('20%');
 
-    /* Equal employee counts or no employees on the plan keep the first group reported by the provider. */
-    rerender(<LimitCell sub={{ ...base, agents: [agentOn('a1', 'alpha-1'), agentOn('a2', 'beta-pro')] }} name="five_hour" now={now} />);
+    const spent = { ...alpha, status: 'rejected' as const, windows: [{ ...alpha.windows[0]!, utilization: 1 }] };
+    rerender(<LimitCell sub={{ ...base, agents: staff, limits: { status: 'rejected', windows: spent.windows, complete: true, groups: [spent, beta] } }} name="five_hour" now={now} />);
     expect(container.textContent).toMatch(/^Tier Alpha: 100%, resets in /);
 
+    /* Equal employee counts or no employees on the plan keep the first group reported by the provider. */
+    rerender(<LimitCell sub={{ ...base, agents: [agentOn('a1', 'alpha-1'), agentOn('a2', 'beta-pro')] }} name="five_hour" now={now} />);
+    expect(container.textContent).toMatch(/^Tier Alpha: 90%, resets in /);
+
     rerender(<LimitCell sub={{ ...base, agents: undefined }} name="five_hour" now={now} />);
-    expect(container.textContent).toMatch(/^Tier Alpha: 100%, resets in /);
+    expect(container.textContent).toMatch(/^Tier Alpha: 90%, resets in /);
   });
 
   it('stays on the main group when its window reset passes, without switching to another group', () => {
@@ -153,11 +171,14 @@ describe('a plan that keeps its limits by model group', () => {
     expect(fiveHours('Claude and GPT models')).not.toBe('Not on this plan');
   });
 
-  it('sorts grouped plans by their main model group usage to match the list cell', () => {
-    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour')).toBe(0.1);
-    expect(windowUsage({ ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'seven_day')).toBe(0.06);
-    expect(windowUsage({ ...SUBS[0]!, kind: 'api_key' }, 'five_hour')).toBeNull();
-    expect(windowUsage({ ...SUBS[0]!, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.42, resetsAt: '2099-11-19T22:00:00.000Z' }] }, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour')).toBe(0.42);
+  it('sorts grouped plans by the usage of the group the list cell shows', () => {
+    const now = Date.parse('2099-11-19T20:00:00.000Z');
+    const fresh = { ...AGY, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' };
+    expect(windowUsage(fresh, 'five_hour', now)).toBe(0.1);
+    expect(windowUsage(fresh, 'seven_day', now)).toBe(0.06);
+    expect(windowUsage({ ...fresh, agents: [agentOn('a1', 'claude-sonnet-5-5')] }, 'five_hour', now)).toBe(1);
+    expect(windowUsage({ ...SUBS[0]!, kind: 'api_key' }, 'five_hour', now)).toBeNull();
+    expect(windowUsage({ ...SUBS[0]!, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.42, resetsAt: '2099-11-19T22:00:00.000Z' }] }, limitsUpdatedAt: '2099-11-19T19:59:00.000Z' }, 'five_hour', now)).toBe(0.42);
   });
 
   it("shows an employee the group of its own model with bars, and every group for a model of none known", () => {
@@ -179,5 +200,60 @@ describe('a plan that keeps its limits by model group', () => {
     render(<LimitMeters sub={SUBS[0]!} now={Date.now()} model="claude-sonnet-5-5" />);
     expect(screen.queryByText(/^Limits: /)).toBeNull();
     expect(document.querySelectorAll('.gauges')).toHaveLength(1);
+  });
+});
+
+/* The list said all was well while the employees waited (#2339): Gemini barely used, and the Claude and GPT group they run
+   on at the end of its week, its five hours switched off by the provider, who says nothing of them. Made-up numbers. */
+const BARELY = { ...GEMINI, windows: [{ name: 'five_hour', utilization: 0.01, resetsAt: '2099-11-19T22:00:00.000Z' }, { name: 'seven_day', utilization: 0.04, resetsAt: '2099-11-24T10:00:00.000Z' }] };
+const SILENT = { name: 'five_hour', utilization: null, resetsAt: null };
+const WEEK_OUT = { ...OTHERS, windows: [SILENT, { name: 'seven_day', utilization: 1, resetsAt: '2099-11-21T00:00:00.000Z' }] };
+const stuck = (spent: typeof WEEK_OUT): SubView => ({
+  ...AGY,
+  agents: [agentOn('a1', 'claude-opus-5-5'), agentOn('a2', 'claude-sonnet-5-5'), agentOn('a3', 'gemini-4-argon')],
+  limits: { status: 'rejected', windows: spent.windows, complete: true, groups: [BARELY, spent] },
+  limitsUpdatedAt: undefined,
+});
+
+describe('a plan whose employees wait on one of its model groups', () => {
+  const shown = async (sub: SubView) => {
+    serve(sub);
+    render(<Subscriptions me={ME} />);
+    const row = await waitFor(() => rowOf('Antigravity'));
+    const cells = [...row.querySelectorAll('td')].map(td => td.textContent ?? '').filter(text => /models:/i.test(text));
+    openCards();
+    const card = rowOf('Antigravity');
+    const part = within(card).getByRole('heading', { name: 'Limits: Claude and GPT models' }).closest('section')!;
+    const gauges = [...part.querySelectorAll('.gauge')].map(g => ({ share: g.querySelector('.g-f')!.textContent, reset: g.querySelector('.g-s')?.textContent ?? null }));
+    return { cells, card, part, gauges };
+  };
+
+  it('shows that group with the same numbers and reset in the list and on the card, and says it on the card and its machine', async () => {
+    const sub = stuck(WEEK_OUT);
+    const { cells, card, part, gauges } = await shown(sub);
+    expect(cells).toHaveLength(2);
+    const [five, week] = cells;
+    expect(five).toBe('Claude and GPT models: \u2013');
+    expect(week).toMatch(/^Claude and GPT models: 100%, resets in /);
+    expect(gauges[1]!.share).toBe('100%used');
+    expect(week).toBe(`Claude and GPT models: 100%, ${gauges[1]!.reset}`);
+    /* The window the provider said nothing of is no full window with an unknown reset. */
+    expect(gauges[0]).toEqual({ share: '\u2013', reset: null });
+    expect(part.textContent).not.toContain('Reset time unknown');
+    const held = `Claude and GPT models: limit reached until ${clock('en', '2099-11-21T00:00:00.000Z')}`;
+    expect(within(card).getAllByText(held, { exact: false }).length).toBeGreaterThan(0);
+    expect(card.querySelector('.plist small')!.textContent).toContain(held);
+    expect(planStateOnMachine(en, 'en', sub.machines[0] ?? { online: true, status: 'ready' }, sub, Date.now())).toContain(held);
+  });
+
+  it('keeps a refusal that no window shows in sight as the state of the group, naming no reset', async () => {
+    const quiet = { ...WEEK_OUT, windows: [SILENT, { name: 'seven_day', utilization: 0.4, resetsAt: '2099-11-21T00:00:00.000Z' }], complete: true };
+    const sub = stuck(quiet);
+    expect(limitState(sub, Date.now())).toEqual({ group: quiet, reached: true, resetsAt: null });
+    const { cells, part, gauges } = await shown(sub);
+    expect(cells[0]).toBe('Claude and GPT models: limit reached');
+    expect(cells[1]).toMatch(/^Claude and GPT models: 40%, resets in /);
+    expect(gauges[0]).toEqual({ share: '\u2013', reset: null });
+    expect(within(part as HTMLElement).getByText('Limit reached')).toBeInTheDocument();
   });
 });

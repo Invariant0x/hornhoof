@@ -217,7 +217,7 @@ function LoadLine({ row }: { row: MachineRow }) {
 function MachinePlan({ plan, sub, online, now }: { plan: MachineView['plans'][number]; sub: SubView | undefined; online: boolean; now: number }) {
   const t = useT();
   const { language } = useLanguage();
-  const state = planStateOnMachine(t, language, { ...plan, online: online && plan.online }, sub?.limits ?? null, now, sub?.limitsUpdatedAt);
+  const state = planStateOnMachine(t, language, { ...plan, online: online && plan.online }, sub, now);
   return <li><ProviderMark provider={plan.provider} /><span className="nm"><b>{sub ? subName(t, sub) : PROVIDER_NAMES[plan.provider]}{sub?.tier && <> <small>{sub.tier}</small></>}</b><small>{[sub?.owner.name, state].filter(Boolean).join(', ')}</small></span></li>;
 }
 
