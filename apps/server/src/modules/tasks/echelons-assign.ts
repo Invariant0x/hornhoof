@@ -158,31 +158,55 @@ async function fellBack(db: Reader['db'], task: Task, pinned: CheckerIdentity, l
 
 type FallbackChange = Pick<typeof agentChanges.$inferSelect, 'field' | 'before' | 'after' | 'personId' | 'actingAgentId' | 'byOrchestrator'>;
 
+type CardSetting = { subscription: string; model: string };
+
+const byHand = (change: FallbackChange): boolean => Boolean(change.personId || change.actingAgentId || change.byOrchestrator);
+
+/* Takes one automatic change of this field back off the setting. False for a change made by hand or one that did not lead here. */
+function walkedBack(setting: CardSetting, change: FallbackChange, field: keyof CardSetting): boolean {
+  if (byHand(change) || change.after !== setting[field] || typeof change.before !== 'string') return false;
+  setting[field] = change.before;
+  return true;
+}
+
+/* Default is stored as an empty setting. The pin holds the model reported by its previous turn. */
+const atPin = (setting: CardSetting, pinned: CheckerIdentity): boolean =>
+  setting.subscription === pinned.subscriptionId && (setting.model === '' || setting.model === pinned.model);
+
 /* A move writes its plan and any model change in one transaction. Read the model before its plan as we walk back. */
-function automaticPathToPin(changes: FallbackChange[], pinned: CheckerIdentity, setting: { subscription: string; model: string }): boolean {
+function automaticPathToPin(changes: FallbackChange[], pinned: CheckerIdentity, setting: CardSetting): boolean {
   for (const change of changes) {
-    if (change.personId || change.actingAgentId || change.byOrchestrator) return false;
     const field = change.field === 'model' ? 'model' : 'subscription';
-    if (change.after !== setting[field] || typeof change.before !== 'string') return false;
-    setting[field] = change.before;
-    /* Default is stored as an empty setting. The pin holds the model reported by its previous turn. */
-    if (field === 'subscription' && setting.subscription === pinned.subscriptionId && (setting.model === '' || setting.model === pinned.model)) return true;
+    if (!walkedBack(setting, change, field)) return false;
+    if (field === 'subscription' && atPin(setting, pinned)) return true;
   }
   return false;
 }
 
 const CHECKING_STAGES: ReadonlySet<EchelonStage> = new Set(['review', 'cleanup', 'security', 'tests']);
 
-export function excludedCheckingOwners(task: Task, state: Route['state'], stage: EchelonStage | null, completing: EchelonStage | null = null): Set<string> {
-  const excluded = new Set<string>();
-  if (!stage || !CHECKING_STAGES.has(stage)) return excluded;
-  if (task.executorAgentId) excluded.add(task.executorAgentId);
-  const at = state.stages.findIndex(step => step.stage === stage);
-  for (const step of state.stages.slice(0, Math.max(0, at))) {
+/* The owners of the checking stages before this one that are over, or that this write completes. */
+function earlierCheckers(steps: Route['state']['stages'], stage: EchelonStage, completing: EchelonStage | null): string[] {
+  const at = steps.findIndex(step => step.stage === stage);
+  return steps.slice(0, Math.max(0, at)).flatMap(step => {
     const checked = step.status === 'complete' || (step.stage === completing && step.status === 'active');
-    if (checked && step.ownerAgentId && CHECKING_STAGES.has(step.stage)) excluded.add(step.ownerAgentId);
-  }
+    return checked && step.ownerAgentId && CHECKING_STAGES.has(step.stage) ? [step.ownerAgentId] : [];
+  });
+}
+
+function excludedCheckingOwners(task: Task, state: Route['state'], stage: EchelonStage | null, completing: EchelonStage | null = null): Set<string> {
+  if (!stage || !CHECKING_STAGES.has(stage)) return new Set();
+  const excluded = new Set(earlierCheckers(state.stages, stage, completing));
+  if (task.executorAgentId) excluded.add(task.executorAgentId);
   return excluded;
+}
+
+/* Everyone a checking stage of this candidate may not go to: the producer, earlier checkers and, for Review, whoever
+   produced any candidate of its lineage. */
+export async function barredFromStage(db: Reader['db'], task: Task, state: Route['state'], stage: EchelonStage | null, candidate: HandedCandidate | null, completing: EchelonStage | null = null): Promise<Set<string>> {
+  const barred = excludedCheckingOwners(task, state, stage, completing);
+  for (const producer of await keptFromReview(db, task, stage, candidate)) barred.add(producer);
+  return barred;
 }
 
 export function requireIndependentChecker(task: Task, state: Route['state'], stage: EchelonStage | null, agentId: string): void {

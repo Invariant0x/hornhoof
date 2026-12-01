@@ -15,7 +15,7 @@ import { requireBaseOnLine } from './echelons-main.js';
 import { acceptCandidate, type AcceptanceInput } from './echelons-accept.js';
 import { architectureReport, coordinationReport } from './echelons-report.js';
 import { replayedSubmission, submissionOperation, type Submission } from './echelons-operations.js';
-import { checkerFor, checkingIdentity, excludedCheckingOwners, hasChecker, heldCheckingIdentity, keptFromReview, producerIdentity } from './echelons-assign.js';
+import { barredFromStage, checkerFor, checkingIdentity, hasChecker, heldCheckingIdentity, producerIdentity } from './echelons-assign.js';
 import { checkedProducer, producedCandidate, currentCandidate, currentHanded, requireRepairHistory } from './echelons-candidates.js';
 import { acceptDocument, documentHandIn } from './echelons-document.js';
 import type { Recorded } from './recorded.js';
@@ -708,8 +708,7 @@ async function waitingRouteChecker(ctx: Live, task: Task, route: Route) {
   const ability = route.state.abilities[route.state.stage];
   if (!ability) return null;
   const handed = await currentHanded(ctx.db, task, route);
-  const excluded = excludedCheckingOwners(task, route.state, route.state.stage);
-  for (const producer of await keptFromReview(ctx.db, task, route.state.stage, handed)) excluded.add(producer);
+  const excluded = await barredFromStage(ctx.db, task, route.state, route.state.stage, handed);
   return checkerFor(ctx, task, await checkedProducer(ctx.db, task, route, handed), ability, null, undefined, excluded);
 }
 
