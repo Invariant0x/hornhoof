@@ -116,6 +116,8 @@ export class SyncController {
   private stored: SyncRecord | null = null;
   private route: { client: string; generation: number } | null = null;
   private made: number | null = null;
+  /* The start of the relay that answered then. */
+  private madeUnder: number | null = null;
   private routeAt = -Infinity;
   private timer: NodeJS.Timeout | null = null;
   private working: Promise<void> | null = null;
@@ -217,6 +219,11 @@ export class SyncController {
     return this.made;
   }
 
+  /* That registration with the start of the relay that answered it; none until it saw its client hold the route. */
+  lastRegistration(): { generation: number; relayStarted: number } | null {
+    return this.made === null || this.madeUnder === null ? null : { generation: this.made, relayStarted: this.madeUnder };
+  }
+
   /* One look at a time. A look that fails changes nothing, the flag included, and is said once an outage. */
   look(): Promise<void> {
     if (this.stopped) return Promise.resolve();
@@ -283,6 +290,7 @@ export class SyncController {
     this.route = route.state === 'held' && route.client === link.client ? { client: link.client, generation: route.generation } : null;
     if (!this.route) return "this keeper's own link does not hold the company's route now";
     this.made = this.route.generation;
+    this.madeUnder = route.relayStarted;
     return { ...link, generation: this.route.generation };
   }
 

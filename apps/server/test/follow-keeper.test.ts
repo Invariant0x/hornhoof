@@ -244,6 +244,17 @@ describe('the keeper of a machine that keeps a copy', () => {
     expect(OWN_APP_AFTER_MS).toBe(60_000);
   });
 
+  it('keeps its app off on purpose while it owes the leader what it held, and says so to the app', async () => {
+    const c = await company();
+    const f = await follower(c);
+    await until(() => readKeeperState(f.config.controlDir) !== null);
+    expect(readKeeperState(f.config.controlDir)?.off).toBeUndefined();
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting' }).where(eq(machines.id, f.machine));
+    /* The look that hears it gives its word first, then stops the copy and asks the updater for what it holds. */
+    await until(() => existsSync(join(f.config.controlDir, UPLOAD_FILE)));
+    expect(readKeeperState(f.config.controlDir)).toMatchObject({ mode: 'off', off: 'leaving' });
+  });
+
   it("opens a door to the leader's database", async () => {
     const c = await company({ dbTarget: await tcpEcho('leader: ') });
     const f = await follower(c);
@@ -531,6 +542,52 @@ describe('the keeper of a machine that keeps a copy', () => {
     await until(() => existsSync(join(f.config.controlDir, WIPE_FILE)));
     expect(existsSync(join(f.config.dir, COPY_STATE))).toBe(false);
     for (const line of f.lines) expect(line).not.toContain(TEST_SECRET);
+  });
+
+  it('says why it leaves as the leader says it', async () => {
+    const c = await company();
+    const f = await follower(c, { leaving: { put: async () => ({ status: 409 }) } });
+    /* The ranking gave its copy to other machines: its owner still sees the whole company. */
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
+    await until(() => existsSync(join(f.config.controlDir, UPLOAD_FILE)));
+    expect(f.lines).toContain("The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server.");
+  });
+
+  it('goes on giving its app its word while what it held travels to the leader, and sends it once at a time', async () => {
+    const c = await company();
+    const sent: string[] = [];
+    let arrive: (status: number) => void = () => undefined;
+    const put = async (id: string): Promise<{ status: number }> => {
+      sent.push(id);
+      return new Promise<{ status: number }>(resolve => {
+        arrive = status => resolve({ status });
+      });
+    };
+    const f = await follower(c, { leaving: { put } });
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
+    const request = join(f.config.controlDir, UPLOAD_FILE);
+    await until(() => existsSync(request));
+    /* The updater's part. */
+    const { id } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
+    const uploads = join(f.config.controlDir, UPLOADS_DIR);
+    mkdirSync(uploads, { recursive: true });
+    writeFileSync(join(uploads, `${id}.tar.gz`), 'everything the copy held');
+    writeFileSync(join(uploads, `${id}.done`), '');
+    rmSync(request);
+    /* The test takes the keeper's looks from here. The first sends what the machine held, which travels until the test
+       says it arrived; the second comes while it travels. */
+    await untilState(() => !f.keeper['leavingNow']);
+    f.keeper['look']();
+    await untilState(() => sent.length === 1);
+    const before = readKeeperState(f.config.controlDir)!.at;
+    vi.setSystemTime(Date.now() + 1000);
+    f.keeper['look']();
+    const word = readKeeperState(f.config.controlDir);
+    const sentMeanwhile = [...sent];
+    arrive(201);
+    expect(word).toMatchObject({ mode: 'off', off: 'leaving' });
+    expect(word!.at).not.toBe(before);
+    expect(sentMeanwhile).toEqual([id]);
   });
 });
 
