@@ -5,6 +5,37 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.46.0] - 2026-12-01
+
+### Fixed
+
+- When a provider refuses a plan or model group before any window reaches 100%, the subscription list, plan card, machine card, employee card and map mark the waiting limit as reached in pink with its reset time.
+- Subscription list entries omit window labels and token counts that have no value, and employee tiles omit empty role lines.
+- Assigning a machine to a department requires whole-department access for both the person changing it and the machine's active owner; if the owner loses access, the assignment stops counting for files and turns and shows why on the card.
+- Turns and one-shot calls that use a company API key run on another machine's built-in node only while that machine's active owner can see the whole company.
+- Updating a machine waits for all of its nodes in parallel and updates each node as soon as its own live work ends, and a node updater on another computer retries after a minute when it could not reach the server.
+- Stopping a worker keeper logs once when a disk probe write takes over five seconds, and exiting to switch keeper role no longer waits on that write.
+- Before removing a closed task's worktree or task clone, the node checks directly with the remote that all commits, worktree refs and submodules are pushed and that no process or git lock uses the folder, while treating regenerated author-check metrics as disposable.
+- Test run parts receive their core share in `HH_PART_CORES`, and Hornhoof's browser test runs use at most half of that share instead of half of the whole machine.
+- An unstarted task assigned to a busy worker waits for them instead of moving to a peer, and moves to a free peer of the same role only when the worker cannot start because of a plan limit, a missing plan, sign-in or machine, or machines away for over five minutes.
+- Task-scoped computer access stays active when a turn picks up that task's waiting turn along the way, without extending to side tool steps.
+- Silent test or work parts and runs waiting over 30 minutes without a free machine alert the starter's department head, or Operations when there is none, and hold those alerts while the task is paused.
+- The `agents` view marks paused tasks so Operations leaves them alone until resumed, and omits stale turns from failure lists and blocked tasks.
+- Messaging your own department head about a task that moved on sends the note without the task tag, message refusals suggest a route that works, and interrupted database reads or unconfirmed sends tell the agent how to retry safely.
+- Candidate scope refusals list the out-of-scope paths, comments that leave a blocked task closed say so, blank phone captures note when an app may block screenshots, and terminal logs record who closed each view.
+
+### Added
+
+- One-shot calls with `read: true` in `start_calls` check out only the folders their branch changed against the default branch, skip package and browser setup, and read other files through git.
+- Operations is alerted once per server version when a connected node stays on another version for 20 minutes with no update waiting.
+- The node image includes `pstree`, `ffmpeg`, `ffprobe`, `numpy`, `imageio-ffmpeg` and the Python `playwright` package matched to the node's browsers.
+
+### Changed
+
+- Machine and subscription cards open directly into tabs under the header using shared blocks and one employee grid (`Employees`, `Resources`, `Plans`, `Settings` and `Connection` on machines; `Employees`, `Usage`, `Machines` and `Settings` on subscriptions), with counts and attention marks on tabs and plan limits in the header.
+- Agent worktrees with a matching lockfile reuse the node's cached dependency build through read-only hard links instead of copying the full install into each worktree.
+- Development skills keep tasks with their own Review, Security or Tests stages on the task branch via `submit` until the head fast-forwards the turn branch, while tasks without those stages keep the batch turn-branch flow.
+
 ## [0.45.20] - 2026-12-01
 
 ### Fixed
