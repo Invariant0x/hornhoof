@@ -5,6 +5,15 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.18] - 2026-12-01
+
+### Fixed
+
+- The server verifies built-in node connections before accepting them.
+- When an agent's program stays silent for five minutes without starting a turn, Hornhoof retries that turn up to twice and then alerts Operations.
+- Task status changes no longer bring forward a manager's scheduled tracker check when it runs daily or less often.
+- The leading server can stay in charge when the relay is silent and every other eligible machine confirms it is following.
+
 ## [0.45.17] - 2026-12-01
 
 ### Fixed
