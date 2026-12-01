@@ -202,10 +202,11 @@ export async function nextOf<T extends ServerMessage['type']>(node: FakeNode, ty
   }
 }
 
-/* A stand-in for a node: connects with a key and collects what the server sends. */
-export function connectNode(url: string, key: string, opts: { autoPong?: boolean } = {}): Promise<FakeNode> {
+/* A stand-in for a node: connects with a key and collects what the server sends. headers: what a keeper would write on
+   its request. */
+export function connectNode(url: string, key: string, opts: { autoPong?: boolean; headers?: Record<string, string> } = {}): Promise<FakeNode> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${key}` }, autoPong: opts.autoPong ?? true });
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${key}`, ...opts.headers }, autoPong: opts.autoPong ?? true });
     const queue: ServerMessage[] = [];
     const waiters: ((m: ServerMessage) => void)[] = [];
     const acks: string[] = [];
