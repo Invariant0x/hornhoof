@@ -318,6 +318,35 @@ for (const look of LOOKS.filter(look => !look.dir)) {
   });
 }
 
+/* The waiting plan refused on its Opus week, which the list has no column for, with room in its five hours and week. */
+const offList = (now: number): SubView => {
+  const plan = waiting(0.5)(now);
+  const [gemini, others] = plan.limits!.groups!;
+  const at = (hours: number) => new Date(now + hours * HOUR).toISOString();
+  const windows = [
+    { name: 'five_hour', utilization: 0.4, resetsAt: at(4) },
+    { name: 'seven_day', utilization: 0.5, resetsAt: at(4) },
+    { name: 'seven_day_opus', utilization: 0.8, resetsAt: at(28) },
+  ];
+  return { ...plan, limits: { ...plan.limits!, windows, groups: [gemini!, { ...others!, windows }] } };
+};
+
+for (const look of LOOKS.filter(look => look.skin === 'cyberpunk')) {
+  test(`says a refusal on a window with no column on a line of its own under the week's words, in ${lookName(look)}`, async ({ page }) => {
+    const { weekCell, errors } = await opened(page, look, offList, ['Claude and GPT models: 40%', 'Claude and GPT models: 50%']);
+    const words = weekCell.locator('.cell-lim > span:not(.bar):not(.limit-held)');
+    const held = weekCell.locator('.cell-lim > .limit-held');
+    await expect(held).toHaveCount(1);
+    const [w, h] = [(await words.boundingBox())!, (await held.boundingBox())!];
+    /* It starts where the week's words start, in their column and not in the bar's, whichever way the page reads. */
+    const start = (box: { x: number; width: number }) => (look.dir === 'rtl' ? box.x + box.width : box.x);
+    expect(Math.abs(start(h) - start(w))).toBeLessThanOrEqual(0.5);
+    expect(h.y).toBeGreaterThanOrEqual(w.y + w.height - 0.5);
+    expect(await whole(weekCell, '.cell-lim')).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
 /* The waiting plan with a role for its second employee alone. */
 const oneRole = (now: number): SubView => {
   const plan = waiting(1)(now);

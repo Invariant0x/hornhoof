@@ -382,6 +382,18 @@ describe('a plan whose employees wait on one of its model groups', () => {
     expect(listed(sub, 'five_hour')).toMatchObject({ bar: 'bar', held: [] });
   });
 
+  it('keeps a window the plan does not have as such, and says the refusal under a window it has, where it waits on neither', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
+    /* A complete reading with no week: the plan waits on its Opus week, which has no column in the list. */
+    const limits: Limits = { status: 'rejected', complete: true, windows: [half('five_hour', 0.4, SOONER), half('seven_day_opus', 0.8, END)] };
+    const sub = { ...SUBS[0]!, limits, limitsUpdatedAt: undefined };
+    const words = `limit reached, resets in ${left(Date.now())}`;
+    expect(listed(sub, 'seven_day')).toEqual({ words: 'Not on this plan', bar: null, held: [] });
+    expect(listed(sub, 'five_hour')).toEqual({ words: expect.stringMatching(/^40%, resets in .*limit reached, resets in /), bar: 'bar', held: [{ words, title: clock('en', END) }] });
+  });
+
   it("says it on an employee's card too, in the window the plan waits on, in the words of the plan's card", () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));

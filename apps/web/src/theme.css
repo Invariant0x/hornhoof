@@ -3510,6 +3510,8 @@ th.k-prio .sorth { white-space: nowrap; }
   .dt > tbody > tr.det { border-block-end: 1px solid var(--line); background: var(--surface2); }
   .dt > tbody > tr.det > td { padding-block: 0 12px; padding-inline: 10px; }
   .dt td[data-label] > .cell-lim { flex: 1; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; }
+  /* That the limit is reached, said under a window's words, stands in their column, not in its bar's (#2347). */
+  .dt td[data-label] > .cell-lim > .limit-held { grid-column: 2; }
   .cell-lim .bar { inline-size: 64px; }
 }
 /* The same entries, wider than a phone, for a sorting table that needs more than its frame by whole words (useEntriesFit). */
@@ -3530,6 +3532,7 @@ th.k-prio .sorth { white-space: nowrap; }
 .dt[data-fit="entries"] > tbody > tr.det { border-block-end: 1px solid var(--line); background: var(--surface2); }
 .dt[data-fit="entries"] > tbody > tr.det > td { padding-block: 0 12px; padding-inline: 10px; }
 .dt[data-fit="entries"] td[data-label] > .cell-lim { flex: 1; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; }
+.dt[data-fit="entries"] td[data-label] > .cell-lim > .limit-held { grid-column: 2; }
 .dt[data-fit="entries"] .cell-lim .bar { inline-size: 64px; }
 
 .card-t h3 { margin: 0; }

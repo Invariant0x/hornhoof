@@ -266,18 +266,22 @@ const waitsOn = (sub: SubView, name: string, limits: Limits | null, now: number)
 
 /* How a window's cell in the list says a refusal that no full window shows (#2347): until when. stops: the plan waits on
    this window, which says so in place of its reset, its bar pink, as on the plan's card. under: it waits on none of the
-   list's windows and each of them has a share, so the week says it under its own. */
+   list's windows and none of them lacks a share the plan may have, so the last with a share says it under its own. */
 type Held = { at: string | null; stops: boolean; under: boolean };
 
-/* Where the list says it: in the windows the plan waits on; with none of them in the list, in the cells with no share,
-   else under the last. */
+/* Whether the plan does not have this window, as a complete reading without it says: its cell says so, and nothing else. */
+const notOnPlan = (limits: Limits | null, name: string) => Boolean(limits?.complete) && !windowUse(limits, name).w;
+
+/* Where the list says it: in the windows the plan waits on; with none of them in the list, in the cells with no share of
+   a window the plan may have, else under the last share. */
 function heldIn(sub: SubView, name: string, limits: Limits | null, now: number): Held | null {
   const state = partState(sub, limits, now);
   if (!unshown(state.reached, limits)) return null;
   const waiting = shownNames(limits).filter(n => MAIN_WINDOWS.includes(n) && saysStop(sub, n, limits, now));
   if (waiting.length) return waiting.includes(name) ? { at: windowUse(limits, name).at, stops: true, under: false } : null;
-  const blank = MAIN_WINDOWS.filter(n => windowUse(limits, n).used === null);
-  const speaks = blank.length ? blank.includes(name) : name === MAIN_WINDOWS.at(-1);
+  const blank = MAIN_WINDOWS.filter(n => windowUse(limits, n).used === null && !notOnPlan(limits, n));
+  const last = MAIN_WINDOWS.filter(n => windowUse(limits, n).used !== null).at(-1) ?? MAIN_WINDOWS.at(-1);
+  const speaks = blank.length ? blank.includes(name) : name === last;
   return speaks ? { at: state.resetsAt, stops: false, under: !blank.length } : null;
 }
 
