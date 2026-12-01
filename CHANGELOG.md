@@ -20,9 +20,9 @@ number is the turn; the last counts releases between turns. Releases before 0.31
 - An unstarted task assigned to a busy worker waits for them instead of moving to a peer, and moves to a free peer of the same role only when the worker cannot start because of a plan limit, a missing plan, sign-in or machine, or machines away for over five minutes.
 - Task-scoped computer access stays active when a turn picks up that task's waiting turn along the way, without extending to side tool steps.
 - Silent test or work parts and runs waiting over 30 minutes without a free machine alert the starter's department head, or Operations when there is none, and hold those alerts while the task is paused.
-- The `agents` view marks paused tasks so Operations leaves them alone until resumed, and omits stale turns from failure lists and blocked tasks.
+- The `agents` view marks paused tasks so Operations leaves them alone until resumed, and `failures` omits stale turns from failure lists and blocked tasks.
 - Messaging your own department head about a task that moved on sends the note without the task tag, message refusals suggest a route that works, and interrupted database reads or unconfirmed sends tell the agent how to retry safely.
-- Candidate scope refusals list the out-of-scope paths, comments that leave a blocked task closed say so, blank phone captures note when an app may block screenshots, and terminal logs record who closed each view.
+- Candidate scope refusals list the out-of-scope paths, comments that leave a task blocked say so, blank phone captures note when an app may block screenshots, and terminal logs record who closed each view.
 
 ### Added
 
