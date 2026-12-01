@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { runJob, type ProviderAdapter } from '../src/runner.js';
-import { agentGit, closedCopies, removeClosedCopies } from '../src/task-copies.js';
+import { agentGit, closedCopies, processPaths, removeClosedCopies } from '../src/task-copies.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
@@ -224,6 +224,15 @@ describe('the closed copies the node did not know or let go', () => {
     const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 30 }, OWNER);
     expect(lines).toEqual([`Removed the worktree of closed task #30 at ${merged}.`]);
     expect(trees()).toEqual([clone]);
+  });
+
+  it('sees what works where by lsof where there is no /proc, as on a Mac, and nothing where neither answers', async () => {
+    const listed = ['p41', 'csleep', 'fcwd', 'n/work/agents/a/wt-5', 'p42', 'cnode', 'f12', 'n/work/agents/a/wt-6/x.log', 'f13', 'nlocalhost:7080->localhost:51000', ''].join('\n');
+    expect(await processPaths('/no/proc/here', async () => listed)).toEqual([
+      { path: '/work/agents/a/wt-5', pid: '41', name: 'sleep' },
+      { path: '/work/agents/a/wt-6/x.log', pid: '42', name: 'node' },
+    ]);
+    expect(await processPaths('/no/proc/here', async () => { throw new Error('lsof: command not found'); })).toBeNull();
   });
 
   it('keeps one a process works in, or where git is at work', async () => {

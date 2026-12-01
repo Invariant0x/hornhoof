@@ -78,7 +78,7 @@ export function oneShotStageNote(task: Pick<Task, 'number'>, state: Pick<Echelon
 const VERDICT_ASK = 'End your answer with one line of its own: VERDICT: {"pass": true or false, "reason": "<one sentence>"}';
 
 /* What a reading call is told of its clone (#2332). */
-const READING = "The clone holds only the folders the branch changed against the repository's default branch. Read the diff with git diff $(git merge-base origin/HEAD HEAD)..HEAD, and any other file of any revision with git show <revision>:<path>. Install nothing: this call reads the code and the diff only.";
+const READING = "The clone may hold only the folders the branch changed against the repository's default branch. Read the diff with git diff $(git merge-base origin/HEAD HEAD)..HEAD, and any other file of any revision with git show <revision>:<path>. Install nothing: this call reads the code and the diff only.";
 
 /* What a call is sent: who it is and how it works, the brief, its own input, and the verdict when one is asked for. */
 export function callPrompt(c: Pick<Call, 'brief' | 'input' | 'wantsVerdict'>, repo: Pick<Repo, 'url' | 'branch'> | null, read = false): string {

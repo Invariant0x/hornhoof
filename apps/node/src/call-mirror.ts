@@ -168,12 +168,15 @@ type Preparing = Required<Omit<CallRepoOptions, 'mirrors'>> & { workDir: string;
 type CloneRun = (args: string[], cwd: string) => Promise<string>;
 
 /* A reading call's clone holds only the folders its branch changed against the host's default branch, and the files at its
-   top; git shows every other file of every revision. What the branch changed cannot be told: the top only. */
+   top; git shows every other file of every revision. Where what the branch changed cannot be told, as with no default
+   branch or none in common with it, or git cannot narrow the clone so, it holds every file, as any call's. A folder's name
+   may read as a pattern, such as app/[slug]: git is told it is a folder (--skip-checks). */
 async function readingOnly(run: CloneRun, target: string): Promise<void> {
   const base = await run(['merge-base', 'refs/remotes/origin/HEAD', 'HEAD'], target).catch(() => '');
-  const changed = base ? await run(['diff', '--name-only', '-z', base, 'HEAD', '--'], target).catch(() => '') : '';
+  const changed = base ? await run(['diff', '--name-only', '-z', base, 'HEAD', '--'], target).catch(() => null) : null;
+  if (changed === null) return;
   const folders = [...new Set(changed.split('\0').filter(Boolean).map(path => dirname(path)).filter(folder => folder !== '.'))];
-  await run(['sparse-checkout', 'set', '--cone', '--', ...folders], target);
+  await run(['sparse-checkout', 'set', '--cone', '--skip-checks', '--', ...folders], target).catch(() => run(['sparse-checkout', 'disable'], target));
 }
 
 /* What a killed git left half downloaded takes room for nothing. */

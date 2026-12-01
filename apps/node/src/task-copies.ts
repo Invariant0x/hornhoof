@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { realpathSync, type Dirent } from 'node:fs';
 import { lstat, readdir, readFile, readlink, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { promisify } from 'node:util';
 import type { TaskStates } from '@hornhoof/protocol';
 import { isRootUser, type JobUser } from './isolation.js';
 import { GitPreparationError, realGit, type Git } from './workspace.js';
@@ -169,14 +171,31 @@ async function remoteReason(run: CloneRun, path: string, allRefs: boolean): Prom
 /* A process of the node's that works in a folder or holds a file there open, as /proc says. */
 export type Holder = { path: string; pid: string; name: string };
 
-/* Where the processes the node sees work and what files they hold open. Null where /proc cannot be read, and then no copy
-   can be told free. */
-export async function processPaths(proc = '/proc'): Promise<Holder[] | null> {
+/* lsof's word on every process and the files it holds open, its working folder among them, in fields: p<pid>, c<name>,
+   then n<path> for each file. */
+const lsofOpen = async (): Promise<string> => (await promisify(execFile)('lsof', ['-n', '-P', '-w', '-F', 'pcn'], { maxBuffer: 256 * 1024 * 1024 })).stdout;
+
+/* What lsof says works where: the paths of files only, by the process they are of. */
+export function openIn(listed: string): Holder[] {
+  const held: Holder[] = [];
+  let pid = '', name = 'unknown';
+  for (const line of listed.split('\n')) {
+    const field = line[0], value = line.slice(1);
+    if (field === 'p') [pid, name] = [value, 'unknown'];
+    else if (field === 'c') name = value || 'unknown';
+    else if (field === 'n' && pid && value.startsWith('/')) held.push({ path: value, pid, name });
+  }
+  return held;
+}
+
+/* Where the processes the node sees work and what files they hold open: by /proc, or by lsof where there is none, as on a
+   Mac. Null where neither can be read, and then no copy can be told free. */
+export async function processPaths(proc = '/proc', listOpen: () => Promise<string> = lsofOpen): Promise<Holder[] | null> {
   let pids: string[];
   try {
     pids = (await readdir(proc)).filter(name => /^\d+$/.test(name));
   } catch {
-    return null;
+    return listOpen().then(openIn, () => null);
   }
   const held: Holder[] = [];
   for (const pid of pids) {
