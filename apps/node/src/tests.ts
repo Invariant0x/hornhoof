@@ -650,7 +650,11 @@ function forBuildHere(remote: HarnessRemote, elsewhere: AbortController): Harnes
 }
 
 /* They are built or taken in a folder of the node's own, which goes to the worktree's owner only once they are all there, and
-   the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into. */
+   the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into.
+   #2332: every worktree of the same key takes the one stored build by hard links, as a test part does: one copy on the disk
+   for all of them. The folders are the agent's, so it may add, remove or replace a package; the stored files stay the node's
+   and read-only, and the agent is never the node's user (productUser refuses that), so it cannot change them for the next
+   worktree or part. Where the manifest shares nothing by links or a link cannot be made, the worktree gets copies. */
 async function placeInWorktree(description: EnvironmentDescription, tree: Worktree, options: WorktreeOptions, deadline: number, signal: AbortSignal): Promise<void> {
   const root = join(partsFolder(options.dir), `worktree-${tree.id}`), staging = join(root, 'tree'), hidden = productSecrets({ repo: tree.repo }, options.hidden);
   const state: PreparationState = { ...productUser(tree.owner), root, repo: join(root, 'repo'), out: new Output(), deadline, signal, options: { ...options, user: tree.owner }, builder: WORKTREE_BUILDER, base: partBase(root, options.dir) };
@@ -690,10 +694,10 @@ async function takeOrBuild(description: EnvironmentDescription, signal: AbortSig
   const slot = options.slot ?? ((granted, run) => run(granted));
   for (;;) {
     const taking = new AbortController();
-    try { return await prepareDependencies(description, contextFor(signal, { taking }), { own: true }); }
+    try { return await prepareDependencies(description, contextFor(signal, { taking })); }
     catch (error) { if (!taking.signal.aborted || signal.aborted) throw error; }
     const elsewhere = new AbortController();
-    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere }), { own: true }), { signal: granted })); }
+    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere })), { signal: granted })); }
     catch (error) { if (!elsewhere.signal.aborted || signal.aborted) throw error; }
   }
 }

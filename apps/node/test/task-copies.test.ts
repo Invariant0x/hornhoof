@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,13 +148,109 @@ describe("the worktrees of an agent's closed tasks", () => {
   });
 });
 
+/* #2332: what a machine's disk showed, the closed tasks' copies a person had to take away. */
+describe('the closed copies the node did not know or let go', () => {
+  it('removes one whose other ignored files are only the reports the author check writes again', async () => {
+    const { agent, clone, copy, trees } = agentFolder();
+    const done = copy('shop-20', 'task-20');
+    writeFileSync(join(clone, '.git', 'info', 'exclude'), 'node_modules/\n.metrics/\n');
+    for (const file of ['.metrics/crap.edn', '.metrics/dry.edn', 'apps/node/.metrics/crap.edn']) {
+      mkdirSync(join(done, file, '..'), { recursive: true });
+      writeFileSync(join(done, file), '[]\n');
+    }
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 20 }, OWNER);
+    expect(lines).toEqual([`Removed the worktree of closed task #20 at ${done}.`]);
+    expect(trees()).toEqual([clone]);
+  });
+
+  it('keeps one with any other file among those reports, and names it', async () => {
+    const { agent, clone, copy } = agentFolder();
+    const done = copy('shop-21', 'task-21');
+    writeFileSync(join(clone, '.git', 'info', 'exclude'), '.metrics/\n');
+    mkdirSync(join(done, '.metrics', 'mutate', 'judges'), { recursive: true });
+    writeFileSync(join(done, '.metrics', 'crap.edn'), '[]\n');
+    writeFileSync(join(done, '.metrics', 'mutate', 'judges', 'a.json'), '{}\n');
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 21 }, OWNER);
+    expect(lines).toEqual([`Kept the worktree of closed task #21 at ${done}: it holds what git ignores and no remote has: .metrics/mutate/judges/a.json.`]);
+  });
+
+  it('knows a detached copy by its folder wt-<n> or work-<n>, and leaves one of an open task or of no task', async () => {
+    const { agent, clone, trees } = agentFolder();
+    const detached = (folder: string) => {
+      const path = join(agent, folder);
+      git(clone, 'worktree', 'add', '-q', '--detach', path, 'origin/main');
+      return path;
+    };
+    const closed = [detached('wt-22'), detached('work-23')], open = detached('wt-24'), none = detached('wt-review');
+    const lines = await removeClosedCopies(clone, agent, { open: [24], upTo: 30 }, OWNER);
+    expect(lines.sort()).toEqual([`Removed the worktree of closed task #22 at ${closed[0]}.`, `Removed the worktree of closed task #23 at ${closed[1]}.`]);
+    expect(trees().sort()).toEqual([clone, open, none].sort());
+  });
+
+  it('knows a copy on a branch of another name only when its folder names the same task, and never a turn branch', async () => {
+    const { agent, clone, copy, trees } = agentFolder();
+    const design = copy('work-25', 'design-25'), other = copy('work-99', 'design-26'), turn = copy('wt-27', 'turn-27');
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 99 }, OWNER);
+    expect(lines).toEqual([`Removed the worktree of closed task #25 at ${design}.`]);
+    expect(trees().sort()).toEqual([clone, other, turn].sort());
+  });
+
+  it("keeps one whose commit the remote no longer has, though the clone still remembers the remote's branch", async () => {
+    const { root, agent, clone, copy, trees } = agentFolder();
+    const gone = copy('shop-28', 'task-28');
+    git(join(root, 'origin.git'), 'branch', '-q', '-D', 'task-28');
+    expect(git(clone, 'branch', '-r').includes('origin/task-28')).toBe(true);
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 28 }, OWNER);
+    expect(lines).toEqual([`Kept the worktree of closed task #28 at ${gone}: 1 commit of it is not on the remote.`]);
+    expect(trees()).toEqual([clone, gone]);
+  });
+
+  it('keeps one while its remote cannot be asked, and says so', async () => {
+    const { root, agent, clone, copy, trees } = agentFolder();
+    const done = copy('shop-29', 'task-29');
+    git(clone, 'remote', 'set-url', 'origin', join(root, 'gone.git'));
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 29 }, OWNER);
+    expect(lines).toEqual([expect.stringMatching(new RegExp(`^Kept the worktree of closed task #29 at ${done}: the remote could not be asked whether it has its commits: .+\\.$`))]);
+    expect(trees()).toEqual([clone, done]);
+  });
+
+  it('asks the remote, and fetches what it has, for a commit another clone merged there', async () => {
+    const { root, agent, clone, copy, trees } = agentFolder();
+    const merged = copy('shop-30', 'task-30', { push: false });
+    const other = join(root, 'other');
+    git(root, 'clone', '-q', join(root, 'origin.git'), other);
+    git(other, 'fetch', '-q', clone, 'task-30');
+    git(other, 'push', '-q', 'origin', 'FETCH_HEAD:main');
+    const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 30 }, OWNER);
+    expect(lines).toEqual([`Removed the worktree of closed task #30 at ${merged}.`]);
+    expect(trees()).toEqual([clone]);
+  });
+
+  it('keeps one a process works in, or where git is at work', async () => {
+    const { agent, clone, copy, trees } = agentFolder();
+    const busy = copy('shop-31', 'task-31'), locked = copy('shop-32', 'task-32');
+    const child = spawn('sleep', ['60'], { cwd: busy, stdio: 'ignore' });
+    try {
+      writeFileSync(git(locked, 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock').trim(), '');
+      const lines = await removeClosedCopies(clone, agent, { open: [], upTo: 32 }, OWNER);
+      expect(lines.sort()).toEqual([
+        `Kept the worktree of closed task #31 at ${busy}: process ${child.pid} (sleep) works in it.`,
+        `Kept the worktree of closed task #32 at ${locked}: git is at work in it, as its index.lock says.`,
+      ]);
+      expect(trees().sort()).toEqual([clone, busy, locked].sort());
+    } finally {
+      child.kill();
+    }
+  });
+});
+
 type JobRun = Extract<ServerMessage, { type: 'job.run' }>;
 const AGENT = '7d3c2a10-0000-4000-8000-000000000001';
 
 describe("an agent's turn", () => {
   it('starts after the copies of closed tasks have gone, and the node log says what went', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'hh-copies-turn-')));
-    const agent = join(root, 'work', 'agents', AGENT), clone = join(agent, 'shop'), origin = join(root, 'origin.git');
+    const agent = join(root, 'work', 'agents', AGENT), clone = join(agent, 'shop'), origin = join(root, 'shop.git');
     mkdirSync(agent, { recursive: true });
     git(root, 'init', '-q', '--bare', '-b', 'main', origin);
     git(root, 'clone', '-q', origin, clone);
@@ -172,7 +268,7 @@ describe("an agent's turn", () => {
     const lines: string[] = [];
     const msg: JobRun = {
       type: 'job.run', jobId: 'job-1', subscriptionId: 's1', provider: 'claude', prompt: 'hi', sessionId: null, model: null, timeoutMs: 60_000, secret: null, instructions: null, toolToken: null,
-      workspace: { key: AGENT, repo: { url: 'https://github.com/acme/shop.git', branch: 'main', token: '' }, tasks: { open: [5], upTo: 5 } },
+      workspace: { key: AGENT, repo: { url: `file://${origin}`, branch: 'main', token: '' }, tasks: { open: [5], upTo: 5 } },
     };
     const done = await runJob(adapter, msg, root, { prepareRepoBrowser: async () => {}, log: line => lines.push(line) });
     expect(done.ok).toBe(true);
