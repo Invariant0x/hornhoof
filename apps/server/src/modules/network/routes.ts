@@ -17,9 +17,11 @@ import { SAVING_WAITS } from '../keeper/led.js';
 import { TABLE_SYNC_SLOT } from '../keeper/slots.js';
 import { UPLOAD_SPARE, type UploadAllowed } from '../keeper/uploads.js';
 import { queryOf } from '../merge/leader.js';
+import { tellOfServices } from '../nodes/service-signal.js';
 import { makeCrl } from './authority.js';
 import { followOf, installs, releaseHeld } from './follow.js';
 import { NETWORK_ID } from './ids.js';
+import { ServiceTroubles } from './service-trouble.js';
 import { countOnline, dataMachines, lockLiveMachine, notAMachine, redeemTicket, signedRenewal, viewFor, visitorKeyOf, workerLink, workerView } from './join.js';
 import { authorityOf, certify, findThisMachine, makeAuthorityOnce, networkMachine, peerSecret, revokedSerials, thisMachine } from './store.js';
 import { keeperAsker, type Asker } from './via.js';
@@ -90,6 +92,9 @@ const ReportBody = z.object({
   linkRttMs: Measure.optional(),
   internetRttMs: Measure.optional(),
   internetMbps: Measure.optional(),
+  /* What the machine's updater says of services of its install. Ones this server cannot take say nothing, and the rest
+     of the report stands. */
+  services: ServiceTroubles.optional().catch(undefined),
 });
 
 /* held: the commands whose files the keeper still has, a few at most, as its updater runs one at a time. */
@@ -146,7 +151,7 @@ function clearMachineSide(ctx: Ctx, machineId: string): void {
 }
 
 /* networkId: the id the machine's keeper runs under, which the slot a new leader made for its copy is named by. */
-type Holder = { id: string; networkId: string | null; role: MachineRole; personId: string | null; copyName: string | null; copyOld: number | null; copyOldLed: number | null; uploadState: UploadState | null };
+type Holder = { id: string; networkId: string | null; role: MachineRole; personId: string | null; copyName: string | null; copyOld: number | null; copyOldLed: number | null; uploadState: UploadState | null; dataLeftAt: Date | null };
 
 /* What a keeper asks the app for: a certificate for the machine's key, the list of revoked certificates with what the
    machine offers its peers or needs to reach them, and a place for the machine's measures. Each answers only a keeper,
@@ -193,11 +198,11 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
   async function machineOf(who: Asker): Promise<Holder | null> {
     if (who.own) {
       const mine = await findThisMachine(db, config);
-      return mine ? { id: mine.id, networkId: config.machineId, role: 'data', personId: null, copyName: null, copyOld: null, copyOldLed: null, uploadState: null } : null;
+      return mine ? { id: mine.id, networkId: config.machineId, role: 'data', personId: null, copyName: null, copyOld: null, copyOldLed: null, uploadState: null, dataLeftAt: null } : null;
     }
     const row = await networkMachine(db, who.machine);
     if (!row) throw notAMachine();
-    return { id: row.id, networkId: row.networkId, role: row.role!, personId: row.personId, copyName: row.copyName, copyOld: row.copyOld, copyOldLed: row.copyOldLed, uploadState: row.uploadState };
+    return { id: row.id, networkId: row.networkId, role: row.role!, personId: row.personId, copyName: row.copyName, copyOld: row.copyOld, copyOldLed: row.copyOldLed, uploadState: row.uploadState, dataLeftAt: row.dataLeftAt };
   }
 
   /* What a data machine offers its peers through the relay, the way to the data among it. None without a public link,
@@ -261,14 +266,14 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
      alone, which has none else: a computer someone joined said its name then. */
   app.post('/api/network/report', async (req, reply) => {
     const who = await requireKeeper(req);
-    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, ...told } = ReportBody.parse(req.body ?? {});
+    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, ...told } = ReportBody.parse(req.body ?? {});
     /* A keeper that just started has not timed its disk yet: the row keeps the last it said. */
     const said = { ...told, ...(fsyncP99Ms == null ? {} : { fsyncP99Ms }) };
     const machine = await machineOf(who);
     if (!machine) return reply.code(204).send();
     const installed = await db.transaction(async tx => {
       const [row] = await tx.select().from(machines).where(eq(machines.id, machine.id)).for('update');
-      const now = new Date();
+      const now = new Date(ctx.clock());
       await countOnline(tx, machine.id, row?.reportAt ?? null, now);
       /* A failure at the build it was told to install, or at the one it downloaded, is remembered, so it is not told
          again at once. */
@@ -303,6 +308,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
         looked: pin !== undefined && pin !== row?.ownerPin,
         schemaChanged: schemaNoticeChanged(row, after, ctx.clock()) || sideChanged,
         companyId: row?.companyId,
+        after,
         measured: !who.own && (row?.role === 'data' || Boolean(row?.uploadState)),
         wiped: 'uploadState' in left,
       };
@@ -313,6 +319,8 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
     notifySchemaChange(ctx, installed.companyId, installed.schemaChanged);
     /* The screens load the machine again when its pinned key changes. */
     if (installed.looked && installed.companyId) ctx.bus.publish(installed.companyId, { type: 'computer' });
+    /* The report is kept whatever becomes of the signal: a keeper takes an error for a report that did not come. */
+    await tellOfServices(ctx, installed.after, services).catch((err: unknown) => req.log.error({ err }, 'Operations could not be told of the services a machine reported.'));
     return reply.code(204).send();
   });
 
