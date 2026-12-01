@@ -69,7 +69,9 @@ function machine(options: Partial<ConstructorParameters<typeof WarmServices>[0]>
       try { process.kill(-pid, 'SIGKILL'); } catch { /* It ended. */ }
       await eventually(() => !alive(pid));
     }
-    rmSync(root, { recursive: true, force: true });
+    /* A sweep the timer began just before close may still be running a command that writes into the folder: close does not
+       wait for it, so the folder is taken away again until it is empty. */
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   /* The service's own folder, {state}, in the node's records of it. */
   const state = () => { const [name] = readdirSync(root).filter(entry => entry.startsWith('db-')); return join(root, name!, 'service'); };
