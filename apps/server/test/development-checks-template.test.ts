@@ -119,11 +119,14 @@ describe('turnkey work', () => {
     for (const id of ['orch-plan-turn', 'orch-company', 'hh-head', 'hh-lead-tasks', 'dev-lead']) expect(body(id), id).not.toMatch(/plan_turn|\bturn mode\b|\bmode of (?:a|the) turn\b/i);
   });
 
-  it("tells a developer that a coding task's own route is Development only, and to hand the branch on and go to the next task", () => {
+  it('tells a developer that a coding task without checks of its own has Development only, and to hand the branch on and go to the next task', () => {
     const flow = body('dev-task-flow');
+    expect(flow).toMatch(/Where task\.echelons gives the task no checks of its own, a coding task's own route is Development only/);
     expect(flow).toMatch(/own route is Development only[\s\S]*Review, Security and Tests[\s\S]*once, on the whole turn branch/);
     expect(flow).toMatch(/with no return to you/);
     expect(flow).toMatch(/Go straight on to your next task/);
-    expect(flow).not.toMatch(/turnkey|report done true|\bsubmit\b/i);
+    expect(flow).not.toMatch(/turnkey|report done true/i);
+    /* submit belongs to a task with checks of its own alone. */
+    for (const line of flow.split('\n').filter(line => /\bsubmit\b/i.test(line))) expect(line).toMatch(/has checks of its own/);
   });
 });
