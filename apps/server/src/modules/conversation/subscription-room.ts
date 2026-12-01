@@ -55,18 +55,19 @@ const ceilingOf = (load: NodeLoad | null): number | null => (load ? machineTurnC
    its plans share its processors and memory, so a plan whose own node said nothing yet still counts under the ceiling its
    card shows. Its built-in node counts apart, by its own word, as its turns do. */
 async function ceilings(db: Reader, hub: Pick<NodeHub, 'loadOf'>, machineIds?: string[]): Promise<Ceiling> {
-  const rows = machineIds?.length === 0 ? [] : await db.select({ id: nodes.id, machineId: nodes.machineId }).from(nodes)
-    .where(machineIds ? inArray(nodes.machineId, machineIds) : undefined);
+  const rows = await db.select({ id: nodes.id, machineId: nodes.machineId }).from(nodes).where(machineIds && inArray(nodes.machineId, machineIds));
   const said = new Map<string, SaidLoad[]>();
   for (const row of rows) {
     const load = hub.loadOf(nodeIdentity(row.id));
     if (load) said.set(row.machineId, [...(said.get(row.machineId) ?? []), load]);
   }
-  return (node, machineId) => ceilingOf(node.kind === 'builtin' ? hub.loadOf(node) : latestReport(said.get(machineId) ?? []) ?? null);
+  return (node, machineId) => (node.kind === 'builtin' ? builtinCeiling(hub, node) : ceilingOf(latestReport(said.get(machineId) ?? []) ?? null));
 }
 
+const builtinCeiling = (hub: Pick<NodeHub, 'loadOf'>, node: NodeIdentity): number | null => ceilingOf(hub.loadOf(node));
+
 export async function machineCeiling(db: Reader, hub: Pick<NodeHub, 'loadOf'>, node: NodeIdentity, machineId: string): Promise<number | null> {
-  return (await ceilings(db, hub, node.kind === 'node' ? [machineId] : []))(node, machineId);
+  return node.kind === 'builtin' ? builtinCeiling(hub, node) : (await ceilings(db, hub, [machineId]))(node, machineId);
 }
 
 /* What a machine's card says of its turns: how many of all its plans and departments run there, and its ceiling; none
