@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LANGUAGES, type ShippedLanguage } from '../src/i18n';
 import { DICTIONARIES } from '../src/i18n/dictionaries';
 import { BUILTIN_SKINS, type BuiltinSkinId } from '../src/skins/registry';
-import type { Limits, SubView } from '../src/types';
+import type { Limits, RunningAgent, SubView } from '../src/types';
 import { SUB } from './agent-window-api';
 import { serveApi } from './api';
 
@@ -29,7 +29,20 @@ const agy = (now: number): SubView => ({
   machines: [{ id: 'm1', hostname: 'example-node-01', status: 'ready', online: true }], limits: grouped(now), limitsUpdatedAt: new Date(now).toISOString(),
 });
 
-async function opened(page: Page, look: Look) {
+/* The same plan while its employees wait on one group (#2339): most of them run on the Claude and GPT models, whose five
+   hours the provider switched off and says nothing of, and whose week is used, or refused with no window full. */
+const employee = (id: string, model: string): RunningAgent => ({ id, canOpen: true, name: `Agent ${id}`, busy: false, title: null, department: null, provider: 'antigravity', model, since: null, task: null, withCeo: false });
+function waiting(week: number) {
+  return (now: number): SubView => {
+    const plan = agy(now);
+    const [gemini, others] = plan.limits!.groups!;
+    const spent = { ...others!, windows: [{ name: 'five_hour', utilization: null, resetsAt: null }, { name: 'seven_day', utilization: week, resetsAt: new Date(now + 28 * HOUR).toISOString() }] };
+    const agents = [employee('a1', 'claude-opus-5-5'), employee('a2', 'claude-sonnet-5-5'), employee('a3', 'gemini-4-argon')];
+    return { ...plan, agents, limits: { ...plan.limits!, windows: spent.windows, groups: [gemini!, spent] } };
+  };
+}
+
+async function opened(page: Page, look: Look, plan: (now: number) => SubView = agy, shown: readonly [string, string] = ['Gemini Models: 10%', 'Gemini Models: 6%']) {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
@@ -40,18 +53,18 @@ async function opened(page: Page, look: Look) {
     if (dir) document.addEventListener('DOMContentLoaded', () => { document.documentElement.dir = dir; });
   }, look);
   await serveApi(page);
-  await page.route('**/api/subscriptions', route => route.fulfill({ json: { subscriptions: [agy(Date.now())] } }));
+  await page.route('**/api/subscriptions', route => route.fulfill({ json: { subscriptions: [plan(Date.now())] } }));
   await page.route('**/api/nodes/commands', route => route.fulfill({ json: { commands: [] } }));
   await page.goto('/');
   const t = DICTIONARIES[look.lang];
   await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.subscriptions, exact: true }).click();
   const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: t.tables.openCard('Antigravity') }) });
-  const cell = row.locator('td').filter({ hasText: 'Gemini Models: 10%' });
-  const weekCell = row.locator('td').filter({ hasText: 'Gemini Models: 6%' });
+  const cell = row.locator('td').filter({ hasText: shown[0] });
+  const weekCell = row.locator('td').filter({ hasText: shown[1] });
   await expect(cell).toBeVisible();
   await expect(weekCell).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
-  return { cell, weekCell, errors };
+  return { row, cell, weekCell, errors };
 }
 
 async function openCard(page: Page, look: Look): Promise<Locator> {
@@ -176,6 +189,35 @@ for (const look of LOOKS) {
     }
     expect(errors).toEqual([]);
   });
+}
+
+for (const look of LOOKS) {
+  for (const [week, name] of [[1, 'its week used'], [0.4, 'no window full']] as const) {
+    test(`shows the group its employees wait on in the list and on the card, ${name}, in ${lookName(look)}`, async ({ page }) => {
+      const t = DICTIONARIES[look.lang];
+      const group = 'Claude and GPT models';
+      const held = t.cards.limitUntil(null);
+      const share = `${group}: ${week * 100}%`;
+      /* With a full week the five hours say they have no reading; else they say the group is at its limit. */
+      const first = week === 1 ? `${group}: \u2013` : t.subs.groupShare(group, held);
+      const { row, cell, weekCell, errors } = await opened(page, look, waiting(week), [first, share]);
+      await expect(cell).toHaveText(first);
+      await expect(weekCell.locator('.bar.max')).toHaveCount(week === 1 ? 1 : 0);
+      await expect(row).not.toContainText('Gemini Models');
+      expect(await whole(cell, '.cell-na')).toEqual([]);
+      expect(await whole(weekCell, '.cell-lim')).toEqual([]);
+      const card = await openCard(page, look);
+      const part = card.locator('.part').filter({ has: page.getByRole('heading', { name: t.subs.groupLimits(group) }) });
+      await expect(part.locator('.gauge').first().locator('.g-f b')).toHaveText('\u2013');
+      await expect(part.locator('.gauge').first().locator('.g-s')).toHaveCount(0);
+      await expect(part.locator('.gauge').nth(1).locator('.g-f b')).toHaveText(`${week * 100}%`);
+      await expect(part.locator('.part-note')).toHaveCount(week === 1 ? 0 : 1);
+      await expect(card).toContainText(t.subs.groupShare(group, held));
+      await expect(card).not.toContainText(t.subs.resetUnknown);
+      expect(await whole(card, '.part')).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  }
 }
 
 /* Each number of the card with the unit or word it goes with, as "14 h", "1 online" or "Input 0", that lands on two lines:
