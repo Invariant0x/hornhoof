@@ -134,10 +134,11 @@ function UsedAndReset({ sub, used, at, now }: { sub: SubView; used: number; at: 
   return <Phrase words={t.subs.usedAndReset} values={[share, <ResetWords at={at} now={now} />]} />;
 }
 
-/* One window of the plan's limits in the list: its used share, then when it resets. */
-function LimitLine({ sub, name, limits, now }: { sub: SubView; name: string; limits: Limits | null; now: number }) {
+/* One window of the plan's limits in the list: its used share, then when it resets. held: the plan is at its limit and
+   no window of it shows that, so a window with no share says it, as one of a group does. */
+function LimitLine({ sub, name, limits, now, held }: { sub: SubView; name: string; limits: Limits | null; now: number; held: boolean }) {
   const { w, used, at } = windowUse(limits, name);
-  if (used === null) return <span className="cell-na"><NoShare limits={limits} named={Boolean(w)} /></span>;
+  if (used === null) return held ? <HeldCell group={undefined} /> : <span className="cell-na"><NoShare limits={limits} named={Boolean(w)} /></span>;
   return <span className="cell-lim"><Bar used={used} /><span><bdi><UsedAndReset sub={sub} used={used} at={at} now={now} /></bdi></span></span>;
 }
 
@@ -170,7 +171,7 @@ function HeldCell({ group }: { group: string | undefined }) {
    words that the limit is reached where no window shows it. */
 function WindowCell({ sub, name, limits, group, held, now }: { sub: SubView; name: string; limits: Limits | null; group: string | undefined; held: boolean; now: number }) {
   if (untold(limits, name)) return held ? <HeldCell group={group} /> : null;
-  if (group === undefined) return <LimitLine sub={sub} name={name} limits={limits} now={now} />;
+  if (group === undefined) return <LimitLine sub={sub} name={name} limits={limits} now={now} held={held} />;
   return <GroupLine sub={sub} name={name} limits={limits!} now={now} group={group} held={held} />;
 }
 

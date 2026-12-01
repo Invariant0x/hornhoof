@@ -457,6 +457,15 @@ describe('canonical world formulas (single source of truth)', () => {
     expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [opus, gemini] } }, now)).toEqual({ group: gemini, reached: false, resetsAt: null });
     const proOut = { ...pro, status: 'rejected' as const, windows: week(1, '2026-11-24T10:00:00.000Z') };
     expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [proOut, opus] } }, now)).toEqual({ group: opus, reached: true, resetsAt: '2026-11-23T10:00:00.000Z' });
+    /* Nor is it shown by a group at its limit while another has room, the provider's own one either. */
+    const geminiOut = { ...gemini, status: 'rejected' as const, windows: week(1, '2026-11-25T10:00:00.000Z') };
+    expect(limitState({ ...plan(), limits: { ...plan().limits, groups: [geminiOut, pro] } }, now)).toEqual({ group: pro, reached: false, resetsAt: null });
+
+    /* One on a model of no group goes by the plan's own limits, so it waits on any group at its limit. */
+    for (const model of ['', 'mystery-9']) {
+      expect(limitState(plan('pro-1', model), now)).toEqual({ group: opus, reached: true, resetsAt: '2026-11-23T10:00:00.000Z' });
+      expect(subscriptionFullness(plan('pro-1', model), now)).toEqual({ fullness: 0, exhausted: true, active: true });
+    }
   });
 
   it('says what a plan has used as its card does: the fullest window of the part that speaks for it', () => {
