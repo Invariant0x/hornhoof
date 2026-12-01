@@ -59,12 +59,6 @@ export type PeerUploads = { put(peer: Peer, id: string, body: Readable, length: 
 export type FailedUpload = { machine: string; why: UploadFail; since: string };
 
 
-/* Takes what a machine held when it stopped holding the company's data: only from a machine the app says owes it, one
-   at a time, up to the size the app allows and only whole, into a folder only the keeper and the updater read. Nothing
-   of it is read here: the updater loads it, as data alone, into a database of its own, and the leader's merge reads
-   that. A machine offers the same upload until the leader says it has it: one that was loaded is answered as taken and
-   not taken twice. One whose load failed is refused, with why, until another build takes it once more: what failed to
-   load here fails again here, and each time costs the machine the upload and the leader its disk. */
 /* The chunks as they come, counted, until more than max came: then the upload is refused as larger than it may be. */
 function capped(max: number, count: { size: number; tooLarge: boolean }): (chunks: AsyncIterable<Buffer>) => AsyncGenerator<Buffer> {
   return async function* (chunks: AsyncIterable<Buffer>) {
@@ -79,6 +73,12 @@ function capped(max: number, count: { size: number; tooLarge: boolean }): (chunk
   };
 }
 
+/* Takes what a machine held when it stopped holding the company's data: only from a machine the app says owes it, one
+   at a time, up to the size the app allows and only whole, into a folder only the keeper and the updater read. Nothing
+   of it is read here: the updater loads it, as data alone, into a database of its own, and the leader's merge reads
+   that. A machine offers the same upload until the leader says it has it: one that was loaded is answered as taken and
+   not taken twice. One whose load failed is refused, with why, until another build takes it once more: what failed to
+   load here fails again here, and each time costs the machine the upload and the leader its disk. */
 export class UploadTaker {
   /* An upload is being written now. */
   private taking = false;
