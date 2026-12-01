@@ -4,7 +4,7 @@ import type { Limits, SubView } from '../types';
 import { Bar, percent, Share } from './Bar';
 import { Gauge, Part } from './Cards';
 import { ResetTime, ResetWords, resetDurationAt } from './reset';
-import { MAIN_WINDOWS, readBefore, readingAge, readingTime, windowParts } from './subscription';
+import { MAIN_WINDOWS, readBefore, readingAge, readingTime, windowParts, type LimitWords } from './subscription';
 import { keepUnits } from './units';
 
 /* A window's name whole, in the direction of its own words, with its number and unit in one piece that reads left to right,
@@ -29,19 +29,16 @@ function NoShare({ limits, named }: { limits: Limits | null; named: boolean }) {
   return <span role="img" aria-label={t.subs.noReading} title={t.subs.noReading}>{'\u2013'}</span>;
 }
 
+/* Words about a plan's limit, the exact time it ends in their tooltip, after the plan's owner where a line names one. */
+export function LimitSaid({ said, owner }: { said: LimitWords; owner?: string }) {
+  return <>{owner && `${owner}, `}<span title={said.title}>{said.words}</span></>;
+}
+
 /* How long ago an old reading was taken, its full time in the tooltip. */
-function Age({ at, now }: { at: string; now: number }) {
+export function Age({ at, now }: { at: string; now: number }) {
   const t = useT();
   const { language } = useLanguage();
   return <bdi title={readingTime(t, language, at)}>{keepUnits(readingAge(t, at, now))}</bdi>;
-}
-
-/* What stands under a window's share: how long ago an old share was read, else when the window resets. Where the limits
-   refuse, a window with neither a share nor a reset is one its provider switched off and told nothing of, so nothing
-   stands under it. */
-function under(w: Limits['windows'][number] | undefined, used: number | null, old: string | null, refused: boolean, now: number) {
-  if (!w || (refused && used === null && w.resetsAt === null)) return undefined;
-  return old && used !== null ? <Age at={old} now={now} /> : <ResetTime at={w.resetsAt} now={now} />;
 }
 
 function LimitGauge({ sub, name, limits, now }: { sub: SubView; name: string; limits: Limits | null; now: number }) {
@@ -49,7 +46,26 @@ function LimitGauge({ sub, name, limits, now }: { sub: SubView; name: string; li
   const { w, used, at } = windowUse(limits, name);
   const old = readBefore(sub, at, now);
   const figure = used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>;
-  return <Gauge label={<WindowName name={name} />} figure={figure} unit={used === null ? undefined : t.cards.used} empty={used === null} used={used} sub={under(w, used, old, limits?.status === 'rejected', now)} />;
+  const under = w && (old && used !== null ? <Age at={old} now={now} /> : <ResetTime at={w.resetsAt} now={now} />);
+  return <Gauge label={<WindowName name={name} />} figure={figure} unit={used === null ? undefined : t.cards.used} empty={used === null} used={used} sub={under} />;
+}
+
+/* Whether a window was told of: its share, or when it resets. */
+const told = (w: Limits['windows'][number]) => w.utilization !== null || w.resetsAt !== null;
+
+/* Whether nobody told of a window, so it is shown nowhere (#2339): limits that told of another, or that refuse, say
+   nothing of it. A complete reading without the window says the plan has none, and limits never read keep their dash. */
+function untold(limits: Limits | null, name: string): boolean {
+  if (!limits) return false;
+  const w = limits.windows.find(w => w.name === name);
+  if (w ? told(w) : limits.complete) return false;
+  return limits.status === 'rejected' || limits.windows.some(told);
+}
+
+/* The windows a card draws: five hours, seven days and any other with a share, but none that nobody told of. */
+function shownNames(limits: Limits | null): string[] {
+  const others = (limits?.windows ?? []).filter(w => !MAIN_WINDOWS.includes(w.name) && w.utilization !== null).map(w => w.name);
+  return [...MAIN_WINDOWS, ...others].filter(name => !untold(limits, name));
 }
 
 /* Whether the plan or its group is at its limit with no full window, so no bar of these limits says so. */
@@ -70,8 +86,8 @@ function RefusalNote({ words, limits }: { words: string | null; limits: Limits |
 function Gauges({ sub, limits, now }: { sub: SubView; limits: Limits | null; now: number }) {
   const t = useT();
   const refused = refusal(t, sub, limits, now);
-  const names = [...MAIN_WINDOWS, ...(limits?.windows ?? []).filter(w => !MAIN_WINDOWS.includes(w.name) && w.utilization !== null).map(w => w.name)];
-  return <><RefusalNote words={refused} limits={limits} /><div className="gauges" role="group" aria-label={refused ?? t.subs.limits}>{names.map(name => <LimitGauge key={name} sub={sub} name={name} limits={limits} now={now} />)}</div></>;
+  const names = shownNames(limits);
+  return <><RefusalNote words={refused} limits={limits} />{names.length > 0 && <div className="gauges" role="group" aria-label={refused ?? t.subs.limits}>{names.map(name => <LimitGauge key={name} sub={sub} name={name} limits={limits} now={now} />)}</div>}</>;
 }
 
 /* A group's limits read as the plan's own: its windows, its state, and whether it names every window it has. */
@@ -143,12 +159,26 @@ function GroupLine({ sub, name, limits, now, group, held }: { sub: SubView; name
   return <span className="cell-lim"><Bar used={used} /><span><bdi><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{group}</bdi>, <UsedAndReset sub={sub} used={used} at={at} now={now} />]} /></bdi></span></span>;
 }
 
+/* That the plan or the model group shown is at its limit, in a cell whose window nobody told of. */
+function HeldCell({ group }: { group: string | undefined }) {
+  const t = useT();
+  const words = t.cards.limitUntil(null);
+  return <span className="cell-na"><bdi>{group ? <Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{group}</bdi>, words]} /> : words}</bdi></span>;
+}
+
+/* A window's cell in the list, of the plan or of the model group shown: empty where nobody told of the window, but for the
+   words that the limit is reached where no window shows it. */
+function WindowCell({ sub, name, limits, group, held, now }: { sub: SubView; name: string; limits: Limits | null; group: string | undefined; held: boolean; now: number }) {
+  if (untold(limits, name)) return held ? <HeldCell group={group} /> : null;
+  if (group === undefined) return <LimitLine sub={sub} name={name} limits={limits} now={now} />;
+  return <GroupLine sub={sub} name={name} limits={limits!} now={now} group={group} held={held} />;
+}
+
 export function LimitCell({ sub, name, now }: { sub: SubView; name: string; now: number }) {
   const t = useT();
   if (sub.kind === 'api_key') return <span className="cell-na">{t.subs.noPlanLimits}</span>;
   const { group, reached } = limitState(sub, now);
-  if (!group) return <LimitLine sub={sub} name={name} limits={sub.limits} now={now} />;
-  const limits = groupLimits(group);
-  return <GroupLine sub={sub} name={name} limits={limits} now={now} group={group.name} held={unshown(reached, limits)} />;
+  const limits = group ? groupLimits(group) : sub.limits;
+  return <WindowCell sub={sub} name={name} limits={limits} group={group?.name} held={unshown(reached, limits)} now={now} />;
 }
 

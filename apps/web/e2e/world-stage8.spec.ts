@@ -527,19 +527,21 @@ test.describe('Stage 8 themed map chrome, 6 entity side cards, and on-map Depart
     await expect(page.getByTestId('world-card-level')).not.toContainText('Lv ');
     await expect(page.getByTestId('world-agent-quick-chat')).toHaveCount(0);
 
-    /* 3. Granary / Well -> Subscription card with remaining limit bar matching displayed %, reset time & localized levels. */
+    /* 3. Granary / Well -> Subscription card with the used limit's bar matching its displayed %, reset time & localized levels. */
     const pickedSub = await page.evaluate(() => (window as unknown as { __WORLD_PRODUCT__: DebugHandle }).__WORLD_PRODUCT__.selectBuildingByKind('supply', 0));
     expect(pickedSub).not.toBeNull();
     await expect(card).toHaveAttribute('data-card-kind', 'subscription');
     const remText = (await page.getByTestId('world-sub-remaining').textContent()) ?? '';
     expect(remText).toContain('%');
+    /* The one measure of the list and the plan's card: how much is used. */
+    expect(remText).toContain('использовано');
     const expectedPct = parseInt(remText, 10);
     const fillRatio = await page.getByTestId('world-sub-bar').evaluate(el => {
       const track = el.getBoundingClientRect().width;
       const fill = el.querySelector('i')!.getBoundingClientRect().width;
       return track > 0 ? Math.round((fill / track) * 100) : 0;
     });
-    expectClose(fillRatio, expectedPct, 2, 'subscription remaining bar fill matches remaining %');
+    expectClose(fillRatio, expectedPct, 2, 'subscription bar fill matches the used %');
     await expect(card).toContainText('ур. ');
     await expect(card).not.toContainText('Lv ');
     await expect(page.getByTestId('world-sub-reset')).toBeVisible();

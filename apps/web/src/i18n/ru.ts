@@ -559,7 +559,6 @@ export const ru: Messages = {
       yes: 'Да',
       no: 'Нет',
       pendingMove: num => `Ожидает принятия задача #${num}.`,
-      remaining: 'Осталось лимита',
       resetsAt: 'Пополнение',
       noResetTime: 'Нет ближайшего сброса',
       whoWorksHere: 'Кто работает с этой подписки',
@@ -1108,7 +1107,6 @@ export const ru: Messages = {
     limitUntil: at => `лимит исчерпан${at ? ` до ${at}` : ''}`,
     minutes: n => `${n} мин`, hours: n => `${n} ч`,
     notes: {
-      limit: (at, duration) => `До ${at}, еще ${duration}. До тех пор ее агенты ждут.`,
       limitUnknown: 'Ее агенты ждут, пока лимит обновится.',
       offline: host => host ? `Ожидается подключение подписки на ${host}.` : 'Ожидается подключение подписки.',
       login: (host, owner) => `На ${host}. Войти может только владелец: ${owner}.`,

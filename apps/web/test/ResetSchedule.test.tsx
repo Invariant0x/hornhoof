@@ -138,7 +138,8 @@ describe('relative subscription reset times', () => {
     const resetLine = (text: string) => (_: string, el: Element | null) => !!el?.matches('.g-s > bdi:not([dir])') && el.textContent === text;
     expect(within(screen.getByRole('article', { name: 'Claude, Ivan' })).getByText(resetLine('resets in 3\u00a0days 7\u00a0h'))).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Codex, Ivan' })).getByText(resetLine('resets in 7\u00a0h 5\u00a0min'))).toBeInTheDocument();
-    expect(within(screen.getByRole('article', { name: 'Codex, Ivan' })).getByText(resetLine('Reset time unknown'))).toBeInTheDocument();
+    /* A window told with neither a share nor a reset, beside one that was told, is not shown at all (#2339). */
+    expect(screen.getByRole('article', { name: 'Codex, Ivan' })).not.toHaveTextContent(/5\u00a0hours|5 hours|Reset time unknown/);
     expect(within(screen.getByRole('article', { name: 'Kimi, Ivan' })).getByText(resetLine('resets in less than a minute'))).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Kimi, Ivan' })).getByText(resetLine('Reset time unknown'))).toBeInTheDocument();
   });
