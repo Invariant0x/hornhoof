@@ -61,8 +61,8 @@ oid_of() {
 statement() {
   local from to
   case "$1" in
-    # The database an upload is loaded into, which is there from then on.
-    'CREATE DATABASE hornhoof_uploading_'*)
+    # The database an upload is loaded into, and the working copy a hand-over packs, each there from then on.
+    'CREATE DATABASE hornhoof_uploading_'* | 'CREATE DATABASE hornhoof_handover')
       from=${1#CREATE DATABASE }
       [ ! -f "$(db_file "$from")" ] || return 1
       printf '0' > "$(db_file "$from")" ;;
@@ -278,6 +278,12 @@ case "$1 $2" in
     case " $* " in
       # The password file of a copy's subscription, written in the database's own folder from standard input.
       *' -u postgres '*replica.pgpass*) cat > "$STUB_STATE/passfile" ;;
+      # A dump of the database going into the working copy a hand-over packs, which then has as many migrations.
+      # STUB_HANDOVER_COPY=fail: it does not load.
+      *' -d hornhoof_handover '*)
+        dump=$(cat)
+        [ "${STUB_HANDOVER_COPY:-ok}" != fail ] || { echo 'psql: error: out of disk space' >&2; exit 3; }
+        printf '%s\n' "$dump" | sed -n 's/^-- migrations //p' | tr -d '\n' > "$(db_file hornhoof_handover)" ;;
       # The leader's schema going into the database of a copy. STUB_RESTORE=fail: it does not load.
       *' -1 -v ON_ERROR_STOP=1 '*)
         [ "${STUB_RESTORE:-ok}" = fail ] && { cat > /dev/null; echo 'psql: error: out of disk space' >&2; exit 3; }
@@ -369,6 +375,18 @@ case "$1 $2" in
             ;;
         esac
         case " $* " in
+          # The migrate service run for a hand-over: this build has STUB_BUILD_MIGRATIONS migrations, as many as asked
+          # unless a test says, and brings the working copy to them, or says it waits for its update and writes nothing.
+          *' run --rm --no-deps -T '*' migrate ')
+            want=$(word HORNHOOF_UPLOAD_MIGRATIONS "$@")
+            has=${STUB_BUILD_MIGRATIONS:-$want}
+            if [ "$has" = "$want" ] && [ -f "$(db_file hornhoof_handover)" ]; then
+              printf '%s' "$want" > "$(db_file hornhoof_handover)"
+              echo "The working copy is at the company server's schema: $want migrations."
+            else
+              echo "This build has $has migrations and the company server's schema $want: this machine waits for its update to the company server's build before it gives what it holds."
+              exit 3
+            fi ;;
           *' pull '*)
             printf 'pull with HORNHOOF_VERSION=%s HORNHOOF_APP_REF=%s HORNHOOF_NODE_REF=%s HORNHOOF_UPDATER_REF=%s\n' "${HORNHOOF_VERSION:-}" "${HORNHOOF_APP_REF:-}" "${HORNHOOF_NODE_REF:-}" "${HORNHOOF_UPDATER_REF:-}" >> "$STUB_LOG"
             [ "${STUB_PULL:-ok}" = images ] && { echo "manifest unknown" >&2; exit 1; } ;;

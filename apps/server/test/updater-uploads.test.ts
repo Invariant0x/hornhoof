@@ -116,6 +116,55 @@ describe('the updater and what a machine held when it stopped holding the data',
     expect((await runOnce(server, null)).calls.some(c => c.includes(' TO STDOUT '))).toBe(false);
   });
 
+  /* The company server is at 23 migrations, of the build this machine runs; the machine's database at 20. */
+  const handOver = (s: Stand, id: string, over: object = {}) => {
+    writeFileSync(join(s.control, 'replica.json'), '{}');
+    writeFileSync(join(s.control, 'upload.json'), JSON.stringify({ id, migrations: 23, digest: DIGESTS['0.4.0'], ...over }), { mode: 0o600 });
+  };
+
+  it("packs a working copy that this build's migrations brought to the company server's schema, and keeps the database as it was", async () => {
+    const s = stand(COPY_ENV);
+    const id = randomUUID();
+    handOver(s, id);
+    const r = await runOnce(s, null, COPY);
+    const at = (part: string) => r.calls.findIndex(c => c.includes(part));
+    const made = at('-c CREATE DATABASE hornhoof_handover');
+    const dumped = at('pg_dump -U hornhoof --no-owner --no-privileges --no-publications --no-subscriptions -d hornhoof');
+    const migrated = at('compose run --rm --no-deps -T -e HORNHOOF_UPLOAD_MIGRATIONS=23 migrate');
+    expect([made >= 0, dumped > made, migrated > dumped]).toEqual([true, true, true]);
+    /* Each table is read from the working copy once it is at that schema, and none from the database itself. */
+    const read = r.calls.filter(c => c.includes(' TO STDOUT '));
+    expect(read).toEqual(TABLES.map(table => `docker exec dbcid psql -U hornhoof -d hornhoof_handover -v ON_ERROR_STOP=1 -q -c COPY "${table.split('.')[0]}"."${table.split('.')[1]}" TO STDOUT (FORMAT csv, HEADER true)`));
+    expect(r.calls.indexOf(read[0]!)).toBeGreaterThan(migrated);
+    expect(namesIn(join(s.control, 'uploads', `${id}.tar.gz`))).toEqual(TABLES.map(table => `${table}.csv`));
+    expect(listed(s, 'uploads')).toEqual([`${id}.done`, `${id}.tar.gz`]);
+    /* The database stays at its own schema, and the working copy goes once the upload is made. */
+    expect(readFileSync(join(s.dir, 'migrations'), 'utf8')).toBe('20');
+    expect(existsSync(join(s.dir, 'db-hornhoof_handover'))).toBe(false);
+    expect(r.calls.findLastIndex(c => c.includes('DROP DATABASE IF EXISTS hornhoof_handover'))).toBeGreaterThan(r.calls.indexOf(read.at(-1)!));
+    expect(has(s, 'upload.json')).toBe(false);
+  });
+
+  it("packs nothing, and says why, while this machine runs another build than the company server or its build is of another schema", async () => {
+    const cases: { over?: object; env?: Record<string, string>; said: string }[] = [
+      { over: { digest: DIGESTS['0.4.1'] }, said: 'This machine runs another build than the company server: it waits for its update before it gives what it holds.' },
+      { over: { digest: undefined }, said: 'The company server did not say which build it runs: this machine waits for its update before it gives what it holds.' },
+      { env: { STUB_BUILD_MIGRATIONS: '22' }, said: "This build has 22 migrations and the company server's schema 23: this machine waits for its update to the company server's build before it gives what it holds." },
+      { env: { STUB_HANDOVER_COPY: 'fail' }, said: "The working copy of this machine's database could not be made." },
+    ];
+    for (const c of cases) {
+      const s = stand(COPY_ENV);
+      const id = randomUUID();
+      handOver(s, id, c.over);
+      const r = await runOnce(s, null, { ...COPY, ...c.env });
+      expect(listed(s, 'uploads'), c.said).toEqual([`${id}.failed`]);
+      expect(readFileSync(join(s.control, 'uploads', `${id}.failed`), 'utf8').trim()).toBe(c.said);
+      expect(r.calls.some(call => call.includes(' TO STDOUT ')), c.said).toBe(false);
+      expect(readFileSync(join(s.dir, 'migrations'), 'utf8'), c.said).toBe('20');
+      expect(existsSync(join(s.dir, 'db-hornhoof_handover')), c.said).toBe(false);
+    }
+  });
+
   it('loads an upload as data alone', async () => {
     const s = stand();
     const id = randomUUID();

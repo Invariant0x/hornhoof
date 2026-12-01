@@ -512,6 +512,8 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     await until(() => existsSync(control('request.json')));
     const request = read('request.json');
     expect(request).toMatchObject({ version: '0.19.0', tag: build.tag, digest: 'sha256:app', nodeDigest: 'sha256:node', updaterDigest: 'sha256:updater' });
+    /* The keeper keeps that build, whose digest a machine that gives up what it holds packs it on (#2277). */
+    expect(w.leaderBuild()).toEqual(build);
     expect(existsSync(control('go.json'))).toBe(false);
     /* The updater downloaded it and waits: the keeper says so, and the server gives this machine its turn. */
     writeFileSync(control('status.json'), JSON.stringify({ id: request.id, version: '0.19.0', state: 'running', step: 'wait', log: '', at: '' }));
