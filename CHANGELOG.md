@@ -5,6 +5,13 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.45.19] - 2026-12-01
+
+### Fixed
+
+- The leading server keeps its lease through a slow or stalled database while no other machine could take the lead.
+- Stopping the keeper waits for its last disk write, so nothing is written to its folder after it stops.
+
 ## [0.45.18] - 2026-12-01
 
 ### Fixed
