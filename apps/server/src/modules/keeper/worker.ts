@@ -15,7 +15,7 @@ import type { BundleStore } from '../backups/store.js';
 import { certFacts } from '../network/authority.js';
 import { joinMessage } from '../network/join-proof.js';
 import type { DataMachine, WorkerLink } from '../network/join.js';
-import type { CopyOrder, CopyReport } from './copy.js';
+import { UPLOAD_WHYS, type CopyOrder, type CopyReport } from './copy.js';
 import { renewedMessage, renewMessage } from '../network/renewal.js';
 import { ownAddresses } from './addresses.js';
 import { ageKey } from './age-key.js';
@@ -148,6 +148,8 @@ const Data = z.object({
 const Copy = z.object({
   slot: z.enum(['ok', 'lost', 'missing']).nullable(), leaderSize: z.number().nullable(), migrations: z.number().nullable(),
   old: z.enum(['waiting', 'merged', 'done']).nullable().default(null), upload: z.enum(['waiting', 'received', 'wipe']).nullable().default(null),
+  /* Why the machine owes what it holds; a server of the build before says nothing of it. */
+  uploadWhy: z.enum(UPLOAD_WHYS).optional().catch(undefined),
   lastAttempt: z.number().int().min(1).nullable().default(null),
   /* The leader whose word this is, the slot it made for this machine to join, and how far it applied this machine's log;
      a server of the build before names none of them. */
@@ -566,8 +568,12 @@ export class WorkerKeeper {
     this.noLeaderSince = has || this.opts.updating?.() ? null : (this.noLeaderSince ?? now);
     this.setDoor(has);
     this.aimFront();
-    /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. */
-    if (has && !this.hadLeader) void this.doorWork.then(() => this.readView()).then(() => this.report());
+    /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. It
+       is said, too, so a line from before it came, that no machine of the company answered, does not stand alone. */
+    if (has && !this.hadLeader) {
+      this.opts.log(`The company's server is in reach ${this.sessions.state().path === 'relay' ? 'through hornhoof.org' : 'directly'}.`);
+      void this.doorWork.then(() => this.readView()).then(() => this.report());
+    }
     this.hadLeader = has;
     if (this.renewDue(now)) void this.renew();
     if (this.owed) this.settle(this.owed);

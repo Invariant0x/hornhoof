@@ -1021,10 +1021,14 @@ export type CopyLine =
 
 /* A machine's place in the order of who holds the company's data, why it holds no copy, how its copy does, when it
    stopped holding the data, and, for the machine the server last moved from, until when it ran the server, once its
-   copy is up to date again. Older servers omit that last one. */
+   copy is up to date again. Older servers omit that last one. upload: why the company server could not load what the
+   machine gave back, and since when, while it takes it no more on the build it runs. */
 export type DataView = {
   number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null;
+  upload?: { why: UploadFail; since: string };
 };
+/* Why the company server could not load what a machine gave back. */
+export type UploadFail = 'schema' | 'rows' | 'content' | 'server' | 'other';
 
 /* The question a machine that keeps a copy puts to the CEO when the machine that led stopped answering and the copies
    may lack changes. leader.heard: when it was last heard. copies: each copy that is up, with how far its changes
