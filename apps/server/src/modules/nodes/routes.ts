@@ -113,6 +113,20 @@ const PlanBody = z.object({ subscription: z.uuid() }).strict();
 /* A machine's place by hand: null for none, 'none' to keep it from the server, or the place, from 2. */
 const PriorityBody = z.object({ pin: z.union([z.null(), z.literal('none'), z.number().int().min(2).max(999)]) }).strict();
 
+/* The departments of a machine's card a person sees: those of the ticks given that this person may tick. */
+const ticksShown = (ticks: Map<string, string[]>, machineId: string, tickable: { id: string }[]): string[] =>
+  (ticks.get(machineId) ?? []).filter(dept => tickable.some(d => d.id === dept));
+
+/* One more department goes only to a machine whose owner has it too, or its tick would count for nothing; one ticked
+   already stays as it is, counting or not. */
+async function ownerHasNewTicks(db: Db, companyId: string, machineId: string, chosen: string[] | undefined): Promise<void> {
+  if (chosen === undefined) return;
+  const ticked = (await departmentsOfMachines(db, companyId)).get(machineId) ?? [];
+  if ((await lackedByOwner(db, machineId, chosen.filter(dept => !ticked.includes(dept)))).length) {
+    throw new ApiError(409, 'conflict', "The machine's owner does not see this department. Give them the department or choose another machine.", 'machine_owner_lacks_department');
+  }
+}
+
 const codeUsed = () => new ApiError(410, 'gone', 'This install command was already used or has expired. Get a new one in Hornhoof.', 'code_used');
 const alreadyThere = () => new ApiError(409, 'conflict', 'This machine runs it already.', 'already_on_machine');
 
@@ -423,8 +437,8 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           plans: on(m.id).flatMap(n => (n.subscriptionId && n.provider ? [{ id: n.subscriptionId, provider: n.provider, status: n.status, online: hub.isOnline(nodeIdentity(n.id)) }] : [])),
           folders: machineFolders(hub, on(m.id), cardBuiltin(held !== null, m, serverMachine, own)),
           lendsTests: m.lendsTests,
-          departments: (worksFor.get(m.id) ?? []).filter(dept => tickable.some(d => d.id === dept)),
-          departmentsIdle: (idle.get(m.id) ?? []).filter(dept => tickable.some(d => d.id === dept)),
+          departments: ticksShown(worksFor, m.id, tickable),
+          departmentsIdle: ticksShown(idle, m.id, tickable),
           /* Where the company opens on that machine, and how the machine reaches the server; none without the core. */
           core: m.networkId ? { webPort: m.webPort, path: m.path } : null,
           needsCore: needsCore(m),
@@ -547,17 +561,10 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       /* More room on another person's machine is the CEO's to give; less, anyone who may change the machine gives. */
       if (areaOf(limit) > areaOf(machine.fileStoreLimitBytes) && machine.personId !== me.id && !me.isOwner) throw notCeo();
     }
-    /* A machine works for the departments of the company the person has themselves, and keeps the others it worked for.
-       One more goes only to a machine whose owner has it too, or its tick would count for nothing; one ticked already
-       stays as it is, counting or not. */
+    /* A machine works for the departments of the company the person has themselves, and keeps the others it worked for. */
     const named = chosen === undefined ? [] : (await departmentsListed(db, me)).map(d => d.id);
     if (chosen?.some(dept => !named.includes(dept))) throw new ApiError(403, 'forbidden', 'This department is not one you have.', 'not_your_department');
-    if (chosen !== undefined) {
-      const ticked = (await departmentsOfMachines(db, me.companyId)).get(id) ?? [];
-      if ((await lackedByOwner(db, id, chosen.filter(dept => !ticked.includes(dept)))).length) {
-        throw new ApiError(409, 'conflict', "The machine's owner does not see this department. Give them the department or choose another machine.", 'machine_owner_lacks_department');
-      }
-    }
+    await ownerHasNewTicks(db, me.companyId, id, chosen);
     const [now] = Object.keys({ ...ticks, ...area }).length
       ? await db.update(machines).set({ ...ticks, ...area }).where(eq(machines.id, id)).returning(said)
       : await db.select(said).from(machines).where(eq(machines.id, id));
