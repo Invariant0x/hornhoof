@@ -43,7 +43,7 @@ import { keepSize, KEEP_SIZE_EVERY_MS, SLOTS_EVERY_MS, sweepSlots } from './slot
 import { SyncController, type SyncControllerOptions } from './sync.js';
 import { KEEPER_DIR, reasonOf } from './machine-keys.js';
 import type { LeaseStore, Sql } from './lease-store.js';
-import { TICK_MS, type Clocks } from './lease.js';
+import { TICK_MS, timedOut, type Clocks } from './lease.js';
 import { writeKeeperState, type KeeperState, type Mode } from './state.js';
 import { updaterBusy, updaterRunning } from './updater-status.js';
 
@@ -319,7 +319,8 @@ export class Keeper {
      that cannot be had. */
   private holders: string[] = [];
   /* That list as the last read that went through had it, and when it was asked for, by the clock that never jumps: what
-     a lease kept past its time goes by, since a database that stands still gives no new list. */
+     a lease kept past its time goes by, since a database that stands still gives no new list. None once a read after it
+     failed for anything but its time. */
   private holdersSeen: { list: string[]; asked: number } | null = null;
   /* The way back to leading wants the link's client to run, to take the company's name. */
   private entryTunnel = false;
@@ -571,10 +572,14 @@ export class Keeper {
     return performance.now() >= this.linkPausedUntil;
   }
 
-  /* Reads which other machines hold the data, and keeps what the read said and when it was asked for. */
+  /* Reads which other machines hold the data, and keeps what the read said and when it was asked for. A read the
+     database answers without the list is no slow database: the list read before says nothing for it any more. */
   private async readHolders(others: () => Promise<string[]>): Promise<void> {
     const asked = this.opts.now?.().mono ?? performance.now();
-    const list = await others().catch(() => null);
+    const list = await others().catch((err: unknown) => {
+      if (!timedOut(err)) this.holdersSeen = null;
+      return null;
+    });
     this.holders = list ?? [];
     if (list) this.holdersSeen = { list, asked };
   }

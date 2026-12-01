@@ -475,8 +475,9 @@ async function slowLinkStand(opts: {
   vi.setSystemTime(new Date('2026-11-14T01:14:00.000Z'));
   const state = {
     needed: false, link: 'self' as 'self' | 'silent' | 'blackhole',
-    /* The other machines that hold the data, and whether that can be read. */
-    others: [] as string[], unread: false,
+    /* The other machines that hold the data, and whether that can be read: slow is a read that runs out of its time,
+       true one the database refuses. */
+    others: [] as string[], unread: false as boolean | 'slow',
     /* The database stands still: nothing asked of it is answered in its time. */
     still: false,
   };
@@ -506,7 +507,7 @@ async function slowLinkStand(opts: {
     proofs: {
       needed: async () => (state.still ? unanswered(5000) : state.needed),
       others: async () => {
-        if (state.still) return unanswered(5000);
+        if (state.still || state.unread === 'slow') return unanswered(5000);
         if (state.unread) throw new Error('the database does not answer');
         return state.others;
       },
@@ -812,8 +813,8 @@ describe('keeping the lease while the database stands still', () => {
     const { keeper, state, fences } = await silentRelay([B, D]);
     state.link = 'self';
     await vi.advanceTimersByTimeAsync(5000);
-    /* The list cannot be read for a while, though renewals commit: the one read before still says who may lead. */
-    state.unread = true;
+    /* The list cannot be read in its time for a while, though renewals commit: the one read before still says who may lead. */
+    state.unread = 'slow';
     await vi.advanceTimersByTimeAsync(40_000);
     state.still = true;
     await vi.advanceTimersByTimeAsync(3 * LEASE_MS);
@@ -822,12 +823,34 @@ describe('keeping the lease while the database stands still', () => {
     state.still = false;
     state.unread = false;
     await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
-    state.unread = true;
+    state.unread = 'slow';
     await vi.advanceTimersByTimeAsync(70_000);
     expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
     state.still = true;
     await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
     expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  it('keeps it by no list read before one the database refused, though renewals commit since', async () => {
+    const { keeper, state, fences } = await silentRelay([B, D]);
+    state.link = 'self';
+    await vi.advanceTimersByTimeAsync(5000);
+    /* The database answers, but not with the list: that is no slow database, and a machine may join that no list names. */
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
+  });
+
+  it('ends a lease it keeps once the database answers again, though not with the list, so nothing renews it', async () => {
+    const { keeper, state, fences } = await stillWithOthers('blackhole');
+    /* No proof but the others' word, and no list to ask them by: the lease ends as it would have, and is not kept on. */
+    state.still = false;
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
   });
 
   const mayLead: [string, Says][] = [

@@ -303,7 +303,8 @@ export class LeaseHolder {
     this.held = null;
     this.opts.log(`The lease ended (${why}): ${ENDED}.`);
     this.opts.onEnd?.();
-    /* A fence that cannot be written ends nothing early, and nothing late either: the lease it would end has lapsed. */
+    /* A fence that cannot be written ends nothing early. A renewal on its way may still land after it, a kept one on a
+       lease that lapsed too, and then stands no longer than its proof gives an ordinary renewal. */
     await lease.fence().catch((err: unknown) => {
       if (isDiskFull(err)) this.diskFull = true;
     });
