@@ -376,7 +376,21 @@ describe('a reading call', () => {
     git(seed, 'add', '.');
     git(seed, 'commit', '-q', '-m', 'change');
     git(seed, 'push', '-q', 'origin', 'task-7');
-    return { url: `file://${bare}`, base, head: git(seed, 'rev-parse', 'HEAD') };
+    const head = git(seed, 'rev-parse', 'HEAD');
+    /* A branch that changes a folder whose name reads as a pattern, and one with no history in common with main. */
+    git(seed, 'checkout', '-q', '-b', 'task-8', 'main');
+    put('web/[slug]/page.ts', 'export {};\n');
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-q', '-m', 'slug');
+    git(seed, 'push', '-q', 'origin', 'task-8');
+    git(seed, 'checkout', '-q', '--orphan', 'task-9');
+    git(seed, 'rm', '-q', '-r', '--cached', '.');
+    for (const path of ['web/app.ts', 'docs/guide.md', 'api/server.ts', 'web/[slug]/page.ts']) rmSync(join(seed, path), { force: true });
+    put('notes/a.md', 'a\n');
+    git(seed, 'add', 'README.md', 'notes');
+    git(seed, 'commit', '-q', '-m', 'apart');
+    git(seed, 'push', '-q', 'origin', 'task-9');
+    return { url: `file://${bare}`, base, head };
   }
 
   const files = (path: string): string[] =>
@@ -404,5 +418,27 @@ describe('a reading call', () => {
     expect(whole!.files).toEqual(['README.md', 'api/routes/new.ts', 'api/server.ts', 'docs/guide.md', 'web/app.ts']);
     expect(light!.bytes).toBeLessThan(whole!.bytes - 300_000);
     expect(readdirSync(join(dir, 'work', 'calls'))).toEqual([]);
+  });
+
+  it('narrows to a folder whose name reads as a pattern, holds every file where what its branch changed cannot be told, and prepares no browser', async () => {
+    const host = foldered(), { dir, quiet } = node(), { adapter } = program();
+    const looked: string[][] = [];
+    let browsers = 0;
+    const reading: ProviderAdapter = {
+      ...adapter,
+      oneCall: async input => {
+        looked.push(files(join(input.workDir, 'shop')));
+        return { ok: true, sessionId: null, result: 'done', output: '', error: null, limits: null };
+      },
+    };
+    const options = { ...quiet, prepareRepoBrowser: async () => void (browsers += 1) };
+    const job = (id: string, branch: string, read = true) => call(id, host.url, { workspace: { key: id, repo: { url: host.url, branch, token: '' }, ...(read ? { read: true } : {}) } });
+    expect(await runJob(reading, job('call-1', 'task-8'), dir, options)).toMatchObject({ ok: true });
+    expect(await runJob(reading, job('call-2', 'task-9'), dir, options)).toMatchObject({ ok: true });
+    expect(looked).toEqual([['README.md', 'web/[slug]/page.ts', 'web/app.ts'], ['README.md', 'notes/a.md']]);
+    expect(browsers).toBe(0);
+    /* A call that may run the repository's tests gets its browser, as before. */
+    expect(await runJob(reading, job('call-3', 'task-7', false), dir, options)).toMatchObject({ ok: true });
+    expect(browsers).toBe(1);
   });
 });

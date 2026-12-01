@@ -1408,6 +1408,7 @@ export const ru: Messages = {
     departments: 'Отделы',
     departmentsNote: 'Файлы их задач хранятся здесь в первую очередь, а ходы их сотрудников идут сюда на ноды их планов.',
     departmentLabel: (host, department) => `${host} работает на отдел ${department}`,
+    departmentIdle: department => `${department}: здесь не действует, владелец машины не видит этот отдел. Дайте ему отдел или выберите другую машину.`,
     /* A list of names, not a count: one department is named alone, any more, 21 too, together. */
     withoutMachine: (n, names) =>
       n === 1
@@ -3208,6 +3209,7 @@ export const ru: Messages = {
     decision_not_allowed: 'Это решение принимают хозяин или люди его отдела, CEO или его заместитель.',
     owner_ceo_only: 'Хозяина отдела назначают только CEO или его заместитель.',
     owner_no_access: 'Хозяином отдела может быть только действующий человек с доступом к этому отделу. Сначала дайте ему доступ.',
+    machine_owner_lacks_department: 'Владелец машины не видит этот отдел. Дайте ему отдел или выберите другую машину.',
     owner_on_department: 'У продукта нет своего хозяина и своих правил: он идет по правилам отдела, в котором находится.',
     policy_not_allowed: 'Правила одобрения могут менять люди, которые ведут отдел, CEO и его заместитель.',
     policy_invalid: 'Выберите один из трех способов. Для способа «Без одобрения в пределах лимитов» нужен лимит от 0.',

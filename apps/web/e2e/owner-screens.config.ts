@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The screens a person who runs a department keeps, Subscriptions & API and the department's approvals, in all three
    engines, on prepared browser executables and a Vite server of this checkout: Design's rules on each, and the heights of
@@ -17,6 +18,7 @@ export default defineConfig({
   outputDir: 'results/owner-screens',
   globalTeardown: './owner-screens-sizes.ts',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',
   timeout: 0,

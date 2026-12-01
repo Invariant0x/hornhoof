@@ -3,7 +3,7 @@ import type { Db } from '../db/client.js';
 import { departments, teams } from '../db/schema.js';
 import { idOnly, only } from '../db/selections.js';
 import { ApiError } from '../errors.js';
-import { accessOf, type Access } from './access.js';
+import { accessOf, listsDepartment, type Access } from './access.js';
 import { actsAsCeo } from './decisions.js';
 import type { Person } from './session.js';
 
@@ -27,6 +27,13 @@ export async function departmentsHad(db: Pick<Db, 'select'>, me: Pick<Person, 'i
     products: all.filter(p => p.parentId === d.id).map(p => p.id),
     teams: groups.filter(t => t.departmentId === d.id).map(t => t.id),
   }));
+}
+
+/* The top-level departments the person has themselves, not only through a team or a product of one: the ones they may
+   give a machine to work for, and the only ones a tick of a machine of theirs counts for (departments/machines.ts). */
+export async function departmentsListed(db: Pick<Db, 'select'>, me: Pick<Person, 'id' | 'companyId' | 'scopeKind'>): Promise<DepartmentRow[]> {
+  const access = await accessOf(db, me);
+  return (await departmentsHad(db, me)).filter(d => listsDepartment(access, d.id));
 }
 
 /* A top-level department of the person's company that is theirs: 404 for one that is not there, 403 for another one's. */
