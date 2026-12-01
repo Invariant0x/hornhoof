@@ -101,10 +101,23 @@ export type FolderOps = {
   chmod(path: string, mode: number): void;
 };
 
-/* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. */
-function chownTree(path: string, uid: number, gid: number): void {
-  lchownSync(path, uid, gid);
-  if (lstatSync(path).isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid);
+/* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. Nor does a file of more
+   than one name go to anyone but root: another name of it may be outside the folder, as the node's stored dependencies
+   are, which worktrees take by hard links, read-only and the node's (#2332). Handed over, they would be the agent's to
+   change for every worktree and test part that takes them. To root such a file goes only where takesEntry says. */
+export function chownTree(path: string, uid: number, gid: number, lchown: (path: string, uid: number, gid: number) => void = lchownSync, from = lstatSync(path).uid): void {
+  const stat = lstatSync(path);
+  if (!takesEntry(stat, uid, from)) return;
+  lchown(path, uid, gid);
+  if (stat.isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid, lchown, from);
+}
+
+/* Whether a tree handed over takes this entry, from: the tree's owner before. A file of more than one name, another of which
+   may be outside the tree, goes to root only where it is that owner's own, so the tree keeps no file the owner before may
+   still change; another user's file the owner before gave a name in it stays that user's (#2332). To anyone but root it
+   never goes. */
+export function takesEntry(stat: { isDirectory(): boolean; nlink: number; uid: number }, uid: number, from: number): boolean {
+  return stat.isDirectory() || stat.nlink <= 1 || (uid === 0 && stat.uid === from);
 }
 
 const REAL_OPS: FolderOps = {

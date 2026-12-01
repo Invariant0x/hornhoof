@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import WebSocket from 'ws';
 import type { Db } from '../src/db/client.js';
 import { confirmCommits, NotConfirmed } from '../src/db/confirm.js';
-import { agentEvents, agents, jobs, machines, people } from '../src/db/schema.js';
+import { agentEvents, agents, jobs } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
 import { listed } from '../src/db/sources.js';
 import { ApiError } from '../src/errors.js';
@@ -15,6 +15,7 @@ import { passing } from '../src/modules/nodes/numbered.js';
 import { FakePgClient } from './fake-pg-client.js';
 import { as, connectNode, listen, setLease, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 import { prepareSharedDatabase } from './helpers-db.js';
+import { otherMachine } from './builtin.js';
 
 await prepareSharedDatabase();
 
@@ -31,7 +32,7 @@ async function nextRun(node: FakeNode): Promise<{ jobId: string }> {
 
 /* The built-in node connected and greeted, numbering its messages within a stream unless the test says otherwise. */
 async function live(stream: string | null = randomUUID()) {
-  const { app, db } = await testApp({ NODE_KEY });
+  const { app, db } = await testApp({ NODE_KEY, TUNNEL_HOST: 'localhost' });
   const url = await listen(app);
   const ceo = await setUpCompany(app);
   /* running: the turns the node says it still runs, as one that comes back in the middle of them does. */
@@ -65,7 +66,7 @@ const jobOf = async (db: Db, id: string) => (await db.select().from(jobs).where(
 describe("each machine's built-in node", () => {
   it("keeps each built-in node's jobs apart", async () => {
     const c = await live(null);
-    const other = await connectNode(c.url, keyOf(B));
+    const other = await connectNode(c.url, keyOf(B), { headers: await otherMachine(c.db, B) });
     onTestFinished(() => other.close());
     other.send(hello());
     await until(() => c.app.ctx.hub.builtins().length === 2);
@@ -88,9 +89,10 @@ describe("each machine's built-in node", () => {
   it('keeps a turn across a planned switch', async () => {
     /* This server leads on machine B now. The turn went out on machine A, which led before and whose built-in node
        still runs it. */
-    const { app, db } = await testApp({ NODE_KEY, HORNHOOF_MACHINE_ID: B });
+    const { app, db } = await testApp({ NODE_KEY, TUNNEL_HOST: 'localhost', HORNHOOF_MACHINE_ID: B });
     const url = await listen(app);
     const ceo = await setUpCompany(app);
+    const overItsLink = { headers: await otherMachine(db, A) };
     const own = await connectNode(url, keyOf(B));
     onTestFinished(() => own.close());
     own.send(hello());
@@ -99,7 +101,7 @@ describe("each machine's built-in node", () => {
     const { jobId } = await nextRun(own);
     await db.update(jobs).set({ builtinMachine: A }).where(eq(jobs.id, jobId));
     /* Its node reaches the new leader and says it still runs the turn. */
-    const old = await connectNode(url, keyOf(A));
+    const old = await connectNode(url, keyOf(A), overItsLink);
     onTestFinished(() => old.close());
     old.send(hello([jobId]));
     await until(() => app.ctx.hub.builtins().length === 2);
@@ -117,10 +119,8 @@ describe("each machine's built-in node", () => {
   it("keeps an agent on its machine's built-in node", async () => {
     const c = await live(null);
     /* Machine B is the company owner's: an API key's turn goes to another machine's node only while its owner, active,
-       sees the whole company (builtin-key-holder.test.ts). */
-    const [owner] = await c.db.select().from(people).where(eq(people.isOwner, true));
-    await c.db.insert(machines).values({ companyId: owner!.companyId, personId: owner!.id, machineKey: 'b-machine-key', hostname: 'b-host', role: 'data', networkId: B });
-    const other = await connectNode(c.url, keyOf(B));
+       sees the whole company (builtin-key-holder.test.ts). otherMachine writes it down as the owner's. */
+    const other = await connectNode(c.url, keyOf(B), { headers: await otherMachine(c.db, B) });
     other.send(hello());
     await until(() => c.app.ctx.hub.builtins().length === 2);
     const [orchestrator] = await c.db.select().from(agents).where(eq(agents.kind, 'orchestrator'));

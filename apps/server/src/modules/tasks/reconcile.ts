@@ -14,6 +14,7 @@ import { lastMove } from './events.js';
 import { checkSignInFailures, sendWaitingFailureAlarms } from './failures.js';
 import { askOfRunningTurns, moveStalledQueues } from './orphan-turns.js';
 import { checkSilentTurns } from './silent.js';
+import { checkUnenteredTurns } from './unentered-turns.js';
 import { closeUnendedCancels, wakeAll } from './wake.js';
 import { settleFallbacks } from '../subscriptions/fallback.js';
 
@@ -102,7 +103,8 @@ async function wakeMissing(ctx: Ctx, now: Date): Promise<void> {
 const reconciling = new WeakSet<Ctx>();
 
 /* Recover turns lost when a machine went away, no longer runs them, never reported the end Stop asked for, or a task move did
-   not wake its holder, and tell Operations of a program its queue waits behind. */
+   not wake its holder; say again the words of a turn that never went into its silent program; and tell Operations of a
+   program its queue waits behind. */
 export async function reconcile(ctx: Ctx, now = new Date()): Promise<void> {
   if (reconciling.has(ctx)) return;
   reconciling.add(ctx);
@@ -113,6 +115,7 @@ export async function reconcile(ctx: Ctx, now = new Date()): Promise<void> {
     await closeUnendedCancels(ctx, now);
     await moveStalledQueues(ctx, now);
     await wakeMissing(ctx, now);
+    await checkUnenteredTurns(ctx, now);
     await checkSilentTurns(ctx, now);
     await checkSignInFailures(ctx, now);
     await sendWaitingFailureAlarms(ctx);
