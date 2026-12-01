@@ -451,9 +451,9 @@ describe("an agent's worktree", () => {
     const [inA, inB, inStore] = await Promise.all([stat(ready(a)), stat(ready(b)), stat(kept)]);
     expect([inA.ino, inB.ino]).toEqual([inStore.ino, inStore.ino]);
     expect(inA.mode & 0o222).toBe(0);
-    /* The folders are the agent's; the stored files stay the node's. */
-    expect(ids.chowned.filter(path => path.endsWith('/node_modules')).length).toBeGreaterThanOrEqual(2);
-    expect(ids.chowned.filter(path => path.endsWith('/node_modules/ready'))).toEqual([]);
+    /* The folders are the agent's; the stored files stay the node's, which took them when it stored them. */
+    expect(ids.chowned.filter(path => path.endsWith('/node_modules') && !path.includes('/payload/')).length).toBeGreaterThanOrEqual(2);
+    expect(ids.chowned.filter(path => path.endsWith('/node_modules/ready') && !path.includes('/payload/'))).toEqual([]);
     await expect(writeFile(ready(a), 'spoiled')).rejects.toMatchObject({ code: 'EACCES' });
     await rm(ready(a));
     await writeFile(ready(a), 'changed by the agent');

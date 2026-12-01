@@ -648,7 +648,7 @@ function forBuildHere(remote: HarnessRemote, elsewhere: AbortController): Harnes
    node's and read-only, so it cannot change them for the next worktree or part. Where the node is the agent's own user it
    could, and the worktree gets copies of its own, as it does where the manifest shares nothing by links or a link cannot be
    made. */
-export const ownDependencies = (tree: Pick<Worktree, 'owner'>, uid = process.getuid?.()): boolean => uid === undefined || uid === tree.owner.uid;
+export const ownDependencies = (tree: Pick<Worktree, 'owner'>, uid: number | undefined): boolean => uid === undefined || uid === tree.owner.uid;
 
 /* They are built or taken in a folder of the node's own, which goes to the worktree's owner only once they are all there, and
    the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into. */
@@ -673,7 +673,7 @@ async function placeInWorktree(description: EnvironmentDescription, tree: Worktr
   let handed: string[] | null = null;
   try {
     await privateCacheRoot(join(options.dir, 'cache')); remove(root); prepareFolder(root, null); chmodSync(root, 0o755);
-    const { entry } = await takeOrBuild(description, signal, options, contextFor, ownDependencies(tree));
+    const { entry } = await takeOrBuild(description, signal, options, contextFor, ownDependencies(tree, process.getuid?.()));
     const roots = entry ? (entry.ready ?? await readReady(entry, { cacheRoot: join(options.dir, 'cache'), deadline, signal, log: () => {} })).roots : [];
     await fsChown(staging, tree.owner.uid, tree.owner.gid); handed = roots;
     for (const path of roots) {
