@@ -215,11 +215,15 @@ export class LeaseProofs {
   /* When every other machine that holds the data last said it follows this keeper's term, by the oldest of their
      newest answers: each heard this keeper lead no earlier than that, so none takes the server within a lease from
      there. Whether the relay answers makes no difference to it. A machine whose newest beat, its own or an answer, says
-     anything else has taken its word back. */
+     anything else has taken its word back. The copy the relay's record names is one of them, listed or not: the record
+     lets it take over even when it was revoked while the relay could not be told, so this proof never asks less than
+     the copy's own. */
   private everyHolderProof(): Clocks | null {
     const term = this.opts.term();
     const latest = this.opts.beats.all();
-    return oldestOfAll(this.opts.others().map(id => (follows(latest.get(id) ?? null, term) ? copyFollows(this.opts.beats.answer(id), term) : null)));
+    const named = this.opts.b();
+    const holders = new Set([...this.opts.others(), ...(named ? [named] : [])]);
+    return oldestOfAll([...holders].map(id => (follows(latest.get(id) ?? null, term) ? copyFollows(this.opts.beats.answer(id), term) : null)));
   }
 
   private vouched(): Clocks | null {

@@ -111,6 +111,8 @@ describe('the proofs a leader keeps its lease by', () => {
     const otherwise: Beat['stance'][] = [
       { kind: 'follow', term: { ...TERM, number: 6 } }, { kind: 'follow', term: null }, { kind: 'attempting' },
       { kind: 'idle', term: TERM }, { kind: 'handing', to: A }, { kind: 'lead', term: TERM, lease: 'normal', sync: null, until: 0 },
+      /* The same number of another machine's term, or of another split, is another term. */
+      { kind: 'follow', term: { ...TERM, machine: C } }, { kind: 'follow', term: { ...TERM, split: !TERM.split } },
     ];
     for (const stance of otherwise) {
       p.answer(C, stance, 1300);
@@ -133,6 +135,19 @@ describe('the proofs a leader keeps its lease by', () => {
     p.said.others = [B, C];
     p.said.term = null;
     expect(p.it.proof()).toBeNull();
+  });
+
+  it('asks the copy the relay names too, though the list of machines that hold the data has it no more', () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* B, revoked while the relay could not change its record, is still the copy it names, and the record lets it take
+       over: the others following prove nothing while it is silent. */
+    p.said.b = B;
+    p.said.others = [C];
+    p.answer(C, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    p.answer(B, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(950));
   });
 
   it('writes no missing-proof line while every other machine that holds the data vouches each second', async () => {
