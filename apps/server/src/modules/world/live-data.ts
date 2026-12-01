@@ -261,10 +261,9 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
 
   /* Subscriptions & remaining limits fullness. */
   const liveSubscriptions: WorldLiveSubscription[] = subRows.map(s => {
-    const full = subscriptionFullness(
-      { status: s.status, limits: s.limits, limitsUpdatedAt: s.limitsUpdatedAt },
-      now,
-    );
+    /* Whose models the plan's limit is read by, where it keeps them by model group. */
+    const plan = { ...s, agents: agentRows.filter(a => a.subscriptionId === s.id) };
+    const full = subscriptionFullness(plan, now);
     return {
       id: s.id,
       label: s.label,
@@ -274,7 +273,7 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
       fullness: full.fullness,
       exhausted: full.exhausted,
       active: full.active,
-      resetsAt: nextSubscriptionResetAt(s.limits, s.limitsUpdatedAt, now),
+      resetsAt: nextSubscriptionResetAt(plan, now),
     };
   });
   const subById = new Map(liveSubscriptions.map(s => [s.id, s]));

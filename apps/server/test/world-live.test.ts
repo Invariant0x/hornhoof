@@ -396,6 +396,32 @@ describe('Stage 4 live read-only world API and God\'s Word relocation', () => {
     expect(g2.celebrating).toBe(true);
   });
 
+  it("speaks on the map for the model group a plan's employees run on, as the list and the card do (#2339)", async () => {
+    const { app, db } = await testApp();
+    const ceo = await setUpCompany(app);
+    await db.update(companies).set({ theme: 'egypt' });
+    const [company] = await db.select().from(companies);
+    const [owner] = await db.select().from(people);
+    /* Made-up numbers: Gemini barely used, the Claude and GPT group at the end of its week. */
+    const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const gemini = { name: 'Gemini Models', about: 'Models within this group: Gemini Flash, Gemini Pro', status: 'allowed' as const, windows: [{ name: 'five_hour', utilization: 0.01, resetsAt: at(4) }, { name: 'seven_day', utilization: 0.04, resetsAt: at(160) }], complete: true };
+    const week = at(28);
+    const others = { name: 'Claude and GPT models', about: 'Models within this group: Claude Opus, Claude Sonnet, GPT-OSS', status: 'rejected' as const, windows: [{ name: 'five_hour', utilization: null, resetsAt: null }, { name: 'seven_day', utilization: 1, resetsAt: week }], complete: true };
+    const [plan] = await db.insert(subscriptions).values({
+      companyId: company!.id, provider: 'antigravity', kind: 'personal', label: 'Antigravity', ownerPersonId: owner!.id, status: 'ready',
+      limits: { status: 'rejected', windows: others.windows, complete: true, groups: [gemini, others] }, limitsUpdatedAt: new Date(),
+    }).returning();
+    const shown = async (model: string) => {
+      await db.update(agents).set({ subscriptionId: plan!.id, model }).where(eq(agents.kind, 'orchestrator'));
+      const state = (await app.inject({ url: '/api/world/state', ...as(ceo) })).json();
+      const { fullness, exhausted, resetsAt } = state.subscriptions.find((s: { id: string }) => s.id === plan!.id);
+      return { fullness, exhausted, resetsAt };
+    };
+
+    expect(await shown('claude-sonnet-5-5')).toEqual({ fullness: 0, exhausted: true, resetsAt: week });
+    expect(await shown('gemini-4-argon')).toEqual({ fullness: 0.96, exhausted: false, resetsAt: gemini.windows[0]!.resetsAt });
+  });
+
   it('creates real small relocation tasks for department/agent/orchestrator and moves coordinates ONLY when accepted, staying on cancel', async () => {
     const { app, db } = await testApp();
     const ceo = await setUpCompany(app);

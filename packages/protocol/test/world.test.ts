@@ -415,29 +415,35 @@ describe('canonical world formulas (single source of truth)', () => {
     ).toBe('idle');
   });
 
-  it('extracts earliest future subscription reset timestamp across windows and groups', () => {
+  it('extracts the earliest future reset of the part of a plan that its employees run on, and the end of its limit', () => {
     const now = Date.parse('2026-11-22T10:00:00.000Z');
-    const updated = '2026-11-22T09:58:00.000Z';
-    expect(
-      nextSubscriptionResetAt(
-        {
-          status: 'allowed',
-          windows: [
-            { name: 'five_hour', utilization: 0.7, resetsAt: '2026-11-22T14:00:00.000Z' },
-            { name: 'seven_day', utilization: 0.3, resetsAt: '2026-11-26T10:00:00.000Z' },
-          ],
-          groups: [
-            {
-              name: 'opus',
-              status: 'allowed',
-              windows: [{ name: 'five_hour', utilization: 0.9, resetsAt: '2026-11-22T12:30:00.000Z' }],
-            },
-          ],
-        },
-        updated,
-        now,
-      ),
-    ).toBe('2026-11-22T12:30:00.000Z');
-    expect(nextSubscriptionResetAt(null, null, now)).toBeNull();
+    const limitsUpdatedAt = '2026-11-22T09:58:00.000Z';
+    const windows = [
+      { name: 'five_hour', utilization: 0.7, resetsAt: '2026-11-22T14:00:00.000Z' },
+      { name: 'seven_day', utilization: 0.3, resetsAt: '2026-11-26T10:00:00.000Z' },
+    ];
+    expect(nextSubscriptionResetAt({ limits: { status: 'allowed', windows }, limitsUpdatedAt }, now)).toBe('2026-11-22T14:00:00.000Z');
+    /* At its limit it says when the limit ends, as the plan's card does: the last of the full windows. */
+    const full = [{ ...windows[0]! }, { ...windows[1]!, utilization: 1 }];
+    expect(nextSubscriptionResetAt({ limits: { status: 'rejected', windows: full }, limitsUpdatedAt }, now)).toBe('2026-11-26T10:00:00.000Z');
+    expect(nextSubscriptionResetAt({ limits: null, limitsUpdatedAt: null }, now)).toBeNull();
+  });
+
+  it("measures a plan with model groups by the group its employees run on", () => {
+    const now = Date.parse('2026-11-22T10:00:00.000Z');
+    const week = (utilization: number, resetsAt: string) => [{ name: 'seven_day', utilization, resetsAt }];
+    const opus = { name: 'opus', status: 'rejected' as const, windows: week(1, '2026-11-23T10:00:00.000Z') };
+    const pro = { name: 'pro', status: 'allowed' as const, windows: week(0.2, '2026-11-24T10:00:00.000Z') };
+    const plan = (...models: string[]) => ({
+      status: 'ready',
+      provider: 'antigravity' as const,
+      agents: models.map(model => ({ model })),
+      limits: { status: 'rejected' as const, windows: opus.windows, groups: [pro, opus] },
+      limitsUpdatedAt: '2026-11-22T09:58:00.000Z',
+    });
+    expect(subscriptionFullness(plan('pro-1'), now)).toEqual({ fullness: 0.8, exhausted: false, active: true });
+    expect(nextSubscriptionResetAt(plan('pro-1'), now)).toBe('2026-11-24T10:00:00.000Z');
+    expect(subscriptionFullness(plan('pro-1', 'opus-1'), now)).toEqual({ fullness: 0, exhausted: true, active: true });
+    expect(nextSubscriptionResetAt(plan('pro-1', 'opus-1'), now)).toBe('2026-11-23T10:00:00.000Z');
   });
 });

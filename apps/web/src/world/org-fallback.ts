@@ -61,10 +61,9 @@ export function snapshotFromOrg(org: Org): WorldLiveSnapshot {
   const subscriptions: WorldLiveSubscription[] = [];
   const orchSub = org.orchestrator?.subscription ?? null;
   if (orchSub) {
-    const full = subscriptionFullness(
-      { status: orchSub.status, limits: orchSub.limits, limitsUpdatedAt: orchSub.limitsUpdatedAt ?? null },
-      now,
-    );
+    /* The orchestrator is the one employee on the plan known here, so its limit is read by his model. */
+    const plan = { ...orchSub, limitsUpdatedAt: orchSub.limitsUpdatedAt ?? null, agents: [org.orchestrator!] };
+    const full = subscriptionFullness(plan, now);
     subscriptions.push({
       id: orchSub.id,
       label: orchSub.label,
@@ -74,7 +73,7 @@ export function snapshotFromOrg(org: Org): WorldLiveSnapshot {
       fullness: full.fullness,
       exhausted: full.exhausted,
       active: full.active,
-      resetsAt: nextSubscriptionResetAt(orchSub.limits, orchSub.limitsUpdatedAt ?? null, now),
+      resetsAt: nextSubscriptionResetAt(plan, now),
     });
   } else if (org.orchestrator?.planned) {
     subscriptions.push({
