@@ -75,12 +75,14 @@ export type KeeperOptions = {
   beatEveryMs?: number;
   /* What its lease goes by once another machine holds a copy that finished: a lease is then renewed only on a proof,
      and taken only on its copy's promise or through the relay's window. needed: whether another machine holds such a
-     copy. probe: a request through the company's link for who answers there. ownTerm: the term this machine's
+     copy. others: the network ids of every other machine that may come to lead, whose word all together renews a
+     lease too. probe: a request through the company's link for who answers there. ownTerm: the term this machine's
      database stands under. poll: one look at the company's name and the relay's health. follow: writes down whom this
      machine follows from here on, and ends the keeper, which starts again as one that follows. Without it the keeper
      leads as a machine that keeps the data alone does. */
   proofs?: {
     needed: () => Promise<boolean>;
+    others: () => Promise<string[]>;
     probe: (nonce: string, link: OwnLink | null) => Promise<{ machine: string; nonce: string } | null>;
     ownTerm: () => Promise<Term | null>;
     poll: (link: OwnLink) => Promise<Poll>;
@@ -309,6 +311,8 @@ export class Keeper {
   private readonly reentry: Reentry | null;
   /* Whether another machine holds a copy that finished, as last read; null before the first read. */
   private neededNow: boolean | null;
+  /* The other machines that hold the data, as last read. */
+  private holders: string[] = [];
   /* The way back to leading wants the link's client to run, to take the company's name. */
   private entryTunnel = false;
   /* The generation of the company's name at which this keeper's own client last held it. */
@@ -342,6 +346,8 @@ export class Keeper {
   private doors: http.Server[] = [];
   /* A word that cannot be written is said once in the log, not once a second. */
   private wordFails = false;
+  /* What takes the uploads of machines that stopped holding the data, once the peer link is up. */
+  private uploadTaker: UploadTaker | null = null;
   private readonly listener: LinkListener;
   private tunnel: TunnelKeeper | null = null;
   /* What keeper.json says the listener holds. Null until the first read of the link. */
@@ -399,7 +405,7 @@ export class Keeper {
     const { proofs } = opts;
     this.neededNow = proofs ? null : false;
     this.leaseProofs = proofs
-      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), now: opts.now, everyMs: proofs.everyMs })
+      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs })
       : null;
     this.reentry = proofs
       ? new Reentry({
@@ -475,6 +481,7 @@ export class Keeper {
           found: () => hostFound(opts.config.controlDir),
           ownerKey: opts.config.ownerKey,
           backups: () => (this.backups ? { ageKey: this.backups.ageRecipient(), heldBackups: this.backups.reported() } : null),
+          controlDir: opts.config.controlDir,
         })
       : null;
     /* The server's own keeper takes its app's word while it holds no key of its owner: the database is its own. */
@@ -554,16 +561,18 @@ export class Keeper {
     return performance.now() >= this.linkPausedUntil;
   }
 
-  /* Whether another machine holds a copy that finished, read anew; an answer that cannot be had keeps the last one. */
+  /* Which other machines hold the data, and whether one of them holds a copy that finished, read anew. A list that
+     cannot be had is empty, so nothing is proved by it; whether a proof is needed keeps the last answer. */
   private async readNeeded(): Promise<void> {
     const { proofs } = this.opts;
     if (!proofs) return;
+    this.holders = await proofs.others().catch(() => []);
     const needed = await proofs.needed().catch(() => null);
     if (needed === null) return;
     const began = needed && this.neededNow === false;
     this.neededNow = needed;
     if (!began) return;
-    this.opts.log('Another machine holds a copy of the data: this machine leads only while hornhoof.org or that copy vouches for it.');
+    this.opts.log('Another machine holds a copy of the data: this machine leads only while hornhoof.org, that copy or every machine that holds the data vouches for it.');
     if (this.holder.standing()) this.leaseProofs!.begin();
     this.prove();
   }
@@ -898,10 +907,12 @@ export class Keeper {
   private uploads(): UploadTaker {
     const taker = new UploadTaker({
       controlDir: this.opts.config.controlDir,
+      build: this.opts.config.commit,
       allowed: () => (this.mode() === 'lead' ? (this.peers?.current()?.uploads ?? []) : []),
       log: this.opts.log,
     });
     taker.start();
+    this.uploadTaker = taker;
     return taker;
   }
 
@@ -1011,6 +1022,7 @@ export class Keeper {
     try {
       const mode = this.taking ? 'off' : this.mode();
       if (mode === 'lead') this.relayUp = null;
+      const failed = this.uploadTaker?.failed() ?? [];
       writeKeeperState(dir, {
         mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
         ...(mode === 'read' && this.mayRejoin() ? { rejoin: true } : {}),
@@ -1018,6 +1030,8 @@ export class Keeper {
         ...(this.relayUp === false ? { internet: false } : {}),
         /* How fast this machine sent to each of the others at its best in the last day, for the server order. */
         throughput: this.throughput.best(Date.now()),
+        /* What it could not load of what machines gave back, for their cards. */
+        ...(failed.length ? { uploads: failed } : {}),
       });
       this.wordFails = false;
     } catch (err) {

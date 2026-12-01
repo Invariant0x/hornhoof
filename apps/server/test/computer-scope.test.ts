@@ -2,6 +2,8 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
 import { agents, companies, computerRuns, departments, jobs, people, subscriptions } from '../src/db/schema.js';
+import { GONE_ALONG } from '../src/modules/conversation/constants.js';
+import { createTask } from '../src/modules/tasks/engine.js';
 import { decisionPrincipal } from '../src/modules/conversation/decision-context.js';
 import { as, invitePerson, listen, mcp, setUpCompany, testApp } from './helpers.js';
 import { companyRows, SERVER_MACHINE_ENV, serverMachine, testComputers } from './helpers-computer.js';
@@ -68,6 +70,31 @@ describe('machine access scope', () => {
     await c.db.update(agents).set({ companyId: foreign!.id }).where(eq(agents.id, c.worker.id));
     expect(await c.app.ctx.computer.start(worker, c.machine, 'sample', 1)).toBe('not_granted');
     expect(await c.app.ctx.computer.start({ ...worker, companyId: foreign!.id }, c.machine, 'sample', 1)).toBe('none');
+  });
+
+  it('keeps access granted for a task whose waiting turn the running turn took along, and for no earlier one', async () => {
+    const c = await company();
+    const { task } = await createTask(c.app.ctx, { agentId: c.head.id }, { title: 'Inspect the sample', brief: '', body: 'Look.', departmentId: c.head.departmentId, assigneeAgentId: c.worker.id, executor: false, resultKind: 'coordination' });
+    await c.app.ctx.computer.delegate(await c.run(c.orchestrator), c.machine, { employee: c.worker.id, task: task.number }, false);
+    const turn = await c.run();
+    await c.db.update(jobs).set({ startedAt: AT }).where(eq(jobs.id, turn.id));
+    const [plan] = await c.db.select().from(subscriptions);
+    const gone = (startedAt: Date) => c.db.insert(jobs).values({ companyId: c.acme.id, subscriptionId: plan!.id, agentId: c.worker.id, taskId: task.id, kind: 'conversation', prompt: 'Go on with the sample.', timeoutMs: 1000, status: 'done', result: GONE_ALONG, startedAt, finishedAt: startedAt });
+    await gone(new Date(AT.getTime() - 60_000));
+    expect(await c.app.ctx.computer.start(turn, c.machine, 'sample', 1)).toBe('not_granted');
+    await gone(new Date(AT.getTime() + 60_000));
+    expect(await c.app.ctx.computer.start(turn, c.machine, 'sample', 1)).toHaveProperty('id');
+  });
+
+  it('lends no task access to a tools step of the same agent that runs while the task goes along', async () => {
+    const c = await company();
+    const { task } = await createTask(c.app.ctx, { agentId: c.head.id }, { title: 'Inspect the sample', brief: '', body: 'Look.', departmentId: c.head.departmentId, assigneeAgentId: c.worker.id, executor: false, resultKind: 'coordination' });
+    await c.app.ctx.computer.delegate(await c.run(c.orchestrator), c.machine, { employee: c.worker.id, task: task.number }, false);
+    const [plan] = await c.db.select().from(subscriptions);
+    const token = `tools-${c.worker.id}-0123456789abcdef`;
+    const [step] = await c.db.insert(jobs).values({ companyId: c.acme.id, subscriptionId: plan!.id, agentId: c.worker.id, kind: 'tools', prompt: '', status: 'running', startedAt: AT, timeoutMs: 1000, createdBy: null, toolTokenHash: hashToken(token) }).returning();
+    await c.db.insert(jobs).values({ companyId: c.acme.id, subscriptionId: plan!.id, agentId: c.worker.id, taskId: task.id, kind: 'conversation', prompt: 'Go on with the sample.', timeoutMs: 1000, status: 'done', result: GONE_ALONG, startedAt: new Date(AT.getTime() + 60_000), finishedAt: new Date(AT.getTime() + 60_000) });
+    expect(await c.app.ctx.computer.start({ id: step!.id, companyId: c.acme.id, agentId: c.worker.id }, c.machine, 'sample', 1)).toBe('not_granted');
   });
 
   it('keeps command results and their machine private to the starting agent', async () => {

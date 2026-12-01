@@ -135,6 +135,37 @@ describe('the departments a machine works for', () => {
     expect(screen.queryByText(/no machine of its own/)).not.toBeInTheDocument();
   });
 
+  /* The words of a tick that does not count, written out, so that code without them fails on them and not before. */
+  const IDLE: Record<string, { line: string; any: RegExp }> = {
+    en: { line: "Sales does not count here: the machine's owner does not see this department. Give them the department or choose another machine.", any: /does not count here/ },
+    ru: { line: 'Sales: здесь не действует, владелец машины не видит этот отдел. Дайте ему отдел или выберите другую машину.', any: /здесь не действует/ },
+  };
+
+  it.each(LANGUAGES)("shows a tick that does not count, and why, in $name", async ({ id }) => {
+    localStorage.setItem('hh-lang', id);
+    const t = { en, ru }[id];
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({ departmentsIdle: ['d1'] }), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [SALES] }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const mine = await openSettings('dev-laptop');
+    expect(within(mine).getByRole('checkbox', { name: t.machines.departmentLabel('dev-laptop', 'Sales') })).toBeChecked();
+    /* Sales alone: the tick of Marketing counts. */
+    expect(within(mine).queryAllByText(IDLE[id]!.any).map(line => line.textContent)).toEqual([IDLE[id]!.line]);
+  });
+
+  it.each(LANGUAGES)("says why a department cannot be ticked on a machine whose owner does not see it, in $name", async ({ id }) => {
+    localStorage.setItem('hh-lang', id);
+    const t = { en, ru }[id];
+    /* A message of its own, so the words shown come from the reason alone. */
+    const refused = { error: { code: 'conflict', message: 'Refused.', reason: 'machine_owner_lacks_department' } };
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [409, refused] });
+    const user = userEvent.setup();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const mine = await openSettings('dev-laptop');
+    await user.click(within(mine).getByRole('checkbox', { name: t.machines.departmentLabel('dev-laptop', t.templates.marketing.name) }));
+    /* The refusal is shown once it came, in what words its reason has. */
+    expect((await screen.findAllByRole('alert')).map(alert => alert.textContent)).toContain(t.errors.machine_owner_lacks_department);
+  });
+
   it('ticks the departments a machine works for on its card, and reads the machines again', async () => {
     const calls = lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [200, { lendsTests: true, departments: ['d1', 'd2'] }] });
     const user = userEvent.setup();
@@ -1278,6 +1309,16 @@ describe('Machines', () => {
     const leftAt = '2026-11-10T09:30:00.000Z';
     shown(language, [{ ...MACHINES[0]!, data: held({ leftAt }) }]);
     expect(within(await openSettings('dev-laptop')).getByText(line(new Date(leftAt).toLocaleDateString(language)))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', (date: string) => `The company server could not load what this machine gave back (${date}): its tables have a column the company server's tables have no more, as they are of an older version. It takes it again once it runs another build.`],
+    ['ru', (date: string) => `Сервер компании не смог загрузить то, что машина отдала (${date}): в ее таблицах есть столбец, которого в таблицах сервера уже нет, они старой версии. Он возьмет это снова, когда будет работать на другой сборке.`],
+  ])('tells the CEO the company server could not load what a machine gave back, and why, in %s', async (language, line) => {
+    const since = '2026-11-10T09:30:00.000Z';
+    shown(language, [{ ...MACHINES[0]!, data: held({ upload: { why: 'schema', since } }) }]);
+    const card = await openSettings('dev-laptop');
+    expect(within(card).queryByText(line(clock(language as 'en' | 'ru', since)!))).toBeInTheDocument();
   });
 
   it.each([

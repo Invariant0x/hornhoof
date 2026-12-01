@@ -60,12 +60,15 @@ export const ru: ServerWords = {
 
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
+    serviceTrouble: (machine, service) => `${machine}: служба ${service} не работает`,
     mergeHoldsPrune: merge => `Слияние (${merge}) не дает очищать историю базы`,
     silentMachine: machine => `${machine}: нет отчета`,
     nodeNotBack: machine => `${machine}: узел не вернулся после обновления`,
+    nodeBehind: (machine, version) => `${machine}: узел еще на ${version}, и его никто не обновляет`,
     keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
+    versionUnknown: 'версии, которую он не называет',
     releaseCi: 'CI выпуска',
     markedCount: (status, count) => `${status}: ${count}`,
     afterTurn: turn => `после хода ${turn}`,
@@ -73,6 +76,7 @@ export const ru: ServerWords = {
     waitSet: (setter, until) => `поставил ${setter}, до ${until}`,
     queueStill: agent => `${agent}: очередь стоит`,
     runSilent: (_work, run, part) => `Прогон ${run}, часть ${part} молчит`,
+    runQueued: (_work, run) => `Прогон ${run} ждет машину`,
     updateWaits: machine => `${machine}: обновление ждёт`,
     updateCalledOff: 'обновление отменено',
   },

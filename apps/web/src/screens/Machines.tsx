@@ -466,10 +466,12 @@ function CompanyUseBlock({ row, me, editable, controls }: { row: MachineRow; me:
 }
 
 /* The departments the machine works for: the files of their tasks are kept on it first, and their employees' turns go to
-   their plans' nodes on it. Its owner, or someone who sees the whole company, ticks the ones they have. */
+   their plans' nodes on it. Its owner, or someone who sees the whole company, ticks the ones they have themselves; a tick
+   whose department the machine's owner does not have counts for nothing, and says so. */
 function MachineDepartments({ machine, editable, controls }: { machine: MachineView; editable: boolean; controls: MachineControls }) {
   const t = useT();
   const ticked = machine.departments;
+  const idle = machine.departmentsIdle ?? [];
   if (!editable || !ticked || controls.departments.length === 0) return null;
   const toggle = (id: string, on: boolean) => controls.setDepartments(machine, on ? [...ticked, id] : ticked.filter(one => one !== id));
   return (
@@ -481,6 +483,7 @@ function MachineDepartments({ machine, editable, controls }: { machine: MachineV
               <TickBox aria-label={t.machines.departmentLabel(machine.hostname, deptLabel(t, d))} checked={ticked.includes(d.id)} onChange={e => toggle(d.id, e.target.checked)} />
               <span aria-hidden="true">{deptLabel(t, d)}</span>
             </label>
+            {ticked.includes(d.id) && idle.includes(d.id) && <p className="muted">{t.machines.departmentIdle(deptLabel(t, d))}</p>}
           </li>
         ))}
       </ul>
@@ -848,6 +851,7 @@ function copyLines(t: Messages, language: Language, row: MachineRow, order: Orde
   return [
     data.copy && placeOf(row) !== 1 ? copyText(t, language, data.copy) : null,
     data.leftAt ? t.machines.copy.left(new Date(data.leftAt).toLocaleDateString(language)) : null,
+    data.upload ? t.machines.copy.unloaded(t.machines.unloadedWhy[data.upload.why] ?? t.machines.unloadedWhy.other, clock(language, data.upload.since) ?? '') : null,
   ].filter((line): line is string => line !== null);
 }
 

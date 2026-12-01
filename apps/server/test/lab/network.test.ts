@@ -144,6 +144,7 @@ describe('the network lab relay and peer path with controllable delay', () => {
       self: NET_A,
       term: () => ({ number: 1, machine: NET_A, split: false }),
       b: () => null,
+      others: () => [],
       now: () => clock.clocks(),
     });
 

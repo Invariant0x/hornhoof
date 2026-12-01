@@ -58,6 +58,22 @@ const OWNER = { user: null, home: null };
 const closedUpTo = (upTo: number, open: number[] = []): TaskStates => ({ open, upTo });
 
 describe("the working copies of an agent's finished tasks, in a node's disk care", () => {
+  it("takes a closed task's clone one folder down, where that folder names the task, and leaves the others there", async () => {
+    const { dir, clone } = node();
+    const onTask = (folder: string, branch: string) => {
+      const path = clone('agent-a', folder);
+      git(path, 'checkout', '-q', '-b', branch);
+      git(path, 'commit', '-q', '--allow-empty', '-m', branch);
+      git(path, 'push', '-q', 'origin', branch);
+      return path;
+    };
+    const closed = onTask('design-30-src/repo', 'task-30'), unnamed = onTask('notes/repo', 'task-31'), open = onTask('design-32-src/repo', 'task-32');
+    const copies = workingCopies({ dir, git: agentGit(dir, OWNER), tasks: () => closedUpTo(32, [32]) });
+    await copies.clean();
+    expect([closed, unnamed, open].map(existsSync)).toEqual([false, true, true]);
+    expect(existsSync(join(closed, '..'))).toBe(true);
+  });
+
   it('go once they are clean and pushed, in every clone of every agent, and the bytes they took count', async () => {
     const { dir, clone, copy } = node();
     const a = clone('agent-a', 'shop'), b = clone('agent-a', 'shop-again'), c = clone('agent-b', 'shop');

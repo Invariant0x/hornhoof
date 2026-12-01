@@ -4,12 +4,22 @@ import { rowsOf } from '../../db/result-rows.js';
 
 /* The machines that work for a department (#2194), as its owner or the CEO ticks them on a machine's card: the files of
    the department's tasks are kept there first, and its employees' turns go to their plans' nodes there. A machine that
-   works for a department works for the parts of it too, so each department here is looked at with those above it. */
+   works for a department works for the parts of it too, so each department here is looked at with those above it. A tick
+   counts only while the machine's owner, active, has that department itself, looked at each time it is read: one whose
+   owner came to see less, or left, stays ticked and counts for nothing until they have it again. */
 
 type Tx = Pick<Db, 'execute'>;
 const listOf = (values: string[]): string => `{${values.join(',')}}`;
 const arrayOf = (value: string[] | string | null): string[] =>
   Array.isArray(value) ? value : value ? value.replace(/^\{|\}$/g, '').split(',').filter(Boolean) : [];
+
+/* Whether the owner of machine m, active, has the department itself: the whole company, or that department in their
+   access, as auth/access.ts listsDepartment says; a team or a product of it is not the department. */
+const ownerHas = (department: SQL): SQL => sql`EXISTS (SELECT 1 FROM public.people o WHERE o.id = m.person_id AND o.status = 'active'
+  AND (o.scope_kind = 'company' OR EXISTS (SELECT 1 FROM public.person_access oa WHERE oa.person_id = o.id AND oa.department_id = ${department})))`;
+
+/* Whether the tick md of machine m counts now. */
+export const tickCounts: SQL = ownerHas(sql`md.department_id`);
 
 /* Who a file is put there for, before a row names it: the task it goes on, and the agent who puts it. */
 export type FileOwner = { taskId?: string | null; agentId?: string | null };
@@ -35,10 +45,10 @@ export async function fileDepartments(db: Tx, sha256s: string[], owner: FileOwne
   return new Map(rows.map(row => [row.key, arrayOf(row.ids)]));
 }
 
-/* The machines that work for an agent's department or one above it, each with its id in the network, which names its
-   built-in node. keys: only those whose owner, active, sees the whole company now, as one who holds the company's data
-   does (copies/holds.ts), since a company key travels with each turn to the built-in node, and a machine that kept the
-   data and its node key from before its owner came to see less still signs that node in. */
+/* The machines that work for an agent's department or one above it, by a tick that counts, each with its id in the
+   network, which names its built-in node. keys: only those whose owner, active, sees the whole company now, as one who
+   holds the company's data does (copies/holds.ts), since a company key travels with each turn to the built-in node, and
+   a machine that kept the data and its node key from before its owner came to see less still signs that node in. */
 export async function agentMachines(db: Tx, agentId: string, opts: { keys?: boolean } = {}): Promise<{ id: string; networkId: string | null }[]> {
   const own = sql`SELECT g.id, g.department_id FROM public.agents g WHERE g.id = ${agentId}`;
   const owner = opts.keys
@@ -46,7 +56,7 @@ export async function agentMachines(db: Tx, agentId: string, opts: { keys?: bool
     : sql``;
   return rowsOf<{ id: string; network_id: string | null }>(
     await db.execute(sql`${upFrom(own)} SELECT DISTINCT m.id, m.network_id FROM up JOIN public.machine_departments md ON md.department_id = up.id
-      JOIN public.machines m ON m.id = md.machine_id AND m.revoked_at IS NULL${owner} ORDER BY m.id`),
+      JOIN public.machines m ON m.id = md.machine_id AND m.revoked_at IS NULL AND ${tickCounts}${owner} ORDER BY m.id`),
   ).map(row => ({ id: row.id, networkId: row.network_id }));
 }
 
@@ -60,7 +70,7 @@ export async function departmentsWithoutMachine(db: Tx, companyId: string, keepi
     await db.execute(sql`${upFrom(own)} SELECT d.id, d.name, d.template_key FROM public.departments d
       WHERE d.company_id = ${companyId} AND d.parent_id IS NULL AND EXISTS (SELECT 1 FROM up WHERE up.id = d.id)
       AND NOT EXISTS (SELECT 1 FROM public.machine_departments md JOIN public.machines m ON m.id = md.machine_id AND m.revoked_at IS NULL
-        WHERE md.department_id = d.id AND m.id = ANY(${listOf(keeping)}::uuid[]))
+        WHERE md.department_id = d.id AND m.id = ANY(${listOf(keeping)}::uuid[]) AND ${tickCounts})
       ORDER BY d.position, d.created_at`),
   ).map(row => ({ id: row.id, name: row.name, templateKey: row.template_key }));
 }
@@ -73,6 +83,26 @@ export async function departmentsOfMachines(db: Tx, companyId: string): Promise<
   const by = new Map<string, string[]>();
   for (const row of rows) by.set(row.machine_id, [...(by.get(row.machine_id) ?? []), row.department_id]);
   return by;
+}
+
+/* The departments each machine of the company is ticked for that count for nothing now, as its owner does not have them. */
+export async function idleTicks(db: Tx, companyId: string): Promise<Map<string, string[]>> {
+  const rows = rowsOf<{ machine_id: string; department_id: string }>(
+    await db.execute(sql`SELECT md.machine_id, md.department_id FROM public.machine_departments md JOIN public.machines m ON m.id = md.machine_id
+      WHERE md.company_id = ${companyId} AND NOT ${tickCounts} ORDER BY md.created_at, md.department_id`),
+  );
+  const by = new Map<string, string[]>();
+  for (const row of rows) by.set(row.machine_id, [...(by.get(row.machine_id) ?? []), row.department_id]);
+  return by;
+}
+
+/* Those of these departments the machine's owner, active, does not have itself: a tick of one would count for nothing. */
+export async function lackedByOwner(db: Tx, machineId: string, departmentIds: string[]): Promise<string[]> {
+  if (departmentIds.length === 0) return [];
+  return rowsOf<{ id: string }>(
+    await db.execute(sql`SELECT d.id FROM unnest(${listOf(departmentIds)}::uuid[]) AS d (id) JOIN public.machines m ON m.id = ${machineId}
+      WHERE NOT ${ownerHas(sql`d.id`)} ORDER BY d.id`),
+  ).map(row => row.id);
 }
 
 /* Sets which of the departments a person may name the machine works for: those of them it is to work for, and no other

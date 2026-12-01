@@ -13,10 +13,12 @@ import { cancelNodeDrain, requestNodeDrain } from './drain-state.js';
 const Scope = z.object({ scope: z.enum(['node', 'server']).default('node'), nodes: z.array(z.string().min(1).max(64)).max(64).optional() });
 /* Well within the lease of a request, whatever the node waits for, so its card goes on saying so. */
 const POLL_MS = 5000;
+/* The updater of this install asks here with the bare node key, beside the built-in node itself. */
+const SPEAKERS = ['node', 'updater'];
 
 /* The node the key belongs to or, for the built-in node's key alone, those on the server's computer it names, or all. */
 async function targets(ctx: Ctx, req: FastifyRequest): Promise<ServerNode[]> {
-  const node = await identify(ctx, req);
+  const node = await identify(ctx, req, SPEAKERS);
   if (!node) throw new ApiError(401, 'unauthorized', 'Unknown node key.');
   const { scope, nodes } = Scope.parse(req.body ?? {});
   if (scope !== 'server') return [{ name: 'self', node }];

@@ -6,7 +6,7 @@ import { forgetPrivateTurn } from '../tools/private-turns.js';
 import { countOnly, idOnly, only } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { agentChanges, agentEvents, agents, jobs, requests, subscriptions, taskEvents, tasks, testRuns } from '../../db/schema.js';
-import { agentState } from '../conversation/state.js';
+import { agentState, type AgentState } from '../conversation/state.js';
 import { insertTurn, keepLetter, openTypedTurn, pump, turnRefused } from '../conversation/queue.js';
 import { type TurnMessage } from '../conversation/turn-types.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
@@ -19,8 +19,9 @@ import { deliverLive } from '../conversation/decision-context.js';
 import { quote } from '../conversation/prompt.js';
 import { appendEvent, publishWorking } from '../events/store.js';
 import { waitedForReturn } from '../nodes/connections.js';
-import { identityOf, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
-import { goesOutNow, isFree, mayTake, peersOfRole } from './role-peers.js';
+import { identityOf, MACHINE_AWAY_MS, nodeIdentity, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
+import { planNodes } from '../nodes/nodes.js';
+import { freePeers, goesOutNow, mayTake, peersOfRole } from './role-peers.js';
 import { answerDirectly, brokeDown, handOver, leaveWork, resumeWaitingRoutes, silentTurn, wentOn, wentOnAfterReturn } from './engine.js';
 import { lastMove, NOT_A_MOVE, uncountedSinceMove } from './events.js';
 import { CLOSED, openAfter, taskSpot, type Actor, type Moved, type Task, type Wake, type WakeWhy } from './state.js';
@@ -236,8 +237,9 @@ const LEFT_BEHIND_MS = 30_000;
 /* A sweep still running, so the next one does not queue its turns a second time. */
 const sweeping = new WeakSet<Ctx>();
 
-/* Queues the turns that moves kept and nobody queued, as after a server stopped between the two. */
-export async function wakeLeftBehind(ctx: Ctx, now = new Date()): Promise<number> {
+/* Queues the turns that moves kept and nobody queued, as after a server stopped between the two. With no time given, it
+   counts by the server's clock. */
+export async function wakeLeftBehind(ctx: Ctx, now = new Date(ctx.clock())): Promise<number> {
   if (sweeping.has(ctx)) return 0;
   sweeping.add(ctx);
   try {
@@ -383,15 +385,16 @@ async function waitsForBefore(db: Ctx['db'], task: Task, w: Wake): Promise<boole
 async function queueWake(ctx: Ctx, w: Wake): Promise<boolean> {
   const { db } = ctx;
   const [agent] = await db.select().from(agents).where(and(eq(agents.id, w.agentId), isNull(agents.removedAt)));
-  if (!agent || !(await liveSubscription(ctx, agent.id))) return false;
+  if (!agent) return false;
   const task = await taskForWake(db, w);
   if (!task) return false;
   if (await waitsForBefore(db, task, w)) return false;
-  const handed = await handQueuedToFree(ctx, agent, task, w);
+  const handed = await handUnstartedOn(ctx, agent, task, w);
   if (handed) {
     await wakeAll(ctx, handed.wakes);
     return false;
   }
+  if (!(await liveSubscription(ctx, agent.id))) return false;
   const data = await wakeMessage(ctx, agent, task, w);
   /* New words on the task the agent works on right now go into that turn. */
   if (LIVE_WAKES.includes(w.why)) {
@@ -586,27 +589,48 @@ async function standIn(ctx: Ctx, agentId: string, task: Task): Promise<{ id: str
 
 const isUnstartedMemberWork = (task: Task, agentId: string): boolean => task.executorAgentId === agentId && task.assigneeAgentId === agentId && task.status === 'open';
 
-async function freeForQueued(ctx: Ctx, agentId: string, task: Task): Promise<{ id: string; name: string } | null> {
-  if (!isUnstartedMemberWork(task, agentId) || !await transferableWork(ctx, task)) return null;
-  const [started] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(eq(jobs.taskId, task.id), isNotNull(jobs.startedAt))).limit(1);
-  if (started) return null;
-  const found = await rolePeers(ctx, agentId, false);
-  if (!found) return null;
-  for (const p of found.peers) {
-    if (!mayTake(task, p)) continue;
-    if (await isFree(ctx, p.id)) return { id: p.id, name: p.name };
-  }
-  return null;
+/* Whether every machine of its plan has been away longer than Hornhoof waits before it counts one gone. */
+async function machinesGone(ctx: Ctx, agentId: string): Promise<boolean> {
+  const sub = await liveSubscription(ctx, agentId);
+  if (!sub) return true;
+  const machines = sub.kind === 'api_key' ? [ownBuiltin(ctx.config)] : (await planNodes(ctx.db, [sub.id])).map(n => nodeIdentity(n.id));
+  const now = ctx.clock();
+  return machines.every(node => now - (ctx.hub.awaySince(node) ?? now) > MACHINE_AWAY_MS);
 }
 
-async function handQueuedToFree(ctx: Ctx, agent: Agent, task: Task, w: Wake): Promise<Moved | null> {
+/* Why a turn cannot go out until somebody acts: no plan, a plan with no machine, or one to sign in or set up. */
+const NEEDS_SOMEBODY: ReadonlySet<AgentState['reason']> = new Set(['no_subscription', 'waiting_machine', 'needs_login', 'needs_setup']);
+
+/* Whether an employee cannot start work for longer than a short break: its plan is at its limit, needs somebody, or has
+   had no machine for a while. One busy with another turn can start, and a node that updates comes back by itself. The work
+   of a switched-off employee is handed back by leaveIfOff, for its head to give. */
+async function cannotStart(ctx: Ctx, agent: Agent): Promise<boolean> {
+  if (agent.switchedOffAt) return false;
+  const state = await agentState(ctx, agent.id);
+  if (state.limitUntil || state.budgetUntil) return true;
+  if (state.reason === 'machine_offline') return machinesGone(ctx, agent.id);
+  return NEEDS_SOMEBODY.has(state.reason);
+}
+
+/* A worker of a role in a department and outside its teams, whose work another of the role may take. */
+const inRolePool = (agent: Agent): agent is Agent & { departmentId: string; roleKey: string } =>
+  agent.kind === 'worker' && !agent.teamId && Boolean(agent.roleKey && agent.departmentId);
+
+/* A free worker of its role for member work none has begun. Work whose executor only is busy waits for it. */
+async function freeForUnstarted(ctx: Ctx, agent: Agent, task: Task): Promise<{ id: string; name: string } | null> {
+  if (!isUnstartedMemberWork(task, agent.id) || !inRolePool(agent) || !await transferableWork(ctx, task)) return null;
+  const [started] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(eq(jobs.taskId, task.id), isNotNull(jobs.startedAt))).limit(1);
+  if (started || !await cannotStart(ctx, agent)) return null;
+  const [other] = await freePeers(ctx, { id: agent.id, departmentId: agent.departmentId, roleKey: agent.roleKey }, task);
+  return other ?? null;
+}
+
+async function handUnstartedOn(ctx: Ctx, agent: Agent, task: Task, w: Wake): Promise<Moved | null> {
   if (w.why !== 'assigned') return null;
   /* Work given to a named developer waits for them: where the department runs slots it never drifts to another developer. */
   if (await slotsApply(ctx.db, task)) return null;
-  const [running] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(conversationOf(agent.id), eq(jobs.status, 'running'))).limit(1);
-  if (!running) return null;
-  const other = await freeForQueued(ctx, agent.id, task);
-  return other ? handOver(ctx, task, other.id, `${agent.name} is busy with another turn, so ${other.name} takes the unstarted work.`) : null;
+  const other = await freeForUnstarted(ctx, agent, task);
+  return other ? handOver(ctx, task, other.id, `${agent.name} cannot start it now, so ${other.name} takes the unstarted work.`) : null;
 }
 
 const mayCheckTask = (task: Task): boolean => ['open', 'working', 'review'].includes(task.status) && !task.externalWait && !task.paused;

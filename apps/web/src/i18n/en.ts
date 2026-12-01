@@ -920,7 +920,8 @@ export const en = {
     notOnPlan: 'Not on this plan',
     noPlanLimits: 'Pay as you go, no plan limits',
     share: 'Tasks may use',
-    turnLimit: 'Concurrent turns per machine',
+    turnLimit: 'Department turns per machine',
+    turnLimitHint: "How many turns of one department's employees this plan runs at once on one machine. Other departments count apart; the orchestrator and employees without a department count as one more group.",
     turnLimitProblem: 'Enter a whole number from 1 to 5.',
     shareLabel: (name: string) => `Share of ${name} for tasks`,
     shareAll: 'the whole limit',
@@ -1277,9 +1278,18 @@ export const en = {
       stoppedGaveUp: (attempts: number, since: string | null) =>
         `Copy: given up after ${attempts} failed attempts in a row${since ? ` (${since})` : ''}. Nothing more is copied to this machine until it is asked for.`,
       left: (date: string) => `Stopped holding the company's data on ${date}. If it may be in other hands, change the company secret and the API keys.`,
+      unloaded: (why: string, date: string) => `The company server could not load what this machine gave back (${date}): ${why}. It takes it again once it runs another build.`,
       one: (leader: string, copy: string) => `${leader} leads. ${copy} keeps a copy and takes over if ${leader} stops.`,
       many: (leader: string, copies: string, next: string) => `${leader} leads. ${copies} keep copies; ${next} takes over if ${leader} stops.`,
       onlySince: (leader: string, time: string) => `Only ${leader} holds changes since ${time}.`,
+    },
+    /* Why the company server could not load what a machine gave back, as its card says it. */
+    unloadedWhy: {
+      schema: "its tables have a column the company server's tables have no more, as they are of an older version",
+      rows: "the rows of one of its tables did not go into the company server's table",
+      content: "what it sent cannot be read as the company's tables",
+      server: 'the company server could not make a database for it',
+      other: 'the load failed',
     },
     priority: {
       cannot: 'Cannot take the server',
@@ -1406,6 +1416,7 @@ export const en = {
     departments: 'Departments',
     departmentsNote: "The files of their tasks are kept here first, and their employees' turns go to their plans here.",
     departmentLabel: (host: string, department: string) => `${host} works for ${department}`,
+    departmentIdle: (department: string) => `${department} does not count here: the machine's owner does not see this department. Give them the department or choose another machine.`,
     withoutMachine: (n: number, names: string) =>
       plural('en', n, {
         one: `The department ${names} has no machine of its own, so its files and work go to the company's other machines. Tick it on the card of a machine that works for it.`,
@@ -1597,7 +1608,7 @@ export const en = {
     limitUntil: (at: string) => `The plan is at its limit. Turns wait until ${at} and go on by themselves then.`,
     budgetUntil: (at: string) => `The plan used the share set for tasks. Task turns wait until ${at}; messages from people still go.`,
     machineDrain: 'The machine is finishing its work before an update. New turns wait and go on by themselves after it.',
-    subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit})`,
+    subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit} in the department)`,
     memoryWait: 'The machine reported a shortage of memory. Turns wait and go on by themselves once it reports none, and what already runs there goes on.',
     /* The notes at the foot of an agent's window, each led by a word in a frame that says what kind of note it is. */
     notes: {
@@ -3228,6 +3239,7 @@ export const en = {
     decision_not_allowed: 'This decision is taken by its department\'s owner or people, the CEO or the CEO delegate.',
     owner_ceo_only: 'Only the CEO or the CEO delegate names who owns a department.',
     owner_no_access: 'Only an active person with access to this department can own it. Give them access first.',
+    machine_owner_lacks_department: "The machine's owner does not see this department. Give them the department or choose another machine.",
     owner_on_department: 'A product has no owner or rules of its own: it goes by the department that holds it.',
     policy_not_allowed: 'The people who run this department, the CEO or the CEO delegate can change its approval policy.',
     policy_invalid: 'Choose one of the three ways. "No approval within limits" takes a limit of 0 or more.',

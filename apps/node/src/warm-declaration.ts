@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { Command, RepositoryPath } from '@hornhoof/protocol';
 import { z } from 'zod';
+import type { RepositoryFiles } from './agent-fs.js';
 
 /* The test services a repository declares for the checks run in it (#2091): each kept warm, one set per machine, and a
    piece of each given to one run, made and dropped by the commands declared here. Hornhoof knows no service: a SQL or other
@@ -33,15 +33,21 @@ export const WarmServices = z.strictObject({ version: z.literal(1), services: z.
 export type WarmServices = z.infer<typeof WarmServices>;
 
 /* The repository a check runs in, as the folder above its own that declares the services, or none. */
-export function declaringRepository(cwd: string): string | null {
+export async function declaringRepository(files: RepositoryFiles, cwd: string, signal?: AbortSignal): Promise<string | null> {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, WARM_SERVICES))) return dir;
-    if (existsSync(join(dir, '.git')) || dirname(dir) === dir) return null;
+    if (await files.entry(join(dir, WARM_SERVICES), signal)) return dir;
+    if (await files.entry(join(dir, '.git'), signal) || dirname(dir) === dir) return null;
   }
 }
 
-export function readWarmServices(repository: string): WarmServices {
-  const parsed = WarmServices.safeParse(JSON.parse(readFileSync(join(repository, WARM_SERVICES), 'utf8')));
+/* The most a declaration is read of, and the most files and folders one walk of a repository lists. */
+const DECLARATION_BYTES = 256 * 1024;
+export const WALK_ENTRIES = 200_000;
+
+export async function readWarmServices(files: RepositoryFiles, repository: string, signal?: AbortSignal): Promise<WarmServices> {
+  const text = await files.readWithin(join(repository, WARM_SERVICES), repository, DECLARATION_BYTES, signal);
+  if (text === null) throw new Error(`${WARM_SERVICES} is gone.`);
+  const parsed = WarmServices.safeParse(JSON.parse(text));
   if (!parsed.success) throw new Error(`${WARM_SERVICES} is not valid: ${parsed.error.issues[0]?.message ?? 'unknown problem'}.`);
   return parsed.data;
 }
@@ -65,19 +71,6 @@ const toPosix = (path: string) => path.split(sep).join('/');
 const matches = (path: string, globs: readonly string[] | undefined) => (globs ?? []).some(glob => matchesGlob(path, glob));
 /* Where a glob's files are: the folders before its first pattern. */
 export const globBase = (glob: string) => glob.split('/').filter((_part, i, parts) => !parts.slice(0, i + 1).some(part => /[*?[{]/.test(part))).join('/');
-
-/* Every file below a path, or the path itself when it is a file; none of .git or node_modules. */
-export function filesBelow(path: string): string[] {
-  const found = statSync(path, { throwIfNoEntry: false });
-  if (!found) return [];
-  if (!found.isDirectory()) return [path];
-  return readdirSync(path, { withFileTypes: true }).flatMap(entry => {
-    if (entry.name === '.git' || entry.name === 'node_modules') return [];
-    const below = join(path, entry.name);
-    if (entry.isDirectory()) return filesBelow(below);
-    return entry.isFile() ? [below] : [];
-  });
-}
 
 /* A test program's options that name the folder its files are in, and those whose next word is their own value, as a test's
    name, a config, a project or a count, in either spelling: never a file the run takes. */
@@ -110,10 +103,15 @@ function picks(words: readonly string[]): { root: string; named: string[]; loose
     unknown = false;
     if (ROOTS.has(option)) root = joined ?? words[++i] ?? '';
     else if (joined === undefined && VALUED.has(option)) i++;
-    else unknown = joined === undefined && option !== '--' && !FLAGS.has(option) && !option.startsWith('--no-');
+    else unknown = mayTakeValue(option, joined);
   }
   return { root, named: testWords(named), loose };
 }
+
+/* Whether an option not known here may take the next word as its value: one written apart from any value, and neither the end
+   of options, a known flag nor a negated one. */
+const mayTakeValue = (option: string, joined: string | undefined): boolean =>
+  joined === undefined && option !== '--' && !FLAGS.has(option) && !option.startsWith('--no-');
 
 /* Of a run's words that are no options, those that pick test files: past its subcommand, each without its line. */
 function testWords(words: readonly string[]): string[] {
@@ -123,15 +121,24 @@ function testWords(words: readonly string[]): string[] {
 }
 
 /* The repository's files the words pick, as Vitest reads a word: the file or folder it names, else each file below the run's
-   folder whose path from there has it. A word that is neither, as the value of an option not known here, picks none. */
-function pickedFiles(repository: string, folder: string, named: readonly string[]): string[] {
-  const below = (path: string) => relative(repository, path).startsWith('..') ? [] : filesBelow(path);
-  let all: string[] | undefined;
-  return named.flatMap(word => {
+   folder whose path from there has it. A word that is neither, as the value of an option not known here, picks none.
+   unseen: a word names something none of whose files the node lists, as what is behind a link or outside the repository. */
+async function pickedFiles(files: RepositoryFiles, repository: string, folder: string, named: readonly string[], signal?: AbortSignal): Promise<{ picked: string[]; unseen: boolean }> {
+  const below = (path: string) => files.files(path, repository, WALK_ENTRIES, signal);
+  const picked: string[] = [];
+  let all: string[] | undefined, unseen = false;
+  for (const word of named) {
     const path = resolve(folder, word), part = word.toLowerCase();
-    if (existsSync(path)) return below(path);
-    return (all ??= below(folder)).filter(file => toPosix(relative(folder, file)).toLowerCase().includes(part));
-  }).map(file => toPosix(relative(repository, file)));
+    if (await files.entry(path, signal)) {
+      const found = await below(path);
+      unseen ||= !found.length;
+      picked.push(...found);
+    } else {
+      all ??= await below(folder);
+      picked.push(...all.filter(file => toPosix(relative(folder, file)).toLowerCase().includes(part)));
+    }
+  }
+  return { picked: picked.map(file => toPosix(relative(repository, file))), unseen };
 }
 
 /* Whether a run needs the service: it takes one of the service's test files; or, with no file picked or loose, its folder,
@@ -143,12 +150,12 @@ function usesService(service: WarmService, here: string, files: readonly string[
 }
 
 /* The services of the declaration a check needs: none for a program none of them names. */
-export function servicesNeeded(declaration: WarmServices, repository: string, cwd: string, command: readonly string[]): WarmService[] {
+export async function servicesNeeded(files: RepositoryFiles, declaration: WarmServices, repository: string, cwd: string, command: readonly string[], signal?: AbortSignal): Promise<WarmService[]> {
   const run = program(command);
   if (!run) return [];
   const asked = declaration.services.filter(service => service.uses.programs.includes(run.name));
   if (!asked.length) return [];
   const { root, named, loose } = picks(run.rest), folder = resolve(cwd, root);
-  const files = pickedFiles(repository, folder, named), here = toPosix(relative(repository, folder));
-  return asked.filter(service => usesService(service, here, files, loose));
+  const { picked, unseen } = await pickedFiles(files, repository, folder, named, signal), here = toPosix(relative(repository, folder));
+  return asked.filter(service => usesService(service, here, picked, loose || unseen));
 }

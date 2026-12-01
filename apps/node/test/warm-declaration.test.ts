@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { servicesNeeded, WarmServices, type WarmService } from '../src/warm-declaration.js';
+import { repositoryFiles } from '../src/agent-fs.js';
+import { readWarmServices, servicesNeeded, WARM_SERVICES, WarmServices, type WarmService } from '../src/warm-declaration.js';
 
 /* #2091: which checks need a declared service is the repository's word: its programs, its test files and those it leaves out. */
 
@@ -13,7 +14,8 @@ const db: WarmService = {
 };
 const declared = WarmServices.parse({ version: 1, services: [db] });
 const repo = mkdtempSync(join(tmpdir(), 'hh-warm-declared-'));
-afterAll(() => rmSync(repo, { recursive: true, force: true }));
+const files = repositoryFiles(null);
+afterAll(() => { files.stop(); rmSync(repo, { recursive: true, force: true }); });
 for (const file of ['apps/server/test/a.test.ts', 'apps/server/test/pure/b.test.ts', 'apps/node/test/c.test.ts',
   'apps/server/test/postgres/p.pg.spec.ts', 'apps/server/vitest.postgres.config.ts', 'apps/server/src/x.ts', 'apps/web/test/w.test.tsx',
   'apps/server/drizzle/0000_init.sql']) {
@@ -21,7 +23,8 @@ for (const file of ['apps/server/test/a.test.ts', 'apps/server/test/pure/b.test.
   writeFileSync(join(repo, file), '');
 }
 const vitest = (...args: string[]) => ['node', '/r/node_modules/vitest/vitest.mjs', 'run', ...args];
-const needs = (cwd: string, words: string[]) => servicesNeeded(declared, repo, join(repo, cwd), words).map(service => service.id);
+const ids = async (declaration: WarmServices, cwd: string, words: string[]) => (await servicesNeeded(files, declaration, repo, join(repo, cwd), words)).map(service => service.id);
+const needs = (cwd: string, words: string[]) => ids(declared, cwd, words);
 
 describe('the checks that need a declared service', () => {
   it.each([
@@ -36,8 +39,8 @@ describe('the checks that need a declared service', () => {
     ['a file of another folder', 'apps/node', vitest('test/c.test.ts'), []],
     ['another program', 'apps/server', ['node', '/r/node_modules/typescript/bin/tsc', '-p', 'tsconfig.json'], []],
     ['a program it names, through npx', 'apps/server', ['npx', 'vitest', 'run', 'test/a.test.ts'], ['db']],
-  ])('%s', (_what, cwd, words, ids) => {
-    expect(needs(cwd, words)).toEqual(ids);
+  ])('%s', async (_what, cwd, words, expected) => {
+    expect(await needs(cwd, words)).toEqual(expected);
   });
 
   /* As a repository declares it: a database of some test files, and another of the rest. The words of a run say which of its
@@ -67,8 +70,33 @@ describe('the checks that need a declared service', () => {
     ['a value of an option not known here, which may pick any file', 'apps/server', vitest('--config', 'vitest.postgres.config.ts', '--sequence.seed', 'a'), ['db', 'pg']],
     ['a file after an option known to take no value', 'apps/server', vitest('--silent', 'test/a.test.ts'), ['db']],
     ['a file after an option of no value by its no-', 'apps/server', vitest('--no-file-parallelism', 'test/a.test.ts'), ['db']],
-  ])('%s', (_what, cwd, words, ids) => {
-    expect(servicesNeeded(both, repo, join(repo, cwd), words).map(service => service.id)).toEqual(ids);
+  ])('%s', async (_what, cwd, words, expected) => {
+    expect(await ids(both, cwd, words)).toEqual(expected);
+  });
+
+  /* #2242: what is behind a link is not listed, so a run that names one keeps its folder's services. */
+  it('lists nothing behind a link a run names', async () => {
+    const other = mkdtempSync(join(tmpdir(), 'hh-warm-declared-other-'));
+    writeFileSync(join(other, 'q.pg.spec.ts'), '');
+    symlinkSync(other, join(repo, 'apps/server/test/linked'));
+    try {
+      expect(await ids(both, 'apps/server', vitest('test/linked'))).toEqual(['db', 'pg']);
+      expect(await ids(both, 'apps/server', vitest('test/a.test.ts', 'test/linked'))).toEqual(['db', 'pg']);
+    } finally {
+      rmSync(join(repo, 'apps/server/test/linked'));
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it('says why a declaration is not valid, and that one is gone since it was found', async () => {
+    const at = mkdtempSync(join(tmpdir(), 'hh-warm-declared-read-'));
+    mkdirSync(join(at, '.hornhoof'));
+    writeFileSync(join(at, WARM_SERVICES), JSON.stringify({ version: 2, services: [] }));
+    try {
+      await expect(readWarmServices(files, at)).rejects.toThrow(/warm-services\.json is not valid: /);
+      rmSync(join(at, WARM_SERVICES));
+      await expect(readWarmServices(files, at)).rejects.toThrow(/warm-services\.json is gone/);
+    } finally { rmSync(at, { recursive: true, force: true }); }
   });
 
   it('refuses a declaration with two services of one name or a variable not in capitals', () => {

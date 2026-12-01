@@ -70,12 +70,15 @@ export const en = {
   /* The short line a notice carries beside its source, for the person who reads it in the window of an employee. */
   notices: {
     lowDisk: (machine: string) => `${machine}: low on disk space`,
+    serviceTrouble: (machine: string, service: string) => `${machine}: the ${service} service stopped working`,
     mergeHoldsPrune: (merge: string) => `The merge of ${merge} keeps the database's history from being cleaned`,
     silentMachine: (machine: string) => `${machine}: no report`,
     nodeNotBack: (machine: string) => `${machine}: a node has not come back after an update`,
+    nodeBehind: (machine: string, version: string) => `${machine}: a node is still on ${version}, and nothing moves it`,
     keptFolders: (machine: string) => `${machine}: employees' folders with work not pushed`,
     marked: { read: 'read', done: 'done' },
     machineNoName: 'a machine with no name',
+    versionUnknown: 'a version it does not name',
     releaseCi: 'release CI',
     markedCount: (status: string, count: number) => `${status}: ${count}`,
     afterTurn: (turn: string) => `after turn ${turn}`,
@@ -83,6 +86,7 @@ export const en = {
     waitSet: (setter: string, until: string) => `set by ${setter}, until ${until}`,
     queueStill: (agent: string) => `${agent}: queue stands still`,
     runSilent: (work: boolean, run: number, part: number) => `${work ? 'Work' : 'Test'} run ${run}, part ${part} is silent`,
+    runQueued: (work: boolean, run: number) => `${work ? 'Work' : 'Test'} run ${run} waits for a machine`,
     updateWaits: (machine: string) => `${machine}: update waits`,
     updateCalledOff: 'update called off',
   },

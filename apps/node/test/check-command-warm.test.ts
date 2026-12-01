@@ -12,7 +12,7 @@ import { eventually } from '../../../test-support/eventually.mjs';
 const { assertGroup, clean, processOf } = vi.hoisted(() => ({ assertGroup: vi.fn(), clean: vi.fn(), processOf: vi.fn() }));
 vi.mock('../src/check-group.js', () => ({ assertCheckGroup: assertGroup, checkGroupMembers: vi.fn(), signalCheckGroup: vi.fn(), cleanCheckGroup: clean, checkGroupProcess: processOf }));
 const KEY = '10000000-0000-4000-8000-000000000031';
-const waiting = (command: string[], pid: number) => Buffer.from(JSON.stringify({ command, cwd: '/repo/apps/server', env: {}, wait: true, group: { pid, started: '100' } }));
+const waiting = (command: string[], pid: number, lease?: string) => Buffer.from(JSON.stringify({ command, cwd: '/repo/apps/server', env: {}, wait: true, group: { pid, started: '100' }, ...(lease ? { lease } : {}) }));
 const VITEST = ['node', '/repo/node_modules/vitest/vitest.mjs', 'run', 'test/a.test.ts'];
 const TSC = ['node', '/repo/node_modules/typescript/bin/tsc', '--noEmit'];
 
@@ -95,4 +95,30 @@ it('tells a check why it got no piece, and lets its slot and group go', async ()
   expect(s.frames.some(frame => frame.type === 'slot')).toBe(false);
   expect(clean).toHaveBeenCalledTimes(1);
   expect(m.told).toEqual(['check.acquire', 'check.release']);
+});
+
+/* #2242: two checks nested in one slot, whose own check needs no service, must not share what the first of them drops. */
+it('gives each check nested in a slot its own piece, and drops only the piece of the one that ends', async () => {
+  const dropped: string[] = [];
+  let made = 0;
+  const pieceFor = vi.fn(async (_cwd: string, command: readonly string[]) => {
+    if (!command.some(word => word.includes('vitest'))) return null;
+    const url = `fake://piece-${++made}`;
+    return { env: { FAKE_URL: url }, drop: async () => { dropped.push(url); } };
+  });
+  configureCheckCommands({ uid: 20000, gid: 20000 }, undefined, { pieceFor });
+  machine();
+  const outer = shell(), one = shell(), two = shell(), signal = new AbortController().signal;
+  const slotOf = async (s: ReturnType<typeof shell>) => { await eventually(() => s.frames.some(frame => frame.type === 'slot')); return s.frames.find(frame => frame.type === 'slot')!; };
+  const holding = serveCheckCommand(KEY, waiting(TSC, 4000), signal, outer.res, undefined, 40);
+  const { lease } = await slotOf(outer);
+  const first = serveCheckCommand(KEY, waiting(VITEST, 4101, lease), signal, one.res, undefined, 41);
+  expect((await slotOf(one)).env).toEqual({ FAKE_URL: 'fake://piece-1' });
+  const second = serveCheckCommand(KEY, waiting(VITEST, 4202, lease), signal, two.res, undefined, 42);
+  expect((await slotOf(two)).env).toEqual({ FAKE_URL: 'fake://piece-2' });
+  one.letGo(); expect(await first).toBe(true);
+  expect(dropped).toEqual(['fake://piece-1']);
+  two.letGo(); expect(await second).toBe(true);
+  expect(dropped).toEqual(['fake://piece-1', 'fake://piece-2']);
+  outer.letGo(); expect(await holding).toBe(true);
 });

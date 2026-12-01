@@ -381,8 +381,13 @@ describe('the card of a plan that does not work', () => {
     mockApi(only(sub));
     render(<Subscriptions me={ME} />);
     const card = planTab(await show(name), 'Settings');
-    expect(within(card).getByRole('spinbutton', { name: /^Concurrent turns per machine$/ })).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: /^Save$/ })).toBeInTheDocument();
+    /* Its block of tasks holds the field and Save alone, the field showing its turns and Save waiting for a change. */
+    const tasks = within(card).getByRole('region', { name: 'Tasks' });
+    const limit = within(tasks).getByRole('spinbutton', { name: /^Department turns per machine$/ });
+    const save = within(tasks).getByRole('button', { name: /^Save$/ });
+    expect([...tasks.querySelectorAll('input, select, textarea, button')]).toEqual([limit, save]);
+    expect(limit).toHaveValue(4);
+    expect(save).toBeDisabled();
     expect(within(card).queryByRole('combobox', { name: /^Share of / })).toBeNull();
     expect(within(card).queryByRole('region', { name: 'Fallback plans' })).toBeNull();
     expect(within(card).queryAllByRole('button', { name: working })).toEqual([]);
@@ -417,7 +422,7 @@ describe('the card of a plan that does not work', () => {
     /* Its settings set its turns at once alone: what tasks may use of it waits until it works (#2249). */
     const tasks = within(planTab(card, 'Settings')).getByRole('region', { name: 'Tasks' });
     expect(within(tasks).queryByRole('combobox', { name: 'Share of Kimi for tasks' })).toBeNull();
-    expect(within(tasks).getByRole('spinbutton', { name: 'Concurrent turns per machine' })).toHaveValue(4);
+    expect(within(tasks).getByRole('spinbutton', { name: 'Department turns per machine' })).toHaveValue(4);
     expect(within(tasks).getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 

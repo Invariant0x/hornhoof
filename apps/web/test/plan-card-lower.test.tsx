@@ -48,10 +48,10 @@ describe("a plan's card, its settings", () => {
     const tasks = block(settings(), 'Tasks');
     expect(tasks.querySelectorAll('.cb-halves > dl.cb-rows')).toHaveLength(2);
     const share = within(tasks).getByRole('combobox', { name: 'Share of Claude for tasks' });
-    const limit = within(tasks).getByRole('spinbutton', { name: 'Concurrent turns per machine' });
+    const limit = within(tasks).getByRole('spinbutton', { name: 'Department turns per machine' });
     const save = within(tasks).getByRole('button', { name: 'Save' });
     const names = [...tasks.querySelectorAll('dt label')];
-    expect(names.map(name => name.textContent)).toEqual(['Tasks may use', 'Concurrent turns per machine']);
+    expect(names.map(name => name.textContent)).toEqual(['Tasks may use', 'Department turns per machine']);
     expect(names.map(name => name.getAttribute('for'))).toEqual([share.id, limit.id]);
     /* Save is the number's neighbour in one form, and what is wrong comes after both. */
     expect(save.parentElement).toBe(limit.parentElement);

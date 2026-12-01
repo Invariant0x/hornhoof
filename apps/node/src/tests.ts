@@ -403,12 +403,18 @@ function partWorkers(options: Pick<Options, 'cpus' | 'load' | 'memFree' | 'env'>
   return String(vitestWorkers(partShare({ cpus, load, memFree })));
 }
 
+/* The part's share of the machine's cores, which Hornhoof gave it, goes to Vitest and, as HH_PART_CORES, to any tool the
+   repository sets by it, as Playwright, which on its own takes half of all the machine's cores. */
 function workerEnv(msg: TestRun, options: Options): Record<string, string> {
   if (msg.vitestWorkers !== undefined) {
     const workers = String(msg.vitestWorkers);
-    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers };
+    /* The server counts Vitest's workers by the part's memory: its cores are never more than the machine has. */
+    const cores = Math.max(1, Math.min(msg.vitestWorkers, options.cpus ?? availableParallelism()));
+    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers, HH_PART_CORES: String(cores) };
   }
-  return msg.kind === 'work' ? {} : { VITEST_MAX_WORKERS: partWorkers(options) };
+  if (msg.kind === 'work') return {};
+  const workers = partWorkers(options);
+  return { VITEST_MAX_WORKERS: workers, HH_PART_CORES: workers };
 }
 
 function commandEnv(base: NodeJS.ProcessEnv, msg: TestRun, inbox: string, outbox: string, workers: Record<string, string>): NodeJS.ProcessEnv {
@@ -644,7 +650,11 @@ function forBuildHere(remote: HarnessRemote, elsewhere: AbortController): Harnes
 }
 
 /* They are built or taken in a folder of the node's own, which goes to the worktree's owner only once they are all there, and
-   the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into. */
+   the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into.
+   #2332: every worktree of the same key takes the one stored build by hard links, as a test part does: one copy on the disk
+   for all of them. The folders are the agent's, so it may add, remove or replace a package; the stored files stay the node's
+   and read-only, and the agent is never the node's user (productUser refuses that), so it cannot change them for the next
+   worktree or part. Where the manifest shares nothing by links or a link cannot be made, the worktree gets copies. */
 async function placeInWorktree(description: EnvironmentDescription, tree: Worktree, options: WorktreeOptions, deadline: number, signal: AbortSignal): Promise<void> {
   const root = join(partsFolder(options.dir), `worktree-${tree.id}`), staging = join(root, 'tree'), hidden = productSecrets({ repo: tree.repo }, options.hidden);
   const state: PreparationState = { ...productUser(tree.owner), root, repo: join(root, 'repo'), out: new Output(), deadline, signal, options: { ...options, user: tree.owner }, builder: WORKTREE_BUILDER, base: partBase(root, options.dir) };
@@ -684,10 +694,10 @@ async function takeOrBuild(description: EnvironmentDescription, signal: AbortSig
   const slot = options.slot ?? ((granted, run) => run(granted));
   for (;;) {
     const taking = new AbortController();
-    try { return await prepareDependencies(description, contextFor(signal, { taking }), { own: true }); }
+    try { return await prepareDependencies(description, contextFor(signal, { taking })); }
     catch (error) { if (!taking.signal.aborted || signal.aborted) throw error; }
     const elsewhere = new AbortController();
-    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere }), { own: true }), { signal: granted })); }
+    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere })), { signal: granted })); }
     catch (error) { if (!elsewhere.signal.aborted || signal.aborted) throw error; }
   }
 }
