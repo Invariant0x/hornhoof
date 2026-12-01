@@ -150,7 +150,8 @@ export async function keepReason(run: CloneRun, path: string, allRefs = false, r
 const MODULES_LOOK_MAX = 10_000;
 
 /* The repositories git keeps of a repository's submodules, at any depth of its modules folder, a submodule's own among
-   them: a folder with a HEAD. What is in one is not looked through but its own modules. Links are not followed. Null when
+   them: a folder with a HEAD, a file or, as git writes it with core.preferSymlinkRefs, a link (#2333). What is in one is
+   not looked through but its own modules. Links are not followed. Null when
    the folder could not be looked through whole. */
 async function keptModules(modules: string): Promise<string[] | null> {
   const found: string[] = [], waiting = [modules];
@@ -169,7 +170,7 @@ async function keptModules(modules: string): Promise<string[] | null> {
 /* One folder in git's modules folder: whether it is a repository, and the folders under it to look through then, of a
    repository only its own modules. */
 function moduleFolder(dir: string, entries: Dirent[]): { repo: boolean; next: string[] } {
-  const repo = entries.some(entry => entry.name === 'HEAD' && entry.isFile());
+  const repo = entries.some(entry => entry.name === 'HEAD' && (entry.isFile() || entry.isSymbolicLink()));
   return { repo, next: entries.filter(entry => entry.isDirectory() && (!repo || entry.name === 'modules')).map(entry => join(dir, entry.name)) };
 }
 

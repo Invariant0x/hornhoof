@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The zoom and the bars beside it on the department, tree and tracker canvases, mirrored right to left (#1658), in Chromium,
    Firefox and WebKit, with prepared browser executables, on a Vite server of this checkout. Workers inherit the runner's
@@ -15,7 +16,7 @@ export default defineConfig({
   testMatch: 'canvas-mirror.spec.ts',
   outputDir: 'results/canvas-mirror',
   forbidOnly: Boolean(process.env.CI),
-  workers: 2,
+  workers: partWorkers(2),
   retries: 0,
   timeout: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',

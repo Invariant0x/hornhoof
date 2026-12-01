@@ -743,7 +743,7 @@ test('preparing a run installs only what is missing or from another lockfile, an
   const builds = ['npm run -s build -w @hornhoof/protocol', 'npm run -s build -w @hornhoof/node'];
 
   const first = await preparing();
-  assert.deepEqual(first.asked, ['npm ci --ignore-scripts', 'npm run -s prepare', ...builds]);
+  assert.deepEqual(first.asked, ['npm ci --ignore-scripts --include=dev', 'npm run -s prepare', ...builds]);
   assert.deepEqual((await preparing({ shared: true })).asked, ['shared', 'npm run -s prepare', ...builds], 'a worktree takes the dependencies of its clone');
   const built = ['node_modules', 'packages/protocol/dist', 'apps/node/dist'];
   assert.deepEqual((await preparing({ have: built })).asked, builds, 'a build that does not say what it was built from');

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerMessage } from '@hornhoof/protocol';
@@ -394,6 +394,58 @@ describe('the closed copies whose work the node could lose', () => {
     const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 50 }, agentGit(agent, OWNER)!);
     expect(copy).toEqual({ path: clone, task: 50, removed: false, why: 'unpushed', reason: 'its remote is in the copy itself, and goes with it' });
     expect(git(clone, 'log', '-1', '--format=%s').trim()).toBe('not pushed');
+  });
+
+  /* #2333: whatever of it cannot be looked through keeps the copy. Root reads a folder whatever its mode. */
+  it.skipIf(process.getuid?.() === 0)("keeps a clone where a folder in git's folder of its submodules' repositories cannot be read", async () => {
+    const { root, agent } = agentFolder();
+    const clone = ownClone(root, agent, 50), locked = join(clone, '.git', 'modules', 'locked');
+    mkdirSync(locked, { recursive: true });
+    chmodSync(locked, 0o000);
+    try {
+      const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 50 }, agentGit(agent, OWNER)!);
+      expect(copy).toEqual({ path: clone, task: 50, removed: false, why: 'failed', reason: "git's folder of its submodules' repositories could not be looked through" });
+      expect(existsSync(clone)).toBe(true);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  });
+
+  it("keeps a clone whose folder of its submodules' repositories holds more than the look goes through", async () => {
+    const { root, agent } = agentFolder();
+    const clone = ownClone(root, agent, 51), many = join(clone, '.git', 'modules', 'many');
+    mkdirSync(many, { recursive: true });
+    for (let i = 0; i <= 10_000; i++) writeFileSync(join(many, `f${i}`), '');
+    const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 51 }, agentGit(agent, OWNER)!);
+    expect(copy).toEqual({ path: clone, task: 51, removed: false, why: 'failed', reason: "git's folder of its submodules' repositories could not be looked through" });
+    expect(existsSync(clone)).toBe(true);
+  });
+
+  it('keeps a clone whose submodule taken out keeps work on no remote in a repository whose HEAD is a link', async () => {
+    const { root, agent } = agentFolder();
+    const lib = join(root, 'lib.git'), seed = join(root, 'lib-seed');
+    git(root, 'init', '-q', '--bare', '-b', 'main', lib);
+    git(root, 'clone', '-q', lib, seed);
+    git(seed, 'commit', '-q', '--allow-empty', '-m', 'lib');
+    git(seed, 'push', '-q', 'origin', 'HEAD:main');
+    const clone = ownClone(root, agent, 52);
+    git(clone, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib');
+    git(clone, 'commit', '-q', '-m', 'lib');
+    git(clone, 'push', '-q', 'origin', 'task-52');
+    git(join(clone, 'lib'), 'checkout', '-q', '-b', 'work');
+    git(join(clone, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'not pushed');
+    git(clone, 'submodule', 'deinit', '-q', '-f', 'lib');
+    /* HEAD as git writes it with core.preferSymlinkRefs. Nothing else in it has a HEAD of its own, as the reflog's
+       logs/HEAD and the clone's refs/remotes/origin/HEAD do, which would mark a folder of it instead and keep the copy
+       by chance: on the code before, the copy goes, and the commit with it. */
+    const kept = join(clone, '.git', 'modules', 'lib');
+    git(kept, '-c', 'core.preferSymlinkRefs=true', 'symbolic-ref', 'HEAD', 'refs/heads/work');
+    rmSync(join(kept, 'logs'), { recursive: true, force: true });
+    rmSync(join(kept, 'refs', 'remotes', 'origin', 'HEAD'), { force: true });
+    expect(lstatSync(join(kept, 'HEAD')).isSymbolicLink()).toBe(true);
+    const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 52 }, agentGit(agent, OWNER)!);
+    expect(copy).toEqual({ path: clone, task: 52, removed: false, why: 'unpushed', reason: 'git keeps the repository of its submodule lib, which is not checked out, and what of it is on no remote cannot be told' });
+    expect(existsSync(kept)).toBe(true);
   });
 
   it('keeps the worktree of a commit on no remote that only a ref of its own worktree holds, which git would remove with it', async () => {

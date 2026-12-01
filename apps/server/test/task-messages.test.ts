@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError } from '../src/errors.js';
 import { hashToken } from '../src/crypto/tokens.js';
@@ -13,7 +13,10 @@ import { queueTaskMessage, waitFor } from '../src/modules/tasks/external-wait.js
 import { wakeAll } from '../src/modules/tasks/wake.js';
 import { routeOf } from '../src/modules/tasks/echelons-store.js';
 import { failureCompany } from './failure-company.js';
-import { listen, mcp } from './helpers.js';
+import { listen, mcp, ownDatabases } from './helpers.js';
+
+/* A test below makes the database break off a send with a trigger, which no truncate between tests undoes. */
+ownDatabases();
 
 async function messaging() {
   const c = await failureCompany();
@@ -116,7 +119,21 @@ describe('task messages reach their recipient', () => {
     /* One who neither did it nor oversees it still hears that it is not theirs. */
     const peer = await c.hire('Carl', 'worker', 'DEV-FE', c.dev.id);
     const stranger = await c.run(peer.id);
-    expect((await send(stranger.client, c.head.id, 'Me too.')).content[0]!.text).toContain(`#${task.number} is not with you.`);
+    expect((await send(stranger.client, c.agent.id, 'Me too.')).content[0]!.text).toContain(`#${task.number} is not with you.`);
+  });
+
+  it.each([{ paused: false }, { paused: true }])('delivers words to one\'s own head about a task that is not one\'s own, without the task and naming it: %j', async ({ paused }) => {
+    const c = await messaging();
+    const task = await c.task();
+    if (paused) await c.db.update(tasks).set({ paused: { at: new Date().toISOString(), by: { agentId: c.head.id }, root: task.id, reason: 'Later.' } }).where(eq(tasks.id, task.id));
+    const peer = await c.hire('Carl', 'worker', 'DEV-FE', c.dev.id);
+    const head = await c.run(c.head.id);
+    const stranger = await c.run(peer.id);
+    const sent = (await stranger.client.callTool({ name: 'message_employee', arguments: { employee: c.head.id, task: task.number, text: 'The registry is down.' } })) as { isError?: boolean; content: { text: string }[] };
+    expect([sent.isError, sent.content[0]!.text]).toEqual([undefined, `Sent to Hana. #${task.number} is not with you, so the message went without the task.`]);
+    const received = (await c.messages(c.head.id)).find(e => e.message?.direction === 'in')!;
+    expect(received).toMatchObject({ jobId: head.job.id, data: { text: `About #${task.number}: The registry is down.` } });
+    expect(received.data).not.toHaveProperty('task');
   });
 
   describe('a message that waits in line for the next turn', () => {
@@ -311,6 +328,23 @@ describe('task messages reach their recipient', () => {
       expect((await c.jobOf(queued!.id)).status).toBe('running');
     });
 
+    it('keeps a message the database broke off, and sends it once when its sender sends the same words again', async () => {
+      const c = await messaging();
+      const head = await c.run(c.head.id);
+      /* The database ends the transaction that would queue the recipient's turn, as its limit on a transaction does. */
+      await c.db.execute(sql`CREATE FUNCTION broke_off() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'transaction timeout' USING ERRCODE = '25P04'; END $$`);
+      await c.db.execute(sql`CREATE TRIGGER broke_off BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION broke_off()`);
+      const broken = await send(head.client, c.agent.id, 'Did the build pass?');
+      const line = `Not delivered: reason database_unconfirmed, recipient ${c.agent.id}, task none.`;
+      expect([broken.isError, broken.content[0]!.text]).toEqual([true, `The database broke off before Hornhoof could confirm that the message went. Send the same words again now, in this turn: they go once.\n${line}`]);
+      expect(await undeliveredBy(c, c.head.id)).toEqual([{ jobId: head.job.id, data: { ok: false, summary: line, undelivered: { reason: 'database_unconfirmed', recipient: c.agent.id, task: null } } }]);
+      await c.db.execute(sql`DROP TRIGGER broke_off ON jobs`);
+      await c.db.execute(sql`DROP FUNCTION broke_off()`);
+      const again = await send(head.client, c.agent.id, 'Did the build pass?');
+      expect([again.isError, again.content[0]!.text]).toEqual([undefined, 'Sent to Bruno.']);
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Did the build pass?']);
+    });
+
     it.each([{ bound: true }, { bound: false }])('sends a message once when its sender repeats it in the same turn: %j', async ({ bound }) => {
       const c = await messaging();
       const task = await c.task();
@@ -382,7 +416,7 @@ describe('task messages reach their recipient', () => {
       await atLimit(c);
       const result = await send(head.client, c.agent.id, 'At the limit.');
       const line = `Not delivered: reason plan_at_limit, recipient ${c.agent.id}, task none.`;
-      expect([result.isError, result.content[0]!.text]).toEqual([true, `The message did not reach the employee. Check its window and try again.\n${line}`]);
+      expect([result.isError, result.content[0]!.text]).toEqual([true, `The message did not reach the employee. Check its window and try again.\nIts plan cannot run it now: do not send this again yet. Put the words in a comment on a task it sees.\n${line}`]);
       expect((await c.turnsOf()).filter(j => j.status === 'queued')).toEqual([]);
       /* The turn it would have been, as a failure collector reads it. */
       expect((await c.turnsOf()).filter(j => j.status === 'failed')).toEqual([expect.objectContaining({ error: 'message_not_delivered', result: line })]);
@@ -398,7 +432,7 @@ describe('task messages reach their recipient', () => {
       await pastShare(c);
       const result = await send(head.client, c.agent.id, 'Past the share.', task.number);
       expect(result.isError).toBe(true);
-      expect(result.content[0]!.text).toContain(`\nNot delivered: reason plan_budget, recipient ${c.agent.id}, task #${task.number}.`);
+      expect(result.content[0]!.text).toContain(`\nIts plan cannot run it now: do not send this again yet. Put the words in a comment on a task it sees.\nNot delivered: reason plan_budget, recipient ${c.agent.id}, task #${task.number}.`);
       expect((await c.turnsOf()).filter(j => j.status === 'queued')).toEqual([]);
     });
 

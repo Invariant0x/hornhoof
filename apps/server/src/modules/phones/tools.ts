@@ -24,11 +24,14 @@ async function answer(work: () => Promise<ToolAnswer>) {
   }
 }
 
+const NO_PICTURE = 'No picture of this screen came with the capture: an app may protect its screen from capture. Reset nothing for it: every capture reads the screen anew.';
+
 function actionAnswer({ status, capture, typing }: PhoneReply): ToolAnswer {
   const result = { status, typing };
   if (!capture) return { value: { ...result, capture: null } };
   const { jpeg, ...screen } = capture;
-  return { value: { ...result, capture: screen }, jpeg };
+  const note = !jpeg && !typing ? { note: NO_PICTURE } : {};
+  return { value: { ...result, capture: screen, ...note }, jpeg };
 }
 
 export function registerPhoneTools(server: McpServer, ctx: Ctx, me: PhoneAgent): void {

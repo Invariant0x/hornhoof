@@ -86,6 +86,7 @@ export const en = {
     waitSet: (setter: string, until: string) => `set by ${setter}, until ${until}`,
     queueStill: (agent: string) => `${agent}: queue stands still`,
     runSilent: (work: boolean, run: number, part: number) => `${work ? 'Work' : 'Test'} run ${run}, part ${part} is silent`,
+    runQueued: (work: boolean, run: number) => `${work ? 'Work' : 'Test'} run ${run} waits for a machine`,
     updateWaits: (machine: string) => `${machine}: update waits`,
     updateCalledOff: 'update called off',
   },
