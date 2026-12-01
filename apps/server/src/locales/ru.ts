@@ -67,6 +67,7 @@ export const ru: ServerWords = {
     keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
+    versionUnknown: 'версии, которую он не называет',
     releaseCi: 'CI выпуска',
     markedCount: (status, count) => `${status}: ${count}`,
     afterTurn: turn => `после хода ${turn}`,

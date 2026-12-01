@@ -19,13 +19,18 @@ import { liveNode } from './nodes.js';
    the node's start as it says it only until the server first saw it behind, so a node whose clock runs ahead, or one that
    starts again and again on its old version, is told of all the same. */
 const BEHIND_MS = 20 * 60_000;
+/* A version as a release names it, and a machine's name as one goes into words for Operations: what the node or its
+   machine says that is not of this form goes in as no version or no name, so it adds no words of its own. */
+const VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}(?:[-+][A-Za-z0-9.]{1,20})?$/;
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
-type Behind = { nodeId: string; hostname: string; provider: ProviderId | null; version: string };
+type Behind = { nodeId: string; machineId: string; hostname: string; provider: ProviderId | null; version: string };
 
 const alerted = new WeakMap<object, Set<string>>();
-/* When the server first saw each node online and behind, by node and version. */
+/* When the server first saw each node online and behind, by node and the server's version: what the node says of its own
+   version neither starts the count again nor adds a word of Operations'. */
 const firstSeen = new WeakMap<object, Map<string, number>>();
-const spell = (ctx: Ctx, node: { nodeId: string; version: string }) => `${node.nodeId}@${node.version}>${ctx.config.version}`;
+const spell = (ctx: Ctx, node: { nodeId: string }) => `${node.nodeId}>${ctx.config.version}`;
 
 function seenSince(ctx: Ctx, key: string, now: number): number {
   const seen = firstSeen.get(ctx) ?? new Map<string, number>();
@@ -36,7 +41,7 @@ function seenSince(ctx: Ctx, key: string, now: number): number {
 
 async function nodesBehind(ctx: Ctx, companyId: string, now: number): Promise<Behind[]> {
   const rows = await ctx.db
-    .select({ nodeId: nodes.id, hostname: machines.hostname, provider: subscriptions.provider, version: nodes.version, startedAt: sql<string | null>`${nodes.boot}->>'startedAt'` })
+    .select({ nodeId: nodes.id, machineId: machines.id, hostname: machines.hostname, provider: subscriptions.provider, version: nodes.version, startedAt: sql<string | null>`${nodes.boot}->>'startedAt'` })
     .from(nodes)
     .innerJoin(machines, eq(machines.id, nodes.machineId))
     .leftJoin(subscriptions, eq(subscriptions.id, nodes.subscriptionId))
@@ -44,15 +49,18 @@ async function nodesBehind(ctx: Ctx, companyId: string, now: number): Promise<Be
   return rows.flatMap(({ startedAt, provider, version, ...node }) => {
     const identity = nodeIdentity(node.nodeId);
     if (!ctx.hub.isOnline(identity)) return [];
-    const first = seenSince(ctx, spell(ctx, { nodeId: node.nodeId, version: String(version) }), now);
+    const first = seenSince(ctx, spell(ctx, node), now);
     if (nodeDrain(ctx, identity)) return [];
     const since = Math.max(ctx.startedAt.getTime(), Math.min(Date.parse(startedAt ?? '') || 0, first));
     return now - since >= BEHIND_MS ? [{ ...node, provider: provider as ProviderId | null, version: String(version) }] : [];
   });
 }
 
+const versionOf = (node: Behind): string | null => (VERSION.test(node.version) ? node.version : null);
+const hostOf = (node: Behind): string | null => (HOST_NAME.test(node.hostname) ? node.hostname : null);
+
 const promptOf = (node: Behind, server: string) =>
-  `Hornhoof: the ${node.provider ? `${node.provider} node` : 'node without a plan'} on machine ${node.hostname} still runs ${node.version} while the server runs ${server}, and no updater asked the server to move it. ` +
+  `Hornhoof: the ${node.provider ? `${node.provider} node` : 'node without a plan'} on machine ${hostOf(node) ?? node.machineId} still runs ${versionOf(node) ?? 'a version it names in no form of a release'} while the server runs ${server}, and no updater asked the server to move it. ` +
   `A node moves only when an updater on its computer asks: on another computer the updater of this server's nodes (a container named hornhoof-updater- and 12 characters of the hash of the server's address), which looks every few minutes, or that computer's own core of the company, which moves its nodes to its own build. ` +
   `With your Operations tools, see on that machine that this updater runs and reaches the server, and read its log and nodes.log in its control folder for why it did not move the node. Running the Hornhoof install command for the node there again moves it.`;
 
@@ -68,7 +76,7 @@ async function signalOperations(ctx: Ctx, companyId: string, behind: Behind[], s
         agentId: responder.id,
         prompt,
         createdBy: null,
-        message: { personId: null, text: prompt, notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.nodeBehind(node.hostname, node.version)) } },
+        message: { personId: null, text: prompt, notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.nodeBehind(hostOf(node) ?? words.notices.machineNoName, versionOf(node) ?? words.notices.versionUnknown)) } },
       }),
     );
     /* Told once the turn is kept: a pump that fails after it adds no second turn of the same node. */

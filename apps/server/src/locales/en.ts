@@ -77,6 +77,7 @@ export const en = {
     keptFolders: (machine: string) => `${machine}: employees' folders with work not pushed`,
     marked: { read: 'read', done: 'done' },
     machineNoName: 'a machine with no name',
+    versionUnknown: 'a version it does not name',
     releaseCi: 'release CI',
     markedCount: (status: string, count: number) => `${status}: ${count}`,
     afterTurn: (turn: string) => `after turn ${turn}`,

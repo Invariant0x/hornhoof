@@ -68,8 +68,17 @@ describe('a node that waits for its update', () => {
     await s.says({ tests: 0, jobs: 1, live: [s.worker.id] });
     expect(await s.ask()).toMatchObject({ ready: false, drain: { state: 'waiting', turnsLeft: 1 } });
     vi.setSystemTime(Date.now() + LOAD_MS);
-    await s.says({ tests: 0, jobs: 1, live: [] });
+    await s.says({ tests: 0, jobs: 0, live: [] });
     expect(await s.ask()).toMatchObject({ ready: true, drain: { state: 'restarting' } });
+  });
+
+  /* A turn's program comes up only after the node cloned and installed for it, which can take longer than the server keeps
+     it as starting: while the node still counts the job, the turn holds the node. */
+  it('waits for a turn the node counts while its program is not up yet', async () => {
+    const s = await stand();
+    vi.setSystemTime(Date.now() + 3 * 60_000);
+    await s.says({ tests: 0, jobs: 1, live: [] });
+    expect(await s.ask()).toMatchObject({ ready: false, drain: { state: 'waiting', turnsLeft: 1 } });
   });
 
   /* The jobs a node counts are those Hornhoof sent it: a turn a person typed into the terminal is not among them, and its
