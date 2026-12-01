@@ -199,4 +199,8 @@ describe('where a tick counts its lateness from after a wait on the database', (
   it('from the tick, not from when its statement was asked: a stall before it went out still shows', () => {
     expect(waitedUntil(t0, at(5000), at(6000), 4000)).toEqual(at(1000));
   });
+
+  it('nothing for a wait that is no number', () => {
+    expect(waitedUntil(t0, t0, at(3000, 3000), Number.NaN)).toEqual(t0);
+  });
 });

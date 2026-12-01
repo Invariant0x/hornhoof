@@ -61,6 +61,8 @@ export function renewalTimeoutMs(fsyncP99Ms: number | null): number {
    was given, and no more than both clocks passed, so a machine that slept or a clock set back meanwhile still shows. */
 export function waitedUntil(since: Clocks, asked: Clocks, answered: Clocks, givenMs: number): Clocks {
   const waited = Math.max(0, Math.min(givenMs, answered.wall - asked.wall, answered.mono - asked.mono));
+  /* A wait that is no number moves nothing: else both checks of the next tick would compare with it, and neither would hold. */
+  if (!Number.isFinite(waited)) return since;
   return { wall: since.wall + waited, mono: since.mono + waited };
 }
 

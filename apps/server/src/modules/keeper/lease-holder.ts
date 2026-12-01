@@ -222,13 +222,18 @@ export class LeaseHolder {
     }
   }
 
-  /* A renewal is waited for as long as the disk gives it, so a commit that waits for a busy disk is not given up for one
-     more that waits as long. One that runs out of that time changes nothing, and the next tick asks again while the lease
-     stands: the wait itself makes that tick no late one. */
+  /* A renewal is waited for as long as the disk gives it and the lease still stands, so a commit that waits for a busy
+     disk is not given up for one more that waits as long. One that runs out of that time changes nothing, and the next
+     tick asks again while the lease stands, or fences it: the wait itself makes that tick no late one. */
   private async renew(lease: LeaseStore, step: Extract<LeaseStep, { do: 'renew' }>, flag: LeaseSync, since: Clocks): Promise<void> {
     const held = this.held!;
-    const within = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
+    const disk = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
     const asked = this.now();
+    /* No longer than the lease it renews still stands, on either clock: a renewal that lands after that keeps nothing,
+       and would only put off the fence of the next tick. None at all once it ended. */
+    const left = Math.min(held.sent.wall + LEASE_MS - asked.wall, held.sent.mono + LEASE_MS - asked.mono);
+    if (!(left > 0)) return;
+    const within = Math.min(disk, left);
     const renewed = await lease.renew(held.term, step.kind, new Date(step.sent.wall + LEASE_MS), step.endSessions, flag, within).catch((err: unknown) => {
       this.diskFull = isDiskFull(err);
       this.sayOnce('renew', `Could not renew the lease: ${messageOf(err)}.`);
