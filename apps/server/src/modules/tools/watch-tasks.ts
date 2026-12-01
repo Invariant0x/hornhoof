@@ -12,7 +12,7 @@ import { CLOSED } from '../tasks/state.js';
 export async function watchedTasks(db: Db, companyId: string, holders: string[]) {
   const held = await db.select({ id: tasks.id, number: tasks.number, title: tasks.title, status: tasks.status,
     updatedAt: tasks.updatedAt, holder: tasks.assigneeAgentId, departmentId: tasks.departmentId, executorAgentId: tasks.executorAgentId,
-    after: tasks.after, externalWait: tasks.externalWait }).from(tasks)
+    after: tasks.after, externalWait: tasks.externalWait, paused: tasks.paused }).from(tasks)
     .where(and(eq(tasks.companyId, companyId), inArray(tasks.assigneeAgentId, holders), notInArray(tasks.status, [...CLOSED])));
   if (!held.length) return [];
   const afterIds = [...new Set(held.flatMap(t => t.after))];
@@ -23,7 +23,7 @@ export async function watchedTasks(db: Db, companyId: string, holders: string[])
     .where(and(eq(requests.companyId, companyId), inArray(requests.taskId, held.map(t => t.id)), openPersonRequests()))).map(r => r.taskId));
   const now = Date.now();
   const reviews = new Map((await fallbackWaitReviews(db, companyId, { holders }, new Date(now))).map(({ taskId, ...assignment }) => [taskId, assignment]));
-  return held.map(({ id, departmentId, executorAgentId, after, externalWait, ...task }) => ({ ...task,
+  return held.map(({ id, departmentId, executorAgentId, after, externalWait, paused, ...task }) => ({ ...task, paused: !!paused,
     sight: { status: task.status, departmentId, assigneeAgentId: task.holder, executorAgentId },
     waitsFor: prerequisites.filter(p => p.departmentId === departmentId && after.includes(p.id)).map(p => p.number),
     externalWait: externalWait ? { reason: externalWait.reason, since: externalWait.since, until: externalWait.until,

@@ -481,6 +481,7 @@ class TaskTools {
           this.plain(task, text);
           const moved = (await resolveStuckComment(this.ctx, this.job, task.id, text)) ?? (await comment(this.ctx, { agentId: this.job.agentId }, task.id, text));
           if ('held' in moved && moved.held) return { text: `Noted on #${task.number}. It stays blocked: its executor blocked it again after a comment opened it. Write the answer into the task with update_task, which opens it again, give it to someone else, or cancel it.`, moved };
+          if (moved.task.status === 'blocked' && !moved.wakes.length) return { text: `Noted on #${task.number}. It stays blocked: this comment did not open it. The head of its department or the orchestrator writes the answer into it with update_task, which opens it again.`, moved };
           return { text: moved.wakes.length ? `Noted on #${task.number}. It is open again, and its executor goes on with your answer.` : `Noted on #${task.number}.`, moved };
         }),
     );

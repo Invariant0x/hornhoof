@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The tracker in the three engines, with prepared browser executables, on a Vite server of this checkout. */
 process.env.HORNHOOF_BROWSER_PORT ??= String(browserPort(process.pid, 4400));
@@ -13,6 +14,7 @@ export default defineConfig({
   testMatch: ['tasks-board/tasks-board.spec.ts', 'tasks-board/people-waits.spec.ts', 'task-panel.spec.ts'],
   outputDir: 'results/tasks-board',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   timeout: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',

@@ -53,7 +53,7 @@ it('runs a nested hh-check in part 124/2 while another request waits on the load
   await independentQueued.promise;
   vi.setSystemTime(new Date('2026-11-18T09:23:48.526Z'));
   const env = spawn.mock.calls[0]![2].env as NodeJS.ProcessEnv;
-  expect(env).toMatchObject({ VITEST_MAX_WORKERS: '2', HH_VITEST_MAX_WORKERS: '2' });
+  expect(env).toMatchObject({ VITEST_MAX_WORKERS: '2', HH_VITEST_MAX_WORKERS: '2', HH_PART_CORES: '2' });
   const nested = checkCommand(['--', 'recorded-check'], env).then(code => ({ code }), error => ({ error: String(error) }));
   child.emit('exit', 7, null);
   expect(await nested).toEqual({ code: 7 });
@@ -64,6 +64,20 @@ it('runs a nested hh-check in part 124/2 while another request waits on the load
   finishEarlier.resolve(); await earlier;
   await independentStarted.promise;
   await foreign;
+});
+
+/* The server counts a part's Vitest workers by its memory, which can be more than the machine's cores: a tool that reads the
+   part's cores, as Playwright here, gets no more than the machine has (#2291). */
+it('names a part no more cores than its machine has, whatever count of workers the server gives Vitest', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hh-check-part-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const shell = processRecord(), spawned = deferred();
+  spawn.mockImplementationOnce(() => { spawned.resolve(); return shell; });
+  const running = runTests({ ...part, vitestWorkers: 25 }, { dir, hidden: [], user: null, env: {}, cpus: 16 });
+  await spawned.promise;
+  expect(spawn.mock.calls[0]![2].env).toMatchObject({ VITEST_MAX_WORKERS: '25', HH_VITEST_MAX_WORKERS: '25', HH_PART_CORES: '16' });
+  shell.emit('exit', 0, null); shell.emit('close');
+  expect((await running).ok).toBe(true);
 });
 
 function processRecord() {
