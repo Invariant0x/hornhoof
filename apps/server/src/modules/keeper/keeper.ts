@@ -204,6 +204,10 @@ const TAKING_EVERY_MS = 250;
 const PROVE_EVERY_MS = 1000;
 /* How long the copy has to answer an ask for its promise. */
 const PROMISE_ASK_MS = 2000;
+/* How long before the last renewal that committed the list of machines that hold the data may have been asked for and
+   still say who may lead, while a lease is kept past its time. A database that is slow for a while has it no older, and
+   one that took renewals this long with no list read may have taken in a machine the list does not name. */
+const HOLDERS_STAND_MS = 60_000;
 /* After a lease ended with another data machine listed, the link's frpc stays stopped this long, so the name is free
    for a machine that takes over; then it starts again, so this keeper holds its route and the relay can be told. */
 const LINK_PAUSE_MS = 30_000;
@@ -311,8 +315,12 @@ export class Keeper {
   private readonly reentry: Reentry | null;
   /* Whether another machine holds a copy that finished, as last read; null before the first read. */
   private neededNow: boolean | null;
-  /* The other machines that hold the data, as last read. */
+  /* The other machines that hold the data, as last read; none while that read fails, as nothing renews a lease by a list
+     that cannot be had. */
   private holders: string[] = [];
+  /* That list as the last read that went through had it, and when it was asked for, by the clock that never jumps: what
+     a lease kept past its time goes by, since a database that stands still gives no new list. */
+  private holdersSeen: { list: string[]; asked: number } | null = null;
   /* The way back to leading wants the link's client to run, to take the company's name. */
   private entryTunnel = false;
   /* The generation of the company's name at which this keeper's own client last held it. */
@@ -448,11 +456,13 @@ export class Keeper {
       hold: () => this.hander?.holds() ?? false,
       fsyncP99: () => this.identity?.leaseFsyncP99() ?? null,
       sole: () => this.sole(),
+      noRival: (term, renewed) => this.noRival(term, renewed),
       proofs: this.leaseProofs && this.reentry
         ? {
             needed: () => this.neededNow,
             proof: () => this.leaseProofs!.proof(),
-            ended: () => this.leaseProofs!.ended(),
+            /* By the term held, also where the lease no longer stands, so the log says what ended it. */
+            ended: () => this.leaseProofs!.ended(this.holder.lastTerm()),
             entry: () => this.reentry!.entry(),
             clear: () => {
               this.leaseProofs!.clear();
@@ -561,12 +571,20 @@ export class Keeper {
     return performance.now() >= this.linkPausedUntil;
   }
 
+  /* Reads which other machines hold the data, and keeps what the read said and when it was asked for. */
+  private async readHolders(others: () => Promise<string[]>): Promise<void> {
+    const asked = this.opts.now?.().mono ?? performance.now();
+    const list = await others().catch(() => null);
+    this.holders = list ?? [];
+    if (list) this.holdersSeen = { list, asked };
+  }
+
   /* Which other machines hold the data, and whether one of them holds a copy that finished, read anew. A list that
      cannot be had is empty, so nothing is proved by it; whether a proof is needed keeps the last answer. */
   private async readNeeded(): Promise<void> {
     const { proofs } = this.opts;
     if (!proofs) return;
-    this.holders = await proofs.others().catch(() => []);
+    await this.readHolders(() => proofs.others());
     const needed = await proofs.needed().catch(() => null);
     if (needed === null) return;
     const began = needed && this.neededNow === false;
@@ -949,6 +967,17 @@ export class Keeper {
      keeper reads no such thing, none holds the data at all. Not known yet counts as another could. */
   private sole(): boolean {
     return this.opts.proofs ? this.neededNow === false : (this.sync?.listed() ?? 0) === 0;
+  }
+
+  /* Why no other machine can lead now while this keeper holds that term, last renewed by what was sent then; null where
+     one may: none could at all, or every one that may said within the last lease that it follows the term. One that says
+     it leads above it, or answers at the link, takes that back either way. */
+  private noRival(term: Term, renewed: Clocks): string | null {
+    if (this.leaseProofs?.ended(term)) return null;
+    if (this.sole()) return 'no other machine could lead';
+    const seen = this.holdersSeen;
+    if (!seen || renewed.mono - seen.asked >= HOLDERS_STAND_MS) return null;
+    return this.leaseProofs?.allFollow(term, seen.list) ? 'every machine that may lead follows this term' : null;
   }
 
   /* Whether no other machine can lead before this one is back: its lease still stands or is not fenced yet, its link's

@@ -83,11 +83,19 @@ function whyTickIsLate(last: Clocks, now: Clocks, lateMs: number): string | null
   return null;
 }
 
-/* A late tick goes first: it fences a lease that still looks valid, and it names what happened when the lease lapsed too. */
-function whyFence(held: Held, last: Clocks | null, now: Clocks, lateMs: number): string | null {
+/* A late tick goes first: it fences a lease that still looks valid, and it names what happened when the lease lapsed
+   too. A kept lease has no end by its time. */
+function whyFence(held: Held, last: Clocks | null, now: Clocks, lateMs: number, kept: boolean): string | null {
   const late = last === null ? null : whyTickIsLate(last, now, lateMs);
   if (late !== null) return late;
-  return leaseValid(held, now) ? null : `no renewal for ${secondsToATenth(LEASE_MS)} s`;
+  return kept || leaseValid(held, now) ? null : `no renewal for ${secondsToATenth(LEASE_MS)} s`;
+}
+
+/* Whether a statement failed for its time alone: the keeper's own limit, the connect's, or the one Postgres cancels a
+   statement at. Such a failure is a database that is slow or stands still, and says nothing of what it holds. */
+export function timedOut(err: unknown): boolean {
+  const { code, message } = (err ?? {}) as { code?: unknown; message?: unknown };
+  return code === '57014' || /timeout/i.test(String(message));
 }
 
 type LeaseInputs = {
@@ -102,6 +110,8 @@ type LeaseInputs = {
   /* How late a tick may come: LATE_MS when left out, and no limit at all where no other machine could lead, as no stall
      here can make two leaders then. */
   lateMs?: number;
+  /* The lease is held on past its time: its database did not answer the renewal in time, and no other machine can lead. */
+  kept?: boolean;
 };
 
 function kindOf(o: LeaseInputs): LeaseKind {
@@ -126,6 +136,6 @@ function renewOnProof(held: Held, o: LeaseInputs): LeaseStep {
 /* Left out, proof is now, ended null and entry { sent: now, term: null }, which is plan 3's table. */
 export function nextLeaseStep(o: LeaseInputs): LeaseStep {
   if (o.held === null) return takeOnEntry(o);
-  const why = o.ended ?? whyFence(o.held, o.last, o.now, o.lateMs ?? LATE_MS);
+  const why = o.ended ?? whyFence(o.held, o.last, o.now, o.lateMs ?? LATE_MS, o.kept ?? false);
   return why === null ? renewOnProof(o.held, o) : { do: 'fence', why };
 }

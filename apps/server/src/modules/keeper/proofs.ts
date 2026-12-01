@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Term } from '../../db/net.js';
 import type { Beats, Heard } from './beats.js';
-import { LEASE_MS, type Clocks } from './lease.js';
+import { LEASE_MS, withinLease, type Clocks } from './lease.js';
 import type { Sql } from './lease-store.js';
 import { above } from './takeover-step.js';
 import { Ticker } from './ticker.js';
@@ -221,19 +221,26 @@ export class LeaseProofs {
     return b ? copyFollows(this.opts.beats.answer(b), this.opts.term()) : null;
   }
 
-  /* When every other machine that holds the data last said it follows this keeper's term, by the oldest of their
+  /* When every other machine that holds the data last said it follows the term, by the oldest of their
      newest answers: each heard this keeper lead no earlier than that, so none takes the server within a lease from
      there. Whether the relay answers makes no difference to it. A machine whose newest beat, its own or an answer, says
      anything else has taken its word back. The copy the relay's record names, at this keeper's generation or another,
      is one of them, listed or not: the record lets it take over even when it was revoked while the relay could not be
      told, so this proof never asks less than the copy's own. This keeper itself, named by a record from before it led,
      is not asked. */
-  private everyHolderProof(): Clocks | null {
-    const term = this.opts.term();
+  private everyHolderProof(term = this.opts.term(), others = this.opts.others()): Clocks | null {
     const latest = this.opts.beats.all();
     const named = [this.opts.b(), this.opts.recorded?.() ?? null].filter((id): id is string => id !== null && id !== this.opts.self);
-    const holders = new Set([...this.opts.others(), ...named]);
+    const holders = new Set([...others, ...named]);
     return oldestOfAll([...holders].map(id => (follows(latest.get(id) ?? null, term) ? copyFollows(this.opts.beats.answer(id), term) : null)));
+  }
+
+  /* Whether every machine that may come to lead said within the last lease that it follows that term, so none of them
+     can take the server now: the same word that renews a lease above. others: the machines that hold the data as the
+     caller last read them, since a database that stands still gives no new list. A list with nobody on it says nothing. */
+  allFollow(term: Term, others: string[]): boolean {
+    const proof = others.length > 0 ? this.everyHolderProof(term, others) : null;
+    return proof !== null && withinLease(proof, this.clocks());
   }
 
   private vouched(): Clocks | null {
@@ -296,9 +303,8 @@ export class LeaseProofs {
 
   /* Why the lease must end now, whatever its time: another machine answers at the company's link, or a machine says
      in a beat that it leads under a term above this keeper's. Null while neither is so. */
-  ended(): string | null {
+  ended(term = this.opts.term()): string | null {
     if (this.another) return 'another machine answers at the link';
-    const term = this.opts.term();
     if (!term) return null;
     for (const { beat } of this.opts.beats.all().values()) {
       if (beat.stance.kind === 'lead' && above(beat.stance.term, term)) return `${beat.host || 'another machine'} leads under term ${beat.stance.term.number}`;

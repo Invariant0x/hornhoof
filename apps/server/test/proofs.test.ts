@@ -94,6 +94,27 @@ describe('the proofs a leader keeps its lease by', () => {
     expect([p.it.proof(), p.it.ended()]).toEqual([null, null]);
   });
 
+  it('tells whether every machine that may lead said within a lease that it follows a term, by the list it is asked about', () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    p.said.b = null;
+    p.answer(B, follow, 900);
+    p.answer(C, follow, 950);
+    expect([p.it.allFollow(TERM, [B, C]), p.it.allFollow({ ...TERM, number: 8 }, [B, C]), p.it.allFollow(TERM, [B, C, 'd0'.repeat(16)])]).toEqual([true, false, false]);
+    /* A list with nobody on it says nothing, whatever the copy the record names says. */
+    p.said.b = B;
+    expect(p.it.allFollow(TERM, [])).toBe(false);
+    /* The copy the record names is one of them, listed or not. */
+    p.said.recorded = 'd0'.repeat(16);
+    expect(p.it.allFollow(TERM, [B, C])).toBe(false);
+    p.said.recorded = null;
+    /* The oldest of the answers counts, and for no longer than a lease. */
+    p.said.now = 900 + LEASE_MS - 1;
+    expect(p.it.allFollow(TERM, [B, C])).toBe(true);
+    p.said.now = 900 + LEASE_MS;
+    expect(p.it.allFollow(TERM, [B, C])).toBe(false);
+  });
+
   it('proves by every other machine that holds the data, as of the oldest of their newest answers', () => {
     const p = proofs();
     p.said.b = null;
@@ -456,9 +477,15 @@ async function slowLinkStand(opts: {
     needed: false, link: 'self' as 'self' | 'silent' | 'blackhole',
     /* The other machines that hold the data, and whether that can be read. */
     others: [] as string[], unread: false,
+    /* The database stands still: nothing asked of it is answered in its time. */
+    still: false,
   };
+  /* A statement given up after that long, as the keeper's own sessions give one up. */
+  const unanswered = (ms: number): Promise<never> => new Promise((_resolve, reject) => void setTimeout(() => reject(new Error('Query read timeout')), ms));
   const lines: string[] = [];
-  const lease = fakeLease({ renew: async () => (opts.renew ? await opts.renew() : true) });
+  const lease = fakeLease({ renew: async allowedMs => (state.still ? unanswered(allowedMs!) : opts.renew ? await opts.renew() : true) });
+  const take = lease.take;
+  lease.take = (...asked) => (state.still ? unanswered(2000) : take(...asked));
   const keeper = new Keeper({
     config: loadConfig({ HORNHOOF_SECRET: TEST_SECRET, HORNHOOF_CONTROL_DIR: controlDir, HORNHOOF_MACHINE_ID: A, ACME_DIRECTORY: 'off' }),
     db: null,
@@ -477,8 +504,9 @@ async function slowLinkStand(opts: {
     computer: { openEveryMs: 3_600_000, closedEveryMs: 3_600_000 },
     throughput: { start: () => undefined, stop: () => undefined, best: () => ({}) },
     proofs: {
-      needed: async () => state.needed,
+      needed: async () => (state.still ? unanswered(5000) : state.needed),
       others: async () => {
+        if (state.still) return unanswered(5000);
         if (state.unread) throw new Error('the database does not answer');
         return state.others;
       },
@@ -713,5 +741,107 @@ describe('keeping the lease while the relay is silent', () => {
     state.unread = true;
     await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
     expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+});
+
+describe('keeping the lease while the database stands still', () => {
+  const kept = (lines: string[]) => lines.filter(line => line.startsWith('The lease is kept'));
+  const leading = (keeper: Keeper) => [keeper.mode(), keeper.term()?.number, keeper.linkWanted()];
+
+  it('leads on, with its link, while no other machine could lead, and renews the same term once the database answers', async () => {
+    const { keeper, lease, lines, state } = await slowLinkStand({ probeMs: 100 });
+    state.still = true;
+    for (let step = 0; step < 60; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([step, ...leading(keeper)]).toEqual([step, 'lead', 1, true]);
+      /* It tells the others it leads, as it does. */
+      expect(keeper.beats().own().stance).toMatchObject({ kind: 'lead', term: { number: 1 } });
+    }
+    expect(lease.calls.filter(call => call.method === 'fence')).toEqual([]);
+    expect(kept(lines)).toEqual([expect.stringContaining('Query read timeout), and no other machine could lead.')]);
+
+    state.still = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect(leading(keeper)).toEqual(['lead', 1, true]);
+    expect((keeper.beats().own().stance as { until: number }).until).toBeGreaterThan(Date.now() + LEASE_MS / 2);
+    expect(lease.calls.filter(call => call.method === 'take')).toHaveLength(1);
+  });
+
+  it('ends a lease it keeps at once when another machine says it leads under a higher term, though none was known to be able to', async () => {
+    const { keeper, lease, state } = await slowLinkStand({ probeMs: 100 });
+    const said = { says: followsIt as Says };
+    const beats = keeper.beats()['opts'];
+    beats.peers = () => [{ machine: B, networkId: B }];
+    beats.ask = async networkId => ({ status: 200, body: { machine: networkId, host: 'copy', stance: said.says(networkId, keeper.term() ?? TERM), number: 2, reach: null, ready: false, full: false } });
+    keeper.beats().start();
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(3 * LEASE_MS);
+    expect(keeper.mode()).toBe('lead');
+    said.says = (machine, term) => ({ kind: 'lead', term: { number: term.number + 1, machine, split: false }, lease: 'normal', sync: null, until: 0 });
+    /* It stands no more from the beat that says so; the fence comes once the renewal on its way is given up. */
+    await vi.advanceTimersByTimeAsync(2000);
+    expect([keeper.mode(), keeper.term()]).toEqual(['read', null]);
+    await vi.advanceTimersByTimeAsync(LEASE_MS / 2);
+    expect(lease.calls.filter(call => call.method === 'fence')).toHaveLength(1);
+  });
+
+  /* The relay silent too, so nothing but the others' word could keep the lease. */
+  async function stillWithOthers(link: 'self' | 'blackhole') {
+    const stand = await silentRelay([B, D]);
+    stand.state.link = link;
+    await vi.advanceTimersByTimeAsync(5000);
+    stand.state.still = true;
+    for (let step = 0; step < 60; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([step, ...leading(stand.keeper)]).toEqual([step, 'lead', 1, true]);
+    }
+    expect([stand.fences(), kept(stand.lines)]).toEqual([0, [expect.stringContaining('and every machine that may lead follows this term.')]]);
+    return stand;
+  }
+
+  it.each(['self', 'blackhole'] as const)('leads on while every machine that holds the data follows its term (the link probe: %s), and renews the same term once the database answers', async link => {
+    const { keeper, lease, state, fences } = await stillWithOthers(link);
+    state.still = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([...leading(keeper), fences()]).toEqual(['lead', 1, true, 0]);
+    expect((keeper.beats().own().stance as { until: number }).until).toBeGreaterThan(Date.now() + LEASE_MS / 2);
+    expect(lease.calls.filter(call => call.method === 'take')).toHaveLength(1);
+  });
+
+  it('keeps it only by a list of the machines that hold the data asked for within a minute of its last renewal', async () => {
+    const { keeper, state, fences } = await silentRelay([B, D]);
+    state.link = 'self';
+    await vi.advanceTimersByTimeAsync(5000);
+    /* The list cannot be read for a while, though renewals commit: the one read before still says who may lead. */
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(40_000);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(3 * LEASE_MS);
+    expect([...leading(keeper), fences()]).toEqual(['lead', 1, true, 0]);
+    /* Read once more, and then not for longer than a minute: a machine may have joined that the list does not name. */
+    state.still = false;
+    state.unread = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  const mayLead: [string, Says][] = [
+    ['says nothing', machine => (machine === B ? { kind: 'follow', term: null } : null)],
+    ['is taking the server', () => ({ kind: 'attempting' })],
+    ['follows another term', (_machine, term) => ({ kind: 'follow', term: { ...term, number: term.number + 5 } })],
+    ['holds no lease and would lead', (_machine, term) => ({ kind: 'idle', term })],
+    ['is one of two, and the other follows', (machine, term) => (machine === B ? { kind: 'follow', term } : null)],
+  ];
+  it.each(mayLead)('ends the lease it keeps, as it would have, once another machine %s', async (_what, says) => {
+    const { keeper, said, fences } = await stillWithOthers('self');
+    said.says = says;
+    /* Within a lease of the last word that vouched, and the time of a renewal on its way. */
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
   });
 });

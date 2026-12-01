@@ -22,9 +22,10 @@ export type LeaseStore = {
      term to take, when the keeper was promised one: exactly it, and nothing changes when it is not this machine's or
      not above every term this database has seen. */
   take(kind: LeaseKind, until: Date, sync?: LeaseSync, term?: Term): Promise<Term>;
-  /* False when the lease is no longer that term's or has ended: a lease that lapsed is never brought back, only taken anew.
+  /* False when the lease is no longer that term's or has ended. A lease that lapsed is brought back only as one its keeper
+     kept past its time, and one that was fenced never, only taken anew.
      timeoutMs: what the renewal may take in all, the sessions it ends included; each statement's own time without it. */
-  renew(term: Term, kind: LeaseKind, until: Date, endSessions: boolean, sync?: LeaseSync, timeoutMs?: number): Promise<boolean>;
+  renew(term: Term, kind: LeaseKind, until: Date, endSessions: boolean, sync?: LeaseSync, timeoutMs?: number, kept?: boolean): Promise<boolean>;
   fence(): Promise<void>;
   /* How many sessions of the app and the agents it ended. */
   endSessions(): Promise<number>;
@@ -65,8 +66,13 @@ const TAKE = `WITH seen AS (
 
 /* The flag in the same statement as the new end, so no lease ever stands longer under a flag that holds no more. A
    renewal that names no flag keeps the one the lease has. */
-const RENEW = `UPDATE net_local.lease SET kind = $4, until = $5, sync = COALESCE($6, sync)
-  WHERE (term_number, term_machine, term_split) = ($1, $2, $3) AND until > clock_timestamp() RETURNING 1`;
+const RENEW_SET = `UPDATE net_local.lease SET kind = $4, until = $5, sync = COALESCE($6, sync)
+  WHERE (term_number, term_machine, term_split) = ($1, $2, $3) AND until >`;
+const RENEW = `${RENEW_SET} clock_timestamp() RETURNING 1`;
+/* For a lease its keeper kept past its time: the same term goes on, lapsed or not, unless it was fenced. Its new end is
+   a lease after its proof, so even one that lands late gives no more than a renewal in time would have. */
+const RENEW_KEPT = `${RENEW_SET} '-infinity' RETURNING 1`;
+const renewalSql = (kept: boolean | undefined): string => (kept ? RENEW_KEPT : RENEW);
 
 const FENCE = `UPDATE net_local.lease SET until = '-infinity'`;
 
@@ -231,10 +237,10 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
   };
   return {
     take: (kind, until, sync = 'alone', term) => takeLease(sql, opts.machineId, fence, kind, until, sync, term),
-    async renew(term, kind, until, ending, sync, timeoutMs) {
+    async renew(term, kind, until, ending, sync, timeoutMs, kept) {
       const by = timeoutMs === undefined ? null : performance.now() + timeoutMs;
       const left = (): Ask | undefined => (by === null ? undefined : { timeoutMs: by - performance.now() });
-      const { rows } = await sql.query(RENEW, [term.number, term.machine, term.split, kind, until, sync ?? null], left());
+      const { rows } = await sql.query(renewalSql(kept), [term.number, term.machine, term.split, kind, until, sync ?? null], left());
       if (rows.length === 0) return false;
       if (ending) await endSessions(left);
       return true;
