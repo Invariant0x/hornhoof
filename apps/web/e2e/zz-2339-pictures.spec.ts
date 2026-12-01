@@ -8,12 +8,13 @@ const P = 'after';
 /* A picture script only: a limit so a step that never comes names itself. */
 test.describe.configure({ timeout: 120_000 });
 const at = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+/* The pictures' resets stand half a step past the words they read, so every screen says the same however long it takes to draw. */
 const win = (name: string, utilization: number | null, resetsAt: string | null) => ({ name, utilization, resetsAt });
 function plan() {
-  const gemini = { name: 'Gemini Models', about: 'Models within this group: Gemini Flash, Gemini Pro', status: 'allowed', windows: [win('five_hour', 0.01, at(4.6)), win('seven_day', 0.04, at(162))], complete: true };
+  const gemini = { name: 'Gemini Models', about: 'Models within this group: Gemini Flash, Gemini Pro', status: 'allowed', windows: [win('five_hour', 0.01, at(4.61)), win('seven_day', 0.04, at(162.5))], complete: true };
   /* The five hours switched off with no reset, as the node tells it after the change. */
   const five = win('five_hour', null, null);
-  const others = { name: 'Claude and GPT models', about: 'Models within this group: Claude Opus, Claude Sonnet, GPT-OSS', status: 'rejected', windows: [five, win('seven_day', 1, at(28))], complete: true };
+  const others = { name: 'Claude and GPT models', about: 'Models within this group: Claude Opus, Claude Sonnet, GPT-OSS', status: 'rejected', windows: [five, win('seven_day', 1, at(28.5))], complete: true };
   const agents = ['claude-opus-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'gemini-4-argon'].map((model, i) => ({ id: `a${i}`, canOpen: true, name: `Agent ${i + 1}`, busy: false, title: null, department: null, provider: 'antigravity', model, since: null, task: null, withCeo: false }));
   return { ...SUB, id: 's-agy', provider: 'antigravity', label: 'Antigravity', status: 'ready', online: true, owner: { id: 'p1', name: 'Owner' }, agents, fallbacks: [], models: [], machines: [{ id: 'm1', hostname: 'example-node-01', status: 'ready', online: true }], limits: { status: 'rejected', windows: others.windows, complete: true, groups: [gemini, others] }, limitsUpdatedAt: at(0) };
 }
