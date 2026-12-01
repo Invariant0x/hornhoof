@@ -1,4 +1,5 @@
 import type { Term } from '../../db/net.js';
+import type { Route } from '../link/relay.js';
 import { parseBeat, type Beats, type Stance } from './beats.js';
 import type { Clocks } from './lease.js';
 import { reasonOf } from './machine-keys.js';
@@ -181,7 +182,7 @@ export class Reentry {
     const client = opts.client();
     const poll = client ? await opts.poll() : null;
     this.window = nextWindow(this.window, poll, false);
-    if (poll?.route.known) this.noteRoute(poll, client);
+    if (poll?.route.known) this.noteRoute(poll.route, poll.sent, client);
     /* A look that does not know its own link client cannot tell its own registration from another machine's: it
        decides nothing by the name, and what it saw of it before is looked at again once the link is known. */
     const route = client ? this.route : null;
@@ -199,10 +200,10 @@ export class Reentry {
      free name stands at is then what this keeper knows itself: its own client, when that held the name at this very
      registration, or whoever it saw holding it there a look ago. A name that is free at any other registration is
      nobody's it knows, and it takes nothing by it. */
-  private noteRoute(poll: Poll, client: string | null): void {
-    const { state, generation } = poll.route;
-    const maker = poll.route.client ?? (generation === this.opts.made?.() ? client : this.route?.generation === generation ? this.route.client : null);
-    this.route = { state, client: maker, generation, sent: poll.sent, relayStarted: poll.route.relayStarted };
+  private noteRoute(known: Extract<Route, { known: true }>, sent: Clocks, client: string | null): void {
+    const { state, generation } = known;
+    const maker = known.client ?? (generation === this.opts.made?.() ? client : this.route?.generation === generation ? this.route.client : null);
+    this.route = { state, client: maker, generation, sent, relayStarted: known.relayStarted };
   }
 
   /* The registration it just made is the one at the generation the name stands at, when the name is its own. */
