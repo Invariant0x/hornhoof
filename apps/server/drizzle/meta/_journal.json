@@ -1254,6 +1254,20 @@
       "when": 1795997339530,
       "tag": "0182_machine_departments",
       "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1796006243701,
+      "tag": "0183_department_turn_numbers",
+      "breakpoints": true
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1796044388529,
+      "tag": "0184_department_turn_limit",
+      "breakpoints": true
     }
   ]
 }

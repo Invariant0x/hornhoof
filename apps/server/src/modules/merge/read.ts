@@ -6,6 +6,7 @@ export const HORIZON_MARGIN_MS = 86_400_000;
 const JOURNAL_BATCH = 1000;
 const KEYS_BATCH = 500;
 const ROWS_BATCH = 500;
+const IDS_PAGE = 50_000;
 
 /* A row as to_jsonb gives it: a time as text with its microseconds, a file as \x and its bytes in hex. */
 export type Row = Record<string, unknown>;
@@ -41,10 +42,24 @@ export async function horizonOf(q: Query): Promise<Date | null> {
   return row ? dateOf(row.below) : null;
 }
 
-/* Every journal row of the side from that time on, by its id with its time. */
-export async function journalIds(q: Query, from: Date | null): Promise<Map<string, Date>> {
-  const rows = await q<{ id: string; at: unknown }>('SELECT id, at FROM net.journal WHERE $1::timestamptz IS NULL OR at >= $1::timestamptz', [from]);
-  return new Map(rows.map(row => [row.id, dateOf(row.at)]));
+/* Every journal row of the side from that time on, by its id with its time: a page at a time in the order of the time
+   and the id, each page after the last row of the one before, so no single statement reads a whole journal of weeks.
+   The leader reads its own outside the merge's transaction, where the app's 15 s limit ends a statement that runs
+   longer. A page goes on from the time as Postgres wrote it, to the microsecond. */
+export async function journalIds(q: Query, from: Date | null, page: number = IDS_PAGE): Promise<Map<string, Date>> {
+  const found = new Map<string, Date>();
+  let after: { stamp: string; id: string } | null = null;
+  for (;;) {
+    const rows: { id: string; at: unknown; stamp: string }[] = await q<{ id: string; at: unknown; stamp: string }>(
+      `SELECT id, at, to_jsonb(at) #>> '{}' AS stamp FROM net.journal
+        WHERE ($1::timestamptz IS NULL OR at >= $1::timestamptz) AND ($2::timestamptz IS NULL OR (at, id) > ($2::timestamptz, $3::uuid))
+        ORDER BY at, id LIMIT $4`,
+      [from, after?.stamp ?? null, after?.id ?? null, page],
+    );
+    for (const row of rows) found.set(row.id, dateOf(row.at));
+    if (rows.length < page) return found;
+    after = { stamp: rows.at(-1)!.stamp, id: rows.at(-1)!.id };
+  }
 }
 
 /* These journal rows, oldest first: by their time to the microsecond, then by id. */

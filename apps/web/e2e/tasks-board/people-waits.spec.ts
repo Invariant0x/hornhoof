@@ -157,7 +157,7 @@ for (const lang of LOOK_LANGUAGES) for (const width of [1440, 375]) {
 }
 
 for (const lang of LOOK_LANGUAGES) for (const width of [1440, 375]) {
-  test(`does not address the viewer as you on another person's cards in Waiting for people while keeping it in Waiting for me: ${lang} ${width}`, async ({ page, browserName }, info) => {
+  test(`does not address the viewer as you on another person's cards, in Waiting for people or in that person's list, and keeps it in Waiting for me: ${lang} ${width}`, async ({ page, browserName }, info) => {
     const t = DICTIONARIES[lang];
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(({ language, skin }) => {
@@ -186,40 +186,57 @@ for (const lang of LOOK_LANGUAGES) for (const width of [1440, 375]) {
     ];
     await page.route('**/api/requests', route => route.fulfill({ json: { ...base, requests, counts: { ...base.counts, total: requests.filter(r => r.canAnswer).length } } }));
 
-    await page.goto('/tasks?show=people');
-    await expect(page.locator('h1.tr-where')).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    const people = page.getByRole('region', { name: t.tracker.peopleWaits.title });
-    for (const [text, personName, expected] of [
-      ['Pick the default card style.', 'Maria', t.tasks.asksOther.choice('Hana')],
-      ['Approve this release commit.', 'Maria', t.tasks.asksOther.approval('Hana')],
-      ['Approve sending the launch email.', 'Maria', t.tasks.asksOther.approvalOf('Hana')],
-      ['Keep the fallback carrier?', 'Maria', t.tasks.asksOther.question('Hana')],
-      ['Pick the archive layout.', 'Max', t.tasks.asksOther.choice('Hana')],
-    ] as const) {
+    const others = [
+      ['Pick the default card style.', 'p2', 'Maria', t.tasks.asksOther.choice('Hana')],
+      ['Approve this release commit.', 'p2', 'Maria', t.tasks.asksOther.approval('Hana')],
+      ['Approve sending the launch email.', 'p2', 'Maria', t.tasks.asksOther.approvalOf('Hana')],
+      ['Keep the fallback carrier?', 'p2', 'Maria', t.tasks.asksOther.question('Hana')],
+      ['Pick the archive layout.', 'p-max', 'Max', t.tasks.asksOther.choice('Hana')],
+    ] as const;
+    const toYou = /\basks you\b|просит вас/i;
+    const show = async (path: string, name: string) => {
+      await page.goto(path);
+      await expect(page.locator('h1.tr-where')).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      return page.getByRole('region', { name });
+    };
+
+    const people = await show('/tasks?show=people', t.tracker.peopleWaits.title);
+    for (const [text, , personName, expected] of others) {
       const header = people.locator('article.req', { hasText: text }).locator('header');
       await expect(header).toContainText(t.tracker.peopleWaits.waitingFor(personName));
       await expect(header).toContainText(expected);
-      await expect(header).not.toContainText(/\basks you\b|просит вас/i);
+      await expect(header).not.toContainText(toYou);
     }
     await fitsInside(page, people);
     if (browserName === 'chromium') await capture(page, info, `headings-people-${lang}-${width}`);
 
-    await page.goto('/tasks?show=waits');
-    await expect(page.locator('h1.tr-where')).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    const mine = page.getByRole('region', { name: t.tasks.waiting });
-    const firstHeader = mine.locator('article.req header');
-    await expect(firstHeader).toContainText(t.tasks.asksOther.choice('Hana'));
-    await expect(firstHeader).not.toContainText(/\basks you\b|просит вас/i);
-    /* Viewer's own cards keep direct phrasing in Waiting for me. */
-    await mine.getByRole('button', { name: /Pick your gift card wording/, expanded: false }).click();
-    await expect(firstHeader).toContainText(t.tasks.asksChoice('Hana'));
-    await mine.getByRole('button', { name: /Approve your release commit/, expanded: false }).click();
-    await expect(firstHeader).toContainText(t.tasks.asksApproval('Hana'));
-    await mine.getByRole('button', { name: /Approve your department spend/, expanded: false }).click();
-    await expect(firstHeader).toContainText(t.tasks.asksApprovalOf('Hana'));
+    /* The viewer's own queue shows one card at a time and speaks to them. */
+    const mine = await show('/tasks?show=waits', t.tasks.waiting);
+    for (const [text, expected] of [
+      ['Pick your gift card wording.', t.tasks.asksChoice('Hana')],
+      ['Approve your release commit.', t.tasks.asksApproval('Hana')],
+      ['Approve your department spend.', t.tasks.asksApprovalOf('Hana')],
+    ] as const) {
+      await mine.getByRole('button', { name: text, expanded: false }).click();
+      await expect(mine.locator('article.req')).toContainText(text);
+      await expect(mine.locator('article.req header')).toContainText(expected);
+    }
+    /* Another person's decision is not in it, though the viewer may answer it. */
+    for (const [text] of others) await expect(mine).not.toContainText(text);
     await fitsInside(page, mine);
     if (browserName === 'chromium') await capture(page, info, `headings-mine-${lang}-${width}`);
+
+    /* That person's list, where the viewer may answer for them, speaks of them and not to the viewer. */
+    for (const person of ['p2', 'p-max'] as const) {
+      const theirs = await show(`/tasks?show=waits&person=${person}`, t.tasks.waiting);
+      for (const [text, , , expected] of others.filter(([, owner]) => owner === person)) {
+        const header = theirs.locator('article.req', { hasText: text }).locator('header');
+        await expect(header).toContainText(expected);
+        await expect(header).not.toContainText(toYou);
+      }
+      await fitsInside(page, theirs);
+      if (browserName === 'chromium') await capture(page, info, `headings-${person}-${lang}-${width}`);
+    }
   });
 }

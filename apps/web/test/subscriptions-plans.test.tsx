@@ -7,6 +7,7 @@ import { armor, Decrypter, generateX25519Identity, identityToRecipient } from 'a
 import { ME, MACHINE, mockApi, SUBS, withKey } from './api-mock';
 import { decl } from './css';
 import { fakeStream } from './fake-stream';
+import { tabSeen } from './tab-seen';
 import { commandCode } from './command-code';
 import { waitFor, userEvent, COMMAND, lists, rowOf, openAll } from './subscriptions-helpers';
 
@@ -130,6 +131,10 @@ describe('signing in to plans', () => {
     expect(calls.find(c => c.method === 'POST')).toEqual({ method: 'POST', path: '/api/subscriptions/s-claude/signin', body: { fresh: true } });
     expect(await waitFor(() => screen.getByRole('heading', { name: 'Signing in on dev-laptop' }))).toBeInTheDocument();
     expect(screen.getByTestId('live-terminal')).toHaveAttribute('data-path', `/api/subscriptions/s-claude/signin/terminal?nodeId=${NODE}`);
+    /* The person finishes on the provider's page, in another tab: this one keeps hearing, hidden as it is. */
+    const see = tabSeen();
+    see('hidden');
+    expect(stream.sources().at(-1)!.closed).toBe(false);
     /* Another plan's or machine's sign-in leaves this one open. */
     stream.send({ type: 'subscription.signin', subscriptionId: 's-codex', nodeId: NODE, ok: true, error: null, owner: 'p1' });
     expect(screen.getByRole('heading', { name: 'Signing in on dev-laptop' })).toBeInTheDocument();
@@ -358,7 +363,7 @@ describe('the card of a plan that does not work', () => {
     const card = screen.getByRole('article', { name: 'Kimi, Ivan' });
     const settings = within(card).getByRole('region', { name: /^Settings$/ });
     const heading = within(settings).getByRole('heading', { name: /^Settings$/ });
-    const limit = within(settings).getByRole('spinbutton', { name: /^Concurrent turns per machine$/ });
+    const limit = within(settings).getByRole('spinbutton', { name: /^Department turns per machine$/ });
     const save = within(settings).getByRole('button', { name: /^Save$/ });
     const form = limit.closest('form')!;
     const grid = settings.querySelector('dl.facts')!;

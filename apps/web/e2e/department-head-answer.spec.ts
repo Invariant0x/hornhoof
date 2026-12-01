@@ -143,6 +143,7 @@ function buildMoonfernFixture() {
     product: base.departments[0]!.products[0] ?? null,
     assignee: { id: headBase.id, name: headBase.name, kind: 'head', role: headBase.title },
     turn: 12,
+    turnId: 'u-12',
     parentId: null,
     waitsFor: [],
     createdAt: AT,

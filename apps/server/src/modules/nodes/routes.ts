@@ -37,8 +37,10 @@ import { disconnectMachines, refuseLeader } from './disconnect.js';
 import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, type NodeHub, type NodeIdentity } from './hub.js';
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
+import { silenceOnCards } from './machine-silent.js';
 import { machineFolders } from './machine-disk.js';
 import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
+import { nodesNotBack, type NotBack } from './not-back.js';
 import { machineProgramNodes, machineProgramState, machineProgramRoutes, programsFor } from './programs.js';
 import { machineDrain, nodeDrain } from '../updates/drain.js';
 
@@ -79,6 +81,13 @@ function cardBuiltin(
 const buildLine = (image: string, build: LeaderBuild): string => `build ${build.tag} ${image}@${build.digest} ${image}-node@${build.nodeDigest} ${image}-updater@${build.updaterDigest}\n`;
 
 const IdParams = z.object({ id: z.uuid() });
+
+/* The machine's nodes that did not come back from an update; nothing on a machine with none. */
+function notBackOn(away: NotBack[], machineId: string) {
+  const own = away.filter(node => node.machineId === machineId);
+  return own.length ? { notBack: own.map(({ provider, since }) => ({ provider, since: since.toISOString() })) } : {};
+}
+
 export const LendBody = z.object({ lendsTests: z.boolean() }).strict();
 /* The ticks of a machine's card: whether it takes the company's test runs, and whether it keeps the company's backups. */
 /* The ticks of a machine's card, the area of its disk the company's files may take: bytes, 0 for none, or null for
@@ -286,6 +295,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       .where(me.scopeKind === 'company' ? live : and(live, eq(machines.personId, me.id)))
       .orderBy(machines.createdAt);
     const served = await machineNodes(db, me.companyId);
+    const away = await nodesNotBack(ctx, me.companyId, new Date(ctx.clock()));
     const on = (machineId: string) => served.filter(n => n.machineId === machineId);
     /* What runs on each machine now: the employees whose program lives there, busy while a turn of theirs runs, and the
        parts of test and work runs it takes. A company key's employees are on the built-in node. */
@@ -311,8 +321,9 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const serverMachine = me.scopeKind === 'company' ? programHost : null;
     /* The server's own row, which no card shows, keeps the files it holds: its area is on the card of the computer it runs
        on, or on the built-in card where it runs on none. */
-    const [ownStoreRow] = ownRow ? await db.select(STORE_COLUMNS).from(machines).where(and(eq(machines.id, ownRow.id), eq(machines.companyId, me.companyId))) : [];
+    const [ownStoreRow] = ownRow ? await db.select({ ...STORE_COLUMNS, role: machines.role, reportAt: machines.reportAt }).from(machines).where(and(eq(machines.id, ownRow.id), eq(machines.companyId, me.companyId))) : [];
     const ownStore = ownStoreRow ? storeCard(ownStoreRow) : null;
+    const silence = silenceOnCards(ctx, serverMachine, ownStoreRow);
     /* Who holds the company's data, and each machine's part in it: for those who see the whole company. The card of
        the computer the server itself runs on says what the server's own row says. */
     const held = me.scopeKind === 'company' ? await holding(ctx) : null;
@@ -384,6 +395,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
               refusedBy,
               access: accessOf(ownRow?.id),
               fileStore: serverMachine ? null : ownStore,
+              ...silence.builtin(),
             }
           : null,
       machines: rows.map(m => {
@@ -403,6 +415,8 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           ...programs,
           programsOnline: programs.online,
           ...machineContact(m, on(m.id), programs.online || state.online),
+          ...silence.machine(m),
+          ...notBackOn(away, m.id),
           otherBuild: otherBuild(hub, on(m.id).map(n => n.id), config.nodeBuild),
           plans: on(m.id).flatMap(n => (n.subscriptionId && n.provider ? [{ id: n.subscriptionId, provider: n.provider, status: n.status, online: hub.isOnline(nodeIdentity(n.id)) }] : [])),
           folders: machineFolders(hub, on(m.id), cardBuiltin(held !== null, m, serverMachine, own)),

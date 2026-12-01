@@ -8,6 +8,7 @@ import { onAgent } from '../conversation/line.js';
 import { liveSubscription } from '../conversation/placement.js';
 import { insertTurn, pump } from '../conversation/queue.js';
 import { builtinOf, ownBuiltin } from './hub.js';
+import { tellOfFoldersKept } from './folders-kept-signal.js';
 import { machinesLow, type MachineLow } from './machine-low.js';
 
 /* What the minute round does with the machines short of disk space: screens hear when a card comes or goes, and
@@ -33,7 +34,9 @@ function heldByUnownedSpace(disk: DiskReport): boolean {
   return nonAutoCleaned > 0 && disk.free + autoCleanable < requiredBytes(disk);
 }
 
-async function operationsResponder(ctx: Ctx, companyId: string): Promise<(typeof agents.$inferSelect) | null> {
+/* The Operations employee a signal about a machine goes to: its fixer, else the program operator, else its head, the first
+   whose plan can run a turn now. */
+export async function operationsResponder(ctx: Ctx, companyId: string): Promise<(typeof agents.$inferSelect) | null> {
   const ops = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), eq(departments.templateKey, 'operations')));
   const below = ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.companyId, companyId), inArray(departments.parentId, ops)));
   const staff = await ctx.db
@@ -127,5 +130,6 @@ export async function tellOfMachinesLow(ctx: Ctx): Promise<void> {
       ctx.bus.publish(id, { type: 'requests', machines: true });
     }
     await signalOperationsLow(ctx, id, cards);
+    await tellOfFoldersKept(ctx, id, () => operationsResponder(ctx, id));
   }
 }
