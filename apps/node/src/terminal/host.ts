@@ -8,7 +8,7 @@ import { agyRules, COLORS_NOT_TAKEN, colorsNotTaken, pastColors, SETUP_NEEDED } 
 import { toldPlace } from '../program-folder.js';
 import { MCP_START_MS } from '../providers/mcp-start.js';
 import { claudeEvents, claudeInterrupted } from '../providers/claude.js';
-import type { ProgramRetry } from '@hornhoof/protocol/map';
+import { RESTART_AFTER_MS, type ProgramRetry } from '@hornhoof/protocol/map';
 import { contentText, isRecord } from '../providers/events.js';
 import { agentFs, ownFs, type AgentFs } from '../agent-fs.js';
 import { asAgent, type JobUser } from '../isolation.js';
@@ -229,6 +229,9 @@ type Agent = {
   calls: Map<string, Pending>;
   closedCalls: Set<string>;
   question: Pending | null;
+  /* The program asked a person through its hooks while no turn ran, which records no question: it waits for them all
+     the same, until its tool is done or a turn begins. */
+  unboundAsk?: boolean;
   operatorQuestion?: OperatorQuestion | null;
   ends: TurnEnds;
   signAt: number;
@@ -322,6 +325,10 @@ const PROMPT_SETTLE_MS = 500;
    without a sign of life while a turn of Hornhoof's waits for it: past that it is taken for stuck, and the turn starts it
    again in its session rather than waiting its whole time behind it (#2293). */
 const UNBOUND_STUCK_MS = 3 * 60_000;
+const UNBOUND_STUCK_MINUTES = Math.round(UNBOUND_STUCK_MS / 60_000);
+/* A turn's look at the program it waits behind: since when it counts the quiet, whether it started the program again, and
+   the reason to leave it that the turn told last. */
+type StuckWait = { since: number; restarted: boolean; told: string | null };
 /* What the options leave out: how long the host waits for what, and the terminal's size. */
 const DEFAULTS = { readyMs: 120_000, pollMs: 500, openMs: 8000, toolsMs: 15_000, enterWaitMs: 4000, typingQuietMs: 15_000, keptWaitMs: 10_000, wordsQuietMs: 15_000, reportMs: REPORT_MS, cols: 160, rows: 48 };
 /* The options given, without those set to nothing. */
@@ -925,7 +932,7 @@ export class TerminalHost {
   private async waitTimedTurn(a: Agent, job: TermJob): Promise<void> {
     const deadline = Date.now() + job.input.timeoutMs;
     const { watch, look } = this.observeProgram(a, job.input.jobId);
-    const stuck = { since: Date.now(), tried: false };
+    const stuck: StuckWait = { since: Date.now(), restarted: false, told: null };
     for (this.drain(a); a.busy && !job.input.signal?.aborted && Date.now() < deadline; this.drain(a)) {
       if (await this.restartedStuck(a, job, stuck)) break;
       await Promise.race([this.reportProgram(a, watch, look), sleep(this.pollMs)]);
@@ -937,19 +944,52 @@ export class TerminalHost {
 
   /* A program at work outside any turn, on something Hornhoof opened no turn for, that gave no sign of life for
      UNBOUND_STUCK_MS while this turn waited, is stopped, keeping its session, once in the turn: the turn then starts it
-     again there. One that asks a person or holds words in its input that Hornhoof could not keep stays, as for a restart
-     Operations ask for. A person's turn has a turn of its own and is never this. */
-  private async restartedStuck(a: Agent, job: TermJob, stuck: { since: number; tried: boolean }): Promise<boolean> {
+     again there. One that runs a tool, asks a person or holds words in its input Hornhoof could not keep stays, and so
+     does one a person typed into within the time Operations wait before they may restart it: the turn says why, once for
+     each reason, and looks again after the next quiet UNBOUND_STUCK_MS. That covers a person's words the program took
+     outside any turn, which nothing tells from its own. */
+  private async restartedStuck(a: Agent, job: TermJob, stuck: StuckWait): Promise<boolean> {
     const jobId = job.input.jobId;
-    if (stuck.tried || !jobId || !this.waitingBehindUnbound(a, jobId)) return false;
-    if (Date.now() - Math.max(a.signAt, stuck.since) < UNBOUND_STUCK_MS) return false;
-    stuck.tried = true;
-    const restarted = await this.restartUnbound(a, jobId);
-    if (!restarted?.ok) return false;
-    const why = `Hornhoof started the program again for this turn: it worked on words no turn of Hornhoof's was opened for, with no sign of life for ${Math.round(UNBOUND_STUCK_MS / 60_000)} minutes, while this turn waited for it.`;
+    if (stuck.restarted || !jobId || !this.stuckNow(a, job, stuck, jobId)) return false;
+    const restarted = await this.restartUnbound(a, jobId, () => this.stuckNow(a, job, stuck, jobId));
+    if (!restarted?.ok) {
+      if (restarted?.reason) this.tellStays(a, job, stuck, restarted.reason);
+      stuck.since = Date.now();
+      return false;
+    }
+    stuck.restarted = true;
+    const why = `Hornhoof started the program again for this turn: it worked on words no turn of Hornhoof's was opened for, with no sign of life for ${UNBOUND_STUCK_MINUTES} minutes, while this turn waited for it.`;
     this.log(`Agent ${a.key} (${a.program?.kind}): ${why}`);
     job.input.onEvent?.({ kind: 'text', text: why });
     return true;
+  }
+
+  /* Whether the program this turn waits behind is stuck now: busy outside any turn, quiet for UNBOUND_STUCK_MS and kept by
+     nothing. What keeps one that went quiet that long is told. */
+  private stuckNow(a: Agent, job: TermJob, stuck: StuckWait, jobId: string): boolean {
+    if (!this.waitingBehindUnbound(a, jobId) || Date.now() - Math.max(a.signAt, stuck.since) < UNBOUND_STUCK_MS) return false;
+    const stays = this.unboundStays(a);
+    if (stays) this.tellStays(a, job, stuck, stays);
+    return !stays;
+  }
+
+  /* What keeps a program at work outside any turn from being started again by a turn that waits behind it: a tool of it
+     runs, it asks a person, or a person typed into it within the time Operations wait before they may restart it. */
+  private unboundStays(a: Agent): string | null {
+    if (a.calls.size) return 'A tool is running.';
+    if (a.question || a.unboundAsk) return 'The program is asking a person.';
+    const kind = a.program?.kind;
+    const window = kind ? RESTART_AFTER_MS[kind] : null;
+    if (a.typedAt != null && (window === null || Date.now() - a.typedAt < window)) return 'A person typed into it.';
+    return null;
+  }
+
+  private tellStays(a: Agent, job: TermJob, stuck: StuckWait, reason: string): void {
+    if (stuck.told === reason) return;
+    stuck.told = reason;
+    const text = `Hornhoof leaves the program at work, though it gave no sign of life for ${UNBOUND_STUCK_MINUTES} minutes while this turn waited for it: ${reason}`;
+    this.log(`Agent ${a.key} (${a.program?.kind}): ${text}`);
+    job.input.onEvent?.({ kind: 'text', text });
   }
 
   private async waitForAgyTurn(a: Agent, job: TermJob): Promise<void> {
@@ -1886,6 +1926,7 @@ export class TerminalHost {
   private beginTurn(a: Agent): void {
     a.completionStart = a.program?.kind === 'kimi' ? this.opts.tmux.programCursor(a.name).catch(() => null) : null;
     this.clearQuestion(a);
+    a.unboundAsk = false;
     a.tally.begin();
     a.personWords = false;
     a.ends.begin();
@@ -2541,12 +2582,18 @@ export class TerminalHost {
   }
 
   private operatorToolHook(a: Agent, event: string, data: Record<string, unknown>): void {
-    if (!this.stoppable(a)) return;
+    if (!this.stoppable(a)) return this.unboundToolHook(a, event);
     this.drain(a);
     this.operator?.changed(a.key);
     this.mergeCalls(a, hookCalls(event, data));
     if (event === 'ask') return this.askedOperator(a, data);
     if ((event === 'tooldone' || event === 'toolfail') && a.question?.name === data.tool_name) this.clearQuestion(a);
+  }
+
+  /* Outside a turn no question goes to anyone, but a program that asks a person waits for them. */
+  private unboundToolHook(a: Agent, event: string): void {
+    if (event === 'ask') a.unboundAsk = true;
+    else if (event === 'tooldone' || event === 'toolfail') a.unboundAsk = false;
   }
 
   private askedOperator(a: Agent, data: Record<string, unknown>): void {
@@ -3211,10 +3258,13 @@ export class TerminalHost {
     return ok ? null : "The program's input holds words Hornhoof could not keep.";
   }
 
-  private async restartUnbound(a: Agent, jobId: string): Promise<{ ok: boolean; reason: string | null } | null> {
+  /* still: for a turn that waits behind the program, whether it is stuck yet, asked again after the input was read, as a
+     person's turn may have opened or the program said something meanwhile. */
+  private async restartUnbound(a: Agent, jobId: string, still?: () => boolean): Promise<{ ok: boolean; reason: string | null } | null> {
     if (!this.waitingBehindUnbound(a, jobId)) return null;
     const refusal = await this.unboundInputRefusal(a, jobId);
     if (refusal) return { ok: false, reason: refusal };
+    if (still && !still()) return { ok: false, reason: null };
     this.intentional(a, 'restart');
     this.clearTurnCalls(a);
     a.hash = null;

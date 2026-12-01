@@ -68,6 +68,7 @@ describe('a turn of Hornhoof that waits behind a program at work on words no tur
 
     await later(c, MIN);
     expect(c.launched(), 'the program starts again for the turn').toBe(1);
+    expect(vi.mocked(c.tmux.launch).mock.calls.at(-1)![1].command, 'in its session').toEqual(expect.arrayContaining(['--resume', SESSION]));
     await c.until(() => c.a.turn?.jobId === 'job-next' && c.a.took === true);
     c.finish();
     expect(await c.on(c.turn)).toMatchObject({ ok: true });
@@ -82,6 +83,48 @@ describe('a turn of Hornhoof that waits behind a program at work on words no tur
     }
     expect(c.launched()).toBe(0);
     expect(c.outcome.result).toBeNull();
+  });
+
+  it('leaves the program at work while a tool of it runs, however quiet, and the turn says why', async () => {
+    const c = await busyUnbound();
+    /* A test run of the program's own, which tells nothing until it ends. */
+    c.record({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_quiet', name: 'Bash', input: { command: 'npm test' } }] } });
+    c.drain();
+    expect(c.a.calls.size).toBe(1);
+    await later(c, 10 * MIN);
+    expect(c.launched()).toBe(0);
+    expect(c.said()).toMatch(/leaves the program at work[\s\S]*A tool is running/);
+  });
+
+  it('leaves the program at work while it asks a person, though no turn records the question', async () => {
+    const c = await busyUnbound();
+    await c.on(c.host['hook']('receipt', 'ask', { tool_name: 'Bash', tool_input: { command: 'rm -r build' } }));
+    expect(c.a.question, 'no turn records it').toBeNull();
+    await later(c, 10 * MIN);
+    expect(c.launched()).toBe(0);
+    expect(c.said()).toMatch(/asking a person/);
+  });
+
+  it('leaves the program a person typed into at work for the time Operations wait to restart it, then starts it again', async () => {
+    const c = await busyUnbound();
+    c.host['ownerTyped']('receipt', { type: 'term.input', termId: 'view', data: 'x' }, () => {});
+    await later(c, 10 * MIN);
+    expect(c.launched()).toBe(0);
+    expect(c.said()).toMatch(/A person typed into it/);
+    /* Claude's restart window of Operations, 75 minutes, has passed since the person typed. */
+    await later(c, 66 * MIN);
+    expect(c.launched()).toBe(1);
+  });
+
+  it("puts the program's exit and output in the turn's result when it does not start again", async () => {
+    const c = await busyUnbound();
+    /* The program it starts again ends at once, and says why. */
+    vi.mocked(c.tmux.launch).mockImplementation(async () => {});
+    const output = 'claude: the session could not be opened';
+    vi.mocked(c.tmux.exitSnapshot).mockResolvedValue({ output, complete: true, programOutput: { code: 1, signal: null, at: new Date().toISOString(), text: output, complete: true } });
+    await later(c, 3 * MIN);
+    expect(c.launched()).toBe(1);
+    expect(await c.on(c.turn)).toMatchObject({ ok: false, output: expect.stringContaining(output) as unknown, programOutput: expect.objectContaining({ code: 1 }) as unknown });
   });
 
   it("leaves a person's turn at work alone, however quiet", async () => {
