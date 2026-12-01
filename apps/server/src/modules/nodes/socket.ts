@@ -7,7 +7,7 @@ import { cameOverHttps, clientAddress, isAddressOf } from '../../auth/tunnel.js'
 import { hashToken } from '../../crypto/tokens.js';
 import { machines, nodes, people } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
-import { askerOf, VIA } from '../network/via.js';
+import { askerOf, NODE_MARK, NODE_SERVICE, VIA } from '../network/via.js';
 import { builtinOf, ownMachine, type NodeIdentity } from './hub.js';
 
 /* Results can be long; anything bigger than this closes the socket. */
@@ -32,7 +32,7 @@ function builtinMachine(key: string, nodeKey: string): string | null {
 }
 
 /* The services of this machine's own install that speak with the node key: its built-in node. */
-const OWN_SERVICES: readonly string[] = ['node'];
+const OWN_SERVICES: readonly string[] = [NODE_SERVICE];
 const LOOPBACK = /^(127\.|::1$)/;
 
 /* Whoever kept the node key, as an owner who has since come to see less than the whole company, can make the key of any
@@ -45,11 +45,12 @@ async function fromThisMachine(ctx: Ctx, req: FastifyRequest, services: readonly
   return LOOPBACK.test(sender) || (await Promise.all(services.map(name => isAddressOf(name, sender)))).includes(true);
 }
 
-/* Another machine's comes over that machine's own peer link, whose certificate the keeper saw, and only while its owner,
+/* Another machine's comes over that machine's own peer link, whose certificate the keeper saw, from that machine's node
+   service, as its keeper marks it: its front door passes anybody's request over the link too. And only while its owner,
    active, owns the company or sees the whole of it, as one who may hold the company's keys does. */
 async function fromThatMachine(ctx: Ctx, req: FastifyRequest, machine: string): Promise<boolean> {
   const asker = await askerOf(req, ctx.config);
-  if (!asker || asker.own) return false;
+  if (!asker || asker.own || req.headers[NODE_MARK] !== '1') return false;
   const holds = and(eq(people.status, 'active'), or(eq(people.isOwner, true), eq(people.scopeKind, 'company')));
   const found = await ctx.db.select(idOnly(machines)).from(machines).innerJoin(people, eq(people.id, machines.personId))
     .where(and(eq(machines.id, asker.machine), eq(machines.networkId, machine), isNull(machines.revokedAt), holds));

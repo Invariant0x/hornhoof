@@ -6,9 +6,10 @@ import { ownBuiltin } from '../src/modules/nodes/hub.js';
 /* The built-in node of a test's server, which runs under no machine id unless the test gives it one. */
 export const BUILTIN = ownBuiltin({ machineId: null });
 
-/* What the keeper writes on a request that came over the peer link of the machine with this row. The app believes it
-   from the keeper alone: start it with TUNNEL_HOST 'localhost'. */
-export const overPeerLink = (row: string) => ({ 'x-hornhoof-via': row });
+/* What the keeper writes on a request the built-in node of the machine with this row sent over that machine's peer link:
+   the machine, and that its own node sent it. The app believes it from the keeper alone: start it with TUNNEL_HOST
+   'localhost'. */
+export const overPeerLink = (row: string) => ({ 'x-hornhoof-via': row, 'x-hornhoof-node': '1' });
 
 /* Another machine of the company, the CEO's, which keeps a copy of its data and so runs a built-in node of its own,
    known to that node by this network id; what its peer link writes on that node's requests. */

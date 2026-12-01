@@ -24,6 +24,14 @@ export async function askerOf(req: FastifyRequest, config: Config): Promise<Aske
    worker's keeper sent as its own, which no front door lets a visitor write. */
 export const KEEPER_MARK = 'x-hornhoof-keeper';
 
+/* The mark of a request a machine's own built-in node sent (#2313). That machine's keeper writes it when front names the
+   sender as its node service, and every front door and keeper door takes it off a visitor's. A peer's front door passes
+   anybody's request, so the peer's name alone does not say its built-in node asks, and the node key alone, which an owner
+   who came to see less may have kept, says nothing of who holds it. */
+export const NODE_MARK = 'x-hornhoof-node';
+/* The service of an install that runs its built-in node. */
+export const NODE_SERVICE = 'node';
+
 /* Who asks the routes that are a keeper's alone: this machine's keeper, or a peer machine's keeper and nobody who came
    through that machine. */
 export async function keeperAsker(req: FastifyRequest, config: Config): Promise<Asker | null> {

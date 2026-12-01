@@ -344,9 +344,9 @@ describe('a test run', () => {
     const own = await c.builtin();
     /* Another machine of the company keeps a copy of its data, and its own built-in node is there too. */
     const MACHINE = 'c0'.repeat(16);
-    const [row] = await c.db.select({ companyId: machines.companyId, personId: machines.personId }).from(machines).limit(1);
-    const owner = row ?? { companyId: c.task.companyId, personId: (await c.db.select().from(people))[0]!.id };
-    const [copy] = await c.db.insert(machines).values({ ...owner, machineKey: 'copy-box-0001', hostname: 'copy-box', role: 'data', networkId: MACHINE }).returning();
+    /* Its owner owns the company, as one who may hold its keys. */
+    const [owner] = await c.db.select({ companyId: people.companyId, personId: people.id }).from(people).where(eq(people.isOwner, true));
+    const [copy] = await c.db.insert(machines).values({ ...owner!, machineKey: 'copy-box-0001', hostname: 'copy-box', role: 'data', networkId: MACHINE }).returning();
     const key = `builtin.${MACHINE}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${MACHINE}`).digest('hex')}`;
     const other = await connectNode(c.url, key, { headers: overPeerLink(copy!.id) });
     other.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], load: idle(), tests: [] });

@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { isAddressOf } from '../../auth/tunnel.js';
 import { DB_DOOR_PORT } from '../../net/db-door.js';
 import { firstForwarded, INVOCATION, socketAddress, UUID, updatingAnswer, type Refusal } from '../../net/proxy.js';
+import { NODE_MARK, NODE_SERVICE } from '../network/via.js';
 
 /* What every keeper's doors share, the keeper of a machine that keeps data and a worker's alike. */
 
@@ -25,12 +26,15 @@ function invocationOf(req: http.IncomingMessage): Record<string, string> {
 }
 
 /* Anyone on the default network can reach the front port and write a header, so what it says counts only from front:
-   the visitor's address, and the id of a tool call. */
+   the visitor's address, and the id of a tool call. A visitor at this machine's node service is its built-in node, and
+   the request says so to the app, here or over the peer link (#2313). */
 export const visitorFromFront =
-  (frontHost: string | null) =>
+  (frontHost: string | null, nodeHost: string | null = NODE_SERVICE) =>
   async (req: http.IncomingMessage): Promise<Record<string, string>> => {
-    if (!(await isAddressOf(frontHost, socketAddress(req)))) return { 'x-forwarded-for': socketAddress(req) };
-    return { 'x-forwarded-for': firstForwarded(req) || socketAddress(req), ...invocationOf(req) };
+    const fromFront = await isAddressOf(frontHost, socketAddress(req));
+    const visitor = (fromFront && firstForwarded(req)) || socketAddress(req);
+    const node = (await isAddressOf(nodeHost, visitor)) ? { [NODE_MARK]: '1' } : {};
+    return { 'x-forwarded-for': visitor, ...(fromFront ? invocationOf(req) : {}), ...node };
   };
 
 export function listenOn(server: http.Server, port: number, host: string): Promise<number> {
