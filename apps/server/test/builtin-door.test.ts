@@ -1,0 +1,156 @@
+import { createHmac } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { companies, machines, people } from '../src/db/schema.js';
+import { builtinOf } from '../src/modules/nodes/hub.js';
+import { identify } from '../src/modules/nodes/socket.js';
+import { connectNode, listen, setUpCompany, testApp } from './helpers.js';
+
+/* The node key makes the key of any machine's built-in node, and a machine whose owner came to see less than the whole
+   company keeps it on disk. So the key alone names no built-in node: the way the request came does. The keeper alone
+   writes the way: the sender's address, https for the public link, and the machine whose certificate the peer link saw.
+   Made-up machines, people and addresses. */
+
+/* The services of a compose install, as their names resolve there. */
+const SERVICES = vi.hoisted<Record<string, string>>(() => ({ keeper: '172.30.0.2', node: '172.30.0.4', updater: '172.30.0.5', front: '172.30.0.6' }));
+vi.mock('node:dns/promises', async importOriginal => {
+  const real = await importOriginal<typeof import('node:dns/promises')>();
+  const lookup = async (name: string, options: object) => (SERVICES[name] ? [{ address: SERVICES[name], family: 4 }] : real.lookup(name, options));
+  return { ...real, lookup };
+});
+
+const NODE_KEY = 'builtin-door-key-0123456789abcdef';
+const OWN = 'a0'.repeat(16);
+const DESK = 'b0'.repeat(16);
+const NOWHERE = 'c0'.repeat(16);
+const keyOf = (machine: string): string => `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`;
+/* The server's own built-in node signs in with its machine's key, or bare as a node of a build before does. */
+const OWN_KEYS = [NODE_KEY, keyOf(OWN)];
+
+/* A company whose CEO works on the server, and Anna's desk: another machine that keeps a copy of the company's data. */
+async function company(tunnelHost: string) {
+  const { app, db } = await testApp({ NODE_KEY, TUNNEL_HOST: tunnelHost, HORNHOOF_MACHINE_ID: OWN, NODE_PING_MS: '2147483647' });
+  onTestFinished(() => app.close());
+  await setUpCompany(app);
+  const [acme] = await db.select().from(companies);
+  const [anna] = await db.insert(people).values({ companyId: acme!.id, name: 'Anna', email: 'anna@example.com', status: 'active', scopeKind: 'company' }).returning();
+  const [desk] = await db.insert(machines).values({ companyId: acme!.id, personId: anna!.id, machineKey: 'anna-desk-key', hostname: 'anna-desk', role: 'data', networkId: DESK }).returning();
+  const sees = (scopeKind: 'company' | 'listed', status: 'active' | 'disabled' = 'active') => db.update(people).set({ scopeKind, status }).where(eq(people.id, anna!.id));
+  return { app, db, desk: desk!.id, sees };
+}
+
+/* Who the app takes a request for: its key, the address it came from and what the keeper wrote on it. */
+function asked(app: Awaited<ReturnType<typeof company>>['app'], key: string, from: string, headers: Record<string, string> = {}, services?: readonly string[]) {
+  const req = { headers: { authorization: `Bearer ${key}`, ...headers }, raw: { socket: { remoteAddress: from } }, log: app.log } as unknown as FastifyRequest;
+  return identify(app.ctx, req, services);
+}
+
+const through = (sender: string, more: Record<string, string> = {}) => ({ 'x-forwarded-for': sender, ...more });
+
+describe("the server's own built-in node", () => {
+  it.each(OWN_KEYS)('is taken from the node service of this install, through the keeper, with %s', async key => {
+    const { app } = await company('keeper');
+    expect(await asked(app, key, SERVICES.keeper!, through(SERVICES.node!))).toEqual(builtinOf(OWN));
+    /* An install from before the front door: the node reaches the app itself. */
+    expect(await asked(app, key, SERVICES.node!)).toEqual(builtinOf(OWN));
+    /* A server run by hand has no keeper, and its node on the same computer. */
+    expect(await asked(app, key, '127.0.0.1')).toEqual(builtinOf(OWN));
+    expect(await asked(app, key, '::1')).toEqual(builtinOf(OWN));
+  });
+
+  it.each(OWN_KEYS)('is taken from nowhere else with %s', async key => {
+    const { app, desk } = await company('keeper');
+    const refused = {
+      'a computer of the network': asked(app, key, SERVICES.keeper!, through('192.168.7.20')),
+      'a computer that reaches the keeper itself': asked(app, key, SERVICES.keeper!, through('172.30.0.1')),
+      'the front door speaking for itself': asked(app, key, SERVICES.keeper!, through(SERVICES.front!)),
+      'a computer that writes the address of the node itself': asked(app, key, '192.168.7.20', through(SERVICES.node!)),
+      'the public link, whatever address it names': asked(app, key, SERVICES.keeper!, through(SERVICES.node!, { 'x-forwarded-proto': 'https' })),
+      'the public link, naming loopback': asked(app, key, SERVICES.keeper!, through('127.0.0.1', { 'x-forwarded-proto': 'https' })),
+      'a peer machine, naming the address of the node': asked(app, key, SERVICES.keeper!, through(SERVICES.node!, { 'x-hornhoof-via': desk })),
+      "the keeper's own requests": asked(app, key, SERVICES.keeper!, through(SERVICES.node!, { 'x-hornhoof-via': 'keeper' })),
+      'the updater, where only the node speaks': asked(app, key, SERVICES.keeper!, through(SERVICES.updater!)),
+    };
+    for (const [from, answer] of Object.entries(refused)) expect(await answer, from).toBeNull();
+  });
+
+  it('lets the updater of this install speak with the node key where its route names it', async () => {
+    const { app } = await company('keeper');
+    const ask = (sender: string) =>
+      app.inject({ method: 'POST', url: '/api/nodes/update', remoteAddress: SERVICES.keeper!, headers: { authorization: `Bearer ${NODE_KEY}`, ...through(sender) }, payload: { scope: 'server' } });
+    expect((await ask(SERVICES.updater!)).statusCode).toBe(200);
+    expect((await ask(SERVICES.node!)).statusCode).toBe(200);
+    expect((await ask('192.168.7.20')).statusCode).toBe(401);
+  });
+
+  it('keeps its live socket when someone else comes with the node key', async () => {
+    const { app, desk } = await company('localhost');
+    const url = await listen(app);
+    const own = await connectNode(url, keyOf(OWN));
+    onTestFinished(() => own.close());
+    const strangers = [through('192.168.7.20'), through('127.0.0.1', { 'x-forwarded-proto': 'https' }), { 'x-hornhoof-via': desk }];
+    for (const headers of strangers)
+      for (const key of OWN_KEYS) await expect(connectNode(url, key, { headers }), `${key} ${JSON.stringify(headers)}`).rejects.toThrow(/401/);
+    expect([own.ws.readyState, app.ctx.hub.builtins()]).toEqual([own.ws.OPEN, [OWN]]);
+    /* Its own next connection takes the place of this one, as before. */
+    const next = await connectNode(url, NODE_KEY);
+    onTestFinished(() => next.close());
+    expect(await own.closed).toBe(4000);
+  });
+});
+
+describe("another machine's built-in node", () => {
+  it('is taken over the peer link of that machine while its owner sees the whole company', async () => {
+    const { app, desk } = await company('localhost');
+    const url = await listen(app);
+    const node = await connectNode(url, keyOf(DESK), { headers: through('192.168.7.30', { 'x-hornhoof-via': desk }) });
+    onTestFinished(() => node.close());
+    expect(app.ctx.hub.builtins()).toEqual([DESK]);
+  });
+
+  it('is taken for the owner of the company too, whatever their list of teams', async () => {
+    const { app, db, desk, sees } = await company('keeper');
+    await sees('listed');
+    await db.update(people).set({ isOwner: true }).where(eq(people.name, 'Anna'));
+    expect(await asked(app, keyOf(DESK), SERVICES.keeper!, { 'x-hornhoof-via': desk })).toEqual(builtinOf(DESK));
+  });
+
+  it('is refused once its owner came to see less, or was let go, and leaves the live socket alone', async () => {
+    const { app, desk, sees } = await company('localhost');
+    const url = await listen(app);
+    const headers = { 'x-hornhoof-via': desk };
+    const node = await connectNode(url, keyOf(DESK), { headers });
+    onTestFinished(() => node.close());
+    for (const [scope, status] of [['listed', 'active'], ['company', 'disabled']] as const) {
+      await sees(scope, status);
+      await expect(connectNode(url, keyOf(DESK), { headers }), `${scope} ${status}`).rejects.toThrow(/401/);
+    }
+    expect([node.ws.readyState, app.ctx.hub.builtins()]).toEqual([node.ws.OPEN, [DESK]]);
+  });
+
+  it('is refused for a machine the company does not have, or took away', async () => {
+    const { app, db, desk } = await company('keeper');
+    const over = (key: string, via: string) => asked(app, key, SERVICES.keeper!, { 'x-hornhoof-via': via });
+    expect(await over(keyOf(NOWHERE), desk)).toBeNull();
+    expect(await asked(app, keyOf(NOWHERE), '127.0.0.1')).toBeNull();
+    await db.update(machines).set({ revokedAt: new Date() }).where(eq(machines.id, desk));
+    expect(await over(keyOf(DESK), desk)).toBeNull();
+  });
+
+  it("is refused over anything but that machine's own peer link", async () => {
+    const { app, db, desk } = await company('keeper');
+    const [acme] = await db.select().from(companies);
+    const [ceo] = await db.select().from(people).where(eq(people.isOwner, true));
+    const [other] = await db.insert(machines).values({ companyId: acme!.id, personId: ceo!.id, machineKey: 'ceo-box-key', hostname: 'ceo-box', role: 'data', networkId: NOWHERE }).returning();
+    const refused = {
+      "another machine's link, also one that may hold the keys": asked(app, keyOf(DESK), SERVICES.keeper!, { 'x-hornhoof-via': other!.id }),
+      'the public link': asked(app, keyOf(DESK), SERVICES.keeper!, through('203.0.113.9', { 'x-forwarded-proto': 'https' })),
+      'a computer of the network': asked(app, keyOf(DESK), SERVICES.keeper!, through('192.168.7.30')),
+      "this install's own node service": asked(app, keyOf(DESK), SERVICES.keeper!, through(SERVICES.node!)),
+      'a computer that writes the link header itself': asked(app, keyOf(DESK), '192.168.7.20', { 'x-hornhoof-via': desk }),
+      "the keeper's own requests": asked(app, keyOf(DESK), SERVICES.keeper!, { 'x-hornhoof-via': 'keeper' }),
+    };
+    for (const [from, answer] of Object.entries(refused)) expect(await answer, from).toBeNull();
+  });
+});
