@@ -598,6 +598,10 @@ const turnPriority = sql<number>`case
   when ${tasks.priority} = 'low' then 3
   else 2 end`;
 
+/* Heads and the orchestrator first: on a full machine they do not wait for hours behind the workers (#2309). */
+const LEADERS = ['orchestrator', 'head'] as const;
+const leaderFirst = sql<number>`case when ${inArray(agents.kind, [...LEADERS])} then 0 else 1 end`;
+
 type PlanWake = { subscriptionId: string; agentId?: string; deferred?: boolean };
 const dispatchInProgress = new AsyncLocalStorage<{ ctx: Ctx; active: boolean; after: PlanWake[] }>();
 
@@ -624,9 +628,10 @@ async function rankedTurns(ctx: Ctx, subscriptionId: string, requestedAgent: str
   }
   if (!heads.length) return [];
   return ctx.db.select({ agentId: jobs.agentId, id: jobs.id }).from(jobs)
+    .innerJoin(agents, eq(agents.id, jobs.agentId))
     .leftJoin(tasks, eq(tasks.id, jobs.taskId))
     .where(and(queuedConversation, inArray(jobs.id, heads)))
-    .orderBy(turnPriority, asc(jobs.createdAt), firstTurnEvent, asc(jobs.id));
+    .orderBy(leaderFirst, turnPriority, asc(jobs.createdAt), firstTurnEvent, asc(jobs.id));
 }
 
 async function pumpRanked(ctx: Ctx, subscriptionId: string, requestedAgent: string | undefined, after: PlanWake[]): Promise<void> {
@@ -687,11 +692,13 @@ export async function pump(ctx: Ctx, agentId: string, releasedPlan?: string): Pr
   if (current) await pumpPlan(ctx, current, agentId);
 }
 
-/* Every plan with turns waiting, after a machine came back or a subscription changed; but the plan given, after a turn of it
-   ended and freed a place on its machine that a turn of another plan there may wait for (#2309). */
-export async function pumpWaiting(ctx: Ctx, but?: string): Promise<void> {
-  const waiting = await ctx.db.selectDistinct(only(agents, 'subscriptionId')).from(jobs)
-    .innerJoin(agents, eq(agents.id, jobs.agentId)).where(and(queuedConversation, isNull(agents.removedAt), but ? ne(agents.subscriptionId, but) : undefined));
+/* Every plan with turns waiting, those with a head's or the orchestrator's first, after a machine came back or a
+   subscription changed; but the plan given, after a turn of it ended and freed a place on its machine that a turn of
+   another plan there may wait for; or only the plans where a head or the orchestrator waits (#2309). */
+export async function pumpWaiting(ctx: Ctx, but?: string, leaders = false): Promise<void> {
+  const waiting = await ctx.db.select(only(agents, 'subscriptionId')).from(jobs).innerJoin(agents, eq(agents.id, jobs.agentId))
+    .where(and(queuedConversation, isNull(agents.removedAt), but ? ne(agents.subscriptionId, but) : undefined, leaders ? inArray(agents.kind, [...LEADERS]) : undefined))
+    .groupBy(agents.subscriptionId).orderBy(sql`min(${leaderFirst})`);
   for (const { subscriptionId } of waiting) if (subscriptionId) await pumpPlan(ctx, subscriptionId);
 }
 

@@ -3,7 +3,7 @@ import type { NodeLoad } from '@hornhoof/protocol';
 import { ApiFailure, api } from '../api';
 import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
-import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
+import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineTurns, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
 import { Ask } from '../ui/Ask';
 import { Bar, Share } from '../ui/Bar';
 import { ActiveCommandPanel, CommandBox, CommandLifetime, hideShownCommand, liveCommand, loadMachineCommands, openCommandIds, toActiveCommand, type ActiveCommand } from '../ui/CommandBox';
@@ -199,8 +199,15 @@ function Resources({ row }: { row: MachineRow }) {
   </>;
 }
 
+/* How many turns run on the machine against its ceiling (#2309), its plans' and the company's API keys' apart; nothing of
+   them while it said nothing of its processors. */
+function turnItems(t: Messages, row: MachineRow): [string, string][] {
+  const shown: [string, MachineTurns | null | undefined][] = [[t.machines.turns, row.turns], [t.machines.keyTurns, row.keyTurns]];
+  return shown.flatMap(([label, turns]) => (turns ? [[label, t.machines.turnsOf(turns.running, turns.ceiling)]] : []));
+}
+
 /* The load in one short line at the top of a card, beside what runs there: how busy the machine is, its free memory and
-   its free disk; unknown while it is offline or has not said. */
+   its free disk, and its turns against its ceiling; unknown while it is offline or has not said. */
 function LoadLine({ row }: { row: MachineRow }) {
   const t = useT();
   const { language } = useLanguage();
@@ -210,6 +217,7 @@ function LoadLine({ row }: { row: MachineRow }) {
     [t.machines.load, load ? t.machines.loadOf(busyShare(load.load, load.cpus), load.cpus) : null],
     [t.machines.memory, load ? t.machines.gbFree(gigabytes(language, load.memFree), gigabytes(language, load.memTotal)) : null],
     [t.machines.disk, disk],
+    ...turnItems(t, row),
   ];
   return <dl className="mc-short">{items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value === null ? t.machines.unknown : <bdi>{value}</bdi>}</dd></div>)}</dl>;
 }

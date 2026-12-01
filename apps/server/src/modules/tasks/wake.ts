@@ -757,6 +757,8 @@ export async function afterJob(ctx: Ctx, jobId: string): Promise<void> {
   } else if (!handled && job.error === 'machine_restarted') await afterRestartOutsideTask(ctx, jobId);
   await explainEnded(ctx, jobId);
   await leaveIfOff(ctx, job.agentId);
+  /* The place the turn freed on a full machine goes to a head's or the orchestrator's turn of any plan first (#2309). */
+  await pumpWaiting(ctx, undefined, true);
   await pump(ctx, job.agentId, job.subscriptionId);
   await pumpWaiting(ctx, job.subscriptionId);
 }

@@ -1,5 +1,5 @@
 import type { NodeLoad } from '@hornhoof/protocol';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { agents, departments, subscriptions } from '../src/db/schema.js';
 import { enqueueTurn } from '../src/modules/conversation/queue.js';
@@ -68,6 +68,46 @@ describe("a machine's ceiling of turns at once", () => {
     expect(await holds(seller!.id), 'one place is left').toBe(false);
     await c.turn(seller!.id);
     expect(await Promise.all([late!.id, builders[0]!.id, null].map(holds)), 'asked at once').toEqual([true, true, true]);
+  });
+
+  /* The Orchestrator, 01.12: heads and the orchestrator do not wait for hours behind the workers on a full machine. */
+  it("puts a head's turn on a full machine ahead of the workers' turns that waited longer", async () => {
+    const c = await atMachine(machine(2, 32));
+    const builders = await c.team(c.dev.id, 'DEV-BE', 4);
+    const turns = [];
+    for (const agent of builders) turns.push(await c.turn(agent.id));
+    const lead = await c.turn(c.head.id);
+    expect(await Promise.all([...turns, lead].map(c.status))).toEqual(['running', 'running', 'running', 'queued', 'queued']);
+
+    await c.finish(turns[0]!);
+    expect([await c.status(lead), await c.status(turns[3]!)], "the head's turn takes the place").toEqual(['running', 'queued']);
+  });
+
+  it("puts the orchestrator's turn of another plan ahead of the workers of the plan that freed the place", async () => {
+    const c = await atMachine(machine(2, 32));
+    const [other] = await c.db.insert(subscriptions).values({ companyId: c.companyId, ownerPersonId: c.sub.ownerPersonId, kind: 'api_key', provider: c.sub.provider, label: 'Second plan', status: 'ready' }).returning();
+    const [found] = await c.db.select().from(agents).where(and(eq(agents.companyId, c.companyId), eq(agents.kind, 'orchestrator')));
+    const orchestrator = found ?? (await c.db.insert(agents).values({ companyId: c.companyId, name: 'Orla', kind: 'orchestrator', subscriptionId: other!.id, model: '' }).returning())[0]!;
+    await c.db.update(agents).set({ subscriptionId: other!.id }).where(eq(agents.id, orchestrator.id));
+    const builders = await c.team(c.dev.id, 'DEV-BE', 4);
+    const turns = [];
+    for (const agent of builders) turns.push(await c.turn(agent.id));
+    const lead = await c.turn(orchestrator.id);
+    expect(await Promise.all([...turns, lead].map(c.status))).toEqual(['running', 'running', 'running', 'queued', 'queued']);
+
+    await c.finish(turns[0]!);
+    expect([await c.status(lead), await c.status(turns[3]!)], "the orchestrator's turn takes the place").toEqual(['running', 'queued']);
+  });
+
+  it("shows the machine's ceiling and its running turns on its card, and none for a machine that said nothing", async () => {
+    const c = await atMachine(machine(2, 32));
+    const builders = await c.team(c.dev.id, 'DEV-BE', 2);
+    for (const agent of builders) await c.turn(agent.id);
+    const card = async () => (await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin;
+    expect((await card()).turns).toEqual({ running: 2, ceiling: 3 });
+
+    vi.mocked(c.ctx.hub.loadOf).mockReturnValue(null);
+    expect((await card()).turns).toBeNull();
   });
 
   it("keeps a department's own limit below the ceiling as it was", async () => {

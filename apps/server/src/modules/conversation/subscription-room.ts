@@ -1,4 +1,4 @@
-import { machineTurnCeiling } from '@hornhoof/protocol';
+import { machineTurnCeiling, type NodeLoad } from '@hornhoof/protocol';
 import { and, count, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { Db } from '../../db/client.js';
@@ -37,7 +37,7 @@ async function runningByMachine(db: Reader, own: string, subscriptionId?: string
     const machine = row.personal ?? row.builtin ?? own;
     counts.set(machine, (counts.get(machine) ?? 0) + row.running);
   }
-  return (node: NodeIdentity, machineId: string) => (node.kind === 'node' ? personal : builtin).get(machineId) ?? 0;
+  return (node: Pick<NodeIdentity, 'kind'>, machineId: string) => (node.kind === 'node' ? personal : builtin).get(machineId) ?? 0;
 }
 
 type Running = Awaited<ReturnType<typeof runningByMachine>>;
@@ -46,11 +46,19 @@ function belowLimit(running: Running, limit: number): MachineRoom {
   return (node, machineId) => running(node, machineId) < limit;
 }
 
-/* How many turns the node's machine runs at once, as its node said of its processors and memory last; null while it said
-   nothing, and then only each department's limit holds there (#2309). */
-export function machineCeiling(hub: Pick<NodeHub, 'loadOf'>, node: NodeIdentity): number | null {
-  const load = hub.loadOf(node);
-  return load ? machineTurnCeiling(hostResources(load)) : null;
+/* How many turns a machine runs at once, as its node said of its processors and memory last; null while it said nothing,
+   and then only each department's limit holds there (#2309). */
+const ceilingOf = (load: NodeLoad | null): number | null => (load ? machineTurnCeiling(hostResources(load)) : null);
+
+export const machineCeiling = (hub: Pick<NodeHub, 'loadOf'>, node: NodeIdentity): number | null => ceilingOf(hub.loadOf(node));
+
+/* What a machine's card says of its turns: how many of all its plans and departments run there, and its ceiling; none
+   while its node said nothing of its processors. */
+export type MachineTurns = { running: number; ceiling: number };
+export const machineTurns = (db: Reader, own: string) => runningByMachine(db, own);
+export function turnsView(running: number, load: NodeLoad | null): MachineTurns | null {
+  const ceiling = ceilingOf(load);
+  return ceiling === null ? null : { running, ceiling };
 }
 
 function belowCeiling(hub: Pick<NodeHub, 'loadOf'>, running: Running): MachineRoom {

@@ -34,6 +34,7 @@ import { createInstallCommand } from './command.js';
 import { nodeCommandRoutes } from './command-routes.js';
 import { connectionRoutes } from './connection-routes.js';
 import { disconnectMachines, refuseLeader } from './disconnect.js';
+import { machineTurns, turnsView } from '../conversation/subscription-room.js';
 import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, type NodeHub, type NodeIdentity } from './hub.js';
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
@@ -353,6 +354,8 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       parts: parts.filter(runs).map(({ machineId: _, builtin: __, builtinMachine: ____, runBy: ___, ...p }) => p),
     });
     const builtinLoad = me.scopeKind === 'company' ? together([hub.loadOf(own)]) : null;
+    /* The turns of all plans and departments on each machine, under its ceiling (#2309). */
+    const turnsOn = await machineTurns(db, machineOfServer(config));
     const statesByMachine = new Map(rows.map(m => [m.id, machineState(hub, on(m.id).map(n => n.id), cardBuiltin(held !== null, m, serverMachine, own))] as const));
     const copyAgentIds = [
       ...new Set(
@@ -383,6 +386,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           ? {
               online: hub.isOnline(own),
               load: builtinLoad,
+              turns: turnsView(turnsOn(own, machineOfServer(config)), builtinLoad),
               ...copyNamesOf(builtinLoad?.disk?.copies),
               replicas: { count: 0, bytes: 0, companies: [] },
               running: running(a => a.builtin && onOwn(a.builtinMachine), p => p.builtin && onOwn(p.builtinMachine)),
@@ -411,6 +415,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           /* The machine the company was installed on, while the server runs on another: no computer someone joined. */
           serverInstall: isServerInstall(m.machineKey),
           ...state,
+          turns: turnsView(turnsOn({ kind: 'node' }, m.id), state.load),
           ...copyNamesOf(state.load?.disk?.copies),
           ...programs,
           programsOnline: programs.online,

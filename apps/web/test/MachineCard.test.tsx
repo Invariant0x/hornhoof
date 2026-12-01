@@ -232,6 +232,20 @@ describe("the tabs of a machine's card (#2190)", () => {
   });
 });
 
+/* #2309: a machine runs no more turns at once than its ceiling, over all its plans and departments; its card says how
+   many run and the ceiling, and nothing of them for a machine whose node said nothing of its processors. */
+describe("a machine's turns at its ceiling", () => {
+  it.each([
+    ['en', ['Load', 'Memory', 'Disk', 'Turns'], "3 of 9, the machine's ceiling"],
+    ['ru', ['Загрузка', 'Память', 'Диск', 'Ходы'], '3 из 9, потолок машины'],
+  ] as const)('says how many turns run and its ceiling in the line on top, in %s', async (language, labels, turns) => {
+    show(language, { ...LAPTOP, turns: { running: 3, ceiling: 9 } } as MachineView);
+    const short = (await open()).querySelector('.mc-short')!;
+    expect([...short.querySelectorAll('dt')].map(dt => dt.textContent)).toEqual(labels);
+    expect(short.querySelectorAll('dd')[3]?.textContent).toBe(turns);
+  });
+});
+
 describe("a machine whose system killed a program for want of memory", () => {
   const SHORT = {
     en: 'The machine reported a shortage of memory. New agent programs wait, and what already runs there goes on.',

@@ -1170,6 +1170,10 @@ export const en = {
     coresOf: (n: number, all: number) => `${n} of ${all} ${plural('en', all, { one: 'core', other: 'cores' })}`,
     gbFree: (free: string, total: string) => `${free} of ${total} GB free`,
     loadOf: (n: number, cores: number) => `${n}% of ${cores} ${plural('en', cores, { one: 'core', other: 'cores' })}`,
+    /* #2309: the turns of all plans and departments that run on the machine, against how many it runs at once. */
+    turns: 'Turns',
+    keyTurns: 'API key turns',
+    turnsOf: (running: number, ceiling: number) => `${running} of ${ceiling}, the machine's ceiling`,
     machineHas: (gb: string) => `the machine has ${gb} GB`,
     /* What the node can use is less than its machine has: Docker on a Mac gets only the share its owner gave it. */
     smallerMac: 'Docker on this Mac is set smaller than the Mac, so Hornhoof uses only part of it.',
@@ -1599,7 +1603,7 @@ export const en = {
     budgetUntil: (at: string) => `The plan used the share set for tasks. Task turns wait until ${at}; messages from people still go.`,
     machineDrain: 'The machine is finishing its work before an update. New turns wait and go on by themselves after it.',
     subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit} in the department)`,
-    machineTurnsWait: (running: string, limit: string) => `Waiting for room on the machine (${running} of ${limit} turns of all its plans and departments)`,
+    machineTurnsWait: (running: string, limit: string) => `Waiting for room: the machine's ceiling is reached (${running} of ${limit} turns of all its plans and departments)`,
     memoryWait: 'The machine reported a shortage of memory. Turns wait and go on by themselves once it reports none, and what already runs there goes on.',
     /* The notes at the foot of an agent's window, each led by a word in a frame that says what kind of note it is. */
     notes: {

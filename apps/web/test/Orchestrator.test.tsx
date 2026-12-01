@@ -255,11 +255,11 @@ describe('AgentWindow', () => {
      and departments. */
   it.each([
     [{ label: 'Codex', running: 4, limit: 4 }, 'Waiting for room on Codex (4 of 4 in the department)'],
-    [{ label: 'Codex', running: 9, limit: 9, machine: true }, 'Waiting for room on the machine (9 of 9 turns of all its plans and departments)'],
+    [{ label: 'Codex', running: 9, limit: 9, machine: true }, "Waiting for room: the machine's ceiling is reached (9 of 9 turns of all its plans and departments)"],
   ])('says what room his turn waits for (%j)', async (subscriptionWait, text) => {
     open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, subscriptionWait } }] });
     /* The line any build shows for a turn that waits for room, so an older one fails on its words rather than waiting. */
-    expect((await screen.findByText(/^Waiting for room on /)).textContent).toBe(text);
+    expect((await screen.findByText(/^Waiting for room/)).textContent).toBe(text);
   });
 
   it('says that his plan is at its limit and that his turns wait until it starts over', async () => {
