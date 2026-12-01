@@ -19,7 +19,7 @@ const STOPPED: Record<UploadWhy | 'none', string> = {
 };
 /* Why the leader could not load what this machine held, as the keeper says it. */
 const UNLOADED: Record<UploadFail, string> = {
-  schema: "its tables have a column the company server's tables have no more, as they are of an older version",
+  schema: "it holds a table or a column the company server has no more, as it is of an older version",
   rows: "the rows of one of its tables did not go into the company server's table",
   content: "what it sent cannot be read as the company's tables",
   server: 'the company server could not make a database for it',
@@ -94,6 +94,8 @@ export class Leaving {
   private failedAt: number | null = null;
   /* The uploads the leader could not load for their schema. */
   private readonly unloaded = new Set<string>();
+  /* The leader's schemas, by their word, at which an upload that named none was made again. */
+  private readonly remade = new Set<string>();
 
   constructor(private readonly opts: LeavingOptions) {}
 
@@ -181,7 +183,20 @@ export class Leaving {
     } catch {
       return false;
     }
-    return said === '' ? this.unloaded.has(id) : said !== schemaWord(schema);
+    return said === '' ? this.unloaded.has(id) && this.onceMore(schema) : said !== schemaWord(schema);
+  }
+
+  /* An upload that names no schema is made again at the leader's once: one that names none again is of an updater of
+     before, which makes it so each time, and the machine waits for its update rather than pack all it holds without
+     end (#2277). */
+  private onceMore(schema: LeaderSchema): boolean {
+    const word = schemaWord(schema);
+    if (!this.remade.has(word)) {
+      this.remade.add(word);
+      return true;
+    }
+    this.sayOnce(`updater ${word}`, "This machine's updater packs nothing at the company server's schema yet: this machine waits for its update before it gives what it holds.");
+    return false;
   }
 
   /* The same upload is offered until the leader's view says it has it: a leader that took it and could not load it

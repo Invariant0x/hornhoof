@@ -165,6 +165,25 @@ describe('the updater and what a machine held when it stopped holding the data',
     }
   });
 
+  it("packs nothing when this build's migrate service refuses the working copy or does not run, though the copy has the company server's count", async () => {
+    const cases = [
+      { migrate: 'foreign', said: "This machine's database has migrations this build does not have: it waits for an update that has them before it gives what it holds." },
+      { migrate: 'broken', said: "This machine's database could not be brought to the company server's schema." },
+    ];
+    for (const c of cases) {
+      const s = stand(COPY_ENV);
+      const id = randomUUID();
+      /* The machine's database has 23 migrations, as the company server, and one of them may be no migration of this build. */
+      writeFileSync(join(s.dir, 'migrations'), '23');
+      handOver(s, id);
+      const r = await runOnce(s, null, { ...COPY, STUB_MIGRATE: c.migrate });
+      expect(listed(s, 'uploads'), c.migrate).toEqual([`${id}.failed`]);
+      expect(readFileSync(join(s.control, 'uploads', `${id}.failed`), 'utf8').trim(), c.migrate).toBe(c.said);
+      expect(r.calls.some(call => call.includes(' TO STDOUT ')), c.migrate).toBe(false);
+      expect(existsSync(join(s.dir, 'db-hornhoof_handover')), c.migrate).toBe(false);
+    }
+  });
+
   it('loads an upload as data alone', async () => {
     const s = stand();
     const id = randomUUID();
@@ -413,14 +432,17 @@ describe('the updater and what a machine held when it stopped holding the data',
       expect(has(s, 'load.json'), one.name).toBe(false);
     }
 
-    /* A file of a table this server has none of is said and left out, and the rest is loaded. */
+    /* A file of a table this server has none of loads nothing: its rows would go nowhere and the merge would never miss
+       them, so the machine is told it is of another schema, and its database stays until it packs one of this (#2277). */
     const s = stand();
     const id = randomUUID();
     load(s, id, packed(s, id, { 'public.tasks.csv': TASKS, 'public.gone.csv': 'id\n1\n' }));
     const r = await runOnce(s, null);
     expect(r.out).toContain('The upload holds a table this server has none of: public.gone.');
-    expect(copies(r.calls)).toHaveLength(1);
-    expect(listed(s, 'uploads')).toEqual([`${NID}-${id}.done`]);
+    expect(listed(s, 'uploads')).toEqual([`${NID}-${id}.failed`]);
+    expect(readFileSync(join(s.control, 'uploads', `${NID}-${id}.failed`), 'utf8').trim()).toBe('The upload holds a table this server has none of.');
+    expect(renamed(r.calls)).toBe(false);
+    expect(readdirSync(s.dir).filter(name => name.startsWith('db-hornhoof_upload'))).toEqual([]);
 
     /* A database a stop left half loaded goes first. */
     const left = stand();

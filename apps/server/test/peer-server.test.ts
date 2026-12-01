@@ -809,6 +809,7 @@ describe('PeerServer', () => {
     'The upload holds a table twice.': 'content',
     'The upload holds what is no file.': 'content',
     'A file of the upload names a column its table has none of.': 'schema',
+    'The upload holds a table this server has none of.': 'schema',
     'A table of the upload could not be loaded.': 'rows',
     'The database for the upload could not be made.': 'server',
     "This server's schema could not be loaded into the database for the upload.": 'server',

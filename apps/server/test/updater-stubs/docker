@@ -377,10 +377,18 @@ case "$1 $2" in
         case " $* " in
           # The migrate service run for a hand-over: this build has STUB_BUILD_MIGRATIONS migrations, as many as asked
           # unless a test says, and brings the working copy to them, or says it waits for its update and writes nothing.
+          # STUB_MIGRATE=foreign: the copy has a migration this build has not, and it waits though the count is right;
+          # broken: the service does not run at all.
           *' run --rm --no-deps -T '*' migrate ')
             want=$(word HORNHOOF_UPLOAD_MIGRATIONS "$@")
             has=${STUB_BUILD_MIGRATIONS:-$want}
-            if [ "$has" = "$want" ] && [ -f "$(db_file hornhoof_handover)" ]; then
+            if [ "${STUB_MIGRATE:-ok}" = foreign ]; then
+              echo "This machine's database has migrations this build does not have: it waits for an update that has them before it gives what it holds."
+              exit 3
+            elif [ "${STUB_MIGRATE:-ok}" = broken ]; then
+              echo 'no such service: migrate' >&2
+              exit 1
+            elif [ "$has" = "$want" ] && [ -f "$(db_file hornhoof_handover)" ]; then
               printf '%s' "$want" > "$(db_file hornhoof_handover)"
               echo "The working copy is at the company server's schema: $want migrations."
             else

@@ -149,7 +149,7 @@ describe('the keeper of a machine that stops holding the data', () => {
     await s.leaving.step('waiting', undefined, NAMELESS);
     /* The leader took it before and could not load it: the machine says why in its words, keeps the file and asks for no other. */
     expect(s.lines.at(-1)).toBe(
-      "The company server could not load what this machine held: its tables have a column the company server's tables have no more, as they are of an older version. The upload stays here, and is offered again until a build of the company server loads it.",
+      "The company server could not load what this machine held: it holds a table or a column the company server has no more, as it is of an older version. The upload stays here, and is offered again until a build of the company server loads it.",
     );
     expect([s.uploads(), s.asked()]).toEqual([[`${id}.done`, `${id}.tar.gz`], null]);
     /* Not a minute later, as for a leader that is busy: only as long after as after an upload it took. */
@@ -229,6 +229,28 @@ describe('the keeper of a machine that stops holding the data', () => {
     s.state.answer = refused();
     await s.leaving.step('waiting', undefined, SCHEMA);
     expect([s.uploads(), s.asked(), s.state.puts.map(put => put.id)]).toEqual([[`${again}.done`, `${again}.tar.gz`], null, [id, id, id, again, again]]);
+  });
+
+  it("waits for its updater's update, saying why, once an updater of before packed again at no schema, and packs no more", async () => {
+    const refused = () => ({ status: 422, body: Readable.from([JSON.stringify({ why: 'schema' })]) });
+    const s = stand();
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    const first = s.updater();
+    s.state.answer = refused();
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    /* Made again once at the leader's schema; the updater of before names none again, and the leader cannot load it. */
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    const second = s.updater();
+    expect(second).not.toBe(first);
+    s.state.answer = refused();
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    for (let round = 0; round < 3; round++) {
+      s.later(RETRY_UPLOAD_MS);
+      s.state.answer = refused();
+      await s.leaving.step('waiting', undefined, SCHEMA);
+    }
+    expect([s.uploads(), s.asked()]).toEqual([[`${second}.done`, `${second}.tar.gz`], null]);
+    expect(s.lines.filter(line => line === "This machine's updater packs nothing at the company server's schema yet: this machine waits for its update before it gives what it holds.")).toHaveLength(1);
   });
 
   it('asks again for an upload the updater could not make', async () => {

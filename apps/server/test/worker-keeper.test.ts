@@ -530,6 +530,25 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     await until(() => w.keeper.leaderSchema() !== null);
     const [counted] = rowsOf<{ n: number }>(await c.db.execute(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`));
     expect(w.keeper.leaderSchema()).toEqual({ migrations: counted!.n, digest: 'sha256:app' });
+    /* A view asked of one leader that comes once another machine leads is the word of the one it was asked of, and
+       confirms nothing of the new leader's schema. The keeper's own steps are played here: no second leader is in reach. */
+    type Steps = { leader: () => { machine: string } | null; askLeader: (...args: unknown[]) => Promise<unknown>; takeView: (...args: unknown[]) => void };
+    const keeper = w.keeper as unknown as Steps;
+    const [ask, take] = [keeper.askLeader.bind(keeper), keeper.takeView.bind(keeper)];
+    let moved: { mockRestore: () => void } | null = null;
+    let after: unknown = 'not yet';
+    const asking = vi.spyOn(keeper, 'askLeader').mockImplementation(async (...args) => {
+      const res = await ask(...args);
+      if (args[1] === '/api/network/peers') moved ??= vi.spyOn(keeper, 'leader').mockReturnValue({ machine: 'another-leader' });
+      return res;
+    });
+    const taking = vi.spyOn(keeper, 'takeView').mockImplementation((...args) => {
+      take(...args);
+      if (moved && after === 'not yet') after = w.keeper.leaderSchema();
+    });
+    await until(() => after !== 'not yet');
+    for (const spy of [asking, taking, moved]) spy?.mockRestore();
+    expect(after).toBeNull();
     /* With the leader gone, what it confirmed is no word of the company server's any more. */
     await c.stop();
     await until(() => w.status().leader === null);
