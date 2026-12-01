@@ -435,10 +435,13 @@ describe('the closed copies whose work the node could lose', () => {
     git(join(clone, 'lib'), 'checkout', '-q', '-b', 'work');
     git(join(clone, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'not pushed');
     git(clone, 'submodule', 'deinit', '-q', '-f', 'lib');
-    /* HEAD as git writes it with core.preferSymlinkRefs, and no reflog, whose own HEAD would mark its folder instead. */
+    /* HEAD as git writes it with core.preferSymlinkRefs. Nothing else in it has a HEAD of its own, as the reflog's
+       logs/HEAD and the clone's refs/remotes/origin/HEAD do, which would mark a folder of it instead and keep the copy
+       by chance: on the code before, the copy goes, and the commit with it. */
     const kept = join(clone, '.git', 'modules', 'lib');
     git(kept, '-c', 'core.preferSymlinkRefs=true', 'symbolic-ref', 'HEAD', 'refs/heads/work');
     rmSync(join(kept, 'logs'), { recursive: true, force: true });
+    rmSync(join(kept, 'refs', 'remotes', 'origin', 'HEAD'), { force: true });
     expect(lstatSync(join(kept, 'HEAD')).isSymbolicLink()).toBe(true);
     const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 52 }, agentGit(agent, OWNER)!);
     expect(copy).toEqual({ path: clone, task: 52, removed: false, why: 'unpushed', reason: 'git keeps the repository of its submodule lib, which is not checked out, and what of it is on no remote cannot be told' });
