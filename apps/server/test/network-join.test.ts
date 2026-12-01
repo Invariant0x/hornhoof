@@ -536,6 +536,25 @@ describe('joining the company as a machine', () => {
     expect((await told()).copy).toBeNull();
   });
 
+  it('says why a machine owes what it held: its owner lost the scope, or the order gave its copy to other machines', async () => {
+    const c = await company({ HORNHOOF_KEEPER: 'on' });
+    await c.link('acme');
+    await c.serverCertificate();
+    const w = await c.worker();
+    type Said = { copy?: { upload: string | null; uploadWhy?: string } | null };
+    const told = async () => ((await c.peers(keeperOf(w.machine))).json() as Said).copy;
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: new Date() }).where(eq(machines.id, w.machine));
+    expect(await told()).toMatchObject({ upload: 'waiting', uploadWhy: 'scope' });
+    expect((await workerView(c.app.ctx, w.machine)).copy).toMatchObject({ upload: 'waiting', uploadWhy: 'scope' });
+    /* A copy the ranking retired: its owner still sees the whole company, and its row names no time it lost the data. */
+    await c.db.update(machines).set({ dataLeftAt: null }).where(eq(machines.id, w.machine));
+    expect(await told()).toMatchObject({ upload: 'waiting', uploadWhy: 'ranked' });
+    expect((await workerView(c.app.ctx, w.machine)).copy).toMatchObject({ upload: 'waiting', uploadWhy: 'ranked' });
+    /* A machine that holds the data and owes nothing is told no reason. */
+    await c.db.update(machines).set({ role: 'data', uploadState: null }).where(eq(machines.id, w.machine));
+    expect(await told()).not.toHaveProperty('uploadWhy');
+  });
+
   it('names the last attempt', async () => {
     const c = await company();
     await c.serverCertificate();
