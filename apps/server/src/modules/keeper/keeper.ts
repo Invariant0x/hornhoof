@@ -75,7 +75,7 @@ export type KeeperOptions = {
   beatEveryMs?: number;
   /* What its lease goes by once another machine holds a copy that finished: a lease is then renewed only on a proof,
      and taken only on its copy's promise or through the relay's window. needed: whether another machine holds such a
-     copy. others: the network ids of every other live machine that holds the data, whose word all together renews a
+     copy. others: the network ids of every other machine that may come to lead, whose word all together renews a
      lease too. probe: a request through the company's link for who answers there. ownTerm: the term this machine's
      database stands under. poll: one look at the company's name and the relay's health. follow: writes down whom this
      machine follows from here on, and ends the keeper, which starts again as one that follows. Without it the keeper
@@ -403,7 +403,7 @@ export class Keeper {
     const { proofs } = opts;
     this.neededNow = proofs ? null : false;
     this.leaseProofs = proofs
-      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs })
+      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs })
       : null;
     this.reentry = proofs
       ? new Reentry({

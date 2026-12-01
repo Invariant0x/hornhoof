@@ -47,15 +47,22 @@ export async function othersFinished(sql: Sql, networkId: string): Promise<boole
   return rows[0]?.there === true;
 }
 
-/* The network ids of every other live machine that holds the data, whatever its copy: each of them may come to lead. */
+/* The network ids of every other machine that may come to lead, whatever its copy: each live machine that holds the
+   data, and each one that held a copy and has not said it holds nothing now, though it was moved off the data. Its
+   copy is still whole on it, and a machine cut off from this one hears of no change to its own row. One that was
+   disconnected counts while the company's link has not taken its new key yet: the change waits for the relay, and
+   until the relay takes it the key that machine knew still opens the link for it. One of them with no network id
+   cannot be asked, so then there is no list at all: none, and nothing is proved by it. */
 export async function otherHolders(sql: Sql, networkId: string): Promise<string[]> {
   if (!(await knowsCopies(sql))) return [];
-  const { rows } = await sql.query<{ networkId: string }>(
+  const { rows } = await sql.query<{ networkId: string | null }>(
     `SELECT m.network_id AS "networkId" FROM machines m
-      WHERE m.revoked_at IS NULL AND m.role = 'data' AND m.network_id IS NOT NULL AND m.network_id <> $1`,
+      WHERE m.network_id IS DISTINCT FROM $1
+        AND ((m.revoked_at IS NULL AND m.role = 'data')
+          OR (m.copy_state IS NOT NULL AND (m.revoked_at IS NULL OR EXISTS (SELECT FROM public_links l WHERE l.next_key_enc IS NOT NULL))))`,
     [networkId],
   );
-  return rows.map(row => row.networkId);
+  return rows.some(row => row.networkId === null) ? [] : rows.map(row => row.networkId!);
 }
 
 /* Whether this database knows of copies and handovers at all. A database of the build before the network has no copies
@@ -108,8 +115,10 @@ type LeaseProofsOptions = {
   /* A request through the company's link for who holds the lease there, with a nonce of this keeper's. */
   probe: (nonce: string) => Promise<ProbeAnswer>;
   beats: Pick<Beats, 'answer' | 'all'>;
-  /* The network ids of every other live machine that holds the data, as last read; none while that cannot be read. */
+  /* The network ids of every other machine that may come to lead, as last read; none while that cannot be read. */
   others: () => string[];
+  /* The copy the relay's record names, whichever generation it was stored at: the one a keeper without a lease asks. */
+  recorded?: () => string | null;
   /* This keeper's own network id, and the term it leads under while it does. */
   self: string;
   term: () => Term | null;
@@ -215,14 +224,15 @@ export class LeaseProofs {
   /* When every other machine that holds the data last said it follows this keeper's term, by the oldest of their
      newest answers: each heard this keeper lead no earlier than that, so none takes the server within a lease from
      there. Whether the relay answers makes no difference to it. A machine whose newest beat, its own or an answer, says
-     anything else has taken its word back. The copy the relay's record names is one of them, listed or not: the record
-     lets it take over even when it was revoked while the relay could not be told, so this proof never asks less than
-     the copy's own. */
+     anything else has taken its word back. The copy the relay's record names, at this keeper's generation or another,
+     is one of them, listed or not: the record lets it take over even when it was revoked while the relay could not be
+     told, so this proof never asks less than the copy's own. This keeper itself, named by a record from before it led,
+     is not asked. */
   private everyHolderProof(): Clocks | null {
     const term = this.opts.term();
     const latest = this.opts.beats.all();
-    const named = this.opts.b();
-    const holders = new Set([...this.opts.others(), ...(named ? [named] : [])]);
+    const named = [this.opts.b(), this.opts.recorded?.() ?? null].filter((id): id is string => id !== null && id !== this.opts.self);
+    const holders = new Set([...this.opts.others(), ...named]);
     return oldestOfAll([...holders].map(id => (follows(latest.get(id) ?? null, term) ? copyFollows(this.opts.beats.answer(id), term) : null)));
   }
 

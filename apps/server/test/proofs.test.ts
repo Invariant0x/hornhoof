@@ -25,7 +25,7 @@ const clocks = (mono: number): Clocks => ({ wall: 1_000_000 + mono, mono });
 
 /* The leading keeper A, with a link whose answer the test sets, the beats it heard, and a clock the test moves. */
 function proofs() {
-  const said = { now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null, others: [] as string[] };
+  const said = { now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[] };
   const answers = new Map<string, Heard>();
   const lasts = new Map<string, Heard>();
   const nonces: string[] = [];
@@ -37,7 +37,7 @@ function proofs() {
       return { machine: said.link === 'other' ? B : A, nonce: said.link === 'stale' ? 'n'.repeat(22) : nonce };
     },
     beats: { answer: id => answers.get(id) ?? null, all: () => lasts },
-    self: A, term: () => said.term, b: () => said.b, others: () => said.others, now: () => clocks(said.now),
+    self: A, term: () => said.term, b: () => said.b, recorded: () => said.recorded, others: () => said.others, now: () => clocks(said.now),
   });
   const beat = (machine: string, stance: Beat['stance'], host = 'mac'): Beat => ({ machine, host, stance, number: 2, reach: null, ready: true, full: false });
   /* The copy's answer to a beat this keeper sent at that moment. */
@@ -148,6 +148,23 @@ describe('the proofs a leader keeps its lease by', () => {
     expect(p.it.proof()).toBeNull();
     p.answer(B, follow, 950);
     expect(p.it.proof()).toEqual(clocks(950));
+  });
+
+  it("asks the copy the relay's record names at another generation too, but never this keeper itself", () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* B, named by a record stored at another generation, may still come to lead: C following proves nothing alone. */
+    p.said.b = null;
+    p.said.recorded = B;
+    p.said.others = [C];
+    p.answer(C, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    p.answer(B, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(900));
+    /* A record from before this keeper led names this keeper itself: it does not wait for its own answer. */
+    p.said.recorded = A;
+    p.answer(B, { kind: 'attempting' }, 1000);
+    expect(p.it.proof()).toEqual(clocks(900));
   });
 
   it('writes no missing-proof line while every other machine that holds the data vouches each second', async () => {
@@ -384,11 +401,26 @@ describe('whether a lease takes a proof', () => {
       await row(other, B, { copy });
       expect([copy, await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([copy, needed, [B]]);
     }
-    /* A machine that holds no data, or was disconnected, counts for nothing. */
+    /* A machine that no longer holds the data needs no proof. One that held a copy and has not said it holds nothing now
+       may still come to lead all the same, so it is asked: one moved off the data... */
     await row(other, B, { copy: 'ready', role: 'worker' });
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, [B]]);
+    await row(other, B, { copy: null, role: 'worker' });
     expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
+    /* ...and one disconnected, while the company's link has not taken the key it changes to then. */
     await row(other, B, { copy: 'ready', revoked: true });
     expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
+    await sql.query(`INSERT INTO public_links (company_id, name, url, key_enc, tunnel_enc, next_key_enc) VALUES ($1, 'acme', 'https://acme.example', 'k', 't', 'n')`, [company]);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, [B]]);
+    await sql.query('UPDATE public_links SET next_key_enc = NULL');
+    expect(await otherHolders(sql, A)).toEqual([]);
+    /* One that may come to lead but has no network id cannot be asked: there is no list then. */
+    const third = '0f0f0f0f-0000-4000-8000-0000000000c1';
+    await row(other, B, { copy: 'ready' });
+    await row(third, null, { copy: 'ready' });
+    expect(await otherHolders(sql, A)).toEqual([]);
+    await row(third, null, { copy: null, role: null });
+    expect(await otherHolders(sql, A)).toEqual([B]);
     /* The machine the newest handover names as the leader before holds a database that led. */
     await row(other, B, { copy: null });
     await sql.query(`INSERT INTO net.handovers (id, from_machine_id, term_number, term_machine, applied, to_machine_id, at, kind) VALUES (gen_random_uuid(), $1, 7, $2, '0/1', $3, now(), 'takeover')`, [other, B, own]);
