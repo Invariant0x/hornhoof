@@ -1,7 +1,9 @@
-import { limitsStale, limitState, type LimitGroup, type PlanReading } from '@hornhoof/protocol';
+import { limitsStale, limitState, type LimitGroup, type PlanLimit, type PlanReading } from '@hornhoof/protocol';
 import type { Language, Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
 import type { PlanStatus, SubView } from '../types';
+import { resetDurationAt } from './reset';
+import { keepUnits } from './units';
 
 /* A compatible API goes by the name it was given, as the address it answers at names no product. */
 const keyName = (s: SubView) => s.provider === 'custom_api' ? s.label : PROVIDER_NAMES[s.provider];
@@ -45,21 +47,37 @@ export function clock(language: Language, iso: string | null): string | null {
 }
 
 /* Words about a plan's limit, under the name of the model group they are about where the plan keeps its limits by group. */
-export const ofGroup = (t: Messages, group: LimitGroup | null, words: string): string => (group ? t.subs.groupShare(group.name, words) : words);
+const ofGroup = (t: Messages, group: LimitGroup | null, words: string): string => (group ? t.subs.groupShare(group.name, words) : words);
 
-/* Until when its limit holds a plan, in words, or null while it holds nobody. */
-function holdWords(t: Messages, language: Language, plan: PlanReading | undefined, now: number): string | null {
+/* Words about a plan's limit, with the exact time it ends for their tooltip. */
+export type LimitWords = { words: string; title?: string };
+
+/* A reset in the one form every screen says it, how long until it, its exact time in the tooltip of those words (#2339);
+   the words alone where no time ahead is known. */
+export function untilReset(t: Messages, language: Language, resetsAt: string | null, now: number, say: (left: string | null) => string): LimitWords {
+  const left = resetDurationAt(t, resetsAt, now);
+  return left ? { words: say(keepUnits(left)), title: clock(language, resetsAt)! } : { words: say(null) };
+}
+
+/* Until when a limit holds the employees, under the name of the model group it is about. */
+export function holdingWords(t: Messages, language: Language, limit: PlanLimit, now: number): LimitWords {
+  const reached = t.cards.limitUntil(null);
+  return untilReset(t, language, limit.resetsAt, now, left => ofGroup(t, limit.group, left ? t.subs.usedAndReset(reached, t.subs.resetsIn(left)) : reached));
+}
+
+/* Until when its limit holds a plan, or null while it holds nobody. */
+function holdWords(t: Messages, language: Language, plan: PlanReading | undefined, now: number): LimitWords | null {
   if (!plan) return null;
   const limit = limitState(plan, now);
-  return limit.reached ? ofGroup(t, limit.group, t.cards.limitUntil(clock(language, limit.resetsAt))) : null;
+  return limit.reached ? holdingWords(t, language, limit, now) : null;
 }
 
 /* The plan on one of its machines: online or offline, else what only a person can do for it there, or until when its
    limit holds it. */
-export function planStateOnMachine(t: Messages, language: Language, on: { online: boolean; status: PlanStatus }, plan: PlanReading | undefined, now: number): string {
-  if (!on.online) return t.subs.onMachine.offline;
-  if (on.status !== 'ready') return t.subs.onMachine[on.status];
-  return holdWords(t, language, plan, now) ?? t.subs.onMachine.online;
+export function planStateOnMachine(t: Messages, language: Language, on: { online: boolean; status: PlanStatus }, plan: PlanReading | undefined, now: number): LimitWords {
+  if (!on.online) return { words: t.subs.onMachine.offline };
+  if (on.status !== 'ready') return { words: t.subs.onMachine[on.status] };
+  return holdWords(t, language, plan, now) ?? { words: t.subs.onMachine.online };
 }
 
 const MINUTE = 60_000;

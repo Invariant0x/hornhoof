@@ -1,5 +1,5 @@
 import { RouteUnavailable, unavailableFailure } from './RouteUnavailable';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { api, ApiFailure, isAway } from '../api';
 import { useStream } from '../live';
 import { doneOf, useHeldRows, useLoad } from '../ui/Loading';
@@ -14,12 +14,12 @@ import { usePlanCommands } from './use-plan-commands';
 import { commandForPlan, SubscriptionCommandBlocks, SubscriptionInstall } from './SubscriptionCommands';
 import { ConnectPanel } from '../ui/ConnectPanel';
 import { isKeyPlan, KeyForm } from '../ui/KeyForm';
-import { resetDurationAt, useNow } from '../ui/reset';
+import { useNow } from '../ui/reset';
 import { SignInPanel } from '../ui/SignInPanel';
 import { CardFrame, CardHead, Facts, MachineMark, NameWithSign, Part } from '../ui/Cards';
 import { PayIcon, ProviderMark } from '../ui/icons';
 import { AgentsCell, agentAmounts, RunningNow } from '../ui/RunningNow';
-import { LimitCell, PlanLimitParts } from '../ui/PlanLimits';
+import { LimitCell, LimitSaid, PlanLimitParts } from '../ui/PlanLimits';
 import { providerFilter, type FilterGroup } from '../ui/TableTools';
 import { HeldTable, SortTable, type TableColumn } from '../ui/SortTable';
 import type { TableSearch } from '../ui/TableTools';
@@ -27,7 +27,7 @@ import { ApiForm } from '../ui/ApiForm';
 import { TokenCount, TokenGauges } from '../ui/Tokens';
 import { Edge } from '../ui/Edge';
 import { LoadFailure } from '../ui/LoadFailure';
-import { clock, ofGroup, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, windowName, windowUsage } from '../ui/subscription';
+import { holdingWords, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, untilReset, windowName, windowUsage, type LimitWords } from '../ui/subscription';
 import { keepUnits } from '../ui/units';
 import { replaceSubscription } from './subscription-list';
 import { limitState, sayIf, type PlanLimit } from '@hornhoof/protocol';
@@ -145,7 +145,7 @@ function PlanMachines({ sub: s, now }: { sub: SubView; now: number }) {
   const { language } = useLanguage();
   if (s.kind === 'api_key') return <ul className="plist"><li><MachineMark /><span className="nm"><b>{t.subs.builtin}</b><small>{t.cards.builtinSmall}</small></span></li></ul>;
   const line = signinLine(t, language, s);
-  return <>{s.machines.length ? <ul className="plist" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => <li key={m.id}><MachineMark /><span className="nm"><b>{m.hostname}</b><small>{s.owner.name}, {planStateOnMachine(t, language, m, s, now)}</small></span></li>)}</ul> : <p className="part-note" dir="auto">{t.subs.noMachine}</p>}{line && <p className="part-note" dir="auto">{line}</p>}</>;
+  return <>{s.machines.length ? <ul className="plist" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => <li key={m.id}><MachineMark /><span className="nm"><b>{m.hostname}</b><small><LimitSaid owner={s.owner.name} said={planStateOnMachine(t, language, m, s, now)} /></small></span></li>)}</ul> : <p className="part-note" dir="auto">{t.subs.noMachine}</p>}{line && <p className="part-note" dir="auto">{line}</p>}</>;
 }
 
 function hostContactLine(t: Messages, language: Language, machines: SubView['machines']): string {
@@ -162,21 +162,19 @@ function hostContactLine(t: Messages, language: Language, machines: SubView['mac
 
 /* Until when a plan at its limit waits. A limit of one model group holds the employees on its models alone, so it goes
    under the group's name, in the words the plan's machines use. */
-function limitLine(t: Messages, language: Language, limit: PlanLimit, now: number): string {
-  const at = clock(language, limit.resetsAt);
-  if (limit.group) return ofGroup(t, limit.group, t.cards.limitUntil(at));
-  const duration = resetDurationAt(t, limit.resetsAt, now);
-  return at && duration ? t.cards.notes.limit(at, duration) : t.cards.notes.limitUnknown;
+function limitLine(t: Messages, language: Language, limit: PlanLimit, now: number): LimitWords {
+  if (limit.group) return holdingWords(t, language, limit, now);
+  return untilReset(t, language, limit.resetsAt, now, left => (left ? t.subs.limitReached(left) : t.cards.notes.limitUnknown));
 }
 
 /* What the head of the card says under the state: until when a plan at its limit waits, or where an offline plan waits.
    Only a reading still current stops a plan. */
-function stateLine(t: Messages, language: Language, s: SubView, now: number): string | null {
+function stateLine(t: Messages, language: Language, s: SubView, now: number): ReactNode {
   const state = stateOf(s);
   if (state === 'offline') return hostContactLine(t, language, s.machines);
   if (state !== 'ready' || s.kind !== 'personal') return null;
   const limit = limitState(s, now);
-  return limit.reached ? limitLine(t, language, limit, now) : null;
+  return limit.reached ? <LimitSaid said={limitLine(t, language, limit, now)} /> : null;
 }
 
 /* What keeps a plan that is not ready from working, and where: it waits for its machine, for the first setup of its
