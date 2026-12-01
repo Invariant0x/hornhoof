@@ -223,7 +223,8 @@ const AGY_WINDOWS: Record<string, string> = {
 const WINDOW_ORDER = ['five_hour', 'one_day', 'seven_day', 'month'];
 const UNIT_MINS: Record<string, number> = { m: 1, h: 60, d: 1440 };
 
-type AgyWindow = { name: string; utilization: number; resetsAt: string | null };
+/* utilization: null with no reset for a window agy told nothing of but that it is switched off. */
+type AgyWindow = { name: string; utilization: number | null; resetsAt: string | null };
 
 function agySpanName(key: string): string | null {
   const span = /^(\d+)([mhd])$/.exec(key);
@@ -241,10 +242,14 @@ function agyWindowName(raw: unknown): string | null {
   return AGY_WINDOWS[key] ?? (/^\d+[mhd]$/.test(key) ? agySpanName(key) : cleanWindowKey(key));
 }
 
-function agyBucketUsed(bucket: Record<string, unknown>): number | null {
-  if (bucket.disabled === true) return 1;
+/* A bucket agy switched off is full until the reset it names. With no reset there are no numbers to show for it. */
+const offShare = (resetsAt: string | null): number | null => (resetsAt === null ? null : 1);
+
+/* The used share a bucket tells; undefined where agy tells nothing of the bucket. */
+function agyBucketUsed(bucket: Record<string, unknown>, resetsAt: string | null): number | null | undefined {
+  if (bucket.disabled === true) return offShare(resetsAt);
   const left = bucket.remaining_fraction;
-  return typeof left === 'number' && Number.isFinite(left) ? Math.min(1, Math.max(0, 1 - left)) : null;
+  return typeof left === 'number' && Number.isFinite(left) ? Math.min(1, Math.max(0, 1 - left)) : undefined;
 }
 
 function agyResetTime(raw: unknown): string | null {
@@ -252,20 +257,27 @@ function agyResetTime(raw: unknown): string | null {
   return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
 }
 
+const switchedOff = (entry: unknown): boolean => isRecord(entry) && entry.disabled === true && agyWindowName(entry.window) !== null;
+
 function agyBucket(entry: unknown): AgyWindow | null {
   if (!isRecord(entry)) return null;
   const name = agyWindowName(entry.window);
-  const utilization = agyBucketUsed(entry);
-  return name && utilization !== null ? { name, utilization, resetsAt: agyResetTime(entry.reset_time) } : null;
+  const resetsAt = agyResetTime(entry.reset_time);
+  const utilization = agyBucketUsed(entry, resetsAt);
+  return name && utilization !== undefined ? { name, utilization, resetsAt } : null;
 }
 
 function laterReset(current: string | null, next: string | null): boolean {
   return next !== null && (current === null || Date.parse(next) > Date.parse(current));
 }
 
+/* A window with a share speaks over one with none. */
+const shareOf = (w: AgyWindow): number => w.utilization ?? -1;
+
 function fullerWindow(current: AgyWindow, next: AgyWindow): AgyWindow {
-  if (next.utilization !== current.utilization) return next.utilization > current.utilization ? next : current;
-  return current.utilization >= 1 && laterReset(current.resetsAt, next.resetsAt) ? next : current;
+  const [was, is] = [shareOf(current), shareOf(next)];
+  if (is !== was) return is > was ? next : current;
+  return was >= 1 && laterReset(current.resetsAt, next.resetsAt) ? next : current;
 }
 
 function agyUsageGroups(page: unknown): unknown[] | null {
@@ -285,8 +297,7 @@ const byRank = (windows: Iterable<AgyWindow>): AgyWindow[] => [...windows].sort(
 /* One group's windows, one by name with the fuller bucket speaking where a group names one twice. */
 function groupWindows(group: unknown): AgyWindow[] {
   const byName = new Map<string, AgyWindow>();
-  const buckets = isRecord(group) && Array.isArray(group.buckets) ? group.buckets : [];
-  for (const entry of buckets) {
+  for (const entry of bucketsOf(group)) {
     const w = agyBucket(entry);
     if (w) byName.set(w.name, byName.has(w.name) ? fullerWindow(byName.get(w.name)!, w) : w);
   }
@@ -299,7 +310,10 @@ function collectAgyWindows(groups: AgyWindow[][]): AgyWindow[] {
   return byRank(byName.values());
 }
 
-const statusOf = (windows: AgyWindow[]): Limits['status'] => (windows.some(w => w.utilization >= 1) ? 'rejected' : 'allowed');
+const bucketsOf = (group: unknown): unknown[] => (isRecord(group) && Array.isArray(group.buckets) ? group.buckets : []);
+/* A full window refuses, and so does a switched-off bucket, whatever is shown of it. */
+const refuses = (group: unknown, windows: AgyWindow[]): boolean => bucketsOf(group).some(switchedOff) || windows.some(w => shareOf(w) >= 1);
+const statusOf = (refused: boolean): Limits['status'] => (refused ? 'rejected' : 'allowed');
 const agyText = (raw: unknown, max: number): string => (typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
 
 /* Each group with windows as agy names it and says what it holds, while there are several and agy names every one: a
@@ -309,7 +323,7 @@ function agyLimitGroups(groups: unknown[], windows: AgyWindow[][]): NonNullable<
     if (!windows[i]!.length) return [];
     const record = isRecord(group) ? group : {};
     const about = agyText(record.description, 300);
-    return [{ name: agyText(record.name, 80), ...(about ? { about } : {}), status: statusOf(windows[i]!), windows: windows[i]!, complete: true }];
+    return [{ name: agyText(record.name, 80), ...(about ? { about } : {}), status: statusOf(refuses(group, windows[i]!)), windows: windows[i]!, complete: true }];
   });
   return named.length > 1 && named.length <= 8 && named.every(g => g.name) ? named : null;
 }
@@ -323,7 +337,8 @@ export function agyUsageLimits(page: unknown): Limits | null {
   const windows = collectAgyWindows(byGroup);
   if (!windows.length) return null;
   const limitGroups = agyLimitGroups(groups, byGroup);
-  return { status: statusOf(windows), windows, complete: true, ...(limitGroups ? { groups: limitGroups } : {}) };
+  const refused = groups.some((group, i) => refuses(group, byGroup[i]!));
+  return { status: statusOf(refused), windows, complete: true, ...(limitGroups ? { groups: limitGroups } : {}) };
 }
 
 type AgyLimitsOptions = { bin?: string; home: string; tools: string; user?: JobUser | null; timeoutMs?: number; signal?: AbortSignal };
