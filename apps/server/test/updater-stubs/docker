@@ -15,6 +15,8 @@
 # "schema.table.column". STUB_LED words name the databases that once led the company. STUB_STATE/volume-gone is there
 # once the database's volume is removed. STUB_STATE/slots holds the replication slots of the database, one a line; a
 # drop empties it unless STUB_SLOTS_STAY is set.
+# STUB_SERVICE_CONTAINERS words are "id|service|status|exit code|health|restart policy|image": each container of the
+# project as docker inspect tells of it, the newest first. STUB_START_FAILS names containers that do not start.
 # STUB_NETWORKS: the project's networks as they were made, "plain" by a compose file that named no subnets or "subnets"
 # by one that did; STUB_STATE/networks holds how they are now, "none" once compose's down removed them. STUB_SUBNET_BUILDS
 # names the builds whose compose file names the subnets.
@@ -148,6 +150,7 @@ case "$1 $2" in
   # The containers of the compose project, by id and service, or the other nodes on this computer, by name and plan.
   'ps -a')
     case "$*" in
+      *com.docker.compose.oneoff=False*) for w in ${STUB_SERVICE_CONTAINERS:-}; do printf '%s\n' "${w%%|*}"; done ;;
       # STUB_PROJECT_STATES: each container of the project by its service and state, as service=state words.
       *com.docker.compose.project*'{{.State}}'*) for w in ${STUB_PROJECT_STATES:-}; do printf '%s %s\n' "${w%%=*}" "${w#*=}"; done ;;
       *com.docker.compose.project*) for w in ${STUB_PROJECT_CONTAINERS:-}; do printf '%s %s\n' "${w%%=*}" "${w#*=}"; done ;;
@@ -343,6 +346,10 @@ case "$1 $2" in
         if [ -f "$STUB_STATE/restart-${!#}" ]; then cat "$STUB_STATE/restart-${!#}"
         else pol=$(word "${!#}" ${STUB_RESTART_POLICIES:-}); printf '%s\n' "${pol:-unless-stopped}"
         fi ;;
+      *'{{.State.Status}}'*)
+        for id in "${@:4}"; do
+          for w in ${STUB_SERVICE_CONTAINERS:-}; do [ "${w%%|*}" != "$id" ] || printf '%s\n' "$w"; done
+        done ;;
       # STUB_OWN_IMAGE: the image of the container the updater itself runs in, which goes by the name of its host.
       *.Config.Image*) if [ -n "${STUB_OWN_IMAGE:-}" ] && [ "${!#}" = "$(hostname)" ]; then printf '%s\n' "$STUB_OWN_IMAGE"; else printf '%s\n' "${STUB_NODES_UPDATER_IMAGE:-}"; fi ;;
       *) case "${!#}" in appcid | keepercid) printf '%s\n' "${STUB_RUNNING_COMMIT:-}" ;; esac ;;
@@ -410,8 +417,9 @@ case "$1 $2" in
           *) echo "cid-$(ref_tag "$2")" ;;
         esac ;;
       # Any other container than a command's only starts.
+      restart) case " ${STUB_START_FAILS:-} " in *" $2 "*) exit 1 ;; esac ;;
       start)
-        [ "$2" = -a ] || exit 0
+        [ "$2" = -a ] || { case " ${STUB_START_FAILS:-} " in *" $2 "*) exit 1 ;; esac; exit 0; }
         echo "ran: $(cat "$STUB_STATE/computer-command")"
         if [ -n "${STUB_COMPUTER_HOLD:-}" ]; then
           mkfifo "$STUB_STATE/computer-removed"

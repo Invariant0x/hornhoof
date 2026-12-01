@@ -1,5 +1,5 @@
 import { NodeReconnect, type NodeMessage } from '@hornhoof/protocol';
-import { and, desc, eq, gt, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt, lte, notInArray, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { Db } from '../../db/client.js';
 import { machines, nodeConnections, nodes, type jobs } from '../../db/schema.js';
@@ -107,13 +107,14 @@ export async function serverStopping(ctx: Pick<Ctx, 'db' | 'hub'>): Promise<void
 }
 
 /* One server serves these nodes, so no connection outlives it. One still open says it died: it was last sure of the node
-   when it last heard of it. */
-export async function serverStarted(db: Db): Promise<void> {
+   when it last heard of it. held: the links whose sockets this server still holds, as across a short way back to lead,
+   which stand; none as the server starts. */
+export async function serverStarted(db: Db, held: readonly string[] = []): Promise<void> {
   const heard = sql`(select ${nodes.lastSeenAt} from ${nodes} where ${nodes.id} = ${nodeConnections.nodeId})`;
   await db
     .update(nodeConnections)
     .set({ disconnectedAt: sql`greatest(${nodeConnections.connectedAt}, ${heard})`, cause: 'server_stopped' })
-    .where(isNull(nodeConnections.disconnectedAt));
+    .where(and(isNull(nodeConnections.disconnectedAt), held.length ? notInArray(nodeConnections.id, [...held]) : undefined));
 }
 
 /* A connection that still stands stays whatever its age: it says the node is connected since then. */
