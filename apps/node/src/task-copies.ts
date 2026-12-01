@@ -279,6 +279,14 @@ async function unpushedReason(run: CloneRun, path: string, allRefs: boolean): Pr
   return { why: /^\d+$/.test(ahead) ? 'unpushed' : 'failed', reason: notPushed(ahead) };
 }
 
+/* Commits the clone's own record of its remote lacks: the remote itself is asked later, where it is to be. */
+const localUnpushed = (run: CloneRun, path: string, allRefs: boolean, remote: boolean): Promise<StayReason | null> =>
+  remote ? Promise.resolve(null) : unpushedReason(run, path, allRefs);
+
+/* Of an ignored entry, what does not come back by itself: in the author check's reports, any file but those reports. */
+const notRebuilt = (path: string, entry: string): Promise<string[]> =>
+  isReports(entry) ? otherThanReports(path, entry) : Promise.resolve(rebuildable(entry) ? [] : [entry]);
+
 async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean, remote = false): Promise<StayReason | null> {
   if (allRefs) {
     if (!(await run(['remote'], path)).trim()) {
@@ -294,10 +302,10 @@ async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean, remo
   if (await overlooked(run, path)) {
     return { why: 'uncommitted', reason: 'git is told to overlook changes of some of its files, which status does not show' };
   }
-  const unpushed = remote ? null : await unpushedReason(run, path, allRefs);
+  const unpushed = await localUnpushed(run, path, allRefs, remote);
   if (unpushed) return unpushed;
   const listed = ownIgnored(await run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], path));
-  const ignored = (await Promise.all(listed.map(entry => (isReports(entry) ? otherThanReports(path, entry) : Promise.resolve(rebuildable(entry) ? [] : [entry]))))).flat();
+  const ignored = (await Promise.all(listed.map(entry => notRebuilt(path, entry)))).flat();
   if (ignored.length) {
     return { why: 'ignored', reason: `it holds what git ignores and no remote has: ${named(ignored)}`, ignored };
   }

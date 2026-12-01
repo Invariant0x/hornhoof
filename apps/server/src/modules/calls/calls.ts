@@ -159,7 +159,7 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
   const place = await placeOf(ctx, job);
   const found = input.branch ? await repoAt(ctx, [task.productId, task.departmentId]) : null;
   if (input.branch && !found) throw refuse(409, 'repo_invalid', `#${task.number} has no repository to clone ${input.branch} from: its department has none set. Leave out branch to run in an empty folder.`);
-  const repo = found && input.branch ? { ...found.repo, branch: input.branch } : null, read = Boolean(repo && input.read);
+  const repo = found && input.branch ? { ...found.repo, branch: input.branch } : null, read = input.read === true;
   /* At a one-shot stage its owner holds, the route says how many calls run it and what the judge reads them for. */
   const { stage, oneShot } = await stageOf(ctx, task, job.agentId);
   const judgeBrief = input.judge ?? oneShot?.judge ?? null;
