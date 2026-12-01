@@ -29,7 +29,9 @@ async function stand() {
   };
   await comesUp('c0ffee000001');
   const before = new Date(Date.now() - 10 * 60_000);
-  await c.db.insert(jobs).values({ companyId: c.task.companyId, subscriptionId: mac.subscriptionId, nodeId: mac.nodeId, agentId: c.bruno.id, taskId: c.task.id, kind: 'conversation', prompt: 'Work on #1', timeoutMs: 900000, status: 'done', createdAt: before, startedAt: before, finishedAt: new Date(before.getTime() + 60_000) });
+  /* A turn of Bruno's there that went out at this time with these words and is over. */
+  const ran = (at: Date, prompt: string) => c.db.insert(jobs).values({ companyId: c.task.companyId, subscriptionId: mac.subscriptionId, nodeId: mac.nodeId, agentId: c.bruno.id, taskId: c.task.id, kind: 'conversation', prompt, timeoutMs: 900000, status: 'done', createdAt: at, startedAt: at, finishedAt: new Date(at.getTime() + 60_000) });
+  await ran(before, 'Work on #1');
   /* Bruno's next turn on #1 goes out to the node. */
   const nextTurn = async () => {
     await wakeAll(c.app.ctx, [{ agentId: c.bruno.id, taskId: c.task.id, why: 'assigned' }]);
@@ -37,7 +39,7 @@ async function stand() {
   };
   /* What a turn of Bruno's that went out to the node now would be told. */
   const toldNext = () => scratchGone(c.db, c.bruno.id, mac.nodeId);
-  return { comesUp, nextTurn, toldNext };
+  return { comesUp, nextTurn, toldNext, ranNow: (prompt: string) => ran(new Date(), prompt) };
 }
 
 describe('files an agent kept in its node’s /tmp', () => {
@@ -47,6 +49,15 @@ describe('files an agent kept in its node’s /tmp', () => {
     const first = await s.nextTurn();
     expect(first.prompt).toMatch(GONE);
     expect(first.prompt).toMatch(/dev-mac runs in a new container since/);
+    expect(await s.toldNext()).toBeNull();
+  });
+
+  it('are still said to be gone after a first turn there that went out with no words, as one that only starts the program', async () => {
+    const s = await stand();
+    await s.comesUp('c0ffee000002');
+    await s.ranNow('');
+    const next = await s.nextTurn();
+    expect(next.prompt).toMatch(GONE);
     expect(await s.toldNext()).toBeNull();
   });
 

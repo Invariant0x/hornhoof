@@ -606,6 +606,32 @@ describe('a part of other work on a node', () => {
     expect(result.log).toMatch(/Put on the task: a\.txt\./);
   });
 
+  /* An upload Hornhoof holds without an answer, as a connection that hangs, until the time for the files is over. */
+  const hanging = (tries: { n: number }): PartFiles => ({
+    get: async () => Buffer.alloc(0),
+    put: (_partId, _name, _bytes, signal) => new Promise<void>((_, reject) => {
+      tries.n += 1;
+      const gone = () => { reject(signal?.reason ?? new Error('Aborted.')); };
+      if (signal?.aborted) gone();
+      else signal?.addEventListener('abort', gone, { once: true });
+    }),
+  });
+
+  it('fails, and names what did not go on the task, when the time for the files is over in the middle of an upload', async () => {
+    fakeClock();
+    const tries = { n: 0 };
+    let ended = false;
+    const command = 'echo a > "$HH_OUT/a.txt"; echo b > "$HH_OUT/b.txt"';
+    const done = runTests(work({ command, timeoutMs: 60_000 }), { dir: nodeDir(), user: null, hidden: [], files: hanging(tries) }).finally(() => { ended = true; });
+    await eventually(() => tries.n >= 1 || ended);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const result = await done;
+    expect(result).toMatchObject({ ok: false, exitCode: 0, error: 'files_failed' });
+    expect(result.log).not.toMatch(/Stopped before/);
+    expect(result.log).toMatch(/These did not go on the task, as Hornhoof could not be reached for 10 min: a\.txt, b\.txt\./);
+  });
+
   it('fails, and names what did not go on the task, when Hornhoof stays out of reach', async () => {
     fakeClock();
     const tries = { n: 0 };

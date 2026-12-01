@@ -356,12 +356,15 @@ export function partFiles(server: string, key: string): PartFiles {
 type Made = { msg: TestRun; outbox: string; user: JobUser | null; files: PartFiles | undefined; out: Output; options: Options; deadline: number; ran: boolean; error: TestError | null; exitCode: number | null };
 async function sendMade({ msg, outbox, user, files, out, options, deadline, ran, error, exitCode }: Made): Promise<TestError | null> {
   if (!ran || !files || error === 'cancelled') return error;
-  const signal = productSignal(options.stop ?? options.signal, Math.max(deadline + PUT_GRACE_MS, Date.now() + PUT_AWAY_MS));
-  const unsent = await putOutputs(msg, outbox, user, files, out, signal, options.activity);
+  const stop = options.stop ?? options.signal ?? new AbortController().signal;
+  const signal = productSignal(stop, Math.max(deadline + PUT_GRACE_MS, Date.now() + PUT_AWAY_MS));
+  const unsent = await putOutputs(msg, outbox, user, files, out, signal, options.activity, stop);
   return unsent.length && error === null && exitCode === 0 ? 'files_failed' : error;
 }
 
-export async function putOutputs(msg: TestRun, folder: string, user: JobUser | null, files: PartFiles, out: Output, signal: AbortSignal, activity?: () => void): Promise<string[]> {
+/* stop: the part's own stop. signal ends also when the time for the files is over, and a file that time cut off, with every
+   file after it, did not go on the task: the part names them and does not pass as though they had. */
+export async function putOutputs(msg: TestRun, folder: string, user: JobUser | null, files: PartFiles, out: Output, signal: AbortSignal, activity?: () => void, stop?: AbortSignal): Promise<string[]> {
   /* Something else in its place, such as a link to another folder: then nothing goes. */
   const own = lstatSync(folder);
   if (!own.isDirectory() || (user && own.uid !== user.uid)) {
@@ -392,7 +395,7 @@ export async function putOutputs(msg: TestRun, folder: string, user: JobUser | n
       await reach(() => files.put(msg.partId, name, bytes, signal));
       put.push(name);
     } catch (err) {
-      if (signal.aborted) {
+      if (stoppedBy(signal, stop)) {
         out.line(`Stopped before ${name} went on the task.`);
         break;
       }
@@ -414,6 +417,9 @@ function sayWhatWent(out: Output, put: string[], left: string[], unsent: string[
   if (left.length) out.line(`Only plain files up to ${RUN_FILE_BYTES / 1024 / 1024} MB go on the task, ${MAX_RUN_FILES} at most; left out: ${left.join(', ')}.`);
   if (unsent.length) out.line(`These did not go on the task, as Hornhoof could not be reached for ${PUT_AWAY_MS / 60_000} min: ${unsent.join(', ')}.`);
 }
+
+/* The files stopped going because the part was stopped, not because their time was over. */
+const stoppedBy = (signal: AbortSignal, stop?: AbortSignal): boolean => signal.aborted && (!stop || stop.aborted);
 
 /* Hornhoof's answer that it will not take a file, which asking again does not change. */
 const refused = (err: unknown): boolean => err instanceof Error && /^Hornhoof answered [1-4]\d\d\b/.test(err.message);
