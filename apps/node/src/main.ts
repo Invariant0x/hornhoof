@@ -12,7 +12,8 @@ import { bootFacts } from './boot.js';
 import { prepareAndVerifyBrowser, readBrowserError, startupBrowserCheck, writeBrowserError } from './browser.js';
 import { connect } from './connection.js';
 import type { ProgramNodeMessage, ProgramServerMessage } from '@hornhoof/protocol/program-operator';
-import { agentUser, secureNode, userFor, type JobUser } from './isolation.js';
+import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isolation.js';
+import { nodeWorkError, programStartCheck } from './agy-files.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
 import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
@@ -140,6 +141,8 @@ type RunOptions = {
   browserCheckMs?: number;
   /* Why the node cannot write its work folder now, or null when it can; tests pass their own. */
   checkWork?: () => Promise<string | null>;
+  /* What must hold before a turn's program starts; it throws ProgramNotStarted, with why, when it does not. */
+  startCheck?: () => void;
   /* The machine as each report of the node reads it; tests pass their own readings. */
   machine?: () => MachineLoad;
 };
@@ -225,7 +228,7 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
 const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
 
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
-export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
+export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
   if (!builtin && isRemoved(dir)) {
     writeLog('This node was removed in Hornhoof.');
     return { stop() {} };
@@ -740,6 +743,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       diskCare.noteTasks(m.workspace?.tasks);
       /* An agent's turn runs in its session; a test job, with no agent, runs as before. */
       const runIn = async (input: Parameters<ProviderAdapter['run']>[0]): Promise<RunResult> => {
+        startCheck();
         if (!(host && terminal && input.agentKey)) return chosen.run(input);
         try {
           await install?.();
@@ -758,6 +762,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
           return res;
         },
         oneCall: chosen.oneCall && (async input => {
+          startCheck();
           const res = await runUnlessStopped(input, () => chosen.oneCall!(input));
           planLimits.read(res.limits ?? await readLimits());
           return res;
@@ -994,7 +999,10 @@ async function prepareBrowserCommand(dir: string, repoArg: string | undefined, i
 /* A plan's program is ready once signed in and past a first setup only its owner passes on the machine. A setup the node
    cannot look at does not hold the plan, as in the node's own hello. */
 async function planWord(dir: string, provider: ProviderId): Promise<string> {
-  const adapter = personal(dir, provider, agentUser());
+  /* Run as root in the agents' home, the program would leave its files there to root: then it is not started to look. */
+  const who = loginUser(join(dir, 'home'));
+  if ('refused' in who) return 'cannot_switch_user';
+  const adapter = personal(dir, provider, who.user);
   if (!(await adapter.loggedIn())) return 'needs_login';
   return (await adapter.setupNeeded?.().catch(() => false)) ? 'needs_setup' : 'ready';
 }
@@ -1024,6 +1032,26 @@ async function firstSetup(adapter: ProviderAdapter, name: string, io: Io, urlFil
   }
 }
 
+/* The sign-in of a program that is not signed in yet; an exit code when it did not take. */
+async function signIn(adapter: ProviderAdapter, name: string, dir: string, io: Io, steps: Steps): Promise<number | null> {
+  if (await adapter.loggedIn()) return null;
+  /* The installer watches this file and opens the link in the person's browser. */
+  const urlFile = join(dir, 'login-url');
+  rmSync(urlFile, { force: true });
+  try {
+    await adapter.login({ input: io.stdin, output: io.stdout, urlFile, step: s => steps.step(s) });
+  } catch (err) {
+    io.stderr.write(`Sign-in to ${name} failed: ${message(err)}\n`);
+    steps.failed(SIGNIN_ERRORS.unfinished, message(err));
+    return 1;
+  }
+  steps.step('checking');
+  if (await adapter.loggedIn()) return null;
+  io.stderr.write(`${name} is still not signed in. Run the install command again to retry.\n`);
+  steps.failed(SIGNIN_ERRORS.notTaken, null);
+  return 1;
+}
+
 async function login(dir: string, io: Io): Promise<number> {
   const state = readState(dir);
   if (!state) {
@@ -1034,7 +1062,13 @@ async function login(dir: string, io: Io): Promise<number> {
     io.stdout.write(`${NO_PLAN}\n`);
     return 0;
   }
-  const adapter = personal(dir, state.provider, agentUser());
+  /* docker exec may come without a power of the running node: the program then still runs as the agents' user, or not. */
+  const who = loginUser(join(dir, 'home'));
+  if ('refused' in who) {
+    io.stderr.write(`${who.refused}\n`);
+    return 1;
+  }
+  const adapter = personal(dir, state.provider, who.user);
   const { name, bin } = programFor(state.provider);
   try {
     if (!existsSync(join(dir, 'tools', 'bin', bin))) io.stdout.write(`Installing ${name}.\n`);
@@ -1045,24 +1079,8 @@ async function login(dir: string, io: Io): Promise<number> {
   }
   /* The running node passes each step after the code on to Hornhoof, which shows it on the plan's card. */
   const steps = stepsFile(dir);
-  if (!(await adapter.loggedIn())) {
-    /* The installer watches this file and opens the link in the person's browser. */
-    const urlFile = join(dir, 'login-url');
-    rmSync(urlFile, { force: true });
-    try {
-      await adapter.login({ input: io.stdin, output: io.stdout, urlFile, step: s => steps.step(s) });
-    } catch (err) {
-      io.stderr.write(`Sign-in to ${name} failed: ${message(err)}\n`);
-      steps.failed(SIGNIN_ERRORS.unfinished, message(err));
-      return 1;
-    }
-    steps.step('checking');
-    if (!(await adapter.loggedIn())) {
-      io.stderr.write(`${name} is still not signed in. Run the install command again to retry.\n`);
-      steps.failed(SIGNIN_ERRORS.notTaken, null);
-      return 1;
-    }
-  }
+  const signedOut = await signIn(adapter, name, dir, io, steps);
+  if (signedOut !== null) return signedOut;
   const unfinished = await firstSetup(adapter, name, io, join(dir, 'login-url'), steps);
   if (unfinished !== null) return unfinished;
   steps.after('signed_in');
@@ -1133,7 +1151,9 @@ async function run(dir: string, builtinMode: boolean, io: Io): Promise<number | 
     const adapter = personal(dir, provider, user, fs);
     const programs = managedUpdates(tools, [{ provider, adapter }]);
     const install = () => ensureInstalled(tools, provider, adapter, null, programs);
-    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, ...terminalFor(dir, provider, user, fs) });
+    const checkWork = () => nodeWorkError({ home: join(dir, 'home'), provider, user, work: () => workFolderError(dir) });
+    const startCheck = programStartCheck(join(dir, 'home'), provider, user);
+    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, checkWork, startCheck, ...terminalFor(dir, provider, user, fs) });
   }
 
   const server = process.env.HORNHOOF_SERVER;

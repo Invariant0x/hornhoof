@@ -497,9 +497,10 @@ export class Bridge {
   }
 
   /* A program that stops waiting for an answer as it connects, as Claude Code, Codex and Kimi Code do once their own limit
-     passed, keeps no tools for the rest of its session: it counts as one turned away then. */
+     passed, keeps no tools for the rest of its session: it counts as one turned away then. A probe it stops waiting for
+     is no such end. */
   private watchJoin(res: ServerResponse, key: string, kind: string, body: Buffer, asked: number): void {
-    const method = kind === 'mcp' ? JOINING.find(name => asks(body, name)) : undefined;
+    const method = kind === 'mcp' ? AWAITED.find(name => asks(body, name)) : undefined;
     if (!method) return;
     const gaveUp = () => {
       if (res.writableFinished) return;
@@ -552,6 +553,9 @@ function noTurn(res: ServerResponse, body: Buffer): boolean {
 const CONNECTING = new Set(['server/discover', 'initialize', 'notifications/initialized', 'ping', 'tools/list', 'resources/list', 'resources/templates/list', 'prompts/list']);
 /* The ones a client that is turned away at them keeps no tools after. */
 const JOINING = ['server/discover', 'initialize', 'tools/list'];
+/* The ones a client that stops waiting for their answer keeps no tools after. Not server/discover: Claude Code 2.1.325
+   probes with it and goes on to initialize whether the probe was answered or not, and over a slow link drops it unanswered. */
+const AWAITED = JOINING.filter(method => method !== 'server/discover');
 
 function messages(body: Buffer): { method?: unknown }[] {
   try {
