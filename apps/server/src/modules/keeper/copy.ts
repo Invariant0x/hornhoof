@@ -764,6 +764,14 @@ export class CopyMaker {
     this.startOver(updated);
   }
 
+  /* A copy that held every table for an hour, with its changes coming in all along, has not been failing: the attempts
+     given up before it count no more. An hour that ends while they stand still clears nothing, or a copy that breaks
+     again and again would never be parked. */
+  private countStable(sub: Subscription | undefined, stopped: number): void {
+    if (!sub || !sub.enabled || stopped > 0) this.haltedAt = this.now();
+    if (this.kept.given > 0 && this.kept.readyAt !== null && this.now() - Math.max(Date.parse(this.kept.readyAt), this.haltedAt ?? 0) >= STABLE_MS) this.keep({ given: 0 });
+  }
+
   /* The copy follows. One whose subscription stopped says why, as far as it can tell: no room left, or a change that
      did not fit. One that was made again says which old attempt waits for the leader, and changes places with it once
      the leader has read it. */
@@ -789,11 +797,7 @@ export class CopyMaker {
        the leader's update takes nothing from a database of another version. */
     const known = elsewhere ? null : this.broken(order, 0);
     const stopped = sub && !known ? await this.stoppedFor(sql, sub) : 0;
-    if (!sub || !sub.enabled || stopped > 0) this.haltedAt = this.now();
-    /* A copy that held every table for an hour, with its changes coming in all along, has not been failing: the attempts
-       given up before it count no more. An hour that ends while they stand still clears nothing, or a copy that breaks
-       again and again would never be parked. */
-    if (this.kept.given > 0 && this.kept.readyAt !== null && this.now() - Math.max(Date.parse(this.kept.readyAt), this.haltedAt ?? 0) >= STABLE_MS) this.keep({ given: 0 });
+    this.countStable(sub, stopped);
     const why = elsewhere ? (elsewhere.moved ? MOVED : null) : (known ?? this.broken(order, sub ? stopped : ENABLE_FOR_MS));
     if (why) return this.broke(why, order);
     if (!sub || stopped > 0) {
