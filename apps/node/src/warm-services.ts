@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -31,6 +31,9 @@ const INPUTS_BYTES = 256 * 1024 * 1024;
 const NO_AGENT_USER = "Warm services need the agents' user on a node that runs as root: what a repository declares never runs as root.";
 const PIECE = /^hh_[0-9a-f]{12}$/;
 const OUTPUT_BYTES = 64 * 1024;
+/* What enters a command's folder once the command is the agents' user: the system enters a spawn's folder before it takes
+   the user, which would enter it as root, through any link in it (#2322). */
+const ENTER = 'cd -- "$1" || exit 126; shift; exec "$@"';
 /* How much of the end of a service's log the node reads when the service does not answer: the service writes the log, as
    much as it likes. */
 const LOG_END_BYTES = 4096;
@@ -126,6 +129,8 @@ export class WarmServices {
   private readonly builds = new Map<string, Promise<void>>();
   /* The pieces this process owns, by the run they are for. */
   private readonly owned = new Map<string, Set<string>>();
+  /* The sweeps going now: they run the services' own list and drop, and a node that leaves waits for them (#2322). */
+  private readonly sweeps = new Set<Promise<number>>();
   private timer: NodeJS.Timeout | undefined;
   private closed = false;
 
@@ -200,9 +205,16 @@ export class WarmServices {
     }
   }
 
-  /* Drops each piece no live process owns, of every service kept on the machine; the number it dropped. */
+  /* Drops each piece no live process owns, of every service kept on the machine; the number it dropped. A node that is
+     leaving sweeps no more. */
   async sweep(): Promise<number> {
-    if (this.inert() || !existsSync(this.options.root)) return 0;
+    if (this.inert() || this.closed || !existsSync(this.options.root)) return 0;
+    const going = this.sweepAll();
+    this.sweeps.add(going);
+    try { return await going; } finally { this.sweeps.delete(going); }
+  }
+
+  private async sweepAll(): Promise<number> {
     let dropped = 0;
     const mine = `-${this.ownUid()}`;
     for (const name of readdirSync(this.options.root)) {
@@ -242,6 +254,8 @@ export class WarmServices {
   async close({ stopServices }: { stopServices: boolean }): Promise<void> {
     this.closed = true;
     clearInterval(this.timer); this.timer = undefined;
+    /* A sweep still going lists and drops through the services: the node lets them go, or stops them, after it ends. */
+    await Promise.allSettled([...this.sweeps]);
     /* Left up, it is no longer this process's to start again: whichever node finds it down next starts it. */
     if (!stopServices) {
       for (const [home, started] of this.started) { started.stopping = true; started.child.unref(); this.letGoOfStart(home, started); }
@@ -307,8 +321,13 @@ export class WarmServices {
     } catch { return null; }
   }
 
+  /* The record of the piece's owner is written whole under a name of its own and then renamed, as keep() writes the
+     service's: a sweep of another node that reads it meanwhile would take a half one for a gone owner, forget it and drop
+     the piece from under the run (#2322). */
   private own(kept: Kept, piece: string, owner: string): void {
-    writeFileSync(join(kept.home, 'owners', piece), JSON.stringify({ pid: process.pid, born: bornAt(process.pid), owner }));
+    const record = join(kept.home, `owner.${process.pid}.${piece}.json`);
+    writeFileSync(record, JSON.stringify({ pid: process.pid, born: bornAt(process.pid), owner }));
+    renameSync(record, join(kept.home, 'owners', piece));
     const pieces = this.owned.get(owner) ?? new Set<string>();
     pieces.add(`${kept.home}\0${piece}`); this.owned.set(owner, pieces);
   }
@@ -409,7 +428,8 @@ export class WarmServices {
   private launch(kept: Kept): void {
     const start = kept.service.start!;
     const log = openSync(join(kept.home, 'service.log'), 'a', 0o600);
-    const child = spawn(start.program, withPlaces(start.args, { state: kept.state }), { ...this.spawnOptions(kept, start), detached: true, stdio: ['ignore', log, log] });
+    const [program, args, options] = this.spawnFor(kept, start, {});
+    const child = spawn(program, args, { ...options, detached: true, stdio: ['ignore', log, log] });
     closeSync(log);
     const started: Started = { child, stopping: false, since: Date.now() };
     this.started.set(kept.home, started);
@@ -478,17 +498,23 @@ export class WarmServices {
     }
   }
 
-  private spawnOptions(kept: Kept, command: Command) {
+  /* How a declared command is spawned: in its folder of the repository, as the agents' user. One the node runs as another
+     user starts in / and enters its folder through ENTER once it is that user. */
+  private spawnFor(kept: Kept, command: Command, places: Record<string, string>): [string, string[], SpawnOptions] {
     const cwd = resolve(kept.repository, command.cwd);
     if (relative(kept.repository, cwd).startsWith('..')) throw new Error(`A command of ${kept.service.id} runs outside its repository.`);
-    const as = this.serviceUser ?? {};
-    return { cwd, env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' }, ...as };
+    const args = withPlaces(command.args, { ...places, state: kept.state });
+    const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' };
+    const as = this.serviceUser;
+    if (!as) return [command.program, args, { cwd, env }];
+    return ['/bin/sh', ['-c', ENTER, 'sh', cwd, command.program, ...args], { cwd: '/', env, uid: as.uid, gid: as.gid }];
   }
 
   /* A declared command to its end, or until ms or the run's signal stop it. */
   private run(kept: Kept, command: Command, places: Record<string, string>, ms: number, signal?: AbortSignal): Promise<Ran> {
     return new Promise((done, fail) => {
-      const child = spawn(command.program, withPlaces(command.args, { ...places, state: kept.state }), { ...this.spawnOptions(kept, command), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const [program, args, options] = this.spawnFor(kept, command, places);
+      const child = spawn(program, args, { ...options, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '', stderr = '';
       child.stdout.on('data', chunk => { if (stdout.length < OUTPUT_BYTES) stdout += String(chunk); });
       child.stderr.on('data', chunk => { if (stderr.length < OUTPUT_BYTES) stderr += String(chunk); });

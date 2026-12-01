@@ -51,6 +51,12 @@ switch (what) {
     break;
   }
   case 'list':
+    /* A sweep a test holds in the middle: it lists once the test lets it go (#2322). */
+    if (existsSync(at('list-waits'))) {
+      writeFileSync(at('listing'), '');
+      while (!existsSync(at('list-go'))) await wait(20);
+    }
+    if (existsSync(at('list-fails'))) { process.stderr.write('cannot list now\n'); process.exit(1); }
     if (existsSync(at('pieces'))) for (const piece of readdirSync(at('pieces'))) process.stdout.write(`${piece}\n`);
     /* What another project keeps in the same service is never the node's to drop. */
     process.stdout.write('not_ours\n');

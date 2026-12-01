@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -84,12 +84,21 @@ const signal = () => new AbortController().signal;
 
 /* The test learns each time the code looks whether a file is there, as a build's waiter does before each try of its lock. */
 const looks = vi.hoisted(() => ({ path: '', seen: 0, heard: (() => {}) as (seen: number) => void }));
+/* A text the code writes that holds this mark is written in two halves, and the test looks at the machine between them, as
+   a sweep of another node may at that moment (#2322). */
+const halves = vi.hoisted(() => ({ mark: '', between: (() => {}) as () => void }));
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>();
   return { ...fs, existsSync: (path: import('node:fs').PathLike) => {
     const there = fs.existsSync(path);
     if (looks.path && String(path) === looks.path) looks.heard(++looks.seen);
     return there;
+  }, writeFileSync: (...[file, data, options]: Parameters<typeof fs.writeFileSync>) => {
+    if (!halves.mark || typeof data !== 'string' || !data.includes(halves.mark)) return fs.writeFileSync(file, data, options);
+    const half = data.length >> 1;
+    fs.writeFileSync(file, data.slice(0, half), options);
+    halves.between();
+    fs.appendFileSync(file, data.slice(half));
   } };
 });
 /* Until the code has looked for a file so many times. */
@@ -111,6 +120,8 @@ function otherProcess(): number {
   return child.pid!;
 }
 const born = (pid: number) => { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]!; };
+/* The id of a process that has ended. */
+const ended = () => spawnSync(process.execPath, ['-e', '']).pid;
 const noProc = !existsSync('/proc/self/stat');
 
 /* A machine whose service ran once and was left down, with its folder of the node's records. */
@@ -446,6 +457,115 @@ describe('warm test services (#2091)', () => {
     rmSync(join(m.state(), 'drop-fails'));
     await eventually(() => m.lines('dropped').includes(piece!.env.FAKE_PIECE));
     expect(m.pieces()).toEqual([]);
+  });
+});
+
+/* #2322: what was left of #2242. A node that leaves waits for its sweep; a run's owner record is never seen half written;
+   a service enters its folder as the agents' user; and the sweep's other ways. */
+describe('the sweep of warm services, and where their commands run (#2322)', () => {
+  /* A machine whose service is up with no piece, and its folder of the node's records. */
+  async function swept() {
+    const repo = repository(), m = machine();
+    await (await m.warm.pieceFor(repo.server, [...VITEST], 'lease-0', signal()))!.drop();
+    const home = dirname(m.state()), owners = join(home, 'owners');
+    /* A piece of a run whose node is gone: its owner's process ended. */
+    const orphan = async () => {
+      const piece = (await m.warm.pieceFor(repo.server, [...VITEST], 'lease-gone', signal()))!.env.FAKE_PIECE!;
+      writeFileSync(join(owners, piece), JSON.stringify({ pid: ended(), owner: 'lease-gone' }));
+      return piece;
+    };
+    return { ...m, repo, home, owners, orphan };
+  }
+
+  it('waits, as it closes, for a sweep that is still going', async () => {
+    const m = await swept();
+    writeFileSync(join(m.state(), 'list-waits'), '');
+    const order: string[] = [];
+    const sweeping = m.warm.sweep().then(() => { order.push('swept'); });
+    await until(() => existsSync(join(m.state(), 'listing')));
+    const closing = m.warm.close({ stopServices: false }).then(() => { order.push('closed'); });
+    /* Whatever close does not wait for is over by now. */
+    await new Promise(resolve => setImmediate(resolve));
+    writeFileSync(join(m.state(), 'list-go'), '');
+    await Promise.all([sweeping, closing]);
+    expect(order).toEqual(['swept', 'closed']);
+  });
+
+  it("writes a run's owner record whole, so a sweep that reads it meanwhile never takes the run for gone", async () => {
+    const m = await swept();
+    const torn: string[] = [];
+    let looked = 0;
+    Object.assign(halves, { mark: 'lease-torn', between: () => {
+      looked++;
+      for (const name of readdirSync(m.owners)) {
+        try { JSON.parse(readFileSync(join(m.owners, name), 'utf8')); } catch { torn.push(name); }
+      }
+    } });
+    onTestFinished(() => { Object.assign(halves, { mark: '', between: () => {} }); });
+    const piece = await m.warm.pieceFor(m.repo.server, [...VITEST], 'lease-torn', signal());
+    expect(looked).toBeGreaterThan(0);
+    expect(torn).toEqual([]);
+    expect(await m.warm.sweep()).toBe(0);
+    expect(m.pieces()).toEqual([piece!.env.FAKE_PIECE]);
+    await piece!.drop();
+  });
+
+  it.skipIf(process.getuid?.() !== 0)("enters a command's folder as the agents' user, never as root first", async () => {
+    const at = (command: { program: string; args: string[] }) => ({ ...command, cwd: 'locked' });
+    const made = { program: process.execPath, args: ['-e', 'process.stdout.write(`FAKE_PIECE=${process.argv[1]}\\nFAKE_URL=x\\n`)', '{piece}'] };
+    const none = { program: process.execPath, args: ['-e', ''] };
+    const repo = repository(declaration({ start: undefined, ready: undefined, build: { inputs: ['apps/server/drizzle/**'], command: at(none) }, piece: { create: at(made), drop: at(none), list: at(none), env: ['FAKE_PIECE', 'FAKE_URL'] } }));
+    chmodSync(repo.dir, 0o755);
+    /* A folder of the repository only root may enter. */
+    mkdirSync(join(repo.dir, 'locked'), { mode: 0o700 });
+    const m = machine({ user: { uid: 1000, gid: 1000 } });
+    await expect(m.warm.pieceFor(repo.server, [...VITEST], 'lease-locked', signal())).rejects.toThrow(/could not be built/);
+  });
+
+  it('forgets the record of a gone owner whose piece the service no longer lists, and keeps a live one', async () => {
+    const m = await swept();
+    const other = otherProcess();
+    writeFileSync(join(m.owners, 'hh_00000000000a'), JSON.stringify({ pid: ended(), owner: 'lease-a' }));
+    writeFileSync(join(m.owners, 'hh_00000000000b'), JSON.stringify({ pid: other, owner: 'lease-b' }));
+    expect(await m.warm.sweep()).toBe(0);
+    expect(readdirSync(m.owners)).toEqual(['hh_00000000000b']);
+  });
+
+  it('touches nothing of a service that cannot list its pieces', async () => {
+    const m = await swept();
+    const piece = await m.orphan();
+    writeFileSync(join(m.state(), 'list-fails'), '');
+    expect(await m.warm.sweep()).toBe(0);
+    expect(m.pieces()).toEqual([piece]);
+    expect(readdirSync(m.owners)).toEqual([piece]);
+  });
+
+  it("touches nothing of a service whose node's record cannot be read", async () => {
+    const m = await swept();
+    const piece = await m.orphan();
+    writeFileSync(join(m.home, 'service.json'), '{');
+    expect(await m.warm.sweep()).toBe(0);
+    expect(m.pieces()).toEqual([piece]);
+  });
+
+  it('drops a piece whose owner records are gone, folder and all', async () => {
+    const m = await swept();
+    const piece = await m.orphan();
+    rmSync(m.owners, { recursive: true });
+    expect(await m.warm.sweep()).toBe(1);
+    expect(m.lines('dropped')).toContain(piece);
+    expect(existsSync(m.owners)).toBe(false);
+  });
+
+  it('keeps a piece it could not drop, and its record, for the next sweep', async () => {
+    const m = await swept();
+    const piece = await m.orphan();
+    writeFileSync(join(m.state(), 'drop-fails'), '');
+    expect(await m.warm.sweep()).toBe(0);
+    expect([m.pieces(), readdirSync(m.owners)]).toEqual([[piece], [piece]]);
+    rmSync(join(m.state(), 'drop-fails'));
+    expect(await m.warm.sweep()).toBe(1);
+    expect([m.pieces(), readdirSync(m.owners)]).toEqual([[], []]);
   });
 });
 
