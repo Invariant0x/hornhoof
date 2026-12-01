@@ -67,9 +67,13 @@ heartbeats() {
 # while the owner's standing access is open. The keeper's time also closes access if it stops refreshing it.
 computer_open() {
   local until
-  until=$(take "$COMPUTER_CONTROL/computer.json" quiet jq -r '.untilSec // 0' || true)
+  access_read=ok
+  until=$(take "$COMPUTER_CONTROL/computer.json" quiet jq -r '.untilSec // 0') || access_read=failed
+  access_check=invalid
   case "$until" in '' | *[!0-9]*) return 1 ;; esac
-  [ "$until" -gt "$(date +%s)" ]
+  access_check=closed
+  [ "$until" -gt "$(date +%s)" ] || return 1
+  access_check=open
 }
 
 # Whether a command on the computer is under way: its start marker is there until its answer is.
@@ -84,11 +88,30 @@ computer_busy() {
 # Whether access was closed by a keeper as it stopped, and no keeper has said anything since: such a keeper hears no close.
 # Access for a time that had ended by then holds nothing: the keeper says when it ends in accessUntil.
 computer_keeper_stopped() {
-  local now
+  local now stopped
   now=$(date +%s)
+  keeper_read=ok
   # shellcheck disable=SC2016 # $now is jq's, given with --argjson.
-  [ "$(take "$COMPUTER_CONTROL/computer.json" quiet jq -r --argjson now "$now" \
-    '.stopped == true and (if has("accessUntil") then ((.accessUntil | type) == "number" and .accessUntil > $now) else true end)' || true)" = true ]
+  stopped=$(take "$COMPUTER_CONTROL/computer.json" quiet jq -r --argjson now "$now" \
+    '.stopped == true and (if has("accessUntil") then ((.accessUntil | type) == "number" and .accessUntil > $now) else true end)') || keeper_read=failed
+  keeper_check=not_eligible
+  [ "$stopped" = true ] || return 1
+  keeper_check=eligible
+}
+
+# Record the final tick in the private stop file before removal. Publishing to stderr happens after the answer.
+computer_stop_event() {
+  local at
+  [ -n "$stop_event" ] || return 0
+  at=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
+  jq -cn --arg id "$1" --arg at "$at" --arg reason "$2" --argjson requestPresent "$request_present" \
+    --argjson requestPresentRecheck "$request_present_recheck" \
+    --arg accessRead "$access_read" --arg accessCheck "$access_check" --arg keeperRead "$keeper_read" --arg keeperCheck "$keeper_check" \
+    --argjson graceSecondsRemaining "$((COMPUTER_KEEPER_GRACE - held))" \
+    '{event: "updater_computer_stop", id: $id, at: $at, reason: $reason, requestPresent: $requestPresent,
+      requestPresentRecheck: $requestPresentRecheck,
+      accessRead: $accessRead, accessCheck: $accessCheck, keeperRead: $keeperRead, keeperCheck: $keeperCheck,
+      graceSecondsRemaining: $graceSecondsRemaining}' > "$stop_event"
 }
 
 computer_answer_json() {
@@ -112,6 +135,7 @@ computer_answer() {
 # second time, and what still runs of it is stopped.
 computer_runs() (
   local file id started answer request command timeout out name watch code made
+  local request_present request_present_recheck access_read access_check keeper_read keeper_check stop_event event
   enter_computer_queue "$COMPUTER_CONTROL" || return 0
   for file in ./*.started; do
     [ ! -L "$file" ] && [ -f "$file" ] || continue
@@ -167,6 +191,7 @@ computer_runs() (
     fi
     code=0
     made=1
+    stop_event=$(mktemp "${TMPDIR:-/tmp}/hh-updater-stop.XXXXXX" 2> /dev/null) || stop_event=''
     # Made first and only then started, so the watch can always stop it.
     docker create --rm --name "$name" --privileged --pid=host --network=host --ipc=host --uts=host -v /:/host \
       -v /var/run/docker.sock:/var/run/docker.sock --entrypoint bash "$COMPUTER_IMAGE" -c "$command" > /dev/null 2>> "$out" || made=''
@@ -185,18 +210,28 @@ computer_runs() (
         while [ "$i" -lt "$timeout" ]; do
           sleep 1
           [ ! -f "$out.done" ] || exit 0
-          if [ -f "$file" ] && computer_open; then
+          # Request presence is sampled before reading admission. A skipped fallback recheck is null.
+          request_present=false
+          request_present_recheck=null
+          access_read=not_checked
+          access_check=not_checked
+          keeper_read=not_checked
+          keeper_check=not_checked
+          if [ -f "$file" ] && { request_present=true; computer_open; }; then
             held=0
-          elif [ -f "$file" ] && [ "$held" -lt "$COMPUTER_KEEPER_GRACE" ] && computer_keeper_stopped; then
+          elif { request_present_recheck=false; [ -f "$file" ]; } &&
+            { request_present_recheck=true; [ "$held" -lt "$COMPUTER_KEEPER_GRACE" ]; } && computer_keeper_stopped; then
             held=$((held + 1))
           else
             touch "$out.closed"
+            computer_stop_event "$id" closed || true
             docker rm -f "$name"
             exit 0
           fi
           i=$((i + 1))
         done
         touch "$out.late"
+        computer_stop_event "$id" timeout || true
         docker rm -f "$name"
       ) > /dev/null 2>&1 &
       watch=$!
@@ -215,6 +250,11 @@ computer_runs() (
     # The mark goes only once the answer is in place: a command whose answer could not be written never runs again.
     if [ ! -f "$file" ] || computer_answer "$id" "$code" "$out"; then rm -f -- "${started:?}"; fi
     rm -f -- "${out:?}" "${out:?}.done" "${out:?}.late" "${out:?}.closed"
+    if [ -n "$stop_event" ]; then
+      IFS= read -r event < "$stop_event" || event=''
+      rm -f -- "${stop_event:?}" || true
+      if [ -n "$event" ]; then (printf '%s\n' "$event" >&2) || true; fi
+    fi
   done
 )
 
