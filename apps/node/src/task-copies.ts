@@ -152,18 +152,20 @@ async function keptModules(modules: string): Promise<string[] | null> {
   let seen = 0;
   while (waiting.length) {
     const dir = waiting.pop()!;
-    let entries: Dirent[];
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return null;
-    }
-    if ((seen += entries.length) > MODULES_LOOK_MAX) return null;
-    const repo = entries.some(entry => entry.name === 'HEAD' && entry.isFile());
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
+    if (!entries || (seen += entries.length) > MODULES_LOOK_MAX) return null;
+    const { repo, next } = moduleFolder(dir, entries);
     if (repo) found.push(dir);
-    for (const entry of entries) if (entry.isDirectory() && (!repo || entry.name === 'modules')) waiting.push(join(dir, entry.name));
+    waiting.push(...next);
   }
   return found;
+}
+
+/* One folder in git's modules folder: whether it is a repository, and the folders under it to look through then, of a
+   repository only its own modules. */
+function moduleFolder(dir: string, entries: Dirent[]): { repo: boolean; next: string[] } {
+  const repo = entries.some(entry => entry.name === 'HEAD' && entry.isFile());
+  return { repo, next: entries.filter(entry => entry.isDirectory() && (!repo || entry.name === 'modules')).map(entry => join(dir, entry.name)) };
 }
 
 /* Why a repository stays for a submodule's repository git keeps of it that no checked-out submodule is of: one taken out by
@@ -175,13 +177,18 @@ async function asideReason(run: CloneRun, path: string, submodules: string[]): P
   if (!at) return null;
   const kept = at.isDirectory() ? await keptModules(modules) : null;
   if (!kept) return { why: 'failed', reason: "git's folder of its submodules' repositories could not be looked through" };
-  const used = new Set<string>();
-  for (const submodule of submodules) {
-    const gitDir = (await run(['rev-parse', '--absolute-git-dir'], submodule)).trim();
-    used.add(real(gitDir) ?? gitDir);
-  }
-  const aside = kept.find(dir => !used.has(real(dir) ?? dir));
+  const used = await checkedOutModules(run, submodules);
+  const aside = kept.find(dir => !used.has(realOr(dir)));
   return aside === undefined ? null : { why: 'unpushed', reason: `git keeps the repository of its submodule ${relative(modules, aside)}, which is not checked out, and what of it is on no remote cannot be told` };
+}
+
+const realOr = (path: string): string => real(path) ?? path;
+
+/* The repositories git keeps of the checked-out submodules, by their real paths. */
+async function checkedOutModules(run: CloneRun, submodules: string[]): Promise<Set<string>> {
+  const used = new Set<string>();
+  for (const submodule of submodules) used.add(realOr((await run(['rev-parse', '--absolute-git-dir'], submodule)).trim()));
+  return used;
 }
 
 /* One repository's own reason, and then, where the remote is to be asked, its own remote's word on its commits: a
@@ -304,15 +311,23 @@ async function nestedRepos(folder: string): Promise<string[] | null> {
 /* Why a repository in a folder git ignores as rebuilt stays, as keepReason says of the repository itself. */
 async function nestedKeepReason(run: CloneRun, path: string, folders: string[], remote: boolean): Promise<StayReason | null> {
   const home = real(path);
-  for (const folder of folders) {
-    /* One the agent made a link since git named it holds nothing of the copy's, and the node, maybe root, does not follow it. */
-    if (!(await lstat(join(path, folder)).catch(() => null))?.isDirectory()) continue;
-    const repos = await nestedRepos(join(path, folder));
-    if (!repos) return { why: 'failed', reason: `it holds too much in ${folder} to tell whether a repository there has work of its own` };
-    for (const repo of repos) {
-      const stay = await ignoredRepoReason(run, path, home, repo, remote);
-      if (stay) return stay;
-    }
+  return firstReason(folders, folder => folderKeepReason(run, path, home, folder, remote));
+}
+
+/* Why a repository in one folder git ignores as rebuilt keeps the copy. */
+async function folderKeepReason(run: CloneRun, path: string, home: string | null, folder: string, remote: boolean): Promise<StayReason | null> {
+  /* One the agent made a link since git named it holds nothing of the copy's, and the node, maybe root, does not follow it. */
+  if (!(await lstat(join(path, folder)).catch(() => null))?.isDirectory()) return null;
+  const repos = await nestedRepos(join(path, folder));
+  if (!repos) return { why: 'failed', reason: `it holds too much in ${folder} to tell whether a repository there has work of its own` };
+  return firstReason(repos, repo => ignoredRepoReason(run, path, home, repo, remote));
+}
+
+/* The first reason to stay of these, asked one after another. */
+async function firstReason<T>(items: T[], reasonOf: (item: T) => Promise<StayReason | null>): Promise<StayReason | null> {
+  for (const item of items) {
+    const stay = await reasonOf(item);
+    if (stay) return stay;
   }
   return null;
 }
@@ -353,32 +368,49 @@ const localUnpushed = (run: CloneRun, path: string, allRefs: boolean, remote: bo
 const notRebuilt = (run: CloneRun, path: string, entry: string): Promise<string[]> =>
   isReports(entry) ? otherThanReports(run, path, entry) : Promise.resolve(rebuildable(entry) ? [] : [entry]);
 
-async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean, remote = false): Promise<StayReason | null> {
-  if (allRefs) {
-    if (!(await run(['remote'], path)).trim()) {
-      return { why: 'unpushed', reason: 'it has no remote' };
-    }
-    if ((await run(['stash', 'list'], path)).trim()) {
-      return { why: 'uncommitted', reason: 'it has stashed changes' };
-    }
+/* What only a whole clone is asked: whether it has a remote at all, and changes stashed. */
+async function cloneReason(run: CloneRun, path: string): Promise<StayReason | null> {
+  if (!(await run(['remote'], path)).trim()) {
+    return { why: 'unpushed', reason: 'it has no remote' };
   }
-  if (await run(['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], path)) {
-    return { why: 'uncommitted', reason: 'it has changes that are not committed' };
+  if ((await run(['stash', 'list'], path)).trim()) {
+    return { why: 'uncommitted', reason: 'it has stashed changes' };
   }
-  if (await overlooked(run, path)) {
-    return { why: 'uncommitted', reason: 'git is told to overlook changes of some of its files, which status does not show' };
-  }
-  if (!allRefs && (await run(['for-each-ref', '--format=%(refname)', ...OWN_REFS], path)).trim()) {
+  return null;
+}
+
+/* What only a worktree is asked: refs of its own, which git removes with it. */
+async function worktreeRefsReason(run: CloneRun, path: string): Promise<StayReason | null> {
+  if ((await run(['for-each-ref', '--format=%(refname)', ...OWN_REFS], path)).trim()) {
     return { why: 'unpushed', reason: 'it has refs of its own worktree, which go with it' };
   }
-  const unpushed = await localUnpushed(run, path, allRefs, remote);
-  if (unpushed) return unpushed;
+  return null;
+}
+
+/* What git ignores in it that does not come back by itself, and then the repositories in what does. */
+async function ignoredReason(run: CloneRun, path: string, remote: boolean): Promise<StayReason | null> {
   const listed = ownIgnored(await run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], path));
   const ignored = (await Promise.all(listed.map(entry => notRebuilt(run, path, entry)))).flat();
   if (ignored.length) {
     return { why: 'ignored', reason: `it holds what git ignores and no remote has: ${named(ignored)}`, ignored };
   }
   return nestedKeepReason(run, path, listed.filter(entry => entry.endsWith('/')), remote);
+}
+
+async function ownKeepReason(run: CloneRun, path: string, allRefs: boolean, remote = false): Promise<StayReason | null> {
+  const clone = allRefs ? await cloneReason(run, path) : null;
+  if (clone) return clone;
+  if (await run(['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], path)) {
+    return { why: 'uncommitted', reason: 'it has changes that are not committed' };
+  }
+  if (await overlooked(run, path)) {
+    return { why: 'uncommitted', reason: 'git is told to overlook changes of some of its files, which status does not show' };
+  }
+  const refs = allRefs ? null : await worktreeRefsReason(run, path);
+  if (refs) return refs;
+  const unpushed = await localUnpushed(run, path, allRefs, remote);
+  if (unpushed) return unpushed;
+  return ignoredReason(run, path, remote);
 }
 
 function remoteRepoName(url: string): string {

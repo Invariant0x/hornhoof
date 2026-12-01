@@ -375,6 +375,15 @@ describe('the closed copies whose work the node could lose', () => {
     expect(copy).toEqual({ path: clone, task: 47, removed: true });
   });
 
+  it("keeps a clone where git's folder of its submodules' repositories is no folder to look through", async () => {
+    const { root, agent } = agentFolder();
+    const clone = ownClone(root, agent, 49);
+    writeFileSync(join(clone, '.git', 'modules'), '');
+    const copy = await standaloneClosedCopy(clone, agent, { open: [], upTo: 49 }, agentGit(agent, OWNER)!);
+    expect(copy).toEqual({ path: clone, task: 49, removed: false, why: 'failed', reason: "git's folder of its submodules' repositories could not be looked through" });
+    expect(existsSync(clone)).toBe(true);
+  });
+
   it('keeps the worktree of a commit on no remote that only a ref of its own worktree holds, which git would remove with it', async () => {
     const { agent, clone, copy, trees } = agentFolder();
     const done = copy('shop-48', 'task-48');
