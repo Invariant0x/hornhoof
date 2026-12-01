@@ -105,6 +105,9 @@ export type FollowKeeperOptions = {
    the leader says of a copy that said nothing; or what a database of this machine that led held is saved. */
 export const copyBusy = (copy: CopyReport | null): boolean => copy === null || copy.state === 'making' || copy.state === 'remaking' || copy.state === 'saving';
 
+/* The leader's count of migrations with no build confirmed with it. */
+const countOnly = (migrations: number | null | undefined): LeaderSchema | null => (typeof migrations === 'number' ? { migrations, digest: null } : null);
+
 /* The keeper of a machine that keeps a copy of the company's data and does not lead. It is a worker's keeper with a
    database: it reaches the leader as a worker does and serves the company on its own address, and besides that it
    makes this machine's copy and keeps it, opens a door through which its database reaches the leader's, and serves a
@@ -549,10 +552,7 @@ export class FollowKeeper {
   /* The schema the leader in reach confirmed: the count of its migrations and the build they are of. Without that, only
      the count its view says, which the updater packs nothing at. */
   private leaderSchema(): LeaderSchema | null {
-    const confirmed = this.worker.leaderSchema();
-    if (confirmed) return confirmed;
-    const migrations = this.view?.copy?.migrations ?? null;
-    return migrations === null ? null : { migrations, digest: null };
+    return this.worker.leaderSchema() ?? countOnly(this.view?.copy?.migrations);
   }
 
   /* One step of giving up the data at a time, beside the looks: what the machine held may take an hour to reach the

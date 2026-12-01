@@ -34,13 +34,16 @@ export async function migrateOrFollow(env: NodeJS.ProcessEnv, run: () => Promise
 
 /* Brings the database up to this build and says so in one line. Nothing else starts the migrations, so the app and the
    keeper open the database knowing the schema is already there. */
-export async function runMigrate(env: NodeJS.ProcessEnv, print: (line: string) => void, open: (url: string, folder: string) => HandoverDb = handoverDb, folder: string = MIGRATIONS): Promise<number> {
+export async function runMigrate(env: NodeJS.ProcessEnv, print: (line: string) => void, open: (url: string, folder: string) => HandoverDb = handoverDb, folder?: string): Promise<number> {
   if (!env.DATABASE_URL) {
     print('DATABASE_URL is not set.');
     return 1;
   }
   const url = env.DATABASE_URL;
-  if (env[HANDOVER_WANTS] !== undefined) return handOver(env[HANDOVER_WANTS], open(databaseAt(url, HANDOVER_DATABASE), folder), folder, print);
+  if (env[HANDOVER_WANTS] !== undefined) {
+    const migrations = folder ?? MIGRATIONS;
+    return handOver(env[HANDOVER_WANTS], open(databaseAt(url, HANDOVER_DATABASE), migrations), migrations, print);
+  }
   try {
     await migrateOrFollow(env, async () => print(`The database is up to this build: ${await migrateDb(url)} migrations.`), print);
     return 0;

@@ -238,12 +238,12 @@ upload_said() {
 }"
 }
 
-# make_upload <id> <db container> <database>: every table of the company's three schemas in that database, as CSV with
-# its header, one file a table, in one packed file for the keeper to send. The tables are written in a folder of the
-# updater's own first. UPLOAD_WHY says why it could not.
+# make_upload <id> <db container> [database]: every table of the company's three schemas in that database, hornhoof by
+# default, as CSV with its header, one file a table, in one packed file for the keeper to send. The tables are written in
+# a folder of the updater's own first. UPLOAD_WHY says why it could not.
 UPLOAD_WHY=''
 make_upload() {
-  local id=$1 db=$2 database=$3 dir tables table status=0
+  local id=$1 db=$2 database=${3:-hornhoof} dir tables table status=0
   UPLOAD_WHY="This machine's database could not be asked."
   tables=$(docker exec "$db" psql -U hornhoof -d "$database" -At -c "SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema IN ('public', 'net', 'net_local') ORDER BY 1" 2> /dev/null) &&
     [ -n "$tables" ] || return 1
