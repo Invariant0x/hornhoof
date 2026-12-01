@@ -10,6 +10,8 @@ export const KEEP_SAMPLES = 4320;
 const PROBE_FILE = 'fsync-probe';
 const PROBE_BYTES = 4096;
 const FEWEST_SAMPLES = 10;
+/* How long a stop waits for the disk before the keeper's log says so; it goes on waiting all the same (#2344). */
+export const STOP_GRACE_MS = 5000;
 
 /* memory and cores: what the keeper's container sees, which on a Mac is what Docker's VM was given. */
 export type MachineMeasures = { uptimeS: number; fsyncP99Ms: number | null; diskFree: number; memory: number; cores: number; filesDiskFree?: number; filesDiskTotal?: number };
@@ -87,13 +89,16 @@ export class Measures {
   private timer: NodeJS.Timeout | undefined;
   private busy = false;
   private stopped = false;
+  /* The process ends for good: a stop waits for no write into the folder then. */
+  private leaving = false;
   /* The end of the last write into the folder, however it went. */
   private written: Promise<void> = Promise.resolve();
 
   /* busy: whether the machine keeps its disk busy by itself now: it makes its copy of the company's data or makes it
      again, saves what a database that led held, or dumps and seals a backup. probe: what a sample times, a synced write
-     to dir unless given. filesDir: FILES_DIR, whose disk the company's files lie on, which need not be the keeper's. */
-  constructor(private readonly opts: { dir: string; sampleMs?: number; internet?: Internet; busy?: () => boolean; probe?: Probe; filesDir?: string | null }) {}
+     to dir unless given. filesDir: FILES_DIR, whose disk the company's files lie on, which need not be the keeper's.
+     log: the keeper's log, told when a stop waits long for the disk. */
+  constructor(private readonly opts: { dir: string; sampleMs?: number; internet?: Internet; busy?: () => boolean; probe?: Probe; filesDir?: string | null; log?: (line: string) => void }) {}
 
   start(): void {
     this.stopped = false;
@@ -104,13 +109,31 @@ export class Measures {
 
   /* Ends once no write into the folder is under way, so nothing writes there afterwards, however long the disk takes: the
      one under way finishes only the step it is in. A probe of its own, as every keeper with a database has, writes none
-     there and is not waited for. */
+     there and is not waited for. The one live keeper that writes there is a worker that keeps no data, having joined
+     without any or handed its copy in (HORNHOOF_ROLE=worker): on a disk that stands still its stop waits, and once that
+     takes STOP_GRACE_MS the keeper's log says so, once. Where the process ends for good after it, see leave(). */
   stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.timer);
     this.opts.internet?.stop();
     void this.opts.probe?.close?.().catch(() => undefined);
-    return this.written;
+    return this.leaving ? Promise.resolve() : this.waitForWrite();
+  }
+
+  /* The process ends for good once it stops, as a keeper whose kind changes does: its stop then waits for no write into
+     the folder. Nothing removes the folder after it, so a write the end cuts off leaves at most the probe file, which the
+     next write replaces (#2344). */
+  leave(): void {
+    this.leaving = true;
+  }
+
+  private async waitForWrite(): Promise<void> {
+    const said = setTimeout(() => this.opts.log?.(`The keeper waits to stop until the disk ends a measure's write into ${this.opts.dir}, which it has not in ${STOP_GRACE_MS / 1000} s.`), STOP_GRACE_MS);
+    try {
+      await this.written;
+    } finally {
+      clearTimeout(said);
+    }
   }
 
   /* The machine's connection to the internet, where it is measured: a measure it has none of yet is left out, so the

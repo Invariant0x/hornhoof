@@ -267,7 +267,7 @@ export class WorkerKeeper {
   private readonly stopping = new AbortController();
 
   constructor(private readonly opts: WorkerKeeperOptions) {
-    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir });
+    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir, log: opts.log });
     this.following = new Following({ dir: opts.config.dir, controlDir: opts.config.controlDir, commit: opts.config.commit, now: opts.now, log: opts.log });
     this.carrier = new ComputerCarrier({
       dir: opts.config.dir,
