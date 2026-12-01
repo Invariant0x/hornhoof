@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
+import { rowsOf } from '../src/db/result-rows.js';
 import { certificates, machines } from '../src/db/schema.js';
 import { bundleRows } from '../src/modules/backups/records.js';
 import { checkHead } from '../src/modules/backups/bundle.js';
@@ -527,7 +528,7 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     expect(w.keeper.leaderSchema()).toBeNull();
     await c.db.update(machines).set({ uploadState: 'waiting' }).where(eq(machines.id, w.machine));
     await until(() => w.keeper.leaderSchema() !== null);
-    const [counted] = (await c.db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`)).rows;
+    const [counted] = rowsOf<{ n: number }>(await c.db.execute(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`));
     expect(w.keeper.leaderSchema()).toEqual({ migrations: counted!.n, digest: 'sha256:app' });
     /* With the leader gone, what it confirmed is no word of the company server's any more. */
     await c.stop();
