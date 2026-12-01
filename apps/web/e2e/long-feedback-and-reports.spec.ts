@@ -307,6 +307,16 @@ async function createScenario(
   return (await res.json()) as ScenarioBoot;
 }
 
+/* Checks with the server that the question waits in the own queue of the session's person, who may answer it. Only that
+   queue shows its card on their page, and a browser test waits for what it expects with no time limit, so a question
+   routed to someone else fails here instead of leaving the test waiting. */
+async function expectQueuedFor(origin: string, session: string, requestId: string): Promise<void> {
+  const read = async <Body>(path: string) => (await (await fetch(`${origin}${path}`, { headers: { cookie: `hh_session=${session}` } })).json()) as Body;
+  const { person } = await read<{ person: { id: string } }>('/api/me');
+  const { requests } = await read<{ requests: { id: string; canAnswer: boolean; ownerPersonId: string }[] }>('/api/requests');
+  expect(requests.filter(r => r.canAnswer && r.ownerPersonId === person.id).map(r => r.id)).toContain(requestId);
+}
+
 async function proxyRealApi(page: Page, serverOrigin: string, intercept?: (url: URL, method: string) => { status: number; body: unknown } | null) {
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
@@ -376,7 +386,9 @@ for (const lang of LANGUAGES) {
           },
           { l: lang, th: theme },
         );
-        await page.context().addCookies([{ name: 'hh_session', value: srv.ceoSession, url: webOrigin }]);
+        /* The department's question waits for the member of the department, who answers it. */
+        await expectQueuedFor(srv.origin, srv.devMemberSession, sc.choiceRequestId);
+        await page.context().addCookies([{ name: 'hh_session', value: srv.devMemberSession, url: webOrigin }]);
 
         const errors: string[] = [];
         page.on('pageerror', err => errors.push(err.message));
@@ -394,6 +406,7 @@ for (const lang of LANGUAGES) {
         await expect(card).toBeVisible();
 
         const noteField = card.getByLabel(t.tasks.choiceNote);
+        await expect(noteField).toBeEditable();
         await noteField.fill(feedback12k);
         expect((await noteField.inputValue()).length).toBe(12_000);
 
@@ -516,6 +529,7 @@ test('preserves 12,000-char input on refusal, supports pick: 0 + 12k comment and
     return null;
   });
 
+  await expectQueuedFor(srv.origin, srv.devMemberSession, sc.pickRequestId);
   await page.goto('/tasks');
   /* The page holds what this member can answer (#1806): the pick request of their department stands there, so the page has
      come, and the CEO's choice, which they cannot answer, has no card on it, no field and no button to send. The server
@@ -531,15 +545,17 @@ test('preserves 12,000-char input on refusal, supports pick: 0 + 12k comment and
   expect(devPostRes.status).toBe(403);
 
   /* 3. Switch to CEO session: first POST hits 413 refusal -> keeps request open + preserves all 12,000 chars + plain alert -> retry succeeds. */
+  await expectQueuedFor(srv.origin, srv.ceoSession, sc.choiceRequestId);
   await page.context().addCookies([{ name: 'hh_session', value: srv.ceoSession, url: webOrigin }]);
   await page.reload();
 
   const freeCard = page.locator('.waiting').getByRole('article', { name: new RegExp(`^#${sc.taskNumber} `) });
   const pickCard = page.locator('.waiting').getByRole('article', { name: new RegExp(`^#${sc.pickTaskNumber} `) });
   await expect(freeCard).toBeVisible();
-  await expect(pickCard).toBeVisible();
+  await expect(pickCard).toHaveCount(0);
 
   const freeNote = freeCard.getByLabel(ru.tasks.choiceNote);
+  await expect(freeNote).toBeEditable();
   await freeNote.fill(freeFeedback12k);
   await freeCard.getByRole('button', { name: ru.tasks.sendFeedback, exact: true }).click();
 
@@ -551,8 +567,14 @@ test('preserves 12,000-char input on refusal, supports pick: 0 + 12k comment and
   await freeCard.getByRole('button', { name: ru.tasks.sendFeedback, exact: true }).click();
   await expect(freeCard).toBeHidden();
 
-  /* 4. Second choice request: explicit pick: 0 alongside a 12,000-character comment. */
-  await pickCard.getByLabel(ru.tasks.choiceNote).fill(pickComment12k);
+  /* 4. Second choice request, answered from their own queue by the member it is addressed to: explicit pick: 0 alongside
+     a 12,000-character comment. */
+  await expectQueuedFor(srv.origin, srv.devMemberSession, sc.pickRequestId);
+  await page.context().addCookies([{ name: 'hh_session', value: srv.devMemberSession, url: webOrigin }]);
+  await page.reload();
+  const pickNote = pickCard.getByLabel(ru.tasks.choiceNote);
+  await expect(pickNote).toBeEditable();
+  await pickNote.fill(pickComment12k);
   await pickCard.locator('.req-option').nth(0).click();
   await expect(pickCard).toBeHidden();
 
@@ -566,7 +588,10 @@ test('preserves 12,000-char input on refusal, supports pick: 0 + 12k comment and
   };
   expect(pickReqState.request).toMatchObject({ status: 'answered', picked: 0, answer: pickComment12k });
 
-  /* 5. Post a 12,000-character task comment in TaskPanel and expand both submit evidence and the new comment. */
+  /* 5. Back as the CEO, post a 12,000-character task comment in TaskPanel and expand both submit evidence and the new
+     comment. */
+  await page.context().addCookies([{ name: 'hh_session', value: srv.ceoSession, url: webOrigin }]);
+  await page.reload();
   await openTaskCard(page, sc.taskNumber);
   const panel = page.locator('aside');
   await expect(panel).toBeVisible();
