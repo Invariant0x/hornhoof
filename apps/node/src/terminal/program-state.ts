@@ -161,16 +161,22 @@ export class ProgramWatch {
   look(now: number, screen: string | null, pending: Pending | null, running: boolean, signAt?: number, retry: ProgramRetry | null = null, took?: string | null): ProgramState {
     if (screen !== this.screen) Object.assign(this, { screen, screenAt: now });
     const retryChanged = JSON.stringify(this.retry) !== JSON.stringify(retry);
-    const entered = took === undefined || this.left ? undefined : took === this.jobId;
-    const enteredChanged = entered !== this.entered;
+    const enteredChanged = this.enters(took);
     this.signAt = signAt;
     this.retry = retry;
-    this.entered = entered;
     const state = programState(screen, pending, running, retry);
     /* Only a tool or a question has a call to tell. */
     const call = state === 'tool' || state === 'asking' ? pending : null;
     if (this.changed(now, state, call) || retryChanged || enteredChanged || this.due(now)) this.tell(now);
     return state;
+  }
+
+  /* Takes whether the turn's words went in, as took says (#2300), and whether that changed. */
+  private enters(took: string | null | undefined): boolean {
+    const entered = took === undefined || this.left ? undefined : took === this.jobId;
+    const changed = entered !== this.entered;
+    this.entered = entered;
+    return changed;
   }
 
   /* Takes what the program does now, and whether it changed: a tool's state began when the program called it. */
