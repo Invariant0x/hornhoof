@@ -46,6 +46,12 @@ describe("the workers of the web app's browser tests", () => {
     expect(await workersOf('playwright.config.ts', '1')).toBe(1);
   });
 
+  /* A count named wrong is still a part: the least, never Playwright's half of the whole machine. */
+  it.each(['0', '-1', '2.5', 'abc', '50%', '0x10', '1e3', '9007199254740993'])('are one in a part whose cores are named %s', async cores => {
+    expect(await workersOf('playwright.config.ts', cores)).toBe(1);
+    expect(await workersOf('e2e/canvas-mirror.config.ts', cores)).toBe(1);
+  });
+
   it("are Playwright's own outside a part", async () => {
     expect(await workersOf('playwright.config.ts', '')).toBeUndefined();
   });

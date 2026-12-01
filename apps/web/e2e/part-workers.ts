@@ -3,8 +3,11 @@
    takes half of the part's share instead, at least one and at most the count it names for itself. Outside a part, the count
    it names, else Playwright's own. */
 export function partWorkers(most?: number): number | undefined {
-  const cores = Number(process.env.HH_PART_CORES);
-  if (!Number.isSafeInteger(cores) || cores <= 0) return most;
+  const named = process.env.HH_PART_CORES?.trim();
+  if (!named) return most;
+  /* A part whose cores are named in some other way than a whole count takes the least, not Playwright's half of the
+     machine. The node names no more than the machine has. */
+  const cores = /^[1-9][0-9]{0,5}$/.test(named) ? Number(named) : 1;
   const half = Math.max(1, Math.floor(cores / 2));
   return most === undefined ? half : Math.min(most, half);
 }

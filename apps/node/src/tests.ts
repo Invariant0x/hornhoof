@@ -408,7 +408,9 @@ function partWorkers(options: Pick<Options, 'cpus' | 'load' | 'memFree' | 'env'>
 function workerEnv(msg: TestRun, options: Options): Record<string, string> {
   if (msg.vitestWorkers !== undefined) {
     const workers = String(msg.vitestWorkers);
-    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers, HH_PART_CORES: workers };
+    /* The server counts Vitest's workers by the part's memory: its cores are never more than the machine has. */
+    const cores = Math.max(1, Math.min(msg.vitestWorkers, options.cpus ?? availableParallelism()));
+    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers, HH_PART_CORES: String(cores) };
   }
   if (msg.kind === 'work') return {};
   const workers = partWorkers(options);
