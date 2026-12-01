@@ -17,7 +17,7 @@ import { Beats, type Beat } from './beats.js';
 import { CopyMaker, NEXT_DB, type CopyMakerOptions, type CopyReport } from './copy.js';
 import { KEEPER_PORTS } from './doors.js';
 import type { FollowConfig } from './follow-config.js';
-import { Leaving, type LeavingOptions } from './leave.js';
+import { Leaving, type LeaderSchema, type LeavingOptions } from './leave.js';
 import { LedSaver, type LedSaverOptions } from './led.js';
 import type { Clocks } from './lease.js';
 import type { Sql } from './lease-store.js';
@@ -546,13 +546,19 @@ export class FollowKeeper {
     await this.keepReplica();
   }
 
+  /* The schema the leader is at, as its view says it: the count of its migrations and the build they are of. */
+  private leaderSchema(): LeaderSchema | null {
+    const migrations = this.view?.copy?.migrations ?? null;
+    return migrations === null ? null : { migrations, digest: this.worker.leaderBuild()?.digest ?? null };
+  }
+
   /* One step of giving up the data at a time, beside the looks: what the machine held may take an hour to reach the
      leader over the relay, and meanwhile the keeper goes on giving its app its word. A step that fails is said once an
      outage, and the next look takes another. */
   private leave(owed: 'waiting' | 'received' | 'wipe'): void {
     if (this.leavingNow) return;
     this.leavingNow = this.leaving
-      .step(owed, this.view?.copy?.uploadWhy)
+      .step(owed, this.view?.copy?.uploadWhy, this.leaderSchema())
       .then(
         () => void (this.leavingFails = false),
         (err: unknown) => {

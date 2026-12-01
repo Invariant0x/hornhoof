@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { z } from 'zod';
@@ -46,6 +46,13 @@ async function unloadedWhy(body: Readable | undefined): Promise<UploadFail> {
   }
 }
 
+/* The company server's schema as the leader says it: the count of its migrations, and the digest of the build it runs,
+   whose migrations they are, or none while it names no build. The updater packs what this machine holds at that schema,
+   in a working copy brought there by this build's migrations, and only on that build (#2277); the upload's answer says
+   which schema it was made at. */
+export type LeaderSchema = { migrations: number; digest: string | null };
+const schemaWord = (schema: LeaderSchema): string => `${schema.migrations} ${schema.digest}`;
+
 /* What the keeper's own folder holds of the time this machine kept a copy: how far its copy was, and the settings of
    the clients that reached the other data machines and offered this one to them. */
 const KEEPER_FILES = [COPY_STATE, 'frpc-peer.toml', 'frpc-visit.toml'];
@@ -79,6 +86,8 @@ export class Leaving {
   private offered: { id: string; at: number; status: number | null } | null = null;
   /* Since when the updater's word that it could not make the upload was seen. */
   private failedAt: number | null = null;
+  /* The uploads the leader could not load for their schema. */
+  private readonly unloaded = new Set<string>();
 
   constructor(private readonly opts: LeavingOptions) {}
 
@@ -93,10 +102,10 @@ export class Leaving {
   }
 
   /* One step, by what the leader says this machine still owes: what it holds, nothing while the leader reads that, or
-     its wipe; and why, as the leader says it. */
-  async step(owed: 'waiting' | 'received' | 'wipe', why?: UploadWhy): Promise<void> {
+     its wipe; and why, and the schema it is at, as the leader says them. */
+  async step(owed: 'waiting' | 'received' | 'wipe', why?: UploadWhy, schema: LeaderSchema | null = null): Promise<void> {
     if (!(await this.halt(why))) return;
-    if (owed === 'waiting') return this.give();
+    if (owed === 'waiting') return this.give(schema);
     this.dropUpload();
     if (owed === 'wipe') this.askWipe();
   }
@@ -122,24 +131,39 @@ export class Leaving {
     return existsSync(this.uploads()) ? readdirSync(this.uploads()) : [];
   }
 
-  /* The upload the updater made is offered to the leader; with none, the updater is asked for one. One it could not
-     make is asked for again a minute later. */
-  private async give(): Promise<void> {
+  /* The upload the updater made is offered to the leader; with none, the updater is asked for one at the leader's schema,
+     once the leader says it. One it could not make is asked for again a minute later. One made at a schema the leader
+     has no more is made again, once the leader names its build: one made at another than the leader says now, or one
+     that says none, as an updater of before made it, that the leader could not load for its schema. */
+  private async give(schema: LeaderSchema | null): Promise<void> {
     const names = this.names();
-    const made = names.find(name => name.endsWith('.done') && names.includes(`${name.slice(0, -'.done'.length)}${PACKED}`));
-    if (made) return this.offer(made.slice(0, -'.done'.length));
-    if (existsSync(join(this.opts.controlDir, UPLOAD_FILE))) return;
-    if (names.some(name => name.endsWith('.failed'))) {
+    const made = names.find(name => name.endsWith('.done') && names.includes(`${name.slice(0, -'.done'.length)}${PACKED}`))?.slice(0, -'.done'.length);
+    if (made !== undefined && !this.madeElsewhere(made, schema)) return this.offer(made);
+    if (made === undefined && existsSync(join(this.opts.controlDir, UPLOAD_FILE))) return;
+    if (!schema) return this.sayOnce('schema', "The company server has not said its schema yet: this machine packs what it holds once it does.");
+    if (made === undefined && names.some(name => name.endsWith('.failed'))) {
       this.failedAt ??= this.clock();
       if (this.clock() - this.failedAt < (this.opts.retryMs ?? UPLOAD_AGAIN_MS)) return;
     }
     this.failedAt = null;
     try {
       for (const name of names) rmSync(join(this.uploads(), name), { recursive: true, force: true });
-      writePrivately(join(this.opts.controlDir, UPLOAD_FILE), JSON.stringify({ id: randomUUID() }));
+      writePrivately(join(this.opts.controlDir, UPLOAD_FILE), JSON.stringify({ id: randomUUID(), ...schema }));
     } catch (err) {
       this.sayOnce('ask', `Could not ask the updater for what this machine holds: ${reasonOf(err)}`);
     }
+  }
+
+  /* Whether the upload was made at a schema the leader has no more, by what the updater's answer says of it. */
+  private madeElsewhere(id: string, schema: LeaderSchema | null): boolean {
+    if (!schema?.digest) return false;
+    let said: string;
+    try {
+      said = readFileSync(join(this.uploads(), `${id}.done`), 'utf8').trim();
+    } catch {
+      return false;
+    }
+    return said === '' ? this.unloaded.has(id) : said !== schemaWord(schema);
   }
 
   /* The same upload is offered until the leader's view says it has it: a leader that took it and could not load it
@@ -155,6 +179,7 @@ export class Leaving {
       /* The leader took it before and could not load it on the build it runs: it stays here, for a build that can. */
       const why = status === 422 ? await unloadedWhy(answer.body) : null;
       answer.body?.destroy();
+      if (why === 'schema') this.unloaded.add(id);
       if (status === 201) this.sayOnce(`taken ${id}`, 'The company server took what this machine held.');
       else if (why) this.sayOnce(`unloaded ${id} ${why}`, `The company server could not load what this machine held: ${UNLOADED[why]}. The upload stays here, and is offered again until a build of the company server loads it.`);
       else this.sayOnce(`refused ${id} ${status}`, `The company server did not take what this machine holds yet (${status}). It is offered again each minute.`);

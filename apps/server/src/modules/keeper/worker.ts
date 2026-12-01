@@ -15,6 +15,7 @@ import type { BundleStore } from '../backups/store.js';
 import { certFacts } from '../network/authority.js';
 import { joinMessage } from '../network/join-proof.js';
 import type { DataMachine, WorkerLink } from '../network/join.js';
+import type { LeaderBuild } from '../network/build.js';
 import { UPLOAD_WHYS, type CopyOrder, type CopyReport } from './copy.js';
 import { renewedMessage, renewMessage } from '../network/renewal.js';
 import { ownAddresses } from './addresses.js';
@@ -231,6 +232,8 @@ export class WorkerKeeper {
   private front: http.Server | null = null;
   private timers: NodeJS.Timeout[] = [];
   private view: View | null = null;
+  /* The server's build as the leader's last view named it; none until one does. */
+  private build: LeaderBuild | null = null;
   private readonly revoked = new Set<string>();
   private disconnected = false;
   private stopped = false;
@@ -354,6 +357,11 @@ export class WorkerKeeper {
      it started. */
   known(): KeeperView | null {
     return this.view;
+  }
+
+  /* The build the company server runs, as the leader's last view named it. */
+  leaderBuild(): LeaderBuild | null {
+    return this.build;
   }
 
   status(): WorkerStatus {
@@ -740,7 +748,10 @@ export class WorkerKeeper {
   private takeView(answer: unknown): void {
     this.mergeView(answer);
     const follow = Follow.safeParse(answer);
-    if (follow.success) this.following.heard(follow.data.build, follow.data.go);
+    if (follow.success) {
+      this.build = follow.data.build;
+      this.following.heard(follow.data.build, follow.data.go);
+    }
     if (this.view) this.opts.onView?.(this.view);
     if ((this.opts.role ?? 'worker') === 'worker') void this.become();
     /* A keeper that keeps a copy needs the certificate that says so: with a worker's, no data machine opens its
