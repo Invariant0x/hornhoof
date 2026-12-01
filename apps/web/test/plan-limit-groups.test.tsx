@@ -56,9 +56,9 @@ describe('a plan that keeps its limits by model group', () => {
       expect(windows.map(w => w.querySelector('dt')!.textContent)).toEqual([`${group}: 5\u00a0hours`, `${group}: 7\u00a0days`]);
       expect(windows.map(w => w.querySelector('.pl-value')!.textContent)).toEqual(shares);
       for (const w of windows) expect(w.querySelector('.pl-reset')!.textContent).toMatch(full ? /^Limit reached, resets in / : /^resets in /);
-      expect(windows.filter(w => w.querySelector('.cb-bar'))).toHaveLength(2);
-      expect(windows.filter(w => w.classList.contains('full') && w.querySelector('.cb-bar.warn'))).toHaveLength(full);
-      expect(windows.map(w => w.querySelector('.cb-bar > i')!.getAttribute('style'))).toEqual(shares.map(share => `inline-size: ${share};`));
+      expect(windows.filter(w => w.querySelector('.bar'))).toHaveLength(2);
+      expect(windows.filter(w => w.classList.contains('full') && w.querySelector('.bar.max'))).toHaveLength(full);
+      expect(windows.map(w => w.querySelector('.bar > i')!.getAttribute('style'))).toEqual(shares.map(share => `width: ${share};`));
     }
   });
 
@@ -244,7 +244,7 @@ describe('a plan whose employees wait on one of its model groups', () => {
   /* The words of the plan's row on a machine's card, while the plan works there and while it does not. */
   const onMachine = (sub: SubView, ready: boolean) => {
     const { container, unmount } = render(<LimitSummary sub={sub} now={Date.now()} ready={ready} />);
-    const held = container.querySelector<HTMLElement>('.warn > span');
+    const held = container.querySelector<HTMLElement>('.pl-line > .full > span');
     const said = held && { words: held.textContent, title: held.getAttribute('title') };
     unmount();
     return said;

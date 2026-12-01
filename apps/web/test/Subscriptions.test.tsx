@@ -131,7 +131,7 @@ describe('Subscriptions', () => {
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
     await openAll();
     expect.soft(meterRows(rowOf('Claude')).map(meter => meter.textContent)).toEqual(['5\u00a0часовНет у этого тарифа', '7\u00a0днейНет у этого тарифа']);
-    expect.soft(meterRows(rowOf('Claude')).every(meter => !meter.querySelector('.cb-bar'))).toBe(true);
+    expect.soft(meterRows(rowOf('Claude')).every(meter => !meter.querySelector('.bar'))).toBe(true);
     expect(within(rowOf('Ключ Anthropic, заканчивается на 9f3a')).getByText('Оплата по факту, без лимитов тарифа')).toBeInTheDocument();
   });
 
@@ -264,8 +264,8 @@ describe('Subscriptions', () => {
     const [five, seven, two, month, ...rest] = meterRows(rowOf('Claude'));
     expect(five).toHaveTextContent(/^5 hours42%resets in /);
     expect(seven).toHaveTextContent(/^7 days93%Reset time unknown$/);
-    /* A bar warns only where its window is at its end (#2223). */
-    expect([five, seven].map(window_ => window_!.querySelector('.cb-bar')!.className)).toEqual(['cb-bar', 'cb-bar']);
+    /* The bars of the head are the list's own, with its marks for a window close to its end and at it (#2345). */
+    expect([five, seven].map(window_ => window_!.querySelector('.bar')!.className)).toEqual(['bar', 'bar max']);
     expect(two).toHaveTextContent(/^2 hours5%Reset time unknown$/);
     expect(month).toHaveTextContent(/^Month6%Reset time unknown$/);
     expect(rest).toEqual([]);

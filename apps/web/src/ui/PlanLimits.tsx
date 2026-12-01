@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { Phrase, useLanguage, useT, type Messages } from '../i18n';
 import type { Limits, SubView } from '../types';
 import { Bar, percent, Share } from './Bar';
-import { Meter } from './CardBlocks';
 import { Gauge, Part } from './Cards';
 import { ResetTime, ResetWords, resetDurationAt } from './reset';
 import { clock, holdingWords, MAIN_WINDOWS, readBefore, readingAge, readingTime, windowName, windowParts, type LimitWords } from './subscription';
@@ -142,8 +141,8 @@ function HeadReset({ at, old, full, now }: { at: string | null; old: string | nu
 type HeadWindow = { sub: SubView; name: string; label: ReactNode; limits: Limits | null; now: number };
 
 /* One window of the plan's limits in the head of its card (#2223): its name, its share as one number at the end, its bar,
-   and when it starts over. A window at its end says so in the warning colour; one read long ago keeps its number and says
-   how old it is. */
+   the one the list draws (#2345), and when it starts over. A window at its end says so in the ink of that bar's pink; one
+   read long ago keeps its number and says how old it is. */
 function HeadLimit({ sub, name, label, limits, now }: HeadWindow) {
   const { w, used, at } = windowUse(limits, name);
   const old = used === null ? null : readBefore(sub, at, now);
@@ -153,7 +152,7 @@ function HeadLimit({ sub, name, label, limits, now }: HeadWindow) {
       <dt>{label}</dt>
       <dd className={used === null ? 'pl-value na' : 'pl-value'}>{used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>}</dd>
       {/* A window with no known share keeps its bar's room, so the lines of the windows stay level. */}
-      <dd className="pl-bar">{used !== null && <Meter used={used} warn={full} />}</dd>
+      <dd className="pl-bar">{used !== null && <Bar used={used} />}</dd>
       {w && <dd className="pl-reset"><HeadReset at={w.resetsAt} old={old} full={full} now={now} /></dd>}
     </dl>
   );
@@ -235,7 +234,7 @@ export function LimitSummary({ sub, now, ready }: { sub: SubView; now: number; r
   return (
     <span className="pl-line">
       <Shares sub={sub} shares={shares} now={now} />
-      {held && <span className="warn"><LimitSaid said={held} /></span>}
+      {held && <span className="full"><LimitSaid said={held} /></span>}
     </span>
   );
 }
