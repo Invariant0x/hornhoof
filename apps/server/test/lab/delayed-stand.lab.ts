@@ -391,6 +391,7 @@ describe('delayed network lab verification of peer merge, lease proofs, sync rec
       peerClientFor: () => ({ program: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] }),
       proofs: {
         needed: async () => copyReady,
+        others: async () => [],
         probe: async nonce => {
           const res = await fetch(`${twoHopEdge.url}/api/network/lease?nonce=${nonce}`);
           return res.ok ? ((await res.json()) as { machine: string; nonce: string }) : null;

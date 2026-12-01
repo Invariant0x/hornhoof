@@ -1,6 +1,6 @@
 import type { LeaseKind, LeaseSync, Term } from '../../db/net.js';
 import type { CommitSetting, LeaseStore } from './lease-store.js';
-import { lateTickMs, LEASE_MS, leaseValid, nextLeaseStep, renewalTimeoutMs, type Clocks, type Held, type LeaseStep } from './lease.js';
+import { lateTickMs, LEASE_MS, leaseValid, nextLeaseStep, renewalTimeoutMs, waitedUntil, type Clocks, type Held, type LeaseStep } from './lease.js';
 import type { Mode } from './state.js';
 import { reasonOf as messageOf } from './machine-keys.js';
 
@@ -138,7 +138,7 @@ export class LeaseHolder {
       ...(proofs ? { proof: proofs.proof(), ended: this.held ? proofs.ended() : null, entry: this.held ? undefined : proofs.entry() } : {}),
     });
     this.last = now;
-    await this.take(lease, step);
+    await this.take(lease, step, now);
     this.startPrune(lease, now);
   }
 
@@ -195,17 +195,20 @@ export class LeaseHolder {
 
   /* A lease is taken and renewed only under a flag, and renewed only while the sync controller lets it: without either
      it takes none, and the one it holds lapses, so the app reads. */
-  private async take(lease: LeaseStore, step: LeaseStep): Promise<void> {
+  private async take(lease: LeaseStore, step: LeaseStep, since: Clocks): Promise<void> {
     const flag = this.flag();
     const stopped = flag === null || this.opts.sync?.renew() === false;
-    if (step.do === 'take') return stopped ? undefined : this.takeTerm(lease, step, flag);
-    if (step.do === 'renew') return stopped ? undefined : this.renew(lease, step, flag);
+    if (step.do === 'take') return stopped ? undefined : this.takeTerm(lease, step, flag, since);
+    if (step.do === 'renew') return stopped ? undefined : this.renew(lease, step, flag, since);
     if (step.do === 'fence') return this.fence(lease, step.why);
   }
 
-  private async takeTerm(lease: LeaseStore, step: Extract<LeaseStep, { do: 'take' }>, flag: LeaseSync): Promise<void> {
+  /* since: when the tick that asks it began, which its lateness counts from. */
+  private async takeTerm(lease: LeaseStore, step: Extract<LeaseStep, { do: 'take' }>, flag: LeaseSync, since: Clocks): Promise<void> {
+    const asked = this.now();
     try {
       const term = step.term ? await lease.take(step.kind, new Date(step.sent.wall + LEASE_MS), flag, step.term) : await lease.take(step.kind, new Date(step.sent.wall + LEASE_MS), flag);
+      this.last = waitedUntil(since, asked, this.now(), renewalTimeoutMs(this.opts.fsyncP99?.() ?? null));
       this.held = { term, kind: step.kind, sent: step.sent };
       this.termHeld = term;
       this.diskFull = false;
@@ -219,16 +222,24 @@ export class LeaseHolder {
     }
   }
 
-  /* A renewal is waited for as long as the next tick can still come in time, so a commit that waits for a busy disk is
-     not given up for one more that waits as long. */
-  private async renew(lease: LeaseStore, step: Extract<LeaseStep, { do: 'renew' }>, flag: LeaseSync): Promise<void> {
+  /* A renewal is waited for as long as the disk gives it and the lease still stands, so a commit that waits for a busy
+     disk is not given up for one more that waits as long. One that runs out of that time changes nothing, and the next
+     tick asks again while the lease stands, or fences it: the wait itself makes that tick no late one. */
+  private async renew(lease: LeaseStore, step: Extract<LeaseStep, { do: 'renew' }>, flag: LeaseSync, since: Clocks): Promise<void> {
     const held = this.held!;
-    const within = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
+    const disk = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
+    const asked = this.now();
+    /* No longer than the lease it renews still stands, on either clock: a renewal that lands after that keeps nothing,
+       and would only put off the fence of the next tick. None at all once it ended. */
+    const left = Math.min(held.sent.wall + LEASE_MS - asked.wall, held.sent.mono + LEASE_MS - asked.mono);
+    if (!(left > 0)) return;
+    const within = Math.min(disk, left);
     const renewed = await lease.renew(held.term, step.kind, new Date(step.sent.wall + LEASE_MS), step.endSessions, flag, within).catch((err: unknown) => {
       this.diskFull = isDiskFull(err);
       this.sayOnce('renew', `Could not renew the lease: ${messageOf(err)}.`);
       return false;
     });
+    this.last = waitedUntil(since, asked, this.now(), within);
     if (!renewed) return;
     this.held = { term: held.term, kind: step.kind, sent: step.sent };
     this.diskFull = false;
