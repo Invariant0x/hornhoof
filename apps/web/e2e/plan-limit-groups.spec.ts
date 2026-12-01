@@ -163,30 +163,33 @@ for (const look of LOOKS) {
     const [resets, reached] = [t.subs.resetsIn(''), t.subs.limitReached('x').replace('x', '')].map(words => words.trim().split(' ')[0]!);
     const lines = await windows.locator('.pl-reset').allTextContents();
     expect(lines.map(line => line.split(/\s/)[0])).toEqual([resets, resets, reached, reached]);
-    /* The windows at their end alone are drawn in the warning colour. */
+    /* The windows at their end alone are drawn at their end, with the bar of the list (#2345). */
     await expect(card.locator('.pl-limit.full')).toHaveCount(2);
-    await expect(card.locator('.cb-bar')).toHaveCount(4);
-    await expect(card.locator('.cb-bar.warn')).toHaveCount(2);
+    await expect(card.locator('.bar')).toHaveCount(4);
+    await expect(card.locator('.bar.max')).toHaveCount(2);
     for (const [i, share] of ['10%', '6%', '100%', '100%'].entries()) {
-      const track = windows.nth(i).locator('.cb-bar');
+      const track = windows.nth(i).locator('.bar');
       const fill = track.locator('i');
-      await expect(fill).toHaveAttribute('style', `inline-size: ${share};`);
+      await expect(fill).toHaveAttribute('style', `width: ${share};`);
       expect(await track.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
       const [trackBox, fillBox] = await Promise.all([track.boundingBox(), fill.boundingBox()]);
       expect(trackBox!.width).toBeGreaterThan(0);
       expect(trackBox!.height).toBeGreaterThan(0);
+      /* It fills from the side its page is read from. */
+      const edge = (box: { x: number; width: number }) => (look.dir === 'rtl' ? box.x + box.width : box.x);
+      expect(Math.abs(edge(fillBox!) - edge(trackBox!))).toBeLessThanOrEqual(0.5);
       if (share === '100%') {
         expect(Math.abs(fillBox!.width - trackBox!.width)).toBeLessThanOrEqual(0.5);
         expect(Math.abs(fillBox!.height - trackBox!.height)).toBeLessThanOrEqual(0.5);
       }
     }
     /* The bars of one row stand on one line: all four at a desk's width, two by two on a phone. */
-    const tops = await card.locator('.cb-bar').evaluateAll(all => all.map(el => el.getBoundingClientRect().top));
+    const tops = await card.locator('.pl-limit .bar').evaluateAll(all => all.map(el => el.getBoundingClientRect().top));
     for (const row of look.width === 375 ? [[0, 1], [2, 3]] : [[0, 1, 2, 3]]) {
       expect(Math.max(...row.map(i => tops[i]!)) - Math.min(...row.map(i => tops[i]!))).toBeLessThanOrEqual(1);
     }
     /* A window's last line stands close under its bar, in a row or one under the other. */
-    const gaps = await windows.evaluateAll(all => all.map(el => el.querySelector('.pl-reset')!.getBoundingClientRect().top - el.querySelector('.cb-bar')!.getBoundingClientRect().bottom));
+    const gaps = await windows.evaluateAll(all => all.map(el => el.querySelector('.pl-reset')!.getBoundingClientRect().top - el.querySelector('.bar')!.getBoundingClientRect().bottom));
     expect(gaps.filter(gap => gap < 0 || gap > 6)).toEqual([]);
     /* One group at its limit leaves the plan ready: Gemini's turns go on. */
     await expect(card.locator('.cv-ident .status')).toHaveText(t.subs.states.ready);
@@ -239,7 +242,7 @@ for (const look of LOOKS) {
       await page.getByRole('button', { name: t.tables.openCard(MACHINE.hostname), exact: true }).click();
       const machine = page.getByRole('article', { name: MACHINE.hostname });
       await machine.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.plans}`) }).click();
-      const said = machine.locator('.pl-line .warn > span');
+      const said = machine.locator('.pl-line > span > span');
       const until = week === 1 ? t.subs.usedAndReset(held, t.subs.resetsIn('')).trim() : held;
       await expect(said).toContainText(t.subs.groupShare(group, until));
       if (week === 1) {
@@ -250,6 +253,80 @@ for (const look of LOOKS) {
       expect(errors).toEqual([]);
     });
   }
+}
+
+/* The colour a token of the page's skin paints. */
+const painted = (page: Page, tokens: string[]) => page.evaluate(tokens => tokens.map(token => {
+  const probe = document.body.appendChild(document.createElement('span'));
+  probe.style.color = `var(${token})`;
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
+}), tokens);
+
+const FULL_WEEK = ['Claude and GPT models: 100%', 'Claude and GPT models: 100%'] as const;
+
+for (const look of LOOKS.filter(look => look.lang === 'en' && !look.dir)) {
+  test(`draws a limit at its end one way in the list, on the card and on its machine, in ${lookName(look)}`, async ({ page }) => {
+    const t = DICTIONARIES[look.lang];
+    const { weekCell, errors } = await opened(page, look, waiting(1), FULL_WEEK);
+    const [ink, pink, pinkInk] = await painted(page, ['--ink', '--pink', '--pink-ink']);
+    await expect(weekCell.locator('.bar.max i')).toHaveCSS('background-color', pink!);
+    /* The head of the card: the list's pink bar, the share in the ink of words, that it is reached in pink ink. */
+    const card = await openCard(page, look, 3);
+    const spent = card.locator('.pl-limit.full');
+    await expect(spent.locator('.bar.max i')).toHaveCSS('background-color', pink!);
+    await expect(spent.locator('.pl-value')).toHaveCSS('color', ink!);
+    await expect(spent.locator('.pl-reset')).toHaveCSS('color', pinkInk!);
+    await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.machines, exact: true }).click();
+    await page.getByRole('button', { name: t.tables.openCard(MACHINE.hostname), exact: true }).click();
+    const machine = page.getByRole('article', { name: MACHINE.hostname });
+    await machine.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.plans}`) }).click();
+    await expect(machine.locator('.pl-line > span')).toHaveCSS('color', pinkInk!);
+    expect(errors).toEqual([]);
+  });
+}
+
+/* The waiting plan with a role for its second employee alone. */
+const oneRole = (now: number): SubView => {
+  const plan = waiting(1)(now);
+  return { ...plan, agents: plan.agents!.map((agent, i) => (i === 1 ? { ...agent, title: { en: 'Backend engineer', ru: 'Бэкенд-разработчик' } } : agent)) };
+};
+
+for (const look of LOOKS.filter(look => look.skin === 'cyberpunk' && !look.dir)) {
+  test(`keeps no line for a role an employee has not between its name and its model, in ${lookName(look)}`, async ({ page }) => {
+    await opened(page, look, oneRole, FULL_WEEK);
+    const card = await openCard(page, look, 3);
+    const tiles = card.locator('.emp-tile');
+    await expect(tiles).toHaveCount(3);
+    /* How far each tile's model stands under its name. */
+    const gaps = await tiles.evaluateAll(all => all.map(tile => tile.querySelector('.emp-r3')!.getBoundingClientRect().top - tile.querySelector('.emp-r1')!.getBoundingClientRect().bottom));
+    expect(gaps[0]).toBeLessThanOrEqual(4);
+    expect(gaps[2]).toBeLessThanOrEqual(4);
+    /* The role there is stands between them. */
+    await expect(tiles.nth(1).locator('.emp-r2')).toBeVisible();
+    expect(gaps[1]).toBeGreaterThanOrEqual(18);
+  });
+}
+
+/* The list as entries, on a phone and, where its table needs more than its frame, wider than one; and as a table on a
+   desk. */
+const LIST_LOOKS: Look[] = LANGUAGES.flatMap(({ id: lang }) => [375, 820, 1440].map(width => ({ lang, skin: 'cyberpunk' as const, width })));
+
+for (const look of LIST_LOOKS) {
+  test(`names no window and no tokens without a value in the list, in ${lookName(look)}`, async ({ page }) => {
+    const t = DICTIONARIES[look.lang];
+    /* Its five hours nobody told of, and no tokens, as from an older server. */
+    const { row } = await opened(page, look, waiting(1), FULL_WEEK);
+    const entries = await page.locator('.dt > thead').isHidden();
+    expect(entries).toBe(look.width < 1440);
+    const named = await row.locator('td[data-label]:visible').evaluateAll(all => all.map(td => td.getAttribute('data-label')!.replace(/[\u2066\u2069]/g, '')));
+    const [first, week, last] = [[t.tables.owner, t.tables.serves, t.subs.columns.machine], t.subs.days(7), t.tables.agents];
+    const valued = [...first, week, last];
+    /* A table keeps the empty cells, each under its column. */
+    const all = [...first, t.subs.hours(5), week, t.subs.tokensColumn, last];
+    expect(named).toEqual(entries ? valued : all);
+  });
 }
 
 /* Each number of the card with the unit or word it goes with, as "14 h", "1 online" or "Input 0", that lands on two lines:

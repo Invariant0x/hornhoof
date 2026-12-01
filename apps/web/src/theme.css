@@ -204,7 +204,7 @@ select:disabled { opacity: .55; }
 
 /* A share of something used, as a thin bar: amber from 70%, pink from 90%. */
 .bar { display: block; position: relative; height: 4px; overflow: hidden; background: var(--idle); }
-.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--cyan); transition: width .4s; }
+.bar i { position: absolute; inset-inline-start: 0; top: 0; bottom: 0; background: var(--cyan); transition: width .4s; }
 .bar.hi i { background: var(--amber); }
 .bar.max i { background: var(--pink); }
 
@@ -3156,10 +3156,10 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .pl-limit > :is(.pl-bar, .pl-reset) { grid-column: 1 / -1; }
 .pl-bar { min-block-size: 4px; }
 .pl-reset { font-size: 12px; line-height: 1.35; color: var(--muted); }
-.pl-limit.full > :is(.pl-value, .pl-reset) { color: var(--amber-ink); }
+.pl-limit.full > .pl-reset { color: var(--pink-ink); }
 .pl-none { margin: 0; font-size: 12.5px; color: var(--muted); }
 .pl-line { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pl-line > .warn { color: var(--amber-ink); }
+.pl-line > .full { color: var(--pink-ink); }
 @media (max-width: 760px) {
   .pl { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; inline-size: 100%; }
   .pl-limit:nth-child(n + 3) { margin-block-start: 12px; }
@@ -3220,6 +3220,8 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .emp-dot.busy { border-color: var(--cyan); background: var(--cyan); }
 .emp-r2, .emp-r3 { display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: space-between; gap: 0 12px; min-block-size: 18px; padding-inline-start: 18px; font-size: 12.5px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .emp-task { margin-inline-start: auto; font-weight: 600; color: var(--cyan-ink); font-variant-numeric: tabular-nums; }
+/* A role or a model a tile has not takes no line of its own: what follows stands right under what is there. */
+.emp-r2:empty, .emp-r3:empty { display: none; }
 /* One or two employees fill the width: the same parts stand side by side. */
 @container panel (min-width: 1140px) {
   .emp.few .emp-tile { display: flex; }
@@ -3231,9 +3233,9 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 @media (max-width: 760px) {
   .emp-tile > .edge-in { padding: 8px 10px; }
 }
-/* In one column a department that goes on needs no empty line for its name, and each tile is as tall as its words. */
+/* In one column a department that goes on needs no empty line for its name. */
 @media (max-width: 603px) {
-  .emp-cell.cont > .emp-cap, .emp-r2:empty, .emp-r3:empty { display: none; }
+  .emp-cell.cont > .emp-cap { display: none; }
 }
 
 /* The one block of every other tab: its title and buttons in one row over its body. Blocks stand in two columns where a
@@ -3501,6 +3503,7 @@ th.k-prio .sorth { white-space: nowrap; }
   .dt td[data-label] { grid-column: 1 / -1; display: flex; align-items: baseline; }
   .dt td[data-label]::before { content: attr(data-label); flex: 0 0 7em; margin-inline-end: 10px; font-size: 12px; color: var(--muted); }
   .dt td[data-label] > * { min-inline-size: 0; }
+  .dt td.k-opt:empty { display: none; }
   .dt td.k-prio .pdash { margin: 0; align-self: center; }
   .dt > tbody > tr.det { border-block-end: 1px solid var(--line); background: var(--surface2); }
   .dt > tbody > tr.det > td { padding-block: 0 12px; padding-inline: 10px; }
@@ -3520,6 +3523,7 @@ th.k-prio .sorth { white-space: nowrap; }
 .dt[data-fit="entries"] td[data-label] { grid-column: 1 / -1; display: flex; align-items: baseline; }
 .dt[data-fit="entries"] td[data-label]::before { content: attr(data-label); flex: 0 0 7em; margin-inline-end: 10px; font-size: 12px; color: var(--muted); }
 .dt[data-fit="entries"] td[data-label] > * { min-inline-size: 0; }
+.dt[data-fit="entries"] td.k-opt:empty { display: none; }
 .dt[data-fit="entries"] td.k-prio .pdash { margin: 0; align-self: center; }
 .dt[data-fit="entries"] > tbody > tr.det { border-block-end: 1px solid var(--line); background: var(--surface2); }
 .dt[data-fit="entries"] > tbody > tr.det > td { padding-block: 0 12px; padding-inline: 10px; }
