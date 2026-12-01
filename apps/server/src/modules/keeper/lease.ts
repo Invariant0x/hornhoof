@@ -13,7 +13,8 @@ export const LATE_MAX_MS = LEASE_MS - 1_000;
 export const TICK_MS = 1_000;
 /* What a tick keeps in hand for the timers that run it to fire late. */
 const TICK_SLACK_MS = 500;
-/* The longest a renewal may take: one that took longer would make the next tick late on any disk. */
+/* The longest any disk gives a renewal: with the pause between two ticks and the slack, as long as a tick may be late
+   at most. */
 export const RENEWAL_MAX_MS = LATE_MAX_MS - TICK_MS - TICK_SLACK_MS;
 /* The wall clock going back more than this. A smaller step is the clock being corrected, and a tick survives it. */
 export const BACK_MS = 1_000;
@@ -52,6 +53,17 @@ export function lateTickMs(fsyncP99Ms: number | null): number {
    renewal promises runs from when it was sent, however late it commits. */
 export function renewalTimeoutMs(fsyncP99Ms: number | null): number {
   return lateTickMs(fsyncP99Ms) - TICK_MS - TICK_SLACK_MS;
+}
+
+/* Where the next tick counts its lateness from after the keeper waited on the database: the tick's own time, moved on by
+   what its statement waited from when it was asked to when it answered, since a keeper that waits for its own statement
+   is not stalled. Only that wait: a stall before the statement went out still shows. No more than the time the statement
+   was given, and no more than both clocks passed, so a machine that slept or a clock set back meanwhile still shows. */
+export function waitedUntil(since: Clocks, asked: Clocks, answered: Clocks, givenMs: number): Clocks {
+  const waited = Math.max(0, Math.min(givenMs, answered.wall - asked.wall, answered.mono - asked.mono));
+  /* A wait that is no number moves nothing: else both checks of the next tick would compare with it, and neither would hold. */
+  if (!Number.isFinite(waited)) return since;
+  return { wall: since.wall + waited, mono: since.mono + waited };
 }
 
 /* What was sent then still stands now: either clock alone can end it, since a machine that sleeps stops only one. */

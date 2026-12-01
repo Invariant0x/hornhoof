@@ -29,7 +29,7 @@ import { jobsOf } from '../nodes/jobs.js';
 import { appendEvent, publishWorking, type WithEvent } from '../events/store.js';
 import { openAfter, type Tx } from '../tasks/state.js';
 import { startWork } from '../tasks/progress.js';
-import { discardStaleTurn, discardStaleTurns } from '../tasks/wake-state.js';
+import { discardStaleTurn, discardStaleTurns, isStaleTurn } from '../tasks/wake-state.js';
 import { workStarts } from '../org/map-state.js';
 import { logTurnFact } from '../tasks/turn-log.js';
 import { queuedInput, queuedUsed } from './queued-input.js';
@@ -37,20 +37,61 @@ import { repeatedTurn, UNHEARD_NOTE, type RepeatedTurn } from './turn-words.js';
 import { liveInputOf } from '../program-operator/input.js';
 import { queuedOperatorAssignment } from '../program-operator/recovered-input.js';
 import { inboxChanged, inboxModeOf, isMail, keepMail, takesInsteadOfTurn, unreadMail, type InboxStatus } from './inbox.js';
+import { whileLeading } from '../keeper/app-mode.js';
 /* How long after a plan's limit starts over its waiting turns go out, so the program sees the new limit. */
 const LIMIT_GRACE_MS = 5_000;
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
+type Wake = { at: string; timer: NodeJS.Timeout };
+
+type Wakes = { timers: Map<string, Wake>; pumping: Set<Promise<void>>; waited: boolean };
+
+/* The wakes of one app, the pumps they began, and whether the leaving of its stay in lead now waits for those. */
+const wakesByApp = new WeakMap<Ctx, Wakes>();
+
+/* The wakes of one app's pumps, which all end the moment the app leaves lead, and the pumps they began, which its leaving
+   waits for: an app that has left writes no turn after, as Operations may be taking a copy of its database. A wake begins
+   a pump only once the hook that waits has entered this stay in lead: one registered while the app was still entering lead,
+   or by a stay that ended before it got there, has no leaving that would wait. Such a wake does nothing, and the minute
+   round sets the wakes again once it leads. */
+function wakesOf(ctx: Ctx): Wakes {
+  const known = wakesByApp.get(ctx);
+  if (known) return known;
+  const wakes: Wakes = { timers: new Map<string, Wake>(), pumping: new Set<Promise<void>>(), waited: false };
+  resets.set(ctx, wakes.timers);
+  wakesByApp.set(ctx, wakes);
+  ctx.mode.whenLeaving(() => {
+    wakes.waited = false;
+    for (const { timer } of wakes.timers.values()) clearTimeout(timer);
+    wakes.timers.clear();
+  });
+  /* A pump a wake began just before the app left may still write: the app has left only once it ends. */
+  ctx.mode.whenLead(
+    () => {
+      wakes.waited = true;
+    },
+    () => Promise.allSettled([...wakes.pumping]),
+  );
+  return wakes;
+}
+
 function pumpAt(ctx: Ctx, agentId: string, at: string, grace = LIMIT_GRACE_MS): void {
-  const timers = resets.get(ctx) ?? new Map<string, { at: string; timer: NodeJS.Timeout }>();
-  resets.set(ctx, timers);
+  const wakes = wakesOf(ctx);
+  const { timers, pumping } = wakes;
   if (timers.get(agentId)?.at === at) return;
   clearTimeout(timers.get(agentId)?.timer);
   /* A timer holds at most about 24 days: a longer wait wakes once then and sets itself again. */
   const wait = Date.parse(at) - Date.now() + grace;
+  /* Judged when it comes: a wake set by a pump that was still on its way as the app left lead does nothing, and so does one
+     that comes before the leaving of this stay in lead would wait for it. */
+  const wake = whileLeading(ctx.mode, async () => {
+    if (!wakes.waited) return;
+    return wait > LONGEST_TIMER_MS ? pumpAt(ctx, agentId, at, grace) : pump(ctx, agentId);
+  });
   const timer = setTimeout(() => {
     timers.delete(agentId);
-    if (wait > LONGEST_TIMER_MS) return pumpAt(ctx, agentId, at, grace);
-    void pump(ctx, agentId).catch(() => {});
+    const going = wake().catch(() => {});
+    pumping.add(going);
+    void going.finally(() => pumping.delete(going));
   }, Math.min(wait, LONGEST_TIMER_MS));
   timer.unref();
   timers.set(agentId, { at, timer });
@@ -485,10 +526,15 @@ async function heldBack(ctx: Ctx, job: { id: string; agentId: string | null; tas
   return (await discardStaleTurn(ctx.db, job)) || (await waitsForTasks(ctx, job));
 }
 
-async function waitsForTasks(ctx: Ctx, job: { id: string; agentId: string | null; taskId: string | null }): Promise<boolean> {
+/* Whether the turn is on a task of its holder's that still comes after open ones. */
+async function comesTooEarly(ctx: Ctx, job: { agentId: string | null; taskId: string | null }): Promise<boolean> {
   if (!job.taskId) return false;
   const [task] = await ctx.db.select({ after: tasks.after, assigneeAgentId: tasks.assigneeAgentId }).from(tasks).where(eq(tasks.id, job.taskId));
-  if (!task || task.assigneeAgentId !== job.agentId || !(await openAfter(ctx.db, task)).length) return false;
+  return task !== undefined && task.assigneeAgentId === job.agentId && (await openAfter(ctx.db, task)).length > 0;
+}
+
+async function waitsForTasks(ctx: Ctx, job: { id: string; agentId: string | null; taskId: string | null }): Promise<boolean> {
+  if (!(await comesTooEarly(ctx, job))) return false;
   await ctx.db.update(jobs).set({ status: 'failed', error: 'waiting', finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued')));
   return true;
 }
@@ -567,6 +613,9 @@ function turnsThatMayGo(agent: PlanAgent & { switchedOffAt: Date | null }, until
   return and(conversationOf(agent.id), eq(jobs.status, 'queued'), until ? programStart : undefined, agent.switchedOffAt ? peopleTurns : undefined, spent ? not(pastShare) : undefined);
 }
 
+/* Not held back to a later time. */
+const dueBy = (now: Date) => or(isNull(jobs.notBefore), lte(jobs.notBefore, now));
+
 /* The turn that may go out now, if any, with the line woken for what comes next: the plan's limit or share starting over,
    or a turn that may go by then and waits for its time. A turn that is due and may not go sets no wake, which would only
    send the line round again at once. */
@@ -580,7 +629,7 @@ async function dueTurn(ctx: Ctx, agent: PlanAgent & { name: string; switchedOffA
   await tellOperationsOfHold(ctx, agent, sub);
   const mayGo = turnsThatMayGo(agent, until, spent);
   const now = new Date(Date.now());
-  const [job] = await ctx.db.select().from(jobs).where(and(mayGo, or(isNull(jobs.notBefore), lte(jobs.notBefore, now)))).orderBy(desc(sql`${jobs.notBefore} is not null`), asc(jobs.inboxWake), asc(jobs.createdAt)).limit(1);
+  const [job] = await ctx.db.select().from(jobs).where(and(mayGo, dueBy(now))).orderBy(desc(sql`${jobs.notBefore} is not null`), asc(jobs.inboxWake), asc(jobs.createdAt)).limit(1);
   if (job) return job;
   const [later] = await ctx.db.select({ at: jobs.notBefore }).from(jobs).where(and(mayGo, gt(jobs.notBefore, now))).orderBy(asc(jobs.notBefore)).limit(1);
   /* The earlier wake stands; the one at the reset is set again when the earlier one comes. */
@@ -597,6 +646,8 @@ const turnPriority = sql<number>`case
   when ${tasks.priority} = 'high' then 1
   when ${tasks.priority} = 'low' then 3
   else 2 end`;
+/* The order in which turns that wait for a plan take its places; their tasks are joined to them. */
+const placeOrder = [turnPriority, asc(jobs.createdAt), firstTurnEvent, asc(jobs.id)];
 
 type PlanWake = { subscriptionId: string; agentId?: string; deferred?: boolean };
 const dispatchInProgress = new AsyncLocalStorage<{ ctx: Ctx; active: boolean; after: PlanWake[] }>();
@@ -611,22 +662,46 @@ async function turnOnPlan(ctx: Ctx, agentId: string, subscriptionId: string, aft
   return turn;
 }
 
+/* Whether a turn that waits behind the agent's first one would be sent when reached. One that would only be dropped then is
+   left as it is until then. */
+async function wouldBeSent(ctx: Ctx, turn: { id: string; agentId: string; taskId: string | null; inboxWake: boolean }): Promise<boolean> {
+  if (turn.inboxWake) return (await unreadMail(ctx.db, turn.agentId)).length > 0;
+  return !(await isStaleTurn(ctx.db, turn)) && !(await comesTooEarly(ctx, turn));
+}
+
+/* The turn an agent waits for a place with: the most urgent of those that could go now, the oldest of equally urgent ones.
+   Which turn then goes first stays dueTurn's choice. */
+async function rankingTurn(ctx: Ctx, { agent, sub, due }: NonNullable<Awaited<ReturnType<typeof turnOnPlan>>>): Promise<string> {
+  const mayGo = turnsThatMayGo(agent, modelLimitUntil(sub, agent.model), budgetHoldUntil(agent, sub));
+  const waiting = await ctx.db.select({ id: jobs.id, taskId: jobs.taskId, inboxWake: jobs.inboxWake }).from(jobs)
+    .leftJoin(tasks, eq(tasks.id, jobs.taskId))
+    .where(and(mayGo, dueBy(new Date(Date.now()))))
+    .orderBy(...placeOrder);
+  for (const turn of waiting) if (turn.id === due.id || await wouldBeSent(ctx, { ...turn, agentId: agent.id })) return turn.id;
+  return due.id;
+}
+
 async function rankedTurns(ctx: Ctx, subscriptionId: string, requestedAgent: string | undefined, after: PlanWake[]) {
   const waiting = await ctx.db.selectDistinct({ agentId: agents.id }).from(jobs)
     .innerJoin(agents, eq(agents.id, jobs.agentId))
     .where(and(queuedConversation, eq(agents.subscriptionId, subscriptionId), isNull(agents.removedAt)));
   const ids = new Set(waiting.map(row => row.agentId));
   if (requestedAgent) ids.add(requestedAgent);
-  const heads: string[] = [];
+  /* The turn each agent would send first, by the turn it waits for a place with. */
+  const firstTurns = new Map<string, string>();
   for (const id of ids) {
-    const turn = await onAgent(ctx, id, () => turnOnPlan(ctx, id, subscriptionId, after));
-    if (turn) heads.push(turn.due.id);
+    await onAgent(ctx, id, async () => {
+      const turn = await turnOnPlan(ctx, id, subscriptionId, after);
+      if (turn) firstTurns.set(await rankingTurn(ctx, turn), turn.due.id);
+    });
   }
-  if (!heads.length) return [];
-  return ctx.db.select({ agentId: jobs.agentId, id: jobs.id }).from(jobs)
+  if (!firstTurns.size) return [];
+  /* A turn that ended meanwhile still gives its agent a place in this pass: the send looks at the agent's turns again. */
+  const places = await ctx.db.select({ agentId: jobs.agentId, id: jobs.id }).from(jobs)
     .leftJoin(tasks, eq(tasks.id, jobs.taskId))
-    .where(and(queuedConversation, inArray(jobs.id, heads)))
-    .orderBy(turnPriority, asc(jobs.createdAt), firstTurnEvent, asc(jobs.id));
+    .where(inArray(jobs.id, [...firstTurns.keys()]))
+    .orderBy(...placeOrder);
+  return places.map(({ agentId, id }) => ({ agentId, id: firstTurns.get(id)! }));
 }
 
 async function pumpRanked(ctx: Ctx, subscriptionId: string, requestedAgent: string | undefined, after: PlanWake[]): Promise<void> {

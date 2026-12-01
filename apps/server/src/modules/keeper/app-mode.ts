@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { loggable, modeRefusal, type ModeRefusal } from '../../errors.js';
-import { FRESH_MS, freshState, type KeeperState, type Mode } from './state.js';
+import { FRESH_MS, freshState, type KeeperState, type Mode, type OffReason } from './state.js';
 
 const CHECK_EVERY_MS = 1000;
 /* How long the app waits, once it left lead for read with its keeper on the way back, for lead to come back before what
@@ -26,6 +26,8 @@ type AppModeOptions = {
    (tests, a compose file of an older build) leads. Work only a leader does registers with whenLead. */
 export class AppMode {
   private mode: Mode = 'off';
+  /* Why the keeper keeps the app off on purpose, by its last word while that is fresh; null with any other word. */
+  private offReason: OffReason | null = null;
   private readonly hooks: Hook[] = [];
   private readonly atLeaving: (() => unknown)[] = [];
   private readonly atGone: (() => unknown)[] = [];
@@ -43,6 +45,11 @@ export class AppMode {
 
   current(): Mode {
     return this.mode;
+  }
+
+  /* Why the app is off on purpose, while it is; null while it is not off, or is off only until it comes out of it. */
+  offWhy(): OffReason | null {
+    return this.mode === 'off' ? this.offReason : null;
   }
 
   start(): void {
@@ -71,12 +78,17 @@ export class AppMode {
     const now = (this.opts.now ?? Date.now)();
     const word = this.opts.fromKeeper ? freshState(this.opts.dir, now, this.opts.staleMs) : null;
     if (word) this.heard(word);
-    else if (this.keeperWentSilent(now)) this.change('read');
+    else {
+      /* Off on purpose only while the keeper says so: one that stopped speaking may be gone, and a check should see it. */
+      this.offReason = null;
+      if (this.keeperWentSilent(now)) this.change('read');
+    }
     await this.pending;
   }
 
   private heard(word: KeeperState): void {
     this.heardAt = Date.parse(word.at);
+    this.offReason = word.mode === 'off' ? (word.off ?? null) : null;
     this.change(word.mode, word.rejoin === true);
   }
 

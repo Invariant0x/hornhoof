@@ -1274,9 +1274,18 @@ export const en = {
       stoppedGaveUp: (attempts: number, since: string | null) =>
         `Copy: given up after ${attempts} failed attempts in a row${since ? ` (${since})` : ''}. Nothing more is copied to this machine until it is asked for.`,
       left: (date: string) => `Stopped holding the company's data on ${date}. If it may be in other hands, change the company secret and the API keys.`,
+      unloaded: (why: string, date: string) => `The company server could not load what this machine gave back (${date}): ${why}. It takes it again once it runs another build.`,
       one: (leader: string, copy: string) => `${leader} leads. ${copy} keeps a copy and takes over if ${leader} stops.`,
       many: (leader: string, copies: string, next: string) => `${leader} leads. ${copies} keep copies; ${next} takes over if ${leader} stops.`,
       onlySince: (leader: string, time: string) => `Only ${leader} holds changes since ${time}.`,
+    },
+    /* Why the company server could not load what a machine gave back, as its card says it. */
+    unloadedWhy: {
+      schema: "its tables have a column the company server's tables have no more, as they are of an older version",
+      rows: "the rows of one of its tables did not go into the company server's table",
+      content: "what it sent cannot be read as the company's tables",
+      server: 'the company server could not make a database for it',
+      other: 'the load failed',
     },
     priority: {
       cannot: 'Cannot take the server',

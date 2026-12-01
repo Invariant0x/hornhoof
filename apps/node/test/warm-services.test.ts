@@ -1,9 +1,10 @@
-import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { repositoryFiles } from '../src/agent-fs.js';
 import { WARM_SERVICES, type WarmServices as Declaration } from '../src/warm-declaration.js';
 import { WarmServices } from '../src/warm-services.js';
 import { eventually } from '../../../test-support/eventually.mjs';
@@ -17,6 +18,17 @@ const VITEST = ['node', '/repo/node_modules/vitest/vitest.mjs', 'run'];
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const clean of cleanups.splice(0).reverse()) await clean(); });
+
+/* Every process the fake service started as, in any test of this file; each leads its own group. None outlives the file,
+   as one a test leaves up, like a node that leaves its services up does, would outlive the run (#2242). */
+const services: number[] = [];
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  /* One that ended stays until its parent hears of it. */
+  const stat = `/proc/${pid}/stat`;
+  return !existsSync(stat) || !/\) Z /.test(readFileSync(stat, 'utf8'));
+};
+afterAll(() => { expect(services.filter(alive)).toEqual([]); });
 
 function declaration(over: Partial<Declaration['services'][number]> = {}): Declaration {
   return { version: 1, services: [{
@@ -42,11 +54,25 @@ function repository(declared = declaration()) {
   return { dir, server: join(dir, 'apps/server') };
 }
 
+/* The processes the fake service started as, in every folder of the machine; each leads its own group. */
+const startedIn = (root: string) => readdirSync(root).map(name => join(root, name, 'service', 'starts')).filter(file => existsSync(file))
+  .flatMap(file => readFileSync(file, 'utf8').split('\n').filter(Boolean).map(Number));
+
 /* The machine's folder for warm services, and the node's services in it. */
 function machine(options: Partial<ConstructorParameters<typeof WarmServices>[0]> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hh-warm-machine-'));
   const warm = new WarmServices({ root, user: null, sweepMs: 0, ...options });
-  cleanups.push(async () => { await warm.close({ stopServices: true }); rmSync(root, { recursive: true, force: true }); });
+  cleanups.push(async () => {
+    await warm.close({ stopServices: true });
+    for (const pid of startedIn(root)) {
+      services.push(pid);
+      try { process.kill(-pid, 'SIGKILL'); } catch { /* It ended. */ }
+      await eventually(() => !alive(pid));
+    }
+    /* A sweep the timer began just before close may still be running a command that writes into the folder: close does not
+       wait for it, so the folder is taken away again until it is empty. */
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
   /* The service's own folder, {state}, in the node's records of it. */
   const state = () => { const [name] = readdirSync(root).filter(entry => entry.startsWith('db-')); return join(root, name!, 'service'); };
   const lines = (file: string) => existsSync(join(state(), file)) ? readFileSync(join(state(), file), 'utf8').split('\n').filter(Boolean) : [];
@@ -153,14 +179,16 @@ describe('warm test services (#2091)', () => {
 
   it('answers a run that needs no service at once while the service is still coming up', async () => {
     const never = { program: process.execPath, args: ['-e', 'process.exit(1)'], cwd: '.' };
-    const repo = repository(declaration({ ready: never })), m = machine({ readyMs: 5_000 });
-    const waiting = m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal());
-    void waiting.catch(() => {});
-    const at = Date.now();
+    const repo = repository(declaration({ ready: never })), m = machine(), stop = new AbortController();
+    let ended = false;
+    const waiting = m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-1', stop.signal).finally(() => { ended = true; });
+    waiting.catch(() => {});
     expect(await m.warm.pieceFor(repo.server, ['node', '/repo/node_modules/typescript/bin/tsc', '--noEmit'], 'lease-2', signal())).toBeNull();
     expect(await m.warm.pieceFor(repo.server, [...VITEST, 'test/pure/b.test.ts'], 'lease-3', signal())).toBeNull();
-    expect(Date.now() - at).toBeLessThan(1_000);
-    await expect(waiting).rejects.toThrow(/did not answer/);
+    /* Both were answered while the first run still waits for the service. */
+    expect(ended).toBe(false);
+    stop.abort();
+    await expect(waiting).rejects.toThrow(/aborted/);
   });
 
   it('gives pieces of a service with nothing to start from its build alone', async () => {
@@ -207,6 +235,78 @@ describe('warm test services (#2091)', () => {
     expect(piece?.env.FAKE_PIECE).toMatch(/^hh_/);
   });
 
+  /* #2242: a project's clean-up may take away a build the node keeps as made. */
+  it('builds again, under the build\'s own time, what a piece can no longer be made from', async () => {
+    const repo = repository(), m = machine();
+    await (await m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal()))!.drop();
+    const [digest] = m.lines('builds');
+    rmSync(join(m.state(), 'templates', digest!));
+    const piece = await m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-2', signal());
+    expect(piece?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect(m.lines('builds')).toEqual([digest, digest]);
+    await piece!.drop();
+    rmSync(join(m.state(), 'templates', digest!));
+    const both = await Promise.all([3, 4].map(n => m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], `lease-${n}`, signal())));
+    expect(both.map(one => one?.env.FAKE_PIECE)).toEqual([expect.stringMatching(/^hh_/), expect.stringMatching(/^hh_/)]);
+    expect(new Set(m.lines('builds'))).toEqual(new Set([digest]));
+  });
+
+  it('builds once more for a piece that cannot be made, and then says why', async () => {
+    const create = { program: process.execPath, args: ['-e', 'console.error("no room for a piece"); process.exit(7)'], cwd: '.' };
+    const repo = repository(declaration({ piece: { ...declaration().services[0]!.piece, create } })), m = machine();
+    await expect(m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal())).rejects.toThrow(/db could not make a piece: no room for a piece/);
+    expect(m.lines('builds')).toHaveLength(2);
+    expect(m.pieces()).toEqual([]);
+  });
+
+  /* #2242: the repository a service was first started from may be gone when it ends. */
+  it('starts a dead service again from the repository that asked last, when its first one is gone', async () => {
+    const first = repository(), second = repository(), m = machine();
+    await (await m.warm.pieceFor(first.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal()))!.drop();
+    rmSync(first.dir, { recursive: true, force: true });
+    process.kill(Number(m.lines('starts')[0]), 'SIGKILL');
+    const piece = await m.warm.pieceFor(second.server, [...VITEST, 'test/a.test.ts'], 'lease-2', signal());
+    expect(piece?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect(m.lines('starts')).toHaveLength(2);
+  });
+
+  it('lets go of a dead service none of whose repositories is left, and the next run starts it', async () => {
+    const logged: string[] = [];
+    const first = repository(), m = machine({ log: line => { logged.push(line); } });
+    await (await m.warm.pieceFor(first.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal()))!.drop();
+    const lock = join(dirname(m.state()), 'supervisor');
+    rmSync(first.dir, { recursive: true, force: true });
+    process.kill(Number(m.lines('starts')[0]), 'SIGKILL');
+    /* The node says what came of starting it again: it could not, as there is nowhere left to start it from. */
+    await eventually(() => logged.some(line => /could not start|no repository/.test(line)));
+    expect(existsSync(lock)).toBe(false);
+    const second = repository();
+    const piece = await m.warm.pieceFor(second.server, [...VITEST, 'test/a.test.ts'], 'lease-2', signal());
+    expect(piece?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect(m.lines('starts')).toHaveLength(2);
+  });
+
+  it('starts a service whose restart could not be spawned again for the next run, from its repository', async () => {
+    const logged: string[] = [];
+    const declared = declaration({ start: { program: './svc', args: ['{state}'], cwd: '.' } });
+    const withProgram = () => {
+      const repo = repository(declared);
+      writeFileSync(join(repo.dir, 'svc'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" start "$1"\n`, { mode: 0o755 });
+      return repo;
+    };
+    const first = withProgram(), m = machine({ log: line => { logged.push(line); } });
+    await (await m.warm.pieceFor(first.server, [...VITEST, 'test/a.test.ts'], 'lease-1', signal()))!.drop();
+    rmSync(join(first.dir, 'svc'));
+    process.kill(Number(m.lines('starts')[0]), 'SIGKILL');
+    await eventually(() => logged.some(line => /could not start/.test(line)));
+    /* What could not even be spawned holds no start: a node of another process on the machine may start it now. */
+    expect(existsSync(join(dirname(m.state()), 'supervisor'))).toBe(false);
+    const second = withProgram();
+    const piece = await m.warm.pieceFor(second.server, [...VITEST, 'test/a.test.ts'], 'lease-2', signal());
+    expect(piece?.env.FAKE_PIECE).toMatch(/^hh_/);
+    expect(m.lines('starts')).toHaveLength(2);
+  });
+
   it('fails a run whose service does not answer in time, and makes no piece of it', async () => {
     const never = { program: process.execPath, args: ['-e', 'process.exit(1)'], cwd: '.' };
     const repo = repository(declaration({ ready: never })), m = machine({ readyMs: 300 });
@@ -227,6 +327,25 @@ describe('warm test services (#2091)', () => {
     await until(() => existsSync(log()) && readFileSync(log(), 'utf8').includes('no database program here'));
     vi.setSystemTime(Date.now() + 3_000);
     await expect(run).rejects.toThrow(/db did not answer within 3 s\. Its ready check: nothing listens\. Its log ends: [\s\S]*no database program here/);
+  });
+
+  /* A service writes its log, as much as it likes: the node, root on a personal machine, reads only its end, whatever its
+     size (#2242, K3). */
+  it('says what a service wrote last however large its log grew, reading only the end of it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const start = { program: process.execPath, args: ['-e', 'console.error("no database program here"); process.exit(1)'], cwd: '.' };
+    const ready = { program: process.execPath, args: ['-e', 'process.exit(2)'], cwd: '.' };
+    const repo = repository(declaration({ start, ready })), m = machine({ readyMs: 3_000 });
+    const run = m.warm.pieceFor(repo.server, [...VITEST], 'lease-1', signal());
+    run.catch(() => {});
+    const log = () => { const [home] = readdirSync(m.root).filter(entry => entry.startsWith('db-')); return home ? join(m.root, home, 'service.log') : ''; };
+    await until(() => existsSync(log()) && readFileSync(log(), 'utf8').includes('no database program here'));
+    /* Larger than one read of the whole file can hold; sparse, so the test writes next to nothing. */
+    truncateSync(log(), 2.5 * 2 ** 30);
+    appendFileSync(log(), 'the last words\n');
+    vi.setSystemTime(Date.now() + 3_000);
+    await expect(run).rejects.toThrow(/db did not answer within 3 s\. Its ready check: exit 2\. Its log ends: [\s\S]*(the last words|no database program here)/);
   });
 
   it('says a service whose program is not there could not start', async () => {
@@ -326,6 +445,120 @@ describe('warm test services (#2091)', () => {
     expect(m.pieces()).toEqual([piece!.env.FAKE_PIECE]);
     rmSync(join(m.state(), 'drop-fails'));
     await eventually(() => m.lines('dropped').includes(piece!.env.FAKE_PIECE));
+    expect(m.pieces()).toEqual([]);
+  });
+});
+
+/* #2242: a repository's files are its agents', who can put a link, a pipe or a device anywhere in them, and the node may run as
+   root: it reads none of them itself, follows no link and reads only plain files of a bounded size. */
+describe('the files of a repository a check runs in (#2242)', () => {
+  /* A folder of the machine no repository holds. */
+  function elsewhere(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-warm-elsewhere-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  }
+  const ask = (m: ReturnType<typeof machine>, repo: ReturnType<typeof repository>, lease = 'lease-1') =>
+    m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], lease, signal());
+
+  const declarations: [string, (file: string) => void, RegExp][] = [
+    ['a link to a file elsewhere', file => { const to = join(elsewhere(), 'declared.json'); renameSync(file, to); symlinkSync(to, file); }, /is a link/],
+    ['in a folder that is a link', file => { const to = join(elsewhere(), 'hornhoof'); renameSync(dirname(file), to); symlinkSync(to, dirname(file)); }, /is a link/],
+    ['larger than a declaration can be', file => { writeFileSync(file, `${readFileSync(file, 'utf8')}${' '.repeat(300 * 1024)}`); }, /is larger than \d+ bytes/],
+    ['a pipe, which it does not wait on', file => { rmSync(file); execFileSync('mkfifo', [file]); }, /is not a plain file/],
+  ];
+  it.each(declarations)('reads no declaration that is %s', async (_what, spoil, why) => {
+    const repo = repository(), m = machine();
+    spoil(join(repo.dir, WARM_SERVICES));
+    await expect(ask(m, repo)).rejects.toThrow(why);
+    expect(readdirSync(m.root)).toEqual([]);
+  });
+
+  it('builds from no file behind a link of the repository', async () => {
+    const repo = repository(), m = machine(), other = elsewhere(), inputs = join(repo.dir, 'apps/server/drizzle');
+    rmSync(inputs, { recursive: true });
+    writeFileSync(join(other, '0001.sql'), 'secret one\n');
+    symlinkSync(other, inputs);
+    await (await ask(m, repo))!.drop();
+    writeFileSync(join(other, '0001.sql'), 'secret two\n');
+    await (await ask(m, repo, 'lease-2'))!.drop();
+    expect(m.lines('builds')).toHaveLength(1);
+  });
+
+  it('builds from no input larger than the node reads', async () => {
+    const repo = repository(), m = machine(), large = join(repo.dir, 'apps/server/drizzle/large.sql');
+    writeFileSync(large, '');
+    truncateSync(large, 65 * 1024 * 1024);
+    await expect(ask(m, repo)).rejects.toThrow(/large\.sql is larger than \d+ bytes/);
+    expect(m.pieces()).toEqual([]);
+  });
+
+  it('reads a repository only through the files its agents\' user reads for it', async () => {
+    const files = repositoryFiles(null), asked: string[] = [];
+    const repo = repository(), m = machine({ files: {
+      ...files,
+      readWithin: (path, under, max) => { asked.push(`read ${path.slice(under.length + 1)}`); return files.readWithin(path, under, max); },
+      digests: (paths, under, max) => { asked.push(...paths.map(path => `digest ${path.slice(under.length + 1)}`)); return files.digests(paths, under, max); },
+    } });
+    await (await ask(m, repo))!.drop();
+    expect(asked).toEqual([`read ${WARM_SERVICES}`, 'digest apps/server/drizzle/0001.sql']);
+  });
+});
+
+describe("warm services and the agents' user (#2242)", () => {
+  const ask = (m: ReturnType<typeof machine>, repo: ReturnType<typeof repository>, stop = new AbortController()) =>
+    m.warm.pieceFor(repo.server, [...VITEST, 'test/a.test.ts'], 'lease-user', stop.signal);
+
+  /* A service kept on the machine as a node before this one left it: its list writes to marker when it runs. */
+  function kept(root: string, uid: number, repo: string, marker: string) {
+    const [service] = declaration({ piece: { ...declaration().services[0]!.piece, list: { program: process.execPath, args: ['-e', `require('fs').appendFileSync(${JSON.stringify(marker)}, 'ran')`], cwd: '.' } } }).services;
+    const home = join(root, `db-000000000000-${uid}`);
+    mkdirSync(join(home, 'owners'), { recursive: true });
+    writeFileSync(join(home, 'service.json'), JSON.stringify({ service, repository: repo }));
+  }
+
+  it("runs nothing a repository declares, nor what an earlier node kept, on a node that runs as root with no agents' user", async () => {
+    const repo = repository(), m = machine(), marker = join(repo.dir, 'marker');
+    kept(m.root, 0, repo.dir, marker);
+    const root = vi.spyOn(process, 'getuid').mockReturnValue(0);
+    try {
+      expect(await m.warm.sweep()).toBe(0);
+      await m.warm.start();
+      await expect(ask(m, repo)).rejects.toThrow(/need the agents' user on a node that runs as root/);
+    } finally { root.mockRestore(); }
+    expect(existsSync(marker)).toBe(false);
+    expect(readdirSync(m.root)).toEqual(['db-000000000000-0']);
+  });
+
+  it('sweeps only the services kept for the user it runs their commands as', async () => {
+    const repo = repository(), m = machine(), marker = join(repo.dir, 'marker');
+    kept(m.root, process.getuid!() + 1, repo.dir, marker);
+    expect(await m.warm.sweep()).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('reads the repository with the run, and lets the run go at once when it stops waiting on it', async () => {
+    const files = repositoryFiles(null), seen: (AbortSignal | undefined)[] = [];
+    cleanups.push(() => files.stop());
+    let reached = () => {};
+    const atDigests = new Promise<void>(done => { reached = () => done(); });
+    const repo = repository(), m = machine({ files: {
+      ...files,
+      entry: (path, signal) => { seen.push(signal); return files.entry(path, signal); },
+      files: (path, under, max, signal) => { seen.push(signal); return files.files(path, under, max, signal); },
+      readWithin: (path, under, max, signal) => { seen.push(signal); return files.readWithin(path, under, max, signal); },
+      /* As a helper the agents stopped: it answers nothing until the run lets it go. */
+      digests: (_paths, _under, _max, _budget, signal) => {
+        seen.push(signal); reached();
+        return new Promise<string[]>((_done, fail) => { signal?.addEventListener('abort', () => fail(signal.reason), { once: true }); });
+      },
+    } });
+    const stop = new AbortController(), asked = ask(m, repo, stop);
+    await atDigests;
+    expect(seen.length).toBeGreaterThan(3);
+    expect(seen.every(signal => signal === stop.signal)).toBe(true);
+    stop.abort(new Error('the check ended'));
+    await expect(asked).rejects.toThrow(/the check ended/);
     expect(m.pieces()).toEqual([]);
   });
 });
