@@ -8,6 +8,7 @@ import { ensureRepoBrowser, writeBrowserError } from './browser.js';
 import { callFolder, clearCallFolder } from './call-folder.js';
 import { mirrorsFolder, prepareCallRepo } from './call-mirror.js';
 import { packageStoreEnv } from './disk/store.js';
+import { storesFolder, type GitObjectsMode, type SharedObjects } from './git-objects.js';
 import type { JobUser } from './isolation.js';
 import { redact } from './redact.js';
 import { withModel } from './turn-tokens.js';
@@ -85,8 +86,9 @@ export interface ProviderAdapter {
      and the node's own git work in it runs as that user too. */
   /* mkdir: how a node that runs as root makes an agent's folders as the agents' own user; fs: its other file work there.
      Without fs, a job of such a user does it through a helper of that user for the job. */
-  /* perJobUser: each one-shot call runs as a user of its own, so calls share no files. */
-  owner?: { user: JobUser | null; home: string; prepare(path: string): void; mkdir?(path: string): Promise<void>; fs?: AgentFs; perJobUser?: boolean };
+  /* perJobUser: each one-shot call runs as a user of its own, so calls share no files. oneBoundary: the user runs only
+     agents of one access boundary, so no agent without access to a repository could read the node's store of its objects. */
+  owner?: { user: JobUser | null; home: string; prepare(path: string): void; mkdir?(path: string): Promise<void>; fs?: AgentFs; perJobUser?: boolean; oneBoundary?: boolean };
 }
 
 type JobRun = Extract<ServerMessage, { type: 'job.run' }>;
@@ -201,6 +203,8 @@ type RunOptions = {
   log?: (line: string) => void;
   /* How long a one-shot call waits before it tries to get its repository a second time. */
   retryPauseMs?: number;
+  /* Whether the clones of turns take the objects they share from the node's store (git-objects.ts): HORNHOOF_GIT_OBJECTS. */
+  gitObjects?: GitObjectsMode;
 };
 
 const DEPENDENCIES_MS = 10 * 60_000;
@@ -239,7 +243,7 @@ async function placeDependencies(adapter: ProviderAdapter, msg: JobRun, place: T
   }
 }
 
-type Opening = Pick<RunOptions, 'git' | 'retryPauseMs'> & Required<Pick<RunOptions, 'prepareRepoBrowser' | 'log'>> & { dir: string; signal: AbortSignal };
+type Opening = Pick<RunOptions, 'git' | 'retryPauseMs' | 'gitObjects'> & Required<Pick<RunOptions, 'prepareRepoBrowser' | 'log'>> & { dir: string; signal: AbortSignal };
 
 const gitOwner = ({ owner }: ProviderAdapter) => ({ user: owner?.user ?? null, home: owner?.home ?? null });
 
@@ -250,11 +254,33 @@ async function openCallRepo(adapter: ProviderAdapter, jobId: string, repo: JobRe
   return withOwnFs(adapter, fs => prepareCallRepo(workDir, repo, gitOwner(adapter), { mirrors, jobId, fs, git, signal, log, retryPauseMs }));
 }
 
+/* Said once for each node folder: the setting asks for the store where it would not keep a repository to its readers. */
+const refusedFor = new Set<string>();
+
+/* The store a turn's clone may take its objects from, as the setting says: none without the repository's access boundary,
+   and none where agents of other access run as the same user and could read it. Its objects go back to a clone anywhere. */
+function objectsMode(adapter: ProviderAdapter, scoped: boolean, { dir, log, gitObjects = 'off' }: Opening): GitObjectsMode {
+  if (!scoped || gitObjects !== 'shared' || adapter.owner?.oneBoundary) return scoped ? gitObjects : 'off';
+  if (!refusedFor.has(dir)) log("HORNHOOF_GIT_OBJECTS is shared, but the node keeps each clone's Git objects its own: agents of other access run as the same user here, and could read a store of the node's.");
+  refusedFor.add(dir);
+  return 'off';
+}
+
+/* A turn's clone, which may read the node's store of its repository's objects. */
+async function openTurnRepo(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo, workDir: string, opening: Opening): Promise<Record<string, string>> {
+  const { dir, git, signal, log } = opening, scope = msg.workspace?.repositoryScope;
+  const mode = objectsMode(adapter, Boolean(scope), opening), user = adapter.owner?.user;
+  if (mode === 'off' || !scope) return prepareRepo(workDir, repo, gitOwner(adapter), git, signal);
+  const root = join(storesFolder(dir), user ? String(user.uid) : 'node');
+  if (mode === 'shared') await readyWorkDir(adapter, root);
+  return withOwnFs(adapter, fs => prepareRepo(workDir, repo, gitOwner(adapter), git, signal, { mode, root, scope, fs, log } satisfies SharedObjects));
+}
+
 /* The repository a turn or call works in, with its lockfile's browser. A browser that cannot start is told in browser-error,
    and the turn goes on. */
 async function openRepo(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo, workDir: string, opening: Opening): Promise<Record<string, string>> {
-  const { dir, git, signal, prepareRepoBrowser } = opening;
-  const env = msg.call ? await openCallRepo(adapter, msg.jobId, repo, workDir, opening) : await prepareRepo(workDir, repo, gitOwner(adapter), git, signal);
+  const { dir, prepareRepoBrowser } = opening;
+  const env = msg.call ? await openCallRepo(adapter, msg.jobId, repo, workDir, opening) : await openTurnRepo(adapter, msg, repo, workDir, opening);
   await prepareRepoBrowser(join(workDir, repoFolder(repo.url)), adapter.owner?.user ?? null).catch((err: unknown) =>
     writeBrowserError(dir, message(err).replace(/^Playwright browsers could not start:\s*/, '')),
   );
@@ -319,7 +345,7 @@ export function tidy(event: AgentEvent, secrets: string[]): AgentEvent {
 }
 
 /* Always ends with a job.done, whatever breaks on the way. */
-export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string, { hidden = [], signal, toolsUrl, onEvent, git, beforeRun = async () => {}, untimed = false, prepareRepoBrowser = (repoDir, verifyUser) => ensureRepoBrowser(dir, repoDir, verifyUser), dependencies, dependenciesMs, log = console.log, retryPauseMs }: RunOptions = {}): Promise<JobDone> {
+export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string, { hidden = [], signal, toolsUrl, onEvent, git, beforeRun = async () => {}, untimed = false, prepareRepoBrowser = (repoDir, verifyUser) => ensureRepoBrowser(dir, repoDir, verifyUser), dependencies, dependenciesMs, log = console.log, retryPauseMs, gitObjects }: RunOptions = {}): Promise<JobDone> {
   /* Programs refresh their tokens during a run, so the values from before, during and after are all hidden. */
   const before = await adapter.secrets().catch(() => []);
   const repo = msg.workspace?.repo ?? null;
@@ -347,7 +373,7 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
   const began = Date.now();
   try {
     const place = await placeOfTurn(adapter, msg, dir);
-    const repoEnv = repo ? await openRepoInTime(adapter, msg, repo, place.workDir, limitMs, { dir, git, signal, prepareRepoBrowser, log, retryPauseMs }) : undefined;
+    const repoEnv = repo ? await openRepoInTime(adapter, msg, repo, place.workDir, limitMs, { dir, git, signal, prepareRepoBrowser, log, retryPauseMs, gitObjects }) : undefined;
     await removeCopies(adapter, msg, place.workDir, git, log);
     const placed = await placeDependencies(adapter, msg, place, { dependencies, dependenciesMs, git, signal });
     if (placed) emit({ kind: 'text', text: placed });

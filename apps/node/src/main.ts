@@ -21,6 +21,7 @@ import { machineLoad, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
 import { agentBusy } from './disk/agent-folders.js';
 import { startDiskCare } from './disk/care.js';
+import { gitObjectsMode } from './git-objects.js';
 import { CallRoom } from './call-room.js';
 import { removalWatch } from './removal.js';
 import { clearOutbox, endId, helloIds, isEnd, Outbox, sendPending, type Entry } from './outbox.js';
@@ -772,7 +773,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       const onEvent = (event: AgentEvent) => {
         emit({ type: 'job.event', jobId: m.jobId, seq: seq++, event });
       };
-      const run = (granted: AbortSignal) => runJob(tracked, m, dir, { hidden, signal: granted, toolsUrl, onEvent, beforeRun: () => programs.ready(granted), untimed: Boolean(host && terminal && m.workspace?.key), log, ...(worktreeDependencies ? { dependencies: worktreeDependencies } : {}) });
+      const run = (granted: AbortSignal) => runJob(tracked, m, dir, { hidden, signal: granted, toolsUrl, onEvent, beforeRun: () => programs.ready(granted), untimed: Boolean(host && terminal && m.workspace?.key), log, gitObjects: gitObjectsMode(process.env), ...(worktreeDependencies ? { dependencies: worktreeDependencies } : {}) });
       return await run(signal);
     } catch (err) {
       return { type: 'job.done', jobId: m.jobId, ok: false, sessionId: null, result: '', tail: message(err), error: 'agent_failed', unstarted: true };

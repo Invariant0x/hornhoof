@@ -5,6 +5,7 @@ import { DISK_IGNORED_MAX, type TaskStates } from '@hornhoof/protocol';
 import { agentFs, ownFs } from '../agent-fs.js';
 import { leftCallFolders } from '../call-folder.js';
 import { expireMirrors } from '../call-mirror.js';
+import { expireStores } from '../git-objects.js';
 import { closedCopies, standaloneClosedCopy, taskOfTree, treesOf, type ClosedCopy, type CloneRun, type Tree } from '../task-copies.js';
 import { goneFolder, plainFolder, removerAs, sweepGone, type FolderStay, type Idle, type Remove } from './agent-folders.js';
 import { folderBytes, type Cleaner, type ListedCopy, type Stay } from './clean.js';
@@ -231,8 +232,10 @@ export function workingCopies(options: Options): Cleaner & { kept(): KeptCopy[];
       /* The calls' folders are apart from the agents', so they go even while work/agents is a link. */
       const calls = await clearCalls();
       if (!plainFolder(agents)) return calls;
+      /* A store of objects goes once no clone in the agents' folders reads it, which only a plain folder shows. */
+      const stores = await expireStores(dir, removeAs(owner));
       const remove = removerAs(owner.user);
-      const pass: Pass = { git, remove, states: tasks(), store, idle, freed: calls + (await sweepGone(agents, remove)), removedAny: false, stays: [], found: [], seen: new Set(), targets: [] };
+      const pass: Pass = { git, remove, states: tasks(), store, idle, freed: calls + stores + (await sweepGone(agents, remove)), removedAny: false, stays: [], found: [], seen: new Set(), targets: [] };
       for (const agent of await agentsInOrder(agents, idle)) await agentPass(pass, agents, agent);
       if (pass.states) kept = pass.stays.sort((a, b) => b.bytes - a.bytes);
       listed = pass.found.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));

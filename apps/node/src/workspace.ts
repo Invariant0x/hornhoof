@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { repoFolder, type ExternalGitOutcome, type Workspace } from '@hornhoof/protocol';
+import { cloneShared, keepShared, type SharedObjects } from './git-objects.js';
 import type { JobUser } from './isolation.js';
 import { signalProcessGroup } from './process-group.js';
 import { secretPrefixLength } from './redact.js';
@@ -271,19 +272,23 @@ async function setRepoAuthor(author: Repo['author'], run: (args: string[]) => Pr
 }
 
 /* The repository's clone inside the agent's folder: cloned once, then left to the agent, pointed at the address
-   Hornhoof has now. A folder of the same name that is no clone stays untouched and the turn fails. */
-export async function prepareRepo(workDir: string, repo: Repo, owner: Owner, git: Git = realGit, signal?: AbortSignal): Promise<Record<string, string>> {
+   Hornhoof has now. A folder of the same name that is no clone stays untouched and the turn fails. objects: the node's
+   store of the repository's objects the clone may read (git-objects.ts); none keeps the clone's objects its own alone. */
+export async function prepareRepo(workDir: string, repo: Repo, owner: Owner, git: Git = realGit, signal?: AbortSignal, objects?: SharedObjects): Promise<Record<string, string>> {
   const name = repoFolder(repo.url);
   const target = join(workDir, name);
   const env = gitEnv(repo);
   const run = (args: string[], cwd: string, how: Pick<GitOptions, 'watched' | 'signal'> = {}) =>
     git(args, { cwd, user: owner.user, env: gitRunEnv(owner, env, workDir), ...how });
+  const place = { url: repo.url, target, run, signal };
   if (!existsSync(target)) {
-    await run(['clone', '--progress', '--branch', repo.branch, '--', repo.url, target], workDir, { watched: true, signal });
+    const clone = (more: string[]) => run(['clone', '--progress', ...more, '--branch', repo.branch, '--', repo.url, target], workDir, { watched: true, signal });
+    await (objects ? cloneShared(objects, place, clone) : clone([]));
   } else if (!existsSync(join(target, '.git'))) {
     throw new Error(`./${name} in the agent's folder is not a clone of ${repo.url}. Move it away so Hornhoof can clone the repository there.`);
-  } else if ((await run(['remote', 'get-url', 'origin'], target)) !== repo.url) {
-    await run(['remote', 'set-url', 'origin', repo.url], target);
+  } else {
+    if ((await run(['remote', 'get-url', 'origin'], target)) !== repo.url) await run(['remote', 'set-url', 'origin', repo.url], target);
+    if (objects) await keepShared(objects, place);
   }
   /* Set each turn, so a changed author reaches clones made before. Hornhoof notes the author it set, so one taken away in
      Hornhoof leaves the clone too, while one the clone was given otherwise stays. */
