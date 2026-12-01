@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { PassThrough, type Duplex, type Readable } from 'node:stream';
 import tls from 'node:tls';
 import type { PeerBackups } from '../modules/keeper/backups.js';
-import type { PeerUploads } from '../modules/keeper/uploads.js';
+import type { PeerUploads, UploadAnswer } from '../modules/keeper/uploads.js';
 import type { HeldCertificate } from '../modules/keeper/certificate.js';
 import type { MachineKey } from '../modules/keeper/machine-keys.js';
 import { certFacts } from '../modules/network/authority.js';
@@ -169,6 +169,13 @@ function isGone(stream: ServerHttp2Stream): boolean {
 
 function answerEmpty(stream: ServerHttp2Stream, status: number): void {
   if (!isGone(stream)) stream.respond({ ':status': status }, { endStream: true });
+}
+
+/* A short answer with its body as JSON, which leaves whole before the stream is cut. */
+function answerSaid(stream: ServerHttp2Stream, status: number, body: object): void {
+  if (isGone(stream)) return;
+  stream.respond({ ':status': status, 'content-type': 'application/json' });
+  stream.end(JSON.stringify(body));
 }
 
 /* A stream that was answered is closed with whatever the peer still sends, once the answer has left: a reset sent ahead
@@ -495,16 +502,18 @@ export class PeerServer {
 
   /* What a machine held when it stopped holding the company's data comes here. It is taken as the bundle above is: what
      takes it reads a copy of the stream, and a machine that is refused, or sends too much, is cut as soon as it has its
-     answer. The machine says first how long it is: a stream that a peer cut ends here as one that was sent whole does. */
+     answer. The machine says first how long it is: a stream that a peer cut ends here as one that was sent whole does.
+     One that is refused for a reason is told it. */
   private async takeUpload(stream: ServerHttp2Stream, peer: Peer, id: string, length: number | null): Promise<void> {
     const body = new PassThrough();
     body.on('error', ignore);
     stream.pipe(body);
     stream.once('close', () => body.destroy());
-    const status = this.opts.uploads ? await this.opts.uploads.put(peer, id, body, length).catch(() => 400 as const) : 404;
+    const answer: UploadAnswer | { status: 404; why?: undefined } = this.opts.uploads ? await this.opts.uploads.put(peer, id, body, length).catch((): UploadAnswer => ({ status: 400 })) : { status: 404 };
     stream.unpipe(body);
     body.destroy();
-    answerEmpty(stream, status);
+    if (answer.why) answerSaid(stream, answer.status, { why: answer.why });
+    else answerEmpty(stream, answer.status);
     cutOnceAnswered(stream);
   }
 
