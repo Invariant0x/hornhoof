@@ -697,6 +697,7 @@ describe('the peer link in the keeper', () => {
     const probes: string[] = [];
     const proofs: NonNullable<KeeperOptions['proofs']> = {
       needed: async () => said.needed,
+      others: async () => [],
       probe: async nonce => {
         probes.push(nonce);
         return said.link === 'silent' ? null : { machine: said.link === 'self' ? MACHINE_ID : 'b0'.repeat(16), nonce };
@@ -955,6 +956,7 @@ describe('the peer link in the keeper', () => {
       sync: { catalog, relay: new Relay(relay.url), everyMs: 20, routeEveryMs: 0, linkPauseMs: 30_000 },
       proofs: {
         needed: async () => false,
+        others: async () => [],
         probe: async () => null,
         ownTerm: async () => null,
         poll: async () => { throw new Error('no machine needs the relay to come back in here'); },
@@ -1002,6 +1004,7 @@ describe('the peer link in the keeper', () => {
       sync: { catalog, relay: new Relay(relay.url), everyMs: 20, routeEveryMs: 0 },
       proofs: {
         needed: async () => said.needed,
+        others: async () => [],
         probe: async nonce => ({ machine: MACHINE_ID, nonce }),
         ownTerm: async () => database.term,
         poll: async link => {
