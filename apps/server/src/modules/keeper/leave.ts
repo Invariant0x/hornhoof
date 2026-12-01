@@ -53,6 +53,12 @@ async function unloadedWhy(body: Readable | undefined): Promise<UploadFail> {
 export type LeaderSchema = { migrations: number; digest: string | null };
 const schemaWord = (schema: LeaderSchema): string => `${schema.migrations} ${schema.digest}`;
 
+/* The upload the updater made, by its id: the one whose answer it gave beside its packed file. */
+function madeIn(names: string[]): string | undefined {
+  const done = names.find(name => name.endsWith('.done') && names.includes(`${name.slice(0, -'.done'.length)}${PACKED}`));
+  return done?.slice(0, -'.done'.length);
+}
+
 /* What the keeper's own folder holds of the time this machine kept a copy: how far its copy was, and the settings of
    the clients that reached the other data machines and offered this one to them. */
 const KEEPER_FILES = [COPY_STATE, 'frpc-peer.toml', 'frpc-visit.toml'];
@@ -131,20 +137,32 @@ export class Leaving {
     return existsSync(this.uploads()) ? readdirSync(this.uploads()) : [];
   }
 
-  /* The upload the updater made is offered to the leader; with none, the updater is asked for one at the leader's schema,
-     once the leader says it. One it could not make is asked for again a minute later. One made at a schema the leader
-     has no more is made again, once the leader names its build: one made at another than the leader says now, or one
-     that says none, as an updater of before made it, that the leader could not load for its schema. */
+  /* The upload the updater made is offered to the leader; with none, the updater is asked for one. One made at a schema
+     the leader has no more is made again, once the leader names its build: one made at another than the leader says now,
+     or one that says none, as an updater of before made it, that the leader could not load for its schema. */
   private async give(schema: LeaderSchema | null): Promise<void> {
     const names = this.names();
-    const made = names.find(name => name.endsWith('.done') && names.includes(`${name.slice(0, -'.done'.length)}${PACKED}`))?.slice(0, -'.done'.length);
-    if (made !== undefined && !this.madeElsewhere(made, schema)) return this.offer(made);
-    if (made === undefined && existsSync(join(this.opts.controlDir, UPLOAD_FILE))) return;
-    if (!schema) return this.sayOnce('schema', "The company server has not said its schema yet: this machine packs what it holds once it does.");
-    if (made === undefined && names.some(name => name.endsWith('.failed'))) {
+    const made = madeIn(names);
+    if (made === undefined) return this.askOnce(names, schema);
+    if (!this.madeElsewhere(made, schema)) return this.offer(made);
+    this.ask(names, schema);
+  }
+
+  /* With no upload made, the updater is asked for one, unless it works on one. One it could not make is asked for again
+     a minute later. */
+  private askOnce(names: string[], schema: LeaderSchema | null): void {
+    if (existsSync(join(this.opts.controlDir, UPLOAD_FILE))) return;
+    if (names.some(name => name.endsWith('.failed'))) {
       this.failedAt ??= this.clock();
       if (this.clock() - this.failedAt < (this.opts.retryMs ?? UPLOAD_AGAIN_MS)) return;
     }
+    this.ask(names, schema);
+  }
+
+  /* The updater is asked for what this machine holds at the leader's schema, once the leader says it, in place of what
+     it made before. */
+  private ask(names: string[], schema: LeaderSchema | null): void {
+    if (!schema) return this.sayOnce('schema', "The company server has not said its schema yet: this machine packs what it holds once it does.");
     this.failedAt = null;
     try {
       for (const name of names) rmSync(join(this.uploads(), name), { recursive: true, force: true });
@@ -177,9 +195,8 @@ export class Leaving {
       const answer = await this.opts.put(id, file, statSync(file).size);
       status = answer.status;
       /* The leader took it before and could not load it on the build it runs: it stays here, for a build that can. */
-      const why = status === 422 ? await unloadedWhy(answer.body) : null;
+      const why = status === 422 ? await this.refusedWhy(id, answer.body) : null;
       answer.body?.destroy();
-      if (why === 'schema') this.unloaded.add(id);
       if (status === 201) this.sayOnce(`taken ${id}`, 'The company server took what this machine held.');
       else if (why) this.sayOnce(`unloaded ${id} ${why}`, `The company server could not load what this machine held: ${UNLOADED[why]}. The upload stays here, and is offered again until a build of the company server loads it.`);
       else this.sayOnce(`refused ${id} ${status}`, `The company server did not take what this machine holds yet (${status}). It is offered again each minute.`);
@@ -187,6 +204,13 @@ export class Leaving {
       this.sayOnce(`put ${id}`, `Could not send what this machine holds to the company server: ${reasonOf(err)}. It is sent again each minute.`);
     }
     this.offered = { id, at: this.clock(), status };
+  }
+
+  /* Why the leader could not load the upload, kept when it was for its schema. */
+  private async refusedWhy(id: string, body: Readable | undefined): Promise<UploadFail> {
+    const why = await unloadedWhy(body);
+    if (why === 'schema') this.unloaded.add(id);
+    return why;
   }
 
   /* The leader has it as a database of its own: the packed copy here is of no use any more. */

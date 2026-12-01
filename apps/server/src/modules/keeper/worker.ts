@@ -15,7 +15,6 @@ import type { BundleStore } from '../backups/store.js';
 import { certFacts } from '../network/authority.js';
 import { joinMessage } from '../network/join-proof.js';
 import type { DataMachine, WorkerLink } from '../network/join.js';
-import type { LeaderBuild } from '../network/build.js';
 import { UPLOAD_WHYS, type CopyOrder, type CopyReport } from './copy.js';
 import { renewedMessage, renewMessage } from '../network/renewal.js';
 import { ownAddresses } from './addresses.js';
@@ -185,6 +184,13 @@ export function viewIn(answer: unknown): Partial<KeeperView> | null {
 /* The server's build and this machine's turn to install it, as the leader's view names them; none when it names none. */
 const Build = z.object({ version: z.string(), tag: z.string(), digest: z.string(), nodeDigest: z.string(), updaterDigest: z.string(), commit: z.string() });
 const Follow = z.object({ build: Build.nullable().catch(null).default(null), go: z.object({ commit: z.string(), until: z.string(), leftMs: z.number().min(0) }).nullable().catch(null).default(null) });
+/* What one view confirms of the leader's schema: the count of its migrations and the digest of its build, both of it
+   or nothing (#2277). */
+function schemaIn(answer: unknown): { migrations: number; digest: string } | null {
+  const build = Follow.safeParse(answer).data?.build;
+  const migrations = viewIn(answer)?.copy?.migrations;
+  return build && typeof migrations === 'number' ? { migrations, digest: build.digest } : null;
+}
 const SignedShape = z.object({ payload: z.string(), signature: z.string() });
 const Renewed = z.object({ authorityPem: z.string(), role: z.enum(MACHINE_ROLES), certPem: z.string().nullable(), until: z.string().nullable(), view: z.unknown() });
 
@@ -747,11 +753,11 @@ export class WorkerKeeper {
     }
   }
 
-  /* What one view of the leader in reach confirms of its schema, both parts of it or nothing. */
-  private confirm(answer: unknown, build: LeaderBuild | null): void {
-    const migrations = viewIn(answer)?.copy?.migrations ?? null;
+  /* What one view of the leader in reach confirms of its schema, as that leader's. */
+  private confirm(answer: unknown): void {
+    const said = schemaIn(answer);
     const from = this.leader()?.machine;
-    this.confirmed = build && migrations !== null && from ? { from, migrations, digest: build.digest } : null;
+    this.confirmed = said && from ? { from, ...said } : null;
   }
 
   /* The leader's view, which alone also says what build the server runs and whether this machine may install it now. */
@@ -759,7 +765,7 @@ export class WorkerKeeper {
     this.mergeView(answer);
     const follow = Follow.safeParse(answer);
     if (follow.success) this.following.heard(follow.data.build, follow.data.go);
-    this.confirm(answer, follow.success ? follow.data.build : null);
+    this.confirm(answer);
     if (this.view) this.opts.onView?.(this.view);
     if ((this.opts.role ?? 'worker') === 'worker') void this.become();
     /* A keeper that keeps a copy needs the certificate that says so: with a worker's, no data machine opens its
