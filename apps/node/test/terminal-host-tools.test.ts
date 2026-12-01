@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NodeMessage } from '@hornhoof/protocol';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listenIn } from '../../../test-support/ports.mjs';
 import { until } from './terminal-host-helpers.js';
 import { cleanups, liveTerminal } from './terminal-host-live-helpers.js';
@@ -15,13 +15,17 @@ import { cleanups, liveTerminal } from './terminal-host-live-helpers.js';
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
+/* A node its owner started with MCP_TIMEOUT hands the program that limit, and its launch then names none: these tests are
+   of the node's own limit, whatever the machine that runs them was started with. */
+beforeEach(() => vi.stubEnv('MCP_TIMEOUT', ''));
+afterEach(() => vi.unstubAllEnvs());
 
 type Heard = { method: string; auth: string };
 const servers: Server[] = [];
 afterEach(() => servers.splice(0).forEach(server => server.close()));
 
 /* busy: a busy Hornhoof, which answers that call of a program connecting only once the test lets it. */
-async function hornhoof(busy: 'initialize' | 'tools/list' | null = null, refuseList = false): Promise<{ url: string; heard: Heard[]; waiting: () => number; answer: () => void }> {
+async function hornhoof(busy: 'server/discover' | 'initialize' | 'tools/list' | null = null, refuseList = false): Promise<{ url: string; heard: Heard[]; waiting: () => number; answer: () => void }> {
   const heard: Heard[] = [];
   const waiting: (() => void)[] = [];
   let holds = busy !== null;
@@ -159,6 +163,32 @@ describe("a program's connection to Hornhoof's tools", () => {
     await c.until(() => c.sent.some(m => m.type === 'job.program' && m.jobId === 'job-next' && m.state === 'thinking'));
     c.finish();
     expect(await c.on(next)).toMatchObject({ ok: true });
+  });
+
+  /* Claude Code 2.1.325 probes with server/discover and goes on to initialize whether the probe was answered or not (the
+     fixture claude-mcp-connect.jsonl). On a node that reaches Hornhoof through a slow relay it dropped the probe some 5 s
+     after it started, then connected with initialize: dropping the probe is not giving up on Hornhoof's tools. */
+  it('keeps the turn of a Claude Code that dropped its server/discover probe unanswered and then connected with initialize', async () => {
+    const up = await hornhoof('server/discover');
+    const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url }, connects: true });
+    const probe = new AbortController();
+    const probing = c.carry(() => fetch(c.host['bridge'].agent('receipt').mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: '{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover"}', signal: probe.signal }).then(() => 'answered', () => 'dropped'));
+    await until(() => up.waiting() === 1);
+    probe.abort();
+    expect(await probing).toBe('dropped');
+    /* Give the bridge a bounded while to hear the probe close, and the turn a look at the program's tools meanwhile. */
+    for (let turn = 0; turn < 1000 && !c.log.mock.calls.some(([line]) => String(line).includes('gave up')); turn++) await new Promise(resolve => setImmediate(resolve));
+    /* Before any wait without an end: a bridge that took the dropped probe for a client giving up fails here at once. */
+    expect(c.log).not.toHaveBeenCalledWith(expect.stringContaining('gave up'));
+    await c.pass(1000);
+    expect(await c.on(c.carry(() => connectsAsClaude(c)))).toBe('listed');
+    await c.until(() => c.sent.some(m => m.type === 'job.program' && m.state === 'thinking'));
+    expect(c.submitted).toEqual(['HANG']);
+    expect(c.log).not.toHaveBeenCalledWith(expect.stringContaining('gave up'));
+    up.answer();
+    c.finish();
+    expect(await c.on(c.running)).toMatchObject({ ok: true, result: 'Done.' });
+    expect(c.launch).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the turn that started a program until the program has its tools, so one that connects after its short turn still gets them', async () => {

@@ -213,14 +213,15 @@ declare module 'fastify' {
 
 /* The few routes that answer without a session. Over the link they say nothing a stranger could use to tell which
    company or which build is behind the name beyond what the page at / already shows. The health answer is 503 while the
-   app is off, so a check can tell it has not started. */
+   app is off, so a check can tell it has not started; one its keeper keeps off on purpose is well, and says why. */
 function publicRoutes(app: FastifyInstance, { config, db, mode }: Ctx): void {
   const { version, commit, migrations } = config;
   const build = pageBuild(config.webDist);
   app.get('/api/health', async (req, reply) => {
-    const ok = mode.current() !== 'off';
+    const off = mode.offWhy();
+    const ok = mode.current() !== 'off' || off !== null;
     if (!ok) reply.code(503);
-    return req.overLink ? { ok } : { ok, version, commit, mode: mode.current() };
+    return req.overLink ? { ok } : { ok, version, commit, mode: mode.current(), ...(off ? { off } : {}) };
   });
   app.get('/api/version', async req => {
     if (req.overLink) await requirePerson(req, db);

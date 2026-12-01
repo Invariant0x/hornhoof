@@ -53,39 +53,54 @@ export function stuckWords(card: StuckMergeCard): string {
   );
 }
 
-/* Screens ask again when a merge comes to hold the prune or stops holding it, and Operations hears once per merge. */
-export async function tellOfStuckMerges(ctx: Ctx, now: Date): Promise<void> {
-  const cards = await stuckMerges(ctx, now);
-  const state = cards.map(card => `${card.id} ${card.tries} ${card.error ?? ''}`).join();
+/* What this app last told each company's screens, and the merges Operations heard of. */
+function memoryOf(ctx: Ctx): { last: Map<string, string>; sent: Set<string> } {
   const last = told.get(ctx) ?? new Map<string, string>();
   told.set(ctx, last);
   const sent = alerted.get(ctx) ?? new Set<string>();
   alerted.set(ctx, sent);
+  return { last, sent };
+}
+
+/* A company's screens ask again only when what holds the prune is not what they heard last. */
+function tellScreens(ctx: Ctx, last: Map<string, string>, companyId: string, state: string): void {
+  if ((last.get(companyId) ?? '') === state) return;
+  last.set(companyId, state);
+  ctx.bus.publish(companyId, { type: 'requests', machines: true });
+}
+
+/* The company's Operations hears of each merge it was not told of yet, one turn each. */
+async function tellOperations(ctx: Ctx, companyId: string, cards: StuckMergeCard[], sent: Set<string>): Promise<void> {
+  const due = cards.filter(card => !sent.has(card.id));
+  if (!due.length) return;
+  const responder = await operationsResponder(ctx, companyId);
+  if (!responder) return;
+  for (const card of due) {
+    const prompt = stuckWords(card);
+    await onAgent(ctx, responder.id, () =>
+      insertTurn(ctx, {
+        companyId,
+        agentId: responder.id,
+        prompt,
+        createdBy: null,
+        message: { personId: null, text: prompt, notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.mergeHoldsPrune(card.label)) } },
+      }),
+    );
+    /* Told once its turn is in line: a pump that fails after that starts no second turn of it a minute later, as the
+       turn waits in line for the next pump. */
+    sent.add(card.id);
+    await pump(ctx, responder.id);
+  }
+}
+
+/* Screens ask again when a merge comes to hold the prune or stops holding it, and Operations hears once per merge. */
+export async function tellOfStuckMerges(ctx: Ctx, now: Date): Promise<void> {
+  const cards = await stuckMerges(ctx, now);
+  const state = cards.map(card => `${card.id} ${card.tries} ${card.error ?? ''}`).join();
+  const { last, sent } = memoryOf(ctx);
   for (const id of [...sent]) if (!cards.some(card => card.id === id)) sent.delete(id);
   for (const { id: companyId } of await ctx.db.select(idOnly(companies)).from(companies)) {
-    if ((last.get(companyId) ?? '') !== state) {
-      last.set(companyId, state);
-      ctx.bus.publish(companyId, { type: 'requests', machines: true });
-    }
-    const due = cards.filter(card => !sent.has(card.id));
-    if (!due.length) continue;
-    const responder = await operationsResponder(ctx, companyId);
-    if (!responder) continue;
-    for (const card of due) {
-      const prompt = stuckWords(card);
-      await onAgent(ctx, responder.id, () =>
-        insertTurn(ctx, {
-          companyId,
-          agentId: responder.id,
-          prompt,
-          createdBy: null,
-          message: { personId: null, text: prompt, notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.mergeHoldsPrune(card.label)) } },
-        }),
-      );
-      /* Told once its turn is in line: a pump that fails after that starts no second turn of it a minute later, as the
-         turn waits in line for the next pump. */
-      sent.add(card.id);
-      await pump(ctx, responder.id);
-    }
+    tellScreens(ctx, last, companyId, state);
+    await tellOperations(ctx, companyId, cards, sent);
   }
 }

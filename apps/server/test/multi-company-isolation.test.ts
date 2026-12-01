@@ -116,6 +116,15 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(refused.calls.some(c => c.startsWith('docker compose up'))).toBe(false);
   });
 
+  it('never takes a subnet of 192.168 for its own networks, where a wide block covers home networks', () => {
+    /* 10.0.0.0/8 and 172.16.0.0/12 are routed on the computer, as under a VPN, and its home network is one of 192.168. */
+    const computer = makeComputer(LAN_ADDR_A, [LAN_ROUTE_A, '10.0.0.0/8 dev wg0', '172.16.0.0/12 dev wg1'].join('\n'));
+    const refused = computer.runServer();
+    expect(refused.code, refused.out).toBe(1);
+    expect(refused.out).toContain('Free a part of 10.200.0.0 to 10.254.255.255 or 172.29.0.0 to 172.31.255.255, then run this command again.');
+    expect(refused.calls.some(c => c.startsWith('docker compose up'))).toBe(false);
+  });
+
   it('makes the networks of a server from before subnets again with the subnets they have, once, before it starts anything', () => {
     const machine = makeComputer(LAN_ADDR_B, LAN_ROUTE_B);
     mkdirSync(machine.folder(), { recursive: true });
@@ -313,6 +322,11 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(guide).toContain('HORNHOOF_SUBNET');
     expect(guide).toContain('hornhoof-ports');
     expect(guide).toContain('docker network ls');
+    /* The pools it suggests for Docker are valid settings and leave 192.168 to home networks. */
+    const example = /```json\n(.*default-address-pools.*)\n```/.exec(guide)?.[1] ?? '{}';
+    const pools = (JSON.parse(example) as { 'default-address-pools'?: { base: string; size: number }[] })['default-address-pools'] ?? [];
+    expect(pools.length).toBeGreaterThan(0);
+    for (const pool of pools) expect(cidrsOverlap(pool.base, '192.168.0.0/16'), pool.base).toBe(false);
   });
 
   it('matches interface and bridge names containing regex metacharacters as literal strings', () => {

@@ -107,17 +107,11 @@ const holdingOf = (key: string, group: number): string | undefined => {
   return entry?.key === key ? entry.lease : undefined;
 };
 
-/* The variables of the pieces each lease's check got, which a check nested in its slot shares: it runs on the same piece. */
-const piecesOf = new Map<string, Record<string, string>>();
-
-/* The pieces a check gets as its slot starts, or the ones its slot already has; drop ends those it made. */
+/* The pieces a check gets as its slot starts, its own: a check nested in a slot gets others, which go as it ends, so no
+   check's pieces go while it runs (#2242). */
 async function slotPieces(lease: string | undefined, input: Command, signal: AbortSignal): Promise<{ env?: Record<string, string>; drop(): Promise<void> }> {
-  const shared = lease ? piecesOf.get(lease) : undefined;
-  if (shared || !lease || !warm) return { ...(shared ? { env: shared } : {}), drop: async () => {} };
-  const piece = await warm.pieceFor(input.cwd, input.command, lease, signal);
-  if (!piece) return { drop: async () => {} };
-  piecesOf.set(lease, piece.env);
-  return { env: piece.env, drop: async () => { piecesOf.delete(lease); await piece.drop(); } };
+  const piece = lease && warm ? await warm.pieceFor(input.cwd, input.command, lease, signal) : null;
+  return piece ?? { drop: async () => {} };
 }
 
 /* The caller owns execution; the node owns cleanup. Closing a request is not evidence that its detached group ended. */
