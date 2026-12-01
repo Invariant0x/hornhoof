@@ -23,7 +23,7 @@ import { pruneCache } from '../src/test-cache.js';
 import { dependencyCacheKey, environmentCacheKey, harnessVersion, readTestEnvironment } from '../src/test-environment.js';
 import { type HarnessRemote } from '../src/test-harness.js';
 import { agentFs, ownFs } from '../src/agent-fs.js';
-import { ownDependencies, runTests, syncHarness, worktreeHarness, type Worktree } from '../src/tests.js';
+import { runTests, syncHarness, worktreeHarness, type Worktree } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 
 const roots: string[] = [];
@@ -492,17 +492,12 @@ describe("an agent's worktree", () => {
     expect(await leftOver(one)).toEqual([]);
   });
 
-  it("gives copies of the agent's own where the node runs as the agent's user, as it could change what it stores", async () => {
-    expect([ownDependencies({ owner: { uid: 1000, gid: 1000 } }, 1000), ownDependencies({ owner: { uid: 1000, gid: 1000 } }, 0), ownDependencies({ owner: { uid: 1000, gid: 1000 } }, undefined)]).toEqual([true, false, true]);
+  it("places nothing where the agent runs as the node's own user, who could change what the node stores", async () => {
     const f = await fixture(), one = machine(f, 'one', registry().remote('one'));
     const tree = { ...(await worktree(f, one)), owner: { uid: process.getuid!(), gid: process.getgid!() } };
-    expect(await worktreeHarness(tree, one)).toMatch(PLACED);
-    const ready = join(tree.checkout, 'node_modules', 'ready'), placed = await stat(ready);
-    expect(placed.nlink).toBe(1);
-    expect(placed.mode & 0o200).toBe(0o200);
-    await writeFile(ready, 'changed by the agent');
-    const part = await runTests(await productPart(f, one), one);
-    expect(part, part.log).toMatchObject({ ok: true, environmentReceipt: { dependencies: { hit: true } } });
+    await expect(worktreeHarness(tree, one)).rejects.toThrow(/isolation_missing/);
+    await expect(lstat(join(tree.checkout, 'node_modules'))).rejects.toThrow(/ENOENT/);
+    expect(await installed(f)).toBe(0);
   });
 
   it('leaves npm run deps nothing to install in a worktree that took them by links', async () => {
