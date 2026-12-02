@@ -449,7 +449,7 @@ case "$1" in
     case "${!#}" in
       front-*)
         target=${!#}
-        awk -F'|' -v p="${target#front-}" '$1 == p { print $1, $3; found = 1 } END { exit !found }' "$PORTS/fronts" 2> /dev/null
+        awk -F'|' -v p="${target#front-}" -v fmt="${3:-}" '$1 == p { print $1 (fmt ~ /NetworkSettings/ ? " " $3 : ""); found = 1 } END { exit !found }' "$PORTS/fronts" 2> /dev/null
         exit $? ;;
     esac
     case "${3:-}" in
@@ -515,6 +515,10 @@ case "$1" in
       exit 0
     fi
     if [ "${3:-}" = '{{.State.Running}}' ]; then if stopped "${!#}"; then echo false; else echo true; fi; exit 0; fi
+    if [ "${3:-}" = '{{if .State.Running}}{{.Image}}{{end}}' ] && [ "${!#}" = nodecid ]; then
+      if ! stopped nodecid; then id_of "${STUB_NODE_RUNNING:-}"; fi
+      exit 0
+    fi
     # STUB_NODE_IMAGES words are "name=image", the image a node was started from.
     if [ "${3:-}" = '{{.Config.Image}}' ]; then for n in ${STUB_NODE_IMAGES:-}; do [ "${n%%=*}" = "${!#}" ] && echo "${n#*=}"; done; exit 0; fi
     case "$*" in
@@ -564,6 +568,12 @@ case "$1" in
     fi
     # STUB_SERVERS and STUB_CORES words are "project:folder:port", the Hornhoof cores anyone on this computer runs.
     case "$*" in
+      *com.docker.compose.service=db*)
+        for company in ${STUB_DATA_COMPANIES:-}; do
+          project=${company%%=*}
+          case " $* " in *" label=com.docker.compose.project=$project "*) echo "db-$project" ;; esac
+        done
+        exit 0 ;;
       *com.docker.compose.service=front*)
         # As Docker's publish filter reads the container's port, 8080 in every front, so it tells no front from another.
         case "$*" in *publish=8080*) ;; *publish=*) exit 0 ;; esac
@@ -760,6 +770,14 @@ case "$1" in
     WORD=--take-over; if has "$@"; then take_over_helper "$@"; fi ;;
   exec)
     case "${2:-}" in
+      db-*)
+        for company in ${STUB_DATA_COMPANIES:-}; do
+          if [ "${company%%=*}" = "${2#db-}" ] && [ "${3:-}" = psql ]; then
+            printf '%s\n' "${company#*=}"
+            exit 0
+          fi
+        done
+        exit 1 ;;
       updater-*)
         want_proj=${2#updater-}
         for s in ${STUB_SERVERS:-} ${STUB_CORES:-}; do
