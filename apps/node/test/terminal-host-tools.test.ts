@@ -347,7 +347,7 @@ describe("a program's connection to Hornhoof's tools", () => {
       return idleBase.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m ${shown}\n`);
     };
     let panel = false;
-    let listed = false;
+    let panelStatus = 'initializing...';
     let working = false;
     let input = '';
     let transit = 0;
@@ -355,6 +355,13 @@ describe("a program's connection to Hornhoof's tools", () => {
     const submitted: string[] = [];
     const panelEscapes: number[] = [];
     const mainId = 'agy-mcp-1519';
+    const stop = new AbortController();
+    let abortListeners = 0;
+    const origAdd = stop.signal.addEventListener.bind(stop.signal);
+    vi.spyOn(stop.signal, 'addEventListener').mockImplementation(((type: string, ...rest: [EventListenerOrEventListenerObject, (boolean | AddEventListenerOptions)?]) => {
+      if (type === 'abort') abortListeners++;
+      return origAdd(type, ...rest);
+    }) as typeof stop.signal.addEventListener);
     const tmux = new Tmux({ env: { HOME: home } });
     vi.spyOn(tmux, 'run').mockResolvedValue('120 40');
     vi.spyOn(tmux, 'scratch').mockReturnValue(home);
@@ -365,7 +372,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     vi.spyOn(tmux, 'launch').mockResolvedValue();
     vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
       const raw = panel
-        ? `\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[90m${listed ? 'connected (2 tools)' : 'initializing...'}\x1b[39m\n\n  \x1b[90mesc to close\x1b[39m`
+        ? `\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[90m${panelStatus}\x1b[39m\n\n  \x1b[90mesc to close\x1b[39m`
         : working ? busyBase : promptScreen(input);
       return styled ? raw : raw.replace(/\x1b\[[0-9;]*m/g, '');
     });
@@ -379,11 +386,13 @@ describe("a program's connection to Hornhoof's tools", () => {
     await host.start();
     const mcpConnect = async () => {
       const mcpUrl = host['bridge'].agent('agy-mcp').mcpUrl;
-      for (const [id, method] of [[1, 'initialize'], [2, 'tools/list']] as const) {
-        const res = await fetch(mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify({ jsonrpc: '2.0', id, method }) });
-        await res.json();
-      }
-      listed = true;
+      const init = await fetch(mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }) });
+      await init.json();
+      panelStatus = 'connected';
+      await new Promise<void>(resolve => setTimeout(resolve, 1000));
+      const list = await fetch(mcpUrl, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) });
+      await list.json();
+      panelStatus = 'connected (2 tools)';
     };
     vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...pressed) => {
       if (pressed[0] === '-l') {
@@ -424,13 +433,16 @@ describe("a program's connection to Hornhoof's tools", () => {
     let settled = false;
     const running = host.run({
       key: 'agy-mcp', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
-      input: { jobId: 'job-agy-mcp', prompt: 'Deliver after slow MCP init', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 0 },
+      input: { jobId: 'job-agy-mcp', prompt: 'Deliver after slow MCP init', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 0, signal: stop.signal },
     });
     void running.then(() => { settled = true; }, () => { settled = true; });
     cleanups.push(async () => {
+      stop.abort();
       up.answer();
+      await connecting?.catch(() => {});
       await onClock(running, clocked);
       await host.stop();
+      vi.useRealTimers();
       rmSync(home, { recursive: true, force: true });
     });
 
@@ -441,10 +453,12 @@ describe("a program's connection to Hornhoof's tools", () => {
     expect(panel).toBe(true);
     expect(panelEscapes).toEqual([]);
     expect(submitted).toEqual([]);
+    expect(abortListeners).toBeLessThanOrEqual(4);
 
-    transit++;
     up.answer();
-    await connecting!.finally(() => { transit--; });
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(1000);
+    await connecting!;
     const result = await onClock(running, clocked);
     expect(result).toMatchObject({ ok: true, sessionId: mainId, result: 'MCP ready.' });
     expect(submitted).toEqual(['Deliver after slow MCP init']);
@@ -458,7 +472,9 @@ describe("a program's connection to Hornhoof's tools", () => {
     mkdirSync(workDir, { recursive: true });
     const idleBase = readFileSync(new URL('./fixtures/agy-tui/screen-idle.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
     let panel = false;
+    let panelState = 'initializing...';
     let input = '';
+    const historyAbove = `${'Earlier message mentioning initializing...\n'.repeat(30)}\n`;
     const tmux = new Tmux({ env: { HOME: home } });
     vi.spyOn(tmux, 'run').mockResolvedValue('120 40');
     vi.spyOn(tmux, 'scratch').mockReturnValue(home);
@@ -469,7 +485,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     vi.spyOn(tmux, 'launch').mockResolvedValue();
     vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
       const raw = panel
-        ? '\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[2minitializing...\x1b[22m\n\n  \x1b[90mesc to close\x1b[39m'
+        ? `${historyAbove}\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[2m${panelState}\x1b[22m\n\n  \x1b[90mesc to close\x1b[39m`
         : idleBase.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m${input ? ` ${input}` : ''}\n`);
       return styled ? raw : raw.replace(/\x1b\[[0-9;]*m/g, '');
     });
@@ -492,6 +508,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     await host.start();
     cleanups.push(async () => {
       await host.stop();
+      vi.useRealTimers();
       rmSync(home, { recursive: true, force: true });
     });
     const running = host.run({
@@ -504,5 +521,15 @@ describe("a program's connection to Hornhoof's tools", () => {
     const result = await onClock(running);
     expect(result).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools', text: expect.stringContaining('25 s') } });
     expect(panel).toBe(false);
+
+    /* Stale chat history mentioning initializing above a failed MCP panel does not extend the 15 s list budget to 120 s. */
+    panelState = 'disconnected';
+    const failedPanel = host.run({
+      key: 'agy-mcp-disconnected', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+      input: { jobId: 'job-agy-disconnected', prompt: 'Should fail in 15 s', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 0 },
+    });
+    await untilOnClock(() => panel);
+    for (let second = 0; second < 16; second++) await vi.advanceTimersByTimeAsync(1000);
+    expect(await onClock(failedPanel)).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools', text: expect.stringContaining('15 s') } });
   });
 });

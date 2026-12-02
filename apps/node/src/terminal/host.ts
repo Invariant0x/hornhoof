@@ -359,7 +359,7 @@ async function launchHash({ program, bin, input, version = noVersion }: TermJob,
 function startedState({ program, home, input }: TermJob, spec: LaunchSpec): Partial<Agent> {
   const namesLater = (program.kind === 'kimi' || program.kind === 'antigravity') && !input.sessionId;
   return {
-    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), started: deferred<void>(), fresh: false, agyBanner: undefined,
+    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), started: deferred<void>(), fresh: false, busy: false, agyBanner: undefined,
     oldLogs: program.kind === 'codex' && !spec.sessionId ? rolloutFiles(home) : null,
     keep: namesLater ? (input.context ?? null) : null,
     contextSize: program.kind === 'kimi' ? kimiWindow(home, input.model) : null,
@@ -391,8 +391,13 @@ const agyWaits = (screen: string): boolean => READY.antigravity(screen) && atEmp
 const agyAtPrompt = (screen: string): boolean => READY.antigravity(screen) && inputOf('antigravity', screen) !== null;
 /* agy shows /mcp typed on its input line, and nothing after it but dim or muted suggestions, wherever it lists its commands. */
 const mcpTyped = (screen: string): boolean => inputOf('antigravity', screen) === '/mcp' || /^[ \t]*>[ \t]?\/mcp[ \t]*$/m.test(withoutDim(screen));
-/* agy's MCP panel is open and still connecting or initializing a server. */
-const mcpInitializing = (screen: string): boolean => !READY.antigravity(screen) && /\b(?:initializing|connecting)\b/i.test(stripEscapes(screen));
+/* agy's MCP panel is open and still connecting or initializing a server in its active view. */
+function mcpPanelSlice(screen: string): string {
+  const plain = stripEscapes(screen).trimEnd();
+  const header = [...plain.matchAll(/^.*\bmcp\b.*$/gim)].at(-1);
+  return header ? plain.slice(header.index!) : plain.split('\n').slice(-12).join('\n');
+}
+const mcpInitializing = (screen: string): boolean => !READY.antigravity(screen) && /\b(?:initializing|connecting)\b/i.test(mcpPanelSlice(screen));
 const mcpStartLimit = (timeoutMs: number): number => (timeoutMs > 0 ? Math.min(MCP_START_MS, timeoutMs) : MCP_START_MS);
 /* What the node waits for agy to do with its MCP panel, in order: wait at its empty prompt, show the command typed, list
    Hornhoof's tools in the panel, wait at its empty prompt again once the panel closes. A turn says where agy stopped. */
@@ -920,18 +925,20 @@ export class TerminalHost {
 
   private async waitPanelListed(a: Agent, key: string, listMs: number, startMs: number, signal?: AbortSignal): Promise<number | null> {
     const start = Date.now();
+    let deadline = start + listMs;
     const listed = this.bridge.listed(key, Math.max(listMs, startMs), a.startedAt);
+    const aborted = stopped(signal);
     for (;;) {
       if (this.bridge.listedSince(key, a.startedAt)) return null;
-      const budget = await this.activePanelBudget(a, listMs, startMs);
-      if (signal?.aborted || Date.now() - start >= budget || !(await this.opts.tmux.alive(a.name))) return Math.round(budget / 1000);
-      await Promise.race([listed, stopped(signal), sleep(this.pollMs)]);
+      deadline = await this.nextPanelDeadline(a, start, deadline, listMs, startMs);
+      if (signal?.aborted || Date.now() >= deadline || !(await this.opts.tmux.alive(a.name))) return Math.round((deadline - start) / 1000);
+      await Promise.race([listed, aborted, sleep(this.pollMs)]);
     }
   }
 
-  private async activePanelBudget(a: Agent, listMs: number, startMs: number): Promise<number> {
-    if (listMs >= startMs) return listMs;
-    return mcpInitializing(await this.opts.tmux.screen(a.name, 0, true)) ? startMs : listMs;
+  private async nextPanelDeadline(a: Agent, start: number, deadline: number, listMs: number, startMs: number): Promise<number> {
+    if (listMs >= startMs || !mcpInitializing(await this.opts.tmux.screen(a.name, 0, true))) return deadline;
+    return Math.min(start + startMs, Math.max(deadline, Date.now() + listMs));
   }
 
   /* Whether agy's screen as it is now, with its styles, shows what is asked within toolsMs, then waits settleMs; false once
@@ -997,7 +1004,10 @@ export class TerminalHost {
   }
 
   private async agyTurnStillBlocks(a: Agent): Promise<boolean> {
-    if (!(await this.opts.tmux.alive(a.name))) return false;
+    if (!(await this.opts.tmux.alive(a.name))) {
+      a.busy = false;
+      return false;
+    }
     return !this.releaseUnboundAgy(a, await this.opts.tmux.screen(a.name, 0, true));
   }
 
@@ -1258,7 +1268,8 @@ export class TerminalHost {
     this.drain(a);
     if (job.input.signal?.aborted) return false;
     if (this.operator?.inheritSource(a.key, job.operatorSourceDelivery) || this.agyReceiptTaken(a)) return true;
-    return agyAtPrompt(screen) && (await this.inputCleared(a, job, inputOf('antigravity', screen)!)) && this.submitAgyAssignment(a, job, prompt);
+    if (!(agyAtPrompt(screen) && (await this.inputCleared(a, job, inputOf('antigravity', screen)!)))) return false;
+    return !agyBanner(screen) && this.submitAgyAssignment(a, job, prompt);
   }
 
   private async submitAgyAssignment(a: Agent, job: TermJob, prompt: string): Promise<boolean> {
@@ -2095,7 +2106,7 @@ export class TerminalHost {
   }
 
   private async agyBannerUp(a: Agent): Promise<boolean> {
-    if (a.busy) return false;
+    if ((a.busy && !a.restarting) || this.stillTyping(a)) return false;
     return this.inputLane(a, async () => {
       const screen = await this.opts.tmux.screen(a.name, 0, true);
       const banner = READY.antigravity(screen) && inputOf('antigravity', screen) === '' ? agyBanner(screen) : null;

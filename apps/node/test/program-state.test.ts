@@ -161,6 +161,10 @@ describe('independent completion after a lost end', () => {
       .replace('1.4.12', '1.5.19')
       .replace(/\x1b\[94m>\x1b\[39m\n/, '\x1b[94m>\x1b[39m \x1b[90mAuto mode: edits & safe commands auto-approved\x1b[39m\n  \x1b[90m(shift+tab to cycle)\x1b[39m\n');
     expect(idleScreen('antigravity', wrappedDone1519)).toBe(true);
+    const sharedSpaceDone1519 = agy('done.ansi')
+      .replace('1.4.12', '1.5.19')
+      .replace(/\x1b\[94m>\x1b\[39m\n/, '\x1b[94m>\x1b[90m Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m\n');
+    expect(idleScreen('antigravity', sharedSpaceDone1519)).toBe(true);
     const withBanner = done1519.replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, '\n  \x1b[90m│\x1b[39m Auto is now the default agent mode\n  \x1b[90m│\x1b[39m \x1b[90mesc to dismiss\x1b[39m\n');
     expect(idleScreen('antigravity', withBanner)).toBe(false);
   });
@@ -205,7 +209,9 @@ it('keeps an unanswered Antigravity prompt and an unfamiliar placeholder open', 
   const unanswered = '> A new unanswered prompt.\n\n' + footer;
   expect(atEmptyPrompt('antigravity', unanswered)).toBe(true);
   expect(idleScreen('antigravity', unanswered)).toBe(false);
-  expect(idleScreen('antigravity', done.replace(/>\x1b\[39m\n/, '>\x1b[2mType here\x1b[22m\n'))).toBe(false);
+  const dimPlaceholder = done.replace(/>\x1b\[39m\n/, '>\x1b[2mType here\x1b[22m\n');
+  expect(atEmptyPrompt('antigravity', dimPlaceholder)).toBe(true);
+  expect(idleScreen('antigravity', dimPlaceholder)).toBe(false);
 });
 
 it('keeps a completed-looking Claude screen with an unfamiliar dim prefix before its input open', () => {

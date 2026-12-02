@@ -764,38 +764,85 @@ describe('Antigravity subagent conversations', () => {
     expect(escapes).toHaveLength(3);
   });
 
-  it('never presses Escape or erases a person draft when Antigravity 1.5.19 shows a banner above typed words', async () => {
+  it('never presses Escape over an unkept person draft, dismisses the banner once kept, and dismisses banners after an unbound pane died', async () => {
     vi.useFakeTimers();
     const home = mkdtempSync(join(tmpdir(), 'hh-agy-draft-'));
     folders.push(home);
     const workDir = join(home, 'work');
     mkdirSync(workDir);
     const idleBase = readFileSync(new URL('./fixtures/agy-tui/screen-idle.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
-    const draftScreen = idleBase
-      .replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, '\n  \x1b[90m│\x1b[39m Introducing Gemini 4 Neon\n  \x1b[90m│\x1b[39m \x1b[90mesc to dismiss\x1b[39m\n')
-      .replace(/\x1b\[94m>\x1b\[39m\n/, '\x1b[94m>\x1b[39m Unsent operator draft\n');
+    const busyBase = readFileSync(new URL('./fixtures/agy-tui/screen-busy.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    let bannerUp = true;
+    let typed = 'Unsent operator draft';
+    let working = false;
+    const sent: NodeMessage[] = [];
+    const events: string[] = [];
+    const mainId = 'draft-session';
+    const transcript = agyTranscript(home, mainId)!;
+    mkdirSync(join(transcript, '..'), { recursive: true });
+    writeFileSync(transcript, '');
     const tmux = standInTmux(home);
-    const stop = new AbortController();
     const host = new TerminalHost({
-      tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
-      pollMs: 50, lookMs: 50, readyMs: 500, toolsMs: 500, keptWaitMs: 200,
+      tmux, hornhoof: 'http://127.0.0.1:9', send: frame => { sent.push(frame); }, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
+      pollMs: 50, lookMs: 50, readyMs: 2000, toolsMs: 1000, keptWaitMs: 200, typingQuietMs: 500,
     });
     stops.push(() => host.stop());
-    vi.spyOn(tmux, 'launch').mockResolvedValue();
-    vi.spyOn(tmux, 'alive').mockResolvedValue(true);
-    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) =>
-      styled ? draftScreen : draftScreen.replace(/\x1b\[[0-9;]*m/g, ''));
-    const paste = vi.spyOn(tmux, 'paste').mockResolvedValue();
-    const keys = vi.spyOn(tmux, 'keys').mockResolvedValue();
+    /* Stale unbound busy state from a dead pane must not block banner dismissal on the fresh launch. */
+    const prior = host['agent']('worker');
+    prior.busy = true;
+    let alive = false;
+    vi.spyOn(tmux, 'launch').mockImplementation(async () => {
+      alive = true;
+    });
+    vi.spyOn(tmux, 'alive').mockImplementation(async () => alive);
+    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
+      if (working) return styled ? busyBase : busyBase.replace(/\x1b\[[0-9;]*m/g, '');
+      const withInput = idleBase.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m${typed ? ` ${typed}` : ''}\n`);
+      const full = bannerUp
+        ? withInput.replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, '\n  \x1b[90m│\x1b[39m Introducing Gemini 4 Neon\n  \x1b[90m│\x1b[39m \x1b[90mesc to dismiss\x1b[39m\n')
+        : withInput;
+      return styled ? full : full.replace(/\x1b\[[0-9;]*m/g, '');
+    });
+    const paste = vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => {
+      events.push(`paste:${text}:${bannerUp ? 'banner' : 'clean'}`);
+      typed += text;
+    });
+    const keys = vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...pressed) => {
+      for (const key of pressed) {
+        if (key === 'Escape') {
+          events.push(`esc:${typed ? 'draft' : 'empty'}`);
+          if (!typed) bannerUp = false;
+        } else if (key === 'C-u' || key === 'C-k' || key === 'BSpace') {
+          typed = '';
+        } else if (key === 'Enter' && typed) {
+          const prompt = typed;
+          typed = '';
+          working = true;
+          events.push(`enter:${prompt}:${bannerUp ? 'banner' : 'clean'}`);
+          await host['hook']('worker', 'invocation', { conversationId: mainId, invocationNum: 0, lastUserInput: prompt });
+          appendFileSync(transcript, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 1, status: 'DONE', content: 'After draft.' }) + '\n');
+          working = false;
+          await host['hook']('worker', 'stop', { conversationId: mainId, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
+        }
+      }
+    });
 
     const running = host.run({
       key: 'worker', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
-      input: { jobId: 'turn-draft', prompt: 'Assignment', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: null, timeoutMs: 5000, signal: stop.signal },
+      input: { jobId: 'turn-draft', prompt: 'Assignment', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: null, timeoutMs: 5000 },
     });
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(1200);
     expect(paste).not.toHaveBeenCalled();
     expect(keys).not.toHaveBeenCalled();
-    stop.abort();
-    expect(await untilSettled(running)).toMatchObject({ ok: false, error: 'cancelled' });
+    const left = sent.find((m): m is Extract<NodeMessage, { type: 'agent.input_left' }> => m.type === 'agent.input_left');
+    expect(left).toMatchObject({ text: 'Unsent operator draft' });
+
+    /* While a person is still typing on an empty box, Escape also waits until typingQuietMs elapses. */
+    prior.typedAt = Date.now();
+    host.inputKept({ type: 'agent.input_kept', agentKey: 'worker', ref: left!.ref });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(events).not.toContain('esc:empty');
+    expect(await untilSettled(running)).toMatchObject({ ok: true, result: 'After draft.' });
+    expect(events).toEqual(['esc:empty', 'paste:Assignment:clean', 'enter:Assignment:clean']);
   });
 });

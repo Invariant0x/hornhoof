@@ -221,8 +221,36 @@ describe('a terminal program at its prompt with nothing typed', () => {
 
     /* Dim placeholders and plain first-launch banners are recognized, while selected, highlighted or bold tokens stay. */
     expect(inputOf('antigravity', withPrompt(clean1519, '\x1b[2mAsk anything\x1b[22m'))).toBe('');
+    expect(inputOf('antigravity', clean1519.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[90m ${modeText}\x1b[39m\n`))).toBe('');
+    expect(inputOf('antigravity', clean1519.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[90m> ${modeText}\x1b[39m\n`))).toBe('');
+    expect(inputOf('antigravity', clean1519.replace(/\x1b\[94m>\x1b\[39m\n/, '\x1b[94m>\x1b[2mAsk anything\x1b[22m\n'))).toBe('');
+    expect(inputOf('antigravity', withPrompt(clean1519, `\x1b[38:5:245m${modeText}\x1b[39m`))).toBe('');
+    expect(inputOf('antigravity', withPrompt(clean1519, `\x1b[38:2::110:118:129m${modeText}\x1b[39m`))).toBe('');
     expect(inputOf('antigravity', withPrompt(clean1519, '\x1b[90;7mselected\x1b[27;m \x1b[90;48;5;236mpasted\x1b[49;39m \x1b[1;32m@a.ts\x1b[22;39m'))).toBe('selected pasted @a.ts');
     expect(atEmptyPrompt('antigravity', withBanner(clean1519, '  Introducing Gemini 4 Neon · esc to dismiss'))).toBe(false);
+
+    /* Carried tmux SGR across wrapped tinted hints, explicit theme drafts, slash dropdowns, and blockquote/scrolled prose. */
+    const carriedTinted = clean1519
+      .replaceAll('\x1b[90m', '')
+      .replace('? for shortcuts\x1b[39m', '? for shortcuts')
+      .replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>${tintedMuted} Auto mode: edits & safe commands\n  (shift+tab to cycle)\n`);
+    expect(atEmptyPrompt('antigravity', carriedTinted)).toBe(true);
+
+    const solarizedBase = clean1519.replaceAll('\x1b[90m', '\x1b[38;2;88;110;117m');
+    expect(inputOf('antigravity', withPrompt(solarizedBase, '\x1b[38;2;131;148;150mSolarized draft\x1b[39m'))).toBe('Solarized draft');
+    expect(inputOf('antigravity', withPrompt(solarizedBase, '\x1b[38;2;101;123;131mLight draft\x1b[39m'))).toBe('Light draft');
+
+    const slashDropdown = (base: string, line: string) =>
+      withPrompt(base, line).replace('? for shortcuts\x1b[39m', '\x1b[38;2;248;248;242m/mcp\x1b[39m  Manage MCP servers');
+    expect(inputOf('antigravity', slashDropdown(clean1519, '\x1b[38;2;248;248;242m/deploy\x1b[39m'))).toBe('/deploy');
+    expect(inputOf('antigravity', slashDropdown(clean1519.replaceAll('\x1b[90m', tintedMuted), `/mcp${tintedMuted} (add, remove, list)\x1b[39m`))).toBe('/mcp');
+
+    const blockquoteProse = done1519.replace('  BANANA', '  │ Note: press esc to dismiss');
+    const tinyBoxProse = done1519.replace('  BANANA', '  ╭────────────────╮\n  │ esc to dismiss │\n  ╰────────────────╯');
+    const scrolledProse = done1519.slice(done1519.indexOf('  BANANA')).replace('  BANANA', '  In 1.5.19 the startup card shows esc to dismiss');
+    expect(atEmptyPrompt('antigravity', blockquoteProse)).toBe(true);
+    expect(atEmptyPrompt('antigravity', tinyBoxProse)).toBe(true);
+    expect(atEmptyPrompt('antigravity', scrolledProse)).toBe(true);
   });
 
   it('is not so on a screen with no prompt yet', () => {
