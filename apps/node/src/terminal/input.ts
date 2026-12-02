@@ -32,14 +32,147 @@ function boxedInput(screen: string): string | null {
   return rows.join('\n').trim();
 }
 
+const AGY_RULE = '[ \\t]*(?:\\x1b\\[[0-9;]*m)*[─━═]{2,}(?:\\x1b\\[[0-9;]*m)*[ \\t]*';
+const AGY_BOX = new RegExp(`^${AGY_RULE}\\n[ \\t]*(?:\\x1b\\[[0-9;]*m)*>(?:\\x1b\\[[0-9;]*m)*[ \\t]?([\\s\\S]*?)(?=\\n${AGY_RULE}$)`, 'gm');
+const CARD_ROW = /^[ \t]*(?:[╭┌┏╔][─━═]+[╮┐┓╗]?|[│┃▌▏║][^│┃▌▏║┬┴┼]*[│┃▌▏║]?)[ \t]*$/;
+
+type HintStyle = { dim: boolean; muted: boolean; fg: string | null; bold: boolean; reverse: boolean; bg: boolean };
+
+const emptyHintStyle = (): HintStyle => ({ dim: false, muted: false, fg: null, bold: false, reverse: false, bg: false });
+
+function keepSgr(screen: string): string {
+  return screen.split(/(\x1b\[[0-9;]*m)/).map((part, i) => (i % 2 ? part : stripEscapes(part))).join('');
+}
+
+function mutedPalette(nums: number[], index: number): { skip: number; fg: string; muted: boolean } {
+  const color = nums[index + 2] ?? -1;
+  return { skip: 2, fg: `5:${color}`, muted: color === 8 || (color >= 238 && color <= 251) };
+}
+
+function mutedRgb(nums: number[], index: number): { skip: number; fg: string; muted: boolean } {
+  const [r = 0, g = 0, b = 0] = nums.slice(index + 2, index + 5);
+  const high = Math.max(r, g, b);
+  return { skip: 4, fg: `2:${r}:${g}:${b}`, muted: high - Math.min(r, g, b) <= 50 && high >= 60 && high <= 185 };
+}
+
+function extendedColor(nums: number[], index: number): { skip: number; fg: string | null; muted: boolean } {
+  if (nums[index + 1] === 5) return mutedPalette(nums, index);
+  if (nums[index + 1] === 2) return mutedRgb(nums, index);
+  return { skip: 0, fg: null, muted: false };
+}
+
+function applyForegroundSgr(style: HintStyle, code: number): void {
+  if (code === 39) Object.assign(style, { fg: null, muted: false });
+  else if (code === 90) Object.assign(style, { fg: '90', muted: true });
+  else if ((code >= 30 && code <= 37) || (code >= 91 && code <= 97)) Object.assign(style, { fg: String(code), muted: false });
+}
+
+const SIMPLE_FLAGS: Record<number, Partial<HintStyle>> = {
+  1: { bold: true }, 2: { dim: true }, 7: { reverse: true },
+  22: { bold: false, dim: false }, 27: { reverse: false }, 49: { bg: false },
+};
+
+function applySimpleSgr(style: HintStyle, code: number): void {
+  if (code === 0) Object.assign(style, emptyHintStyle());
+  else if (SIMPLE_FLAGS[code]) Object.assign(style, SIMPLE_FLAGS[code]);
+  else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) style.bg = true;
+  else applyForegroundSgr(style, code);
+}
+
+function advanceExtendedSgr(nums: number[], index: number, code: number, style: HintStyle): number {
+  const ext = extendedColor(nums, index);
+  if (code === 38) Object.assign(style, { fg: ext.fg, muted: ext.muted });
+  if (code === 48) style.bg = true;
+  return ext.skip;
+}
+
+function advanceHintStyle(codes: string, style: HintStyle): void {
+  const nums = (codes || '0').split(';').map(part => Number(part || '0'));
+  for (let i = 0; i < nums.length; i++) {
+    const code = nums[i]!;
+    if (code === 38 || code === 48 || code === 58) i += advanceExtendedSgr(nums, i, code, style);
+    else applySimpleSgr(style, code);
+  }
+}
+
+/* Reads the foreground color of Antigravity's footer label right below the closing rule, which uses the theme's Muted style. */
+function footerMutedFg(below: string): string | null {
+  const style = emptyHintStyle();
+  let line = 0;
+  for (const part of below.split(/(\x1b\[[0-9;]*m|\n)/)) {
+    if (part === '\n') line++;
+    else if (part.startsWith('\x1b[')) advanceHintStyle(part.slice(2, -1), style);
+    else if (line === 2 && part.trim()) return style.fg;
+    if (line > 2) break;
+  }
+  return null;
+}
+
+function isMutedHint(s: HintStyle, mutedFg: string | null): boolean {
+  const muted = s.muted || (mutedFg !== null && s.fg === mutedFg);
+  return muted && !s.bold && !s.reverse && !s.bg;
+}
+
+/* Antigravity 1.5.19 renders its mode placeholder and argument hints in Muted foreground rather than SGR 2 dim weight. */
+function withoutAgyHint(text: string, mutedFg: string | null, keepDim = false): string {
+  const style = emptyHintStyle();
+  return text.split(/(\x1b\[[0-9;]*m)/).map(part => {
+    const codes = part.match(/^\x1b\[([0-9;]*)m$/);
+    if (!codes) return (!keepDim && style.dim) || isMutedHint(style, mutedFg) ? part.replace(/[^\n]/g, '') : part;
+    advanceHintStyle(codes[1]!, style);
+    return '';
+  }).join('');
+}
+
+function agyBox(screen: string): { cleaned: string; box: RegExpExecArray; below: string; mutedFg: string | null } | null {
+  const cleaned = keepSgr(screen);
+  const box = [...cleaned.matchAll(AGY_BOX)].at(-1);
+  if (!box) return null;
+  const below = cleaned.slice(box.index! + box[0].length);
+  return { cleaned, box, below, mutedFg: footerMutedFg(below) };
+}
+
+/* Strips only Muted foreground inside Antigravity's current prompt box, leaving SGR 2 placeholders visible to completion checks. */
+export function withoutAgyMutedPrompt(screen: string): string {
+  const found = agyBox(screen);
+  if (!found) return screen;
+  const { cleaned, box, below, mutedFg } = found;
+  const kept = withoutAgyHint(box[1]!, mutedFg, true);
+  const start = box.index! + box[0].length - box[1]!.length;
+  return cleaned.slice(0, start) + (kept.trim() ? kept : '') + below;
+}
+
+function borderedBanner(rows: string[]): string | null {
+  let start = rows.length;
+  while (start > 0 && CARD_ROW.test(rows[start - 1]!)) start--;
+  const card = rows.slice(start);
+  return card.length && /\besc to dismiss[ \t│┃▌▏║]*$/i.test(card.at(-1)!) ? card.join('\n').trim() : null;
+}
+
+function plainStartupBanner(above: string): string | null {
+  if (/^[ \t]*> \S/m.test(above)) return null;
+  const block = above.split(/\n[ \t]*\n/).at(-1)?.trim() ?? '';
+  const last = block.split('\n').at(-1) ?? '';
+  return !/^[ \t]*>/.test(last) && /(?:^|[\s(·•-])esc to dismiss\)?[ \t]*$/i.test(last) ? block : null;
+}
+
+/* A startup card standing right above Antigravity's input box that asks for Escape to dismiss it. */
+export function agyBanner(screen: string): string | null {
+  const found = agyBox(screen);
+  if (!found) return null;
+  const above = stripEscapes(found.cleaned.slice(0, found.box.index!))
+    .trimEnd()
+    .replace(/(?:^|\n)[ \t]*[╰└┗╚][─━═]+[╯┘┛╝][ \t]*$/, '')
+    .trimEnd();
+  return borderedBanner(above.split('\n')) ?? plainStartupBanner(above);
+}
+
 /* The closing rule belongs to the next box too when history puts two boxes together. */
 export function agyPrompt(screen: string): { input: string; footer: string } | null {
-  screen = withoutDim(screen);
-  const boxes = [...screen.matchAll(/^[ \t]*[─━═]{2,}[ \t]*\n[ \t]*>[ \t]?([\s\S]*?)(?=\n[ \t]*[─━═]{2,}[ \t]*$)/gm)];
-  const box = boxes.at(-1);
-  if (!box) return null;
-  const footer = screen.slice(box.index! + box[0].length).split('\n')[2] ?? '';
-  return { input: box[1]!.trim(), footer: footer.trim() };
+  const found = agyBox(screen);
+  if (!found) return null;
+  const footer = withoutDim(found.below).split('\n')[2] ?? '';
+  return { input: withoutAgyHint(found.box[1]!, found.mutedFg).trim(), footer: footer.trim() };
 }
 
 function promptedInput(kind: 'claude' | 'codex', screen: string, shown: string): string | null {
@@ -85,5 +218,5 @@ export function inputOf(kind: TermProgram['kind'], screen: string): string | nul
 
 /* The program waits at its prompt with nothing typed. */
 export function atEmptyPrompt(kind: TermProgram['kind'], screen: string): boolean {
-  return inputOf(kind, screen) === '';
+  return (kind !== 'antigravity' || !agyBanner(screen)) && inputOf(kind, screen) === '';
 }

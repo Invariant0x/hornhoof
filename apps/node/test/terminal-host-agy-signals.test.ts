@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -669,5 +670,132 @@ describe('Antigravity subagent conversations', () => {
     expect(stop).toHaveBeenCalledWith('a-agy');
     expect(c.agent.calls.size).toBe(0);
     expect(c.agent.busy).toBe(false);
+  });
+
+  it('dismisses Antigravity 1.5.19 startup banners with Escape and delivers consecutive turns across returning mode hints', async () => {
+    vi.useFakeTimers();
+    const home = mkdtempSync(join(tmpdir(), 'hh-agy-1519-'));
+    folders.push(home);
+    const workDir = join(home, 'work');
+    mkdirSync(workDir);
+    const agentKey = randomUUID();
+    const job1 = randomUUID();
+    const job2 = randomUUID();
+    const idleBase = readFileSync(new URL('./fixtures/agy-tui/screen-idle.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const busyBase = readFileSync(new URL('./fixtures/agy-tui/screen-busy.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const doneBase = readFileSync(new URL('./fixtures/agy-tui/screen-done.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const modeHint = '\x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m';
+    const withHint = (base: string, typed = '') =>
+      base.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m ${typed || modeHint}\n`);
+    const withBanner = (base: string, title: string) =>
+      base.replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, `\n  \x1b[90m│\x1b[39m \x1b[1m${title}\x1b[0m\n  \x1b[90m│\x1b[39m \x1b[90mesc to dismiss\x1b[39m\n`);
+
+    const tmux = standInTmux(home);
+    const operatorSent: unknown[] = [];
+    const host = new TerminalHost({
+      tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
+      operator: { dir: join(home, 'operator'), connected: () => true, send: frame => { operatorSent.push(frame); return true; } },
+      pollMs: 50, lookMs: 50, readyMs: 5000, toolsMs: 2000,
+    });
+    stops.push(() => host.stop());
+    let banners = ['Introducing Gemini 4 Neon', 'Auto is now the default agent mode'];
+    let deafFirst = true;
+    let typed = '';
+    let working = false;
+    let completed = false;
+    const escapes: string[] = [];
+    const submitted: string[] = [];
+    const mainId = 'session-1519';
+    const transcript = agyTranscript(home, mainId)!;
+    mkdirSync(join(transcript, '..'), { recursive: true });
+    writeFileSync(transcript, '');
+    vi.spyOn(tmux, 'launch').mockImplementation(async () => {
+      vi.spyOn(tmux, 'alive').mockResolvedValue(true);
+    });
+    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
+      const base = working ? busyBase : completed ? withHint(doneBase, typed) : withHint(idleBase, typed);
+      const full = !working && banners.length ? withBanner(base, banners[0]!) : base;
+      return styled ? full : full.replace(/\x1b\[[0-9;]*m/g, '');
+    });
+    vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => {
+      typed += text;
+    });
+    vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...keys) => {
+      for (const key of keys) {
+        if (key === 'Escape') {
+          escapes.push(banners[0] ?? 'none');
+          if (deafFirst) {
+            deafFirst = false;
+            continue;
+          }
+          if (!typed && !working && banners.length) banners = banners.slice(1);
+          continue;
+        }
+        if (key !== 'Enter' || !typed) continue;
+        const prompt = typed;
+        typed = '';
+        working = true;
+        submitted.push(prompt);
+        await host['hook'](agentKey, 'invocation', { conversationId: mainId, invocationNum: 0, lastUserInput: prompt });
+        const step = submitted.length;
+        appendFileSync(transcript, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: step, status: 'DONE', content: `Turn ${step} complete.` }) + '\n');
+        working = false;
+        completed = true;
+        await host['hook'](agentKey, 'stop', { conversationId: mainId, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
+      }
+    });
+    const job = (jobId: string, ordinal: number, prompt: string, sessionId: string | null) => ({
+      key: agentKey, program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+      operatorDelivery: { id: jobId, ordinal },
+      input: { jobId, prompt, workDir, sessionId, model: null, secret: null, instructions: null, tools: null, timeoutMs: 60_000 },
+    });
+
+    const first = await untilSettled(host.run(job(job1, 1, 'First 1.5.19 assignment', null)));
+    expect(first).toMatchObject({ ok: true, sessionId: mainId, result: 'Turn 1 complete.' });
+    expect(escapes).toEqual(['Introducing Gemini 4 Neon', 'Introducing Gemini 4 Neon', 'Auto is now the default agent mode']);
+    expect(await host['programFacts'](agentKey)).toMatchObject({ input: 'empty' });
+    const reqId = randomUUID();
+    await host.operatorMessage({ type: 'program.recovery_state_get', agentKey, jobId: job1, instance: job1, request: reqId, case: reqId });
+    expect(operatorSent).toContainEqual(expect.objectContaining({ type: 'program.recovery_state', request: reqId, program: 'here', input: 'empty' }));
+
+    const second = await untilSettled(host.run(job(job2, 2, 'Second 1.5.19 assignment', mainId)));
+    expect(second).toMatchObject({ ok: true, sessionId: mainId, result: 'Turn 2 complete.' });
+    expect(submitted).toEqual(['First 1.5.19 assignment', 'Second 1.5.19 assignment']);
+    expect(escapes).toHaveLength(3);
+  });
+
+  it('never presses Escape or erases a person draft when Antigravity 1.5.19 shows a banner above typed words', async () => {
+    vi.useFakeTimers();
+    const home = mkdtempSync(join(tmpdir(), 'hh-agy-draft-'));
+    folders.push(home);
+    const workDir = join(home, 'work');
+    mkdirSync(workDir);
+    const idleBase = readFileSync(new URL('./fixtures/agy-tui/screen-idle.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const draftScreen = idleBase
+      .replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, '\n  \x1b[90m│\x1b[39m Introducing Gemini 4 Neon\n  \x1b[90m│\x1b[39m \x1b[90mesc to dismiss\x1b[39m\n')
+      .replace(/\x1b\[94m>\x1b\[39m\n/, '\x1b[94m>\x1b[39m Unsent operator draft\n');
+    const tmux = standInTmux(home);
+    const stop = new AbortController();
+    const host = new TerminalHost({
+      tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
+      pollMs: 50, lookMs: 50, readyMs: 500, toolsMs: 500, keptWaitMs: 200,
+    });
+    stops.push(() => host.stop());
+    vi.spyOn(tmux, 'launch').mockResolvedValue();
+    vi.spyOn(tmux, 'alive').mockResolvedValue(true);
+    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) =>
+      styled ? draftScreen : draftScreen.replace(/\x1b\[[0-9;]*m/g, ''));
+    const paste = vi.spyOn(tmux, 'paste').mockResolvedValue();
+    const keys = vi.spyOn(tmux, 'keys').mockResolvedValue();
+
+    const running = host.run({
+      key: 'worker', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+      input: { jobId: 'turn-draft', prompt: 'Assignment', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: null, timeoutMs: 5000, signal: stop.signal },
+    });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(paste).not.toHaveBeenCalled();
+    expect(keys).not.toHaveBeenCalled();
+    stop.abort();
+    expect(await untilSettled(running)).toMatchObject({ ok: false, error: 'cancelled' });
   });
 });
