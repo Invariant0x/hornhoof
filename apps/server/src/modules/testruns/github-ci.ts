@@ -46,7 +46,12 @@ const Job = z.object({
 });
 const JobsPage = z.object({ total_count: z.number().int().nonnegative(), jobs: z.array(Job) });
 const Reported = z.object({ total_count: z.number().int().nonnegative() });
-const StatusReported = Reported.extend({ sha: Sha });
+const ChecksReported = Reported.extend({ check_runs: z.array(z.object({ head_sha: Sha })) })
+  .refine(({ total_count, check_runs }) => check_runs.length === Math.min(total_count, 1));
+const StatusReported = Reported.extend({ sha: Sha, statuses: z.array(z.object({ context: z.string().min(1) })) })
+  .refine(({ total_count, statuses }) => statuses.length === Math.min(total_count, 1));
+const RegisteredWorkflows = Reported.extend({ workflows: z.array(z.object({ id: z.number().int().positive() })) })
+  .refine(({ total_count, workflows }) => workflows.length === Math.min(total_count, 1));
 const Workflows = z.array(z.object({ type: z.string(), name: z.string() }));
 
 type JobOf = z.infer<typeof Job>;
@@ -122,14 +127,23 @@ async function hasWorkflows(json: Json, repo: RepoAddress, name: string, commit:
   }
 }
 
-/* Whether the default branch has CI of any kind: workflow files at its head, or a check or a status ever reported on it. Any
-   sign of CI there, even one that proves nothing, means the repository is not one with no CI. */
+/* A check or an outside status on the default branch is evidence of CI. A lone hornhoof/tests status is a mark Hornhoof's
+   own test runner can leave on any GitHub repository. The combined status lists the latest status of each context. */
+async function hasReportedCi(json: Json, repo: RepoAddress, name: string, head: string, timeoutMs: number): Promise<boolean> {
+  const checks = ChecksReported.safeParse(await json(repo, name, `commits/${head}/check-runs?filter=latest&per_page=1`, timeoutMs));
+  if (!checks.success || checks.data.check_runs.some(check => check.head_sha !== head)) throw new Unread('its reported checks were not readable');
+  const statuses = StatusReported.safeParse(await json(repo, name, `commits/${head}/status?per_page=1`, timeoutMs));
+  if (!statuses.success || statuses.data.sha !== head) throw new Unread('its reported statuses were not readable');
+  return checks.data.total_count > 0 || statuses.data.total_count > 1 || statuses.data.statuses.some(status => status.context !== 'hornhoof/tests');
+}
+
+/* Workflow files, runs or registrations keep the deletion guard in place even without a status on the default branch. */
 async function defaultHasCi(json: Json, repo: RepoAddress, name: string, head: string, timeoutMs: number): Promise<boolean> {
   if (await hasWorkflows(json, repo, name, head, timeoutMs)) return true;
-  const checks = Reported.safeParse(await json(repo, name, `commits/${head}/check-runs?filter=latest&per_page=1`, timeoutMs));
-  const statuses = StatusReported.safeParse(await json(repo, name, `commits/${head}/status?per_page=1`, timeoutMs));
-  if (!checks.success || !statuses.success || statuses.data.sha !== head) throw new Unread('what was reported on its default branch was not readable');
-  return checks.data.total_count > 0 || statuses.data.total_count > 0;
+  if ((await runsAt(json, repo, name, head, '', timeoutMs)).length > 0) return true;
+  const registered = RegisteredWorkflows.safeParse(await json(repo, name, 'actions/workflows?per_page=1', timeoutMs));
+  if (!registered.success) throw new Unread('its list of registered workflows was incomplete');
+  return registered.data.total_count > 0 || await hasReportedCi(json, repo, name, head, timeoutMs);
 }
 
 /* A commit no workflow run is on: absent where it keeps workflow files, so a run can still come; otherwise the repository's
@@ -137,8 +151,8 @@ async function defaultHasCi(json: Json, repo: RepoAddress, name: string, head: s
 async function noRunAt(json: Json, repo: RepoAddress, name: string, commit: string, timeoutMs: number): Promise<CiAt> {
   if (await hasWorkflows(json, repo, name, commit, timeoutMs)) return { state: 'absent' };
   const main = await defaultBranchOf(json, repo, name, timeoutMs);
-  if (await defaultHasCi(json, repo, name, main.head, timeoutMs)) return { state: 'stripped', branch: shown(main.branch) };
-  return { state: 'none', why: 'no workflow file, no check and no status belongs to this commit or to the default branch' };
+  if (repo.releaseWorkflow?.trim() || await defaultHasCi(json, repo, name, main.head, timeoutMs)) return { state: 'stripped', branch: shown(main.branch) };
+  return { state: 'none', why: 'no release workflow is configured and the repository shows no evidence of CI' };
 }
 
 /* What the full runs of the release workflow on a commit say. Its other runs, and every run of any other workflow, are set aside:

@@ -288,16 +288,23 @@ describe("the repository's CI on one exact commit", () => {
 
   describe('a commit no workflow run is on', () => {
     const WORKFLOWS = [{ type: 'file', name: 'images.yml' }];
+    const UNCONFIGURED = { ...REPO, releaseWorkflow: null };
+    const RUNS_AT_DEFAULT = `actions/runs?head_sha=${DEFAULT}&per_page=100&page=1`;
+    const REGISTERED = 'actions/workflows?per_page=1';
+    const CHECKS_AT_DEFAULT = `commits/${DEFAULT}/check-runs?filter=latest&per_page=1`;
+    const STATUS_AT_DEFAULT = `commits/${DEFAULT}/status?per_page=1`;
+    const LEGACY_STATUS = { context: 'hornhoof/tests', state: 'success' };
     /* A repository whose default branch head is DEFAULT, with what is given at that head; the commit has no run, and keeps the
        workflow files given for it (none where undefined). */
-    const repository = (own: Answer | undefined, head: { workflows?: Answer; checks?: number; statuses?: number; list?: Answer; info?: Answer } = {}) => (path: string): Answer | undefined => {
-      if (path === RUNS_AT_COMMIT) return { body: runsPage([]) };
+    const repository = (own: Answer | undefined, head: { workflows?: Answer; list?: Answer; info?: Answer } = {}) => (path: string): Answer | undefined => {
+      if (path === RUNS_AT_COMMIT || path === RUNS_AT_DEFAULT) return { body: runsPage([]) };
       if (path === '') return head.info ?? { body: { default_branch: 'main' } };
       if (path === 'commits?per_page=1') return head.list ?? { body: [{ sha: DEFAULT }] };
       if (path === `contents/.github/workflows?ref=${COMMIT}`) return own;
       if (path === `contents/.github/workflows?ref=${DEFAULT}`) return head.workflows;
-      if (path === `commits/${DEFAULT}/check-runs?filter=latest&per_page=1`) return { body: { total_count: head.checks ?? 0, check_runs: [] } };
-      if (path === `commits/${DEFAULT}/status?per_page=1`) return { body: { sha: DEFAULT, total_count: head.statuses ?? 0, statuses: [] } };
+      if (path === REGISTERED) return { body: { total_count: 0, workflows: [] } };
+      if (path === CHECKS_AT_DEFAULT) return { body: { total_count: 0, check_runs: [] } };
+      if (path === STATUS_AT_DEFAULT) return { body: { sha: DEFAULT, total_count: 0, statuses: [] } };
       return undefined;
     };
 
@@ -309,30 +316,45 @@ describe("the repository's CI on one exact commit", () => {
 
     it('has no CI when neither the commit nor the default branch keeps a workflow file, and no check or status ever reported on the default branch', async () => {
       const called = github(repository(undefined));
-      expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'none' });
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'none' });
       expect(called.map(c => c.path)).toEqual([
         RUNS_AT_COMMIT, `contents/.github/workflows?ref=${COMMIT}`, '', 'commits?per_page=1',
-        `contents/.github/workflows?ref=${DEFAULT}`, `commits/${DEFAULT}/check-runs?filter=latest&per_page=1`, `commits/${DEFAULT}/status?per_page=1`,
+        `contents/.github/workflows?ref=${DEFAULT}`, RUNS_AT_DEFAULT, REGISTERED, CHECKS_AT_DEFAULT, STATUS_AT_DEFAULT,
       ]);
     });
 
     it('has no CI where the workflow folders hold no workflow', async () => {
       const files = { body: [{ type: 'file', name: 'README.md' }, { type: 'dir', name: 'actions.yml' }] };
       github(repository(files, { workflows: files }));
-      expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'none' });
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'none' });
+    });
+
+    it('has no CI when the only historical status is the Hornhoof test mark and there is no evidence of Actions', async () => {
+      github(path => path === STATUS_AT_DEFAULT
+        ? { body: { sha: DEFAULT, total_count: 1, statuses: [LEGACY_STATUS] } }
+        : repository(undefined)(path));
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'none' });
     });
 
     it('is stripped, never none, for a commit that deleted every workflow file where the default branch keeps them', async () => {
       github(repository(undefined, { workflows: { body: WORKFLOWS } }));
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toEqual({ state: 'stripped', branch: 'main' });
+    });
+
+    it('is stripped when the configured release workflow has no file on the commit', async () => {
+      github(repository(undefined));
       expect(await githubCiReader()(REPO, COMMIT)).toEqual({ state: 'stripped', branch: 'main' });
     });
 
-    it.each([
-      ['a check run', { checks: 1 }],
-      ['a status', { statuses: 1 }],
-    ])('is stripped, never none, where the default branch keeps no workflow file but %s was reported on its head', async (_what, head) => {
-      github(repository(undefined, head));
-      expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'stripped' });
+    it.each<[string, string, unknown]>([
+      ['an Actions run on the default branch', RUNS_AT_DEFAULT, runsPage([run(1, 'CI', { head_sha: DEFAULT, event: 'push' })])],
+      ['a registered disabled workflow', REGISTERED, { total_count: 2, workflows: [wf(1, 'CI', { state: 'disabled_manually' })] }],
+      ['a check run on the default branch', CHECKS_AT_DEFAULT, { total_count: 1, check_runs: [{ head_sha: DEFAULT }] }],
+      ['another status on the default branch', STATUS_AT_DEFAULT, { sha: DEFAULT, total_count: 1, statuses: [{ context: 'ci/test' }] }],
+      ['more statuses beyond the Hornhoof mark', STATUS_AT_DEFAULT, { sha: DEFAULT, total_count: 2, statuses: [LEGACY_STATUS] }],
+    ])('is stripped with no workflow file on either commit when GitHub reports %s', async (_what, at, body) => {
+      github(path => path === at ? { body } : repository(undefined)(path));
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toEqual({ state: 'stripped', branch: 'main' });
     });
 
     it.each([
@@ -344,7 +366,7 @@ describe("the repository's CI on one exact commit", () => {
       ['workflow files of the default branch that cannot be read', { workflows: { status: 500 } }],
     ])('is unread, never none, for %s', async (_what, head) => {
       github(repository(undefined, head));
-      expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'unread' });
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'unread' });
     });
 
     it('is unread when the workflow folder of the commit cannot be read', async () => {
@@ -352,13 +374,23 @@ describe("the repository's CI on one exact commit", () => {
       expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'unread' });
     });
 
-    it('is unread when the checks reported on the default branch head cannot be read', async () => {
-      github(path => (path.startsWith(`commits/${DEFAULT}/status`) ? { status: 502 } : repository(undefined)(path)));
-      expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'unread' });
-      github(path => (path.startsWith(`commits/${DEFAULT}/check-runs`) ? { body: { total_count: 'many' } } : repository(undefined)(path)));
-      expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'unread' });
-      github(path => (path.startsWith(`commits/${DEFAULT}/status`) ? { body: { sha: COMMIT, total_count: 0, statuses: [] } } : repository(undefined)(path)));
-      expect(await githubCiReader()(REPO, COMMIT)).toMatchObject({ state: 'unread' });
+    it.each<[string, string, Answer]>([
+      ['inaccessible default branch runs', RUNS_AT_DEFAULT, { status: 403 }],
+      ['default branch runs for another commit', RUNS_AT_DEFAULT, { body: runsPage([run(1, 'CI')]) }],
+      ['an incomplete default branch run list', RUNS_AT_DEFAULT, { body: runsPage([], 1) }],
+      ['inaccessible registered workflows', REGISTERED, { status: 404 }],
+      ['an incomplete registered workflow list', REGISTERED, { body: { total_count: 1, workflows: [] } }],
+      ['an inconsistent empty registered workflow list', REGISTERED, { body: { total_count: 0, workflows: [wf(1, 'CI')] } }],
+      ['inaccessible statuses', STATUS_AT_DEFAULT, { status: 502 }],
+      ['malformed check runs', CHECKS_AT_DEFAULT, { body: { total_count: 'many' } }],
+      ['an incomplete check run list', CHECKS_AT_DEFAULT, { body: { total_count: 1, check_runs: [] } }],
+      ['a check run from another commit', CHECKS_AT_DEFAULT, { body: { total_count: 1, check_runs: [{ head_sha: COMMIT }] } }],
+      ['statuses from another commit', STATUS_AT_DEFAULT, { body: { sha: COMMIT, total_count: 1, statuses: [LEGACY_STATUS] } }],
+      ['an incomplete status list', STATUS_AT_DEFAULT, { body: { sha: DEFAULT, total_count: 1, statuses: [] } }],
+      ['an inconsistent empty status list', STATUS_AT_DEFAULT, { body: { sha: DEFAULT, total_count: 0, statuses: [LEGACY_STATUS] } }],
+    ])('is unread for %s', async (_what, at, answer) => {
+      github(path => path === at ? answer : repository(undefined)(path));
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'unread' });
     });
   });
 
