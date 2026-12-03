@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DiskPart, DiskReport } from '@hornhoof/protocol';
+import type { Leftovers } from './leftovers.js';
 
 /* What a cleaning leaves because it cannot come back, as the disk report names it, without its part. */
 export type Stay = Omit<NonNullable<DiskReport['kept']>[number], 'part'>;
@@ -9,7 +10,7 @@ export type ListedCopy = NonNullable<DiskReport['copies']>[number];
 
 /* One part of Hornhoof's share of a disk: what it takes now, and the cleaning that removes what of it can come back. clean
    says how many bytes it freed; kept, where a part has it, what its last cleaning left because it cannot come back. */
-export type Cleaner = { part: DiskPart; size(): Promise<number>; clean(): Promise<number>; kept?(): Stay[]; copies?(): ListedCopy[] };
+export type Cleaner = { part: DiskPart; size(): Promise<number>; clean(): Promise<number>; quick?(): Promise<number>; kept?(): Stay[]; copies?(): ListedCopy[] };
 
 /* How long du may count one folder before the node gives up on it. */
 export const DU_TIMEOUT_MS = 5 * 60_000;
@@ -30,23 +31,33 @@ export function folderBytes(path: string, timeoutMs = DU_TIMEOUT_MS): Promise<nu
   });
 }
 
+/* An active check keeps its runs. A new one can start while the disk's periodic pass is in progress. */
+async function clearRuns(runs: string, checking: () => boolean): Promise<number> {
+  if (checking()) return 0;
+  const before = await folderBytes(runs);
+  const names = await readdir(runs).catch(() => [] as string[]);
+  for (const name of names) {
+    if (checking()) break;
+    await rm(join(runs, name), { recursive: true, force: true });
+  }
+  return Math.max(0, before - (await folderBytes(runs)));
+}
+
 /* The temporary files of checks: the node's folder of runs, where each part, harness and author check works. One part runs
    on a node at a time and the node empties the folder when it starts, so while no check runs all that is in it is left over.
    While one runs, nothing in it goes. A link in it goes, never what it points to. */
-export function checkTemp(dir: string, checking: () => boolean): Cleaner {
+export function checkTemp(dir: string, checking: () => boolean, leftovers?: Leftovers): Cleaner {
   const runs = join(dir, 'runs');
   return {
     part: 'checkTemp',
-    size: () => folderBytes(runs),
+    size: async () => (await folderBytes(runs)) + (await leftovers?.size() ?? 0),
+    quick: () => leftovers?.clean(50_000) ?? Promise.resolve(0),
     async clean() {
-      if (checking()) return 0;
-      const before = await folderBytes(runs);
-      const names = await readdir(runs).catch(() => [] as string[]);
-      for (const name of names) {
-        if (checking()) break;
-        await rm(join(runs, name), { recursive: true, force: true });
-      }
-      return Math.max(0, before - (await folderBytes(runs)));
+      let failure: unknown;
+      const tests = await leftovers?.clean().catch((error: unknown) => { failure = error; return 0; }) ?? 0;
+      const runsRemoved = await clearRuns(runs, checking);
+      if (failure) throw failure;
+      return tests + runsRemoved;
     },
   };
 }
