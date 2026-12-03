@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Term } from '../../db/net.js';
 import type { Beats, Heard } from './beats.js';
 import { LEASE_MS, withinLease, type Clocks } from './lease.js';
+import type { RenewalProofSource } from './renew-trace.js';
 import type { Sql } from './lease-store.js';
 import { above } from './takeover-step.js';
 import { Ticker } from './ticker.js';
@@ -243,15 +244,19 @@ export class LeaseProofs {
     return proof !== null && withinLease(proof, this.clocks());
   }
 
-  private vouched(): Clocks | null {
-    return newer(newer(this.copyProof(), this.everyHolderProof()), this.byLink);
-  }
-
   /* When the newest proof was sent: a question at the link this machine itself answered, a beat whose answer from the
      copy commits wait for said it follows this keeper's term, the oldest of such answers from every other machine that
      holds the data, or when proofs first became needed under a standing lease. */
-  proof(): Clocks | null {
-    return newer(this.vouched(), this.began);
+  proof(observe?: (source: RenewalProofSource) => void): Clocks | null {
+    const copy = this.copyProof();
+    const holders = this.everyHolderProof();
+    const proof = newer(newer(newer(copy, holders), this.byLink), this.began);
+    if (!observe || !proof) return proof;
+    if (proof === this.began) observe('grace');
+    else if (proof === this.byLink) observe('link');
+    else if (proof === holders) observe('all_holders');
+    else observe('sync_copy');
+    return proof;
   }
 
   private linkWhy(): string {
