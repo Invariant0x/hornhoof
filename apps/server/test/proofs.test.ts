@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import type { Term } from '../src/db/net.js';
 import type { Beat, Heard } from '../src/modules/keeper/beats.js';
-import { Keeper } from '../src/modules/keeper/keeper.js';
+import { Keeper, type KeeperOptions } from '../src/modules/keeper/keeper.js';
 import type { Clocks } from '../src/modules/keeper/lease.js';
 import { LEASE_MS } from '../src/modules/keeper/lease.js';
 import { LeaseProofs, otherHolders, othersFinished } from '../src/modules/keeper/proofs.js';
@@ -465,14 +465,21 @@ async function slowLinkStand(opts: {
   probeMs: number | (() => number);
   linkEveryMs?: number;
   renew?: () => boolean | Promise<boolean>;
+  probe?: (nonce: string) => Promise<{ machine: string; nonce: string } | null>;
+  machine?: string;
+  ownTerm?: () => Promise<Term | null>;
+  taking?: KeeperOptions['taking'];
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'hh-proofs-keeper-'));
   const controlDir = mkdtempSync(join(tmpdir(), 'hh-proofs-ctrl-'));
   const app = http.createServer((_req, res) => res.writeHead(404).end());
   await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve));
   const appPort = (app.address() as AddressInfo).port;
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
-  vi.setSystemTime(new Date('2026-11-14T01:14:00.000Z'));
+  if (!vi.isFakeTimers()) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    vi.setSystemTime(new Date('2026-11-14T01:14:00.000Z'));
+  }
+  const machine = opts.machine ?? A;
   const state = {
     needed: false, link: 'self' as 'self' | 'silent' | 'blackhole',
     /* The other machines that hold the data, and whether that can be read: slow is a read that runs out of its time,
@@ -488,9 +495,14 @@ async function slowLinkStand(opts: {
   const lines: string[] = [];
   const lease = fakeLease({ renew: async allowedMs => (state.still ? unanswered(allowedMs!) : opts.renew ? await opts.renew() : true) });
   const take = lease.take;
-  lease.take = (...asked) => (state.still ? unanswered(2000) : take(...asked));
+  let termNumber = 0;
+  lease.take = (kind, until, sync, term) => {
+    if (state.still) return unanswered(2000);
+    const picked = term ?? (opts.machine ? { number: ++termNumber, machine, split: kind === 'split' } : undefined);
+    return take(kind, until, sync, picked);
+  };
   const keeper = new Keeper({
-    config: loadConfig({ HORNHOOF_SECRET: TEST_SECRET, HORNHOOF_CONTROL_DIR: controlDir, HORNHOOF_MACHINE_ID: A, ACME_DIRECTORY: 'off' }),
+    config: loadConfig({ HORNHOOF_SECRET: TEST_SECRET, HORNHOOF_CONTROL_DIR: controlDir, HORNHOOF_MACHINE_ID: machine, ACME_DIRECTORY: 'off' }),
     db: null,
     lease,
     app: { host: '127.0.0.1', port: appPort },
@@ -501,6 +513,7 @@ async function slowLinkStand(opts: {
     dir,
     everyMs: 1000,
     linkEveryMs: opts.linkEveryMs ?? 3000,
+    taking: opts.taking,
     reportEveryMs: 3_600_000,
     backupsEveryMs: 3_600_000,
     backupKeysRetryMs: 3_600_000,
@@ -517,17 +530,17 @@ async function slowLinkStand(opts: {
         if (state.unread) throw new Error('the database does not answer');
         return state.others;
       },
-      probe: nonce =>
+      probe: opts.probe ?? (nonce =>
         new Promise(resolve => {
           if (state.link === 'blackhole') return;
           const waitMs = typeof opts.probeMs === 'function' ? opts.probeMs() : opts.probeMs;
-          setTimeout(() => resolve(state.link === 'silent' ? null : { machine: A, nonce }), waitMs);
-        }),
-      ownTerm: async () => null,
+          setTimeout(() => resolve(state.link === 'silent' ? null : { machine, nonce }), waitMs);
+        })),
+      ownTerm: opts.ownTerm ?? (async () => null),
       poll: async () => ({
         sent: { wall: Date.now(), mono: performance.now() },
         replied: performance.now(),
-        route: { known: true, state: 'held', client: `acme-${A.slice(0, 8)}-link`, generation: 1, since: 0, relayStarted: 100, evictionBound: 30, sync: { state: 'off', copy: null, epoch: 1, generation: 1, at: null } },
+        route: { known: true, state: 'held', client: `acme-${machine.slice(0, 8)}-link`, generation: 1, since: 0, relayStarted: 100, evictionBound: 30, sync: { state: 'off', copy: null, epoch: 1, generation: 1, at: null } },
         health: { up: true, relayStarted: 100 },
       }),
       follow: async () => undefined,
@@ -674,8 +687,8 @@ const followsIt: Says = (_machine, term) => ({ kind: 'follow', term });
 
 /* The keeper above, leading, with one other machine that holds the data and answers each beat with what the test says.
    Then the relay falls silent, with no copy named for its commits, while that machine's copy is not whole. */
-async function silentRelay(others: string[] = [B]) {
-  const stand = await slowLinkStand({ probeMs: 100 });
+async function silentRelay(others: string[] = [B], opts: Parameters<typeof slowLinkStand>[0] = { probeMs: 100 }) {
+  const stand = await slowLinkStand(opts);
   const { keeper, state } = stand;
   const said = { says: followsIt as Says };
   const beats = keeper.beats()['opts'];
@@ -748,6 +761,158 @@ describe('keeping the lease while the relay is silent', () => {
     state.unread = true;
     await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
     expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+});
+
+describe('#2196 diagnostic on v0.46.0', () => {
+  const cases = ['empty', 'timeout', 'late'] as const;
+  type ProbeCase = (typeof cases)[number] | 'timely';
+
+  function probeFor(kind: ProbeCase) {
+    const replies: { sent: number; at: number }[] = [];
+    const probe = (nonce: string): Promise<{ machine: string; nonce: string } | null> => new Promise(resolve => {
+      if (kind === 'timeout') return;
+      const sent = performance.now();
+      setTimeout(() => {
+        replies.push({ sent, at: performance.now() });
+        resolve(kind === 'empty' ? null : { machine: A, nonce });
+      }, kind === 'late' ? 15_000 : 100);
+    });
+    return { probe, replies };
+  }
+
+  function until(keeper: Keeper): number {
+    const stance = keeper.beats().own().stance;
+    expect(stance.kind).toBe('lead');
+    if (stance.kind !== 'lead') throw new Error('Expected a standing lease');
+    expect(stance.sync).toBeNull();
+    return stance.until;
+  }
+
+  it.each(cases)('renews from both holders during a %s probe', async kind => {
+    const link = probeFor(kind);
+    const { keeper, lines, fences } = await silentRelay([B, C], { probeMs: 100, probe: link.probe, machine: A });
+    await vi.advanceTimersByTimeAsync(4000);
+    const firstUntil = until(keeper);
+    for (let step = 0; step < 24; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([keeper.mode(), keeper.term(), keeper.linkWanted()]).toEqual(['lead', { number: 1, machine: A, split: false }, true]);
+    }
+    const proofs = keeper['leaseProofs']!;
+    const oldest = [B, C].map(machine => keeper.beats().answer(machine)!.sent!).sort((a, b) => a.mono - b.mono)[0]!;
+    expect(proofs.proof()).toEqual(oldest);
+    expect(proofs['byLink']).toBeNull();
+    expect(until(keeper)).toBeGreaterThan(firstUntil);
+    expect(fences()).toBe(0);
+    expect(lines.filter(line => line.startsWith('Lease renewal skipped'))).toEqual([]);
+    if (kind === 'late') expect(link.replies[0]!.at - link.replies[0]!.sent).toBe(15_000);
+    console.info('holders', { probe: kind, term: 1, proofMs: oldest.mono, leaseGainedMs: until(keeper) - firstUntil, fences: fences() });
+  });
+
+  it('renews from a timely link despite a missing holder', async () => {
+    const { probe } = probeFor('timely');
+    const { keeper, said, fences } = await silentRelay([B, C], { probeMs: 100, probe, machine: A });
+    said.says = (machine, term) => machine === B ? { kind: 'follow', term } : null;
+    await vi.advanceTimersByTimeAsync(4000);
+    const firstUntil = until(keeper);
+    for (let step = 0; step < 24; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([keeper.mode(), keeper.term()?.number, keeper.linkWanted()]).toEqual(['lead', 1, true]);
+    }
+    const proofs = keeper['leaseProofs']!;
+    expect(proofs.allFollow(keeper.term()!, [B, C])).toBe(false);
+    expect(proofs['byLink']).not.toBeNull();
+    expect(proofs.proof()).toEqual(proofs['byLink']);
+    expect(until(keeper)).toBeGreaterThan(firstUntil);
+    expect(fences()).toBe(0);
+    console.info('link', { term: 1, proofMs: proofs.proof()?.mono, leaseGainedMs: until(keeper) - firstUntil, fences: fences() });
+  });
+
+  it.each(['missing', 'stale', 'wrong term'] as const)('fences at expiry when one holder is %s and the link cannot prove the term', async holder => {
+    const link = probeFor(holder === 'missing' ? 'empty' : holder === 'stale' ? 'timeout' : 'late');
+    const { keeper, said, fences, lines } = await silentRelay([B, C], { probeMs: 100, probe: link.probe, machine: A });
+    if (holder === 'stale') await vi.advanceTimersByTimeAsync(12_000);
+    said.says = (machine, term) => {
+      if (machine === B) return { kind: 'follow', term };
+      return holder === 'wrong term' ? { kind: 'follow', term: { ...term, number: term.number + 1 } } : null;
+    };
+    await vi.advanceTimersByTimeAsync(3000);
+    const expires = until(keeper);
+    const last = expires - LEASE_MS;
+    await vi.advanceTimersByTimeAsync(expires - Date.now() - 1);
+    expect([keeper.mode(), keeper.term()?.number, fences()]).toEqual(['lead', 1, 0]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([keeper.mode(), keeper.term(), keeper.linkWanted(), fences()]).toEqual(['read', null, false, 1]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
+    if (holder === 'wrong term') expect(link.replies.some(reply => reply.at > expires - (Date.now() - performance.now()))).toBe(true);
+    const reason = lines.find(line => line.startsWith('Lease renewal skipped'));
+    expect(reason).toContain(holder === 'missing' ? 'no answer from link probe' : 'link probe timed out');
+    expect(reason).toContain('no sync copy named');
+    console.info('expiry', { holder, term: 1, lastProof: new Date(last).toISOString(), expires: new Date(expires).toISOString(), mode: keeper.mode(), reason });
+  });
+
+  it('keeps A in read after the second keeper takes T+1 and a late T reply arrives', async () => {
+    const link = probeFor('late');
+    const a = await silentRelay([B, C], { probeMs: 100, probe: link.probe, machine: A });
+    const previous = a.keeper.term()!;
+    let mayPromote = false;
+    const b = await slowLinkStand({
+      probeMs: 100, machine: B, ownTerm: async () => previous,
+      taking: () => ({
+        start: async () => undefined, stop: async () => undefined,
+        leads: () => mayPromote,
+        handle: async () => ({ status: 404, body: {} }),
+      }),
+    });
+    b.state.needed = true;
+    b.state.others = [A, C];
+    const beats = a.keeper.beats()['opts'];
+    const ask = beats.ask;
+    beats.ask = async (machine, ...args) => {
+      if (machine !== B) return ask(machine, ...args);
+      if (!mayPromote) return null;
+      return { status: 200, body: b.keeper.beats().own() };
+    };
+    const transitions: { ms: number; a: string; b: string }[] = [];
+    const sample = () => {
+      const left = a.keeper.mode();
+      const right = b.keeper.mode();
+      expect(left === 'lead' && right === 'lead').toBe(false);
+      if (transitions.at(-1)?.a !== left || transitions.at(-1)?.b !== right) {
+        transitions.push({ ms: performance.now(), a: left, b: right });
+      }
+    };
+    await vi.advanceTimersByTimeAsync(3000);
+    const expires = until(a.keeper);
+    const lastProof = expires - LEASE_MS;
+    const eligibleAt = expires + 1000;
+    expect([a.keeper.term(), b.keeper.term(), b.lease.calls.filter(call => call.method === 'take')]).toEqual([previous, null, []]);
+    sample();
+    while (Date.now() < eligibleAt) {
+      await vi.advanceTimersByTimeAsync(100);
+      sample();
+    }
+    expect([a.keeper.mode(), a.keeper.linkWanted(), a.fences()]).toEqual(['read', false, 1]);
+    expect(link.replies).toHaveLength(0);
+    mayPromote = true;
+    const take = b.lease.take;
+    b.lease.take = (...args) => {
+      expect([a.keeper.mode(), a.fences()]).toEqual(['read', 1]);
+      return take(...args);
+    };
+    for (let step = 0; step < 160; step++) {
+      await vi.advanceTimersByTimeAsync(100);
+      sample();
+    }
+    const next = { ...previous, number: previous.number + 1, machine: B };
+    expect(b.keeper.term()).toEqual(next);
+    expect(a.keeper.beats().answer(B)?.beat.stance).toMatchObject({ kind: 'lead', term: next });
+    expect([a.keeper.mode(), a.keeper.term(), a.keeper.linkWanted(), a.fences()]).toEqual(['read', null, false, 1]);
+    expect([b.keeper.mode(), b.keeper.linkWanted(), b.lease.calls.filter(call => call.method === 'take').length]).toEqual(['lead', true, 1]);
+    expect(a.lease.calls.filter(call => call.method === 'take')).toHaveLength(1);
+    expect(link.replies[0]!.at).toBeGreaterThan(transitions.at(-1)!.ms);
+    console.info('promotion', { from: previous.number, to: next.number, lastProof: new Date(lastProof).toISOString(), transitions, firstLateReplyMs: link.replies[0]!.at });
   });
 });
 
