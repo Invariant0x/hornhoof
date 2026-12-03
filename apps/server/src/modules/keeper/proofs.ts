@@ -250,12 +250,13 @@ export class LeaseProofs {
   proof(observe?: (source: RenewalProofSource) => void): Clocks | null {
     const copy = this.copyProof();
     const holders = this.everyHolderProof();
-    const proof = newer(newer(newer(copy, holders), this.byLink), this.began);
+    const link = this.byLink;
+    const grace = this.began;
+    const proof = newer(newer(newer(copy, holders), link), grace);
     if (!observe || !proof) return proof;
-    if (proof === this.began) observe('grace');
-    else if (proof === this.byLink) observe('link');
-    else if (proof === holders) observe('all_holders');
-    else observe('sync_copy');
+    // The first match also wins a tie when two proof sources share the very same clock.
+    const candidates = [['sync_copy', copy], ['all_holders', holders], ['link', link], ['grace', grace]] as const;
+    observe(candidates.find(([, clock]) => clock === proof)![0]);
     return proof;
   }
 

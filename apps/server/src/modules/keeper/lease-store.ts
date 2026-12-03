@@ -293,8 +293,10 @@ async function runKeeperStatement<R>(
   try {
     const client = await connection.connected(left(), trace);
     const statement: pg.QueryConfig & { query_timeout: number } = { text, values: params, query_timeout: left() };
-    trace?.sent((client as pg.Client & { processID?: number }).processID, statement.query_timeout);
-    const { rows } = await client.query(statement);
+    const answer = trace
+      ? trace.dispatch(() => client.query(statement), (client as pg.Client & { processID?: number }).processID, statement.query_timeout)
+      : client.query(statement);
+    const { rows } = await answer;
     trace?.acknowledged(rows.length);
     return { rows: rows as R[] };
   } catch (err) {
@@ -355,7 +357,9 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
   };
 }
 
-const outOfTime = (): Error => new Error('Query read timeout: the time this statement was given ran out');
+export class KeeperQueryDeadline extends Error {}
+
+const outOfTime = (): Error => new KeeperQueryDeadline('Query read timeout: the time this statement was given ran out');
 
 /* The answer, or a refusal once by passes: a query still waiting for the one before it is never waited for past its
    time. One that runs then ends by its own timeouts and drops its connection. */

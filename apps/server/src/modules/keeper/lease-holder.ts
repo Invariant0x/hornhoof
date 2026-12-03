@@ -176,17 +176,17 @@ export class LeaseHolder {
     const step = nextLeaseStep({
       now, last: this.last, held: this.held, maintenance: this.maintenance, kept: why !== null,
       lateMs: this.lateMs(),
-      ...(proofs ? { proof: this.proofForStep(proofs, trace), ended: this.held ? proofs.ended() : null, entry: this.held ? undefined : proofs.entry() } : {}),
+      ...(proofs ? this.proofInputs(proofs, trace) : {}),
     });
     if (why !== null && step.do !== 'fence') this.sayKept(why);
     return step;
   }
 
-  private proofForStep(proofs: NonNullable<LeaseHolderOptions['proofs']>, trace?: RenewalAttempt): Clocks | null {
-    if (!trace) return proofs.proof();
-    const proof = proofs.proof(trace.source);
-    trace.observeProof(proof);
-    return proof;
+  private proofInputs(proofs: NonNullable<LeaseHolderOptions['proofs']>, trace?: RenewalAttempt) {
+    const proof = proofs.proof(trace?.source);
+    const ended = this.held ? proofs.ended() : null;
+    trace?.observeProof(proof, ended !== null);
+    return { proof, ended, entry: this.held ? undefined : proofs.entry() };
   }
 
   private sayKept(why: string): void {

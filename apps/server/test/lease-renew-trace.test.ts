@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { Heard } from '../src/modules/keeper/beats.js';
 import { LeaseHolder } from '../src/modules/keeper/lease-holder.js';
 import type { Clocks } from '../src/modules/keeper/lease.js';
 import { keeperSql, leaseStore } from '../src/modules/keeper/lease-store.js';
+import { LeaseProofs } from '../src/modules/keeper/proofs.js';
 
+type Statement = { text: string; query_timeout: number };
 const driver = vi.hoisted(() => ({
   connect: vi.fn<() => Promise<void>>(),
-  query: vi.fn<(statement: { text: string }) => Promise<{ rows: object[] }>>(),
+  query: vi.fn<(statement: Statement) => Promise<{ rows: object[] }>>(),
 }));
 
 vi.mock('pg', () => ({
@@ -15,7 +18,7 @@ vi.mock('pg', () => ({
       on(): void {}
       connect(): Promise<void> { return driver.connect(); }
       async end(): Promise<void> {}
-      query(statement: { text: string }): Promise<{ rows: object[] }> {
+      query(statement: Statement): Promise<{ rows: object[] }> {
         return driver.query(statement);
       }
     },
@@ -46,11 +49,21 @@ async function stand(renewTraceTerm?: number) {
   onTestFinished(() => sql.close());
   const lines: string[] = [];
   const statements: string[] = [];
-  const state = { needed: false, proof: null as Clocks | null, responseMs: 0, queueMs: 50, maintenance: false, sessionFailure: false };
+  const order: string[] = [];
+  const state = {
+    needed: false, proof: null as Clocks | null, ended: null as string | null, responseMs: 0, queueMs: 50,
+    maintenance: false, sessionMs: 0, sessionFailure: false, cancelUpdate: false, enforceDriverTimeout: false,
+  };
   driver.connect.mockReset().mockResolvedValue(undefined);
-  driver.query.mockImplementation(async ({ text }: { text: string }) => {
+  driver.query.mockImplementation(async ({ text, query_timeout }) => {
     statements.push(text);
     if (text.startsWith(update)) {
+      order.push('driver');
+      if (state.cancelUpdate) throw Object.assign(new Error('fixture-only cancel'), { code: '57014' });
+      if (state.enforceDriverTimeout && state.responseMs > query_timeout) {
+        await after(query_timeout, undefined);
+        throw new Error('Query read timeout');
+      }
       const reply = { rows: [{ one: 1 }] };
       return state.responseMs > 0 ? after(state.responseMs, reply) : reply;
     }
@@ -58,6 +71,7 @@ async function stand(renewTraceTerm?: number) {
     if (text.startsWith('WITH seen')) return { rows: [{ number: 7 }] };
     if (text.startsWith('SELECT current_database()')) return { rows: [{ name: 'fixture' }] };
     if (text.includes('AS ended')) {
+      if (state.sessionMs) await after(state.sessionMs, undefined);
       if (state.sessionFailure) throw Object.assign(new Error('fixture-only message'), { code: 'XX000' });
       return { rows: [{ ended: 0 }] };
     }
@@ -68,7 +82,10 @@ async function stand(renewTraceTerm?: number) {
     lease: leaseStore(sql, { machineId: machine }),
     updaterBusy: () => state.maintenance,
     now: clocks,
-    log: (line: string) => lines.push(line),
+    log: (line: string) => {
+      lines.push(line);
+      if (line.startsWith(prefix)) order.push('trace');
+    },
     renewTraceTerm,
     proofs: {
       needed: () => state.needed,
@@ -76,7 +93,7 @@ async function stand(renewTraceTerm?: number) {
         if (state.proof) observe?.('all_holders');
         return state.proof;
       },
-      ended: () => null,
+      ended: () => state.ended,
       entry: () => null,
       clear: () => undefined,
     },
@@ -86,8 +103,11 @@ async function stand(renewTraceTerm?: number) {
   await holder.look();
   expect(holder.mode()).toBe('lead');
   return {
-    sql, holder, lines, statements, state,
-    events: (): Event[] => lines.filter(line => line.startsWith(prefix)).map(line => JSON.parse(line.slice(prefix.length)) as Event),
+    sql, holder, lines, statements, order, state,
+    async events(): Promise<Event[]> {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      return lines.filter(line => line.startsWith(prefix)).map(line => JSON.parse(line.slice(prefix.length)) as Event);
+    },
     async prove() {
       await vi.advanceTimersByTimeAsync(1000);
       state.needed = true;
@@ -102,6 +122,40 @@ describe('keeper renewal trace', () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it('hands the UPDATE to the driver before writing diagnostic output', async () => {
+    const s = await stand(7);
+    await s.prove();
+    await s.holder.tick();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(s.order).toEqual(['driver', 'trace', 'trace', 'trace']);
+  });
+
+  it('keeps the sync-copy priority when it and all holders share the same proof clock', () => {
+    const copy = 'fixture-copy';
+    const sent = clocks();
+    const answer: Heard = {
+      sent, at: sent.mono,
+      beat: { machine: copy, number: 1, host: 'fixture', stance: { kind: 'follow', term }, reach: null, ready: true, full: false },
+    };
+    const proofs = new LeaseProofs({
+      probe: async () => null, beats: { answer: () => answer, all: () => new Map([[copy, answer]]) },
+      self: machine, term: () => term, b: () => copy, others: () => [copy], now: clocks,
+    });
+    const source = vi.fn();
+    expect(proofs.proof(source)).toBe(sent);
+    expect(source.mock.calls).toEqual([['sync_copy']]);
+  });
+
+  it('keeps the rival reason when its display name begins like a clock diagnostic', async () => {
+    const s = await stand(7);
+    await s.prove();
+    s.state.ended = 'a tick came fixture leads under term 8';
+    await s.holder.tick();
+    expect(await s.events()).toMatchObject([{ decision: 'fence', reason: 'another_leader' }]);
+    expect(s.holder.term()).toBeNull();
+    expect(s.statements.filter(q => q.startsWith(update))).toEqual([]);
+  });
+
   it('records a missing proof as a skip with no UPDATE, and still fences the expired lease', async () => {
     const s = await stand(7);
     s.state.needed = true;
@@ -112,10 +166,10 @@ describe('keeper renewal trace', () => {
     expect(s.statements.filter(q => q.startsWith(update))).toEqual([]);
     expect(s.statements.filter(q => q === fence)).toHaveLength(2);
     expect(s.holder.term()).toBeNull();
-    const events = s.events();
+    const events = await s.events();
     expect(events).toHaveLength(10);
     expect(events[0]).toMatchObject({ event: 'lease.renew_decision', term, decision: 'skip', reason: 'proof_missing' });
-    expect(events.at(-1)).toMatchObject({ event: 'lease.renew_decision', term, decision: 'fence' });
+    expect(events.at(-1)).toMatchObject({ event: 'lease.renew_decision', term, decision: 'fence', reason: 'lease_expired' });
     expect(events.every(e => e.event === 'lease.renew_decision')).toBe(true);
   });
 
@@ -127,7 +181,7 @@ describe('keeper renewal trace', () => {
     const renewal = s.holder.tick();
     await vi.advanceTimersByTimeAsync(450);
     await Promise.all([queued, renewal]);
-    const events = s.events();
+    const events = await s.events();
     expect(events).toMatchObject([
       { event: 'lease.renew_decision', term, decision: 'renew', mono_ms: 1000, proof: { source: 'all_holders', age_wall_ms: 250, age_mono_ms: 250, newer: true } },
       { event: 'lease.renew_sql_sent', term, mono_ms: 1050, backend_pid: 7001 },
@@ -146,18 +200,70 @@ describe('keeper renewal trace', () => {
     const renewal = s.holder.tick();
     await vi.advanceTimersByTimeAsync(4500);
     await renewal;
-    const events = s.events();
+    const events = await s.events();
     const atTimeout = s.holder.standing();
     await vi.advanceTimersByTimeAsync(500);
     expect(events).toMatchObject([
       { event: 'lease.renew_decision', decision: 'renew' },
       { event: 'lease.renew_sql_sent', backend_pid: 7001 },
-      { event: 'lease.renew_result', stage: 'update', outcome: 'timeout', sql_outcome: 'unanswered', db_outcome: 'unknown', sql_elapsed_ms: 4500 },
+      { event: 'lease.renew_result', stage: 'update', outcome: 'timeout', timeout_source: 'keeper_deadline', sql_outcome: 'unanswered', db_outcome: 'unknown', sql_elapsed_ms: 4500 },
     ]);
     expect(atTimeout).toEqual(before);
-    expect(s.events().at(-1)).toMatchObject({
+    expect((await s.events()).at(-1)).toMatchObject({
       event: 'lease.renew_result', attempt_id: events[0]!.attempt_id, scope: 'sql', sql_outcome: 'ack', db_outcome: 'updated', rows: 1, sql_elapsed_ms: 5000,
     });
+    expect(s.holder.standing()).toEqual(before);
+  });
+
+  it('keeps the outcome unknown after the driver promise has timed out', async () => {
+    const s = await stand(7);
+    await s.prove();
+    s.state.enforceDriverTimeout = true;
+    s.state.responseMs = 5000;
+    const before = s.holder.standing();
+    const renewal = s.holder.tick();
+    await vi.advanceTimersByTimeAsync(5000);
+    await renewal;
+    const events = await s.events();
+    expect(events).toHaveLength(4);
+    expect(events[2]).toMatchObject({
+      scope: 'attempt', timeout_source: 'keeper_deadline', sql_outcome: 'unanswered', db_outcome: 'unknown',
+    });
+    expect(events[3]).toMatchObject({
+      scope: 'sql', sql_timeout_source: 'driver', sql_outcome: 'error', db_outcome: 'unknown', sql_elapsed_ms: 4500,
+    });
+    expect(events[3]?.attempt_id).toBe(events[2]?.attempt_id);
+    expect(s.holder.standing()).toEqual(before);
+  });
+
+  it('attributes a PostgreSQL cancellation to UPDATE', async () => {
+    const s = await stand(7);
+    await s.prove();
+    s.state.cancelUpdate = true;
+    await s.holder.tick();
+    const events = await s.events();
+    expect(events.at(-1)).toMatchObject({
+      stage: 'update', outcome: 'timeout', timeout_source: 'postgres_cancel', sql_timeout_source: 'postgres_cancel',
+      sql_outcome: 'error', sqlstate: '57014', db_outcome: 'unknown',
+    });
+    expect(JSON.stringify(events)).not.toContain('fixture-only cancel');
+  });
+
+  it('correlates the driver result when a pending connection completes after the keeper deadline', async () => {
+    const s = await stand(7);
+    await s.prove();
+    await s.sql.close();
+    driver.connect.mockImplementationOnce(() => after(4501, undefined));
+    const before = s.holder.standing();
+    const renewal = s.holder.tick();
+    await vi.advanceTimersByTimeAsync(4501);
+    await renewal;
+    expect(await s.events()).toMatchObject([
+      { event: 'lease.renew_decision', attempt_id: 1 },
+      { event: 'lease.renew_result', attempt_id: 1, stage: 'connect', timeout_source: 'keeper_deadline', db_outcome: 'unknown' },
+      { event: 'lease.renew_sql_sent', attempt_id: 1, mono_ms: 5501, budget_ms: 1, backend_pid: 7001 },
+      { event: 'lease.renew_result', attempt_id: 1, scope: 'sql', sql_outcome: 'ack', db_outcome: 'updated' },
+    ]);
     expect(s.holder.standing()).toEqual(before);
   });
 
@@ -166,14 +272,35 @@ describe('keeper renewal trace', () => {
     await s.prove();
     s.state.maintenance = true;
     s.state.sessionFailure = true;
+    s.state.sessionMs = 123;
+    const dispatchedUtc = new Date().toISOString();
     const before = s.holder.standing();
     const renewal = s.holder.tick();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(123);
     await renewal;
-    expect(s.events().at(-1)).toMatchObject({
-      event: 'lease.renew_result', stage: 'end_sessions', outcome: 'error', db_outcome: 'updated', rows: 1, sqlstate: 'XX000',
+    const events = await s.events();
+    expect(events.at(-1)).toMatchObject({
+      event: 'lease.renew_result', stage: 'end_sessions', outcome: 'error', sql_outcome: 'ack', db_outcome: 'updated',
+      rows: 1, error_sqlstate: 'XX000', sql_utc: dispatchedUtc, sql_mono_ms: 1000, mono_ms: 1123, utc: new Date().toISOString(),
     });
-    expect(JSON.stringify(s.events())).not.toContain('fixture-only message');
+    expect(JSON.stringify(events)).not.toContain('fixture-only message');
+    expect(s.holder.standing()).toEqual(before);
+  });
+
+  it('keeps the acknowledged UPDATE distinct from a deadline in session cleanup', async () => {
+    const s = await stand(7);
+    await s.prove();
+    s.state.maintenance = true;
+    s.state.responseMs = 100;
+    s.state.sessionMs = 4500;
+    const before = s.holder.standing();
+    const renewal = s.holder.tick();
+    await vi.advanceTimersByTimeAsync(4600);
+    await renewal;
+    expect((await s.events()).at(-1)).toMatchObject({
+      stage: 'end_sessions', outcome: 'timeout', timeout_source: 'keeper_deadline',
+      sql_outcome: 'ack', db_outcome: 'updated', sql_elapsed_ms: 100, sql_mono_ms: 1100, mono_ms: 5500,
+    });
     expect(s.holder.standing()).toEqual(before);
   });
 
@@ -185,7 +312,7 @@ describe('keeper renewal trace', () => {
     const renewal = queued.holder.tick();
     await vi.advanceTimersByTimeAsync(5000);
     await Promise.all([ahead, renewal]);
-    expect(queued.events()).toMatchObject([
+    expect(await queued.events()).toMatchObject([
       { event: 'lease.renew_decision', decision: 'renew' },
       { event: 'lease.renew_result', stage: 'queue', outcome: 'timeout', db_outcome: 'unknown' },
     ]);
@@ -196,9 +323,9 @@ describe('keeper renewal trace', () => {
     await disconnected.sql.close();
     driver.connect.mockRejectedValueOnce(Object.assign(new Error('fixture connection failed'), { code: '08006' }));
     await disconnected.holder.tick();
-    expect(disconnected.events()).toMatchObject([
+    expect(await disconnected.events()).toMatchObject([
       { event: 'lease.renew_decision', decision: 'renew' },
-      { event: 'lease.renew_result', stage: 'connect', outcome: 'error', db_outcome: 'unknown', sqlstate: '08006' },
+      { event: 'lease.renew_result', stage: 'connect', outcome: 'error', db_outcome: 'unknown', error_sqlstate: '08006' },
     ]);
     expect(disconnected.statements.filter(q => q.startsWith(update))).toEqual([]);
   });
@@ -206,7 +333,7 @@ describe('keeper renewal trace', () => {
   it('reports a repeated tick as not newer when proof is not required', async () => {
     const s = await stand(7);
     await s.holder.tick();
-    expect(s.events()).toMatchObject([
+    expect(await s.events()).toMatchObject([
       { event: 'lease.renew_decision', decision: 'skip', reason: 'proof_not_newer', proof: { source: 'not_required' } },
     ]);
   });
@@ -217,7 +344,7 @@ describe('keeper renewal trace', () => {
     const renewal = s.holder.tick();
     await vi.advanceTimersByTimeAsync(0);
     await renewal;
-    expect(s.events()).toEqual([]);
+    expect(await s.events()).toEqual([]);
     expect(s.statements.filter(q => q.startsWith(update))).toHaveLength(1);
   });
 
@@ -228,7 +355,34 @@ describe('keeper renewal trace', () => {
     }
     const s = await stand(configuredRenewTraceTerm('7'));
     for (let tick = 0; tick < 301; tick++) await s.holder.tick();
-    expect(s.events()).toHaveLength(300);
-    expect(s.events().at(-1)).toMatchObject({ attempt_id: 300, term });
+    const events = await s.events();
+    expect(events).toHaveLength(300);
+    expect(events.at(-1)).toMatchObject({ attempt_id: 300, term });
+  });
+
+  it('caps and correlates runs independently when every recorded attempt has four events', async () => {
+    const { RenewalTrace } = await import('../src/modules/keeper/renew-trace.js');
+    const lines: string[] = [];
+    const log = (line: string): void => { lines.push(line); };
+    const trace = new RenewalTrace(7, clocks, log);
+    const anotherRun = new RenewalTrace(7, clocks, log);
+    const tick = clocks();
+    const held = { term, sent: tick, kind: 'normal' } as const;
+    for (let i = 0; i < 300; i++) {
+      const attempt = trace.begin(held, tick)!;
+      attempt.renew(1, false);
+      attempt.dispatch(() => undefined, 7001, 1);
+      attempt.finish('timeout', new Error('fixture-only driver timeout'));
+      attempt.acknowledged(1);
+    }
+    expect(trace.begin(held, tick)).toBeUndefined();
+    anotherRun.begin(held, tick)!.skip('proof_missing');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const events = lines.map(line => JSON.parse(line.slice(prefix.length)) as Event);
+    expect(events).toHaveLength(1201);
+    expect(events[1199]).toMatchObject({ attempt_id: 300, keeper_run_id: events[0]!.keeper_run_id });
+    expect(events[1200]).toMatchObject({ attempt_id: 1 });
+    expect(events[1200]?.keeper_run_id).not.toBe(events[0]?.keeper_run_id);
+    expect(lines.join('\n')).not.toContain('fixture-only driver timeout');
   });
 });
