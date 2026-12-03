@@ -5,8 +5,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /* What a node keeps free for heavy work: a share of its disk, and never less than an amount, so the line follows the disk
    and not the machine it came with. */
-export type DiskSettings = { share: number; amount: number };
-export const DISK_SETTINGS: DiskSettings = { share: 0.1, amount: 20 * DISK_GB };
+export type DiskSettings = { share: number; amount: number; light?: number };
+export const DISK_SETTINGS = { share: 0.1, amount: 20 * DISK_GB, light: 3 * DISK_GB };
 
 export function diskThreshold(total: number, { share, amount }: DiskSettings): number {
   return Math.max(Math.round(share * total), amount);
@@ -14,18 +14,28 @@ export function diskThreshold(total: number, { share, amount }: DiskSettings): n
 
 export const diskResume = (threshold: number): number => Math.round(threshold * 1.1);
 
-export function diskRequired(report: Pick<DiskReport, 'free' | 'threshold' | 'low'>): number {
-  return report.low && report.free >= report.threshold ? diskResume(report.threshold) : report.threshold;
+export function lightThreshold(total: number, settings: DiskSettings): number {
+  return Math.min(settings.light ?? DISK_SETTINGS.light, diskThreshold(total, settings));
+}
+
+export function diskRequired(report: Pick<DiskReport, 'threshold' | 'low'>): number {
+  return report.low ? diskResume(report.threshold) : report.threshold;
 }
 
 const whole = (text: string | undefined, max: number): number | null => (text && /^\d+$/.test(text) && Number(text) <= max ? Number(text) : null);
 
-/* The machine's owner may set the share in percent, HORNHOOF_DISK_SHARE, and the amount in decimal GB, HORNHOOF_DISK_GB. A value
+/* The machine's owner may set the share in percent, HORNHOOF_DISK_SHARE, and the amounts in decimal GB, HORNHOOF_DISK_GB and
+   HORNHOOF_DISK_LIGHT_GB. A value
    that is not a whole number in range keeps the default. */
 export function diskSettings(env: Record<string, string | undefined>): DiskSettings {
   const share = whole(env.HORNHOOF_DISK_SHARE, 90);
   const amount = whole(env.HORNHOOF_DISK_GB, 4096);
-  return { share: share === null ? DISK_SETTINGS.share : share / 100, amount: amount === null ? DISK_SETTINGS.amount : amount * DISK_GB };
+  const light = whole(env.HORNHOOF_DISK_LIGHT_GB, 4096);
+  return {
+    share: share === null ? DISK_SETTINGS.share : share / 100,
+    amount: amount === null ? DISK_SETTINGS.amount : amount * DISK_GB,
+    light: light === null ? DISK_SETTINGS.light : light * DISK_GB,
+  };
 }
 
 /* A disk as a cleaning leaves it: what is free on it and what the node needs free there. */

@@ -8,11 +8,21 @@ const leased = new AsyncLocalStorage<{ lease: CheckLease; active: boolean }>();
 const leases = new Map<string, { lease: CheckLease; agentId: string | undefined; active: boolean; children: Set<Promise<unknown>> }>();
 
 const blocked = new Map<number, string>();
+let diskLight: string | null = null, diskHeavy: string | null = null;
+function refreshRefusal(): void {
+  const group = blocked.values().next().value;
+  client?.refuse(group ?? diskLight, group ?? diskHeavy);
+}
+export function setDiskRefusal(light: string | null, heavy: string | null): void {
+  diskLight = light;
+  diskHeavy = heavy;
+  refreshRefusal();
+}
 let recheckDisk: (() => Promise<void>) | null = null;
 export function setCheckClient(next: CheckClient | null): void {
   client = next;
-  if (next) next.recheckRefusal = recheckDisk ?? undefined;
-  else { blocked.clear(); recheckDisk = null; }
+  if (next) { next.recheckRefusal = recheckDisk ?? undefined; refreshRefusal(); }
+  else { blocked.clear(); recheckDisk = null; diskLight = diskHeavy = null; }
 }
 export function setDiskRecheck(next: (() => Promise<void>) | null): void {
   recheckDisk = next;
@@ -20,7 +30,7 @@ export function setDiskRecheck(next: (() => Promise<void>) | null): void {
 }
 export function suspendCheckSlots(group: number, reason: string | null): void {
   if (reason) blocked.set(group, reason); else blocked.delete(group);
-  client?.refuse(blocked.values().next().value ?? null);
+  refreshRefusal();
 }
 export function checkQueueOffline(): boolean { return !client?.isOnline(); }
 export function checkSlotWaiting(agentId: string, jobId?: string | null): boolean { return client?.waiting(agentId, jobId) ?? false; }

@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import type { TestProject } from 'vitest/node';
 import { templateInitdb } from './prepare-environment.js';
+import { removeTempFolder, tempFolderSync } from './temp-folder.js';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -33,14 +33,14 @@ export default async function setup(project: Pick<TestProject, 'provide'>, optio
     project.provide('initdbDataDir', kept);
     return () => {};
   }
-  const dir = mkdtempSync(join(tmpdir(), 'hh-test-initdb-'));
+  const dir = tempFolderSync('hh-test-initdb-');
   try {
     const file = join(dir, 'initdb.tar');
     writeFileSync(file, await (options.dump ?? initdbDump)());
     project.provide('initdbDataDir', file);
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempFolder(dir);
     throw error;
   }
-  return () => rmSync(dir, { recursive: true, force: true });
+  return () => removeTempFolder(dir);
 }

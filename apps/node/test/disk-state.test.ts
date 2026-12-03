@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DiskCleaned, DiskLow, diskSettings, diskThreshold, DISK_SETTINGS } from '../src/disk/state.js';
+import { DiskCleaned, DiskLow, diskSettings, diskThreshold, DISK_SETTINGS, lightThreshold } from '../src/disk/state.js';
 
 const GB = 1_000_000_000;
 const at = (minutes: number) => new Date(Date.UTC(2026, 10, 20, 12, minutes));
@@ -16,11 +16,29 @@ describe('the free space a node needs for heavy work', () => {
   });
 
   it('comes from the share in percent and the amount in decimal GB the machine owner set, else the defaults', () => {
-    expect(diskSettings({})).toEqual({ share: 0.1, amount: 20 * GB });
-    expect(diskSettings({ HORNHOOF_DISK_SHARE: '5', HORNHOOF_DISK_GB: '8' })).toEqual({ share: 0.05, amount: 8 * GB });
+    expect(diskSettings({})).toEqual({ share: 0.1, amount: 20 * GB, light: 3 * GB });
+    expect(diskSettings({ HORNHOOF_DISK_SHARE: '5', HORNHOOF_DISK_GB: '8' })).toEqual({ share: 0.05, amount: 8 * GB, light: 3 * GB });
     for (const bad of ['', '-1', '1.5', '91', 'ten', '1e3']) expect(diskSettings({ HORNHOOF_DISK_SHARE: bad }).share).toBe(DISK_SETTINGS.share);
     for (const bad of ['', '-2', '0.5', '4097', 'many']) expect(diskSettings({ HORNHOOF_DISK_GB: bad }).amount).toBe(DISK_SETTINGS.amount);
-    expect(diskSettings({ HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '0' })).toEqual({ share: 0, amount: 0 });
+    expect(diskSettings({ HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '0' })).toEqual({ share: 0, amount: 0, light: DISK_SETTINGS.light });
+  });
+});
+
+describe('the free space a node needs for a light check', () => {
+  it('is a few GB whatever the size of the disk, where heavy work needs a share of it', () => {
+    expect(DISK_SETTINGS.light).toBe(3 * GB);
+    expect(lightThreshold(135 * GB, DISK_SETTINGS)).toBe(3 * GB);
+    expect(lightThreshold(4000 * GB, DISK_SETTINGS)).toBe(3 * GB);
+  });
+
+  it('is never more than what heavy work needs, so a disk set to keep little free keeps it for both', () => {
+    expect(lightThreshold(64 * GB, { share: 0, amount: 2 * GB, light: 3 * GB })).toBe(2 * GB);
+    expect(lightThreshold(64 * GB, { share: 0, amount: 0, light: 3 * GB })).toBe(0);
+  });
+
+  it('comes from the GB the machine owner set, else the default', () => {
+    expect(diskSettings({ HORNHOOF_DISK_LIGHT_GB: '5' }).light).toBe(5 * GB);
+    for (const bad of ['', '-2', '0.5', '4097', 'few']) expect(diskSettings({ HORNHOOF_DISK_LIGHT_GB: bad }).light).toBe(DISK_SETTINGS.light);
   });
 });
 

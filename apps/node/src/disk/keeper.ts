@@ -1,9 +1,10 @@
 import { DISK_CLEANED_MAX, DISK_COPIES_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DiskReport } from '@hornhoof/protocol';
 import type { Cleaner, ListedCopy, Stay } from './clean.js';
 import type { DockerDisk } from './docker.js';
-import { DiskCleaned, DiskLow, diskThreshold, type DiskSettings, type Removal } from './state.js';
+import { DiskCleaned, DiskLow, diskThreshold, lightThreshold, type DiskSettings, type Removal } from './state.js';
 
 export type Disk = { total: number; free: number };
+export type LightRoom = { free: number; threshold: number; low: DiskReport['low'] };
 
 type Options = {
   /* The total and free space of the disk the node's folders are on; null where it cannot be read. */
@@ -39,17 +40,21 @@ function fittedCopy(copy: ListedCopy): ListedCopy | null {
    checks or builds. A part whose cleaning or measuring fails frees nothing and is left out; the others go on. */
 export class DiskKeeper {
   private readonly lowState = new DiskLow();
+  private readonly lightState = new DiskLow();
   private readonly removed = new DiskCleaned();
   private last: DiskReport | null = null;
+  private lastLight: LightRoom | null = null;
+  private dockerCleaned: DiskReport['cleaned'] = [];
 
   constructor(private readonly options: Options) {}
 
-  async pass(): Promise<DiskReport | null> {
+  async pass(quick = false): Promise<DiskReport | null> {
     const { cleaners, settings, now = () => new Date(), log = () => {} } = this.options;
+    const previous = quick ? this.last : null;
     const removals: Removal[] = [];
     for (const cleaner of cleaners) {
       try {
-        const bytes = await cleaner.clean();
+        const bytes = previous ? await (cleaner.quick?.() ?? 0) : await cleaner.clean();
         if (bytes > 0) {
           removals.push({ part: cleaner.part, bytes });
           log(`Removed ${bytes} bytes of ${cleaner.part} that can come back.`);
@@ -61,26 +66,16 @@ export class DiskKeeper {
     const at = now();
     this.removed.add(removals, at);
     const disk = await this.options.disk();
-    if (!disk) return (this.last = null);
-    const docker = this.options.docker
-      ? await Promise.resolve()
-          .then(() => this.options.docker!())
-          .catch((err: unknown) => {
-            log(`Could not read Docker disk figures: ${why(err)}`);
-            return null;
-          })
-      : null;
-    const parts: DiskReport['parts'] = { ...(docker?.parts ?? {}) };
-    for (const cleaner of cleaners) {
-      try {
-        parts[cleaner.part] = await cleaner.size();
-      } catch (err) {
-        log(`Could not measure ${cleaner.part}: ${why(err)}`);
-      }
+    if (!disk) {
+      this.lastLight = null;
+      return (this.last = null);
     }
+    const parts = previous?.parts ?? await this.measured(cleaners);
     const free = Math.min(disk.free, disk.total), threshold = diskThreshold(disk.total, settings);
     const low = this.lowState.after([{ free, threshold }], at);
-    const cleaned = [...this.removed.list(at), ...(docker?.cleaned ?? [])]
+    const floor = lightThreshold(disk.total, settings);
+    this.lastLight = { free, threshold: floor, low: this.lightState.after([{ free, threshold: floor }], at) };
+    const cleaned = [...this.removed.list(at), ...this.dockerCleaned]
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
       .slice(0, DISK_CLEANED_MAX);
     const kept = cleaners
@@ -106,6 +101,32 @@ export class DiskKeeper {
     }
     this.last = report;
     return this.last;
+  }
+
+  private async measured(cleaners: Cleaner[]): Promise<DiskReport['parts']> {
+    const { log = () => {} } = this.options;
+    const docker = this.options.docker
+      ? await Promise.resolve()
+          .then(() => this.options.docker!())
+          .catch((err: unknown) => {
+            log(`Could not read Docker disk figures: ${why(err)}`);
+            return null;
+          })
+      : null;
+    this.dockerCleaned = docker?.cleaned ?? [];
+    const parts: DiskReport['parts'] = { ...(docker?.parts ?? {}) };
+    for (const cleaner of cleaners) {
+      try {
+        parts[cleaner.part] = await cleaner.size();
+      } catch (err) {
+        log(`Could not measure ${cleaner.part}: ${why(err)}`);
+      }
+    }
+    return parts;
+  }
+
+  get light(): LightRoom | null {
+    return this.lastLight;
   }
 
   /* What the last pass found, for the node's load report. */

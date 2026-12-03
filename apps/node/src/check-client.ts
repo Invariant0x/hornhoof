@@ -1,26 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueReply } from '@hornhoof/protocol';
 
-export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string };
+export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string; light?: boolean };
 export type CheckLease = { id: string; signal: AbortSignal; release(): void };
+const DISK_RECHECK_MS = 60_000;
+
 type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortController; state: 'queued' | 'running'; resolve(lease: CheckLease): void; reject(reason: unknown): void; detach(): void };
 
 /* A connection that drops for a moment takes no lease with it (#1060): the leases wait as long as the server keeps them,
    and are claimed again once the node is back. One away longer loses them, and what runs under them stops. */
 export class CheckClient {
   private connected = false;
-  private refusal: string | null = null;
+  private lightRefusal: string | null = null;
+  private heavyRefusal: string | null = null;
   refusalChanged: (() => void) | undefined;
   recheckRefusal: (() => Promise<void>) | undefined;
+  lookAgainMs = DISK_RECHECK_MS;
   isOnline(): boolean { return this.connected; }
   /* Pending claims can be granted at any time. Aborted holders still own their slot during cleanup. */
   leaseIds(): string[] { return [...this.entries.keys()]; }
-  refused(): string | null { return this.refusal; }
-  refuse(reason: string | null): void {
-    if (reason === this.refusal) return;
-    this.refusal = reason;
-    if (reason) for (const [id, entry] of this.entries) if (entry.state === 'queued') {
-      this.release(id); entry.reject(new Error(reason));
+  refused(light = false): string | null { return light ? this.lightRefusal : this.heavyRefusal; }
+  refuse(light: string | null, heavy: string | null = light): void {
+    heavy ??= light;
+    if (light === this.lightRefusal && heavy === this.heavyRefusal) return;
+    this.lightRefusal = light;
+    this.heavyRefusal = heavy;
+    for (const [id, entry] of this.entries) {
+      const reason = this.refused(entry.options.light);
+      if (entry.state === 'queued' && reason) { this.release(id); entry.reject(new Error(reason)); }
     }
     this.refusalChanged?.();
   }
@@ -56,11 +63,31 @@ export class CheckClient {
     for (const [id, entry] of this.entries) this.lost(id, entry);
   }
 
+  private async lookAgain(signal?: AbortSignal): Promise<void> {
+    const recheck = this.recheckRefusal;
+    if (!recheck) return;
+    let timer: NodeJS.Timeout | undefined;
+    let stop: (() => void) | undefined;
+    const waiting = new Promise<void>(resolve => {
+      stop = () => resolve();
+      timer = setTimeout(stop, this.lookAgainMs);
+      timer.unref();
+      signal?.addEventListener('abort', stop, { once: true });
+    });
+    try {
+      await Promise.race([Promise.resolve().then(recheck).catch(() => {}), waiting]);
+    } finally {
+      clearTimeout(timer);
+      if (stop) signal?.removeEventListener('abort', stop);
+    }
+  }
+
   async acquire(options: SlotOptions = {}): Promise<CheckLease> {
     options.signal?.throwIfAborted();
-    if (this.refusal) await this.recheckRefusal?.();
+    if (this.refused(options.light)) await this.lookAgain(options.signal);
     options.signal?.throwIfAborted();
-    if (this.refusal) throw new Error(this.refusal);
+    const refusal = this.refused(options.light);
+    if (refusal) throw new Error(refusal);
     if (!this.connected) throw new Error('Machine check queue is offline.');
     const id = randomUUID(), frame = this.request(id, options);
     return new Promise((resolve, reject) => {
