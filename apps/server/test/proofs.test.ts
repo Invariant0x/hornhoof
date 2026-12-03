@@ -857,13 +857,20 @@ describe('#2196 diagnostic on v0.46.0', () => {
     const a = await silentRelay([B, C], { probeMs: 100, probe: link.probe, machine: A });
     const previous = a.keeper.term()!;
     let mayPromote = false;
+    let allowPromotion!: () => void;
     const b = await slowLinkStand({
       probeMs: 100, machine: B, ownTerm: async () => previous,
-      taking: () => ({
-        start: async () => undefined, stop: async () => undefined,
-        leads: () => mayPromote,
-        handle: async () => ({ status: 404, body: {} }),
-      }),
+      taking: ({ tunnel }) => {
+        allowPromotion = () => {
+          tunnel.start();
+          mayPromote = true;
+        };
+        return {
+          start: async () => undefined, stop: async () => undefined,
+          leads: () => mayPromote,
+          handle: async () => ({ status: 404, body: {} }),
+        };
+      },
     });
     b.state.needed = true;
     b.state.others = [A, C];
@@ -895,12 +902,12 @@ describe('#2196 diagnostic on v0.46.0', () => {
     }
     expect([a.keeper.mode(), a.keeper.linkWanted(), a.fences()]).toEqual(['read', false, 1]);
     expect(link.replies).toHaveLength(0);
-    mayPromote = true;
     const take = b.lease.take;
     b.lease.take = (...args) => {
       expect([a.keeper.mode(), a.fences()]).toEqual(['read', 1]);
       return take(...args);
     };
+    allowPromotion();
     for (let step = 0; step < 160; step++) {
       await vi.advanceTimersByTimeAsync(100);
       sample();
@@ -912,7 +919,16 @@ describe('#2196 diagnostic on v0.46.0', () => {
     expect([b.keeper.mode(), b.keeper.linkWanted(), b.lease.calls.filter(call => call.method === 'take').length]).toEqual(['lead', true, 1]);
     expect(a.lease.calls.filter(call => call.method === 'take')).toHaveLength(1);
     expect(link.replies[0]!.at).toBeGreaterThan(transitions.at(-1)!.ms);
-    console.info('promotion', { from: previous.number, to: next.number, lastProof: new Date(lastProof).toISOString(), transitions, firstLateReplyMs: link.replies[0]!.at });
+    console.info('promotion', {
+      from: previous.number,
+      to: next.number,
+      lastProof: new Date(lastProof).toISOString(),
+      transitions,
+      firstLateReplyMs: link.replies[0]!.at,
+      aTerm: a.keeper.term(),
+      aFences: a.fences(),
+      bLinkWanted: b.keeper.linkWanted(),
+    });
   });
 });
 
