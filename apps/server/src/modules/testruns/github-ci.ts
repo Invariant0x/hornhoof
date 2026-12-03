@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Absent, PER_PAGE, Sha, Unread, defaultBranchOf, everyPage, jsonOf, linkOf, runsAt, shown, type Json, type Run } from './github-api.js';
+import { Absent, PER_PAGE, Sha, Unread, WorkflowRun, defaultBranchOf, everyPage, jsonOf, linkOf, shown, type Json, type Run } from './github-api.js';
 import { NAME_IT, isFullRun, releaseWorkflowOf } from './github-workflow.js';
 import { githubName, GitHubRateLimited, type GitHubLimits, type RateLimit } from './github-limit.js';
 import type { RepoAddress } from './refs.js';
@@ -14,7 +14,7 @@ import type { RepoAddress } from './refs.js';
    failed and one at least succeeded; checks counts the jobs that succeeded. red and pending name the first run or job that
    stopped it, with its link; a test job that was skipped, as Images does where a status says the tests passed, is red. idle:
    runs finished and no job succeeded, as all were skipped. absent: no full run of the release workflow is on the commit yet.
-   stripped: the commit keeps no workflow file while the default branch has CI, so no run can come. unnamed: no release workflow
+   stripped: the commit keeps no workflow file while CI is configured or evidenced, so no run can come. unnamed: no release workflow
    is named in the repository settings, or the one named is not an active workflow. none: the repository has no CI at all.
    unsupported: not on github.com, the only host read here. unread: GitHub did not answer, or answered what cannot be trusted.
    limited: the account's request limit is used up. */
@@ -46,13 +46,20 @@ const Job = z.object({
 });
 const JobsPage = z.object({ total_count: z.number().int().nonnegative(), jobs: z.array(Job) });
 const Reported = z.object({ total_count: z.number().int().nonnegative() });
+const RunsPage = Reported.extend({ workflow_runs: z.array(WorkflowRun) });
 const ChecksReported = Reported.extend({ check_runs: z.array(z.object({ head_sha: Sha })) })
   .refine(({ total_count, check_runs }) => check_runs.length === Math.min(total_count, 1));
 const StatusReported = Reported.extend({ sha: Sha, statuses: z.array(z.object({ context: z.string().min(1) })) })
   .refine(({ total_count, statuses }) => statuses.length === Math.min(total_count, 1));
 const RegisteredWorkflows = Reported.extend({ workflows: z.array(z.object({ id: z.number().int().positive() })) })
   .refine(({ total_count, workflows }) => workflows.length === Math.min(total_count, 1));
-const Workflows = z.array(z.object({ type: z.string(), name: z.string() }));
+const Workflows = z.array(z.object({ type: z.enum(['file', 'dir', 'symlink', 'submodule']), name: z.string().min(1) }));
+const CommitTree = z.object({ sha: Sha, tree: z.object({ sha: Sha }) });
+const GitTree = z.object({
+  sha: Sha,
+  truncated: z.literal(false),
+  tree: z.array(z.object({ path: z.string().min(1), type: z.enum(['blob', 'tree', 'commit']), sha: Sha })),
+});
 
 type JobOf = z.infer<typeof Job>;
 type Stopped = { check: string; url: string | null; outcome: string };
@@ -114,20 +121,54 @@ function verdict(settled: Settled[]): CiAt {
   return passed > 0 ? { state: 'green', checks: passed } : { state: 'idle', checks: settled.length };
 }
 
+/* A run with a head from a fork cannot prove a full run here, but it is still evidence that Actions ran in this repository. */
+async function ciRunsAt(json: Json, repo: RepoAddress, name: string, commit: string, timeoutMs: number): Promise<Run[]> {
+  const parsed = RunsPage.safeParse(await json(repo, name, `actions/runs?head_sha=${commit}&per_page=${PER_PAGE}&page=1`, timeoutMs));
+  if (!parsed.success || parsed.data.workflow_runs.length !== parsed.data.total_count) throw new Unread('its list of workflow runs was incomplete');
+  if (parsed.data.total_count > PER_PAGE) throw new Unread('it has more workflow runs than are read');
+  if (parsed.data.workflow_runs.some(run => run.head_sha !== commit || run.repository.full_name.toLowerCase() !== name.toLowerCase())) {
+    throw new Unread('a workflow run names another repository or commit');
+  }
+  return parsed.data.workflow_runs;
+}
+
+async function readTree(json: Json, repo: RepoAddress, name: string, sha: string, timeoutMs: number) {
+  const parsed = GitTree.safeParse(await json(repo, name, `git/trees/${sha}`, timeoutMs));
+  if (!parsed.success || parsed.data.sha !== sha) throw new Unread('its Git tree was incomplete or of another object');
+  return parsed.data.tree;
+}
+
+/* Contents may return 404 when access is missing. Confirm that the path is absent in the exact commit's Git tree. */
+async function confirmNoWorkflowDirectory(json: Json, repo: RepoAddress, name: string, commit: string, timeoutMs: number): Promise<void> {
+  const parsed = CommitTree.safeParse(await json(repo, name, `git/commits/${commit}`, timeoutMs));
+  if (!parsed.success || parsed.data.sha !== commit) throw new Unread('its Git commit could not be confirmed');
+  const root = await readTree(json, repo, name, parsed.data.tree.sha, timeoutMs);
+  const github = root.find(entry => entry.path === '.github');
+  if (!github) return;
+  if (github.type === 'tree') {
+    const folder = await readTree(json, repo, name, github.sha, timeoutMs);
+    if (!folder.some(entry => entry.path === 'workflows')) return;
+  }
+  throw new Unread('its workflow directory could not be confirmed absent');
+}
+
 /* Whether the repository keeps workflow files at the commit: a commit with no run yet, in a repository whose workflows have
    not run on it, is not a commit with no CI. */
 async function hasWorkflows(json: Json, repo: RepoAddress, name: string, commit: string, timeoutMs: number): Promise<boolean> {
   try {
     const parsed = Workflows.safeParse(await json(repo, name, `contents/.github/workflows?ref=${commit}`, timeoutMs));
     if (!parsed.success) throw new Unread('its list of workflows was not readable');
-    return parsed.data.some(file => file.type === 'file' && /\.ya?ml$/i.test(file.name));
+    if (parsed.data.some(file => file.type === 'file' && /\.ya?ml$/i.test(file.name))) return true;
+    if (parsed.data.length >= 1_000) throw new Unread('its workflow directory listing may be incomplete');
+    return false;
   } catch (error) {
-    if (error instanceof Absent) return false;
-    throw error;
+    if (!(error instanceof Absent)) throw error;
+    await confirmNoWorkflowDirectory(json, repo, name, commit, timeoutMs);
+    return false;
   }
 }
 
-/* A check or an outside status on the default branch is evidence of CI. A lone hornhoof/tests status is a mark Hornhoof's
+/* A check or an outside status on either commit is evidence of CI. A lone hornhoof/tests status is a mark Hornhoof's
    own test runner can leave on any GitHub repository. The combined status lists the latest status of each context. */
 async function hasReportedCi(json: Json, repo: RepoAddress, name: string, head: string, timeoutMs: number): Promise<boolean> {
   const checks = ChecksReported.safeParse(await json(repo, name, `commits/${head}/check-runs?filter=latest&per_page=1`, timeoutMs));
@@ -140,18 +181,19 @@ async function hasReportedCi(json: Json, repo: RepoAddress, name: string, head: 
 /* Workflow files, runs or registrations keep the deletion guard in place even without a status on the default branch. */
 async function defaultHasCi(json: Json, repo: RepoAddress, name: string, head: string, timeoutMs: number): Promise<boolean> {
   if (await hasWorkflows(json, repo, name, head, timeoutMs)) return true;
-  if ((await runsAt(json, repo, name, head, '', timeoutMs)).length > 0) return true;
+  if ((await ciRunsAt(json, repo, name, head, timeoutMs)).length > 0) return true;
   const registered = RegisteredWorkflows.safeParse(await json(repo, name, 'actions/workflows?per_page=1', timeoutMs));
   if (!registered.success) throw new Unread('its list of registered workflows was incomplete');
   return registered.data.total_count > 0 || await hasReportedCi(json, repo, name, head, timeoutMs);
 }
 
-/* A commit no workflow run is on: absent where it keeps workflow files, so a run can still come; otherwise the repository's
-   default branch says whether the commit took its workflows away (stripped) or the repository has no CI at all. */
-async function noRunAt(json: Json, repo: RepoAddress, name: string, commit: string, timeoutMs: number): Promise<CiAt> {
-  if (await hasWorkflows(json, repo, name, commit, timeoutMs)) return { state: 'absent' };
+/* Without an eligible run, allow release without CI only if both commits and the workflow registry show no CI. */
+async function withoutRun(json: Json, repo: RepoAddress, name: string, commit: string, reportedRuns: boolean, timeoutMs: number): Promise<CiAt> {
+  const configured = Boolean(repo.releaseWorkflow?.trim());
+  if (await hasWorkflows(json, repo, name, commit, timeoutMs)) return configured ? { state: 'absent' } : { state: 'unnamed', why: NAME_IT };
   const main = await defaultBranchOf(json, repo, name, timeoutMs);
-  if (repo.releaseWorkflow?.trim() || await defaultHasCi(json, repo, name, main.head, timeoutMs)) return { state: 'stripped', branch: shown(main.branch) };
+  if (configured || await defaultHasCi(json, repo, name, main.head, timeoutMs)) return { state: 'stripped', branch: shown(main.branch) };
+  if (reportedRuns || (commit !== main.head && await hasReportedCi(json, repo, name, commit, timeoutMs))) return { state: 'unnamed', why: NAME_IT };
   return { state: 'none', why: 'no release workflow is configured and the repository shows no evidence of CI' };
 }
 
@@ -165,19 +207,14 @@ async function ofReleaseWorkflow(json: Json, repo: RepoAddress, name: string, ru
   return verdict((await Promise.all(own.map(run => settleRun(json, repo, name, run, timeoutMs)))).flat());
 }
 
-/* A commit with no run of the repository's workflows on it is absent only where a release workflow is named, to be started. */
-async function withoutRun(json: Json, repo: RepoAddress, name: string, commit: string, timeoutMs: number): Promise<CiAt> {
-  const at = await noRunAt(json, repo, name, commit, timeoutMs);
-  return at.state === 'absent' && !repo.releaseWorkflow?.trim() ? { state: 'unnamed', why: NAME_IT } : at;
-}
-
 async function ciAt(json: Json, repo: RepoAddress, commit: string, timeoutMs: number): Promise<CiAt> {
   if (!Sha.safeParse(commit).success) return { state: 'unread', why: 'the commit is not a full commit id' };
   const name = githubName(repo.url);
   if (!name) return { state: 'unsupported', why: 'the repository is not on github.com, the only host whose CI is read' };
   try {
-    const runs = await runsAt(json, repo, name, commit, '', timeoutMs);
-    return runs.length ? await ofReleaseWorkflow(json, repo, name, runs, timeoutMs) : await withoutRun(json, repo, name, commit, timeoutMs);
+    const reported = await ciRunsAt(json, repo, name, commit, timeoutMs);
+    const own = reported.filter(run => !run.head_repository || run.head_repository.full_name.toLowerCase() === name.toLowerCase());
+    return own.length ? await ofReleaseWorkflow(json, repo, name, own, timeoutMs) : await withoutRun(json, repo, name, commit, reported.length > 0, timeoutMs);
   } catch (error) {
     if (error instanceof GitHubRateLimited) return { state: 'limited', limit: error.limit };
     if (error instanceof Unread) return { state: 'unread', why: error.message };

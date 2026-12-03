@@ -84,9 +84,9 @@ describe("the repository's CI on one exact commit", () => {
       expect(called.map(c => c.path).filter(p => p.startsWith(`commits/${COMMIT}`))).toEqual([]);
     });
 
-    it('does not read a run of a fork, or one whose own repository is another, as the commit\'s', async () => {
+    it('does not count a run from a fork as proof for the commit', async () => {
       github(path => path === RUNS_AT_COMMIT
-        ? { body: runsPage([run(7, 'CI', { head_repository: { full_name: 'mallory/shop' } }), run(8, 'CI', { repository: { full_name: 'mallory/shop' } })]) }
+        ? { body: runsPage([run(7, 'CI', { head_repository: { full_name: 'fork/shop' } })]) }
         : path === `contents/.github/workflows?ref=${COMMIT}` ? { body: [{ type: 'file', name: 'ci.yml' }] } : undefined);
       expect(await githubCiReader()(REPO, COMMIT)).toEqual({ state: 'absent' });
     });
@@ -293,7 +293,13 @@ describe("the repository's CI on one exact commit", () => {
     const REGISTERED = 'actions/workflows?per_page=1';
     const CHECKS_AT_DEFAULT = `commits/${DEFAULT}/check-runs?filter=latest&per_page=1`;
     const STATUS_AT_DEFAULT = `commits/${DEFAULT}/status?per_page=1`;
+    const CHECKS_AT_COMMIT = `commits/${COMMIT}/check-runs?filter=latest&per_page=1`;
+    const STATUS_AT_COMMIT = `commits/${COMMIT}/status?per_page=1`;
+    const COMMIT_TREE = 'd'.repeat(40);
+    const DEFAULT_TREE = 'e'.repeat(40);
+    const ROOTS = { [COMMIT]: COMMIT_TREE, [DEFAULT]: DEFAULT_TREE };
     const LEGACY_STATUS = { context: 'hornhoof/tests', state: 'success' };
+    const tree = (sha: string, entries: unknown[] = [], truncated = false) => ({ body: { sha, tree: entries, truncated } });
     /* A repository whose default branch head is DEFAULT, with what is given at that head; the commit has no run, and keeps the
        workflow files given for it (none where undefined). */
     const repository = (own: Answer | undefined, head: { workflows?: Answer; list?: Answer; info?: Answer } = {}) => (path: string): Answer | undefined => {
@@ -303,8 +309,13 @@ describe("the repository's CI on one exact commit", () => {
       if (path === `contents/.github/workflows?ref=${COMMIT}`) return own;
       if (path === `contents/.github/workflows?ref=${DEFAULT}`) return head.workflows;
       if (path === REGISTERED) return { body: { total_count: 0, workflows: [] } };
-      if (path === CHECKS_AT_DEFAULT) return { body: { total_count: 0, check_runs: [] } };
+      if (path === CHECKS_AT_DEFAULT || path === CHECKS_AT_COMMIT) return { body: { total_count: 0, check_runs: [] } };
       if (path === STATUS_AT_DEFAULT) return { body: { sha: DEFAULT, total_count: 0, statuses: [] } };
+      if (path === STATUS_AT_COMMIT) return { body: { sha: COMMIT, total_count: 0, statuses: [] } };
+      for (const [commit, root] of Object.entries(ROOTS)) {
+        if (path === `git/commits/${commit}`) return { body: { sha: commit, tree: { sha: root } } };
+        if (path === `git/trees/${root}`) return tree(root);
+      }
       return undefined;
     };
 
@@ -318,8 +329,9 @@ describe("the repository's CI on one exact commit", () => {
       const called = github(repository(undefined));
       expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'none' });
       expect(called.map(c => c.path)).toEqual([
-        RUNS_AT_COMMIT, `contents/.github/workflows?ref=${COMMIT}`, '', 'commits?per_page=1',
-        `contents/.github/workflows?ref=${DEFAULT}`, RUNS_AT_DEFAULT, REGISTERED, CHECKS_AT_DEFAULT, STATUS_AT_DEFAULT,
+        RUNS_AT_COMMIT, `contents/.github/workflows?ref=${COMMIT}`, `git/commits/${COMMIT}`, `git/trees/${COMMIT_TREE}`, '', 'commits?per_page=1',
+        `contents/.github/workflows?ref=${DEFAULT}`, `git/commits/${DEFAULT}`, `git/trees/${DEFAULT_TREE}`,
+        RUNS_AT_DEFAULT, REGISTERED, CHECKS_AT_DEFAULT, STATUS_AT_DEFAULT, CHECKS_AT_COMMIT, STATUS_AT_COMMIT,
       ]);
     });
 
@@ -330,10 +342,48 @@ describe("the repository's CI on one exact commit", () => {
     });
 
     it('has no CI when the only historical status is the Hornhoof test mark and there is no evidence of Actions', async () => {
-      github(path => path === STATUS_AT_DEFAULT
-        ? { body: { sha: DEFAULT, total_count: 1, statuses: [LEGACY_STATUS] } }
-        : repository(undefined)(path));
+      github(path => {
+        if (path === STATUS_AT_DEFAULT) return { body: { sha: DEFAULT, total_count: 1, statuses: [LEGACY_STATUS] } };
+        if (path === STATUS_AT_COMMIT) return { body: { sha: COMMIT, total_count: 1, statuses: [LEGACY_STATUS] } };
+        return repository(undefined)(path);
+      });
       expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'none' });
+    });
+
+    it.each([
+      [RUNS_AT_COMMIT, COMMIT, 'unnamed'],
+      [RUNS_AT_DEFAULT, DEFAULT, 'stripped'],
+    ])('keeps a fork-head run of this repository as Actions evidence at %s', async (at, commit, state) => {
+      github(path => path === at
+        ? { body: runsPage([run(1, 'CI', { head_sha: commit, head_repository: { full_name: 'fork/shop' } })]) }
+        : repository(undefined)(path));
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state });
+    });
+
+    it.each([COMMIT, DEFAULT])('does not accept an unconfirmed workflow directory 404 at %s', async commit => {
+      github(path => path === `git/commits/${commit}` ? { status: 404 } : repository(undefined)(path));
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'unread' });
+    });
+
+    it('accepts absence when the tree of .github contains no workflows', async () => {
+      const dir = 'b'.repeat(40);
+      const called = github(path => {
+        if (path === `git/trees/${COMMIT_TREE}`) return tree(COMMIT_TREE, [{ path: '.github', type: 'tree', sha: dir }]);
+        if (path === `git/trees/${dir}`) return tree(dir, [{ path: 'CODEOWNERS', type: 'blob', sha: 'f'.repeat(40) }]);
+        return repository(undefined)(path);
+      });
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'none' });
+      expect(called.some(call => call.path === `git/trees/${dir}`)).toBe(true);
+    });
+
+    it('is unread when the exact tree shows a workflow directory that could not be read', async () => {
+      const dir = 'b'.repeat(40);
+      github(path => {
+        if (path === `git/trees/${COMMIT_TREE}`) return tree(COMMIT_TREE, [{ path: '.github', type: 'tree', sha: dir }]);
+        if (path === `git/trees/${dir}`) return tree(dir, [{ path: 'workflows', type: 'tree', sha: 'f'.repeat(40) }]);
+        return repository(undefined)(path);
+      });
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'unread' });
     });
 
     it('is stripped, never none, for a commit that deleted every workflow file where the default branch keeps them', async () => {
@@ -357,6 +407,14 @@ describe("the repository's CI on one exact commit", () => {
       expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toEqual({ state: 'stripped', branch: 'main' });
     });
 
+    it.each<[string, string, unknown]>([
+      ['a check run', CHECKS_AT_COMMIT, { total_count: 1, check_runs: [{ head_sha: COMMIT }] }],
+      ['another status', STATUS_AT_COMMIT, { sha: COMMIT, total_count: 1, statuses: [{ context: 'ci/test' }] }],
+    ])('requires a named workflow if the release candidate has %s and the default branch is clear', async (_what, at, body) => {
+      github(path => path === at ? { body } : repository(undefined)(path));
+      expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'unnamed' });
+    });
+
     it.each([
       ['a server error on the default branch', { list: { status: 500 } }],
       ['a repository with no commits', { list: { status: 409, body: { message: 'Git Repository is empty.' } } }],
@@ -377,6 +435,9 @@ describe("the repository's CI on one exact commit", () => {
     it.each<[string, string, Answer]>([
       ['inaccessible default branch runs', RUNS_AT_DEFAULT, { status: 403 }],
       ['default branch runs for another commit', RUNS_AT_DEFAULT, { body: runsPage([run(1, 'CI')]) }],
+      ['default branch runs for another repository and commit', RUNS_AT_DEFAULT, { body: runsPage([run(1, 'CI', { repository: { full_name: 'another/shop' } })]) }],
+      ['runs for another repository on the candidate', RUNS_AT_COMMIT, { body: runsPage([run(1, 'CI', { repository: { full_name: 'another/shop' } })]) }],
+      ['a fork-head run for another SHA on the candidate', RUNS_AT_COMMIT, { body: runsPage([run(1, 'CI', { head_sha: DEFAULT, head_repository: { full_name: 'fork/shop' } })]) }],
       ['an incomplete default branch run list', RUNS_AT_DEFAULT, { body: runsPage([], 1) }],
       ['inaccessible registered workflows', REGISTERED, { status: 404 }],
       ['an incomplete registered workflow list', REGISTERED, { body: { total_count: 1, workflows: [] } }],
@@ -388,6 +449,10 @@ describe("the repository's CI on one exact commit", () => {
       ['statuses from another commit', STATUS_AT_DEFAULT, { body: { sha: COMMIT, total_count: 1, statuses: [LEGACY_STATUS] } }],
       ['an incomplete status list', STATUS_AT_DEFAULT, { body: { sha: DEFAULT, total_count: 1, statuses: [] } }],
       ['an inconsistent empty status list', STATUS_AT_DEFAULT, { body: { sha: DEFAULT, total_count: 0, statuses: [LEGACY_STATUS] } }],
+      ['the commit lookup returning a different SHA', `git/commits/${COMMIT}`, { body: { sha: DEFAULT, tree: { sha: COMMIT_TREE } } }],
+      ['a truncated Git tree', `git/trees/${COMMIT_TREE}`, tree(COMMIT_TREE, [], true)],
+      ['a Git tree for a different SHA', `git/trees/${DEFAULT_TREE}`, tree(COMMIT_TREE)],
+      ['a workflow folder listing at the GitHub truncation limit', `contents/.github/workflows?ref=${COMMIT}`, { body: Array.from({ length: 1_000 }, (_, i) => ({ type: 'file', name: `${i}.txt` })) }],
     ])('is unread for %s', async (_what, at, answer) => {
       github(path => path === at ? answer : repository(undefined)(path));
       expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toMatchObject({ state: 'unread' });
