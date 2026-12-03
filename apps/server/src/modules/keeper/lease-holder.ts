@@ -158,11 +158,15 @@ export class LeaseHolder {
       this.last = now;
       return;
     }
-    const trace = this.held ? this.renewTrace?.begin(this.held, now) : undefined;
+    const trace = this.traceFor(now);
     const step = this.nextStep(now, needed === false ? null : this.opts.proofs!, trace);
     this.last = now;
     await this.take(lease, step, now, trace);
     this.startPrune(lease, now);
+  }
+
+  private traceFor(now: Clocks): RenewalAttempt | undefined {
+    return this.held ? this.renewTrace?.begin(this.held, now) : undefined;
   }
 
   /* What this tick does with the lease. proofs: what it goes by, none while no proof is needed. A lease that starts to
@@ -247,16 +251,10 @@ export class LeaseHolder {
   private async take(lease: LeaseStore, step: LeaseStep, since: Clocks, trace?: RenewalAttempt): Promise<void> {
     const flag = this.flag();
     const stopped = flag === null || this.opts.sync?.renew() === false;
+    trace?.skippedStep(step, stopped);
     if (step.do === 'take') return stopped ? undefined : this.takeTerm(lease, step, flag, since);
-    if (step.do === 'renew') {
-      if (stopped) return trace?.skip('sync_blocked');
-      return this.renew(lease, step, flag, since, trace);
-    }
-    if (step.do === 'fence') {
-      trace?.fence(step.why);
-      return this.fence(lease, step.why);
-    }
-    trace?.skipProof();
+    if (step.do === 'renew') return stopped ? undefined : this.renew(lease, step, flag, since, trace);
+    if (step.do === 'fence') return this.fence(lease, step.why);
   }
 
   /* since: when the tick that asks it began, which its lateness counts from. */

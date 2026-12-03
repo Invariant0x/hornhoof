@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { LEASE_MS, type Clocks, type Held } from './lease.js';
+import { LEASE_MS, type Clocks, type Held, type LeaseStep } from './lease.js';
 
 export type RenewalProofSource = 'link' | 'sync_copy' | 'all_holders' | 'grace';
 type Outcome = 'renewed' | 'declined' | 'timeout' | 'error';
@@ -65,7 +65,13 @@ export class RenewalAttempt {
     this.proof = proof;
   }
 
-  skipProof(): void {
+  skippedStep(step: LeaseStep, stopped: boolean): void {
+    if (step.do === 'fence') return this.decision('fence', fenceReason(step.why));
+    if (step.do === 'renew' && stopped) return this.skip('sync_blocked');
+    if (step.do === 'none') this.skipProof();
+  }
+
+  private skipProof(): void {
     if (this.proof === null) return this.skip('proof_missing');
     const sent = this.proof ?? this.tick;
     this.skip(sent.mono <= this.held.sent.mono ? 'proof_not_newer' : 'proof_stale');
@@ -73,10 +79,6 @@ export class RenewalAttempt {
 
   skip(reason: 'proof_missing' | 'proof_not_newer' | 'proof_stale' | 'sync_blocked' | 'lease_expired'): void {
     this.decision('skip', reason);
-  }
-
-  fence(why: string): void {
-    this.decision('fence', fenceReason(why));
   }
 
   renew(budget: number, kept: boolean): void {
@@ -131,13 +133,18 @@ export class RenewalAttempt {
   finish(outcome: Outcome, err?: unknown): void {
     const at = this.now();
     this.finished = true;
+    const update = this.update ?? this.unansweredUpdate(at);
     this.emit('lease.renew_result', at, {
-      scope: 'attempt', stage: this.stage, outcome,
-      sql_outcome: this.update?.sql_outcome ?? (this.sentAt ? 'unanswered' : undefined),
-      db_outcome: this.update?.db_outcome ?? 'unknown', rows: this.update?.rows,
-      sqlstate: sqlstate(err) ?? this.update?.sqlstate,
-      sql_elapsed_ms: this.update?.sql_elapsed_ms ?? (this.sentAt && at.mono - this.sentAt.mono),
+      scope: 'attempt', stage: this.stage, outcome, ...update, sqlstate: sqlstate(err) ?? this.update?.sqlstate,
     });
+  }
+
+  private unansweredUpdate(at: Clocks): object {
+    return {
+      db_outcome: 'unknown',
+      sql_outcome: this.sentAt ? 'unanswered' : undefined,
+      sql_elapsed_ms: this.sentAt && at.mono - this.sentAt.mono,
+    };
   }
 
   private emit(event: string, at: Clocks, fields: object): void {

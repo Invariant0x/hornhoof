@@ -220,4 +220,15 @@ describe('keeper renewal trace', () => {
     expect(s.events()).toEqual([]);
     expect(s.statements.filter(q => q.startsWith(update))).toHaveLength(1);
   });
+
+  it('validates trace configuration and caps the number of attempts', async () => {
+    const { configuredRenewTraceTerm } = await import('../src/modules/keeper/renew-trace.js');
+    for (const value of [undefined, '0', '-1', '7.5', 'invalid', '9007199254740992']) {
+      expect(configuredRenewTraceTerm(value)).toBeUndefined();
+    }
+    const s = await stand(configuredRenewTraceTerm('7'));
+    for (let tick = 0; tick < 301; tick++) await s.holder.tick();
+    expect(s.events()).toHaveLength(300);
+    expect(s.events().at(-1)).toMatchObject({ attempt_id: 300, term });
+  });
 });

@@ -220,6 +220,24 @@ async function closeSessions(sql: ClosableSql, bg: ClosableSql, plain?: Closable
 const serverStatementTimeoutMs = (given: number | (() => number), currentMs: number): number =>
   Math.max(1, Math.ceil(typeof given === 'function' ? Math.max(currentMs, RENEWAL_MAX_MS) : currentMs));
 
+type EndSessions = (left?: () => Ask | undefined) => Promise<number>;
+
+async function renewLease(
+  sql: Sql, endSessions: EndSessions, term: Term, kind: LeaseKind, until: Date, ending: boolean,
+  sync?: LeaseSync, timeoutMs?: number, kept?: boolean, trace?: RenewalAttempt,
+): Promise<boolean> {
+  const by = timeoutMs === undefined ? null : performance.now() + timeoutMs;
+  const left = (): Ask | undefined => (by === null ? undefined : { timeoutMs: by - performance.now() });
+  const ask = left();
+  const { rows } = await sql.query(renewalSql(kept), [term.number, term.machine, term.split, kind, until, sync ?? null], trace ? { ...ask, renewTrace: trace } : ask);
+  if (rows.length === 0) return false;
+  if (ending) {
+    trace?.endingSessions();
+    await endSessions(left);
+  }
+  return true;
+}
+
 /* plain: a session that sets nothing, for what a session gets of the database; without one the keeper's own session says,
    which holds a commit setting of its own. It is closed after each look, since a session keeps the settings it opened with.
    backgroundSql: a second session of the keeper for the checks and the pruning, so that they never hold up the renewal of
@@ -228,7 +246,7 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
   const bg = opts.backgroundSql ?? sql;
   const agentRoles = roleLookup();
   /* left: what is left then of the time the caller has, read once the roles are known. */
-  const endSessions = async (left?: () => Ask | undefined): Promise<number> => {
+  const endSessions: EndSessions = async left => {
     const roles = await agentRoles(sql);
     return (await sql.query<{ ended: number }>(END_SESSIONS, [APP_NAME, roles], left?.())).rows[0]!.ended;
   };
@@ -238,18 +256,7 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
   };
   return {
     take: (kind, until, sync = 'alone', term) => takeLease(sql, opts.machineId, fence, kind, until, sync, term),
-    async renew(term, kind, until, ending, sync, timeoutMs, kept, trace) {
-      const by = timeoutMs === undefined ? null : performance.now() + timeoutMs;
-      const left = (): Ask | undefined => (by === null ? undefined : { timeoutMs: by - performance.now() });
-      const ask = left();
-      const { rows } = await sql.query(renewalSql(kept), [term.number, term.machine, term.split, kind, until, sync ?? null], trace ? { ...ask, renewTrace: trace } : ask);
-      if (rows.length === 0) return false;
-      if (ending) {
-        trace?.endingSessions();
-        await endSessions(left);
-      }
-      return true;
-    },
+    renew: (...args) => renewLease(sql, endSessions, ...args),
     fence,
     endSessions: () => endSessions(),
     problems: async () => (await bg.query<{ line: string }>(PROBLEMS, [REFUSED_NAME_PATTERN, await agentRoles(bg), SOURCE_TABLES])).rows.map(row => row.line),
@@ -268,6 +275,33 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
     othersHoldData: () => checkOthersHoldData(bg, opts.machineId),
     close: () => closeSessions(sql, bg, opts.plain),
   };
+}
+
+type KeeperConnection = {
+  timeoutMs: () => number;
+  connected: (connectMs: number, trace?: RenewalAttempt) => Promise<pg.Client>;
+  drop: () => void;
+};
+
+/* by: when the query's own time is up, by the monotonic clock; null for the timeout as given, at each connect and each
+   query. Never 0, which pg reads as no limit at all. */
+async function runKeeperStatement<R>(
+  connection: KeeperConnection, text: string, params: unknown[] | undefined, by: number | null, trace?: RenewalAttempt,
+): Promise<{ rows: R[] }> {
+  const left = (): number => (by === null ? connection.timeoutMs() : Math.max(1, Math.ceil(by - performance.now())));
+  if (by !== null && performance.now() >= by) throw outOfTime();
+  try {
+    const client = await connection.connected(left(), trace);
+    const statement: pg.QueryConfig & { query_timeout: number } = { text, values: params, query_timeout: left() };
+    trace?.sent((client as pg.Client & { processID?: number }).processID, statement.query_timeout);
+    const { rows } = await client.query(statement);
+    trace?.acknowledged(rows.length);
+    return { rows: rows as R[] };
+  } catch (err) {
+    trace?.driverFailed(err);
+    connection.drop();
+    throw err;
+  }
 }
 
 /* One connection at a time under the keeper's name, with no statement timeout of the database's own: each connect and each
@@ -306,28 +340,11 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
     client = next;
     return next;
   };
-  /* by: when the query's own time is up, by the monotonic clock; null for the timeout as given, at each connect and each
-     query. Never 0, which pg reads as no limit at all. */
-  const run = async <R>(text: string, params: unknown[] | undefined, by: number | null, trace?: RenewalAttempt): Promise<{ rows: R[] }> => {
-    const left = (): number => (by === null ? timeoutMs() : Math.max(1, Math.ceil(by - performance.now())));
-    if (by !== null && performance.now() >= by) throw outOfTime();
-    try {
-      const client = await connected(left(), trace);
-      const statement: pg.QueryConfig & { query_timeout: number } = { text, values: params, query_timeout: left() };
-      trace?.sent((client as pg.Client & { processID?: number }).processID, statement.query_timeout);
-      const { rows } = await client.query(statement);
-      trace?.acknowledged(rows.length);
-      return { rows: rows as R[] };
-    } catch (err) {
-      trace?.driverFailed(err);
-      drop();
-      throw err;
-    }
-  };
+  const connection = { timeoutMs, connected, drop };
   return {
     query<R = Record<string, unknown>>(text: string, params?: unknown[], ask?: Ask): Promise<{ rows: R[] }> {
       const by = ask?.timeoutMs === undefined ? null : performance.now() + ask.timeoutMs;
-      const answer = last.then(() => run<R>(text, params, by, ask?.renewTrace));
+      const answer = last.then(() => runKeeperStatement<R>(connection, text, params, by, ask?.renewTrace));
       last = answer.catch(() => {});
       return by === null ? answer : inTime(answer, by);
     },
