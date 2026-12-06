@@ -101,6 +101,8 @@ input[type='number']::-webkit-outer-spin-button, input[type='number']::-webkit-i
 .act { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--line2); background: var(--surface2); color: var(--ink); font-family: var(--f-display); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s; }
 .act:hover { border-color: var(--cyan); color: var(--cyan-ink); }
 .act:disabled { opacity: .45; cursor: not-allowed; border-color: var(--line2); color: var(--ink); }
+/* A primary destructive action, such as confirming permanent cleanup (#2375). */
+.btn.danger:not(.ghost) { background: var(--red); color: var(--on-red); }
 /* A secondary button or a row's action that removes, stops or takes back: pink words with no fill at rest, and a pink
    frame on hover. */
 :is(.btn.ghost, .act).danger { background: transparent; color: var(--pink-ink); }
@@ -3167,6 +3169,7 @@ button.mat:hover { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--glow);
 .cb-bar { display: block; inline-size: 100%; block-size: 4px; overflow: hidden; background: var(--idle); }
 .cb-bar > i { display: block; block-size: 100%; background: var(--cyan); }
 .cb-bar.warn > i { background: var(--amber); }
+.cb-bar.stop > i { background: var(--pink); }
 
 /* The tabs of a card, right under its head: whole plates with the cut of a button, the frame the outer layer and the face
    the inner, the chosen one filled like a button. */
@@ -3366,6 +3369,71 @@ th.k-prio .sorth { white-space: nowrap; }
   .mc-drops > li { grid-template-columns: minmax(0, 1fr); min-block-size: 0; }
   .mc-drop-what { flex-direction: column; }
   .mc-tech { grid-column: 1; }
+}
+
+/* Shared physical disk budget, host/VM readings and cleanup (#2375). */
+.cb-disk-section .cb-block { --cb-control: 44px; }
+.cb-disk-section .cb-body { gap: 8px; }
+.cb-disk-section > .wide { grid-column: 1 / -1; }
+.cb-disk-reader { margin: 0; font-size: 13px; color: var(--muted); }
+.cb-disk-notice { display: grid; gap: 4px; padding: 10px 12px; border-inline-start: 3px solid var(--amber); background: var(--surface); color: var(--amber-ink); overflow-wrap: anywhere; }
+.cb-disk-notice.normal { border-inline-start-color: var(--ok); color: var(--ok); }
+.cb-disk-notice.blocked { border-inline-start-color: var(--pink); color: var(--pink-ink); }
+.cb-disk-notice.neutral { border-inline-start-color: var(--line2); color: var(--ink); }
+.cb-disk-notice > p { margin: 0; color: var(--ink); }
+.cb-disk-notice > p:first-child { color: inherit; }
+.disk-amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.disk-metric { font-weight: 600; }
+.disk-reading-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.disk-budget-field { inline-size: 100%; }
+.disk-budget-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; inline-size: 100%; min-inline-size: 0; }
+.disk-budget-form > .cb-select { flex: 1 1 112px; min-inline-size: 112px; }
+.disk-budget-form > .cb-select > select { text-overflow: clip; }
+.disk-budget-form > .cb-select > select:is(:focus, :focus-visible) { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
+.disk-budget-form > .cb-select > select[aria-invalid="true"] { border-color: var(--pink); }
+.disk-budget-form > .cb-select > select[aria-invalid="true"]:is(:focus, :focus-visible) { border-color: var(--pink); outline: 2px solid var(--cyan-ink); outline-offset: 2px; box-shadow: none; }
+.disk-budget-form > .btn { margin-inline-start: auto; min-block-size: 44px; min-inline-size: 44px; }
+.disk-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; min-inline-size: 0; margin-block-start: 4px; }
+.disk-breakdown { display: grid; gap: 6px; align-content: start; min-inline-size: 0; }
+.disk-breakdown > h5 { margin: 0; padding-block-end: 6px; border-block-end: 1px solid var(--line); font-family: var(--f-display); font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.disk-breakdown-rows { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; margin: 0; font-size: 13.5px; }
+.disk-breakdown-rows > dt, .disk-breakdown-rows > dd { display: flex; flex-wrap: wrap; align-items: center; min-inline-size: 0; min-block-size: 36px; margin: 0; overflow-wrap: anywhere; }
+.disk-breakdown-rows > dt { color: var(--muted); }
+.disk-breakdown-rows > dd { justify-content: flex-end; }
+@container block (max-width: 520px) {
+  .cb-disk-section .cb-rows { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .cb-disk-section .cb-rows > :is(dt, dd) { min-block-size: 0; }
+  .cb-disk-section .cb-rows > dd { margin-block-end: 12px; }
+  .cb-disk-section .cb-rows > dd:last-child { margin-block-end: 0; }
+  .disk-budget-form > .cb-select { flex: 1 1 100%; }
+  .disk-breakdowns { grid-template-columns: minmax(0, 1fr); }
+  .disk-breakdown-rows { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .disk-breakdown-rows > :is(dt, dd) { min-block-size: 0; }
+  .disk-breakdown-rows > dd { justify-content: flex-start; margin-block-end: 8px; }
+  .disk-breakdown-rows > dd:last-child { margin-block-end: 0; }
+}
+.disk-cleanup-dialog { align-content: start; font-size: 13.5px; }
+.disk-cleanup-dialog :is(h2, h3, p) { margin: 0; min-inline-size: 0; overflow-wrap: anywhere; }
+.disk-cleanup-dialog h2 { font-family: var(--f-display); font-size: 16px; font-weight: 600; line-height: 1.3; }
+.disk-cleanup-dialog h2:focus { outline: none; }
+.disk-cleanup-dialog h2:focus-visible { outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
+.disk-cleanup-dialog h3 { font-family: var(--f-display); font-size: 14px; font-weight: 600; line-height: 1.3; }
+.disk-dialog-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; margin: 0; }
+.disk-dialog-facts > dt, .disk-dialog-facts > dd { display: flex; flex-wrap: wrap; align-items: center; min-inline-size: 0; min-block-size: 40px; margin: 0; overflow-wrap: anywhere; }
+.disk-dialog-facts > dt { color: var(--muted); }
+.disk-dialog-facts > dd { justify-content: flex-end; }
+.disk-skip-facts { display: grid; grid-template-columns: minmax(135px, .58fr) minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.disk-skip-facts > dt, .disk-skip-facts > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-inline-size: 0; min-block-size: 40px; margin: 0; overflow-wrap: anywhere; }
+.disk-skip-facts > dt { color: var(--muted); }
+.disk-irreversible { color: var(--pink-ink); }
+.disk-dialog-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.disk-cleanup-dialog .btn { min-block-size: 44px; min-inline-size: 44px; max-inline-size: 100%; block-size: auto; padding: 8px 16px; white-space: normal; overflow-wrap: anywhere; }
+.disk-cleanup-dialog .btn:is(:focus, :focus-visible) { clip-path: none; outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
+@media (max-width: 520px) {
+  .disk-skip-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .disk-skip-facts > :is(dt, dd) { min-block-size: 0; }
+  .disk-skip-facts > dd { margin-block-end: 10px; }
+  .disk-skip-facts > dd:last-child { margin-block-end: 0; }
 }
 
 /* Meters with big figures, like the pool's: what a machine has, and how much of its limits a plan has used. */
