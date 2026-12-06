@@ -638,7 +638,7 @@ start_node() {
   # agents' programs, so the node runs outside it; Docker skips the option where AppArmor is off, as on a Mac.
   "${DOCKER[@]}" run -d --name "$name" --label "$LABEL=$id" --label "$SERVER_LABEL=$SERVER" --restart unless-stopped --cap-drop ALL \
     --user 0:0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID --cap-add SYS_PTRACE \
-    --security-opt no-new-privileges --security-opt apparmor=unconfined --shm-size 2g -v "$name:/data" ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} \
+    --security-opt no-new-privileges --security-opt apparmor=unconfined --shm-size 2g -v "$name:/data" -v hornhoof-disk:/disk ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} \
     ${HOST_ENV[@]+"${HOST_ENV[@]}"} "$IMAGE" > /dev/null || started=''
   if [ -z "$started" ] || ! node_healthy "$name"; then
     restore_old_node "$name" "$old"
