@@ -539,9 +539,8 @@ async function handleLoadMessage(
   await touchNodeSeen(ctx, id, now);
   await checkQueueLoad(ctx, id, checkLeases, transport);
   await pumpTests(ctx);
-  const freedPrograms = programsLive(ctx, id, live);
+  for (const agentId of programsLive(ctx, id, live)) await pump(ctx, agentId);
   if (ceilingRose) await pumpWaiting(ctx);
-  else for (const agentId of freedPrograms) await pump(ctx, agentId);
 }
 
 const testStatusReady = (unblocked: boolean, msg: Extract<NodeMessage, { type: 'status' }>): boolean => unblocked || msg.testEnvironmentVersion === 1;

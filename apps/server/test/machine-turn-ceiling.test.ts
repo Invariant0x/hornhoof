@@ -233,29 +233,37 @@ describe("a machine's ceiling of turns at once", () => {
       vi.mocked(c.ctx.hub.loadOf).mockReturnValue({ ...next, at: now });
     });
     const report = async (extra: Partial<NodeLoad>) => {
-      const { at: _, ...base } = machine(6, 16);
-      await handleNodeMessage(c.ctx, BUILTIN, { type: 'load', ...base, ...extra });
+      await handleNodeMessage(c.ctx, BUILTIN, {
+        type: 'load',
+        cpus: 6,
+        load: 0,
+        tests: 0,
+        jobs: 0,
+        memFree: 16 * GIB,
+        memTotal: 16 * GIB,
+        ...extra,
+      });
     };
 
-    /* Unavailable sensors (macOS) and readings just below tempWarn (75.8 C vs 75.85 C) keep the ceiling of 3. */
+    /* Unavailable sensors (macOS) and readings just below tempWarn (76.4 C vs 76.5 C) keep the ceiling of 3. */
     await report({ ioPressure: { state: 'unavailable' }, diskTemp: { state: 'unavailable' } });
     const builders = await c.team(c.dev.id, 'DEV-BE', 4);
     const t0 = await c.turn(builders[0]!.id);
     const t1 = await c.turn(builders[1]!.id);
     await report({
       ioPressure: { state: 'measured', some: { avg10: 25, avg60: 50 }, full: { avg10: 15, avg60: 20 } },
-      diskTemp: { state: 'measured', celsius: 75.8, maxCelsius: 82.85, critCelsius: 84.85 },
+      diskTemp: { state: 'measured', celsius: 76.4, maxCelsius: 83.5, critCelsius: 86.5 },
     });
     expect((await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin.turns).toEqual({
       running: 2,
       ceiling: 3,
     });
 
-    /* Heavy IO stall (some 66 %, full 56 %) and hot NVMe (80.9 C at 82.85 C max) lower ceiling to 1; running 2 turns go on, 3rd waits. */
+    /* Heavy IO stall (some 68 %, full 54 %) and hot NVMe (81.4 C at 83.5 C max) lower ceiling to 1; running 2 turns go on, 3rd waits. */
     now += 20_000;
     await report({
-      ioPressure: { state: 'measured', some: { avg10: 60, avg60: 66, avg300: 66 }, full: { avg10: 52, avg60: 56, avg300: 56 } },
-      diskTemp: { state: 'measured', celsius: 80.9, maxCelsius: 82.85, critCelsius: 84.85 },
+      ioPressure: { state: 'measured', some: { avg10: 60, avg60: 68, avg300: 68 }, full: { avg10: 51, avg60: 54, avg300: 54 } },
+      diskTemp: { state: 'measured', celsius: 81.4, maxCelsius: 83.5, critCelsius: 86.5 },
     });
     const t2 = await c.turn(builders[2]!.id);
     expect(await Promise.all([t0, t1, t2].map(c.status))).toEqual(['running', 'running', 'queued']);
@@ -263,7 +271,7 @@ describe("a machine's ceiling of turns at once", () => {
     expect(throttled).toMatchObject({
       running: 2,
       ceiling: 1,
-      throttle: { baseCeiling: 3, ioFullPct: 56, tempCelsius: 80.9, tempLimitCelsius: 82.85 },
+      throttle: { baseCeiling: 3, ioFullPct: 54, tempCelsius: 81.4, tempLimitCelsius: 83.5 },
     });
 
     /* Finish one running turn so 1 turn runs at ceiling 1; queue a head turn and an urgent worker turn, then finish the last running turn: urgent goes first. */
@@ -278,14 +286,14 @@ describe("a machine's ceiling of turns at once", () => {
     now += 20_000;
     await report({
       ioPressure: { state: 'measured', some: { avg10: 18, avg60: 22 }, full: { avg10: 14, avg60: 16 } },
-      diskTemp: { state: 'measured', celsius: 74, maxCelsius: 82.85, critCelsius: 84.85 },
+      diskTemp: { state: 'measured', celsius: 74.5, maxCelsius: 83.5, critCelsius: 86.5 },
     });
     expect(await Promise.all([headTurn, t2].map(c.status))).toEqual(['queued', 'queued']);
 
     now += 20_000;
     const calm: Partial<NodeLoad> = {
       ioPressure: { state: 'measured', some: { avg10: 5, avg60: 8 }, full: { avg10: 3, avg60: 6 } },
-      diskTemp: { state: 'measured', celsius: 70, maxCelsius: 82.85, critCelsius: 84.85 },
+      diskTemp: { state: 'measured', celsius: 70, maxCelsius: 83.5, critCelsius: 86.5 },
     };
     await report(calm);
     now += 30_000;
@@ -318,7 +326,7 @@ describe("a machine's ceiling of turns at once", () => {
         ...machine(8, 16),
         at: now,
         ioPressure: { state: 'measured', some: { avg10: full60, avg60: full60 }, full: { avg10: full60, avg60: full60 } },
-        diskTemp: { state: 'measured', celsius, maxCelsius: 82.85, critCelsius: 84.85 },
+        diskTemp: { state: 'measured', celsius, maxCelsius: 83.5, critCelsius: 86.5 },
       });
     };
     const opsTurns = () =>
@@ -329,16 +337,16 @@ describe("a machine's ceiling of turns at once", () => {
         .orderBy(asc(jobs.createdAt));
 
     /* Long episode spanning 20 minutes and fluctuating severity sends exactly one Operations turn. */
-    setLoad(56, 80.9);
+    setLoad(54, 81.4);
     await tellOfMachinesLow(c.ctx);
     expect(await opsTurns()).toHaveLength(1);
-    expect((await opsTurns())[0]!.prompt).toContain('80.9');
+    expect((await opsTurns())[0]!.prompt).toContain('81.4');
 
     now += 5 * 60_000;
     setLoad(35, 79.5);
     await tellOfMachinesLow(c.ctx);
     now += 15 * 60_000;
-    setLoad(58, 81.5);
+    setLoad(58, 82.1);
     await tellOfMachinesLow(c.ctx);
     expect(await opsTurns()).toHaveLength(1);
 
@@ -351,7 +359,7 @@ describe("a machine's ceiling of turns at once", () => {
     await tellOfMachinesLow(c.ctx);
 
     now += 60_000;
-    setLoad(52, 80.2);
+    setLoad(52, 80.4);
     await tellOfMachinesLow(c.ctx);
     expect(await opsTurns()).toHaveLength(2);
   });

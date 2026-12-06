@@ -17,8 +17,8 @@ const io = (full60: number, some60 = full60, full10 = full60): IoPressure => ({
 
 const temp = (
   celsius: number,
-  maxCelsius: number | null = 82.85,
-  critCelsius: number | null = 84.85,
+  maxCelsius: number | null = 83.5,
+  critCelsius: number | null = 86.5,
 ): DiskTemp => ({
   state: 'measured',
   celsius,
@@ -33,12 +33,12 @@ describe('disk IO pressure and temperature turn ceiling', () => {
       JSON.stringify({
         ...base,
         ioPressure: io(18.5, 24.2, 12.1),
-        diskTemp: temp(68.4, 82.85, 84.85),
+        diskTemp: temp(68.4, 83.5, 86.5),
       }),
     );
     expect(measured).toMatchObject({
       ioPressure: { state: 'measured', full: { avg10: 12.1, avg60: 18.5 } },
-      diskTemp: { state: 'measured', celsius: 68.4, maxCelsius: 82.85, critCelsius: 84.85 },
+      diskTemp: { state: 'measured', celsius: 68.4, maxCelsius: 83.5, critCelsius: 86.5 },
     });
 
     const mac = parseNodeMessage(
@@ -64,8 +64,8 @@ describe('disk IO pressure and temperature turn ceiling', () => {
       stepTurnThrottle(9, { ioPressure: { state: 'unavailable' }, diskTemp: { state: 'unavailable' } }, null, T0),
     ).toEqual({ ceiling: 9, throttle: null, state: null });
 
-    /* With max 82.85 C, tempWarn is 75.85 C; at 75.8 C and full avg60 20 %, the ceiling stays at base. */
-    expect(stepTurnThrottle(26, { ioPressure: io(20, 50), diskTemp: temp(75.8, 82.85, 84.85) }, null, T0)).toEqual({
+    /* With max 83.5 C, tempWarn is 76.5 C; at 76.4 C and full avg60 20 %, the ceiling stays at base. */
+    expect(stepTurnThrottle(26, { ioPressure: io(20, 50), diskTemp: temp(76.4, 83.5, 86.5) }, null, T0)).toEqual({
       ceiling: 26,
       throttle: null,
       state: null,
@@ -82,7 +82,7 @@ describe('disk IO pressure and temperature turn ceiling', () => {
   it('lowers the ceiling to 1 under heavy IO stall and overheating, never dropping below 1', () => {
     const step = stepTurnThrottle(
       26,
-      { ioPressure: io(56, 66), diskTemp: temp(80.9, 82.85, 84.85) },
+      { ioPressure: io(54, 68), diskTemp: temp(81.4, 83.5, 86.5) },
       null,
       T0,
     );
@@ -90,13 +90,13 @@ describe('disk IO pressure and temperature turn ceiling', () => {
     expect(step.throttle).toEqual({
       baseCeiling: 26,
       since: '2026-11-15T12:00:00.000Z',
-      ioFullPct: 56,
-      ioSomePct: 66,
-      tempCelsius: 80.9,
-      tempLimitCelsius: 82.85,
+      ioFullPct: 54,
+      ioSomePct: 68,
+      tempCelsius: 81.4,
+      tempLimitCelsius: 83.5,
     });
 
-    expect(stepTurnThrottle(1, { ioPressure: io(80, 90), diskTemp: temp(90, 82.85, 84.85) }, null, T0)).toEqual({
+    expect(stepTurnThrottle(1, { ioPressure: io(80, 90), diskTemp: temp(90, 83.5, 86.5) }, null, T0)).toEqual({
       ceiling: 1,
       throttle: null,
       state: null,
@@ -104,18 +104,18 @@ describe('disk IO pressure and temperature turn ceiling', () => {
   });
 
   it('scales the ceiling linearly from hardware max or crit thresholds and from default thresholds when absent', () => {
-    /* Only disk hot: 80.9 C against warn 75.85 C and high 82.85 C (severity ~0.721) lowers 9 -> 3 and 26 -> 7. */
-    const hotNine = stepTurnThrottle(9, { ioPressure: io(4, 8), diskTemp: temp(80.9, 82.85, 84.85) }, null, T0);
+    /* Only disk hot: 81.4 C against warn 76.5 C and high 83.5 C (severity 0.7) lowers 9 -> 3 and 26 -> 8. */
+    const hotNine = stepTurnThrottle(9, { ioPressure: io(4, 8), diskTemp: temp(81.4, 83.5, 86.5) }, null, T0);
     expect(hotNine.ceiling).toBe(3);
     expect(hotNine.throttle).toMatchObject({
       baseCeiling: 9,
       ioFullPct: null,
-      tempCelsius: 80.9,
-      tempLimitCelsius: 82.85,
+      tempCelsius: 81.4,
+      tempLimitCelsius: 83.5,
     });
 
-    const hotLarge = stepTurnThrottle(26, { ioPressure: io(4, 8), diskTemp: temp(80.9, 82.85, 84.85) }, null, T0);
-    expect(hotLarge.ceiling).toBe(7);
+    const hotLarge = stepTurnThrottle(26, { ioPressure: io(4, 8), diskTemp: temp(81.4, 83.5, 86.5) }, null, T0);
+    expect(hotLarge.ceiling).toBe(8);
 
     /* Only crit present (85 C -> high 83 C, warn 76 C): 79.5 C is halfway -> 9 lowers to 5. */
     const fromCrit = stepTurnThrottle(9, { diskTemp: temp(79.5, null, 85) }, null, T0);
@@ -133,8 +133,8 @@ describe('disk IO pressure and temperature turn ceiling', () => {
     expect(s1.ceiling).toBe(5);
     const since = s1.throttle!.since;
 
-    /* T0 + 20 s: severe stall (full 56 %) drops immediately to 1 within the same episode. */
-    const s2 = stepTurnThrottle(9, { ioPressure: io(56, 66), diskTemp: temp(80.9) }, s1.state, T0 + 20_000);
+    /* T0 + 20 s: severe stall (full 54 %) drops immediately to 1 within the same episode. */
+    const s2 = stepTurnThrottle(9, { ioPressure: io(54, 68), diskTemp: temp(81.4) }, s1.state, T0 + 20_000);
     expect(s2.ceiling).toBe(1);
     expect(s2.throttle?.since).toBe(since);
 
@@ -146,11 +146,11 @@ describe('disk IO pressure and temperature turn ceiling', () => {
     expect(s4.throttle?.since).toBe(since);
 
     /* Deadband: full 16 % (<= 20 % warn, but > 12 % clear) keeps the episode and ceiling held, resetting calm timer. */
-    const s5 = stepTurnThrottle(9, { ioPressure: io(16, 20), diskTemp: temp(74) }, s4.state, T0 + 120_000);
+    const s5 = stepTurnThrottle(9, { ioPressure: io(16, 20), diskTemp: temp(74.5) }, s4.state, T0 + 120_000);
     expect(s5.ceiling).toBe(5);
     expect(s5.state?.clearSince).toBeNull();
 
-    /* Calm: full <= 12 % (and avg10 <= 12 %, some <= 35 %) and temp <= 72.85 C starts the 60 s hold, then restores 9. */
+    /* Calm: full <= 12 % (and avg10 <= 12 %, some <= 35 %) and temp <= 73.5 C starts the 60 s hold, then restores 9. */
     const s6 = stepTurnThrottle(9, { ioPressure: io(8, 15, 6), diskTemp: temp(71) }, s5.state, T0 + 140_000);
     expect(s6.ceiling).toBe(5);
     expect(s6.throttle?.since).toBe(since);

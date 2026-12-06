@@ -34,29 +34,29 @@ describe("a node's machine load", () => {
   it('reads Linux IO pressure and NVMe composite temperature with hardware limits, ignoring secondary sensors without valid limits', () => {
     const read = files({
       '/proc/meminfo': 'MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\n',
-      '/proc/pressure/io': 'some avg10=14.25 avg60=42.50 avg300=66.00 total=91000\nfull avg10=9.10 avg60=31.75 avg300=56.00 total=54000\n',
-      '/sys/class/nvme/nvme0/hwmon2/temp1_input': '80900\n',
-      '/sys/class/nvme/nvme0/hwmon2/temp1_max': '82850\n',
-      '/sys/class/nvme/nvme0/hwmon2/temp1_crit': '84850\n',
-      '/sys/class/nvme/nvme0/hwmon2/temp2_input': '109900\n',
-      '/sys/class/nvme/nvme0/hwmon2/temp2_max': '65261850\n',
+      '/proc/pressure/io': 'some avg10=12.50 avg60=38.00 avg300=44.25 total=80000\nfull avg10=7.25 avg60=28.50 avg300=33.00 total=42000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_input': '79400\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_max': '83500\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_crit': '86500\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_input': '98200\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_max': '65000000\n',
     });
     const list = dirs({
       '/sys/class/nvme': ['nvme0'],
       '/sys/class/nvme/nvme0': ['hwmon2'],
       '/sys/class/nvme/nvme0/hwmon2': ['temp1_input', 'temp1_max', 'temp1_crit', 'temp2_input', 'temp2_max'],
     });
-    const reported = machineLoad({ read, list, cpus: 16, load: 4.5, disk: () => null, env: {} });
+    const reported = machineLoad({ read, list, cpus: 12, load: 3.5, disk: () => null, env: {} });
     expect(reported.ioPressure).toEqual({
       state: 'measured',
-      some: { avg10: 14.25, avg60: 42.5, avg300: 66 },
-      full: { avg10: 9.1, avg60: 31.75, avg300: 56 },
+      some: { avg10: 12.5, avg60: 38, avg300: 44.25 },
+      full: { avg10: 7.25, avg60: 28.5, avg300: 33 },
     });
     expect(reported.diskTemp).toEqual({
       state: 'measured',
-      celsius: 80.9,
-      maxCelsius: 82.85,
-      critCelsius: 84.85,
+      celsius: 79.4,
+      maxCelsius: 83.5,
+      critCelsius: 86.5,
     });
 
     /* When a secondary sensor carries its own valid firmware threshold and exceeds it further, that sensor wins. */
