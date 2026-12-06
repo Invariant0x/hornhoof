@@ -1174,6 +1174,8 @@ export const ru: Messages = {
     coresOf: (n, all) => `${n} из ${all} ${plural('ru', all, { one: 'ядра', few: 'ядер', many: 'ядер', other: 'ядра' })}`,
     gbFree: (free, total) => `Свободно ${free} из ${total} ГБ`,
     loadOf: (n, cores) => `${n}% из ${cores} ${plural('ru', cores, { one: 'ядра', few: 'ядер', many: 'ядер', other: 'ядра' })}`,
+    turns: 'Ходы',
+    turnsOf: (running, ceiling) => `${running} из ${ceiling}, потолок машины`,
     machineHas: gb => `у машины ${gb} ГБ`,
     smallerMac: 'Docker на этом Mac настроен меньше самого Mac, поэтому Hornhoof использует только часть.',
     smaller: 'Hornhoof на этой машине настроен меньше самой машины, поэтому использует только часть.',
@@ -1603,6 +1605,7 @@ export const ru: Messages = {
     },
     machineDrain: 'Машина доделывает работу перед обновлением. Новые ходы ждут и после него продолжатся сами.',
     subscriptionWait: (label, running, limit) => `Ждет места на подписке ${label} (${running} из ${limit} в отделе)`,
+    machineTurnsWait: (running, limit, ceiling) => `Ждет места: потолок машины занят (${running} из ${limit} ${plural('ru', ceiling, { one: 'хода', few: 'ходов', many: 'ходов', other: 'хода' })} всех подписок и отделов)`,
     memoryWait: 'Машина сообщила о нехватке памяти. Ходы ждут и продолжатся сами, когда она перестанет о ней сообщать, а то, что там уже работает, продолжается.',
     notes: {
       label: 'Заметки',

@@ -23,6 +23,19 @@ export function checkCapacity(cpus: number, load: number): number {
 
 export const freeCores = (cpus: number, load: number): number => Math.max(0, Math.floor(cpus - load));
 
+/* #2309: the agent turns a machine runs at once, of all its plans and departments together. Its processors run
+   TURNS_PER_CORE turns each once one check has its CHECK_CORES, so a machine of CHECK_CORES or fewer runs one turn: a turn
+   mostly waits for its model, and on 8 cores 13 to 16 turns left a check no room. Its memory holds a program with its tools,
+   PROGRAM_MEMORY, for each turn once one check has CHECK_MEMORY, Vitest's own and five workers'. Its memory in all, not
+   what is free now, so the ceiling does not move with the work. At least one turn. */
+const TURNS_PER_CORE = 3;
+const PROGRAM_MEMORY = 2 ** 30;
+const CHECK_MEMORY = 6 * 2 ** 30;
+export function machineTurnCeiling({ cpus, memTotal }: { cpus: number; memTotal: number }): number {
+  const byCores = Math.floor((cpus - CHECK_CORES) * TURNS_PER_CORE);
+  return Math.max(1, Math.min(byCores, Math.floor((memTotal - CHECK_MEMORY) / PROGRAM_MEMORY)));
+}
+
 /* Zero names an unbounded check. Its one-slot fallback is for hosts running only unbounded checks.
    A host that runs no check takes the next one, however many cores it names: the load counts the host's agents too,
    and a queue that waited for that many free cores stood for hours with nothing running. */
