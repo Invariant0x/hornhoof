@@ -486,11 +486,23 @@ describe('canonical world formulas (single source of truth)', () => {
     expect(subscriptionShare(plan('pro-1'), now)).toEqual({ group: 'pro', used: 0.3, reached: false, readAt: null });
     expect(nextSubscriptionResetAt(plan('pro-1'), now)).toBe('2026-11-24T10:00:00.000Z');
 
-    /* A refusal that no window shows keeps the share its provider told, and a group that told nothing has none. */
+    /* While refused, the share follows the refusal window rather than an open or expired window (#2351). */
     const quiet = { ...opus, windows: [opus.windows[0]!, window('seven_day', 0.4, '2026-11-23T10:00:00.000Z')] };
-    expect(subscriptionShare(plan('opus-1', [pro, quiet]), now)).toEqual({ group: 'opus', used: 0.4, reached: true, readAt: null });
+    expect(subscriptionShare(plan('opus-1', [pro, quiet]), now)).toEqual({ group: 'opus', used: null, reached: true, readAt: null });
     const silent = { ...opus, windows: [opus.windows[0]!] };
     expect(subscriptionShare(plan('opus-1', [pro, silent]), now)).toEqual({ group: 'opus', used: null, reached: true, readAt: null });
+    const blockedFive = {
+      ...opus,
+      windows: [window('five_hour', null, '2026-11-22T14:00:00.000Z'), window('seven_day', 0.4, '2026-11-24T10:00:00.000Z')],
+    };
+    expect(subscriptionShare(plan('opus-1', [pro, blockedFive]), now)).toEqual({ group: 'opus', used: null, reached: true, readAt: null });
+    expect(nextSubscriptionResetAt(plan('opus-1', [pro, blockedFive]), now)).toBe('2026-11-22T14:00:00.000Z');
+    const expiredFullest = {
+      ...opus,
+      windows: [window('five_hour', 0.85, '2026-11-22T09:59:00.000Z'), window('seven_day', 0.4, '2026-11-24T10:00:00.000Z')],
+    };
+    expect(subscriptionShare(plan('opus-1', [pro, expiredFullest]), now)).toEqual({ group: 'opus', used: 0.4, reached: true, readAt: null });
+    expect(nextSubscriptionResetAt(plan('opus-1', [pro, expiredFullest]), now)).toBe('2026-11-24T10:00:00.000Z');
 
     /* An old reading, or a window that started over since, keeps its share and says when it was read. */
     const later = Date.parse('2026-11-23T12:00:00.000Z');
