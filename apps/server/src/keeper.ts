@@ -30,6 +30,7 @@ async function dataKeeper(): Promise<Running> {
   const { KEEPER_NAME, openDb } = await import('./db/client.js');
   const { publishedFrom } = await import('./modules/keeper/identity.js');
   const { Keeper } = await import('./modules/keeper/keeper.js');
+  const { configuredRenewTraceTerm } = await import('./modules/keeper/renew-trace.js');
   const { keeperSql, leaseOfMachine, leaseSql } = await import('./modules/keeper/lease-store.js');
   const { replicaPassword } = await import('./modules/keeper/replica.js');
   const { pgCatalog } = await import('./modules/keeper/sync.js');
@@ -81,6 +82,7 @@ async function dataKeeper(): Promise<Running> {
       : undefined;
   return (keeper = new Keeper({
     config, db, app: { host: 'app', port: 8080 }, frontHost: 'front', log, lease: leaseOfMachine(config, log, paced),
+    renewTraceTerm: configuredRenewTraceTerm(process.env.HORNHOOF_KEEPER_RENEW_TRACE_TERM),
     published: publishedFrom(process.env), dbTarget: dbTarget(), addresses: addressesIn(process.env), hostname: process.env.HORNHOOF_HOSTNAME || null,
     /* The role copies read this machine's database with, made on a connection of its own each time. */
     copies: { replica: config.databaseUrl ? { connect: () => keeperSql(config.databaseUrl!, { timeoutMs: 20_000 }), password: replicaPassword(config.secret) } : null },
