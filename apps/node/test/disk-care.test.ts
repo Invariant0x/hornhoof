@@ -50,7 +50,7 @@ describe("a node's disk care", () => {
     let free = 5 * GB;
     const disk = care(node(), () => free);
     await disk.pass();
-    expect(checks.refused()).toMatch(/short of disk space: 5 GB free, and it needs 20 GB for builds and browser runs/);
+    expect(checks.refused()).toMatch(/short of disk space: it has 5 of the 22 GB free that builds and browser runs wait for/);
     await expect(checks.acquire()).rejects.toThrow(/short of disk space/);
     free = 50 * GB;
     await disk.pass();
@@ -81,12 +81,12 @@ describe("a node's disk care", () => {
     /* Fall below 20 GB, then recover into the 10% hysteresis band (20.4 GB < 22 GB): text names 22 GB, never "20.4 GB free, needs 20 GB". */
     free = 18.5 * GB;
     await disk.pass();
-    expect(checks.refused()).toContain('18.5 GB free, and it needs 20 GB');
+    expect(checks.refused()).toContain('it has 18.5 of the 22 GB free');
 
     free = 20.4 * GB;
     await disk.pass();
     expect(disk.report()?.low).not.toBeNull();
-    expect(checks.refused()).toContain('20.4 GB free, and it needs 22 GB');
+    expect(checks.refused()).toContain('it has 20.4 of the 22 GB free');
 
     /* Disk recovers to 26.9 GB between 10-minute passes: acquiring a check slot rechecks live room and clears the hold immediately. */
     free = 26.9 * GB;
@@ -214,7 +214,7 @@ describe("a node's disk care", () => {
     free = 21.8 * GB;
     await disk.pass();
     (await checks.acquire({ light: true })).release();
-    await expect(checks.acquire()).rejects.toThrow('21.8 GB free, and it needs 22 GB for builds and browser runs');
+    await expect(checks.acquire()).rejects.toThrow('it has 21.8 of the 22 GB free that builds and browser runs wait for');
     free = 22 * GB;
     await disk.pass();
     expect(checks.refused()).toBeNull();
@@ -229,23 +229,25 @@ describe("a node's disk care", () => {
     expect(checks.refused(true)).toBeNull();
     free = 2.9 * GB;
     await disk.pass();
-    expect(checks.refused(true)).toBe('This machine is nearly out of disk space: 2.9 GB free, and it needs 3 GB for types, style and test checks. It takes no check until it has room again; turns go on.');
+    /* It waits for a tenth above its floor, and says so from the first: 3.3 GB, not the 3 GB it fell under. */
+    expect(checks.refused(true)).toBe('This machine is nearly out of disk space: it has 2.9 of the 3.3 GB free that types, style and test checks wait for. It takes no check until it has room again; turns go on.');
     free = 3.2 * GB;
     await disk.pass();
-    expect(checks.refused(true)).toMatch(/3\.2 GB free, and it needs 3\.3 GB for types, style and test checks/);
-    await expect(checks.acquire({ light: true })).rejects.toThrow(/3\.2 GB free, and it needs 3\.3 GB/);
+    expect(checks.refused(true)).toMatch(/it has 3\.2 of the 3\.3 GB free that types, style and test checks wait for/);
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/it has 3\.2 of the 3\.3 GB free/);
     free = 3.4 * GB;
     await disk.pass();
     expect(checks.refused(true)).toBeNull();
     (await checks.acquire({ light: true })).release();
   });
 
-  it('names the space it has and the level it waits for in decimal GB alone, for a light check and for heavy work', async () => {
+  it('names the space it has and the level it waits for in decimal GB alone, the unit said once, for a light check and for heavy work', async () => {
     const checks = granting();
     const disk = care(node(), () => 1.5 * GB);
     await disk.pass();
     for (const words of [checks.refused(true), checks.refused()]) {
-      expect(words).toMatch(/1\.5 GB free, and it needs \d+(\.\d)? GB for /);
+      expect(words).toMatch(/it has 1\.5 of the \d+(\.\d)? GB free that /);
+      expect(words!.match(/\bGB\b/g)).toHaveLength(1);
       expect(words).not.toMatch(/GiB/);
     }
   });
@@ -254,7 +256,7 @@ describe("a node's disk care", () => {
     const checks = granting();
     const disk = care(node(), () => 2 * GB);
     await disk.pass();
-    expect(checks.refused()).toMatch(/short of disk space: 2 GB free, and it needs 20 GB for builds and browser runs/);
+    expect(checks.refused()).toMatch(/short of disk space: it has 2 of the 22 GB free that builds and browser runs wait for/);
     expect(checks.refused()).toMatch(/types, style and test checks wait for room too/);
     expect(checks.refused()).not.toMatch(/checks and turns go on/);
     expect(diskReason(disk.report() ?? null)).toMatch(/types, style and test checks and turns go on/);
@@ -303,7 +305,7 @@ describe("a node's disk care", () => {
     let clock = Date.now();
     const disk = care(dir, free, { now: () => clock });
     await disk.pass();
-    expect(checks.refused(true)).toMatch(/2 GB free, and it needs 3 GB/);
+    expect(checks.refused(true)).toMatch(/it has 2 of the 3\.3 GB free/);
     const dead = spawnSync(process.execPath, ['-e', '']).pid!;
     stale = leftover(tmp, 'hh-test-db-AbCd12', OLD);
     const gone = leftover(tmp, 'hh-installs-ZzZz99', 60_000, `${dead} 1`);
@@ -330,7 +332,7 @@ describe("a node's disk care", () => {
     const checks = granting();
     const disk = care(dir, () => 2 * GB, { settleMs: 0 });
     await disk.pass();
-    await expect(checks.acquire({ light: true })).rejects.toThrow('2 GB free, and it needs 3 GB for types, style and test checks');
+    await expect(checks.acquire({ light: true })).rejects.toThrow('it has 2 of the 3.3 GB free that types, style and test checks wait for');
   });
 
   it('looks again at most once in the time it is given, so many refused checks do not read the disk each time', async () => {

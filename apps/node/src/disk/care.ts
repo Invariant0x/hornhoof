@@ -12,7 +12,7 @@ import { readDockerDisk } from './docker.js';
 import { DiskKeeper, type Disk, type LightRoom } from './keeper.js';
 import { testLeftovers } from './leftovers.js';
 import { recordings } from './recordings.js';
-import { DISK_GB, diskRequired, diskResume, diskSettings } from './state.js';
+import { DISK_GB, diskResume, diskSettings } from './state.js';
 import { storeDir } from './store.js';
 
 /* How often a node looks after its disk, and how long after it starts it first does. */
@@ -26,13 +26,14 @@ const FLOOR_HOLD = -1;
 /* A check that meets a refusal asks the care to look again, but not oftener than this, so a crowd of them reads the disk once. */
 export const SETTLE_MS = 30_000;
 
-const gbFree = (bytes: number) => `${Math.floor((bytes / DISK_GB) * 10) / 10} GB`;
-const gbNeed = (bytes: number) => `${Math.ceil((bytes / DISK_GB) * 10) / 10} GB`;
+/* Bytes as decimal GB with one decimal, without the unit, which the words that use them say once: what is free rounded down,
+   what is needed rounded up. */
+const tenths = (bytes: number, round: (n: number) => number) => `${round((bytes / DISK_GB) * 10) / 10}`;
 
-/* What a refusal says: the room the machine has and the level the work waits for, which is a tenth above its threshold once it
-   is low, and what goes on. Null while it has room. */
+/* What a refusal says: the room the machine has and the level the work waits for, which is a tenth above its threshold from
+   the moment it is low, in one unit said once, and what goes on. Null while it has room. */
 function lack(room: Pick<DiskReport, 'free' | 'threshold' | 'low'> | null, how: string, work: string, after: string): string | null {
-  return room?.low ? `This machine is ${how}: ${gbFree(room.free)} free, and it needs ${gbNeed(diskRequired(room))} for ${work}. ${after}` : null;
+  return room?.low ? `This machine is ${how}: it has ${tenths(room.free, Math.floor)} of the ${tenths(diskResume(room.threshold), Math.ceil)} GB free that ${work} wait for. ${after}` : null;
 }
 
 /* Why the node takes no new heavy work now, or null while it has room. Light checks go on unless the room is below what they

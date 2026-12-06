@@ -28,7 +28,9 @@ describe('which commands are light checks', () => {
     ['vitest', 'run', 'src/a.spec.tsx', 'src/b.test.mjs'],
     ['prettier', '--check', 'a.ts'],
     ['black', '.'],
-    ['crapper', 'a.ts'],
+    /* crapper reads coverage a test run already wrote, or a saved report: it runs no test itself then. */
+    ['crapper', '--use-existing-coverage', 'a.ts'],
+    ['npx', 'crapper', '--root', '.', 'a.ts', '--coverage-report', 'saved.lcov'],
     ['dryer', 'a.ts'],
     ['biome', 'lint', '.'],
   ])('light: %s', (...command) => {
@@ -42,6 +44,9 @@ describe('which commands are light checks', () => {
     ['vitest', 'run', '--browser'],
     ['vitest', 'run', '--browser.enabled'],
     ['vitest', 'run', 'a.test.ts', '--coverage'],
+    /* crapper asked for neither runs the tests with coverage itself. */
+    ['crapper', 'a.ts'],
+    ['npx', 'crapper', '--root', '.', 'apps/node/src/load.ts'],
     ['npx', 'vitest', 'run', 'a.test.ts', '--coverage.enabled'],
     ['vitest', 'run', 'a.test.ts', '--coverage.enabled=true'],
     ['jest', 'src/a.test.js', '--coverage'],

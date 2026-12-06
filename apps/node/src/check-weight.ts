@@ -4,7 +4,8 @@ import { LIGHT_CHECK_TOOLS } from './command-guard.js';
 /* Which commands under a machine check slot are light: checks of types, lint, format and quality, and of the test files a
    runner is given, which need little disk beside the files they read. A build, a browser suite, an image or an install is
    heavy and keeps the larger level of free space the node waits for, and so is a test runner given no test file, which
-   runs a whole suite, or asked for coverage. A command that is not known to be light is heavy. */
+   runs a whole suite, or asked for coverage, and crapper that runs the tests with coverage. A command that is not known to be
+   light is heavy. */
 
 const TESTS = new Set(['vitest', 'jest', 'pytest']);
 const LIGHT = new Set([...LIGHT_CHECK_TOOLS, ...TESTS]);
@@ -12,6 +13,8 @@ const LIGHT = new Set([...LIGHT_CHECK_TOOLS, ...TESTS]);
 const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[^/]*\.py|_test\.py)(?:::.*)?$/;
 /* Coverage, as vitest, jest and pytest are asked for it: it writes data of every file a test reaches. */
 const COVERAGE = /^--(?:coverage|cov|collect-?coverage)(?:$|[.=-])/i;
+/* crapper runs the tests with coverage itself unless it reads what a test run already wrote or a saved report. */
+const CRAPPER_READS = /^--(?:use-existing-coverage|coverage-report)(?:$|=)/;
 const PYTHON = new Set(['python', 'python3']);
 /* Programs that run the next word as a program, after their own options. */
 const RUNNERS = new Set(['npx', 'bunx', 'pnpx', 'yarn']);
@@ -28,9 +31,13 @@ const options = (words: readonly string[]) => {
 };
 /* Vitest in a browser needs the browser and its files. */
 const browser = (words: readonly string[]) => words.some(word => word === '--browser' || word.startsWith('--browser.') || word.startsWith('--browser='));
-/* A test runner is light given test files by name, without a browser or coverage; a tool of types, style or quality always. */
-const light = (name: string, words: readonly string[]) =>
-  !TESTS.has(name) || (words.some(word => TEST_FILE.test(word)) && !browser(words) && !words.some(word => COVERAGE.test(word)));
+/* A test runner is light given test files by name, without a browser or coverage; crapper when it runs no test; another tool
+   of types, style or quality always. */
+const testsNamed = (words: readonly string[]) => words.some(word => TEST_FILE.test(word)) && !browser(words) && !words.some(word => COVERAGE.test(word));
+const light = (name: string, words: readonly string[]) => {
+  if (name === 'crapper') return words.some(word => CRAPPER_READS.test(word));
+  return !TESTS.has(name) || testsNamed(words);
+};
 
 /* A program and the words after it. */
 type Step = { name: string; rest: readonly string[] };
