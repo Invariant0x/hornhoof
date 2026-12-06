@@ -10,12 +10,13 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { applyMissingMigrations, MIGRATIONS, migrateInOrder, type Db } from '../src/db/client.js';
 import { AFTER_MIGRATIONS, BEFORE_MIGRATIONS } from '../src/db/net.js';
 import { attachments, machines } from '../src/db/schema.js';
+import { REPORT_FRESH_MS } from '../src/modules/copies/qualify.js';
 import { copyOrder } from '../src/modules/copies/slots.js';
 import { writeKeeperState } from '../src/modules/keeper/state.js';
 import { loadConfig } from '../src/config.js';
 import { Merger } from '../src/modules/merge/merger.js';
 import type { MergeSource } from '../src/modules/merge/source.js';
-import { postgresWorkbenches, type Workbenches } from '../src/modules/merge/upgrade.js';
+import { atThisVersion, postgresWorkbenches, type Workbenches } from '../src/modules/merge/upgrade.js';
 import { sha256Of } from './files-fixture.js';
 import { asTestDb, freshPglite } from './helpers-db.js';
 import { appOn, ownDatabases } from './helpers.js';
@@ -35,6 +36,8 @@ const MAC_NET = `99bb2233aabbccdd${'2'.repeat(48)}`;
 const SERVER_NET = 'c1d2e3f4'.repeat(8);
 const PORT = 45_678;
 const GIB = 2 ** 30;
+/* The server's clock in these tests: how long ago its machine said how much room it has is counted on it alone. */
+const NOW = Date.parse('2025-01-02T03:04:05.000Z');
 
 /* A database brought through the migrations of a folder, as an update of the server does it. */
 async function updated(client: PGlite, folder: string): Promise<void> {
@@ -51,9 +54,9 @@ const rows = (diskFree: number, reportedAgoMs: number): string => `
   INSERT INTO tasks (id, company_id, number, title, department_id, status) VALUES
     ('${FIRST}', '${ACME}', 1, 'First', '${DEV}', 'open'), ('${SECOND}', '${ACME}', 2, 'Second', '${DEV}', 'open');
   INSERT INTO machines (id, company_id, person_id, machine_key, hostname, role, network_id, copy_old, copy_old_led, copy_name, copy_state) VALUES
-    ('${MAC}', '${ACME}', '${IVAN}', 'mac-key', 'dev-mac', 'data', '${MAC_NET}', 1, 219, 'copy_99bb2233aabbccdd_2', 'ready');
+    ('${MAC}', '${ACME}', '${IVAN}', 'mac-key', 'dev-mac', 'data', '${MAC_NET}', 1, 7, 'copy_99bb2233aabbccdd_2', 'ready');
   INSERT INTO machines (id, company_id, person_id, machine_key, hostname, role, network_id, disk_free, report_at) VALUES
-    ('${SERVER}', '${ACME}', '${IVAN}', 'server-key', 'server', 'data', '${SERVER_NET}', ${diskFree}, '${new Date(Date.now() - reportedAgoMs).toISOString()}');
+    ('${SERVER}', '${ACME}', '${IVAN}', 'server-key', 'server', 'data', '${SERVER_NET}', ${diskFree}, '${new Date(NOW - reportedAgoMs).toISOString()}');
 `;
 
 /* The working copies a server makes, as databases of the test's own. */
@@ -115,6 +118,7 @@ async function stand(over: { diskFree?: number; reportedAgoMs?: number; mac?: (c
   const { app, db } = await appOn(client, { HORNHOOF_CONTROL_DIR: control, HORNHOOF_MACHINE_ID: SERVER_NET, FILES_DIR: files });
   writeKeeperState(control, { mode: 'lead', at: new Date().toISOString(), link: null, doors: { [MAC_NET]: PORT } });
   await app.ready();
+  app.ctx.clock = () => NOW;
   const benches = workbenches();
   const peers = { open: (_port: number, label: string): Promise<MergeSource> => pgliteSource(mac.client, label) };
   const merger = new Merger(app.ctx, { list: async () => [], open: async () => Promise.reject(new Error('no kept database here')), drop: async () => undefined }, { peers, workbenches: benches.all });
@@ -161,6 +165,23 @@ describe('the old database of a copy whose schema is older than the server', () 
     expect(order.keepOld).toMatch(/^[0-9]{8}t[0-9]{6}$/);
     /* The same name at every word, while the machine still names that database. */
     expect((await s.order()).keepOld).toBe(order.keepOld);
+    /* A machine that gave up its copy is not told to wipe, as a keeper of any build would wipe that database with it. */
+    await s.db.update(machines).set({ uploadState: 'kept' }).where(eq(machines.id, MAC));
+    expect(await s.order()).toMatchObject({ upload: 'received', keepOld: order.keepOld });
+  });
+
+  it('keeps where each sequence stood there', async () => {
+    const s = await stand({ mac: mac => mac.query("SELECT setval('public.task_events_id_seq', 4242)") });
+    const { source, upgraded } = await atThisVersion(s.app.ctx, randomUUID(), await pgliteSource(s.mac.client, 'the Mac'), s.benches.all);
+    onTestFinished(() => source.close());
+    expect(upgraded).toBe(true);
+    expect(await source.query<{ at: string }>('SELECT last_value::text AS at FROM public.task_events_id_seq')).toEqual([{ at: '4242' }]);
+  });
+
+  it('is merged while the server said how much room it has as long ago as still counts', async () => {
+    const s = await stand({ reportedAgoMs: REPORT_FRESH_MS });
+    await s.look();
+    expect(await s.merge()).toMatchObject({ status: 'merged', error: null });
   });
 
   it("brings the bytes a file still carries there into the company's store", async () => {
@@ -189,7 +210,7 @@ describe('the old database of a copy whose schema is older than the server', () 
 
   it.each([
     ['the server lacks room for it', { diskFree: GIB }, /disk free/],
-    ['the server does not say how much room it has', { reportedAgoMs: 3_600_000 }, /not known/],
+    ['the server said how much room it has longer ago than counts', { reportedAgoMs: REPORT_FRESH_MS + 1 }, /not known/],
   ])('makes no working copy while %s, and says so', async (_when, over, said) => {
     const s = await stand(over);
     await s.look();

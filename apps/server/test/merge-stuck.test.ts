@@ -190,14 +190,14 @@ describe('a merge that holds the prune of the journal', () => {
     const [mac] = await s.db.insert(machines).values({ companyId: s.acme.id, personId: owner!.id, machineKey: 'mac-key', hostname: 'dev-mac', role: 'data' }).returning();
     await s.db.execute(sql`DELETE FROM net.merges`);
     await s.db.execute(sql`INSERT INTO net.merges (source, label, status, machine, merged_at, counts)
-      VALUES ('machine:1:led-219', 'dev-mac''s database from when it led', 'merged', ${mac!.id}::uuid, '2026-11-30T20:15:07Z', '{"upgraded": true}'),
-             ('machine:2:1', 'dev-mac''s copy from before it was made again', 'merged', ${mac!.id}::uuid, '2026-11-30T20:15:07Z', '{}')`);
+      VALUES ('machine:1:led-7', 'dev-mac''s database from when it led', 'merged', ${mac!.id}::uuid, '2025-01-02T03:04:05Z', '{"upgraded": true}'),
+             ('machine:2:1', 'dev-mac''s copy from before it was made again', 'merged', ${mac!.id}::uuid, '2025-01-02T03:04:05Z', '{}')`);
     await tellOfStuckMerges(s.app.ctx, s.now);
     await tellOfStuckMerges(s.app.ctx, s.now);
     await tellOfStuckMerges({ ...s.app.ctx }, s.now);
     const turns = await robTurns();
     expect(turns).toHaveLength(1);
-    expect(turns[0]).toContain('hornhoof_old_20261130t201507');
+    expect(turns[0]).toContain('hornhoof_old_20250102t030405');
     expect(turns[0]).toContain('dev-mac');
     expect(turns[0]).toContain("only with the CEO's recorded yes");
   });

@@ -167,8 +167,8 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
 
   it('keeps the time an old database is to stay under, and takes nothing else for one', () => {
     const copy = (keepOld: unknown) => viewIn({ copy: { slot: 'ok', leaderSize: 1, migrations: 1, old: 'waiting', keepOld } })?.copy;
-    expect(copy('20261130t201507')).toMatchObject({ old: 'waiting', keepOld: '20261130t201507' });
-    for (const other of [true, '', 'x"; DROP DATABASE hornhoof', '20261130t2015070']) {
+    expect(copy('20250102t030405')).toMatchObject({ old: 'waiting', keepOld: '20250102t030405' });
+    for (const other of [true, '', 'x"; DROP DATABASE hornhoof', '20250102t0304050']) {
       expect(copy(other)).toMatchObject({ old: 'waiting' });
       expect(copy(other)?.keepOld).toBeUndefined();
     }

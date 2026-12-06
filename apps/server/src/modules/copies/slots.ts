@@ -52,6 +52,14 @@ async function oldOf(q: ReturnType<typeof queryOf>, row: { id: string; copyOld?:
   return { old: merge?.status === 'merged' ? 'merged' : merge?.status === 'done' ? 'done' : 'waiting' };
 }
 
+/* What a machine that gave up its copy still owes, as the leader says it: nothing once the leader keeps what it held,
+   and it wipes then; but none of a machine whose old database stays there, which a keeper of any build hears as
+   nothing more asked of it. */
+function uploadWord(state: UploadState | null, keepOld: string | undefined): CopyOrder['upload'] {
+  if (state !== 'kept') return state;
+  return keepOld === undefined ? 'wipe' : 'received';
+}
+
 /* What the leader tells a machine that keeps a copy: whether its slot is there and whole, how big the leader's database
    is, to count the copy's progress against, and how many migrations the leader's schema has, so a copy made with
    another schema makes itself again. slot: null while the copy named none. A machine that stopped holding the data is
@@ -72,7 +80,7 @@ export async function copyOrder(
   const [sized] = await q<{ size: number }>('SELECT pg_database_size(current_database())::float8 AS size');
   const [counted] = await q<{ n: number }>('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations');
   const old = await oldOf(q, row);
-  const upload = !row.uploadState ? null : row.uploadState === 'kept' ? 'wipe' : row.uploadState;
+  const upload = uploadWord(row.uploadState ?? null, old.keepOld);
   const attempt = /_(\d+)$/.exec(row.copyName ?? '')?.[1];
   const leader = ctx.config.machineId ?? undefined;
   /* A copy that is not whole yet is not kept over a path measured too weak for it. */

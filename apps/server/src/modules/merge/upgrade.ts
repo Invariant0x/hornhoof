@@ -10,6 +10,7 @@ import type { Config } from '../../config.js';
 import { applyMissingMigrations, MIGRATE_NAME, migrateDb, MIGRATIONS, openPool, type Db } from '../../db/client.js';
 import { keepErrors } from '../../db/confirm.js';
 import { REPORT_FRESH_MS } from '../copies/qualify.js';
+import { MERGE_COPY_NAME } from '../keeper/copy.js';
 import { findThisMachine } from '../network/store.js';
 import { MergeRefused } from './apply.js';
 import { DIFFERENT, factsOf, sameShape, type Query } from './facts.js';
@@ -188,8 +189,8 @@ export async function atThisVersion(ctx: Pick<Ctx, 'db' | 'config' | 'clock'>, m
   return { source: copy, upgraded: true };
 }
 
-/* The name of a working copy on the leader's own Postgres: its merge's id. */
-const BENCH_NAME = /^hornhoof_merge_[0-9a-f]{32}$/;
+/* The name of a working copy on the leader's own Postgres: its merge's id. A machine that follows sweeps the same. */
+const BENCH_NAME = new RegExp(MERGE_COPY_NAME);
 /* No trigger and no foreign key acts on the rows as they are put in, no limit ends a long load, and no commit waits
    for a copy of this server's database, which holds nothing of this one. */
 const LOAD_SETTINGS = '-c session_replication_role=replica -c statement_timeout=0 -c idle_in_transaction_session_timeout=0 -c synchronous_commit=local';

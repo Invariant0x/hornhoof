@@ -22,6 +22,8 @@ export const ENABLE_FOR_MS = 600_000;
 export const DISK_FULL = 2 ** 30;
 /* The database a copy is made again in, beside the one that is still read. */
 export const NEXT_DB = 'hornhoof_next';
+/* The name of a working copy a merge makes on the leader's own Postgres, one for each merge, as a pattern of Postgres. */
+export const MERGE_COPY_NAME = '^hornhoof_merge_[0-9a-f]{32}$';
 /* A slot the leader does not list any more counts as gone after this many views in a row said so. */
 export const MISSING_VIEWS = 2;
 /* After this many views in a row of a new leader that name no slot for it, a copy is made again from that leader. */
@@ -146,6 +148,9 @@ const Kept = z.object({
   stamp: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
   /* The old database of this swap stays on the machine. */
   stays: z.boolean().default(false),
+  /* The name of a moment the leader said the old database stays under, written down when it is first heard: before the
+     swap gives it that name, nothing wipes it either. */
+  keepOld: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
   swapAt: z.string().nullable().default(null),
   /* How many attempts in a row were given up since the copy was last whole for an hour: the next waits the longer, and
      the one at the limit parks the copy. */
@@ -223,6 +228,8 @@ export class CopyMaker {
   private lastOrder: CopyOrder | null = null;
   /* How many tables of which subscription had got through their first copy at the last look. */
   private through: { oid: number; ready: number } | null = null;
+  /* Whether the working copies of merges left on this machine were looked for since this keeper started. */
+  private swept = false;
 
   constructor(private readonly opts: CopyMakerOptions) {
     this.kept = this.read();
@@ -284,6 +291,7 @@ export class CopyMaker {
         this.said = this.making(null);
       }
       this.heard(order);
+      this.heardKeep(order);
       /* While this machine waits for the leader's update, the copy stays as it is: nothing of it is made, made again,
          swapped or started, and a subscription that stands still counts toward nothing. What the leader's views said
          meanwhile is kept, and the first step after the wait acts on it. */
@@ -291,6 +299,7 @@ export class CopyMaker {
         this.disabledSince = null;
         return;
       }
+      await this.sweepMergeCopies();
       await this.step(order);
       this.failing = false;
     } catch (err) {
@@ -781,10 +790,32 @@ export class CopyMaker {
     this.keep({ swap: 'off', stamp: order!.keepOld ?? stampOf(now), stays: order!.keepOld !== undefined, swapAt: now.toISOString() });
   }
 
-  /* The old databases of the company this machine still has under a name of a moment. */
+  /* The leader said the old database stays on this machine: that is written down as soon as it is heard, also while the
+     machine gives up its copy and takes no step of it. */
+  heardKeep(order: CopyOrder | null): void {
+    if (order?.keepOld && this.kept.old && this.kept.keepOld !== order.keepOld) this.keep({ keepOld: order.keepOld });
+  }
+
+  /* The old databases of the company this machine keeps: those under a name of a moment, and the one the leader said
+     stays while it still goes by the name of the copy it was. */
   async keptDatabases(): Promise<string[]> {
     const { rows } = await this.opts.admin.query<{ name: string }>("SELECT datname AS name FROM pg_database WHERE datname ~ '^hornhoof_old_[0-9]{8}t[0-9]{6}$' ORDER BY datname");
-    return rows.map(row => row.name);
+    const names = rows.map(row => row.name);
+    const { old, keepOld } = this.kept;
+    if (old && keepOld && !names.includes(`hornhoof_old_${keepOld}`) && (await this.exists(FIRST_DB))) names.unshift(FIRST_DB);
+    return names;
+  }
+
+  /* Working copies of merges an app left on this machine when it stopped in the middle of one, as it led: nothing on a
+     machine that follows works in one, so they go once its keeper runs. */
+  private async sweepMergeCopies(): Promise<void> {
+    if (this.swept) return;
+    const { rows } = await this.opts.admin.query<{ name: string }>(`SELECT datname AS name FROM pg_database WHERE datname ~ ${literal(MERGE_COPY_NAME)}`);
+    for (const { name } of rows) {
+      await this.opts.admin.query(`DROP DATABASE IF EXISTS ${ident(name)} WITH (FORCE)`);
+      this.opts.log(`Removed ${name}, a working copy a merge of the company server left on this machine.`);
+    }
+    this.swept = true;
   }
 
   /* How long the next attempt waits after the ones given up in a row: ten minutes, twice as long after each, two hours at
@@ -971,7 +1002,7 @@ export class CopyMaker {
     /* The role's rights are per database, so they are made in full on the one that is read now. */
     await ensureReplica(() => this.opts.db(FIRST_DB), this.opts.password);
     if (this.kept.old?.led !== undefined) this.opts.saver?.forget();
-    this.keep({ swap: null, stamp: null, stays: false, swapAt: null, old: null, database: FIRST_DB, phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0 });
+    this.keep({ swap: null, stamp: null, stays: false, keepOld: null, swapAt: null, old: null, database: FIRST_DB, phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0 });
   }
 
   /* The old database goes, once the new copy took its place, unless it is one that stays. */

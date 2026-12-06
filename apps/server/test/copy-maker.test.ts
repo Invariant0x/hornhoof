@@ -10,6 +10,8 @@ const NAME = 'copy_99bb2233aabbccdd_1';
 const PASSWORD = 'the-replica-password';
 const MIB = 2 ** 20;
 const ORDER: CopyOrder = { slot: 'ok', leaderSize: 4 * MIB, migrations: 108, old: null, upload: null, lastAttempt: null };
+/* The moment the leader names an old database that stays after. */
+const STAMP = '20250102t030405';
 /* What the leader says of a machine that never kept a copy. */
 const FIRST: CopyOrder = { ...ORDER, slot: null };
 
@@ -137,6 +139,9 @@ function cluster() {
       db!.subs.delete(nameIn(text));
       return [];
     }
+    /* The databases whose names match a pattern of Postgres. */
+    const pattern = /datname ~ '([^']+)'/.exec(text)?.[1];
+    if (pattern) return [...databases.keys()].filter(name => new RegExp(pattern).test(name)).sort().map(name => ({ name }));
     if (text.includes('FROM pg_database WHERE datname')) return databases.has(String(params[0])) ? [{ there: 1 }] : [];
     if (text.startsWith('DROP DATABASE')) {
       databases.delete(nameIn(text));
@@ -275,7 +280,7 @@ describe('the maker of a copy', () => {
     await maker.tick(null);
     s.loaded();
     await until(s, maker, 'sync');
-    const statements = s.run.filter(line => !/: SELECT (to_regclass|EXISTS|count|at|1 AS)/.test(line) && !line.includes('FROM pg_subscription'));
+    const statements = s.run.filter(line => !/: SELECT (to_regclass|EXISTS|count|at|1 AS|datname AS name)/.test(line) && !line.includes('FROM pg_subscription'));
     expect(statements).toEqual([
       'hornhoof: DO $replica$',
       "hornhoof: ALTER SYSTEM SET wal_receiver_status_interval = '1s'",
@@ -390,7 +395,8 @@ describe('the maker of a copy', () => {
     const maker = s.maker();
     for (let tries = 0; tries < 3; tries++) await maker.tick(ORDER);
     expect(maker.report()).toEqual({ state: 'stopped', progress: null, error: 'led', at: null, name: NAME, old: null });
-    expect(s.run.every(line => /: SELECT (to_regclass|EXISTS)/.test(line))).toBe(true);
+    /* It reads, and it looks for working copies of merges, which are no database that led. */
+    expect(s.run.every(line => /: SELECT (to_regclass|EXISTS|datname AS name FROM pg_database WHERE datname ~ '\^hornhoof_merge_)/.test(line))).toBe(true);
     expect(s.request()).toBeNull();
     expect(maker.mode()).toBe('off');
   });
@@ -466,17 +472,44 @@ describe('the maker of a copy', () => {
 
   it('puts its new copy in place and keeps the database that led under the name the leader gives, when the leader says it stays', async () => {
     const { s, maker } = await ledAndRemade();
-    const kept: CopyOrder = { ...ORDER, old: 'waiting', keepOld: '20261130t201507' };
+    const kept: CopyOrder = { ...ORDER, old: 'waiting', keepOld: '20250102t030405' };
     await maker.tick(kept);
     s.later(2000);
     for (let ticks = 0; ticks < 8; ticks++) await maker.tick(kept);
     expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
-    expect([...s.databases.keys()].sort()).toEqual(['hornhoof', 'hornhoof_old_20261130t201507']);
-    expect(s.databases.get('hornhoof_old_20261130t201507')!.led).toBe(true);
+    expect([...s.databases.keys()].sort()).toEqual(['hornhoof', 'hornhoof_old_20250102t030405']);
+    expect(s.databases.get('hornhoof_old_20250102t030405')!.led).toBe(true);
     expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
-    expect(s.state.lines.filter(line => line.includes('hornhoof_old_20261130t201507'))).toEqual([
-      "This machine's old database of the company stays here as hornhoof_old_20261130t201507: the company server merged it after bringing it up to its own schema, and nothing removes it without a person.",
+    expect(s.state.lines.filter(line => line.includes('hornhoof_old_20250102t030405'))).toEqual([
+      "This machine's old database of the company stays here as hornhoof_old_20250102t030405: the company server merged it after bringing it up to its own schema, and nothing removes it without a person.",
     ]);
+    expect(await maker.keptDatabases()).toEqual([`hornhoof_old_${STAMP}`]);
+  });
+
+  /* The machine gives up its copy: no step of it is taken any more, so its old database may never get its new name. */
+  it('counts the old database the leader says stays as kept from the word on, before it goes by that name, also once its keeper starts again', async () => {
+    const { s, maker } = await ledAndRemade();
+    expect(await maker.keptDatabases()).toEqual([]);
+    maker.heardKeep({ ...ORDER, old: 'waiting', keepOld: STAMP, upload: 'waiting' });
+    expect(await maker.keptDatabases()).toEqual(['hornhoof']);
+    expect(await s.maker().keptDatabases()).toEqual(['hornhoof']);
+    expect(s.run.filter(line => /DROP DATABASE|ALTER DATABASE/.test(line))).toEqual([]);
+  });
+
+  it('removes the working copies of merges an app that led left on the machine, once, and no other database', async () => {
+    const s = stand();
+    const left = `hornhoof_merge_${'0a'.repeat(16)}`;
+    s.add(left);
+    s.add('hornhoof_merge_by_hand');
+    const maker = s.maker();
+    await maker.tick(ORDER);
+    await maker.tick(ORDER);
+    expect([...s.databases.keys()].filter(name => name.startsWith('hornhoof_merge_'))).toEqual(['hornhoof_merge_by_hand']);
+    expect(s.run.filter(line => line.includes('hornhoof_merge_'))).toEqual([
+      "postgres: SELECT datname AS name FROM pg_database WHERE datname ~ '^hornhoof_merge_[0-9a-f]{32}$'",
+      `postgres: DROP DATABASE IF EXISTS "${left}" WITH (FORCE)`,
+    ]);
+    expect(s.state.lines).toContain(`Removed ${left}, a working copy a merge of the company server left on this machine.`);
   });
 
   /* A keeper of a build before reads no keepOld: what reaches it of such an order is that the old database still waits. */

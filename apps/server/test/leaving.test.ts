@@ -186,13 +186,13 @@ describe('the keeper of a machine that stops holding the data', () => {
     writeFileSync(join(s.dir, COPY_STATE), '{}');
     s.state.kept = new Error('the database does not answer');
     await s.leaving.step('wipe');
-    s.state.kept = ['hornhoof_old_20261130t201507'];
+    s.state.kept = ['hornhoof_old_20250102t030405'];
     await s.leaving.step('wipe');
     await s.leaving.step('wipe');
     expect([existsSync(join(s.controlDir, WIPE_FILE)), existsSync(join(s.dir, COPY_STATE))]).toEqual([false, true]);
     expect(s.lines.slice(1)).toEqual([
       'Could not tell whether this machine keeps an old database of the company, so it is not wiped yet: the database does not answer',
-      'This machine keeps an old database of the company, hornhoof_old_20261130t201507, which only a person removes: it is not wiped while that is here.',
+      'This machine keeps an old database of the company, hornhoof_old_20250102t030405, which only a person removes: it is not wiped while that is here.',
     ]);
     /* Once a person removed it, the wipe is asked for. */
     s.state.kept = [];

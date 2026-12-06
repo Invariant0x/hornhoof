@@ -528,6 +528,8 @@ export class FollowKeeper {
        the leader's to read, and nobody else's. */
     const owed = this.view?.copy?.upload ?? null;
     if (owed) {
+      /* An old database the leader said stays is not wiped with the rest, whatever name it goes by yet. */
+      this.maker.heardKeep(this.view!.copy!);
       this.giveWord('off', 'leaving');
       this.leave(owed);
       return;
