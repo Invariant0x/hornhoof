@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The glow and the focus ring of the map's cut cards in Chromium, Firefox and WebKit, on prepared browser executables and a
    Vite server of this checkout. Workers inherit the runner's chosen port instead of recomputing it from their own PID. */
@@ -14,7 +15,7 @@ export default defineConfig({
   testMatch: 'cut-halo.spec.ts',
   outputDir: 'results/cut-halo',
   forbidOnly: Boolean(process.env.CI),
-  workers: 2,
+  workers: partWorkers(2),
   retries: 0,
   timeout: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',

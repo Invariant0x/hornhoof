@@ -5,7 +5,7 @@ import { keeperSql, leaseOfMachine, leaseStore } from '../src/modules/keeper/lea
 import { pgCatalog } from '../src/modules/keeper/sync.js';
 import { slowPostgres, type SlowPostgres, type Waiting } from './slow-postgres.js';
 
-/* The lease on a busy disk, as on a-host on 29.11 while a dump ran: a renewal's commit waited for the disk longer than the
+/* The lease on a busy disk, as on a leading machine on 29.11 while a dump ran: a renewal's commit waited for the disk longer than the
    2 s a statement of the lease had, the keeper gave it up and started over, and after 10 s the lease was fenced.
    The clock is fake and the fake Postgres answers only when the test lets it, so what comes first is decided here and
    never by how fast the machine runs. */
@@ -216,6 +216,43 @@ describe('the lease on a disk that commits slowly', () => {
     expect(ahead.ended()).toBe(false);
     await expect(behind.work).rejects.toThrow(/the time this statement was given ran out/);
     expect(pg.statements.filter(text => RENEW.test(text))).toEqual([]);
+  });
+
+  it('keeps the term of a database that stands still for longer than a lease while no other machine can lead, and renews it once the database answers', async () => {
+    const still = { now: true };
+    const pg = await slowPostgres({ hold: what => still.now && RENEW.test(what), row: rowFor });
+    const [sql, background] = [session(pg.url, null), session(pg.url, null)];
+    closing(pg, sql, background);
+    const lines: string[] = [];
+    const holder = new LeaseHolder({
+      lease: leaseStore(sql, { machineId: 'machine-a', backgroundSql: background }), updaterBusy: () => false, log: line => lines.push(line),
+      noRival: () => 'no other machine could lead',
+    });
+    await holder.tick();
+    const fences = (): number => pg.statements.filter(text => /SET until = '-infinity'/.test(text)).length;
+    const fencedAtTake = fences();
+    /* Three leases in which the database answers no renewal, each given up by the keeper's own time limit. */
+    const from = Date.now();
+    while (Date.now() - from < 3 * LEASE_MS) {
+      await after(A_TICK);
+      const tick = watched(holder.tick());
+      expect((await heldBefore(pg, tick.work))?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+      await after(FAST);
+      await tick.work;
+      expect([Date.now() - from, holder.standing()?.term.number]).toEqual([Date.now() - from, 7]);
+    }
+    expect(fences()).toBe(fencedAtTake);
+    expect(lines.filter(line => line.startsWith('The lease'))).toEqual([expect.stringMatching(/^The lease is kept past its time, since .*timeout.*no other machine could lead/)]);
+
+    still.now = false;
+    await after(A_TICK);
+    const sent = Date.now();
+    await holder.tick();
+    expect(holder.standing()).toMatchObject({ term: { number: 7 }, until: sent + LEASE_MS });
+    expect(pg.statements.filter(text => RENEW.test(text)).at(-1)).toMatch(/until > '-infinity'/);
+    await after(A_TICK);
+    await holder.tick();
+    expect(pg.statements.filter(text => RENEW.test(text)).at(-1)).toMatch(/until > clock_timestamp\(\)/);
   });
 
   it('lets a statement of the lease wait as long as the next tick can still come in time, and no less than before', () => {

@@ -9,7 +9,12 @@ type Running = { start(): Promise<unknown>; stop(): Promise<void> };
 /* A keeper whose kind must change ends itself: its listeners close, the process ends with 0, and compose starts it
    again, as the kind its folders say then. */
 let running: Running | null = null;
-const exit = (): void => void (running?.stop() ?? Promise.resolve()).catch(() => undefined).then(() => process.exit(0));
+/* Tells the measures the keeper made here that the process ends, so its stop waits for no write of theirs (#2344). */
+let leaving = (): void => undefined;
+const exit = (): void => {
+  leaving();
+  void (running?.stop() ?? Promise.resolve()).catch(() => undefined).then(() => process.exit(0));
+};
 
 async function workerKeeper(): Promise<Running> {
   const { WorkerKeeper } = await import('./modules/keeper/worker.js');
@@ -34,7 +39,7 @@ async function dataKeeper(): Promise<Running> {
   const { InternetMeasures } = await import('./modules/keeper/internet.js');
   const { commitProbe, Measures, PROBE_TIMEOUT_MS } = await import('./modules/keeper/measures.js');
   const { pgSubscription, probeLink, Promoter } = await import('./modules/keeper/taking.js');
-  const { othersFinished } = await import('./modules/keeper/proofs.js');
+  const { otherHolders, othersFinished } = await import('./modules/keeper/proofs.js');
   const { termOf } = await import('./modules/keeper/promote.js');
   const { followFromHere } = await import('./modules/keeper/seed-view.js');
   const { Hander } = await import('./modules/keeper/handing.js');
@@ -46,10 +51,11 @@ async function dataKeeper(): Promise<Running> {
      its own; what it times while a backup keeps the disk busy is left out of the report, not out of the lease's view. */
   let keeper: { backupsBusy(): boolean } | null = null;
   const measures = new Measures({
-    dir: KEEPER_DIR, filesDir: config.filesDir, internet: new InternetMeasures({ dir: KEEPER_DIR, log }),
+    dir: KEEPER_DIR, filesDir: config.filesDir, internet: new InternetMeasures({ dir: KEEPER_DIR, log }), log,
     busy: () => keeper?.backupsBusy() ?? false,
     ...(config.databaseUrl ? { probe: commitProbe(keeperSql(config.databaseUrl, { timeoutMs: PROBE_TIMEOUT_MS })) } : {}),
   });
+  leaving = () => measures.leave();
   const paced = (url: string) => leaseSql(url, () => measures.leaseFsyncP99());
   /* Where this machine's database listens, for the peers that keep data too. */
   const dbTarget = (): { host: string; port: number } | null => {
@@ -80,8 +86,9 @@ async function dataKeeper(): Promise<Running> {
     copies: { replica: config.databaseUrl ? { connect: () => keeperSql(config.databaseUrl!, { timeoutMs: 20_000 }), password: replicaPassword(config.secret) } : null },
     sync,
     measures,
-    /* What its lease goes by once another machine holds a copy that finished: an answer of its own at the company's
-       link or its copy's word each second, and its copy's promise or the relay's window to lead again. */
+    /* What its lease goes by once another machine holds a copy that finished: each second an answer of its own at the
+       company's link, its copy's word or the word of every machine that holds the data, and its copy's promise or the
+       relay's window to lead again. */
     proofs:
       config.databaseUrl && config.machineId
         ? (() => {
@@ -89,6 +96,7 @@ async function dataKeeper(): Promise<Running> {
             const relay = new Relay(config.relayUrl);
             return {
               needed: () => othersFinished(sql, config.machineId!),
+              others: () => otherHolders(sql, config.machineId!),
               probe: async (nonce: string, link: { url: string } | null) => {
                 const base = process.env.HORNHOOF_LINK_PROBE || link?.url;
                 return base ? probeLink(base, nonce) : null;

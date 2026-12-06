@@ -258,6 +258,8 @@ export class WorkerKeeper {
   private becoming: Becoming | null = null;
   private stepping = false;
   private ageTimer: NodeJS.Timeout | null = null;
+  /* The backup key being taken, which is written into the folder. */
+  private takingAgeKey: Promise<void> = Promise.resolve();
   private ageSaid = false;
   /* The ticket that let this machine in and whose owner's key is not kept yet. */
   private owed: string | null = null;
@@ -265,7 +267,7 @@ export class WorkerKeeper {
   private readonly stopping = new AbortController();
 
   constructor(private readonly opts: WorkerKeeperOptions) {
-    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir });
+    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir, log: opts.log });
     this.following = new Following({ dir: opts.config.dir, controlDir: opts.config.controlDir, commit: opts.config.commit, now: opts.now, log: opts.log });
     this.carrier = new ComputerCarrier({
       dir: opts.config.dir,
@@ -343,7 +345,7 @@ export class WorkerKeeper {
     this.carrier.start();
     this.holder.start();
     this.files?.start();
-    void this.takeAgeKey();
+    this.takingAgeKey = this.takeAgeKey();
     this.every(this.opts.lookEveryMs ?? LOOK_EVERY_MS, () => this.look());
     this.every(this.opts.viewEveryMs ?? VIEW_EVERY_MS, () => void this.readView());
     this.every(this.opts.reportEveryMs ?? REPORT_EVERY_MS, () => this.reportUnlessBusy());
@@ -376,8 +378,7 @@ export class WorkerKeeper {
     for (const timer of this.timers.splice(0)) clearInterval(timer);
     if (this.ageTimer) clearTimeout(this.ageTimer);
     this.certificates?.stop();
-    this.measures.stop();
-    await Promise.all([this.reporting, this.holder.stop(), this.files?.stop(), this.carrier.stop(), this.tunnel?.stop(), this.sessions?.close(), this.door.stop(), this.front ? closeWithin(this.front, STOP_GRACE_MS) : null]);
+    await Promise.all([this.measures.stop(), this.takingAgeKey, this.reporting, this.holder.stop(), this.files?.stop(), this.carrier.stop(), this.tunnel?.stop(), this.sessions?.close(), this.door.stop(), this.front ? closeWithin(this.front, STOP_GRACE_MS) : null]);
   }
 
   /* The machine's own key for backups, which the company seals to once this machine holds its data. A folder that
@@ -389,7 +390,7 @@ export class WorkerKeeper {
     } catch (err) {
       if (!this.ageSaid) this.opts.log(`The keeper cannot keep this machine's key for backups in ${this.opts.config.dir}: ${reasonOf(err)}. It tries again each minute.`);
       this.ageSaid = true;
-      this.ageTimer = setTimeout(() => void this.takeAgeKey(), this.opts.backupKeyRetryMs ?? BACKUP_KEY_RETRY_MS);
+      this.ageTimer = setTimeout(() => { this.takingAgeKey = this.takeAgeKey(); }, this.opts.backupKeyRetryMs ?? BACKUP_KEY_RETRY_MS);
       this.ageTimer.unref();
     }
   }

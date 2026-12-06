@@ -356,33 +356,33 @@ for (const look of LOOKS) {
     await page.getByRole('button', { name: t.tables.openCard('rack-01'), exact: true }).click();
     const card = page.getByRole('article', { name: 'rack-01', exact: true });
     await expect(card).toBeVisible();
-    /* The blocks stand in the Settings tab of the card, the plans in its Plans tab (#2190). */
+    /* The blocks stand in the Settings tab of the card, the plans in its Plans tab (#2249). */
     const settingsTab = card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.settings}`) });
     await settingsTab.click();
 
-    const serverBlock = card.getByRole('region', { name: t.cards.serverBlock });
+    const serverBlock = card.getByRole('region', { name: t.cards.serverBlock, exact: true });
     await expect(serverBlock).toBeVisible();
-    await expect(serverBlock.getByText(t.machines.copy.ready, { exact: true })).toBeVisible();
+    await expect(serverBlock.getByText(t.machines.copy.upToDate, { exact: true })).toBeVisible();
     await expect(serverBlock.getByRole('button', { name: t.machines.move.here, exact: true })).toBeVisible();
 
     await card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.plans}`) }).click();
-    const plansList = card.locator('ul.plist > li');
-    await expect(plansList).toHaveCount(2);
+    await expect(card.getByRole('region', { name: t.cards.plansOn, exact: true }).locator('.cb-rows > dt')).toHaveCount(2);
     await settingsTab.click();
 
-    const ownerBlock = card.getByRole('region', { name: t.cards.ownerBlock });
-    await expect(ownerBlock.getByRole('checkbox', { name: t.machines.lendLabel('rack-01') })).toBeChecked();
-    await expect(ownerBlock.getByRole('checkbox', { name: t.machines.keepBackupsLabel('rack-01') })).toBeChecked();
-    await expect(ownerBlock.getByRole('button', { name: t.machines.disconnectLabel('rack-01') })).toBeVisible();
+    const companyUse = card.getByRole('region', { name: t.machines.companyUse, exact: true });
+    await expect(companyUse.getByRole('checkbox', { name: t.machines.lendLabel('rack-01') })).toBeChecked();
+    await expect(companyUse.getByRole('checkbox', { name: t.machines.keepBackupsLabel('rack-01') })).toBeChecked();
+    const machineBlock = card.getByRole('region', { name: t.tables.machine, exact: true });
+    await expect(machineBlock.getByRole('button', { name: t.machines.disconnectLabel('rack-01') })).toBeVisible();
 
-    expect(await offences(card, { danger: [t.machines.disconnect], groups: '.mc-blk .entry-actions, .blk-link .entry-actions' })).toEqual([]);
+    expect(await offences(card, { danger: [t.machines.disconnect], groups: '.cb-acts, .entry-actions', target: look.width === 375 ? 44 : 32 })).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 
     await saveShot(page, info, `machines-unified-${lookName(look)}.png`);
 
     if (look.language === 'en' && look.skin === 'light' && look.width === 1440 && !look.dir) {
-      await ownerBlock.getByRole('button', { name: t.machines.disconnectLabel('rack-01') }).click();
-      await ownerBlock.getByRole('button', { name: t.machines.yesDisconnect, exact: true }).click();
+      await machineBlock.getByRole('button', { name: t.machines.disconnectLabel('rack-01') }).click();
+      await machineBlock.getByRole('button', { name: t.machines.yesDisconnect, exact: true }).click();
       await expect.poll(() => disconnected).toBe(true);
       await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.machines, exact: true }).click();
       await expect(rows).toHaveCount(3);

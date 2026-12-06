@@ -269,7 +269,7 @@ describe('templates', () => {
     expect(body('dev-adversarial')).toMatch(/only preview or sandbox builds your task names, never production and never real customer data/);
     expect(body('dev-threat-model')).toMatch(/trust boundaries[\s\S]*Name the safeguard[\s\S]*case with no safeguard is a finding/i);
     expect(body('dev-security-review')).toMatch(/Report only weak spots you confirmed in the code/);
-    expect(body('dev-gates')).toMatch(/Review, Security and Tests run once each on the whole turn branch/);
+    expect(body('dev-gates')).toMatch(/Review, Security and Tests then run once each on the whole turn branch/);
     expect(body('dev-gates')).toMatch(/Tests verifies the exact final candidate including[\s\S]*repairs/);
     expect(body('dev-review-verdict')).toMatch(/only the fixes[\s\S]*paths they affect/);
     expect(body('dev-qa-acceptance')).toMatch(/exact candidate[\s\S]*do not assume[\s\S]*shared turn/);
@@ -1864,7 +1864,18 @@ const SINGLE_RELEASE_RUN_RULES: { id: string; holds: (s: SingleReleaseRunSkills)
 describe('work joins the turn at once and leaves no record-only commits', () => {
   const skill = (id: string) => templates.skills.get(id)!.body;
 
-  it('has a developer take its checked branch into the turn branch itself, waiting for no go-ahead and no release', () => {
+  it('has a developer of a task with checks of its own submit the task branch and push nothing to a turn branch', () => {
+    const [own] = skill('dev-task-flow').split('\n').filter(line => /has checks of its own/.test(line));
+    /* Skipped checks still make one: where nobody can do them, the head accepts the result in their place, after a submit. */
+    expect(own).toMatch(/task\.echelons lists a Review, Security or Tests stage has checks of its own, even where some or all of them are skipped/);
+    expect(own).toMatch(/commit and push the task branch and submit that exact commit with your local checks/);
+    expect(own).toMatch(/Push nothing to a turn branch: only the head fast-forwards it, after the last stage, to the checked commit/);
+    expect(own).toMatch(/turn branch went on, merge it into your task branch yourself and submit that merge[^.]*review\.baseCommit/);
+    expect(own).not.toMatch(/fast-forward the turn branch|Hand in the branch yourself/);
+  });
+
+  it('has a developer of a task without them take its checked branch into the turn branch itself, waiting for no go-ahead and no release', () => {
+    expect(skill('dev-task-flow')).toMatch(/A task whose task\.echelons lists none of them goes into the turn by your own hand\. Hand in the branch yourself/);
     expect(skill('dev-task-flow')).toMatch(/Hand in the branch yourself[\s\S]*take the open turn branch into it[\s\S]*fast-forward the turn branch/);
     expect(skill('dev-task-flow')).toMatch(/Wait for nobody's go-ahead, for no release to ship and for no next turn to open/);
     expect(skill('dev-task-flow')).toMatch(/a clean merge needs no new checks/);

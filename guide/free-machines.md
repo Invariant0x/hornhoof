@@ -66,11 +66,12 @@ Every machine is lent at first. Its owner, or someone who sees the whole company
 
 ## What if no machine is free?
 
-The run waits, and starts on the first machine that frees up. A part that finds none within 2 hours ends.
+The run waits, and starts on the first machine that frees up. A part that finds none within 2 hours ends. After half an hour, the head of the department of whoever started the run is told once, or Operations where there is no head, so that a machine can be brought on or the check run another way.
 
 Once a test part starts, new output or progress restarts its quiet timer. Hornhoof allows one and a half times the
 estimated duration of the part plus one minute, or one hour when it has no recorded times. At the end of that quiet
-period, the node alerts Operations and stops the part. Set `minutes` in `run_tests` to impose an upper time limit on
+period, the node stops the part and the head of the department of whoever started the run is told, or Operations where
+there is no head. Set `minutes` in `run_tests` to impose an upper time limit on
 each part, including parts still making progress.
 
 ## What happens on the machine during a run?
