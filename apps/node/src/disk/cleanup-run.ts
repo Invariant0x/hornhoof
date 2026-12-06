@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, statfs, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { keepReason, processPaths, type CloneRun, type Holder, type KeptWhy } from '../task-copies.js';
-import { GUARDS, type Block, type CleanupKind, type CleanupObject, type CleanupPlan, type Guard, type Planned, type Skip, type SkipReason } from './cleanup-plan.js';
+import { GUARDS, STORE_MIN_COPIES, type Block, type CleanupKind, type CleanupObject, type CleanupPlan, type Guard, type Planned, type Skip, type SkipReason, type StoredCopy } from './cleanup-plan.js';
 
 /* The folder in each area where a cleaning puts an object aside before it removes it, on the same disk, so an object is
    either whole where it was or out of every path anyone uses: never half gone where it lay. */
@@ -16,8 +16,8 @@ export const MEASURE_VALID_MS = 15 * 60_000;
 /* A folder a cleaning may take from: a company's files or a part of an installation, by its name and where it is. */
 export type CleanupArea = { name: string; root: string };
 /* An object of an area, named by its path in it by the part of the node that keeps it, with what that part knows of it: a
-   verified restore point, or the only copy of what it holds. */
-export type CleanupEntry = { area: string; path: string; kind: CleanupKind; owner: string; restorePoint?: boolean; onlyCopy?: boolean };
+   verified restore point, the only copy of what it holds, the line of backups it is in, or what the file store knows of it. */
+export type CleanupEntry = { area: string; path: string; kind: CleanupKind; owner: string; restorePoint?: boolean; onlyCopy?: boolean; series?: string; stored?: StoredCopy };
 /* What runs on the machine now. holders: the files processes hold open and the folders they work in, null where they
    cannot be read; activeJobs: the folders jobs work in; unpublished: why a temporary copy holds work that is on no remote;
    uids: the users whose files may go. */
@@ -186,6 +186,7 @@ async function guardsOf(real: string, entry: CleanupEntry, own: Place, found: Wa
   const guards: (Guard | null)[] = [
     entry.restorePoint ? 'restore_point' : null,
     entry.onlyCopy ? 'only_copy' : null,
+    entry.stored?.referenced ? 'referenced' : null,
     foreign(found.uids, look.live) ? 'no_right' : null,
     inOtherArea(real, own, look) ? 'other_area' : null,
     jobIn(real, look) ? 'active_job' : null,
@@ -196,6 +197,9 @@ async function guardsOf(real: string, entry: CleanupEntry, own: Place, found: Wa
 }
 
 type Seen = { object: CleanupObject; real: string | null; root: string | null };
+
+/* What the part that keeps an object knows of it, as the plan takes it. */
+const known = ({ series, stored }: CleanupEntry) => ({ ...(series === undefined ? {} : { series }), ...(stored ? { stored } : {}) });
 
 const kept = (entry: CleanupEntry, guard: Guard): Seen => ({
   object: { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt: 0, blocks: [], guards: [guard], fingerprint: '' },
@@ -211,7 +215,7 @@ async function lookAtOne(entry: CleanupEntry, look: Look): Promise<Seen | null> 
   const found = await walk(at.real).catch(() => null);
   if (!found) return kept(entry, 'unreadable');
   const guards = await guardsOf(at.real, entry, at.place, found, look);
-  const object = { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt: found.changedAt, blocks: blocksOf(found), guards, fingerprint: found.fingerprint };
+  const object = { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt: found.changedAt, blocks: blocksOf(found), guards, fingerprint: found.fingerprint, ...known(entry) };
   return { object, real: at.real, root: found.root };
 }
 
@@ -307,6 +311,8 @@ type RunOptions = {
   scope: DiskMeasure['scope'];
   /* Whether this cleaning may still take from an area, asked again before each object. */
   mayClean?: (area: string) => boolean | Promise<boolean>;
+  /* The fewest copies of a file of the store that stay on the machines. */
+  minCopies?: number;
   signal?: AbortSignal;
   measure?: () => Promise<DiskMeasure>;
   remove?: (path: string) => Promise<void>;
@@ -325,6 +331,7 @@ const unmeasured = (scope: DiskMeasure['scope'], err: unknown): DiskMeasure => (
 async function cleanOne(item: Planned, entry: CleanupEntry | undefined, options: RunOptions, aside: Aside): Promise<Outcome> {
   if (!entry) return { skip: 'gone' };
   if (!(await (options.mayClean ?? (() => true))(item.area))) return { skip: 'no_right' };
+  if (entry.stored && entry.stored.copies - 1 < (options.minCopies ?? STORE_MIN_COPIES)) return { skip: 'too_few_copies' };
   const look = await lookNow(options.areas, options.live);
   const seen = await lookAtOne(entry, look);
   if (!seen) return { skip: 'gone' };

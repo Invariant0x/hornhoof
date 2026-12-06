@@ -1,27 +1,46 @@
 /* The kinds of what a machine keeps that a cleaning may take: a cache that can be made again, a temporary copy of work, a
-   diagnostic log, an artifact of a build or a check, an old backup. A database is never taken, by any rule. */
+   diagnostic log, an artifact of a build or a check, an old backup. A database is never taken, by any rule. Docker's build
+   cache and its dangling images are none of these: the updater cleans them, and this cleaning never does. */
 export type CleanupKind = 'cache' | 'temporaryCopy' | 'log' | 'artifact' | 'backup' | 'database';
 
 /* Why an object must stay now, whatever its age: strongest first, as the plan names only the first one an object has. */
-export const GUARDS = ['database', 'restore_point', 'only_copy', 'uncommitted', 'unpushed', 'active_job', 'in_use', 'other_area', 'other_disk', 'no_right', 'unreadable'] as const;
+export const GUARDS = ['database', 'restore_point', 'only_copy', 'referenced', 'uncommitted', 'unpushed', 'active_job', 'in_use', 'other_area', 'other_disk', 'no_right', 'unreadable'] as const;
 export type Guard = (typeof GUARDS)[number];
 /* Why an object did not go: a guard, its term not yet over, all it takes held by links that stay, or, at the cleaning, that
    it changed since the plan or is gone already. */
-export type SkipReason = Guard | 'not_due' | 'links_outside_scope' | 'changed' | 'gone';
+export type SkipReason = Guard | 'not_due' | 'too_few_copies' | 'links_outside_scope' | 'changed' | 'gone';
 
 /* A piece of a disk, an inode, by its device and number: the bytes its blocks take, how many links it has on the disk, and
    how many of them are in the object that names it. Its bytes come back only when the last link goes. */
 export type Block = { id: string; bytes: number; links: number; here: number };
 
+/* What the file store knows of an object that is a copy of one of its files: the file by its sha256, how many copies of
+   it there are on every machine, this one among them, and whether anything refers to it. */
+export type StoredCopy = { sha256: string; copies: number; referenced: boolean };
+
 /* What a look at one object found: whose area it lies in and whose it is, its kind, when it last changed, the blocks it
-   holds, each once, why it must stay, and a fingerprint that tells whether it changed since. */
-export type CleanupObject = { id: string; area: string; kind: CleanupKind; owner: string; changedAt: number; blocks: Block[]; guards: Guard[]; fingerprint: string };
+   holds, each once, why it must stay, and a fingerprint that tells whether it changed since. series: which line of backups
+   it is in, as the database's and the file store's rotate apart; stored: what the file store knows of it. */
+export type CleanupObject = {
+  id: string;
+  area: string;
+  kind: CleanupKind;
+  owner: string;
+  changedAt: number;
+  blocks: Block[];
+  guards: Guard[];
+  fingerprint: string;
+  series?: string;
+  stored?: StoredCopy;
+};
 
 /* How long an object of a kind stays after its last change, and how many of the newest of each owner stay whatever their age. */
 export type Retention = { maxAgeMs: number; keepNewest: number };
 export type CleanupPolicy = Record<Exclude<CleanupKind, 'database'>, Retention>;
 
 const DAY_MS = 24 * 3600_000;
+/* How many copies of a file of the store stay on the machines, at the least, whatever a cleaning takes. */
+export const STORE_MIN_COPIES = 2;
 /* The terms a machine's owner starts with. A cache goes after a week unused, as the package store's entries do; a temporary
    copy after a day; a log after two weeks; an artifact after a week; and of the backups of an owner the three newest stay
    and the older ones go. A verified restore point, the only copy and a database never go, whatever these say. */
@@ -44,6 +63,7 @@ type Options = {
   /* The areas this cleaning may take from; what lies in any other stays. */
   areas: ReadonlySet<string>;
   policy?: CleanupPolicy;
+  minCopies?: number;
 };
 
 const sum = (blocks: Block[]) => blocks.reduce((total, block) => total + block.bytes, 0);
@@ -52,6 +72,7 @@ const sum = (blocks: Block[]) => blocks.reduce((total, block) => total + block.b
 function guardOf(object: CleanupObject, areas: ReadonlySet<string>): Guard | null {
   const guards = new Set<Guard>(object.guards);
   if (object.kind === 'database') guards.add('database');
+  if (object.stored?.referenced) guards.add('referenced');
   if (!areas.has(object.area)) guards.add('no_right');
   return GUARDS.find(guard => guards.has(guard)) ?? null;
 }
@@ -61,7 +82,7 @@ function notDue(objects: CleanupObject[], now: number, policy: CleanupPolicy): S
   const stay = new Set<string>();
   const groups = new Map<string, CleanupObject[]>();
   for (const object of objects) {
-    const key = JSON.stringify([object.area, object.owner, object.kind]);
+    const key = JSON.stringify([object.area, object.owner, object.kind, object.series ?? null]);
     groups.set(key, [...(groups.get(key) ?? []), object]);
   }
   for (const group of groups.values()) {
@@ -70,6 +91,19 @@ function notDue(objects: CleanupObject[], now: number, policy: CleanupPolicy): S
     newest.forEach((object, index) => {
       if (index < keepNewest || now - object.changedAt < maxAgeMs) stay.add(object.id);
     });
+  }
+  return stay;
+}
+
+/* The copies of the store's files that would leave fewer than the floor on the machines; the first of a file go while
+   enough stay. */
+function belowFloor(due: CleanupObject[], minCopies: number): Set<string> {
+  const taken = new Map<string, number>(), stay = new Set<string>();
+  for (const { id, stored } of due) {
+    if (!stored) continue;
+    const next = (taken.get(stored.sha256) ?? 0) + 1;
+    if (stored.copies - next < minCopies) stay.add(id);
+    else taken.set(stored.sha256, next);
   }
   return stay;
 }
@@ -110,7 +144,7 @@ function shares(take: CleanupObject[], freed: Set<string>): Planned[] {
 
 /* The plan of a cleaning from what a look found: what goes and the bytes that are expected to come back, counting a block
    shared by hard links once and only when every link of it goes, and what stays with its reason. It takes nothing itself. */
-export function planCleanup(objects: CleanupObject[], { now, areas, policy = CLEANUP_POLICY }: Options): CleanupPlan {
+export function planCleanup(objects: CleanupObject[], { now, areas, policy = CLEANUP_POLICY, minCopies = STORE_MIN_COPIES }: Options): CleanupPlan {
   const reasons = new Map<string, SkipReason>();
   for (const object of objects) {
     const guard = guardOf(object, areas);
@@ -119,7 +153,10 @@ export function planCleanup(objects: CleanupObject[], { now, areas, policy = CLE
   const open = objects.filter(object => !reasons.has(object.id));
   const young = notDue(open, now, policy);
   for (const id of young) reasons.set(id, 'not_due');
-  const { take, freed, idle } = going(open.filter(object => !young.has(object.id)));
+  const due = open.filter(object => !young.has(object.id));
+  const floor = belowFloor(due, minCopies);
+  for (const id of floor) reasons.set(id, 'too_few_copies');
+  const { take, freed, idle } = going(due.filter(object => !floor.has(object.id)));
   for (const object of idle) reasons.set(object.id, 'links_outside_scope');
   const planned = shares(take, freed);
   const skips = objects.filter(object => reasons.has(object.id)).map(object => ({ id: object.id, reason: reasons.get(object.id)!, bytes: sum(object.blocks) }));
