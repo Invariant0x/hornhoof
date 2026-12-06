@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { open, rm } from 'node:fs/promises';
+import { open, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { planCleanup, type CleanupPlan } from '../src/disk/cleanup-plan.js';
-import { CLEANUP_FOLDER, finishCleanup, gitGuard, lookAt, occupiedBytes, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive } from '../src/disk/cleanup-run.js';
+import { CLEANUP_FOLDER, finishCleanup, gitGuard, lookAt, occupiedBytes, putAside, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive } from '../src/disk/cleanup-run.js';
 import { agentGit } from '../src/task-copies.js';
 
 const DAY = 24 * 3600_000;
@@ -71,7 +71,7 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     const result = await run(plan, areas, entries);
 
     const after = await occupiedBytes([a]);
-    expect(result).toMatchObject({ state: 'complete', scope: 'dockerVm', measurement: 'measured', expectedBytes: plan.expectedBytes });
+    expect(result).toMatchObject({ state: 'complete', scope: 'dockerVm', expectedBytes: plan.expectedBytes });
     expect(result.actualBytes).toBe(before - after);
     expect(result.actualBytes).toBe(plan.expectedBytes);
     expect(result.released).toEqual([{ id: 'a/cache/old', bytes: result.actualBytes }]);
@@ -176,6 +176,7 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
 
     expect(plan.take.map(t => t.id)).toEqual(['a/copies/clean']);
     expect(reasons(plan.skips)).toEqual({ 'a/copies/dirty': 'uncommitted', 'a/copies/ahead': 'unpushed' });
+    expect((await planned(areas, entries, live)).take.map(t => t.id)).toEqual(['a/copies/clean']);
     const result = await run(plan, areas, entries, { live });
     expect(reasons(result.skips)).toEqual(reasons(plan.skips));
     expect(result.state).toBe('complete');
@@ -338,6 +339,11 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(existsSync(join(a, 'two', 'x.bin'))).toBe(true);
     expect(await occupiedBytes([a])).toBeGreaterThanOrEqual(before);
 
+    const [run1] = readdirSync(join(a, CLEANUP_FOLDER));
+    const holder: CleanupLive = { ...quiet, holders: async () => [{ path: join(a, CLEANUP_FOLDER, run1!, '0', 'x.bin'), pid: '1', name: 'reader' }] };
+    expect(await finishCleanup(areas, holder)).toEqual({ released: [], skips: [{ id: 'a/one', reason: 'in_use' }], actualBytes: 0 });
+    expect(existsSync(join(a, CLEANUP_FOLDER, run1!, '0', 'x.bin'))).toBe(true);
+
     const finished = await finishCleanup(areas, quiet);
 
     expect(finished.released.map(r => r.id)).toEqual(['a/one']);
@@ -349,13 +355,99 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(again.released.map(r => r.id)).toEqual(['a/two']);
   });
 
-  it('says the bytes are unknown when the disk cannot be measured, and still names what went', async () => {
+  it('never works through a cleaning folder that is a link, and leaves what it points to', async () => {
+    const { top, areas, a } = machine();
+    const outside = join(top, 'outside');
+    fill(join(outside, 'run', '0', 'precious.bin'), 8 * KIB);
+    writeFileSync(join(outside, 'run', '0.json'), JSON.stringify({ id: 'a/planted' }));
+    symlinkSync(outside, join(a, CLEANUP_FOLDER));
+    fill(join(a, 'cache', 'x.bin'), 8 * KIB);
+    const entries = [entry('a', 'cache')];
+    const plan = await planned(areas, entries);
+
+    const finished = await finishCleanup(areas, quiet);
+    const result = await run(plan, areas, entries);
+
+    expect(finished).toEqual({ released: [], skips: [], actualBytes: 0 });
+    expect(reasons(result.skips)).toEqual({ 'a/cache': 'no_right' });
+    expect(existsSync(join(a, 'cache', 'x.bin'))).toBe(true);
+    expect(readFileSync(join(outside, 'run', '0', 'precious.bin')).length).toBe(8 * KIB);
+    expect(readdirSync(join(outside, 'run')).sort()).toEqual(['0', '0.json']);
+  });
+
+  it('goes on past an object it cannot finish, and finishes it the next time', async () => {
+    const { areas, a } = machine();
+    for (const name of ['one', 'two']) fill(join(a, name, 'x.bin'), 16 * KIB);
+    const entries = ['one', 'two'].map(name => entry('a', name));
+    const down = () => Promise.reject(new Error('the machine went down'));
+    for (const name of ['one', 'two']) {
+      const plan = await planned(areas, [entry('a', name)]);
+      await expect(run(plan, areas, entries, { remove: down })).rejects.toThrow('the machine went down');
+    }
+    let calls = 0;
+    const once = async (path: string) => {
+      if (calls++ === 0) throw new Error('busy');
+      await rm(path, { recursive: true, force: true });
+    };
+
+    const first = await finishCleanup(areas, quiet, once);
+    const second = await finishCleanup(areas, quiet);
+
+    expect(first.released).toHaveLength(1);
+    expect(first.skips).toEqual([{ id: expect.stringMatching(/^a\/(one|two)$/), reason: 'unreadable' }]);
+    expect(second.released.map(r => r.id)).toEqual([first.skips[0]!.id]);
+    expect(existsSync(join(a, CLEANUP_FOLDER))).toBe(false);
+    expect(readdirSync(a)).toEqual([]);
+  });
+
+  it('says the disk could not be measured, and still names what went and the bytes it freed', async () => {
     const { areas, a } = machine();
     fill(join(a, 'cache', 'x.bin'), 8 * KIB);
     const entries = [entry('a', 'cache')];
     const plan = await planned(areas, entries);
     const result = await run(plan, areas, entries, { measure: async () => Promise.reject(new Error('statfs failed')) });
-    expect(result.before).toMatchObject({ scope: 'dockerVm', state: 'unavailable', totalBytes: null, freeBytes: null, why: 'statfs failed' });
-    expect(result.released.map(r => r.id)).toEqual(['a/cache']);
+    expect(result.before).toMatchObject({ scope: 'dockerVm', state: 'unavailable', totalBytes: null, freeBytes: null, measuredAt: null, why: 'statfs failed' });
+    expect(result.after).toMatchObject({ state: 'unavailable' });
+    expect(result.released).toEqual([{ id: 'a/cache', bytes: plan.expectedBytes }]);
+  });
+});
+
+describe('putting an object aside before it goes', () => {
+  const inodeOf = (path: string) => {
+    const st = lstatSync(path, { bigint: true });
+    return `${st.dev}:${st.ino}`;
+  };
+
+  it('moves the object looked at and says nothing stays', async () => {
+    const { a } = machine();
+    fill(join(a, 'x', 'f.bin'), KIB);
+    const root = inodeOf(join(a, 'x'));
+    expect(await putAside(join(a, 'x'), join(a, 'aside'), root)).toBeNull();
+    expect(existsSync(join(a, 'aside', 'f.bin'))).toBe(true);
+  });
+
+  it('moves back what is not the inode looked at, as a folder on its way may have become a link', async () => {
+    const { a } = machine();
+    fill(join(a, 'x', 'f.bin'), KIB);
+    expect(await putAside(join(a, 'x'), join(a, 'aside'), '0:0')).toBe('changed');
+    expect(existsSync(join(a, 'x', 'f.bin'))).toBe(true);
+    expect(existsSync(join(a, 'aside'))).toBe(false);
+  });
+
+  it('says an object that went meanwhile is gone, and one on another disk stays there', async () => {
+    const { a } = machine();
+    fill(join(a, 'x', 'f.bin'), KIB);
+    const crossing = (async () => Promise.reject(Object.assign(new Error('cross-device link'), { code: 'EXDEV' }))) as unknown as typeof rename;
+    expect(await putAside(join(a, 'none'), join(a, 'aside'), '0:0')).toBe('gone');
+    expect(await putAside(join(a, 'x'), join(a, 'aside'), inodeOf(join(a, 'x')), crossing)).toBe('other_disk');
+    expect(existsSync(join(a, 'x', 'f.bin'))).toBe(true);
+  });
+
+  it('stops on any other failure of the move', async () => {
+    const { a } = machine();
+    fill(join(a, 'x', 'f.bin'), KIB);
+    fill(join(a, 'full', 'g.bin'), KIB);
+    await expect(putAside(join(a, 'x'), join(a, 'full'), inodeOf(join(a, 'x')))).rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+    expect(existsSync(join(a, 'x', 'f.bin'))).toBe(true);
   });
 });

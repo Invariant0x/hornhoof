@@ -1,3 +1,4 @@
+import type { BigIntStats } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, statfs, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
@@ -39,14 +40,13 @@ export type DiskMeasure = {
 };
 export type Released = { id: string; bytes: number };
 /* What a cleaning did: complete when all the plan took went or was gone already, partial when some stayed at the second look,
-   interrupted when it was stopped between objects. actualBytes are the bytes of the blocks whose last link it removed, null
-   when they could not be counted. before and after measure the disk itself. */
+   interrupted when it was stopped between objects. actualBytes are the bytes of the blocks whose last link it removed;
+   before and after measure the disk itself, each with its own state. */
 export type CleanupResult = {
   state: 'complete' | 'partial' | 'interrupted';
   scope: DiskMeasure['scope'];
   expectedBytes: number;
-  actualBytes: number | null;
-  measurement: 'measured' | 'unavailable';
+  actualBytes: number;
   released: Released[];
   skips: Skip[];
   before: DiskMeasure;
@@ -57,37 +57,50 @@ const why = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const code = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code ?? '';
 const within = (path: string, folder: string) => path === folder || path.startsWith(folder + sep);
 const idOf = (entry: Pick<CleanupEntry, 'area' | 'path'>) => `${entry.area}/${entry.path}`;
+const total = (released: Released[]) => released.reduce((sum, r) => sum + r.bytes, 0);
 
 type Inode = { bytes: number; links: number; here: number };
 /* The index of a git repository, which git status itself writes again to note what it saw: the look that tells whether a
    copy holds unpublished work changes it, so it is no change of the copy's. What it holds is checked again at the cleaning. */
 const GIT_INDEX = /\/\.git(\/modules\/.+)?\/index$/;
-type Walk = { inodes: Map<string, Inode>; changedAt: number; fingerprint: string; root: string };
 
-/* Each inode under a path once, never following a link: the bytes its blocks take, its links on the disk (one for a
-   folder), and how many of them are here. changedAt is the newest change of a file in it, or of the path where it holds
-   none. The fingerprint changes with any entry, and a file's size or time; not with a folder's own time, which only says an
-   entry came or went, nor with how many links an inode has, as the cleaning itself removes links of blocks that objects
-   share. */
-async function walk(path: string): Promise<Walk> {
-  const inodes = new Map<string, Inode>(), lines: string[] = [], waiting = [path];
-  let files = 0, own = 0, root = '';
-  while (waiting.length) {
+/* What a walk of one object found: each inode once, its lines for the fingerprint, the users its entries belong to, the
+   newest change of a file in it and of the object itself, and the inode of the object itself. */
+type Walked = { inodes: Map<string, Inode>; lines: string[]; uids: Set<number>; files: number; own: number; root: string };
+export type Walk = { inodes: Map<string, Inode>; changedAt: number; fingerprint: string; root: string; uids: Set<number> };
+
+/* One entry of a walk: a folder counts one link, as no other link to it can be; a folder's own time says only that an
+   entry came or went, which its entries show, and the index of git counts for neither the fingerprint nor the age. */
+function note(walked: Walked, rel: string, st: BigIntStats): void {
+  const id = `${st.dev}:${st.ino}`, folder = st.isDirectory();
+  if (!rel) [walked.root, walked.own] = [id, Number(st.mtimeMs)];
+  walked.inodes.set(id, { bytes: Number(st.blocks) * 512, links: folder ? 1 : Number(st.nlink), here: (walked.inodes.get(id)?.here ?? 0) + 1 });
+  walked.uids.add(Number(st.uid));
+  if (GIT_INDEX.test(rel)) return;
+  if (!folder) walked.files = Math.max(walked.files, Number(st.mtimeMs));
+  walked.lines.push((folder ? [rel, id] : [rel, id, st.size, st.mtimeNs]).join('\0'));
+}
+
+/* Each inode under a path once, never following a link: the bytes its blocks take, its links on the disk and how many of
+   them are here. changedAt is the newest change of a file in it, or of the path where it holds none. The fingerprint
+   changes with any entry, and a file's size or time; not with how many links an inode has, as the cleaning itself removes
+   links of blocks that objects share. */
+export async function walk(path: string): Promise<Walk> {
+  const walked: Walked = { inodes: new Map(), lines: [], uids: new Set(), files: 0, own: 0, root: '' };
+  const waiting = [path];
+  for (let seen = 0; waiting.length; seen++) {
+    if (seen >= WALK_MAX) throw new Error(`it holds more than ${WALK_MAX} entries`);
     const at = waiting.pop()!, st = await lstat(at, { bigint: true });
-    if (lines.length >= WALK_MAX) throw new Error(`it holds more than ${WALK_MAX} entries`);
-    const id = `${st.dev}:${st.ino}`, folder = st.isDirectory();
-    if (at === path) [root, own] = [id, Number(st.mtimeMs)];
-    inodes.set(id, { bytes: Number(st.blocks) * 512, links: folder ? 1 : Number(st.nlink), here: (inodes.get(id)?.here ?? 0) + 1 });
-    if (!folder) files = Math.max(files, Number(st.mtimeMs));
-    if (!GIT_INDEX.test(at.slice(path.length))) lines.push((folder ? [at.slice(path.length), id] : [at.slice(path.length), id, st.size, st.mtimeNs]).join('\0'));
-    if (folder) for (const name of await readdir(at)) waiting.push(join(at, name));
+    note(walked, at.slice(path.length), st);
+    if (st.isDirectory()) for (const name of await readdir(at)) waiting.push(join(at, name));
   }
-  return { inodes, changedAt: files || own, fingerprint: createHash('sha256').update(lines.sort().join('\n')).digest('hex'), root };
+  const fingerprint = createHash('sha256').update(walked.lines.sort().join('\n')).digest('hex');
+  return { inodes: walked.inodes, changedAt: walked.files || walked.own, fingerprint, root: walked.root, uids: walked.uids };
 }
 
 const blocksOf = (found: Walk): Block[] => [...found.inodes].map(([id, inode]) => ({ id, ...inode }));
-/* The bytes that come back when a path goes: of the inodes all of whose links are under it. */
-const freeable = async (path: string) => [...(await walk(path)).inodes.values()].reduce((sum, i) => sum + (i.here >= i.links ? i.bytes : 0), 0);
+/* The bytes that come back when the blocks go: of those all of whose links are among them. */
+const freedOf = (blocks: Iterable<Inode>) => [...blocks].reduce((sum, b) => sum + (b.here >= b.links ? b.bytes : 0), 0);
 
 /* What occupies the disk under the paths, each inode once. */
 export async function occupiedBytes(paths: string[]): Promise<number> {
@@ -107,6 +120,7 @@ function plainPath(path: string): boolean {
 type Place = { name: string; root: string; real: string };
 type Look = { areas: Map<string, Place>; holders: Holder[] | null; jobs: string[]; live: CleanupLive };
 
+/* The machine as it is now: where each area really is, what processes hold and where jobs work. */
 async function lookNow(areas: CleanupArea[], live: CleanupLive): Promise<Look> {
   const places = new Map<string, Place>();
   for (const area of areas) {
@@ -121,6 +135,18 @@ async function lookNow(areas: CleanupArea[], live: CleanupLive): Promise<Look> {
 async function placeOf(place: Place, path: string): Promise<string | null> {
   const parent = await realpath(join(place.root, dirname(path))).catch(() => null);
   return parent === join(place.real, dirname(path)) ? join(parent, basename(path)) : null;
+}
+
+/* Where an entry's object is: its area and real path, no_right where its path leads out of its area, or gone. */
+async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place; real: string } | 'no_right' | 'gone'> {
+  const place = look.areas.get(entry.area);
+  const real = place && plainPath(entry.path) ? await placeOf(place, entry.path) : null;
+  if (!place || !real) return 'no_right';
+  const there = await lstat(real).then(
+    () => true,
+    (err: unknown) => code(err) !== 'ENOENT',
+  );
+  return there ? { place, real } : 'gone';
 }
 
 /* Whether an object holds another area, or lies in one nested deeper than its own. */
@@ -151,17 +177,21 @@ function heldGuard(real: string, look: Look): Guard | null {
 /* Why a temporary copy holds work that is on no remote; where nothing can tell, it stays as unreadable. */
 const unpublishedGuard = (real: string, live: CleanupLive): Promise<Guard | null> => (live.unpublished ? live.unpublished(real) : Promise.resolve('unreadable'));
 
+/* Whether an entry of an object belongs to a user whose files may not go. */
+const foreign = (uids: Set<number>, live: CleanupLive) => Boolean(live.uids && [...uids].some(uid => !live.uids!.includes(uid)));
+const jobIn = (real: string, look: Look) => look.jobs.some(job => within(job, real) || within(real, job));
+
 /* Why an object must stay now, as the machine is. */
-async function guardsOf(real: string, entry: CleanupEntry, own: Place, uid: number, look: Look): Promise<Guard[]> {
+async function guardsOf(real: string, entry: CleanupEntry, own: Place, found: Walk, look: Look): Promise<Guard[]> {
   const guards: (Guard | null)[] = [
     entry.restorePoint ? 'restore_point' : null,
     entry.onlyCopy ? 'only_copy' : null,
-    look.live.uids && !look.live.uids.includes(uid) ? 'no_right' : null,
+    foreign(found.uids, look.live) ? 'no_right' : null,
     inOtherArea(real, own, look) ? 'other_area' : null,
-    look.jobs.some(job => within(job, real) || within(real, job)) ? 'active_job' : null,
+    jobIn(real, look) ? 'active_job' : null,
     heldGuard(real, look),
-    entry.kind === 'temporaryCopy' ? await unpublishedGuard(real, look.live) : null,
   ];
+  if (entry.kind === 'temporaryCopy') guards.push(await unpublishedGuard(real, look.live));
   return guards.filter((guard): guard is Guard => guard !== null);
 }
 
@@ -175,18 +205,14 @@ const kept = (entry: CleanupEntry, guard: Guard): Seen => ({
 
 /* One object as it is now, or null when it is not there. */
 async function lookAtOne(entry: CleanupEntry, look: Look): Promise<Seen | null> {
-  const place = look.areas.get(entry.area);
-  const real = place && plainPath(entry.path) ? await placeOf(place, entry.path) : null;
-  if (!place || !real) return kept(entry, 'no_right');
-  const st = await lstat(real).then(
-    found => found,
-    (err: unknown) => (code(err) === 'ENOENT' ? null : undefined),
-  );
-  if (st === null) return null;
-  const found = st && (await walk(real).catch(() => null));
-  if (!st || !found) return kept(entry, 'unreadable');
-  const guards = await guardsOf(real, entry, place, st.uid, look);
-  return { object: { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt: found.changedAt, blocks: blocksOf(found), guards, fingerprint: found.fingerprint }, real, root: found.root };
+  const at = await whereIs(entry, look);
+  if (at === 'gone') return null;
+  if (at === 'no_right') return kept(entry, at);
+  const found = await walk(at.real).catch(() => null);
+  if (!found) return kept(entry, 'unreadable');
+  const guards = await guardsOf(at.real, entry, at.place, found, look);
+  const object = { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt: found.changedAt, blocks: blocksOf(found), guards, fingerprint: found.fingerprint };
+  return { object, real: at.real, root: found.root };
 }
 
 /* A look at the objects the parts of the node name, as the plan of a cleaning takes them. One not there is left out. */
@@ -202,6 +228,36 @@ export async function lookAt(areas: CleanupArea[], entries: CleanupEntry[], live
 
 const removeFolder = (path: string) => rm(path, { recursive: true, force: true });
 
+/* The folder where cleanings put objects aside in an area, when it is a real folder there or not there yet: a link in its
+   place could lead the cleaning to move objects, or finish removing them, elsewhere. */
+async function asideFolder(place: Place): Promise<string | null> {
+  const folder = join(place.real, CLEANUP_FOLDER);
+  const st = await lstat(folder).catch((err: unknown) => (code(err) === 'ENOENT' ? 'none' : null));
+  return st === 'none' || (st && st.isDirectory()) ? folder : null;
+}
+
+/* What a move that failed means: the object went meanwhile, or lies on another disk than its area's folder aside. */
+const MOVE_FAILED: Record<string, SkipReason> = { ENOENT: 'gone', EXDEV: 'other_disk' };
+
+/* Moves an object aside and checks that what moved is the inode looked at, or moves it back: a folder on its way may have
+   become a link since the look. Null once it is aside; else why it stays where it is. */
+export async function putAside(from: string, to: string, root: string, move: typeof rename = rename): Promise<SkipReason | null> {
+  const failed = await move(from, to).then(
+    () => null,
+    (err: unknown) => err,
+  );
+  if (failed) {
+    if (MOVE_FAILED[code(failed)]) return MOVE_FAILED[code(failed)]!;
+    throw failed;
+  }
+  const st = await lstat(to, { bigint: true });
+  if (`${st.dev}:${st.ino}` === root) return null;
+  await move(to, from);
+  return 'changed';
+}
+
+type Outcome = { released: Released } | { skip: SkipReason };
+
 /* The folders where one cleaning puts objects aside, one in each area, with a note beside each object naming it, written
    before the object moves, so a cleaning cut off can be finished. */
 class Aside {
@@ -211,36 +267,27 @@ class Aside {
 
   constructor(private readonly remove: (path: string) => Promise<void>) {}
 
-  /* Moves an object aside, checks it is the one looked at, counts what comes back, and removes it. */
-  async take(id: string, seen: Seen, place: Place): Promise<{ released: Released; counted: boolean } | { skip: SkipReason }> {
-    const folder = join(place.real, CLEANUP_FOLDER, this.run);
+  /* Moves an object aside, counts what comes back as it lies there, and removes it. */
+  async take(id: string, seen: Seen, place: Place): Promise<Outcome> {
+    const aside = await asideFolder(place);
+    if (!aside) return { skip: 'no_right' };
+    const folder = join(aside, this.run);
     await mkdir(folder, { recursive: true, mode: 0o700 });
     this.used.add(folder);
-    const target = join(folder, String(this.next++)), note = `${target}.json`;
-    await writeFile(note, JSON.stringify({ id }), { mode: 0o600 });
-    const moved = await this.moveAside(seen, target, note);
-    if (moved) return { skip: moved };
-    const bytes = await freeable(target).catch(() => null);
-    await this.remove(target);
-    await unlink(note);
-    return { released: { id, bytes: bytes ?? 0 }, counted: bytes !== null };
-  }
-
-  /* Null once the object is aside; else why it stays where it is. */
-  private async moveAside(seen: Seen, target: string, note: string): Promise<SkipReason | null> {
-    try {
-      await rename(seen.real!, target);
-    } catch (err) {
-      await unlink(note);
-      if (code(err) === 'EXDEV') return 'other_disk';
-      if (code(err) === 'ENOENT') return 'gone';
-      throw err;
+    const target = join(folder, String(this.next++)), notePath = `${target}.json`;
+    await writeFile(notePath, JSON.stringify({ id }), { mode: 0o600 });
+    const stays = await putAside(seen.real!, target, seen.root!);
+    if (stays) {
+      await unlink(notePath);
+      return { skip: stays };
     }
-    const st = await lstat(target, { bigint: true });
-    if (`${st.dev}:${st.ino}` === seen.root) return null;
-    await rename(target, seen.real!);
-    await unlink(note);
-    return 'changed';
+    const bytes = await walk(target).then(
+      found => freedOf(found.inodes.values()),
+      () => freedOf(seen.object.blocks),
+    );
+    await this.remove(target);
+    await unlink(notePath);
+    return { released: { id, bytes } };
   }
 
   /* Takes away the folders this cleaning used where nothing is left in them. */
@@ -273,8 +320,6 @@ export async function measureDisk(scope: DiskMeasure['scope'], path: string, now
 
 const unmeasured = (scope: DiskMeasure['scope'], err: unknown): DiskMeasure => ({ scope, source: 'node', state: 'unavailable', totalBytes: null, freeBytes: null, measuredAt: null, validUntil: null, why: why(err).slice(0, 300) });
 
-type Outcome = { released: Released; counted: boolean } | { skip: SkipReason };
-
 /* One object of the plan, looked at again as it is now: its area still to be cleaned, the object still there, nothing
    guarding it, and unchanged since the plan; only then it goes. */
 async function cleanOne(item: Planned, entry: CleanupEntry | undefined, options: RunOptions, aside: Aside): Promise<Outcome> {
@@ -289,7 +334,22 @@ async function cleanOne(item: Planned, entry: CleanupEntry | undefined, options:
   return aside.take(item.id, seen, look.areas.get(item.area)!);
 }
 
-function stateOf(interrupted: boolean, skips: Skip[]): CleanupResult['state'] {
+type Done = { released: Released[]; skips: Skip[]; interrupted: boolean };
+
+/* The plan, object by object, until it ends or is stopped. */
+async function carryOut(plan: CleanupPlan, options: RunOptions, aside: Aside): Promise<Done> {
+  const byId = new Map(options.entries.map(entry => [idOf(entry), entry]));
+  const done: Done = { released: [], skips: [], interrupted: false };
+  for (const item of plan.take) {
+    if (options.signal?.aborted) return { ...done, interrupted: true };
+    const outcome = await cleanOne(item, byId.get(item.id), options, aside);
+    if ('skip' in outcome) done.skips.push({ id: item.id, reason: outcome.skip });
+    else done.released.push(outcome.released);
+  }
+  return done;
+}
+
+function stateOf({ interrupted, skips }: Done): CleanupResult['state'] {
   if (interrupted) return 'interrupted';
   return skips.some(skip => skip.reason !== 'gone') ? 'partial' : 'complete';
 }
@@ -298,72 +358,53 @@ function stateOf(interrupted: boolean, skips: Skip[]): CleanupResult['state'] {
    objects. An error stops it where it is: an object already aside is finished by finishCleanup. A plan run again finds
    what went gone, and takes nothing twice. */
 export async function runCleanup(plan: CleanupPlan, options: RunOptions): Promise<CleanupResult> {
-  const { areas, entries, scope, signal } = options;
-  const measure = options.measure ?? (() => measureDisk(scope, areas[0]?.root ?? '.'));
-  const before = await measure().catch((err: unknown) => unmeasured(scope, err));
-  const byId = new Map(entries.map(entry => [idOf(entry), entry]));
+  const { areas, scope } = options;
+  const measure = () => (options.measure ?? (() => measureDisk(scope, areas[0]?.root ?? '.')))().catch((err: unknown) => unmeasured(scope, err));
+  const before = await measure();
   const aside = new Aside(options.remove ?? removeFolder);
-  const released: Released[] = [], skips: Skip[] = [];
-  let interrupted = false, counted = true;
-  try {
-    for (const item of plan.take) {
-      if (signal?.aborted) {
-        interrupted = true;
-        break;
-      }
-      const outcome = await cleanOne(item, byId.get(item.id), options, aside);
-      if ('skip' in outcome) skips.push({ id: item.id, reason: outcome.skip });
-      else {
-        released.push(outcome.released);
-        counted &&= outcome.counted;
-      }
-    }
-  } finally {
-    await aside.close();
-  }
-  const after = await measure().catch((err: unknown) => unmeasured(scope, err));
-  const actual = counted ? released.reduce((sum, r) => sum + r.bytes, 0) : null;
-  return { state: stateOf(interrupted, skips), scope, expectedBytes: plan.expectedBytes, actualBytes: actual, measurement: counted ? 'measured' : 'unavailable', released, skips: [...skips, ...plan.skips], before, after };
+  const done = await carryOut(plan, options, aside).finally(() => aside.close());
+  const after = await measure();
+  return { state: stateOf(done), scope, expectedBytes: plan.expectedBytes, actualBytes: total(done.released), released: done.released, skips: [...done.skips, ...plan.skips], before, after };
 }
 
+type Finished = { released: Released[]; skips: Skip[] };
+
 /* One object a cleaning put aside and was cut off before removing, by the note beside it; a note whose object is not
-   there is of one that never moved, or went already. */
-async function finishOne(target: string, look: Look, remove: (path: string) => Promise<void>): Promise<Outcome | null> {
-  const note = `${target}.json`;
-  const id = (JSON.parse(await readFile(note, 'utf8')) as { id: string }).id;
-  if (!(await lstat(target).catch(() => null))) {
-    await unlink(note);
-    return null;
-  }
+   there is of one that never moved, or went already. One a process holds, or that cannot be counted or removed now, stays. */
+async function finishOne(target: string, look: Look, remove: (path: string) => Promise<void>, into: Finished): Promise<void> {
+  const notePath = `${target}.json`;
+  const id = String((JSON.parse(await readFile(notePath, 'utf8')) as { id?: unknown }).id);
+  if (!(await lstat(target).catch(() => null))) return unlink(notePath);
   const guard = heldGuard(target, look);
-  if (guard) return { skip: guard };
-  const bytes = await freeable(target).catch(() => null);
-  await remove(target);
-  await unlink(note);
-  return { released: { id, bytes: bytes ?? 0 }, counted: bytes !== null };
+  if (guard) return void into.skips.push({ id, reason: guard });
+  try {
+    const bytes = freedOf((await walk(target)).inodes.values());
+    await remove(target);
+    into.released.push({ id, bytes });
+  } catch {
+    return void into.skips.push({ id, reason: 'unreadable' });
+  }
+  await unlink(notePath);
+}
+
+/* The folders of the cleanings cut off in an area, each a real folder, never one a link leads to. */
+async function cutOff(place: Place): Promise<string[]> {
+  const folder = await asideFolder(place);
+  const runs = folder ? await readdir(folder, { withFileTypes: true }).catch(() => []) : [];
+  return runs.filter(run => run.isDirectory()).map(run => join(folder!, run.name));
 }
 
 /* Finishes what cleanings that were cut off left aside: each object there passed every check before it moved, and no
-   path leads to it any more. One a process holds stays for the next time. */
-export async function finishCleanup(areas: CleanupArea[], live: CleanupLive, remove: (path: string) => Promise<void> = removeFolder): Promise<{ released: Released[]; skips: Skip[]; actualBytes: number | null }> {
+   path leads to it any more. One a process holds, or that cannot be removed now, stays for the next time; the others go. */
+export async function finishCleanup(areas: CleanupArea[], live: CleanupLive, remove: (path: string) => Promise<void> = removeFolder): Promise<Finished & { actualBytes: number }> {
   const look = await lookNow(areas, live);
-  const released: Released[] = [], skips: Skip[] = [];
-  let counted = true;
+  const finished: Finished = { released: [], skips: [] };
   for (const place of look.areas.values()) {
-    const folder = join(place.real, CLEANUP_FOLDER);
-    for (const run of await readdir(folder).catch(() => [] as string[])) {
-      for (const name of (await readdir(join(folder, run))).filter(n => n.endsWith('.json'))) {
-        const target = join(folder, run, name.slice(0, -'.json'.length));
-        const outcome = await finishOne(target, look, remove);
-        if (outcome && 'skip' in outcome) skips.push({ id: target, reason: outcome.skip });
-        else if (outcome) {
-          released.push(outcome.released);
-          counted &&= outcome.counted;
-        }
-      }
-      await rmdir(join(folder, run)).catch(() => {});
+    for (const run of await cutOff(place)) {
+      for (const name of (await readdir(run)).filter(n => n.endsWith('.json'))) await finishOne(join(run, name.slice(0, -'.json'.length)), look, remove, finished);
+      await rmdir(run).catch(() => {});
     }
-    await rmdir(folder).catch(() => {});
+    await rmdir(join(place.real, CLEANUP_FOLDER)).catch(() => {});
   }
-  return { released, skips, actualBytes: counted ? released.reduce((sum, r) => sum + r.bytes, 0) : null };
+  return { ...finished, actualBytes: total(finished.released) };
 }
