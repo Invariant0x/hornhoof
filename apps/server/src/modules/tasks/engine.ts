@@ -1,6 +1,6 @@
 import { move, refuseOpenUnder, statusNoted, letStuckGo, comingAfter } from './transitions.js';
 import { note, published, lastMove, type Note } from './events.js';
-import { slotVerdict } from './slots.js';
+import { holderOf, noteQueueJump, slotVerdict } from './slots.js';
 import { CLOSED, SILENT_TURNS, GOING_ON_TURNS, COMMIT, refuse, notYours, loadTask, stillOpen, listed, openAfter, taskSpot, giver, waitsForPerson, liveAgent, workingAgent, requireOwner, mayAsk, requestSubject, type Task, type Request, type Actor, type Wake, type Moved, type Tx, type Live } from './state.js';
 import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { countOnly, idOnly, only } from '../../db/selections.js';
@@ -37,7 +37,7 @@ import type { Db } from '../../db/client.js';
 import { agentEvents, agents, attachments, companies, jobs, people, requests, taskEvents, tasks, type DecisionTopic, type RequestOption, type SubtaskReason } from '../../db/schema.js';
 import { canCiteFor, clearlyAnswered, flat, holds } from './direct-words.js';
 import { ApiError, type ErrorReason } from '../../errors.js';
-import { refuseNotUrgent, urgencyOfNew } from './urgency.js';
+import { propagateUrgentUnder, refuseNotUrgent, requireUrgentChange, setUrgent, urgencyOfNew } from './urgency.js';
 import { canDecide } from '../../auth/decisions.js';
 import { checkDelegation, contextMissing, requireDecider, type Delegation } from '../conversation/decision-context.js';
 import { incomingWords } from '../conversation/turn-words.js';
@@ -193,11 +193,11 @@ async function insertIndependent(tx: Tx, parent: Task, part: IndependentPartInpu
 }
 
 /* Who a new task gives work to, as urgent as it comes out: a word nobody may say is refused when the task is made. */
-function checkNewHolders(ctx: Ctx, actor: Actor, companyId: string, parent: Task | null, input: NewTask, declaration: IndependentDeclaration | null): Promise<void> {
+function checkNewHolders(ctx: Ctx, actor: Actor, companyId: string, parent: Task | null, input: NewTask, declaration: IndependentDeclaration | null, db: Db | Tx = ctx.db): Promise<void> {
   const urgent = parent ? parent.urgent : input.urgent === true;
   const part = declaration?.kind === 'part' ? [declaration.part.executor] : [];
   const holders = [input.assigneeAgentId, ...(input.architectAgentId ? [input.architectAgentId] : []), ...part];
-  return refuseNotUrgent(ctx, actor, companyId, { urgent, productId: input.productId ?? null }, holders);
+  return refuseNotUrgent(ctx, actor, companyId, { urgent, productId: input.productId ?? null }, holders, db);
 }
 
 type NewTaskSetup = { assignee: Awaited<ReturnType<typeof workingAgent>>; architect: Awaited<ReturnType<typeof workingAgent>> | null; parent: Task | null; declaration: IndependentDeclaration | null; plan: StageRoute; tracker: TrackerFields };
@@ -322,7 +322,7 @@ async function afterForNewTask(tx: Tx, companyId: string, parent: Task | null, i
   return after;
 }
 
-async function insertNewTask(tx: Tx, actor: Actor, input: NewTask, setup: NewTaskSetup): Promise<CreatedTask> {
+async function insertNewTask(ctx: Ctx, tx: Tx, actor: Actor, input: NewTask, setup: NewTaskSetup): Promise<CreatedTask> {
   const { assignee, parent, declaration, plan } = setup;
   let independent: Task | null = null;
   const wakes: Wake[] = [];
@@ -335,6 +335,7 @@ async function insertNewTask(tx: Tx, actor: Actor, input: NewTask, setup: NewTas
   const above = await parentForNewTask(tx, parent);
   /* With the company held, so a change of urgency on its way reaches this task, or waits for it. */
   const urgent = await urgencyOfNew(tx, assignee.companyId, actor, above, input.urgent, input.departmentId);
+  await checkNewHolders(ctx, actor, assignee.companyId, above, { ...input, urgent }, declaration, tx);
   const queued = input.useSlots === true && !above && input.departmentId !== null && (await slotVerdict(tx, input.departmentId, { productId: input.productId ?? null, small: input.small === true, urgent })) === 'queue';
   const last = await lastTaskNumber(tx, assignee.companyId);
   /* One of them done at this moment would not see the new task wait for it, so they are held while it is decided
@@ -389,7 +390,7 @@ export async function createTask(ctx: Ctx, actor: Actor, input: NewTask): Promis
     input = { ...input, resultKind, executor: resultKind !== 'coordination' };
   }
   const setup = await prepareNewTask(ctx, actor, input);
-  const { task, wakes, independent } = await ctx.db.transaction(tx => insertNewTask(tx, actor, input, setup));
+  const { task, wakes, independent } = await ctx.db.transaction(tx => insertNewTask(ctx, tx, actor, input, setup));
   published(ctx, task);
   await nudgeTrackerKeepers(ctx, task, actor.agentId);
   if (independent) published(ctx, independent);
@@ -659,7 +660,7 @@ export async function closeTask(ctx: Live, actor: Actor, taskId: string, close: 
   return { task: row, wakes, closed: [taskId, ...ended.map(t => t.id)], waiting };
 }
 
-export type TaskChange = { echelonStage?: EchelonStage; ownerAgentId?: string; cleanup?: boolean; cleanupForTurn?: boolean; paths?: string[]; title?: string; brief?: string; body?: string; executor?: string; after?: string[]; afterPlans?: AfterPlans; independentPart?: IndependentPartInput; independentNone?: string; workKind?: NonNullable<Task['workKind']>; riskClass?: NonNullable<Task['riskClass']>; small?: boolean };
+export type TaskChange = { echelonStage?: EchelonStage; ownerAgentId?: string; cleanup?: boolean; cleanupForTurn?: boolean; paths?: string[]; title?: string; brief?: string; body?: string; executor?: string; after?: string[]; afterPlans?: AfterPlans; independentPart?: IndependentPartInput; independentNone?: string; workKind?: NonNullable<Task['workKind']>; riskClass?: NonNullable<Task['riskClass']>; urgent?: boolean; small?: boolean };
 
 /* Retrying a task CAS never bypasses its current route or owner checks. */
 async function onFresh<T>(ctx: Live, task: Task, fn: (task: Task) => Promise<T>): Promise<T | null> {
@@ -754,17 +755,48 @@ async function cleanupTurn(db: Db, task: Task): Promise<string> {
   return turn.id;
 }
 
+function standaloneMetadataUpdate(ctx: Ctx, agentId: string, task: Task, c: TaskChange, tracker?: TaskEdit): Promise<Moved> | null {
+  if (tracker) return null;
+  const keys = Object.keys(c);
+  if (c.workKind !== undefined && keys.every(key => key === 'workKind')) return relabelWorkKind(ctx, agentId, task, c.workKind);
+  if (c.urgent !== undefined && keys.every(key => key === 'urgent')) return setUrgent(ctx, { agentId }, task.id, c.urgent);
+  return null;
+}
+
+async function prepareUrgentJump(ctx: Ctx, task: Task, c: TaskChange, set: Partial<Task>): Promise<string | null> {
+  return c.urgent && task.queuedAt && !set.assigneeAgentId ? holderOf(ctx.db, task) : null;
+}
+
+function updatedMoveData(c: TaskChange, declaration: IndependentDeclaration | null, policy?: { turnId: string; departmentId: string | null; enabled: boolean | undefined }): Record<string, unknown> {
+  return {
+    fields: Object.keys(c),
+    ...(c.urgent !== undefined ? { urgent: c.urgent } : {}),
+    ...independentData(declaration),
+    ...(policy ? { turnCleanup: policy } : {}),
+  };
+}
+
+async function applyUrgentRevision(tx: Tx, task: Task, row: Task, c: TaskChange, jumpedTo: string | null): Promise<Task[]> {
+  if (c.urgent === undefined) return [];
+  if (jumpedTo) await noteQueueJump(tx, row, task.createdByAgentId, jumpedTo);
+  return propagateUrgentUnder(tx, task.id, c.urgent);
+}
+
 /* tracker: an edit of what the tracker keeps that goes with the change, written in the same move or not at all. */
 export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: TaskChange, tracker?: TaskEdit): Promise<Moved> {
   c = hideCredentialsIn(c);
   const task = await loadTask(ctx.db, taskId);
   stillOpen(task);
+  if (c.urgent !== undefined) await requireUrgentChange(ctx.db, task, { agentId });
   await requireTaskHead(ctx, task, agentId);
   requireTurnCleanupDecision(c);
+  const standalone = standaloneMetadataUpdate(ctx, agentId, task, c, tracker);
+  if (standalone) return standalone;
   const route = await routeOf(ctx.db, task);
-  if (!tracker && c.workKind !== undefined && Object.keys(c).every(key => key === 'workKind')) return relabelWorkKind(ctx, agentId, task, c.workKind);
   const revised = await prepareRouteChange(ctx, task, route, agentId, c);
   const set = revised.set;
+  const jumpedTo = await prepareUrgentJump(ctx, task, c, set);
+  if (jumpedTo) Object.assign(set, { assigneeAgentId: jumpedTo, queuedAt: null });
   /* A queued task its head gives to an owner leaves the queue: the next turn gives out only what still waits, never this. */
   if (set.assigneeAgentId && task.queuedAt) set.queuedAt = null;
   copyChangedFields(c, set);
@@ -775,11 +807,14 @@ export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: T
   await requireChangeUrgency(ctx, agentId, task, set, independentChange.partOwner);
   let independent: Task | null = null;
   let changed: Task[] = [];
+  let below: Task[] = [];
   const holder = set.assigneeAgentId ?? task.assigneeAgentId;
   const wakes: Wake[] = [];
   const policy = c.cleanupForTurn ? { turnId: await cleanupTurn(ctx.db, task), departmentId: task.departmentId, enabled: c.cleanup } : undefined;
   let edited: Task | null = null;
-  const row = await move(ctx, task, set, { kind: 'updated', actor: { agentId }, data: { fields: Object.keys(c), ...independentData(declaration), ...(policy ? { turnCleanup: policy } : {}) } }, async (tx, row) => {
+  const row = await move(ctx, task, set, { kind: 'updated', actor: { agentId }, data: updatedMoveData(c, declaration, policy) }, async (tx, row) => {
+    await requireChangeUrgency(ctx, agentId, task, set, independentChange.partOwner, tx, row.urgent);
+    below = await applyUrgentRevision(tx, task, row, c, jumpedTo);
     if (policy) changed = await applyTurnCleanup(tx, task, policy.turnId, agentId, c.cleanup!, wakes);
     await changeRoute(tx, route, revised.state, revised.paths);
     if (set.after) await rebindAfter(tx, row, await checkAfter(tx, task.companyId, set.after), c.afterPlans, { agentId });
@@ -789,7 +824,7 @@ export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: T
     if (tracker) edited = await writeEdit(tx, { agentId }, row, tracker);
   }, wakes, tracker ? [task.pipelineId, tracker.pipelineId ?? null] : []);
   if (independent) published(ctx, independent);
-  publishRouteChanges(ctx, changed);
+  publishRouteChanges(ctx, [...changed, ...below]);
   return { task: edited ?? row, wakes };
 }
 
@@ -797,8 +832,13 @@ function futureAssignmentOnly(change: TaskChange): boolean {
   return change.echelonStage !== undefined && Object.keys(change).every(key => ['echelonStage', 'ownerAgentId'].includes(key));
 }
 
+function silentRevisionOnly(change: TaskChange, set: Partial<Task>): boolean {
+  if (futureAssignmentOnly(change)) return true;
+  return !set.assigneeAgentId && Object.keys(change).every(key => key === 'urgent');
+}
+
 function copyChangedFields(change: TaskChange, set: Partial<Task>): void {
-  for (const key of ['title', 'brief', 'body', 'workKind', 'riskClass', 'small'] as const) if (change[key] !== undefined) Object.assign(set, { [key]: change[key] });
+  for (const key of ['title', 'brief', 'body', 'workKind', 'riskClass', 'urgent', 'small'] as const) if (change[key] !== undefined) Object.assign(set, { [key]: change[key] });
 }
 
 function rewrittenText(task: Task, change: TaskChange): boolean {
@@ -840,9 +880,13 @@ async function prepareIndependentChange(ctx: Ctx, task: Task, change: TaskChange
   return { declaration, ...independentAddition(declaration, existing), plan: await departmentStages(ctx, task.departmentId, task.pipelineId) };
 }
 
-async function requireChangeUrgency(ctx: Ctx, agentId: string, task: Task, set: Partial<Task>, partOwner: string | null): Promise<void> {
+function newChangeTakers(task: Task, set: Partial<Task>, partOwner: string | null): string[] {
   const newOwner = set.assigneeAgentId === task.assigneeAgentId ? null : set.assigneeAgentId;
-  await refuseNotUrgent(ctx, { agentId }, task.companyId, task, [newOwner, partOwner].filter((id): id is string => Boolean(id)));
+  return [newOwner, partOwner].filter((id): id is string => Boolean(id));
+}
+
+async function requireChangeUrgency(ctx: Ctx, agentId: string, task: Task, set: Partial<Task>, partOwner: string | null, db: Db | Tx = ctx.db, urgent = set.urgent ?? task.urgent): Promise<void> {
+  await refuseNotUrgent(ctx, { agentId }, task.companyId, { productId: task.productId, urgent }, newChangeTakers(task, set, partOwner), db);
 }
 
 async function insertIndependentChange(tx: Tx, row: Task, agentId: string, change: IndependentChange, wakes: Wake[]): Promise<Task | null> {
@@ -853,7 +897,7 @@ async function insertIndependentChange(tx: Tx, row: Task, agentId: string, chang
 }
 
 async function wakeUpdatedHolder(tx: Tx, task: Task, row: Task, set: Partial<Task>, holder: string | null, wakes: Wake[], change: TaskChange): Promise<void> {
-  if (futureAssignmentOnly(change)) return;
+  if (silentRevisionOnly(change, set)) return;
   if (!(await openAfter(tx, row)).length && holder) wakes.push({ agentId: holder, taskId: task.id, why: set.assigneeAgentId ? (row.status === 'review' ? 'review' : 'assigned') : 'updated' });
 }
 
