@@ -4,7 +4,8 @@ import type { LeaseStore } from '../src/modules/keeper/lease-store.js';
 type Options = {
   problems?: string[];
   take?: (kind: LeaseKind) => Promise<Term>;
-  renew?: () => Promise<boolean>;
+  /* allowedMs: the time the holder gave the renewal. */
+  renew?: (allowedMs?: number) => Promise<boolean>;
   prune?: () => Promise<number>;
   othersHoldData?: boolean | null;
   /* What a session that sets nothing commits under here, and whether setting it on takes: it does not, as with a
@@ -31,7 +32,8 @@ export function fakeLease(opts: Options = {}): LeaseStore & { calls: { method: s
     othersHold: now => { others = now; },
     commitIs: setting => { commit = { ...commit, setting }; },
     take: (kind, until, sync?: LeaseSync, term?: Term) => said('take', term ? [kind, until, sync, term] : [kind, until, sync], opts.take ? opts.take(kind) : term ? Promise.resolve((taken = term.number, term)) : Promise.resolve({ number: ++taken, machine: 'machine-a', split: false })),
-    renew: (term, kind, until, endSessions, sync?: LeaseSync) => said('renew', [term, kind, until, endSessions, sync], opts.renew ? opts.renew() : Promise.resolve(true)),
+    /* A renewal of a lease kept past its time lists that as a sixth argument; any other lists five. */
+    renew: (term, kind, until, endSessions, sync?: LeaseSync, allowedMs?: number, kept?: boolean) => said('renew', [term, kind, until, endSessions, sync, ...(kept ? ['kept'] : [])], opts.renew ? opts.renew(allowedMs) : Promise.resolve(true)),
     fence: () => said('fence', [], Promise.resolve()),
     endSessions: () => said('endSessions', [], Promise.resolve(0)),
     problems: () => said('problems', [], Promise.resolve(problems)),

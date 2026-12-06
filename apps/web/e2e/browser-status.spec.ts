@@ -66,6 +66,10 @@ for (const language of ['en', 'ru'] as const) for (const theme of ['light', 'dar
       : `Браузер для проверок не запустился (${ERROR}). Выполните на этой машине команду установки еще раз без --join или посмотрите журнал ноды.`;
     await expect(page.getByRole('row', { name: HOST }).locator('.marks > span')).not.toHaveClass('dim');
     await expect(card.getByText(badge, { exact: true })).toBeVisible();
+    /* The words of the problem stand under the readings, on the Resources tab, which the tab's mark points to (#2249). */
+    const tab = card.getByRole('tab', { name: language === 'en' ? /^Resources.*needs attention/ : /^Ресурсы.*требует внимания/ });
+    await expect(tab.locator('.tab-mark')).toBeVisible();
+    await tab.click();
     await expect(card.getByText(expected, { exact: true })).toBeVisible();
     await page.evaluate(async () => { await document.fonts.ready; });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

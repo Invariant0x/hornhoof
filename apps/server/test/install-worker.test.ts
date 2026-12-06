@@ -335,6 +335,21 @@ describe('install.sh on a machine that has the core', () => {
     expect(same.calls.some(call => call.startsWith('docker run -d') || call.startsWith('docker stop'))).toBe(false);
   });
 
+  /* Every node's wait starts at once: one with nothing to end moves while another node of the machine still ends its work,
+     not after it (#2287). */
+  it('moves a node with nothing to end at once, while another node of the machine still ends its work', () => {
+    const EMPTY = 'hornhoof-codex-9f1e2d3c';
+    const { first, shared } = withCore({ STUB_CONTAINERS: `${NODE}=${SERVER} ${EMPTY}=${SERVER}`, STUB_NODE_SERVERS: `${NODE}=${SERVER} ${EMPTY}=${SERVER}`, STUB_WAIT_BUSY: NODE });
+    const core = join(home(first.dir), 'hornhoof-qwerty');
+    const brought = join(first.dir, 'brought');
+    mkdirSync(brought);
+    for (const file of ['compose.yaml', 'compose.worker.yaml']) writeFileSync(join(brought, file), `# the build's ${file}\nservices: {}\n`);
+    const refs = { HORNHOOF_APP_REF: `${APP}@sha256:${'4'.repeat(64)}`, HORNHOOF_NODE_REF: `${APP}-node@sha256:${'5'.repeat(64)}`, HORNHOOF_UPDATER_REF: `${APP}-updater@sha256:${'6'.repeat(64)}` };
+    const r = install({ args: ['worker'], env: { ...shared, ...refs, HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_SERVER_DIR: core, HORNHOOF_VERSION: '0.19.0', HORNHOOF_COMPOSE_FILE: join(brought, 'compose.yaml'), HORNHOOF_PULLED: '1', HORNHOOF_SERVER: '' }, tty: '' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls.filter(call => call.startsWith('docker run -d')).map(call => / --name (\S+) /.exec(call)?.[1])).toEqual([EMPTY, NODE]);
+  });
+
   it('updates a machine that keeps a copy as a joined machine, with its database and its app', () => {
     const { first, shared } = withCore();
     const core = join(home(first.dir), 'hornhoof-qwerty');

@@ -1,6 +1,6 @@
 import { taskFor, logName, type Run } from './run-records.js';
 import { OLD_NODE_REFUSAL_MARK } from '../../locales/ru.js';
-import { WORK_MEMORY_GB, TEST_MINUTES, UNMEASURED_QUIET_MS, OPEN_RUNS, WAIT_MS, AWAY_MS, RERUNS } from './constants.js';
+import { WORK_MEMORY_GB, TEST_MINUTES, UNMEASURED_QUIET_MS, OPEN_RUNS, WAIT_MS, QUEUED_NOTICE_MS, AWAY_MS, RERUNS } from './constants.js';
 import type { KeptFiles, NodeMessage, RunKind, Workspace } from '@hornhoof/protocol';
 import { countOnly, idOnly, only } from '../../db/selections.js';
 import { refusePaused } from '../tasks/pause.js';
@@ -34,7 +34,7 @@ import { pickMachine } from './pick.js';
 import { runPurpose, runScope, scopeSource, scopeWords } from './purpose.js';
 import { closeFileCache, keptFor, recordPartFiles, rememberKept, reuseLines, reuseView } from './reuse.js';
 import { keepPartTimings } from './timings.js';
-import { alertSilentPart } from './part-silence.js';
+import { alertQueuedRun, alertSilentPart } from './part-silence.js';
 import { heldMachines, holdsBuiltin, holdsMachine } from '../network/follow.js';
 import { builtinName } from '../nodes/builtin.js';
 import { endPartChecks, partsOfNode as ofNode, reconcilePartChecks } from '../nodes/check-slots.js';
@@ -669,11 +669,16 @@ export async function checkTestTimes(ctx: Ctx, now = new Date()): Promise<void> 
     const node = part.status === 'running' ? nodeOf(ctx, part) : null;
     const away = node && ctx.hub.awaySince(node);
     if (away && away + AWAY_MS < now.getTime()) await loseParts(ctx, eq(testParts.id, part.id), 'machine_offline');
-    if (part.status === 'queued' && part.queuedAt.getTime() + WAIT_MS < now.getTime()) {
-      await endParts(ctx, and(eq(testParts.id, part.id), eq(testParts.status, 'queued'))!, 'no_machine');
-    }
+    if (part.status === 'queued') await watchQueuedPart(ctx, run, part, now);
   }
   await pumpTests(ctx);
+}
+
+/* A part that waits for a machine is told of to who can bring one, and ends once it waited its longest. */
+async function watchQueuedPart(ctx: Ctx, run: Run, part: Part, now: Date): Promise<void> {
+  const waited = now.getTime() - part.queuedAt.getTime();
+  if (waited > WAIT_MS) return void (await endParts(ctx, and(eq(testParts.id, part.id), eq(testParts.status, 'queued'))!, 'no_machine'));
+  if (waited > QUEUED_NOTICE_MS) await alertQueuedRun(ctx, run, part.queuedAt).catch((err: unknown) => ctx.log.error({ error: loggable(err), runId: run.id }, 'The wait of a test run could not be told.'));
 }
 
 /* files: the task's files a part of work takes in; memory: the free memory, in GB, it needs; repeatable: it may run twice. */

@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
-import { useT } from '../i18n';
+import { useT, type Messages } from '../i18n';
 import type { ComputerAccessView } from '../types';
+import { Block, Rows } from './CardBlocks';
 import { DecidedByNote } from './DecidedBy';
 
 /* Words in the screen's language keep their order in a page drawn right to left. */
@@ -10,23 +11,50 @@ const Line = ({ className, children }: { className?: string; children: ReactNode
     <bdi dir="ltr">{children}</bdi>
   </p>
 );
+const Words = ({ children }: { children: ReactNode }) => <bdi dir="ltr">{children}</bdi>;
 
 type Action = 'open' | 'close';
+type State = 'open' | 'full' | 'closed';
 
-export function MachineAccessBlock({ view: given, onChanged }: { view: ComputerAccessView; onChanged(): void }) {
+const stateOf = (view: ComputerAccessView): State => (view.open ? (view.scope === 'all_agents' ? 'full' : 'open') : 'closed');
+
+/* The notes under the rows: why the computer is closed, what open access means for tasks, and what a Mac asks. */
+function AccessNotes({ view, state }: { view: ComputerAccessView; state: State }) {
   const t = useT();
   const c = t.machines.computer;
-  const heading = useId();
+  return <>
+    {!view.open && <Line className="cb-note">{c.closedText}</Line>}
+    {state === 'open' && view.employees.length > 0 && <Line className="cb-note">{c.forTasks}</Line>}
+    {view.open && view.machine.os === 'darwin' && <Line className="cb-note">{t.window.computerMac}</Line>}
+  </>;
+}
+
+/* What is behind the state: to whom the computer is open and with what rights, and the notes that go with it. */
+function AccessFacts({ view, state }: { view: ComputerAccessView; state: State }) {
+  const t = useT();
+  const c = t.machines.computer;
+  return <>
+    <Rows rows={[
+      ['state', c.state, <><span className={`status acc-${state}`}>{state === 'closed' ? c.closed : c.stateOpen}</span>{!view.reachable && <span className="muted"><Words>{c.offlineText}</Words></span>}</>],
+      view.open && ['to', c.openTo, <Words>{state === 'full' ? c.forTeam : c.theOrchestrator}</Words>],
+      view.open && ['rights', c.rights, <Words>{c.rightsFull}</Words>],
+    ]} />
+    <AccessNotes view={view} state={state} />
+  </>;
+}
+
+const buttonWords = (t: Messages, view: ComputerAccessView, busy: Action | null): string => {
+  if (busy) return busy === 'close' ? t.machines.computer.closing : t.machines.computer.opening;
+  return view.open ? t.window.computerClose : t.machines.computer.reopen;
+};
+
+/* The owner's switch of a machine's computer access, kept as the server answered until the card's own read catches up. */
+function useAccess(given: ComputerAccessView, onChanged: () => void) {
   const [answered, setAnswered] = useState<ComputerAccessView | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [failed, setFailed] = useState<Action | null>(null);
   useEffect(() => setAnswered(null), [given]);
   const view = answered ?? given;
-  const full = view.scope === 'all_agents';
-  const state = view.open ? full ? 'full' : 'open' : 'closed';
-  const action = view.open ? 'close' : 'open';
-  const label = view.open ? t.window.computerClose : c.reopen;
-
   async function change(next: Action) {
     setBusy(next);
     setFailed(null);
@@ -39,30 +67,25 @@ export function MachineAccessBlock({ view: given, onChanged }: { view: ComputerA
       setBusy(null);
     }
   }
+  return { view, busy, failed, change };
+}
 
+/* The Computer access block of a machine's Settings tab (#2223): its state, to whom it is open and with what rights, and
+   the owner's button to close or open it in the title row. */
+export function MachineAccessBlock({ view: given, onChanged }: { view: ComputerAccessView; onChanged(): void }) {
+  const t = useT();
+  const c = t.machines.computer;
+  const { view, busy, failed, change } = useAccess(given, onChanged);
+  const may = view.open ? view.canClose : view.canOpen;
+  const button = may && (
+    <button className={view.open ? 'act' : 'btn'} type="button" disabled={busy !== null} onClick={() => void change(view.open ? 'close' : 'open')}>
+      {buttonWords(t, view, busy)}
+    </button>
+  );
   return (
-    <section className="part acc" aria-labelledby={heading}>
-      <h5 className="part-h" id={heading}>
-        {t.machines.access}
-      </h5>
-      <p><span className={`status acc-${state}`}>{c[state]}</span></p>
-      {view.open ? (
-        <>
-          <Line className="acc-who">{full ? c.forTeam : c.forOrchestrator}</Line>
-          <Line className="muted">{full ? c.fullText : c.openText}</Line>
-          {!full && view.employees.length > 0 && <Line className="muted">{c.forTasks}</Line>}
-          {view.machine.os === 'darwin' && <Line className="muted">{t.window.computerMac}</Line>}
-        </>
-      ) : <Line>{c.closedText}</Line>}
-      {!view.reachable && <Line className="muted">{c.offlineText}</Line>}
+    <Block title={t.machines.access} actions={button || undefined}>
+      <AccessFacts view={view} state={stateOf(view)} />
       {!view.open && !view.canOpen && <DecidedByNote by={{ kind: 'machine_owner', department: null }} />}
-      {(view.open ? view.canClose : view.canOpen) && (
-        <div className="entry-actions">
-          <button className={view.open ? 'act' : 'btn'} type="button" disabled={busy !== null} onClick={() => void change(action)}>
-            {busy ? busy === 'close' ? c.closing : c.opening : label}
-          </button>
-        </div>
-      )}
       {failed && (
         <div className="acc-failed" role="alert">
           <Line>{c.failed}</Line>
@@ -71,6 +94,6 @@ export function MachineAccessBlock({ view: given, onChanged }: { view: ComputerA
           </div>
         </div>
       )}
-    </section>
+    </Block>
   );
 }

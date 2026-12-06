@@ -972,6 +972,8 @@ export type MachineView = {
   lendsTests: boolean;
   /* The departments it works for, of those this person has. Older servers omit it. */
   departments?: string[];
+  /* Those of them ticked that count for nothing now, as the machine's owner does not have them. Older servers omit it. */
+  departmentsIdle?: string[];
   running: Running;
   /* Older servers omit program snapshots. */
   programs?: ProgramInfo[] | null;

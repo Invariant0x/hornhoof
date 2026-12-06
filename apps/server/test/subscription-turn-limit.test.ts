@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
-import { agents, jobs, machines, nodes, subscriptions, tasks } from '../src/db/schema.js';
+import { agentInbox, agents, jobs, machines, nodes, subscriptions, tasks } from '../src/db/schema.js';
+import { INBOX_PROMPT } from '../src/modules/conversation/constants.js';
 import { enqueueTurn, openTypedTurn, pump } from '../src/modules/conversation/queue.js';
 import { createRoute, departmentStages } from '../src/modules/tasks/echelons-store.js';
 import { routeOf } from '../src/modules/tasks/route-records.js';
@@ -23,22 +24,49 @@ async function plan() {
     type: 'job.done', jobId, ok: true, sessionId: 'test-session', result: 'Done.', tail: '', error: null,
   });
   const status = async (jobId: string) => (await c.jobOf(jobId)).status;
+  const statuses = (jobIds: string[]) => Promise.all(jobIds.map(status));
+  /* Sets the order in which the waiting turns arrived. */
+  const arrived = async (jobIds: string[]) => {
+    for (const [order, id] of jobIds.entries()) await c.db.update(jobs).set({ createdAt: new Date(1_000 + order) }).where(eq(jobs.id, id));
+  };
   const team = (size: number) => Promise.all(Array.from({ length: size }, (_, i) => hire(`Worker ${i + 1}`)));
-  return { ...c, hire, hireAs: c.hire, turn, patch, finish, status, team };
+  return { ...c, hire, hireAs: c.hire, turn, patch, finish, status, statuses, arrived, team };
 }
 
-async function urgentTurn(c: Awaited<ReturnType<typeof plan>>, agentId: string) {
+let taskNumber = 0;
+
+/* A turn on a task of the employee's own, as the tracker queues it when it gives the task. A report waits a short while. */
+async function taskTurn(c: Awaited<ReturnType<typeof plan>>, agentId: string, work: Partial<typeof tasks.$inferInsert>, report?: string) {
   const [task] = await c.db.insert(tasks).values({
     companyId: c.companyId, departmentId: c.dev.id, assigneeAgentId: agentId, executorAgentId: agentId,
-    number: 1, title: 'Urgent work', urgent: true,
+    number: ++taskNumber, title: 'Waiting work', ...work,
   }).returning();
   const stages = await departmentStages(c.ctx, c.dev.id);
   await c.db.transaction(tx => createRoute(tx, task!, {}, stages));
   const route = await routeOf(c.db, task!);
   return enqueueTurn(c.ctx, {
-    companyId: c.companyId, agentId, taskId: task!.id, prompt: 'Urgent work.', createdBy: null,
-    message: { personId: null, text: 'Urgent work.', taskWake: taskWakeOf(task!, { why: 'assigned', version: task!.version }, route.state) },
+    companyId: c.companyId, agentId, taskId: task!.id, prompt: 'Task work.', createdBy: null,
+    message: { personId: null, text: 'Task work.', report, taskWake: taskWakeOf(task!, { why: 'assigned', version: task!.version }, route.state) },
   });
+}
+
+const urgentTurn = (c: Awaited<ReturnType<typeof plan>>, agentId: string) => taskTurn(c, agentId, { urgent: true });
+
+/* One place on the plan, taken, and three employees to wait for it. */
+async function onePlace() {
+  const c = await plan();
+  expect((await c.patch(1)).statusCode).toBe(200);
+  const [busy, first, second, third] = await c.team(4);
+  const active = await c.turn(busy!.id);
+  return { c, active, first: first!, second: second!, third: third! };
+}
+
+/* An urgent turn of the employee's that cannot be sent: its task changes once it waits. */
+async function stuckTurn(c: Awaited<ReturnType<typeof plan>>, agentId: string, change: (taskId: string) => Promise<Partial<typeof tasks.$inferInsert>>) {
+  const id = await urgentTurn(c, agentId);
+  const taskId = (await c.jobOf(id)).taskId!;
+  await c.db.update(tasks).set(await change(taskId)).where(eq(tasks.id, taskId));
+  return id;
 }
 
 it('starts four concurrent turns by default and reports why the fifth waits', async () => {
@@ -89,12 +117,129 @@ it('orders the turns that can actually go without changing the order within an a
   }
   expect(await Promise.all(arrivals.map(c.status))).toEqual(['queued', 'queued', 'queued']);
 
+  /* The second employee's urgent turn brings it the place; its first turn still goes first. */
   await c.finish(active);
-  expect(await Promise.all(arrivals.map(c.status))).toEqual(['running', 'queued', 'queued']);
-  await c.finish(oldest);
-  expect(await Promise.all(arrivals.map(c.status))).toEqual(['done', 'running', 'queued']);
+  expect(await Promise.all(arrivals.map(c.status))).toEqual(['queued', 'running', 'queued']);
   await c.finish(later);
-  expect(await c.status(urgent)).toBe('running');
+  expect(await Promise.all(arrivals.map(c.status))).toEqual(['queued', 'done', 'running']);
+  await c.finish(urgent);
+  expect(await c.status(oldest)).toBe('running');
+});
+
+it('gives a place for the urgent turn that waits behind a low one, and sends the low one first', async () => {
+  const { c, active, first, second } = await onePlace();
+  const low = await taskTurn(c, first.id, { priority: 'low' });
+  const normal = await c.turn(second.id);
+  const urgent = await urgentTurn(c, first.id);
+  const turns = [low, normal, urgent];
+  await c.arrived(turns);
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['running', 'queued', 'queued']);
+  await c.finish(low);
+  expect(await c.statuses(turns)).toEqual(['done', 'queued', 'running']);
+});
+
+it('ranks equally urgent employees by the oldest turn of that urgency, not by their first turns', async () => {
+  const { c, active, first, second } = await onePlace();
+  const normal = await c.turn(first.id);
+  const low = await taskTurn(c, second.id, { priority: 'low' });
+  const olderUrgent = await urgentTurn(c, second.id);
+  const laterUrgent = await urgentTurn(c, first.id);
+  const turns = [normal, low, olderUrgent, laterUrgent];
+  await c.arrived(turns);
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['queued', 'running', 'queued', 'queued']);
+});
+
+it.each<{ name: string; stuck: (c: Awaited<ReturnType<typeof plan>>, agentId: string) => Promise<string> }>([
+  { name: 'on a closed task', stuck: (c, agentId) => stuckTurn(c, agentId, async () => ({ status: 'done', closedAt: new Date() })) },
+  { name: 'on a paused task', stuck: (c, agentId) => stuckTurn(c, agentId, async root => ({ paused: { at: new Date().toISOString(), reason: 'Later.', by: { personId: c.sub.ownerPersonId! }, root } })) },
+  { name: 'on a task that comes after an open one', stuck: (c, agentId) => stuckTurn(c, agentId, async () => {
+    const [before] = await c.db.insert(tasks).values({ companyId: c.companyId, departmentId: c.dev.id, number: ++taskNumber, title: 'Earlier work' }).returning();
+    return { after: [before!.id] };
+  }) },
+  { name: 'held back to a later time', stuck: async (c, agentId) => {
+    const id = await taskTurn(c, agentId, { urgent: true }, 'The checks passed.');
+    await c.db.update(jobs).set({ notBefore: new Date(Date.now() + 3_600_000) }).where(eq(jobs.id, id));
+    return id;
+  } },
+])('ranks an employee by an urgent turn that can go, not by an older one $name, which stays waiting', async ({ stuck }) => {
+  const { c, active, first, second, third } = await onePlace();
+  const low = await taskTurn(c, first.id, { priority: 'low' });
+  const older = await stuck(c, first.id);
+  const normal = await c.turn(second.id);
+  const urgent = await urgentTurn(c, second.id);
+  const newer = await urgentTurn(c, first.id);
+  const high = await taskTurn(c, third.id, { priority: 'high' });
+  const turns = [low, older, normal, urgent, newer, high];
+  await c.arrived(turns);
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['queued', 'queued', 'running', 'queued', 'queued', 'queued']);
+});
+
+it('does not rank an employee by an urgent turn held by the share set for tasks', async () => {
+  const { c, active, first, second } = await onePlace();
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  await c.db.update(subscriptions).set({ budget: 50, limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.8, resetsAt }] }, limitsUpdatedAt: new Date() }).where(eq(subscriptions.id, c.sub.id));
+  const words = (agentId: string) => enqueueTurn(c.ctx, { companyId: c.companyId, agentId, prompt: 'A question.', createdBy: c.sub.ownerPersonId });
+  const earlier = await words(second.id);
+  const later = await words(first.id);
+  const urgent = await urgentTurn(c, first.id);
+  const turns = [earlier, later, urgent];
+  await c.arrived(turns);
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['running', 'queued', 'queued']);
+});
+
+/* At the plan's limit only an empty start, which opens the saved program, may go. */
+it("does not rank an employee by an urgent turn held by the plan's limit", async () => {
+  const { c, active, first, second } = await onePlace();
+  const start = async (agentId: string) => (await c.db.insert(jobs).values({ companyId: c.companyId, subscriptionId: c.sub.id, agentId, kind: 'conversation', prompt: '', timeoutMs: 1000 }).returning())[0]!.id;
+  const urgent = await urgentTurn(c, first.id);
+  const earlier = await start(second.id);
+  const later = await start(first.id);
+  const turns = [urgent, earlier, later];
+  await c.arrived(turns);
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  await c.db.update(subscriptions).set({ limits: { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt }] }, limitsUpdatedAt: new Date() }).where(eq(subscriptions.id, c.sub.id));
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['queued', 'running', 'queued']);
+});
+
+/* An employee switched off sends only what people wrote to it. */
+it('does not rank a switched-off employee by an urgent task turn', async () => {
+  const { c, active, first, second } = await onePlace();
+  const earlier = await c.turn(second.id);
+  const later = await c.turn(first.id);
+  const urgent = await urgentTurn(c, first.id);
+  const turns = [earlier, later, urgent];
+  await c.arrived(turns);
+  await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, first.id));
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(['running', 'queued', 'queued']);
+});
+
+it.each([
+  /* The first turn takes the waiting inbox turn along. */
+  { name: 'unread letters', unread: true, expected: ['running', 'done', 'queued'] },
+  { name: 'nothing unread', unread: false, expected: ['queued', 'queued', 'running'] },
+])('ranks an employee by its waiting inbox turn only when it would be sent: $name', async ({ unread, expected }) => {
+  const { c, active, first, second } = await onePlace();
+  const low = await taskTurn(c, first.id, { priority: 'low' });
+  const [inbox] = await c.db.insert(jobs).values({ companyId: c.companyId, subscriptionId: c.sub.id, agentId: first.id, kind: 'conversation', prompt: INBOX_PROMPT, inboxWake: true, timeoutMs: 1000 }).returning();
+  const normal = await c.turn(second.id);
+  if (unread) await c.db.insert(agentInbox).values({ companyId: c.companyId, agentId: first.id, senderKind: 'hornhoof', senderName: 'Hornhoof', kind: 'notification', text: 'News.', jobId: inbox!.id });
+  const turns = [low, inbox!.id, normal];
+  await c.arrived(turns);
+
+  await c.finish(active);
+  expect(await c.statuses(turns)).toEqual(expected);
 });
 
 it('gives an urgent waiter the destination place ahead of a normal turn moved onto its plan', async () => {

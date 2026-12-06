@@ -66,6 +66,22 @@ describe('the tracker at its edges', () => {
     expect(await nextRound()).toBe(15);
   });
 
+  it('leaves a keeper whose timer is a day or longer to its own schedule, and still nudges one a minute short of a day', async () => {
+    const { ctx, db, pia, dev, companyId } = await company();
+    const now = Date.parse('2026-03-02T09:00:00.000Z');
+    ctx.clock = () => now;
+    const lastRound = new Date(now - 60 * 60_000);
+    /* When a change asked for the next round of a keeper with this timer, or null while only the timer says. */
+    const nudgedFor = async (timerMinutes: number) => {
+      await db.update(agents).set({ timerMinutes, timerOrder: 'Go over the tracker.', timerAt: lastRound, timerNudgedAt: null }).where(eq(agents.id, pia.id));
+      await nudgeTrackerKeepers(ctx, { companyId, departmentId: dev.id });
+      const [a] = await db.select({ nudged: agents.timerNudgedAt }).from(agents).where(eq(agents.id, pia.id));
+      return a!.nudged?.getTime() ?? null;
+    };
+    expect(await nudgedFor(24 * 60)).toBeNull();
+    expect(await nudgedFor(24 * 60 - 1)).toBe(now + 5 * 60_000);
+  });
+
   it('refuses two stages that name one stage, in words', async () => {
     const { oleg, dev, send } = await company();
     const made = (await send('POST', oleg, '/api/pipelines', { name: 'P', department: dev.id, stages: [{ key: 'a', parent: null, name: 'A', ownerRole: 'DEV-BE' }, { key: 'b', parent: 'a', name: 'B', ownerRole: 'DEV-BE' }] })).json().pipeline;

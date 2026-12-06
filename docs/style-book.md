@@ -283,7 +283,7 @@ The record of section 6 now stands in the notebook, people, requests, confirmati
 | `.ask` | Question and buttons are siblings in a wrapping row | `ui/Ask.tsx`, `screens/Machines.tsx` |
 | `.settings-actions` | Row that may mix text and buttons | `screens/Settings.tsx` |
 | `.ac-actions` | Row of buttons with a top line | `ui/AgentCard.tsx`, `ui/TaskPanel.tsx` |
-| `.repo-actions`, `.machine-actions`, `.req-actions`, `.req-options` | Groups of buttons | `ui/RepoSettings.tsx`, `screens/Machines.tsx`, `ui/Requests.tsx` |
+| `.repo-actions`, `.req-actions`, `.req-options` | Groups of buttons | `ui/RepoSettings.tsx`, `ui/Requests.tsx` |
 | `.row-actions` | Buttons of a table row, at the end of the row | `screens/People.tsx` |
 
 New work follows section 6, with the classes named there.

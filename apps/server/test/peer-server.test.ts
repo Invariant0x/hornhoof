@@ -439,6 +439,14 @@ describe('peerHeaders', () => {
     expect(peerHeaders(asked({ [VIA]: WORKER_ID, [MARK]: '1' }), peer)).not.toHaveProperty(MARK);
   });
 
+  it("passes on the mark of the peer's own built-in node, which only the peer's keeper writes (#2313)", () => {
+    const NODE = 'x-hornhoof-node';
+    expect(peerHeaders(asked({ [NODE]: '1' }), peer)).toMatchObject({ [VIA]: WORKER_ID, [NODE]: '1' });
+    /* What came through the peer's front door from anyone else has none. */
+    expect(peerHeaders(asked({}), peer)).not.toHaveProperty(NODE);
+    expect(peerHeaders(asked({ [NODE]: 'yes' }), peer)).not.toHaveProperty(NODE);
+  });
+
   it('passes an invocation only when it is a uuid', () => {
     expect(peerHeaders(asked({ 'x-hornhoof-invocation': INVOCATION }), peer)['x-hornhoof-invocation']).toBe(INVOCATION);
     expect(peerHeaders(asked({ 'x-hornhoof-invocation': 'not-a-uuid' }), peer)).not.toHaveProperty('x-hornhoof-invocation');

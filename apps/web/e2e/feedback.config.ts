@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The feedback window, a finding about Hornhoof itself and the inbox in all three engines, on prepared browser executables
    and a Vite server of this checkout. Workers inherit the runner's chosen port instead of recomputing it from their PID. */
@@ -14,6 +15,7 @@ export default defineConfig({
   testMatch: 'feedback-*.spec.ts',
   outputDir: 'results/feedback',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   /* A test, its expectations, actions and navigation have no limit (0): only the run's own limit ends a hang (note #59). */
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',

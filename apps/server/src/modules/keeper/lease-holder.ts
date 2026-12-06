@@ -1,6 +1,6 @@
 import type { LeaseKind, LeaseSync, Term } from '../../db/net.js';
 import type { CommitSetting, LeaseStore } from './lease-store.js';
-import { lateTickMs, LEASE_MS, leaseValid, nextLeaseStep, renewalTimeoutMs, type Clocks, type Held, type LeaseStep } from './lease.js';
+import { lateTickMs, LEASE_MS, leaseValid, nextLeaseStep, renewalTimeoutMs, timedOut, waitedUntil, type Clocks, type Held, type LeaseStep } from './lease.js';
 import type { Mode } from './state.js';
 import { reasonOf as messageOf } from './machine-keys.js';
 
@@ -31,6 +31,10 @@ export type LeaseHolderOptions = {
   /* Whether no other machine could lead now. A late tick then ends nothing, since no stall here can make two leaders.
      Without it another could, and a late tick ends the lease. */
   sole?: () => boolean;
+  /* Why no other machine can lead now while this one holds that term, in words, or null where one may; renewed: what the
+     last renewal that committed was sent by. Where none can, a lease whose database does not answer in time is kept past
+     its time. Without it another may. */
+  noRival?: (term: Term, renewed: Clocks) => string | null;
 };
 
 /* What Postgres says when its disk is full. */
@@ -66,6 +70,10 @@ export class LeaseHolder {
   private othersHold = false;
   /* The last write of the lease failed for a full disk. */
   private diskFull = false;
+  /* What the last renewal failed with when the database did not answer it in time; null once one is answered. */
+  private unanswered: string | null = null;
+  /* Whether the log says already that the lease is kept past its time. */
+  private keptSaid = false;
   /* The last line of each kind, so that a trouble that goes on is said once. */
   private readonly said = new Map<string, string>();
   private readonly now: () => Clocks;
@@ -76,7 +84,7 @@ export class LeaseHolder {
 
   mode(): Mode {
     if (this.maintenance) return 'maintenance';
-    return this.held?.kind === 'normal' && leaseValid(this.held, this.now()) && this.problems?.length === 0 && this.commitProblems.length === 0 && this.flag() !== null ? 'lead' : 'read';
+    return this.stands()?.kind === 'normal' && this.problems?.length === 0 && this.commitProblems.length === 0 && this.flag() !== null ? 'lead' : 'read';
   }
 
   /* The flag a lease stands under now. Alone is untrue while another machine is listed as holding the data, and then
@@ -88,13 +96,28 @@ export class LeaseHolder {
 
   /* The term this machine leads or migrates under, while its lease stands. */
   term(): Term | null {
-    return this.held && leaseValid(this.held, this.now()) ? this.held.term : null;
+    return this.stands()?.term ?? null;
   }
 
-  /* The lease that stands now: its term, its kind, and when it ends by the wall clock; none while none stands. */
+  /* The lease that stands now: its term, its kind, and when it ends by the wall clock, which is past for a lease kept
+     past its time; none while none stands. */
   standing(): { term: Term; kind: LeaseKind; until: number } | null {
-    if (!this.held || !leaseValid(this.held, this.now())) return null;
-    return { term: this.held.term, kind: this.held.kind, until: this.held.sent.wall + LEASE_MS };
+    const held = this.stands();
+    return held && { term: held.term, kind: held.kind, until: held.sent.wall + LEASE_MS };
+  }
+
+  /* The lease held while it stands: within its time, or kept past it. In the database it ends by its time either way, so
+     nothing commits under a kept lease until a renewal does. */
+  private stands(): Held | null {
+    return this.held && (leaseValid(this.held, this.now()) || this.whyKept() !== null) ? this.held : null;
+  }
+
+  /* Why the lease held may stand past its time, null where it may not: the database did not answer its renewal in time,
+     the sync controller would still have it renewed under a flag, and no other machine can lead now. */
+  private whyKept(): string | null {
+    if (!this.held || this.unanswered === null || this.flag() === null || this.opts.sync?.renew() === false) return null;
+    const alone = this.opts.noRival?.(this.held.term, this.held.sent) ?? null;
+    return alone === null ? null : `the database did not answer its renewal in time (${this.unanswered}), and ${alone}`;
   }
 
   /* Whether it still holds a lease it has not let go of, standing or run out: one that ran out is fenced at the next tick. */
@@ -131,15 +154,29 @@ export class LeaseHolder {
       this.last = now;
       return;
     }
-    const proofs = needed === false ? null : this.opts.proofs!;
+    const step = this.nextStep(now, needed === false ? null : this.opts.proofs!);
+    this.last = now;
+    await this.take(lease, step, now);
+    this.startPrune(lease, now);
+  }
+
+  /* What this tick does with the lease. proofs: what it goes by, none while no proof is needed. A lease that starts to
+     be kept past its time is said once, until a renewal or a new take. */
+  private nextStep(now: Clocks, proofs: LeaseHolderOptions['proofs'] | null): LeaseStep {
+    const why = this.held && !leaseValid(this.held, now) ? this.whyKept() : null;
     const step = nextLeaseStep({
-      now, last: this.last, held: this.held, maintenance: this.maintenance,
+      now, last: this.last, held: this.held, maintenance: this.maintenance, kept: why !== null,
       lateMs: this.lateMs(),
       ...(proofs ? { proof: proofs.proof(), ended: this.held ? proofs.ended() : null, entry: this.held ? undefined : proofs.entry() } : {}),
     });
-    this.last = now;
-    await this.take(lease, step);
-    this.startPrune(lease, now);
+    if (why !== null && step.do !== 'fence') this.sayKept(why);
+    return step;
+  }
+
+  private sayKept(why: string): void {
+    if (this.keptSaid) return;
+    this.keptSaid = true;
+    this.opts.log(`The lease is kept past its time, since ${why}. Nothing is written until a renewal commits.`);
   }
 
   /* How late a tick may come now: without limit where no other machine could lead, else by the disk as measured. */
@@ -195,20 +232,25 @@ export class LeaseHolder {
 
   /* A lease is taken and renewed only under a flag, and renewed only while the sync controller lets it: without either
      it takes none, and the one it holds lapses, so the app reads. */
-  private async take(lease: LeaseStore, step: LeaseStep): Promise<void> {
+  private async take(lease: LeaseStore, step: LeaseStep, since: Clocks): Promise<void> {
     const flag = this.flag();
     const stopped = flag === null || this.opts.sync?.renew() === false;
-    if (step.do === 'take') return stopped ? undefined : this.takeTerm(lease, step, flag);
-    if (step.do === 'renew') return stopped ? undefined : this.renew(lease, step, flag);
+    if (step.do === 'take') return stopped ? undefined : this.takeTerm(lease, step, flag, since);
+    if (step.do === 'renew') return stopped ? undefined : this.renew(lease, step, flag, since);
     if (step.do === 'fence') return this.fence(lease, step.why);
   }
 
-  private async takeTerm(lease: LeaseStore, step: Extract<LeaseStep, { do: 'take' }>, flag: LeaseSync): Promise<void> {
+  /* since: when the tick that asks it began, which its lateness counts from. */
+  private async takeTerm(lease: LeaseStore, step: Extract<LeaseStep, { do: 'take' }>, flag: LeaseSync, since: Clocks): Promise<void> {
+    const asked = this.now();
     try {
       const term = step.term ? await lease.take(step.kind, new Date(step.sent.wall + LEASE_MS), flag, step.term) : await lease.take(step.kind, new Date(step.sent.wall + LEASE_MS), flag);
+      this.last = waitedUntil(since, asked, this.now(), renewalTimeoutMs(this.opts.fsyncP99?.() ?? null));
       this.held = { term, kind: step.kind, sent: step.sent };
       this.termHeld = term;
       this.diskFull = false;
+      this.unanswered = null;
+      this.keptSaid = false;
       /* What was proved before this take proves nothing of the new lease. */
       this.opts.proofs?.clear();
       this.sayOnce('take', '');
@@ -219,27 +261,50 @@ export class LeaseHolder {
     }
   }
 
-  /* A renewal is waited for as long as the next tick can still come in time, so a commit that waits for a busy disk is
-     not given up for one more that waits as long. */
-  private async renew(lease: LeaseStore, step: Extract<LeaseStep, { do: 'renew' }>, flag: LeaseSync): Promise<void> {
+  /* A renewal is waited for as long as the disk gives it and the lease still stands, so a commit that waits for a busy
+     disk is not given up for one more that waits as long. One that runs out of that time changes nothing, and the next
+     tick asks again while the lease stands or is kept, or fences it: the wait itself makes that tick no late one. */
+  private async renew(lease: LeaseStore, step: Extract<LeaseStep, { do: 'renew' }>, flag: LeaseSync, since: Clocks): Promise<void> {
     const held = this.held!;
-    const within = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
-    const renewed = await lease.renew(held.term, step.kind, new Date(step.sent.wall + LEASE_MS), step.endSessions, flag, within).catch((err: unknown) => {
-      this.diskFull = isDiskFull(err);
-      this.sayOnce('renew', `Could not renew the lease: ${messageOf(err)}.`);
-      return false;
-    });
+    const disk = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
+    const asked = this.now();
+    /* No longer than the lease it renews still stands, on either clock: a renewal that lands after that keeps nothing,
+       and would only put off the fence of the next tick. None at all once it ended. A lease kept past its time has the
+       disk's own, and its renewal says it is a kept one. */
+    const left = Math.min(held.sent.wall + LEASE_MS - asked.wall, held.sent.mono + LEASE_MS - asked.mono);
+    const past = !(left > 0);
+    if (past && this.whyKept() === null) return;
+    const within = past ? disk : Math.min(disk, left);
+    const renewed = await this.answered(() => lease.renew(held.term, step.kind, new Date(step.sent.wall + LEASE_MS), step.endSessions, flag, within, past));
+    this.last = waitedUntil(since, asked, this.now(), within);
     if (!renewed) return;
     this.held = { term: held.term, kind: step.kind, sent: step.sent };
     this.diskFull = false;
+    this.keptSaid = false;
     this.sayOnce('renew', '');
+  }
+
+  /* Whether the renewal committed. Whether the database answered it at all is noted: only a lease whose renewal ran out
+     of time may be kept past its own. */
+  private async answered(renewal: () => Promise<boolean>): Promise<boolean> {
+    try {
+      const renewed = await renewal();
+      this.unanswered = null;
+      return renewed;
+    } catch (err) {
+      this.unanswered = timedOut(err) ? messageOf(err) : null;
+      this.diskFull = isDiskFull(err);
+      this.sayOnce('renew', `Could not renew the lease: ${messageOf(err)}.`);
+      return false;
+    }
   }
 
   private async fence(lease: LeaseStore, why: string): Promise<void> {
     this.held = null;
     this.opts.log(`The lease ended (${why}): ${ENDED}.`);
     this.opts.onEnd?.();
-    /* A fence that cannot be written ends nothing early, and nothing late either: the lease it would end has lapsed. */
+    /* A fence that cannot be written ends nothing early. A renewal on its way may still land after it, a kept one on a
+       lease that lapsed too, and then stands no longer than its proof gives an ordinary renewal. */
     await lease.fence().catch((err: unknown) => {
       if (isDiskFull(err)) this.diskFull = true;
     });

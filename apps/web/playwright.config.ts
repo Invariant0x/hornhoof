@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { defineConfig, devices } from '@playwright/test';
 import { browserPort } from './e2e/browser-port';
+import { partWorkers } from './e2e/part-workers';
 
 /* Tests in a real browser, for what jsdom cannot lay out. The app runs on Vite's dev server and every /api call is answered
    in the page by the test itself, so no Hornhoof server is needed. The browser comes from `npx playwright install chromium`
@@ -15,6 +16,7 @@ export default defineConfig({
   testDir: 'e2e',
   outputDir: 'e2e/results',
   fullyParallel: true,
+  workers: partWorkers(),
   forbidOnly: !!process.env.CI,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./e2e/file-report.ts']] : 'list',
   /* A test, an expectation, an action or a navigation goes on until its state comes, however loaded the machine is: 0 is no

@@ -1,10 +1,9 @@
-import { useState } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useLanguage, useT } from '../i18n';
 import { useOpenAgent } from '../screens/AgentWindowContext';
 import type { Me, Running, RunningAgent } from '../types';
-import { EmptyBox } from './Cards';
 import { Edge } from './Edge';
-import { AgentIcon, ProviderMark } from './icons';
+import { ProviderMark } from './icons';
 import { ModelLine } from './ModelLine';
 import { useNow } from './reset';
 import { sayIf } from '@hornhoof/protocol';
@@ -18,60 +17,57 @@ export function AgentsCell({ agents }: { agents: RunningAgent[] }) {
   return <span><span className="num">{agents.length}</span>{busy > 0 && <>, <span className="tk">{t.running.working(busy)}</span></>}</span>;
 }
 
-export function RunHead({ title, agents, parts }: { title: string; agents: RunningAgent[]; parts: Running['parts'] }) {
+const minutesSince = (since: string, now: number) => Math.floor(Math.max(0, now - Date.parse(since)) / 60_000);
+
+/* What a busy employee is on, and for how long: its task, or the CEO it talks with, said to the CEO. */
+function AgentTask({ agent: a, me, now }: { agent: RunningAgent; me: Me; now: number }) {
   const t = useT();
-  const busy = workingCount(agents);
-  const counts = [agents.length ? t.running.agents(agents.length) : null, busy ? t.running.working(busy) : null, parts.length ? t.running.tests(parts.length) : null].filter(Boolean);
-  return <header className="run-h"><h4>{title}</h4>{counts.length > 0 && <p className="run-count">{counts.join(', ')}</p>}</header>;
+  if (!a.busy) return null;
+  const on = a.task ? `#${a.task.number}` : a.withCeo && me.person.isOwner ? t.running.withYou : null;
+  const parts = [on, a.since ? t.running.minutes(minutesSince(a.since, now)) : null].filter((part): part is string => Boolean(part));
+  if (!parts.length) return null;
+  return <span className="emp-task" title={a.task?.title}>{parts.map((part, i) => <Fragment key={i}>{i > 0 && ' · '}<bdi>{part}</bdi></Fragment>)}</span>;
 }
 
-function AgentActivity({ agent: a, me, now }: { agent: RunningAgent; me: Me; now: number }) {
-  const t = useT();
-  if (!a.busy) return <>{t.running.free}</>;
-  return <>
-    {a.task ? <span className="tk" title={a.task.title}>#{a.task.number}</span> : a.withCeo && me.person.isOwner && <span className="tk">{t.running.withYou}</span>}
-    {a.since && <span className="tm">{t.running.minutes(Math.floor(Math.max(0, now - Date.parse(a.since)) / 60_000))}</span>}
-  </>;
-}
-
-function AgentChip({ agent: a, me, now }: { agent: RunningAgent; me: Me; now: number }) {
+/* An employee's tile: whether it works as the shape of its dot, its name and, on a machine's card, its program; its role
+   and what it is on; its model. The whole tile opens the employee for whoever may. */
+function AgentTile({ agent: a, me, now, mark }: { agent: RunningAgent; me: Me; now: number; mark: boolean }) {
   const openAgent = useOpenAgent();
   const t = useT();
   const { language } = useLanguage();
   const role = sayIf(a.title, language);
-  const chip = <Edge className={`run-chip${a.busy ? ' on' : ''}`} cut={8} halo={a.canOpen}>
-    <span className="l1"><span className={`ag${a.busy ? ' on' : ''}`}><AgentIcon /></span><b>{a.name}</b><ProviderMark provider={a.provider} /></span>
-    {role && role !== a.name && <span className="l2">{role}</span>}
-    <ModelLine className="l2" shown={a} />
-    <span className="l3"><AgentActivity agent={a} me={me} now={now} /></span>
-  </Edge>;
-  return a.canOpen ? <button type="button" className="run-open" aria-label={t.window.openAgent(a.name)} onClick={() => openAgent(a.id)}>{chip}</button> : chip;
+  return (
+    <Edge className="emp-tile" cut={8} accent={a.busy}>
+      <span className="emp-r1"><i className={a.busy ? 'emp-dot busy' : 'emp-dot'} role="img" aria-label={a.busy ? t.machines.working : t.running.free} /><b>{a.name}</b>{mark && <ProviderMark provider={a.provider} />}</span>
+      <span className="emp-r2">{role && role !== a.name && <span>{role}</span>}<AgentTask agent={a} me={me} now={now} /></span>
+      <span className="emp-r3"><ModelLine shown={a} /></span>
+      {a.canOpen && <button type="button" className="emp-open" aria-label={t.window.openAgent(a.name)} onClick={() => openAgent(a.id)} />}
+    </Edge>
+  );
 }
 
-function AgentGroup({ name, agents, foldable, me, now }: { name: string; agents: RunningAgent[]; foldable: boolean; me: Me; now: number }) {
+type Part = Running['parts'][number];
+
+/* A part of a run the machine takes, in the same tile. */
+function TestTile({ part: p, now }: { part: Part; now: number }) {
   const t = useT();
-  const [expanded, setExpanded] = useState(false);
-  const busy = workingCount(agents);
-  const sorted = [...agents].sort((a, b) => Number(b.busy) - Number(a.busy));
-  const folded = foldable && !expanded;
-  const shown = folded ? sorted.slice(0, 5) : sorted;
-  return <section className="dg" aria-label={name}>
-    <header className="dg-h"><h5>{name}</h5><span className="c">{t.running.agents(agents.length)}{busy ? `, ${t.running.working(busy)}` : ''}</span><span className="ticks" aria-hidden="true">{sorted.map(a => <i key={a.id} className={a.busy ? 'on' : undefined} />)}</span></header>
-    <ul className="run-chips">{shown.map(a => <li key={a.id}><AgentChip agent={a} me={me} now={now} /></li>)}
-      {foldable && <li><button className="chip-more" type="button" aria-expanded={expanded} aria-label={folded ? t.running.moreIn(agents.length - 5, name) : t.running.showLess} onClick={() => setExpanded(!expanded)}>{folded ? `+${agents.length - 5}` : t.running.showLess}</button></li>}
+  return (
+    <Edge className="emp-tile" cut={8} accent>
+      <span className="emp-r1"><svg className="ic fl" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1h6M6 1v5l-4 7c-.5 1 .5 2 1 2h10c.5 0 1.5-1 1-2l-4-7V1M4.5 10h7" /></svg><b>{t.machines.part(p)}</b></span>
+      <span className="emp-r2">{p.agent && <span>{t.running.startedBy(p.agent)}</span>}{p.startedAt && <span className="emp-task"><bdi>{t.running.minutes(minutesSince(p.startedAt, now))}</bdi></span>}</span>
+      <span className="emp-r3" />
+    </Edge>
+  );
+}
+
+/* A department as a list named after it, its cells standing in the one grid: its name is written over its first cell, and
+   the cells after it carry the line alone, so it goes on in the next row without its name. */
+function Group({ name, cells }: { name: string; cells: [key: string, tile: ReactNode][] }) {
+  return (
+    <ul className="emp-group" role="list" aria-label={name}>
+      {cells.map(([key, tile], i) => <li key={key} className={i ? 'emp-cell cont' : 'emp-cell'}><div className="emp-cap" aria-hidden="true">{i === 0 && <span>{name}</span>}</div>{tile}</li>)}
     </ul>
-  </section>;
-}
-
-function TestGroup({ parts, now }: { parts: Running['parts']; now: number }) {
-  const t = useT();
-  return <section className="dg" aria-label={t.running.testGroup}><header className="dg-h"><h5>{t.running.testGroup}</h5><span className="c">{parts.length}</span></header>
-    <ul className="run-chips">{parts.map(p => <li key={`${p.kind}-${p.run}-${p.part}`}><Edge className="run-chip on" cut={8}>
-      <span className="l1"><svg className="ic fl" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1h6M6 1v5l-4 7c-.5 1 .5 2 1 2h10c.5 0 1.5-1 1-2l-4-7V1M4.5 10h7" /></svg><b>{t.machines.part(p)}</b></span>
-      {p.agent && <span className="l2">{t.running.startedBy(p.agent)}</span>}
-      <span className="l3"><span className="segs" aria-hidden="true">{Array.from({ length: p.parts }, (_, i) => <i key={i} className={i + 1 === p.part ? 'here' : undefined} />)}</span>{p.startedAt && <span className="tm">{t.running.minutes(Math.floor(Math.max(0, now - Date.parse(p.startedAt)) / 60_000))}</span>}</span>
-    </Edge></li>)}</ul>
-  </section>;
+  );
 }
 
 function departmentGroups(agents: RunningAgent[], company: string) {
@@ -84,18 +80,18 @@ function departmentGroups(agents: RunningAgent[], company: string) {
   return [...groups.entries()].sort(([a], [b]) => Number(b === '') - Number(a === ''));
 }
 
-type Props = { title: string; label: string; agents: RunningAgent[]; parts?: Running['parts']; me: Me; online?: boolean; plan?: boolean };
+type Props = { agents: RunningAgent[]; parts?: Part[]; me: Me; marks?: boolean };
 
-export function RunningNow({ title, label, agents, parts = [], me, online = true, plan = false }: Props) {
+/* The employees on a machine or a plan as one grid of all departments, the company's first, then the others and their
+   employees in the server's order, the parts of test runs last. */
+export function RunningNow({ agents, parts = [], me, marks = false }: Props) {
   const t = useT();
   const now = useNow();
-  const ordered = departmentGroups(agents, t.running.company);
-  const emptyTitle = plan ? t.cards.noAgents : online ? t.machines.nothing : t.running.offlineNothing;
-  const hint = plan ? t.cards.noAgentsHint : online ? t.running.nothingHint : undefined;
-  return <section className="blk blk-run" aria-label={label}><RunHead title={title} agents={agents} parts={parts} />
-    {agents.length || parts.length ? <div className="vb">
-      {ordered.map(([id, group]) => <AgentGroup key={id} {...group} foldable={agents.length > 12 && group.agents.length > 6} me={me} now={now} />)}
-      {parts.length > 0 && <TestGroup parts={parts} now={now} />}
-    </div> : <EmptyBox title={emptyTitle} hint={hint} />}
-  </section>;
+  const few = agents.length > 0 && agents.length <= 2 && !parts.length;
+  return (
+    <div className={few ? 'emp few' : 'emp'}>
+      {departmentGroups(agents, t.running.company).map(([id, group]) => <Group key={id} name={group.name} cells={group.agents.map(a => [a.id, <AgentTile agent={a} me={me} now={now} mark={marks} />])} />)}
+      {parts.length > 0 && <Group name={t.running.testGroup} cells={parts.map(p => [`${p.kind}-${p.run}-${p.part}`, <TestTile part={p} now={now} />])} />}
+    </div>
+  );
 }

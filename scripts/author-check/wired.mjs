@@ -66,9 +66,10 @@ const npm = async (ports, args) => (await ports.exec('npm', args, { cwd: '.' }))
 /* The check runs in a workspace that is used again, so what it imports is built again whenever its files have changed since
    it was built; dependencies are installed only when missing or installed from another lockfile, and a worktree takes those
    its clone installed from the same lockfile. --ignore-scripts keeps the scripts of the dependencies off, and the
-   repository's own prepare with them: a package needs what that links. */
+   repository's own prepare with them: a package needs what that links. --include=dev keeps the build and test tools
+   where NODE_ENV says production, as in the node's image. */
 export async function prepare(ports) {
-  const install = ports.installed() ? [] : ports.shareModules?.() ? [['run', '-s', 'prepare']] : [['ci', '--ignore-scripts'], ['run', '-s', 'prepare']];
+  const install = ports.installed() ? [] : ports.shareModules?.() ? [['run', '-s', 'prepare']] : [['ci', '--ignore-scripts', '--include=dev'], ['run', '-s', 'prepare']];
   for (const args of install) if (!(await npm(ports, args))) return 'prepare_failed';
   for (const build of BUILDS) {
     const digest = ports.digest(build.from);

@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import type { ProgramInfo } from '@hornhoof/protocol';
 import { api } from '../api';
 import { errorText, useT } from '../i18n';
-import { Facts, Part } from './Cards';
+import { Block, Rows, type Row } from './CardBlocks';
 
 const NAMES: Record<ProgramInfo['id'], string> = { claude: 'Claude Code', codex: 'Codex', kimi: 'Kimi Code' };
 type Programs = ProgramInfo[] | null | undefined;
@@ -19,18 +19,18 @@ function ProgramVersion({ program }: { program: ProgramInfo }) {
 }
 
 function ProgramRows({ programs }: { programs: ProgramInfo[] }) {
-  const items = Object.entries(NAMES).flatMap<[string, ReactNode]>(([id, name]) => {
+  const rows = Object.entries(NAMES).flatMap<Row>(([id, name]) => {
     const versions = programs.filter(program => program.id === id);
-    return versions.length ? [[name, <>{versions.map(program => <ProgramVersion key={JSON.stringify([program.id, program.version])} program={program} />)}</>]] : [];
+    return versions.length ? [[id, name, <div className="cb-stack">{versions.map(program => <ProgramVersion key={JSON.stringify([program.id, program.version])} program={program} />)}</div>]] : [];
   });
-  return <Facts items={items} />;
+  return <Rows rows={rows} />;
 }
 
 function ProgramBody({ online, programs }: { online: boolean; programs: Programs }) {
   const t = useT();
-  if (!online) return <p className="part-note">{t.machines.programsOffline}</p>;
-  if (!programs) return <p className="part-note">{t.machines.programsUnknown}</p>;
-  if (!programs.length) return <><p className="part-note">{t.machines.programsEmpty}</p><p className="part-note">{t.machines.programsEmptyHint}</p></>;
+  if (!online) return <p className="cb-note cb-row">{t.machines.programsOffline}</p>;
+  if (!programs) return <p className="cb-note cb-row">{t.machines.programsUnknown}</p>;
+  if (!programs.length) return <><p className="cb-note cb-row">{t.machines.programsEmpty}</p><p className="cb-note cb-row">{t.machines.programsEmptyHint}</p></>;
   return <ProgramRows programs={programs} />;
 }
 
@@ -55,21 +55,18 @@ function useProgramUpdate(id: string, onUpdated: () => Promise<void>) {
 const hasPrograms = (online: boolean, programs: Programs) => online && Boolean(programs?.length);
 const updating = (programs: Programs) => programs?.some(program => program.updating) ?? false;
 
-function ProgramControls({ id, online, programs, canUpdate, onUpdated }: Props) {
+/* The Agent programs block of a machine's Settings tab (#2223): a row for each program with its version, and the update
+   of them all in the title row. */
+export function ProgramVersions({ id, online, programs, canUpdate, onUpdated }: Props) {
   const t = useT();
   const { pending, failure, update } = useProgramUpdate(id, onUpdated);
   const busy = pending || (online && updating(programs));
-  return <>
-    {canUpdate && <div className="entry-actions"><button type="button" className="act" disabled={!hasPrograms(online, programs) || busy} onClick={() => void update()}>{t.machines.updatePrograms}</button></div>}
-    {busy && <p className="part-note" role="status">{t.machines.programsUpdating}</p>}
-    {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
-  </>;
-}
-
-export function ProgramVersions(props: Props) {
-  const t = useT();
-  return <Part title={t.machines.programs}>
-    <ProgramBody online={props.online} programs={props.programs} />
-    <ProgramControls {...props} />
-  </Part>;
+  const button = canUpdate && <button type="button" className="act" disabled={!hasPrograms(online, programs) || busy} onClick={() => void update()}>{t.machines.updatePrograms}</button>;
+  return (
+    <Block title={t.machines.programs} actions={button || undefined}>
+      <ProgramBody online={online} programs={programs} />
+      {busy && <p className="cb-note" role="status">{t.machines.programsUpdating}</p>}
+      {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+    </Block>
+  );
 }

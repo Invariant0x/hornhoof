@@ -366,6 +366,133 @@ describe('a lease on a disk that writes slowly', () => {
   });
 });
 
+describe('a renewal that waits on a busy database', () => {
+  /* A holder where another machine could lead, on a disk of the given fsync p99, that has just taken its lease, which
+     took it takeMs. A renewal commits at once, or, while the database hangs, runs out of all the time it was given, by
+     the test's clocks; during: what the clocks pass while one renewal is waited for that then commits; before: what they
+     pass once, after a tick began and before it asks its renewal, as a keeper that stalls. asked: when each renewal was
+     asked, from when the take was, and the time it was given. */
+  async function leading(fsyncP99Ms: number | null, takeMs = 0) {
+    let now = T0;
+    const lines: string[] = [];
+    const endedAt: number[] = [];
+    const asked: [at: number, allowedMs: number | undefined][] = [];
+    const db = { hangs: false, during: null as [wall: number, mono: number] | null, before: null as number | null };
+    const since = () => now.mono - T0.mono;
+    const clocks = (wall: number, mono: number) => void (now = { wall: now.wall + wall, mono: now.mono + mono });
+    const after = (ms: number) => clocks(ms, ms);
+    const lease = fakeLease({
+      take: async () => {
+        after(takeMs);
+        return { number: 1, machine: 'machine-a', split: false };
+      },
+      renew: async allowedMs => {
+        asked.push([since(), allowedMs]);
+        if (db.during) {
+          clocks(...db.during);
+          db.during = null;
+        }
+        if (!db.hangs) return true;
+        after(allowedMs!);
+        throw new Error('Query read timeout');
+      },
+    });
+    /* A tick reads the disk's p99 after it began and before it asks: where a stall before the renewal is put. */
+    const p99 = () => {
+      if (db.before !== null) after(db.before);
+      db.before = null;
+      return fsyncP99Ms;
+    };
+    const h = new LeaseHolder({ lease, updaterBusy: () => false, now: () => now, log: line => lines.push(line), onEnd: () => void endedAt.push(since()), fsyncP99: p99 });
+    await h.tick();
+    await h.look();
+    /* The next tick, that long after the clocks of now. */
+    const tickAfter = async (ms: number) => {
+      after(ms);
+      await h.tick();
+    };
+    const fences = () => lease.calls.filter(call => call.method === 'fence').length;
+    return { h, db, lines, endedAt, asked, since, clocks, after, tickAfter, fences };
+  }
+
+  /* What the keeper of the server wrote on 2026-11-30: a renewal ran out of time, and the next tick came 7.3 s after
+     the one that asked it, later than that disk explains, while the lease still stood. */
+  it('keeps the lease when one renewal runs out of time and the next one inside the lease commits', async () => {
+    const k = await leading(1130);
+    k.db.hangs = true;
+    await k.tickAfter(1000);
+    expect([k.since(), k.h.mode()]).toEqual([6280, 'lead']);
+    k.db.hangs = false;
+    await k.tickAfter(2020);
+    expect([k.h.mode(), k.h.term()?.number, k.fences()]).toEqual(['lead', 1, 0]);
+    /* The second is given only what the lease taken at 0 has left. */
+    expect(k.asked).toEqual([[1000, 5280], [8300, 1700]]);
+    expect(k.h.standing()!.until).toBe(T0.wall + 8300 + LEASE_MS);
+    await k.tickAfter(1000);
+    expect([k.h.mode(), k.asked.length, k.fences()]).toEqual(['lead', 3, 0]);
+    expect(k.lines.filter(line => line.startsWith('The lease ended'))).toEqual([]);
+  });
+
+  it.each([
+    ['a quick disk', null, [[1000, 4500], [6500, 3500]], 11_000],
+    ['a slow disk', 2949, [[1000, 7500], [9500, 500]], 11_000],
+  ] as const)('leaves once the lease ran out when every renewal runs out of time, after a second one inside it: %s', async (_name, fsyncP99Ms, attempts, endsAt) => {
+    const k = await leading(fsyncP99Ms);
+    k.db.hangs = true;
+    await k.tickAfter(1000);
+    expect(k.h.mode()).toBe('lead');
+    /* The second attempt was asked while the lease stood, and given no more than it had left: nobody leads from then on,
+       and the tick after it ends the lease a second after it ran out, whatever the disk. */
+    await k.tickAfter(1000);
+    expect([k.h.mode(), k.h.term(), k.fences()]).toEqual(['read', null, 0]);
+    await k.tickAfter(1000);
+    expect(k.asked).toEqual(attempts);
+    expect([k.fences(), k.endedAt]).toEqual([1, [endsAt]]);
+    expect(k.lines.at(-1)).toContain('The lease ended (no renewal for 10 s)');
+  });
+
+  it('counts no wait for its take as a late tick', async () => {
+    const k = await leading(null, 5000);
+    await k.tickAfter(2000);
+    expect([k.h.mode(), k.h.term()?.number, k.fences(), k.asked]).toEqual(['lead', 1, 0, [[7000, 3000]]]);
+  });
+
+  /* Only the statement's own wait moves where the next tick counts from: the keeper stalled before it asked. */
+  it('still sees a stall before the renewal is asked, as before', async () => {
+    const k = await leading(null);
+    k.db.before = 6300;
+    await k.tickAfter(1000);
+    expect([k.fences(), k.h.mode(), k.asked]).toEqual([0, 'lead', [[7300, 2700]]]);
+    await k.tickAfter(1000);
+    expect([k.fences(), k.h.mode()]).toEqual([1, 'read']);
+    expect(k.lines.at(-1)).toContain('The lease ended (a tick came 7.3 s after the one before)');
+  });
+
+  /* A keeper that stalled past the end of its lease before it asked: the database could still take a renewal its own clock
+     allows, as after the monotonic clock ran on alone. */
+  it('asks no renewal once the lease it would renew ran out, and ends it at the next tick', async () => {
+    const k = await leading(null);
+    k.db.before = 9500;
+    await k.tickAfter(1000);
+    expect([k.asked, k.h.mode(), k.fences()]).toEqual([[], 'read', 0]);
+    await k.tickAfter(1000);
+    expect([k.fences(), k.endedAt]).toEqual([1, [11_500]]);
+  });
+
+  it.each([
+    ['a machine that slept', 7000, 200, 'a tick came 7.8 s after the one before'],
+    ['a clock set back', -2500, 200, 'the clock went back 1.5 s'],
+  ])('still sees %s while a renewal was waited for', async (_name, wall, mono, why) => {
+    const k = await leading(null);
+    k.db.during = [wall, mono];
+    await k.tickAfter(1000);
+    expect(k.fences()).toBe(0);
+    await k.tickAfter(1000);
+    expect([k.fences(), k.h.mode()]).toEqual([1, 'read']);
+    expect(k.lines.at(-1)).toContain(`The lease ended (${why})`);
+  });
+});
+
 describe('a lease that takes a proof', () => {
   /* A holder that is told whether a proof is needed, which one it has, why its lease must end, and what lets it take one. */
   function proving() {
@@ -479,6 +606,82 @@ describe('a lease that takes a proof', () => {
     }
     /* Ten seconds of renewals that could not be written: the lease is over, and whoever asks hears why. */
     expect([ended.length, h.mode(), h.full()]).toEqual([1, 'read', true]);
+  });
+});
+
+describe('a lease whose database does not answer in time', () => {
+  const TIMEOUT = new Error('Query read timeout');
+  const KEPT_LINE = 'The lease is kept past its time, since the database did not answer its renewal in time (Query read timeout), and no other machine could lead. Nothing is written until a renewal commits.';
+
+  /* A holder whose renewals the test answers, leading, with a database that has gone silent for three leases while no
+     other machine could lead. */
+  async function silent() {
+    const said = { renew: (): Promise<boolean> => Promise.reject(TIMEOUT), rival: false, sync: true, flag: 'alone' as Flag, lateMs: false };
+    const lease = fakeLease({ renew: () => said.renew() });
+    let now = T0;
+    const lines: string[] = [];
+    const ended: number[] = [];
+    const h = new LeaseHolder({
+      lease, updaterBusy: () => false, now: () => now, log: line => lines.push(line), onEnd: () => void ended.push(now.wall),
+      sync: { flag: () => said.flag, renew: () => said.sync }, sole: () => !said.lateMs, noRival: () => (said.rival ? null : 'no other machine could lead'),
+    });
+    const tick = async (ms = 1000): Promise<void> => {
+      now = { wall: now.wall + ms, mono: now.mono + ms };
+      await h.tick();
+    };
+    await h.tick();
+    await h.look();
+    for (let s = 0; s < (3 * LEASE_MS) / 1000; s++) await tick();
+    return { h, lease, lines, ended, said, tick, now: () => now, count: (method: string) => lease.calls.filter(call => call.method === method).length };
+  }
+
+  it('stands past its time under the same term while no other machine can lead, says so once, and is renewed as one its keeper kept', async () => {
+    const k = await silent();
+    expect([k.h.mode(), k.h.term()?.number, k.h.standing()?.until, k.ended, k.count('fence'), k.count('take')]).toEqual(['lead', 1, T0.wall + LEASE_MS, [], 0, 1]);
+    expect(k.lines.filter(line => line.startsWith('The lease is kept'))).toEqual([KEPT_LINE]);
+    /* Every renewal asked past the time says the lease is a kept one: only so may the database bring it back. */
+    expect(k.lease.calls.at(-1)).toMatchObject({ method: 'renew', args: [{ number: 1 }, 'normal', new Date(k.now().wall + LEASE_MS), false, 'alone', 'kept'] });
+    k.said.renew = () => Promise.resolve(true);
+    await k.tick();
+    expect([k.h.mode(), k.h.standing()?.until, k.count('fence')]).toEqual(['lead', k.now().wall + LEASE_MS, 0]);
+    /* Within its time again, it is asked as any lease. */
+    await k.tick();
+    expect(k.lease.calls.at(-1)!.args).toHaveLength(5);
+    /* The next silence is said anew. */
+    k.said.renew = () => Promise.reject(TIMEOUT);
+    for (let s = 0; s < (2 * LEASE_MS) / 1000; s++) await k.tick();
+    expect(k.lines.filter(line => line.startsWith('The lease is kept'))).toEqual([KEPT_LINE, KEPT_LINE]);
+  });
+
+  it('takes a statement cancelled for its time for silence too', async () => {
+    const k = await silent();
+    k.said.renew = () => Promise.reject(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
+    for (let s = 0; s < LEASE_MS / 1000; s++) await k.tick();
+    expect([k.h.mode(), k.h.term()?.number, k.count('fence')]).toEqual(['lead', 1, 0]);
+  });
+
+  const ends: [string, (said: Awaited<ReturnType<typeof silent>>['said']) => void][] = [
+    ['another machine may lead', said => void (said.rival = true)],
+    ['the sync controller says not to renew', said => void (said.sync = false)],
+    ['there is no flag to lead under', said => void (said.flag = null)],
+    ['the database says the lease is no longer this one', said => void (said.renew = () => Promise.resolve(false))],
+    ['the database refuses the renewal', said => void (said.renew = () => Promise.reject(Object.assign(new Error('could not extend file: No space left on device'), { code: '53100' })))],
+  ];
+
+  it.each(ends)('ends it as soon as %s', async (_what, change) => {
+    const k = await silent();
+    change(k.said);
+    /* An answer of the database is heard at the renewal that gets it, and the tick after that ends the lease. */
+    for (let ticks = 0; ticks < 2 && k.count('fence') === 0; ticks++) await k.tick();
+    expect([k.h.mode(), k.h.term(), k.h.standing(), k.count('fence'), k.ended.length]).toEqual(['read', null, null, 1, 1]);
+    expect(k.lines.at(-1)).toContain('The lease ended (no renewal for 10 s)');
+  });
+
+  it('ends it on a late tick where another machine could lead by its silence', async () => {
+    const k = await silent();
+    k.said.lateMs = true;
+    await k.tick(20_000);
+    expect([k.h.mode(), k.count('fence'), k.lines.at(-1)]).toEqual(['read', 1, expect.stringContaining('The lease ended (a tick came 20 s after the one before)')]);
   });
 });
 

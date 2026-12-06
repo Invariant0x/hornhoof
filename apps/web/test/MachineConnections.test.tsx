@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { Machines } from '../src/screens/Machines';
@@ -49,7 +49,8 @@ function show(language: 'en' | 'ru' = 'en', online = true) {
   return render(<LanguageProvider><MachineConnections id="m1" hostname="dev-laptop" online={online} /></LanguageProvider>);
 }
 
-const heading = { en: 'Connection to the server', ru: 'Связь с сервером' };
+/* The block of the Connection tab carries the tab's name (#2223). */
+const heading = { en: 'Connection', ru: 'Связь' };
 const SHOW_DETAILS = /^(Show technical details|Показать технические подробности)$/;
 /* The technical facts of the drops stay folded until a person asks for them. */
 const details = async () => fireEvent.click(await screen.findByRole('button', { name: SHOW_DETAILS }));
@@ -74,18 +75,30 @@ describe('what the card of a machine says first of its connection (#1027)', () =
     show(language);
     const state = await screen.findByText(word);
     expect(state).toHaveClass('status');
-    expect(state.closest('p')).toHaveTextContent(`${word} ${sentence}`);
-    expect(screen.getByRole('region', { name: heading[language] })).toContainElement(state);
+    /* The word stands in the block's title row, the sentence first under it. */
+    const block = screen.getByRole('region', { name: heading[language] });
+    expect(block.querySelector('.cb-title')).toContainElement(state);
+    expect(block.querySelector('.cb-body > p')).toHaveTextContent(sentence);
+  });
+
+  it('draws the word for a machine away now as offline, and the one for drops as unsteady', async () => {
+    mockApi({ [`GET ${PATH}`]: [200, history({ summary: { drops: 1, averageMs: null, cause: 'network' }, events: [away] })] });
+    show('en');
+    expect(await screen.findByText('Offline now')).toHaveClass('status', 'offline');
+    cleanup();
+    mockApi({ [`GET ${PATH}`]: [200, history()] });
+    show('en');
+    expect(await screen.findByText('Had drops')).toHaveClass('status', 'unsteady');
   });
 
   it.each([
-    ['en', 'Offline for 40 s', 'The network cut the connection', 'Show technical details', 'Hide technical details', 'code 1006'],
-    ['ru', 'Без связи 40 с', 'Сеть оборвала соединение', 'Показать технические подробности', 'Скрыть технические подробности', 'код 1006'],
+    ['en', 'Offline for 40 s', 'the network cut the connection', 'Show technical details', 'Hide technical details', 'code 1006'],
+    ['ru', 'Без связи 40 с', 'сеть оборвала соединение', 'Показать технические подробности', 'Скрыть технические подробности', 'код 1006'],
   ] as const)('lists each drop as when, how long it was off and why, and folds the technical details until asked, in %s', async (language, off, cause, open, hide, code) => {
     mockApi({ [`GET ${PATH}`]: [200, history()] });
     show(language);
     const line = within(await screen.findByRole('list')).getAllByRole('listitem')[0]!;
-    expect([...line.children].slice(0, 3).map(part => part.textContent)).toEqual([when(language), off, cause]);
+    expect([...line.querySelectorAll('.mc-drop-when, .mc-drop-off, .mc-drop-cause')].map(part => part.textContent)).toEqual([when(language), off, cause]);
     expect(line).not.toHaveTextContent(code);
     const toggle = screen.getByRole('button', { name: open });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -192,8 +205,8 @@ describe('the drops the card of a machine lists', () => {
   const row = async () => within(await screen.findByRole('list')).getAllByRole('listitem')[0]!;
 
   it.each([
-    ['en', 'Offline for 40 s', 'The network cut the connection', 'code 1006'],
-    ['ru', 'Без связи 40 с', 'Сеть оборвала соединение', 'код 1006'],
+    ['en', 'Offline for 40 s', 'the network cut the connection', 'code 1006'],
+    ['ru', 'Без связи 40 с', 'сеть оборвала соединение', 'код 1006'],
   ] as const)('says when, for how long, why and with what code in %s', async (language, back, cause, code) => {
     mockApi({ [`GET ${PATH}`]: [200, history()] });
     show(language);
@@ -240,18 +253,18 @@ describe('the drops the card of a machine lists', () => {
   });
 
   it.each([
-    ['missed_pongs', 'The machine stopped answering the server\'s checks', 'Машина перестала отвечать на проверки связи'],
-    ['node_closed', 'The machine closed the connection', 'Машина сама закрыла соединение'],
-    ['network', 'The network cut the connection', 'Сеть оборвала соединение'],
-    ['socket_error', 'The connection failed with an error', 'Соединение оборвалось с ошибкой'],
-    ['replaced', 'The machine connected again before the old connection ended', 'Машина подключилась заново, пока старое соединение еще не закрылось'],
-    ['server_stopped', 'The server restarted', 'Сервер перезапускался'],
-    ['watchdog_timeout', 'The machine stopped hearing the server', 'Машина перестала слышать сервер'],
-    ['server_close', 'The server closed the connection', 'Сервер закрыл соединение'],
-    ['dns_error', 'The server\'s address could not be found', 'Адрес сервера не нашелся'],
-    ['handshake_timeout', 'The server did not answer in time', 'Сервер не ответил вовремя'],
-    ['http_rejected', 'The server refused the connection', 'Сервер не принял соединение'],
-    ['abnormal_close', 'The connection broke with no warning', 'Соединение оборвалось без предупреждения'],
+    ['missed_pongs', 'the machine stopped answering the server\'s checks', 'машина перестала отвечать на проверки связи'],
+    ['node_closed', 'the machine closed the connection', 'машина сама закрыла соединение'],
+    ['network', 'the network cut the connection', 'сеть оборвала соединение'],
+    ['socket_error', 'the connection failed with an error', 'соединение оборвалось с ошибкой'],
+    ['replaced', 'the machine connected again before the old connection ended', 'машина подключилась заново, пока старое соединение еще не закрылось'],
+    ['server_stopped', 'the server restarted', 'сервер перезапускался'],
+    ['watchdog_timeout', 'the machine stopped hearing the server', 'машина перестала слышать сервер'],
+    ['server_close', 'the server closed the connection', 'сервер закрыл соединение'],
+    ['dns_error', 'the server\'s address could not be found', 'адрес сервера не нашелся'],
+    ['handshake_timeout', 'the server did not answer in time', 'сервер не ответил вовремя'],
+    ['http_rejected', 'the server refused the connection', 'сервер не принял соединение'],
+    ['abnormal_close', 'the connection broke with no warning', 'соединение оборвалось без предупреждения'],
   ] as const)('words the cause %s in both languages', async (cause, en, ru) => {
     mockApi({ [`GET ${PATH}`]: [200, history({ events: [event({ cause })] })] });
     const first = show('en');
@@ -330,7 +343,7 @@ describe('the drops the card of a machine lists', () => {
     await details();
     const line = await row();
     expect(line).toHaveTextContent(text);
-    expect(line).toHaveTextContent(language === 'en' ? 'The network cut the connection' : 'Сеть оборвала соединение');
+    expect(line).toHaveTextContent(language === 'en' ? 'the network cut the connection' : 'сеть оборвала соединение');
   });
 
   it('says only what the machine has to add', async () => {

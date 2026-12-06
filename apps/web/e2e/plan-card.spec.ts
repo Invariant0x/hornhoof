@@ -1,11 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { en } from '../src/i18n/en';
+import { ru } from '../src/i18n/ru';
 import type { SubView } from '../src/types';
 import { box, serveApi, serveOwnerKey, withKey } from './api';
 
-/* The card of a plan that does not work is one block across it. The plan the CEO saw, ready on the Mac but with nodes too
-   old for the sign-in from Hornhoof, turns into that block once Sign in finds them, and a plan waiting for its sign-in, for
-   its owner to accept its program's terms on the machine, or for its machine is that block from the start, the last with
-   its install command. A working plan keeps its three blocks. In a real browser, as jsdom lays out nothing. */
+/* The card of a plan that does not work says what to do in one block across it, above its employees. The plan the CEO
+   saw, ready on the Mac but with nodes too old for the sign-in from Hornhoof, gets that block once Sign in finds them, and
+   a plan waiting for its sign-in, for its owner to accept its program's terms on the machine, or for its machine has it
+   from the start, the last with its install command. A working plan has no such block, and its Settings hold three
+   blocks. In a real browser, as jsdom lays out nothing. */
 
 const MAC = 'work-laptop';
 const UPDATE = 'curl -fsSL https://hq.acme.com/install.sh | bash';
@@ -45,26 +48,26 @@ async function servePlans(page: Page) {
   await serveOwnerKey(page);
 }
 
-/* The block fills the card's blocks, whatever their columns and rows, with no empty rows under it, and nothing in it sticks
-   out. */
+/* The one block above the employees fills the open panel, and nothing in it sticks out. */
 async function across(card: Locator) {
-  const blocks = await box(card.locator('.blocks'));
-  const block = card.locator('.blk-fix');
+  const panel = await box(card.getByRole('tabpanel'));
+  const block = card.locator('.cb-lead .cb-block');
+  await expect(block).toHaveCount(1);
   const own = await box(block);
-  expect(Math.abs(own.x - blocks.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(own.width - blocks.width)).toBeLessThanOrEqual(1);
-  expect(Math.abs(own.height - blocks.height)).toBeLessThanOrEqual(1);
-  for (const inner of await block.locator('p, .command-box, .machine-actions').all()) {
+  expect(Math.abs(own.x - panel.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(own.width - panel.width)).toBeLessThanOrEqual(1);
+  for (const inner of await block.locator('p, .command-box, .cb-acts, .entry-actions').all()) {
     const b = await box(inner);
     expect(b.x + b.width).toBeLessThanOrEqual(own.x + own.width + 1);
   }
-  await expect(card.locator('.blocks > .blk')).toHaveCount(1);
 }
+
+const tab = (card: Locator, name: string) => card.getByRole('tab', { name: new RegExp(`^${name}`) }).click();
 
 for (const lang of ['en', 'ru'] as const) {
   for (const theme of ['light', 'dark'] as const) {
     for (const width of [1440, 375]) {
-      test(`a plan that does not work is one block across its card, in ${lang}, ${theme}, at ${width}px`, async ({ page }, info) => {
+      test(`a plan that does not work says what to do across its card, in ${lang}, ${theme}, at ${width}px`, async ({ page }, info) => {
         const words = WORDS[lang];
         await page.setViewportSize({ width, height: 900 });
         await page.addInitScript(({ lang, theme }) => {
@@ -89,9 +92,14 @@ for (const lang of ['en', 'ru'] as const) {
         const kimi = page.getByRole('article', { name: 'Kimi, Ivan' });
         const glm = page.getByRole('article', { name: 'GLM, Ivan' });
 
-        /* Working: its three blocks, as before. */
-        await expect(codex.locator('.blocks > .blk')).toHaveCount(3);
+        /* Working: nothing to do above its employees, and three blocks in its Settings. */
+        const t = lang === 'en' ? en : ru;
+        await expect(codex.getByRole('tabpanel')).toBeVisible();
+        await expect(codex.locator('.cb-lead')).toHaveCount(0);
         await codex.screenshot({ path: info.outputPath(`189-working-${lang}-${theme}-${width}.png`) });
+        await tab(codex, t.tables.settings);
+        await expect(codex.locator('.cb-blocks > .cb-block')).toHaveCount(3);
+        await codex.screenshot({ path: info.outputPath(`189-working-settings-${lang}-${theme}-${width}.png`) });
 
         /* Waiting for its sign-in: one block from the start. */
         await across(claude);
@@ -115,19 +123,24 @@ for (const lang of ['en', 'ru'] as const) {
         await kimi.scrollIntoViewIfNeeded();
         await kimi.screenshot({ path: info.outputPath(`189-waiting-${lang}-${theme}-${width}.png`) });
 
-        /* Its command ran out: Make a new command, as wide as its words, where the command was, and Remove under it. */
+        /* Its command ran out: Make a new command, as wide as its words, where the command was. */
         await across(glm);
         const fresh = await box(glm.getByRole('button', { name: words.fresh }));
-        const block = await box(glm.locator('.blk-fix'));
-        expect(Math.abs(fresh.x - block.x)).toBeLessThanOrEqual(1);
-        expect(fresh.width).toBeLessThan(block.width * 0.75);
+        const body = glm.locator('.cb-lead .cb-body');
+        const [frame, inset] = [await box(body), await body.evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart))];
+        expect(Math.abs(fresh.x - (frame.x + inset))).toBeLessThanOrEqual(1);
+        expect(fresh.width).toBeLessThan(frame.width * 0.75);
         await glm.scrollIntoViewIfNeeded();
         await glm.screenshot({ path: info.outputPath(`189-expired-${lang}-${theme}-${width}.png`) });
 
-        /* Sign in finds the nodes too old: the same card turns into the block, with the command. */
+        /* Sign in finds the nodes too old: the answer stands where it was pressed, and the block with the command comes
+           above the employees. */
         await codex.getByRole('button', { name: words.signIn }).click();
         await expect(codex.getByText(words.old)).toBeVisible();
         await expect(codex.getByText(UPDATE)).toBeVisible();
+        await tab(codex, t.cards.tabs.employees);
+        await expect(codex.locator('.cb-lead').getByText(words.old)).toBeVisible();
+        await expect(codex.locator('.cb-lead').getByText(UPDATE)).toBeVisible();
         await across(codex);
         await codex.scrollIntoViewIfNeeded();
         await codex.screenshot({ path: info.outputPath(`189-after-${lang}-${theme}-${width}.png`) });
