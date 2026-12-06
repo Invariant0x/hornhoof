@@ -560,24 +560,37 @@ export class WorkerKeeper {
   private look(): void {
     if (this.stopped) return;
     const now = this.clock();
-    const leads = this.leader();
-    const has = Boolean(leads);
-    if (leads) this.lastLed = { leader: leads.machine, sync: leads.hello.sync ?? null };
-    /* A machine that was disconnected, or that waits for the leader's update, lost no leader: nothing moves then. */
-    const quiet = this.disconnected || this.opts.updating?.() === true;
-    this.lostAt = leads || !this.lastLed || quiet ? null : (this.lostAt ?? Date.now());
-    this.noLeaderSince = has || this.opts.updating?.() ? null : (this.noLeaderSince ?? now);
+    const has = this.noteLeader(now);
     this.setDoor(has);
     this.aimFront();
-    /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. It
-       is said, too, so a line from before it came, that no machine of the company answered, does not stand alone. */
-    if (has && !this.hadLeader) {
-      this.opts.log(`The company's server is in reach ${this.sessions.state().path === 'relay' ? 'through hornhoof.org' : 'directly'}.`);
-      void this.doorWork.then(() => this.readView()).then(() => this.report());
-    }
+    if (has && !this.hadLeader) this.leaderFound();
     this.hadLeader = has;
     if (this.renewDue(now)) void this.renew();
     if (this.owed) this.settle(this.owed);
+  }
+
+  /* Which machine leads, as the sessions say: who led last, since when none is in reach, and whether one is. */
+  private noteLeader(now: number): boolean {
+    const leads = this.leader();
+    const has = Boolean(leads);
+    if (leads) this.lastLed = { leader: leads.machine, sync: leads.hello.sync ?? null };
+    this.lostAt = this.lostSince(has);
+    this.noLeaderSince = has || this.opts.updating?.() ? null : (this.noLeaderSince ?? now);
+    return has;
+  }
+
+  /* Since when the leader that led last is lost, by the wall clock. A machine that was disconnected, or that waits for
+     the leader's update, lost no leader: nothing moves then. */
+  private lostSince(has: boolean): number | null {
+    const quiet = this.disconnected || this.opts.updating?.() === true;
+    return has || !this.lastLed || quiet ? null : (this.lostAt ?? Date.now());
+  }
+
+  /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. It is
+     said, too, so a line from before it came, that no machine of the company answered, does not stand alone. */
+  private leaderFound(): void {
+    this.opts.log(`The company's server is in reach ${this.sessions.state().path === 'relay' ? 'through hornhoof.org' : 'directly'}.`);
+    void this.doorWork.then(() => this.readView()).then(() => this.report());
   }
 
   /* The front door leads to the leader; on a machine with an app of its own, to that app once no leader was in reach

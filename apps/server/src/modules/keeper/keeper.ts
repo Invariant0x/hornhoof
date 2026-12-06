@@ -18,7 +18,7 @@ import { hostFound, ownAddresses } from './addresses.js';
 import type { HeldCertificate } from './certificate.js';
 import { closeWithin, KEEPER_PORTS, listenOn, maintenanceAnswer, visitorFromFront } from './doors.js';
 import { MachineIdentity, type Published } from './identity.js';
-import { PEER_PATHS, type PeerFiles } from '../../net/peer-server.js';
+import { PEER_PATHS, type PeerFiles, type PeerSwitches } from '../../net/peer-server.js';
 import { LeaderFiles } from './leader-files.js';
 import { filesFor } from '../files/files.js';
 import { PeerLink, type PeerPorts } from './peer-link.js';
@@ -795,15 +795,14 @@ export class Keeper {
     const { config, log } = this.opts;
     if (!this.identity || !config.machineId) return;
     this.peers = new PeerLink({
-      dir: this.opts.dir ?? KEEPER_DIR,
+      dir: this.keeperDir(),
       app: this.opts.app,
       db: this.opts.dbTarget ?? null,
       machineId: config.machineId,
       commit: config.commit,
       identity: this.identity,
       mode: () => this.mode(),
-      /* Also while the way back goes by the registration this keeper kept from its lease: that lasts moments. */
-      keepsPeerTunnel: () => (this.hander?.keepsPeerTunnel?.() ?? false) || (this.reentry?.keeps() ?? false),
+      keepsPeerTunnel: () => this.keepsPeerTunnel(),
       settings,
       ports,
       host,
@@ -812,17 +811,7 @@ export class Keeper {
       peerClientFor: this.opts.peerClientFor,
       backups: this.peerBackups(),
       uploads: this.uploads().peer(),
-      /* A beat is answered by the keeper itself. A switch is answered to a data machine of the company, by the id its
-         keeper runs under, where this keeper takes part in one. */
-      switches: {
-        handle: async (peer, method, path, body) => {
-          if (path === PEER_PATHS.beat) return this.beating.handle(peer, body) as { status: number; body: object };
-          /* A keeper that asks this one for the next term hears where this one stands: it leads, or would. */
-          if (path === PEER_PATHS.promise) return { status: 200, body: this.beat() };
-          if (!this.taker) return { status: 404, body: { ok: false } };
-          return this.taker.handle(await this.networkIdOf(peer.machine), method, path, body);
-        },
-      },
+      switches: { handle: (peer, method, path, body) => this.answerSwitch(peer, method, path, body) },
       helloMore: () => this.helloMore(),
       /* A machine that led gives what its database held to the keeper that leads now. */
       leds: { put: async (peer, id, body) => (this.backups ? this.backups.takeLed(peer, id, body) : 404) },
@@ -830,11 +819,35 @@ export class Keeper {
       log,
     });
     await this.peers.start().catch((err: Error) => log(`The peer link could not start: ${err.message}`));
-    const peers = this.peers;
-    const identity = this.identity;
+    this.startLinks(config.machineId, settings, this.peers, this.identity);
+    this.beating.start();
+  }
+
+  private keeperDir(): string {
+    return this.opts.dir ?? KEEPER_DIR;
+  }
+
+  /* The peer tunnel stays also while the way back goes by the registration this keeper kept from its lease: that lasts
+     moments. */
+  private keepsPeerTunnel(): boolean {
+    return (this.hander?.keepsPeerTunnel?.() ?? false) || (this.reentry?.keeps() ?? false);
+  }
+
+  /* A beat is answered by the keeper itself. A switch is answered to a data machine of the company, by the id its keeper
+     runs under, where this keeper takes part in one. */
+  private async answerSwitch(...[peer, method, path, body]: Parameters<PeerSwitches['handle']>): ReturnType<PeerSwitches['handle']> {
+    if (path === PEER_PATHS.beat) return this.beating.handle(peer, body) as { status: number; body: object };
+    /* A keeper that asks this one for the next term hears where this one stands: it leads, or would. */
+    if (path === PEER_PATHS.promise) return { status: 200, body: this.beat() };
+    if (!this.taker) return { status: 404, body: { ok: false } };
+    return this.taker.handle(await this.networkIdOf(peer.machine), method, path, body);
+  }
+
+  /* The links to the other data machines, by what the peer link knows of them. */
+  private startLinks(machineId: string, settings: () => Promise<TunnelSettings | null | undefined>, peers: PeerLink, identity: MachineIdentity): void {
     this.links = new DataLinks({
-      machineId: config.machineId,
-      dir: this.opts.dir ?? KEEPER_DIR,
+      machineId,
+      dir: this.keeperDir(),
       held: () => identity.certificate(),
       key: () => identity.machineKey(),
       peers: () => peers.current(),
@@ -843,11 +856,10 @@ export class Keeper {
       settings,
       leads: () => this.mode() === 'lead',
       replica: null,
-      log,
+      log: this.opts.log,
       ...this.opts.copies,
     });
     this.links.start();
-    this.beating.start();
   }
 
   /* The name the machine of that network id goes by; none for one this database does not hold. */
@@ -1081,26 +1093,41 @@ export class Keeper {
 
   /* The app goes by this word and keeps its mode while the word is stale, so a word that fails must stop no door. */
   private giveWord(): void {
-    const dir = this.opts.config.controlDir;
     try {
-      const mode = this.taking ? 'off' : this.mode();
-      if (mode === 'lead') this.relayUp = null;
-      const failed = this.uploadTaker?.failed() ?? [];
-      writeKeeperState(dir, {
-        mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
-        ...(mode === 'read' && this.mayRejoin() ? { rejoin: true } : {}),
-        /* A machine that holds no lease and does not reach hornhoof.org is cut off: its app tells the agents so. */
-        ...(this.relayUp === false ? { internet: false } : {}),
-        /* How fast this machine sent to each of the others at its best in the last day, for the server order. */
-        throughput: this.throughput.best(Date.now()),
-        /* What it could not load of what machines gave back, for their cards. */
-        ...(failed.length ? { uploads: failed } : {}),
-      });
+      writeKeeperState(this.opts.config.controlDir, this.word());
       this.wordFails = false;
     } catch (err) {
       if (!this.wordFails) this.opts.log(`The keeper could not write its word to the app: ${err instanceof Error ? err.message : String(err)}`);
       this.wordFails = true;
     }
+  }
+
+  /* The keeper's word to the app now. */
+  private word(): KeeperState {
+    const mode = this.taking ? 'off' : this.mode();
+    if (mode === 'lead') this.relayUp = null;
+    return {
+      mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
+      ...this.reachWord(mode),
+      /* How fast this machine sent to each of the others at its best in the last day, for the server order. */
+      throughput: this.throughput.best(Date.now()),
+      ...this.uploadsWord(),
+    };
+  }
+
+  /* What it could not load of what machines gave back, for their cards. */
+  private uploadsWord(): Pick<KeeperState, 'uploads'> {
+    const failed = this.uploadTaker?.failed() ?? [];
+    return failed.length ? { uploads: failed } : {};
+  }
+
+  /* Whether the app may take the company back here, and whether this machine is cut off: one that holds no lease and
+     does not reach hornhoof.org, whose app tells the agents so. */
+  private reachWord(mode: Mode): Pick<KeeperState, 'rejoin' | 'internet'> {
+    return {
+      ...(mode === 'read' && this.mayRejoin() ? { rejoin: true } : {}),
+      ...(this.relayUp === false ? { internet: false } : {}),
+    };
   }
 
   /* Where the company's server is going, as this keeper knows it: to the machine it hands the server to, or here while
