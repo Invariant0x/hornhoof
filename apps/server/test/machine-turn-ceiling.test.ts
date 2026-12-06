@@ -1,11 +1,12 @@
 import type { NodeLoad } from '@hornhoof/protocol';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { agents, departments, machines, nodes, subscriptions, tasks } from '../src/db/schema.js';
+import { agents, departments, jobs, machines, nodes, subscriptions, tasks } from '../src/db/schema.js';
 import { enqueueTurn } from '../src/modules/conversation/queue.js';
 import { holdsTurnForRoom, machineCap } from '../src/modules/conversation/subscription-room.js';
 import { ownMachine, type NodeIdentity } from '../src/modules/nodes/hub.js';
+import { tellOfMachinesLow } from '../src/modules/nodes/machine-low-signal.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
 import { createRoute, departmentStages } from '../src/modules/tasks/echelons-store.js';
 import { routeOf } from '../src/modules/tasks/route-records.js';
@@ -222,5 +223,136 @@ describe("a machine's ceiling of turns at once", () => {
     const turns = [];
     for (const agent of [...sellers, ...builders]) turns.push(await c.turn(agent.id));
     expect(await Promise.all(turns.map(c.status))).toEqual([...Array(8).fill('running'), 'queued']);
+  });
+
+  it('lowers the ceiling to 1 under high disk IO pressure or NVMe heat without stopping running turns, and restores after hysteresis', async () => {
+    let now = Date.parse('2026-11-20T12:00:00.000Z');
+    const c = await atMachine(null);
+    c.ctx.clock = () => now;
+    vi.spyOn(c.ctx.hub, 'report').mockImplementation((_id, next) => {
+      vi.mocked(c.ctx.hub.loadOf).mockReturnValue({ ...next, at: now });
+    });
+    const report = async (extra: Partial<NodeLoad>) => {
+      const { at: _, ...base } = machine(6, 16);
+      await handleNodeMessage(c.ctx, BUILTIN, { type: 'load', ...base, ...extra });
+    };
+
+    /* Unavailable sensors (macOS) and readings just below tempWarn (75.8 C vs 75.85 C) keep the ceiling of 3. */
+    await report({ ioPressure: { state: 'unavailable' }, diskTemp: { state: 'unavailable' } });
+    const builders = await c.team(c.dev.id, 'DEV-BE', 4);
+    const t0 = await c.turn(builders[0]!.id);
+    const t1 = await c.turn(builders[1]!.id);
+    await report({
+      ioPressure: { state: 'measured', some: { avg10: 25, avg60: 50 }, full: { avg10: 15, avg60: 20 } },
+      diskTemp: { state: 'measured', celsius: 75.8, maxCelsius: 82.85, critCelsius: 84.85 },
+    });
+    expect((await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin.turns).toEqual({
+      running: 2,
+      ceiling: 3,
+    });
+
+    /* Heavy IO stall (some 66 %, full 56 %) and hot NVMe (80.9 C at 82.85 C max) lower ceiling to 1; running 2 turns go on, 3rd waits. */
+    now += 20_000;
+    await report({
+      ioPressure: { state: 'measured', some: { avg10: 60, avg60: 66, avg300: 66 }, full: { avg10: 52, avg60: 56, avg300: 56 } },
+      diskTemp: { state: 'measured', celsius: 80.9, maxCelsius: 82.85, critCelsius: 84.85 },
+    });
+    const t2 = await c.turn(builders[2]!.id);
+    expect(await Promise.all([t0, t1, t2].map(c.status))).toEqual(['running', 'running', 'queued']);
+    const throttled = (await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin.turns;
+    expect(throttled).toMatchObject({
+      running: 2,
+      ceiling: 1,
+      throttle: { baseCeiling: 3, ioFullPct: 56, tempCelsius: 80.9, tempLimitCelsius: 82.85 },
+    });
+
+    /* Finish one running turn so 1 turn runs at ceiling 1; queue a head turn and an urgent worker turn, then finish the last running turn: urgent goes first. */
+    await c.finish(t0);
+    expect(await c.status(t2), '1 running turn still fills ceiling 1').toBe('queued');
+    const headTurn = await c.turn(c.head.id);
+    const urgentTurn = await c.taskTurn(builders[3]!.id, { urgent: true });
+    await c.finish(t1);
+    expect(await Promise.all([urgentTurn, headTurn, t2].map(c.status))).toEqual(['running', 'queued', 'queued']);
+
+    /* Deadband (full 16 % > 12 % clear) holds ceiling at 1; calm (full 6 %, temp 70 C) holds until 60 s, then restores 3 and starts queued turns. */
+    now += 20_000;
+    await report({
+      ioPressure: { state: 'measured', some: { avg10: 18, avg60: 22 }, full: { avg10: 14, avg60: 16 } },
+      diskTemp: { state: 'measured', celsius: 74, maxCelsius: 82.85, critCelsius: 84.85 },
+    });
+    expect(await Promise.all([headTurn, t2].map(c.status))).toEqual(['queued', 'queued']);
+
+    now += 20_000;
+    const calm: Partial<NodeLoad> = {
+      ioPressure: { state: 'measured', some: { avg10: 5, avg60: 8 }, full: { avg10: 3, avg60: 6 } },
+      diskTemp: { state: 'measured', celsius: 70, maxCelsius: 82.85, critCelsius: 84.85 },
+    };
+    await report(calm);
+    now += 30_000;
+    await report(calm);
+    expect(await Promise.all([headTurn, t2].map(c.status)), 'still inside 60 s hysteresis hold').toEqual(['queued', 'queued']);
+
+    now += 30_000;
+    await report(calm);
+    expect(await Promise.all([urgentTurn, headTurn, t2].map(c.status)), 'restored ceiling 3 starts waiting turns').toEqual([
+      'running',
+      'running',
+      'running',
+    ]);
+  });
+
+  it('sends Operations one signal per disk-pressure episode and no repeats across a long episode', async () => {
+    let now = Date.parse('2026-11-20T14:00:00.000Z');
+    const c = await atMachine(null);
+    c.ctx.clock = () => now;
+    vi.spyOn(c.ctx.hub, 'isOnline').mockReturnValue(true);
+
+    const [ops] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [fixer] = await c.db
+      .insert(agents)
+      .values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: c.sub.id })
+      .returning();
+
+    const setLoad = (full60: number, celsius: number) => {
+      vi.mocked(c.ctx.hub.loadOf).mockReturnValue({
+        ...machine(8, 16),
+        at: now,
+        ioPressure: { state: 'measured', some: { avg10: full60, avg60: full60 }, full: { avg10: full60, avg60: full60 } },
+        diskTemp: { state: 'measured', celsius, maxCelsius: 82.85, critCelsius: 84.85 },
+      });
+    };
+    const opsTurns = () =>
+      c.db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.agentId, fixer!.id), eq(jobs.kind, 'conversation')))
+        .orderBy(asc(jobs.createdAt));
+
+    /* Long episode spanning 20 minutes and fluctuating severity sends exactly one Operations turn. */
+    setLoad(56, 80.9);
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+    expect((await opsTurns())[0]!.prompt).toContain('80.9');
+
+    now += 5 * 60_000;
+    setLoad(35, 79.5);
+    await tellOfMachinesLow(c.ctx);
+    now += 15 * 60_000;
+    setLoad(58, 81.5);
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+
+    /* Recover for > 60 s, then start a second episode: Operations hears once more for the new episode. */
+    now += 60_000;
+    setLoad(4, 68);
+    await tellOfMachinesLow(c.ctx);
+    now += 65_000;
+    setLoad(4, 68);
+    await tellOfMachinesLow(c.ctx);
+
+    now += 60_000;
+    setLoad(52, 80.2);
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(2);
   });
 });

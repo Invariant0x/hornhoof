@@ -70,6 +70,7 @@ export const en = {
   /* The short line a notice carries beside its source, for the person who reads it in the window of an employee. */
   notices: {
     lowDisk: (machine: string) => `${machine}: low on disk space`,
+    diskPressure: (machine: string) => `${machine}: turn ceiling lowered for disk load`,
     serviceTrouble: (machine: string, service: string) => `${machine}: the ${service} service stopped working`,
     mergeHoldsPrune: (merge: string) => `The merge of ${merge} keeps the database's history from being cleaned`,
     silentMachine: (machine: string) => `${machine}: no report`,

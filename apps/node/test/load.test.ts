@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { machineLoad, programWorkers } from '../src/load.js';
 
 const GIB = 1024 ** 3;
+const UNAVAILABLE = { ioPressure: { state: 'unavailable' }, diskTemp: { state: 'unavailable' } } as const;
 const files = (all: Record<string, string>) => (path: string) => all[path] ?? null;
+const dirs = (all: Record<string, string[]>) => (path: string) => all[path] ?? [];
 
 describe("a node's machine load", () => {
   it('counts the memory Linux can give a new program, with the cache it can drop', () => {
@@ -19,8 +21,79 @@ describe("a node's machine load", () => {
     expect(machineLoad({ read, cpus: 4, load: 0.5 })).toMatchObject({ memFree: 3 * GIB, memTotal: 4 * GIB });
   });
 
-  it('takes what the system says is free where there is no /proc', () => {
-    expect(machineLoad({ read: () => null, cpus: 10, load: 1, free: 6 * GIB, total: 32 * GIB })).toMatchObject({ cpus: 10, load: 1, memFree: 6 * GIB, memTotal: 32 * GIB });
+  it('takes what the system says is free where there is no /proc, and marks IO pressure and disk temperature unavailable', () => {
+    expect(machineLoad({ read: () => null, cpus: 10, load: 1, free: 6 * GIB, total: 32 * GIB })).toMatchObject({
+      cpus: 10,
+      load: 1,
+      memFree: 6 * GIB,
+      memTotal: 32 * GIB,
+      ...UNAVAILABLE,
+    });
+  });
+
+  it('reads Linux IO pressure and NVMe composite temperature with hardware limits, ignoring secondary sensors without valid limits', () => {
+    const read = files({
+      '/proc/meminfo': 'MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\n',
+      '/proc/pressure/io': 'some avg10=14.25 avg60=42.50 avg300=66.00 total=91000\nfull avg10=9.10 avg60=31.75 avg300=56.00 total=54000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_input': '80900\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_max': '82850\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_crit': '84850\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_input': '109900\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_max': '65261850\n',
+    });
+    const list = dirs({
+      '/sys/class/nvme': ['nvme0'],
+      '/sys/class/nvme/nvme0': ['hwmon2'],
+      '/sys/class/nvme/nvme0/hwmon2': ['temp1_input', 'temp1_max', 'temp1_crit', 'temp2_input', 'temp2_max'],
+    });
+    const reported = machineLoad({ read, list, cpus: 16, load: 4.5, disk: () => null, env: {} });
+    expect(reported.ioPressure).toEqual({
+      state: 'measured',
+      some: { avg10: 14.25, avg60: 42.5, avg300: 66 },
+      full: { avg10: 9.1, avg60: 31.75, avg300: 56 },
+    });
+    expect(reported.diskTemp).toEqual({
+      state: 'measured',
+      celsius: 80.9,
+      maxCelsius: 82.85,
+      critCelsius: 84.85,
+    });
+
+    /* When a secondary sensor carries its own valid firmware threshold and exceeds it further, that sensor wins. */
+    const withCalibratedSecond = files({
+      '/proc/meminfo': 'MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_input': '65000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_max': '83000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_input': '104000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_max': '105000\n',
+    });
+    expect(machineLoad({ read: withCalibratedSecond, list, cpus: 16, load: 1, disk: () => null, env: {} }).diskTemp).toEqual({
+      state: 'measured',
+      celsius: 104,
+      maxCelsius: 105,
+      critCelsius: null,
+    });
+
+    const fallbackDevice = machineLoad({
+      read: files({
+        '/proc/pressure/io': 'some avg10=1.00\n',
+        '/sys/class/nvme/nvme0/device/hwmon0/temp1_input': '62500\n',
+      }),
+      list: dirs({
+        '/sys/class/nvme': ['nvme0'],
+        '/sys/class/nvme/nvme0': ['subsystem'],
+        '/sys/class/nvme/nvme0/device': ['hwmon0'],
+        '/sys/class/nvme/nvme0/device/hwmon0': ['temp1_input'],
+      }),
+      cpus: 8,
+      load: 0.5,
+      free: 4 * GIB,
+      total: 16 * GIB,
+      disk: () => null,
+      env: {},
+    });
+    expect(fallbackDevice.ioPressure).toEqual({ state: 'unavailable' });
+    expect(fallbackDevice.diskTemp).toEqual({ state: 'measured', celsius: 62.5, maxCelsius: null, critCelsius: null });
   });
 
   it("reads how many processes the machine's kernel killed for want of memory, and nothing where there is no /proc", () => {
@@ -44,17 +117,18 @@ describe("a node's machine load", () => {
       diskTotal: 460 * GIB,
       hostCpus: 10,
       hostMemory: 32 * GIB,
+      ...UNAVAILABLE,
     });
   });
 
   it('names its own processor and leaves out what it cannot tell', () => {
     const load = machineLoad({ read: () => null, cpus: 8, load: 0, free: GIB, total: 2 * GIB, cpuModel: 'AMD EPYC 7B13', disk: () => null, env: { HORNHOOF_HOST_CPUS: 'many' } });
-    expect(load).toEqual({ cpus: 8, load: 0, memFree: GIB, memTotal: 2 * GIB, cpuModel: 'AMD EPYC 7B13' });
+    expect(load).toEqual({ cpus: 8, load: 0, memFree: GIB, memTotal: 2 * GIB, cpuModel: 'AMD EPYC 7B13', ...UNAVAILABLE });
   });
 
   it('names no processor when the system calls it unknown, as Linux on arm64 does in Docker on a Mac', () => {
     const load = machineLoad({ read: () => null, cpus: 10, load: 0, free: GIB, total: 2 * GIB, cpuModel: 'unknown', disk: () => null, env: {} });
-    expect(load).toEqual({ cpus: 10, load: 0, memFree: GIB, memTotal: 2 * GIB });
+    expect(load).toEqual({ cpus: 10, load: 0, memFree: GIB, memTotal: 2 * GIB, ...UNAVAILABLE });
     expect(machineLoad({ read: () => null, cpus: 10, cpuModel: 'Unknown CPU', disk: () => null, env: { HORNHOOF_HOST_CPU: 'Apple M5' } }).cpuModel).toBe('Apple M5');
   });
 
@@ -84,10 +158,11 @@ describe("a node's machine load", () => {
       hostLoad: 6.25,
       hostMemFree: 8 * GIB,
       hostMemory: 16 * GIB,
+      ...UNAVAILABLE,
     });
 
     const withoutBootId = machineLoad({ read: files({ ...base, '/proc/sys/kernel/random/boot_id': '   \n' }), cpus: 4, load: 0.5, cpuModel: '', disk: () => null, env: {} });
-    expect(withoutBootId).toEqual({ cpus: 4, load: 0.5, memFree: 3 * GIB, memTotal: 4 * GIB });
+    expect(withoutBootId).toEqual({ cpus: 4, load: 0.5, memFree: 3 * GIB, memTotal: 4 * GIB, ...UNAVAILABLE });
   });
 });
 

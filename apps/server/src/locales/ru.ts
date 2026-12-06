@@ -60,6 +60,7 @@ export const ru: ServerWords = {
 
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
+    diskPressure: machine => `${machine}: потолок ходов снижен из-за нагрузки на диск`,
     serviceTrouble: (machine, service) => `${machine}: служба ${service} не работает`,
     mergeHoldsPrune: merge => `Слияние (${merge}) не дает очищать историю базы`,
     silentMachine: machine => `${machine}: нет отчета`,

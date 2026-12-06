@@ -1174,6 +1174,12 @@ export const en = {
     /* #2309: the turns of all plans and departments that run on the machine, against how many it runs at once. */
     turns: 'Turns',
     turnsOf: (running: number, ceiling: number) => `${running} of ${ceiling}, the machine's ceiling`,
+    turnsLowered: (running: string, ceiling: string, base: string, reason: string) => `${running} of ${ceiling}, lowered from ${base} (${reason})`,
+    turnReasonIo: (pct: string) => `disk IO wait ${pct}%`,
+    turnReasonTemp: (celsius: string, limit: string) => `hot disk, ${celsius} °C at ${limit} °C limit`,
+    turnReasonTempPlain: (celsius: string) => `hot disk, ${celsius} °C`,
+    turnReasonBoth: (first: string, second: string) => `${first}; ${second}`,
+    turnsLoweredNote: 'The machine lowered its turn ceiling while its disk is busy or hot. Running turns go on, and new turns wait in line.',
     machineHas: (gb: string) => `the machine has ${gb} GB`,
     /* What the node can use is less than its machine has: Docker on a Mac gets only the share its owner gave it. */
     smallerMac: 'Docker on this Mac is set smaller than the Mac, so Hornhoof uses only part of it.',

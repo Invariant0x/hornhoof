@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { NodeLoad } from '@hornhoof/protocol';
+import type { NodeLoad, TurnThrottle } from '@hornhoof/protocol';
 import { ApiFailure, api } from '../api';
 import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
@@ -190,10 +190,34 @@ function nowRows(t: Messages, language: Language, load: NodeLoad): Row[] {
   ];
 }
 
+const figure = (language: Language, value: number) =>
+  new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(value);
+
+function throttleReason(t: Messages, language: Language, throttle: TurnThrottle): string {
+  const io = throttle.ioFullPct !== null ? t.machines.turnReasonIo(figure(language, throttle.ioFullPct)) : null;
+  const temp =
+    throttle.tempCelsius === null
+      ? null
+      : throttle.tempLimitCelsius !== null
+        ? t.machines.turnReasonTemp(figure(language, throttle.tempCelsius), figure(language, throttle.tempLimitCelsius))
+        : t.machines.turnReasonTempPlain(figure(language, throttle.tempCelsius));
+  if (io && temp) return t.machines.turnReasonBoth(io, temp);
+  return io ?? temp ?? '';
+}
+
 /* How many turns of all its plans and departments, the company's API keys' with them, run on the machine against its
-   ceiling (#2309); nothing of them while it said nothing of its processors. */
-function turnRows(t: Messages, { turns }: MachineRow): Row[] {
-  return turns ? [['turns', t.machines.turns, <bdi>{t.machines.turnsOf(turns.running, turns.ceiling)}</bdi>]] : [];
+   ceiling (#2309), with the disk IO or temperature reason when lowered (#2395); nothing while it said nothing of its processors. */
+function turnRows(t: Messages, language: Language, { turns }: MachineRow): Row[] {
+  if (!turns) return [];
+  const words = turns.throttle
+    ? t.machines.turnsLowered(
+        figure(language, turns.running),
+        figure(language, turns.ceiling),
+        figure(language, turns.throttle.baseCeiling),
+        throttleReason(t, language, turns.throttle),
+      )
+    : t.machines.turnsOf(turns.running, turns.ceiling);
+  return [['turns', t.machines.turns, <bdi>{words}</bdi>]];
 }
 
 function diskReading(t: Messages, language: Language, load: NodeLoad): ReactNode {
@@ -208,10 +232,16 @@ const setSmaller = (load: NodeLoad) => (load.hostCpus !== undefined && load.host
 
 /* What is wrong with the machine's resources, in words: what its readings show while they are there, then its nodes not
    back from an update, its browser, its checks and the machines whose connections the server did not take. */
+const onlineThrottle = (row: MachineRow): TurnThrottle | null => (row.online ? (row.turns?.throttle ?? null) : null);
+
+const turnWarning = (t: Messages, row: MachineRow): string[] =>
+  onlineThrottle(row) ? [t.machines.turnsLoweredNote] : [];
+
 function resourceWarnings(t: Messages, language: Language, row: MachineRow, load: NodeLoad | null): string[] {
   return [
     load && setSmaller(load) ? (row.os === 'darwin' ? t.machines.smallerMac : t.machines.smaller) : null,
     load?.memoryShort ? t.machines.memoryShort : null,
+    ...turnWarning(t, row),
     ...notBackNotes(t, language, row),
     row.browserError ? t.machines.browserFailedNote(row.browserError) : null,
     row.checkError ?? null,
@@ -232,7 +262,7 @@ function ResourcesPanel({ row, subs }: { row: MachineRow; subs: SubView[] }) {
     {(warnings.length > 0 || builtin) && <Blocks><Block wide title={t.cards.now}>{builtin}{warnings}</Block></Blocks>}
   </>;
   return <Blocks>
-    <Block title={t.cards.now}><Rows rows={[...nowRows(t, language, load), ...turnRows(t, row)]} />{builtin}{warnings}</Block>
+    <Block title={t.cards.now}><Rows rows={[...nowRows(t, language, load), ...turnRows(t, language, row)]} />{builtin}{warnings}</Block>
     <MachineDisk row={row} subs={subs} />
   </Blocks>;
 }
@@ -971,9 +1001,11 @@ function CopiesLine({ copies }: { copies: CopiesView }) {
 const nodeTrouble = (row: MachineRow) => Boolean(row.notBack || row.browserError || row.checkError);
 
 /* Whether Resources has something to say: a low disk, a node's trouble, short memory or a node the network refused. */
+const turnOrMemoryTrouble = (row: MachineRow): boolean => Boolean(onlineThrottle(row) || row.load?.memoryShort);
+
 function resourceTrouble(row: MachineRow): boolean {
   const disk = row.online ? row.load?.disk : undefined;
-  return Boolean(disk?.low || nodeTrouble(row) || row.load?.memoryShort || row.refusedBy.length > 0);
+  return Boolean(disk?.low || nodeTrouble(row) || turnOrMemoryTrouble(row) || row.refusedBy.length > 0);
 }
 
 /* Where a card's problems are said in words, so the tab that holds them carries a mark as the head carries a badge: the

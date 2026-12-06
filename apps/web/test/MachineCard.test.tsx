@@ -292,10 +292,54 @@ describe("a machine's turns at its ceiling", () => {
     ['en', 'Resources', 'Now', ['Load', 'Memory', 'Disk', 'Processor', 'Turns'], "3 of 9, the machine's ceiling"],
     ['ru', 'Ресурсы', 'Сейчас', ['Загрузка', 'Память', 'Диск', 'Процессор', 'Ходы'], '3 из 9, потолок машины'],
   ] as const)('says how many turns run and its ceiling among what it reads now, in %s', async (language, tab, title, labels, turns) => {
-    show(language, { ...LAPTOP, turns: { running: 3, ceiling: 9 } } as MachineView);
+    show(language, {
+      ...LAPTOP,
+      load: { ...LAPTOP.load!, ioPressure: { state: 'unavailable' }, diskTemp: { state: 'unavailable' } },
+      turns: { running: 3, ceiling: 9 },
+    } as MachineView);
     const now = block(inTab(await open(), tab), title);
     expect([...now.querySelectorAll('dt')].map(dt => dt.textContent)).toEqual(labels);
     expect(fact(now, labels[4])).toBe(turns);
+  });
+
+  it.each([
+    [
+      'en',
+      'Resources',
+      'Now',
+      'Turns',
+      { baseCeiling: 9, since: '2026-11-20T12:00:00.000Z', ioFullPct: null, ioSomePct: null, tempCelsius: 80.9, tempLimitCelsius: 82.85 },
+      '2 of 3, lowered from 9 (hot disk, 80.9 °C at 82.85 °C limit)',
+      'The machine lowered its turn ceiling while its disk is busy or hot. Running turns go on, and new turns wait in line.',
+    ],
+    [
+      'ru',
+      'Ресурсы',
+      'Сейчас',
+      'Ходы',
+      { baseCeiling: 9, since: '2026-11-20T12:00:00.000Z', ioFullPct: null, ioSomePct: null, tempCelsius: 80.9, tempLimitCelsius: 82.85 },
+      '2 из 3, снижен с 9 (диск горячий, 80,9 °C при пороге 82,85 °C)',
+      'Машина снизила потолок ходов из-за нагрузки или нагрева диска. Идущие ходы продолжаются, новые ждут очереди.',
+    ],
+    [
+      'ru',
+      'Ресурсы',
+      'Сейчас',
+      'Ходы',
+      { baseCeiling: 26, since: '2026-11-20T12:00:00.000Z', ioFullPct: 56, ioSomePct: 66, tempCelsius: 80.9, tempLimitCelsius: 82.85 },
+      '2 из 1, снижен с 26 (давление IO 56%; диск горячий, 80,9 °C при пороге 82,85 °C)',
+      'Машина снизила потолок ходов из-за нагрузки или нагрева диска. Идущие ходы продолжаются, новые ждут очереди.',
+    ],
+  ] as const)('shows a lowered ceiling with its IO or temperature reason and warning in %s', async (language, tab, title, label, throttle, expected, note) => {
+    const ceiling = throttle.ioFullPct !== null ? 1 : 3;
+    show(language, { ...LAPTOP, turns: { running: 2, ceiling, throttle } } as MachineView);
+    const card = await open();
+    const resTab = within(card).getByRole('tab', { name: new RegExp(`^${tab}`) });
+    expect(resTab.querySelector('.tab-mark')).not.toBeNull();
+    const now = block(inTab(card, tab), title);
+    expect(fact(now, label)).toBe(expected);
+    const warn = within(now).getByText(note);
+    expect(warn).toHaveClass('cb-warn');
   });
 });
 
