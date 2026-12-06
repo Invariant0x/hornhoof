@@ -764,6 +764,76 @@ describe('Antigravity subagent conversations', () => {
     expect(escapes).toHaveLength(3);
   });
 
+  it.each([
+    ['one row', '\n  \x1b[90m│\x1b[39m Tip · esc to dismiss\n'],
+    ['two rows', '\n  \x1b[90m│\x1b[39m Heads up\n  \x1b[90m│\x1b[39m esc to dismiss\n'],
+  ])('delivers the next turn after a reply that ends in a card of %s asking for Escape, pressing it no more than three times', async (_shape, card) => {
+    vi.useFakeTimers();
+    const home = mkdtempSync(join(tmpdir(), 'hh-agy-prose-'));
+    folders.push(home);
+    const workDir = join(home, 'work');
+    mkdirSync(workDir);
+    const agentKey = randomUUID();
+    const idleBase = readFileSync(new URL('./fixtures/agy-tui/screen-idle.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const busyBase = readFileSync(new URL('./fixtures/agy-tui/screen-busy.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const doneBase = readFileSync(new URL('./fixtures/agy-tui/screen-done.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    /* The reply itself ends in the card's words, so no Escape takes them off the screen. */
+    const replied = doneBase.replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, card);
+    const tmux = standInTmux(home);
+    const host = new TerminalHost({
+      tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
+      pollMs: 50, lookMs: 50, readyMs: 5000, toolsMs: 2000,
+    });
+    stops.push(() => host.stop());
+    let typed = '';
+    let working = false;
+    let completed = false;
+    let escapes = 0;
+    const submitted: string[] = [];
+    const mainId = 'session-prose';
+    const transcript = agyTranscript(home, mainId)!;
+    mkdirSync(join(transcript, '..'), { recursive: true });
+    writeFileSync(transcript, '');
+    vi.spyOn(tmux, 'launch').mockImplementation(async () => {
+      vi.spyOn(tmux, 'alive').mockResolvedValue(true);
+    });
+    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
+      const shown = working ? busyBase : completed ? replied : idleBase;
+      const full = working ? shown : shown.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m${typed ? ` ${typed}` : ''}\n`);
+      return styled ? full : full.replace(/\x1b\[[0-9;]*m/g, '');
+    });
+    vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => {
+      typed += text;
+    });
+    vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...keys) => {
+      for (const key of keys) {
+        if (key === 'Escape') escapes++;
+        if (key !== 'Enter' || !typed) continue;
+        const prompt = typed;
+        typed = '';
+        working = true;
+        submitted.push(prompt);
+        await host['hook'](agentKey, 'invocation', { conversationId: mainId, invocationNum: 0, lastUserInput: prompt });
+        const step = submitted.length;
+        appendFileSync(transcript, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: step, status: 'DONE', content: `Turn ${step} complete.` }) + '\n');
+        working = false;
+        completed = true;
+        await host['hook'](agentKey, 'stop', { conversationId: mainId, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
+      }
+    });
+    const job = (jobId: string, prompt: string, sessionId: string | null) => ({
+      key: agentKey, program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+      input: { jobId, prompt, workDir, sessionId, model: null, secret: null, instructions: null, tools: null, timeoutMs: 60_000 },
+    });
+
+    expect(await untilSettled(host.run(job(randomUUID(), 'First assignment', null)))).toMatchObject({ ok: true, result: 'Turn 1 complete.' });
+    expect(escapes).toBe(0);
+    expect(await untilSettled(host.run(job(randomUUID(), 'Second assignment', mainId)), 400)).toMatchObject({ ok: true, result: 'Turn 2 complete.' });
+    expect(submitted).toEqual(['First assignment', 'Second assignment']);
+    expect(escapes).toBeGreaterThan(0);
+    expect(escapes).toBeLessThanOrEqual(3);
+  });
+
   it('never presses Escape over an unkept person draft, dismisses the banner once kept, and dismisses banners after an unbound pane died', async () => {
     vi.useFakeTimers();
     const home = mkdtempSync(join(tmpdir(), 'hh-agy-draft-'));

@@ -217,7 +217,9 @@ type Agent = {
   /* Screen shown when the current Antigravity invocation began, and consecutive completed idle looks since. */
   agyStartScreen: string | null;
   agyIdlePolls: number;
-  agyBanner?: { text: string; at: number };
+  agyBanner?: { text: string; at: number; presses: number };
+  /* A card's words that stayed after its Escapes: a reply printed them, and they are the conversation's, not a banner. */
+  agyProse?: string;
   /* Diagnostics visible before this invocation cannot classify its failure. */
   agyCursor: RecordingCursor | null;
   /* agy refused its sign-in token (401), the program starts anew with the saved sign-in, and no turn has ended since: a second
@@ -322,6 +324,8 @@ const SLASH_MS = 500;
 const PROMPT_SETTLE_MS = 500;
 /* How long a startup banner that got an Escape gets to close before another Escape goes to it. */
 const BANNER_WAIT_MS = 1000;
+/* The Escapes one card's words get. Words a reply printed in a card's shape stay whatever is pressed, and no more go. */
+const BANNER_PRESSES = 3;
 /* What the options leave out: how long the host waits for what, and the terminal's size. */
 const DEFAULTS = { readyMs: 120_000, pollMs: 500, openMs: 8000, toolsMs: 15_000, enterWaitMs: 4000, typingQuietMs: 15_000, keptWaitMs: 10_000, wordsQuietMs: 15_000, reportMs: REPORT_MS, cols: 160, rows: 48 };
 /* The options given, without those set to nothing. */
@@ -359,7 +363,7 @@ async function launchHash({ program, bin, input, version = noVersion }: TermJob,
 function startedState({ program, home, input }: TermJob, spec: LaunchSpec): Partial<Agent> {
   const namesLater = (program.kind === 'kimi' || program.kind === 'antigravity') && !input.sessionId;
   return {
-    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), started: deferred<void>(), fresh: false, busy: false, agyBanner: undefined,
+    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), started: deferred<void>(), fresh: false, busy: false, agyBanner: undefined, agyProse: undefined,
     oldLogs: program.kind === 'codex' && !spec.sessionId ? rolloutFiles(home) : null,
     keep: namesLater ? (input.context ?? null) : null,
     contextSize: program.kind === 'kimi' ? kimiWindow(home, input.model) : null,
@@ -385,8 +389,13 @@ async function keptContext(fs: AgentFs, workDir: string, sessionId: string): Pro
 const lasting = (env: Record<string, string> = {}) => Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('HH_ATTACH_')));
 /* A Hornhoof turn into Antigravity needs agy to have listed Hornhoof's tools before its prompt goes in. */
 const needsTools = ({ program, input }: TermJob): boolean => program.kind === 'antigravity' && Boolean(input.tools && input.prompt);
-/* agy waits at its prompt with nothing typed, on the screen as it is now rather than in the lines above it. */
-const agyWaits = (screen: string): boolean => READY.antigravity(screen) && atEmptyPrompt('antigravity', screen);
+/* A startup card above agy's input, unless it is words that stayed after their Escapes: those are the conversation's. */
+const agyBannerOf = (a: Agent, screen: string): string | null => {
+  const banner = agyBanner(screen);
+  return banner === a.agyProse ? null : banner;
+};
+/* agy waits at its prompt with nothing typed and no card over it, on the screen as it is now rather than in the lines above it. */
+const agyWaits = (a: Agent, screen: string): boolean => READY.antigravity(screen) && inputOf('antigravity', screen) === '' && !agyBannerOf(a, screen);
 /* agy waits at its prompt, which may still hold words. */
 const agyAtPrompt = (screen: string): boolean => READY.antigravity(screen) && inputOf('antigravity', screen) !== null;
 /* agy shows /mcp typed on its input line, and nothing after it but dim or muted suggestions, wherever it lists its commands. */
@@ -900,14 +909,14 @@ export class TerminalHost {
   private async mcpPanel(a: Agent, key: string, listMs: number, startMs: number, signal?: AbortSignal): Promise<{ step: PanelStep; seconds: number } | null> {
     const uiSeconds = Math.round(this.toolsMs / 1000);
     await this.dismissAgyBanners(a, signal);
-    if (!agyWaits(await this.opts.tmux.screen(a.name, 0, true))) return { step: 'waits', seconds: uiSeconds };
+    if (!agyWaits(a, await this.opts.tmux.screen(a.name, 0, true))) return { step: 'waits', seconds: uiSeconds };
     /* A program gone meanwhile takes no keys; the turn says it is gone. */
     const press = (...keys: string[]) => this.opts.tmux.keys(a.name, ...keys).catch(() => {});
     await press('-l', '/mcp');
     const missed = await this.panelListed(a, key, listMs, startMs, press, signal);
     await press('Escape');
     if (missed) return missed;
-    return (await this.agyShows(a, agyWaits, signal, PROMPT_SETTLE_MS)) ? null : { step: 'back', seconds: uiSeconds };
+    return (await this.agyShows(a, screen => agyWaits(a, screen), signal, PROMPT_SETTLE_MS)) ? null : { step: 'back', seconds: uiSeconds };
   }
 
   /* Runs the /mcp typed once agy shows it, as an Enter before then could run another command of its list or send the words
@@ -989,7 +998,7 @@ export class TerminalHost {
 
   private agyUnboundReady(a: Agent, screen: string): boolean {
     if (a.program?.kind !== 'antigravity' || a.turn || a.settling) return false;
-    return !a.unopened.length && agyWaits(screen);
+    return !a.unopened.length && agyWaits(a, screen);
   }
 
   private releaseUnboundAgy(a: Agent, screen: string): boolean {
@@ -1269,7 +1278,7 @@ export class TerminalHost {
     if (job.input.signal?.aborted) return false;
     if (this.operator?.inheritSource(a.key, job.operatorSourceDelivery) || this.agyReceiptTaken(a)) return true;
     if (!(agyAtPrompt(screen) && (await this.inputCleared(a, job, inputOf('antigravity', screen)!)))) return false;
-    return !agyBanner(screen) && this.submitAgyAssignment(a, job, prompt);
+    return !agyBannerOf(a, screen) && this.submitAgyAssignment(a, job, prompt);
   }
 
   private async submitAgyAssignment(a: Agent, job: TermJob, prompt: string): Promise<boolean> {
@@ -2109,21 +2118,31 @@ export class TerminalHost {
     if ((a.busy && !a.restarting) || this.stillTyping(a)) return false;
     return this.inputLane(a, async () => {
       const screen = await this.opts.tmux.screen(a.name, 0, true);
-      const banner = READY.antigravity(screen) && inputOf('antigravity', screen) === '' ? agyBanner(screen) : null;
+      const banner = READY.antigravity(screen) && inputOf('antigravity', screen) === '' ? agyBannerOf(a, screen) : null;
       if (!banner) {
         a.agyBanner = undefined;
         return false;
       }
-      await this.pressBannerEscape(a, banner);
-      return true;
+      /* Someone may have started typing while the screen was read. */
+      if ((a.busy && !a.restarting) || this.stillTyping(a)) return false;
+      return this.pressBannerEscape(a, banner);
     });
   }
 
-  private async pressBannerEscape(a: Agent, text: string): Promise<void> {
+  /* Whether the card still waits for its Escape. One whose words stayed after BANNER_PRESSES of them is the reply's own
+     text: it gets no more, and nothing waits for it to go. */
+  private async pressBannerEscape(a: Agent, text: string): Promise<boolean> {
     const now = Date.now();
-    if (a.agyBanner?.text === text && now - a.agyBanner.at < BANNER_WAIT_MS) return;
-    a.agyBanner = { text, at: now };
+    const last = a.agyBanner?.text === text ? a.agyBanner : undefined;
+    if (last && now - last.at < BANNER_WAIT_MS) return true;
+    if (last && last.presses >= BANNER_PRESSES) {
+      a.agyBanner = undefined;
+      a.agyProse = text;
+      return false;
+    }
+    a.agyBanner = { text, at: now, presses: (last?.presses ?? 0) + 1 };
     await this.opts.tmux.keys(a.name, 'Escape').catch(() => {});
+    return true;
   }
 
   /* A long session takes Codex's banner off the top of its screen: its empty prompt still shows, and only the styles tell that
