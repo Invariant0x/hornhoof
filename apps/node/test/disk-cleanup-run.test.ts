@@ -216,6 +216,41 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(existsSync(join(a, 'db', 'data.bin'))).toBe(true);
   });
 
+  it('takes from the store what it knows of an object: a referenced one stays at the plan and at the cleaning, and backups rotate by series', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'store', 'ab', 'aa11'), 8 * KIB);
+    fill(join(a, 'store', 'cd', 'cc22'), 8 * KIB);
+    [9, 8, 7, 6].forEach((days, i) => fill(join(a, 'backups', `db-${i}.dump`), 4 * KIB, days));
+    [9, 8, 7, 6].forEach((days, i) => fill(join(a, 'backups', `files-${i}.tar`), 4 * KIB, days));
+    const free = entry('a', 'store/cd/cc22', { stored: { sha256: 'cc22', copies: 3, referenced: false } });
+    const entries = [
+      entry('a', 'store/ab/aa11', { stored: { sha256: 'aa11', copies: 3, referenced: true } }),
+      free,
+      ...[0, 1, 2, 3].map(i => entry('a', `backups/db-${i}.dump`, { kind: 'backup', series: 'database' })),
+      ...[0, 1, 2, 3].map(i => entry('a', `backups/files-${i}.tar`, { kind: 'backup', series: 'files' })),
+    ];
+    const plan = await planned(areas, entries);
+    expect(plan.take.map(t => t.id)).toEqual(['a/store/cd/cc22', 'a/backups/db-0.dump', 'a/backups/files-0.tar']);
+    expect(reasons(plan.skips)['a/store/ab/aa11']).toBe('referenced');
+
+    const now = [{ ...free, stored: { sha256: 'cc22', copies: 3, referenced: true } }, ...entries.slice(2)];
+    const result = await run(plan, areas, now);
+
+    expect(reasons(result.skips)['a/store/cd/cc22']).toBe('referenced');
+    expect(existsSync(join(a, 'store', 'cd', 'cc22'))).toBe(true);
+    expect(result.released.map(r => r.id)).toEqual(['a/backups/db-0.dump', 'a/backups/files-0.tar']);
+  });
+
+  it('keeps a copy at the cleaning once other copies of the file went since the plan', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'store', 'ee33'), 8 * KIB);
+    const plan = await planned(areas, [entry('a', 'store/ee33', { stored: { sha256: 'ee33', copies: 3, referenced: false } })]);
+    expect(plan.take).toHaveLength(1);
+    const result = await run(plan, areas, [entry('a', 'store/ee33', { stored: { sha256: 'ee33', copies: 2, referenced: false } })]);
+    expect(reasons(result.skips)).toEqual({ 'a/store/ee33': 'too_few_copies' });
+    expect(existsSync(join(a, 'store', 'ee33'))).toBe(true);
+  });
+
   it("keeps an object of one area that holds another area, and does not free a block another area's link holds", async () => {
     const { top, a, b } = machine();
     const inner = join(a, 'shared', 'inner');

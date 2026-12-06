@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEANUP_POLICY, planCleanup, type Block, type CleanupObject } from '../src/disk/cleanup-plan.js';
+import { CLEANUP_POLICY, planCleanup, STORE_MIN_COPIES, type Block, type CleanupObject } from '../src/disk/cleanup-plan.js';
 
 const DAY = 24 * 3600_000;
 const NOW = Date.parse('2026-03-02T12:00:00Z');
@@ -132,6 +132,28 @@ describe('the plan of a cleaning: what may go, and what it is expected to free',
     const result = plan([mine, theirs]);
     expect(result.expectedBytes).toBe(4 * KIB);
     expect(reasons(result)).toEqual({ [theirs.id]: 'no_right' });
+  });
+
+  it('keeps a stored object something refers to, and never takes copies of a file below the floor', () => {
+    const stored = (sha256: string, copies: number, referenced = false) => ({ sha256, copies, referenced });
+    const referenced = object({ kind: 'cache', stored: stored('s1', 5, true) });
+    const lastTwo = object({ kind: 'cache', stored: stored('s2', 2) });
+    const third = object({ kind: 'cache', stored: stored('s3', 3) });
+    const twinA = object({ kind: 'cache', stored: stored('s4', 3) });
+    const twinB = object({ kind: 'cache', stored: stored('s4', 3) });
+    const result = plan([referenced, lastTwo, third, twinA, twinB]);
+    expect(STORE_MIN_COPIES).toBe(2);
+    expect(result.take.map(t => t.id)).toEqual([third.id, twinA.id]);
+    expect(reasons(result)).toEqual({ [referenced.id]: 'referenced', [lastTwo.id]: 'too_few_copies', [twinB.id]: 'too_few_copies' });
+    expect(plan([lastTwo], { minCopies: 1 }).take.map(t => t.id)).toEqual([lastTwo.id]);
+  });
+
+  it('rotates the backups of the database and of the file store apart: the three newest of each stay', () => {
+    const backup = (series: string, days: number) => object({ kind: 'backup', series, changedAt: NOW - days * DAY });
+    const db = [1, 2, 3, 4].map(days => backup('database', days));
+    const files = [5, 6, 7, 8].map(days => backup('files', days));
+    const result = plan([...db, ...files]);
+    expect(result.take.map(t => t.id)).toEqual([db[3]!.id, files[3]!.id]);
   });
 
   it('dates the plan and gives nothing to take from nothing', () => {
