@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DISK_BUDGETS,
   DISK_MEASURE_VALID_MS,
+  admissionWords,
   admitWrite,
   currentMeasure,
   DiskMeasure,
@@ -100,7 +101,7 @@ describe('a host or Docker disk that could not be measured', () => {
     const host = unavailable('host', 'hostMount', 'No folder of the host is mounted here.');
     expect(admitWrite(roomy({ host }))).toEqual({
       status: 'warning',
-      reasons: [{ code: 'measure_unavailable', scope: 'host', effect: 'warn', actualBytes: null, thresholdBytes: 25 * GB, resume: { measured: true } }],
+      reasons: [{ code: 'measure_unavailable', scope: 'host', effect: 'warn', actualBytes: null, thresholdBytes: 25 * GB, resume: { measured: true }, why: 'No folder of the host is mounted here.' }],
     });
   });
 
@@ -109,7 +110,7 @@ describe('a host or Docker disk that could not be measured', () => {
     const dockerVm = measured('dockerVm', 'node', { total: 960 * GB, free: 560 * GB }, minutes(20));
     expect(admitWrite(roomy({ host, dockerVm, now: minutes(20) }))).toEqual({
       status: 'warning',
-      reasons: [{ code: 'measure_expired', scope: 'host', effect: 'warn', actualBytes: GB, thresholdBytes: 25 * GB, resume: { measured: true } }],
+      reasons: [{ code: 'measure_expired', scope: 'host', effect: 'warn', actualBytes: GB, thresholdBytes: 25 * GB, resume: { measured: true }, measuredAt: '2026-12-06T12:00:00.000Z' }],
     });
   });
 
@@ -216,5 +217,40 @@ describe('what the physical objects on a disk take', () => {
       { dev: 1, ino: 5, bytes: 100, companyId: 'company-a', kind: 'recordings' },
       { dev: 2, ino: 5, bytes: 200, companyId: 'company-a', kind: 'recordings' },
     ]).usedBytes).toBe(300);
+  });
+});
+
+describe('what the owner reads of a reason (#2374)', () => {
+  const reason = (input: Partial<AdmitInput>) => admitWrite(roomy(input)).reasons[0]!;
+
+  it('names the spent budget, what is used, the budget and what lets heavy work in again, in decimal GB', () => {
+    expect(admissionWords(reason({ budget: { limitBytes: 10 * GB, usedBytes: 9.5 * GB, reservedBytes: 0 } }))).toBe(
+      "Hornhoof's disk budget on this machine is spent: 10.5 GB used or let in, of a budget of 10 GB. Builds, full checks and new working copies wait until at most 9 GB is used: clean up, or choose the 20 GB budget.",
+    );
+    expect(admissionWords(reason({ budget: { limitBytes: 20 * GB, usedBytes: 20 * GB, reservedBytes: 0 } }))).toBe(
+      "Hornhoof's disk budget on this machine is spent: 21 GB used or let in, of a budget of 20 GB. Builds, full checks and new working copies wait until at most 18 GB is used: clean up.",
+    );
+  });
+
+  it("names the host's reserve with the free space, the reserve and what lets work start again", () => {
+    expect(admissionWords(reason({ host: measured('host', 'hostMount', { total: 500 * GB, free: 21 * GB }, AT) }))).toBe(
+      "The computer's own disk is short: 20 GB free after this write, and Hornhoof keeps 25 GB free there. No new turn, check or build starts until 27.5 GB is free on the computer; what runs goes on.",
+    );
+  });
+
+  it("names Docker's threshold, keeping turns going", () => {
+    expect(admissionWords(reason({ dockerVm: measured('dockerVm', 'node', { total: 960 * GB, free: 90 * GB }, AT) }))).toBe(
+      "Docker's disk is short: 89 GB free after this write, and checks and builds need 96 GB free there. They wait until 105.6 GB is free; turns go on.",
+    );
+  });
+
+  it('says what could not be measured, and that nothing stops for it', () => {
+    expect(admissionWords(reason({ host: unavailable('host', 'hostMount', 'No folder of the host is mounted here; run install.sh again to mount it.') }))).toBe(
+      "The computer's own disk could not be measured: No folder of the host is mounted here; run install.sh again to mount it. Work goes on, but Hornhoof cannot keep its reserve of 25 GB there until it can measure it.",
+    );
+    const old = measured('host', 'hostMount', { total: 500 * GB, free: GB }, AT);
+    expect(admissionWords(reason({ host: old, dockerVm: measured('dockerVm', 'node', { total: 960 * GB, free: 560 * GB }, minutes(20)), now: minutes(20) }))).toBe(
+      "The last measure of the computer's own disk is too old to count: 1 GB free at 2026-12-06T12:00:00.000Z. Work goes on until a new measure comes.",
+    );
   });
 });

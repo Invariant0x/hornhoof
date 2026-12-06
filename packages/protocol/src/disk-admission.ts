@@ -46,6 +46,9 @@ export type AdmitReason = {
   actualBytes: number | null;
   thresholdBytes: number;
   resume: { usedAtMostBytes: number } | { freeAtLeastBytes: number } | { measured: true };
+  /* Why an area could not be measured, and when an outdated measure was taken. */
+  why?: string | null;
+  measuredAt?: string | null;
 };
 export type Admission = { status: 'allowed' | 'warning' | 'stopped'; reasons: AdmitReason[] };
 export type DiskObject = { dev: number; ino: number; bytes: number; companyId: string | null; kind: string };
@@ -107,7 +110,8 @@ function areaReason(input: AdmitInput, measure: DiskMeasure, threshold: number, 
   const current = currentMeasure(measure, now);
   if (current.state !== 'measured' || current.freeBytes === null) {
     const expired = current.state === 'expired';
-    return { code: expired ? 'measure_expired' : 'measure_unavailable', scope, effect: 'warn', actualBytes: expired ? current.freeBytes : null, thresholdBytes: threshold, resume: { measured: true } };
+    const base = { scope, effect: 'warn' as const, thresholdBytes: threshold, resume: { measured: true as const } };
+    return expired ? { code: 'measure_expired', ...base, actualBytes: current.freeBytes, measuredAt: current.measuredAt } : { code: 'measure_unavailable', ...base, actualBytes: null, why: current.why };
   }
   const actual = Math.max(0, current.freeBytes - request.bytes);
   const resume = Math.round(threshold * (1 + SPARE));
@@ -157,4 +161,36 @@ export function physicalUse(objects: DiskObject[]): PhysicalUse {
   }
   use.byCompany = [...byCompany.values()].sort((a, b) => b.bytes - a.bytes || a.companyId.localeCompare(b.companyId) || a.kind.localeCompare(b.kind));
   return use;
+}
+
+const DECIMAL_GB = 1_000_000_000;
+/* Bytes in decimal GB to a tenth: what is free or used rounded down, what is needed rounded up, never overstating room. */
+const gbDown = (bytes: number) => `${Math.floor((bytes / DECIMAL_GB) * 10) / 10} GB`;
+const gbUp = (bytes: number) => `${Math.ceil((bytes / DECIMAL_GB) * 10) / 10} GB`;
+const AREA: Record<DiskScope, string> = { host: "the computer's own disk", dockerVm: "Docker's disk" };
+const opening = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+const resumeBytes = (reason: AdmitReason) => ('usedAtMostBytes' in reason.resume ? reason.resume.usedAtMostBytes : 'freeAtLeastBytes' in reason.resume ? reason.resume.freeAtLeastBytes : 0);
+
+/* What a machine's owner and Operations read of a reason, in English: what is short, the figure and the threshold with
+   their units, and what lets the work start again. The screens say the same in each language from the reason's fields. */
+export function admissionWords(reason: AdmitReason): string {
+  const actual = reason.actualBytes ?? 0;
+  const resume = resumeBytes(reason);
+  switch (reason.code) {
+    case 'budget_exhausted': {
+      const bigger = reason.thresholdBytes < DISK_BUDGETS[1] ? `, or choose the ${gbDown(DISK_BUDGETS[1])} budget` : '';
+      return `Hornhoof's disk budget on this machine is spent: ${gbDown(actual)} used or let in, of a budget of ${gbDown(reason.thresholdBytes)}. Builds, full checks and new working copies wait until at most ${gbDown(resume)} is used: clean up${bigger}.`;
+    }
+    case 'host_reserve':
+      return `The computer's own disk is short: ${gbDown(actual)} free after this write, and Hornhoof keeps ${gbUp(reason.thresholdBytes)} free there. No new turn, check or build starts until ${gbUp(resume)} is free on the computer; what runs goes on.`;
+    case 'vm_threshold':
+      return `Docker's disk is short: ${gbDown(actual)} free after this write, and checks and builds need ${gbUp(reason.thresholdBytes)} free there. They wait until ${gbUp(resume)} is free; turns go on.`;
+    case 'measure_unavailable': {
+      const kept = reason.scope === 'host' ? `its reserve of ${gbUp(reason.thresholdBytes)}` : `the ${gbUp(reason.thresholdBytes)} checks need`;
+      return `${opening(AREA[reason.scope as DiskScope])} could not be measured: ${sentence(reason.why ?? 'no measure came')} Work goes on, but Hornhoof cannot keep ${kept} there until it can measure it.`;
+    }
+    case 'measure_expired':
+      return `The last measure of ${AREA[reason.scope as DiskScope]} is too old to count: ${gbDown(actual)} free at ${reason.measuredAt ?? 'an unknown time'}. Work goes on until a new measure comes.`;
+  }
 }
