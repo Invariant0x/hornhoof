@@ -287,6 +287,66 @@ for (const look of LOOKS.filter(look => look.lang === 'en' && !look.dir)) {
   });
 }
 
+/* The waiting plan refused with room in both of its windows (#2347). */
+const roomy = (now: number): SubView => {
+  const plan = waiting(0.75)(now);
+  const [gemini, others] = plan.limits!.groups!;
+  const five = { name: 'five_hour', utilization: 0.4, resetsAt: new Date(now + 4 * HOUR).toISOString() };
+  const spent = { ...others!, windows: [five, others!.windows[1]!] };
+  return { ...plan, limits: { ...plan.limits!, windows: spent.windows, groups: [gemini!, spent] } };
+};
+
+for (const look of LOOKS.filter(look => !look.dir)) {
+  test(`shows a refusal with room in every window one way in the list and on the card, in ${lookName(look)}`, async ({ page }) => {
+    const { row, weekCell, errors } = await opened(page, look, roomy, ['Claude and GPT models: 40%', 'Claude and GPT models: 75%']);
+    const [pink, pinkInk] = await painted(page, ['--pink', '--pink-ink']);
+    const words = weekCell.locator('.limit-held');
+    await expect(weekCell.locator('.bar.max i')).toHaveCSS('background-color', pink!);
+    await expect(words).toHaveCSS('color', pinkInk!);
+    await expect(words.locator('bdi')).toHaveCSS('color', pinkInk!);
+    await expect(row.locator('.limit-held')).toHaveCount(1);
+    expect(await whole(row, 'td')).toEqual([]);
+    const said = (await words.textContent())!;
+    const card = await openCard(page, look);
+    const spent = card.locator('.pl-limit.full');
+    await expect(spent).toHaveCount(1);
+    await expect(spent.locator('.bar.max i')).toHaveCSS('background-color', pink!);
+    await expect(spent.locator('.pl-reset')).toHaveCSS('color', pinkInk!);
+    /* The same words and reset, which start a sentence of their own on the card. */
+    expect((await spent.locator('.pl-reset').textContent())!.toLowerCase()).toBe(said.toLowerCase());
+    expect(errors).toEqual([]);
+  });
+}
+
+/* The waiting plan refused on its Opus week, which the list has no column for, with room in its five hours and week. */
+const offList = (now: number): SubView => {
+  const plan = waiting(0.5)(now);
+  const [gemini, others] = plan.limits!.groups!;
+  const at = (hours: number) => new Date(now + hours * HOUR).toISOString();
+  const windows = [
+    { name: 'five_hour', utilization: 0.4, resetsAt: at(4) },
+    { name: 'seven_day', utilization: 0.5, resetsAt: at(4) },
+    { name: 'seven_day_opus', utilization: 0.8, resetsAt: at(28) },
+  ];
+  return { ...plan, limits: { ...plan.limits!, windows, groups: [gemini!, { ...others!, windows }] } };
+};
+
+for (const look of LOOKS.filter(look => look.skin === 'cyberpunk')) {
+  test(`says a refusal on a window with no column on a line of its own under the week's words, in ${lookName(look)}`, async ({ page }) => {
+    const { weekCell, errors } = await opened(page, look, offList, ['Claude and GPT models: 40%', 'Claude and GPT models: 50%']);
+    const words = weekCell.locator('.cell-lim > span:not(.bar):not(.limit-held)');
+    const held = weekCell.locator('.cell-lim > .limit-held');
+    await expect(held).toHaveCount(1);
+    const [w, h] = [(await words.boundingBox())!, (await held.boundingBox())!];
+    /* It starts where the week's words start, in their column and not in the bar's, whichever way the page reads. */
+    const start = (box: { x: number; width: number }) => (look.dir === 'rtl' ? box.x + box.width : box.x);
+    expect(Math.abs(start(h) - start(w))).toBeLessThanOrEqual(0.5);
+    expect(h.y).toBeGreaterThanOrEqual(w.y + w.height - 0.5);
+    expect(await whole(weekCell, '.cell-lim')).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
 /* The waiting plan with a role for its second employee alone. */
 const oneRole = (now: number): SubView => {
   const plan = waiting(1)(now);

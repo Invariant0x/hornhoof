@@ -301,14 +301,18 @@ describe("the map's card of a plan", () => {
     expect(used()).toBe(`${GROUP}: 40% used`);
     expect(badge()).toBe('40%');
     expect(bar()!.querySelector('i')!.style.width).toBe('40%');
+    /* The share it read, in the pink of a limit at its end, as on the plan's card (#2347). */
+    expect(bar()).toHaveClass('bar', 'max');
     const note = card.querySelector('p[title]')!;
     expect(note.textContent).toBe('Limit reached, resets in 1\u00a0day 4\u00a0h');
+    expect(note).toHaveClass('limit-held');
     expect(note).toHaveAttribute('title', clock('en', END)!);
   });
 
   it('draws no share where none was told: the limit reached in words, or no reading yet', () => {
     const held = open({ fullness: 0, exhausted: true, share: share(null, true) });
     expect(held.used()).toBe(`${GROUP}: limit reached`);
+    expect(held.card.querySelector('.limit-held')).toHaveTextContent(/^limit reached$/);
     expect(held.badge()).toBeNull();
     expect(held.bar()).toBeNull();
     held.unmount();
