@@ -16,6 +16,7 @@ import { unheard } from '../conversation/unheard.js';
 import { clearNodeWords, holdForWords, pump, pumpWaiting, startProgram, wordsSettled } from '../conversation/queue.js';
 import { budgetUntil, limitUntil, refusedLimits } from '../conversation/limits.js';
 import { nodeOfAgent } from '../conversation/placement.js';
+import { noteNodeModels } from '../conversation/model-nodes.js';
 import { onAgent } from '../conversation/line.js';
 import { workStarts } from '../org/map-state.js';
 import { startWork } from '../tasks/progress.js';
@@ -30,7 +31,7 @@ import { acceptDescription, noteTestCapabilities, resetDescriptionDelivery } fro
 import { harnessGreeted, harnessSynced } from '../testruns/harness.js';
 import { partDone, partStarted, pumpTests, testsHello } from '../testruns/runs.js';
 import { alertSilentPart } from '../testruns/part-silence.js';
-import { ownMachine, sameNode, type NodeIdentity, type NodeTransport } from './hub.js';
+import { nodeIdentity, ownMachine, sameNode, type NodeIdentity, type NodeTransport } from './hub.js';
 import { connectionSettled, connectionStep } from '../subscriptions/connecting.js';
 import { deliver, pushCredentials, signedIn, storeEnvelopes } from '../subscriptions/credentials.js';
 import { hasCurrentKey, liveNode, settlePlans } from './nodes.js';
@@ -186,12 +187,12 @@ async function afterReading(ctx: Ctx, planId: string, reading: Limits, now: Date
   return { limits: reading, limitsUpdatedAt: now };
 }
 
-async function savePlanMetadata(ctx: Ctx, planId: string, msg: Extract<NodeMessage, { type: 'status' }>, now: Date): Promise<void> {
+async function savePlanMetadata(ctx: Ctx, planId: string, node: NodeIdentity, msg: Extract<NodeMessage, { type: 'status' }>, now: Date): Promise<void> {
   if (!msg.limits && !msg.models) return;
   const before = msg.limits ? await heldParts(ctx, planId) : null;
   await ctx.db
     .update(subscriptions)
-    .set({ ...(msg.limits ? await afterReading(ctx, planId, msg.limits, now) : {}), ...(msg.models ? { models: msg.models } : {}) })
+    .set({ ...(msg.limits ? await afterReading(ctx, planId, msg.limits, now) : {}), ...(msg.models ? { models: await noteNodeModels(ctx, planId, node, msg.models) } : {}) })
     .where(and(eq(subscriptions.id, planId), isNull(subscriptions.removedAt)));
   if (before) await fallBackIfHeld(ctx, planId, before);
 }
@@ -231,7 +232,7 @@ async function updatePlanStatus(ctx: Ctx, nodeId: string, msg: Extract<NodeMessa
     .where(and(eq(nodes.id, nodeId), liveNode))
     .returning({ plan: nodes.subscriptionId });
   if (!node?.plan) return false;
-  await savePlanMetadata(ctx, node.plan, msg, now);
+  await savePlanMetadata(ctx, node.plan, nodeIdentity(nodeId), msg, now);
   await settleAndPlace(ctx, node.plan);
   return status === 'ready';
 }
@@ -368,7 +369,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
         await db.update(nodes).set(helloRow(msg, now)).where(and(eq(nodes.id, id.nodeId), liveNode));
         await noteWorkFolder(ctx, id.nodeId, msg.workError);
         const plan = row.node.subscriptionId;
-        if (plan && msg.models) await db.update(subscriptions).set({ models: msg.models }).where(eq(subscriptions.id, plan));
+        if (plan && msg.models) await db.update(subscriptions).set({ models: await noteNodeModels(ctx, plan, id, msg.models) }).where(eq(subscriptions.id, plan));
         await settleAndPlace(ctx, plan);
       }
       releaseRestartedChecks(ctx, id, cut?.cause);

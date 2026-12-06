@@ -1607,6 +1607,10 @@ export const ru: Messages = {
     subscriptionWait: (label, running, limit) => `Ждет места на подписке ${label} (${running} из ${limit} в отделе)`,
     machineTurnsWait: (running, limit, ceiling) => `Ждет места: потолок машины занят (${running} из ${limit} ${plural('ru', ceiling, { one: 'хода', few: 'ходов', many: 'ходов', other: 'хода' })} всех подписок и отделов)`,
     memoryWait: 'Машина сообщила о нехватке памяти. Ходы ждут и продолжатся сами, когда она перестанет о ней сообщать, а то, что там уже работает, продолжается.',
+    modelWait: (model, machines, count) =>
+      count === 0
+        ? `Ждет машину с моделью ${model}: сейчас ее не запускает ни одна машина подписки. Ход уйдет сам, когда такая появится.`
+        : `Ждет машину с моделью ${model}: она есть на ${machines} ${plural('ru', count, { one: 'машине', few: 'машинах', many: 'машинах', other: 'машины' })} подписки. Ход уйдет сам.`,
     notes: {
       label: 'Заметки',
       wait: 'Ждет',

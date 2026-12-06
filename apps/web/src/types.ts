@@ -340,6 +340,8 @@ export type OrchestratorState = {
   memoryWait?: boolean;
   /* machine: the turn waits for the machine's ceiling, over all its plans and departments (#2309). */
   subscriptionWait?: { label: string; running: number; limit: number; machine?: true } | null;
+  /* Its turns wait for a machine of its plan whose account runs its model: how many of the plan's machines run it (#2146). */
+  modelWait?: { model: string; name: string; machines: number } | null;
   reason: 'no_subscription' | 'waiting_machine' | 'needs_login' | 'needs_setup' | 'node_outdated' | 'machine_offline' | null;
   browserError?: string | null;
   busy: boolean;

@@ -13,7 +13,7 @@ import { nodeIdentity, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
 import { planNodes, type NodeRow } from '../nodes/nodes.js';
 import { agentProgramState } from '../tasks/program-state.js';
 import { type TurnAlarm, type TurnProgram } from '../tasks/silent.js';
-import { subscriptionWait, type SubscriptionWait } from './subscription-room.js';
+import { modelWait, subscriptionWait, type ModelWait, type SubscriptionWait } from './subscription-room.js';
 import { agentFailureState, type FailureState } from '../tasks/failure-records.js';
 export type PlanHold = { reason: 'limit' | 'budget'; since: string; until: string };
 
@@ -24,6 +24,8 @@ export type AgentState = FailureState & {
      report before, so they wait and go on by themselves with a report that finds no new kill. */
   memoryWait: boolean;
   subscriptionWait: SubscriptionWait | null;
+  /* Its turns wait for a machine of its plan whose account runs its model; there only while they do (#2146). */
+  modelWait?: ModelWait;
   /* Its plan is at its limit until then: its turns wait in line, and people may still write to it. */
   limitUntil: string | null;
   /* Its plan used the share set for tasks until then: its turns wait, people's own messages still go. */
@@ -121,6 +123,12 @@ export async function planState(ctx: Ctx, agent: PlanAgent | undefined, sub: Awa
    next turn would go to, where the window starts it. */
 export const shownNode = async (ctx: Ctx, agentId: string, place: Placement | null): Promise<NodeIdentity | null> => (await programNode(ctx, agentId))?.node ?? place?.node ?? null;
 
+/* Why its turns wait for its model, while they do and it runs none (#2146). */
+async function modelNote(ctx: Ctx, running: boolean, waiting: number, agent: Parameters<typeof modelWait>[1] | undefined, sub: Parameters<typeof modelWait>[2] | null): Promise<{ modelWait?: ModelWait }> {
+  const wait = !running && waiting > 0 && agent && sub ? await modelWait(ctx, agent, sub) : null;
+  return wait ? { modelWait: wait } : {};
+}
+
 /* Whether the agent can answer now and, if not, why; what it is doing and how many turns wait. */
 export async function agentState(ctx: Ctx, agentId: string): Promise<AgentState> {
   const [running] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(conversationOf(agentId), eq(jobs.status, 'running'))).limit(1);
@@ -137,6 +145,7 @@ export async function agentState(ctx: Ctx, agentId: string): Promise<AgentState>
     machineDrain: place || reason !== null ? null : await drainInTheWay(ctx, agent, sub, shown),
     memoryWait: !running && !place && reason === null && Boolean(sub && agent && (await placement(ctx, agent, sub, () => true))),
     subscriptionWait: !running && Number(waiting?.n ?? 0) > 0 && sub && agent && place ? await subscriptionWait(ctx, agent, sub) : null,
+    ...await modelNote(ctx, Boolean(running), Number(waiting?.n ?? 0), agent, sub),
     ...await planState(ctx, agent, sub),
     reason,
     browserError,
