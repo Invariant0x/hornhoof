@@ -23,14 +23,14 @@ export type CleanupPolicy = Record<Exclude<CleanupKind, 'database'>, Retention>;
 
 const DAY_MS = 24 * 3600_000;
 /* The terms a machine's owner starts with. A cache goes after a week unused, as the package store's entries do; a temporary
-   copy after a day; a log after two weeks; an artifact after a week; and of the backups of an owner, the three newest stay,
-   the others once a week old. A verified restore point and the only copy never go. */
+   copy after a day; a log after two weeks; an artifact after a week; and of the backups of an owner the three newest stay
+   and the older ones go. A verified restore point, the only copy and a database never go, whatever these say. */
 export const CLEANUP_POLICY: CleanupPolicy = {
   cache: { maxAgeMs: 7 * DAY_MS, keepNewest: 0 },
   temporaryCopy: { maxAgeMs: DAY_MS, keepNewest: 0 },
   log: { maxAgeMs: 14 * DAY_MS, keepNewest: 0 },
   artifact: { maxAgeMs: 7 * DAY_MS, keepNewest: 0 },
-  backup: { maxAgeMs: 7 * DAY_MS, keepNewest: 3 },
+  backup: { maxAgeMs: 0, keepNewest: 3 },
 };
 
 /* An object the plan takes, and what of the bytes expected it brings: a block shared by several that go counts once, with

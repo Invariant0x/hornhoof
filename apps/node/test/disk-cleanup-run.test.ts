@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { planCleanup, type CleanupPlan } from '../src/disk/cleanup-plan.js';
 import { CLEANUP_FOLDER, finishCleanup, gitGuard, lookAt, occupiedBytes, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive } from '../src/disk/cleanup-run.js';
-import type { CloneRun } from '../src/task-copies.js';
+import { agentGit } from '../src/task-copies.js';
 
 const DAY = 24 * 3600_000;
 const KIB = 1024;
@@ -168,7 +168,7 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     git(join(a, 'copies', 'ahead'), 'add', 'more.txt');
     git(join(a, 'copies', 'ahead'), 'commit', '-q', '-m', 'local');
     for (const name of ['clean', 'dirty', 'ahead']) age(join(a, 'copies', name), 3);
-    const runGit: CloneRun = async (args, cwd) => git(cwd, ...args);
+    const runGit = agentGit(a, { user: null, home: null })!;
     const live: CleanupLive = { ...quiet, unpublished: gitGuard(runGit) };
     const entries = ['clean', 'dirty', 'ahead'].map(name => entry('a', `copies/${name}`, { kind: 'temporaryCopy' }));
 
@@ -177,6 +177,7 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(plan.take.map(t => t.id)).toEqual(['a/copies/clean']);
     expect(reasons(plan.skips)).toEqual({ 'a/copies/dirty': 'uncommitted', 'a/copies/ahead': 'unpushed' });
     const result = await run(plan, areas, entries, { live });
+    expect(reasons(result.skips)).toEqual(reasons(plan.skips));
     expect(result.state).toBe('complete');
     expect(existsSync(join(a, 'copies', 'dirty', 'notes.txt'))).toBe(true);
     expect(existsSync(join(a, 'copies', 'ahead', 'more.txt'))).toBe(true);
