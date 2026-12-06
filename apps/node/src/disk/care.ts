@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TaskStates, type DiskReport } from '@hornhoof/protocol';
+import { HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk } from '@hornhoof/protocol';
 import { setDiskRecheck, suspendCheckSlots } from '../check-queue.js';
 import type { JobUser } from '../isolation.js';
 import { agentGit } from '../task-copies.js';
@@ -8,7 +8,9 @@ import { AgentTurns, copiesRoom, IdleFolders } from './agent-folders.js';
 import { checkTemp } from './clean.js';
 import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
+import { readHostDisk, sharedDiskDir } from './host.js';
 import { DiskKeeper, type Disk } from './keeper.js';
+import { DiskLedger, type Admissions, type PassBook } from './ledger.js';
 import { recordings } from './recordings.js';
 import { DISK_GB, diskRequired, diskResume, diskSettings } from './state.js';
 import { storeDir } from './store.js';
@@ -18,6 +20,12 @@ export const DISK_PASS_MS = 10 * 60_000;
 const FIRST_PASS_MS = 60_000;
 /* The key new checks are held back by while the disk is short, beside the process groups that clean up after a check. */
 const DISK_HOLD = 0;
+/* The keys every check is held back by while the computer's own disk is under its reserve, and heavy ones alone by while
+   the machine's budget is spent (#2374). Docker's own disk keeps its hold above, as before. */
+const HOST_HOLD = -1;
+const BUDGET_HOLD = -2;
+const WEIGHTS: DiskWeight[] = ['turn', 'light', 'heavy'];
+const RELOOK_MS = 30_000;
 
 const gbFree = (bytes: number) => `${Math.floor((bytes / DISK_GB) * 10) / 10} GB`;
 const gbNeed = (bytes: number) => `${Math.ceil((bytes / DISK_GB) * 10) / 10} GB`;
@@ -28,8 +36,34 @@ export function diskReason(report: DiskReport | null): string | null {
   return `This machine is short of disk space: ${gbFree(report.free)} free, and it needs ${gbNeed(diskRequired(report))} for checks and builds. It takes none until it has room again; turns go on.`;
 }
 
+/* What each weight of work may start, from the machine's book, both measured areas and the threshold of Docker's disk. */
+function decide(book: PassBook, host: DiskMeasure, dockerVm: DiskMeasure, vmThresholdBytes: number, now: Date): { admission: Admissions; hostReserveBytes: number } {
+  const hostReserveBytes = book.hostReserveBytes ?? (host.totalBytes ? hostReserve(host.totalBytes) : HOST_RESERVE_MIN_BYTES);
+  const admit = (weight: DiskWeight): Admission =>
+    admitWrite({ budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host, dockerVm, hostReserveBytes, vmThresholdBytes, request: { bytes: 0, weight }, held: book.held[weight], now });
+  return { admission: Object.fromEntries(WEIGHTS.map(weight => [weight, admit(weight)])) as Admissions, hostReserveBytes };
+}
+
+/* What holds checks back by the machine's disk apart from Docker's, which its own hold says: every check, and heavy ones
+   alone, each the words of its reasons. */
+function holds(machine: MachineDisk | undefined): { every: string | null; heavy: string | null } {
+  const words = (admission: Admission, leave: Set<string>) => {
+    const said = admission.reasons.filter(r => r.effect === 'stop' && r.code !== 'vm_threshold' && !leave.has(r.code));
+    return said.length ? said.map(admissionWords).join(' ') : null;
+  };
+  if (!machine) return { every: null, heavy: null };
+  const light = machine.admission.light;
+  const every = words(light, new Set());
+  return { every, heavy: words(machine.admission.heavy, new Set(light.reasons.filter(r => r.effect === 'stop').map(r => r.code))) };
+}
+
 type Options = {
   dir: string;
+  /* The machine's shared volume hornhoof-disk, where its book and the updater's measure of the computer are; null where
+     this installation mounts none, and then the book is the node's own. */
+  shared?: string | null;
+  /* The node's name in the machine's book, for what its own folders take. */
+  node?: string;
   /* The user the agents' git runs as, and its home. */
   owner: { user: JobUser | null; home: string | null };
   env?: Record<string, string | undefined>;
@@ -68,7 +102,35 @@ function idleFolders(turns: AgentTurns, env: NodeJS.ProcessEnv, busy: Options['b
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
-export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS }: Options) {
+export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, ...rest }: Options) {
+  const shared = rest.shared === undefined ? sharedDiskDir(env) : rest.shared;
+  const ledger = new DiskLedger({ dir: shared ?? dir, log });
+  let machine: MachineDisk | undefined;
+  /* The machine's disk as a whole after a pass: the node's own folders and Docker's build cache go into the book, which
+     says what each weight may start; with no book to read, the node decides from its own share alone. */
+  const lookAtMachine = async (report: DiskReport): Promise<MachineDisk> => {
+    const now = new Date();
+    const host = readHostDisk(shared, now);
+    const dockerVm = measured('dockerVm', 'node', { total: report.total, free: report.free }, now);
+    const ownBytes = NODE_DISK_PARTS.reduce((sum, part) => sum + (report.parts[part] ?? 0), 0);
+    const usage = { ownBytes, ...(report.parts.buildCache === undefined ? {} : { dockerBytes: report.parts.buildCache }) };
+    let reserve = HOST_RESERVE_MIN_BYTES;
+    const decided = await ledger
+      .pass(rest.node ?? 'node', usage, book => {
+        const made = decide(book, host, dockerVm, report.threshold, now);
+        reserve = made.hostReserveBytes;
+        return made.admission;
+      })
+      .catch((err: unknown) => {
+        log(`The machine's disk book could not be read, so this node decides from its own share alone: ${err instanceof Error ? err.message : String(err)}`);
+        const book: PassBook = { limitBytes: 20_000_000_000, hostReserveBytes: null, usedBytes: usage.ownBytes + (usage.dockerBytes ?? 0), reservedBytes: 0, held: { turn: [], light: [], heavy: [] } };
+        const made = decide(book, host, dockerVm, report.threshold, now);
+        reserve = made.hostReserveBytes;
+        return { book, admission: made.admission };
+      });
+    const { limitBytes, usedBytes, reservedBytes } = decided.book;
+    return { budget: { limitBytes, usedBytes, reservedBytes }, hostReserveBytes: reserve, measures: { host, dockerVm }, admission: decided.admission };
+  };
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -97,6 +159,11 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     log,
   });
   const activeKeeper = keeper;
+  const holdByMachine = () => {
+    const held = holds(machine);
+    suspendCheckSlots(HOST_HOLD, held.every);
+    suspendCheckSlots(BUDGET_HOLD, held.heavy, 'heavy');
+  };
   let running: Promise<void> | null = null;
   const pass = (): Promise<void> =>
     (running ??= (async () => {
@@ -104,17 +171,31 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
         const fresh = await fetchTasks().catch(() => null);
         if (fresh) saveTasks(fresh);
       }
-      return activeKeeper.pass();
+      const report = await activeKeeper.pass();
+      if (report) machine = await lookAtMachine(report);
+      return report;
     })()
       .then(
-        report => suspendCheckSlots(DISK_HOLD, diskReason(report)),
+        report => {
+          suspendCheckSlots(DISK_HOLD, diskReason(report));
+          holdByMachine();
+        },
         (err: unknown) => log(`The disk's care failed this time: ${err instanceof Error ? err.message : String(err)}`),
       )
       .finally(() => {
         running = null;
       }));
+  let lookedAt = 0;
   setDiskRecheck(async () => {
     const previous = activeKeeper.report;
+    const held = holds(machine);
+    /* A check asked while the machine holds it back: the computer's measure and the book are read again, without the walk
+       of a whole pass, at most twice a minute. */
+    if ((held.every || held.heavy) && previous && Date.now() - lookedAt >= RELOOK_MS) {
+      lookedAt = Date.now();
+      machine = await lookAtMachine(previous);
+      holdByMachine();
+    }
     if (!previous?.low) return;
     const live = await Promise.resolve().then(() => disk()).catch(() => null);
     if (live && Math.min(live.free, live.total) >= diskResume(previous.threshold)) await pass();
@@ -125,7 +206,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   timer.unref();
   return {
     pass,
-    report: (): DiskReport | undefined => activeKeeper.report ?? undefined,
+    report: (): DiskReport | undefined => (activeKeeper.report ? { ...activeKeeper.report, ...(machine ? { machine } : {}) } : undefined),
     tasks: () => tasks,
     /* The company's open tasks as a turn names them. */
     noteTasks(next: TaskStates | undefined): void {
@@ -140,6 +221,8 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
       clearInterval(timer);
       setDiskRecheck(null);
       suspendCheckSlots(DISK_HOLD, null);
+      suspendCheckSlots(HOST_HOLD, null);
+      suspendCheckSlots(BUDGET_HOLD, null);
     },
   };
 }

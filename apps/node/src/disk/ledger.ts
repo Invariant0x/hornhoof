@@ -33,6 +33,8 @@ const State = z.object({
   hostReserveBytes: Bytes.nullable(),
   entries: z.array(Entry).max(10_000),
   held: z.object({ turn: Codes, light: Codes, heavy: Codes }),
+  /* What each node took of the budget at its last pass, and the Docker part all of them share once, under a lease. */
+  usage: z.record(z.string().min(1).max(160), z.object({ bytes: Bytes, until: z.iso.datetime() })).refine(parts => Object.keys(parts).length <= 1_000).default({}),
 });
 
 export type LedgerEntry = z.infer<typeof Entry>;
@@ -41,10 +43,15 @@ export type LedgerState = z.infer<typeof State>;
    not written yet, and what stopped the last write of the same weight. */
 export type Book = { limitBytes: number; hostReserveBytes: number | null; reservedBytes: number; held: string[] };
 export type Ask = Omit<LedgerEntry, 'id' | 'at' | 'leaseUntil'>;
+/* What a pass decides from: the budget, what every node takes now and what is let in, and what stopped each weight last. */
+export type PassBook = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: Record<DiskWeight, string[]> };
+export type Admissions = Record<DiskWeight, Admission>;
+/* The key of the part of the budget Docker's build cache takes, which every node of the machine sees the same. */
+const DOCKER_USAGE = 'docker';
 type Options = { dir: string; now?: () => Date; leaseMs?: number; staleLockMs?: number; waitMs?: number; log?: (line: string) => void };
 type Step<T> = { next?: LedgerState; result: T };
 
-const empty = (): LedgerState => ({ limitBytes: DISK_BUDGETS[1], hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] } });
+const empty = (): LedgerState => ({ limitBytes: DISK_BUDGETS[1], hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {} });
 const codeOf = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, STEP_MS));
 
@@ -76,6 +83,25 @@ export class DiskLedger {
       const now = this.now();
       const entry: LedgerEntry = { ...ask, id: randomUUID(), at: now.toISOString(), leaseUntil: this.leaseFrom(now) };
       return { next: { ...state, held, entries: [...state.entries, entry] }, result: { id: entry.id, admission } };
+    });
+  }
+
+  /* A pass of a node's disk care: what the node takes of the budget now, and Docker's build cache, kept under a lease; what
+     each weight of work may start, given what all nodes take and have let in; and what stopped each, kept for the next. */
+  pass(node: string, usage: { ownBytes: number; dockerBytes?: number }, decide: (book: PassBook) => Admissions): Promise<{ book: PassBook; admission: Admissions }> {
+    return this.locked(state => {
+      const until = this.leaseFrom(this.now());
+      const taken = { ...state.usage, [`node:${node}`]: { bytes: usage.ownBytes, until }, ...(usage.dockerBytes === undefined ? {} : { [DOCKER_USAGE]: { bytes: usage.dockerBytes, until } }) };
+      const book: PassBook = {
+        limitBytes: state.limitBytes,
+        hostReserveBytes: state.hostReserveBytes,
+        usedBytes: Object.values(taken).reduce((sum, part) => sum + part.bytes, 0),
+        reservedBytes: state.entries.reduce((sum, entry) => sum + entry.bytes, 0),
+        held: state.held,
+      };
+      const admission = decide(book);
+      const held = Object.fromEntries((['turn', 'light', 'heavy'] as const).map(weight => [weight, admission[weight].reasons.filter(r => r.effect === 'stop').map(r => r.code)])) as Record<DiskWeight, string[]>;
+      return { next: { ...state, usage: taken, held }, result: { book, admission } };
     });
   }
 
@@ -144,7 +170,8 @@ export class DiskLedger {
       return empty();
     }
     const now = this.now().getTime();
-    return { ...parsed.data, entries: parsed.data.entries.filter(entry => Date.parse(entry.leaseUntil) > now) };
+    const usage = Object.fromEntries(Object.entries(parsed.data.usage).filter(([, part]) => Date.parse(part.until) > now));
+    return { ...parsed.data, usage, entries: parsed.data.entries.filter(entry => Date.parse(entry.leaseUntil) > now) };
   }
 
   private save(state: LedgerState): void {

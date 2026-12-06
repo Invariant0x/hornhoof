@@ -457,7 +457,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       send?.({ type: 'tasks.read' });
     });
   };
-  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent), runningCalls: () => new Set(running.keys()) });
+  /* The container's name tells this node's own folders apart from the other nodes' in the machine's disk book (#2374). */
+  const diskCare = startDiskCare({ dir, node: hostname(), owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent), runningCalls: () => new Set(running.keys()) });
   const load = (): NodeLoad => {
     const { oomKills, ...now } = machine();
     const disk = diskCare.report();

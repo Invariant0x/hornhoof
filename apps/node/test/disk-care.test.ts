@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
 import { setCheckClient } from '../src/check-queue.js';
 import { diskReason, startDiskCare } from '../src/disk/care.js';
+import { HOST_DISK_FILE } from '../src/disk/host.js';
+import { DiskLedger } from '../src/disk/ledger.js';
 
 const GB = 1_000_000_000;
 const folders: string[] = [];
@@ -17,7 +19,7 @@ afterEach(() => {
   for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true });
 });
 
-function care(dir: string, free: () => number, extra: { total?: number; env?: Record<string, string>; readTasks?: () => Promise<TaskStates | null> } = {}) {
+function care(dir: string, free: () => number, extra: { total?: number; env?: Record<string, string>; readTasks?: () => Promise<TaskStates | null>; shared?: string | null; node?: string } = {}) {
   const total = extra.total ?? 100 * GB;
   const started = startDiskCare({
     dir,
@@ -28,6 +30,8 @@ function care(dir: string, free: () => number, extra: { total?: number; env?: Re
     disk: () => ({ total, free: free() }),
     firstMs: 60_000,
     ...(extra.readTasks ? { readTasks: extra.readTasks } : {}),
+    ...(extra.shared !== undefined ? { shared: extra.shared } : {}),
+    ...(extra.node ? { node: extra.node } : {}),
   } as Parameters<typeof startDiskCare>[0]);
   cares.push(started);
   return started;
@@ -182,5 +186,76 @@ describe("a node's disk care", () => {
     await disk.pass();
     expect(disk.report()?.parts).toMatchObject({ images: 2 * GB, containers: 100, volumes: 4 * GB, buildCache: GB });
     expect(disk.report()?.cleaned).toEqual([{ part: 'images', bytes: GB, at }]);
+  });
+});
+
+describe("a node's care of the machine's disk as a whole (#2374)", () => {
+  /* The machine's shared volume, with what the updater measured of the computer's own disk a minute ago. */
+  const sharedWith = (host: { total: number; free: number } | null) => {
+    const dir = node();
+    if (host) writeFileSync(join(dir, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), ...host }));
+    return dir;
+  };
+  const connected = () => {
+    const checks = new CheckClient(frame => {
+      if (frame.type === 'check.acquire') queueMicrotask(() => checks.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
+      return true;
+    });
+    checks.online(true);
+    setCheckClient(checks);
+    return checks;
+  };
+
+  it("holds back new turns and every check while the computer's disk is under its reserve, though Docker's disk has room (#2367)", async () => {
+    const checks = connected();
+    const disk = care(node(), () => 560 * GB, { total: 960 * GB, shared: sharedWith({ total: 494_384_795_648, free: 21 * GB }) });
+    await disk.pass();
+    const machine = disk.report()?.machine;
+    expect(machine?.measures.dockerVm).toMatchObject({ state: 'measured', freeBytes: 560 * GB });
+    expect(machine?.hostReserveBytes).toBe(24_719_239_782);
+    for (const weight of ['turn', 'light', 'heavy'] as const) {
+      expect(machine?.admission[weight]).toMatchObject({ status: 'stopped', reasons: [{ code: 'host_reserve', scope: 'host', actualBytes: 21 * GB, thresholdBytes: 24_719_239_782 }] });
+    }
+    expect(checks.refused()).toContain("The computer's own disk is short: 21 GB free after this write, and Hornhoof keeps 24.8 GB free there.");
+    await expect(checks.acquire({ weight: 'light' })).rejects.toThrow("computer's own disk is short");
+  });
+
+  it('holds back only heavy work while the shared budget is spent, counting what the other nodes of the machine take', async () => {
+    const checks = connected();
+    const shared = sharedWith({ total: 500 * GB, free: 200 * GB });
+    await new DiskLedger({ dir: shared }).setBudget(10 * GB, null);
+    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 11 * GB }, () => ({ turn: { status: 'allowed', reasons: [] }, light: { status: 'allowed', reasons: [] }, heavy: { status: 'allowed', reasons: [] } }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    await disk.pass();
+    /* What node-b said, and the little node-a's own empty folders take. */
+    expect(disk.report()?.machine?.budget.usedBytes).toBeGreaterThanOrEqual(11 * GB);
+    expect(disk.report()?.machine?.budget.usedBytes).toBeLessThan(11 * GB + 1_000_000);
+    expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 10 * GB }, admission: { turn: { status: 'warning' }, light: { status: 'warning' }, heavy: { status: 'stopped' } } });
+    expect(checks.refused()).toContain("Hornhoof's disk budget on this machine is spent: 11 GB used or let in, of a budget of 10 GB.");
+    await expect(checks.acquire()).rejects.toThrow('budget on this machine is spent');
+    (await checks.acquire({ weight: 'light' })).release();
+  });
+
+  it('warns and holds nothing back where the computer could not be measured, saying how to put it right', async () => {
+    const checks = connected();
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared: null });
+    await disk.pass();
+    expect(disk.report()?.machine?.admission.turn).toMatchObject({ status: 'warning', reasons: [{ code: 'measure_unavailable', scope: 'host', why: expect.stringContaining('run install.sh again') }] });
+    expect(checks.refused()).toBeNull();
+  });
+
+  it('lets every check go again once the computer has room past the margin', async () => {
+    const checks = connected();
+    const shared = sharedWith({ total: 500 * GB, free: 20 * GB });
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.pass();
+    expect(checks.refused()).not.toBeNull();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 26 * GB }));
+    await disk.pass();
+    expect(checks.refused()).toContain('until 27.5 GB is free');
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 28 * GB }));
+    await disk.pass();
+    expect(checks.refused()).toBeNull();
+    expect(disk.report()?.machine?.admission.turn.status).toBe('allowed');
   });
 });

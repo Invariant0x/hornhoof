@@ -29,7 +29,7 @@ const ask = (installation: string, bytes: number) => ({ installation, companyId:
 describe("a machine's book of disk allocations (#2374)", () => {
   it('starts with the 20 GB budget and the reserve worked out from the host, and nothing let in', async () => {
     const ledger = new DiskLedger({ dir: folder(), now: () => AT });
-    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] } });
+    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {} });
   });
 
   it('keeps what it let in until it is written, under a lease, and counts it for the next write', async () => {
@@ -123,5 +123,48 @@ describe("a machine's book of disk allocations (#2374)", () => {
     await new DiskLedger({ dir, now: () => AT }).setBudget(10 * GB, 30 * GB);
     expect(await new DiskLedger({ dir, now: () => AT }).read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
     await expect(new DiskLedger({ dir, now: () => AT }).setBudget(15 * GB, null)).rejects.toThrow('10 or 20 GB');
+  });
+});
+
+describe("a pass of a node's disk care through the book (#2374)", () => {
+  const stopAll = (book: { usedBytes: number; reservedBytes: number; limitBytes: number; held: Record<string, string[]> }) => {
+    const over = book.usedBytes + book.reservedBytes > book.limitBytes;
+    const heavy: Admission = over ? byBudget(book.usedBytes)({ ...book, held: book.held.heavy! }, 0) : { status: 'allowed', reasons: [] };
+    return { turn: { status: 'allowed', reasons: [] } as Admission, light: { status: 'allowed', reasons: [] } as Admission, heavy };
+  };
+
+  it('adds up what every node of every installation on the machine takes, the Docker part once, and what is let in', async () => {
+    const dir = folder();
+    const seen: number[] = [];
+    const decide = (book: Parameters<typeof stopAll>[0]) => {
+      seen.push(book.usedBytes);
+      return stopAll(book);
+    };
+    await new DiskLedger({ dir, now: () => AT }).pass('node-a', { ownBytes: 4 * GB, dockerBytes: 6 * GB }, decide);
+    await new DiskLedger({ dir, now: () => AT }).pass('node-b', { ownBytes: 3 * GB, dockerBytes: 6 * GB }, decide);
+    await new DiskLedger({ dir, now: () => AT }).allocate(ask('install-b', 2 * GB), byBudget(13 * GB));
+    const last = await new DiskLedger({ dir, now: () => AT }).pass('node-a', { ownBytes: 5 * GB, dockerBytes: 7 * GB }, decide);
+    expect(seen).toEqual([10 * GB, 13 * GB, 15 * GB]);
+    expect(last.book).toMatchObject({ limitBytes: 20 * GB, usedBytes: 15 * GB, reservedBytes: 2 * GB });
+  });
+
+  it('forgets what a node that stopped said once its lease ran out', async () => {
+    const dir = folder();
+    await new DiskLedger({ dir, now: () => AT }).pass('node-a', { ownBytes: 4 * GB }, stopAll);
+    const after = await new DiskLedger({ dir, now: later(31) }).pass('node-b', { ownBytes: 3 * GB }, stopAll);
+    expect(after.book.usedBytes).toBe(3 * GB);
+  });
+
+  it('keeps what stopped each weight for the next pass, so a held weight waits for the margin', async () => {
+    const dir = folder();
+    const first = await new DiskLedger({ dir, now: () => AT }).pass('node-a', { ownBytes: 21 * GB }, stopAll);
+    expect(first.admission.heavy.status).toBe('stopped');
+    expect((await new DiskLedger({ dir, now: () => AT }).read()).held).toEqual({ turn: [], light: [], heavy: ['budget_exhausted'] });
+    const held: string[][] = [];
+    await new DiskLedger({ dir, now: () => AT }).pass('node-a', { ownBytes: 19 * GB }, book => {
+      held.push(book.held.heavy!);
+      return stopAll(book);
+    });
+    expect(held).toEqual([['budget_exhausted']]);
   });
 });
