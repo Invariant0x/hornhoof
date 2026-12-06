@@ -69,6 +69,7 @@ export type KeeperOptions = {
   clientFor?: (settings: TunnelSettings, clientId: string, local: FrpcLocal) => Client;
   /* Where this machine's lease is held. Null: it holds none, and the app never leads on its word. */
   lease: LeaseStore | null;
+  renewTraceTerm?: number;
   now?: () => Clocks;
   pruneEveryMs?: number;
   /* How often it tells the other machines that keep data where it stands; each second unless a test says otherwise. */
@@ -458,6 +459,7 @@ export class Keeper {
       : null;
     this.holder = new LeaseHolder({
       lease: opts.lease, updaterBusy: () => updaterBusy(opts.config.controlDir), now: opts.now, pruneEveryMs: opts.pruneEveryMs, log: opts.log,
+      renewTraceTerm: opts.renewTraceTerm,
       sync: this.sync ?? undefined,
       onEnd: () => this.leaseEnded(),
       hold: () => this.hander?.holds() ?? false,
@@ -467,7 +469,7 @@ export class Keeper {
       proofs: this.leaseProofs && this.reentry
         ? {
             needed: () => this.neededNow,
-            proof: () => this.leaseProofs!.proof(),
+            proof: source => this.leaseProofs!.proof(source),
             /* By the term held, also where the lease no longer stands, so the log says what ended it. */
             ended: () => this.leaseProofs!.ended(this.holder.lastTerm()),
             entry: () => this.reentry!.entry(),
