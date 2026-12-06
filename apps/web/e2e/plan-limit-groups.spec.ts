@@ -334,7 +334,8 @@ async function openMapSupply(page: Page, lang: ShippedLanguage, width: number, m
     localStorage.setItem('hh-theme', 'egypt');
   }, lang);
   await page.clock.setFixedTime(NOW);
-  const sub = makePlan(NOW);
+  const raw = makePlan(NOW);
+  const sub = { ...raw, limitsUpdatedAt: raw.limitsUpdatedAt ?? null };
   const full = subscriptionFullness(sub, NOW);
   const baseWorld = createHornhoofLiveFixture();
   const worldState = {
