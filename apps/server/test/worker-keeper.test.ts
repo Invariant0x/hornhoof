@@ -15,7 +15,7 @@ import { CERT_FILE, type HeldCertificate } from '../src/modules/keeper/certifica
 import { machineKey, writePrivately } from '../src/modules/keeper/machine-keys.js';
 import { PIN_FILE, readPin } from '../src/modules/keeper/owner-pin.js';
 import { keyPrint } from '../src/modules/computer/owner-key.js';
-import { PEERS_FILE, TICKET_FILE, viewIn, type KeeperView } from '../src/modules/keeper/worker.js';
+import { confirmedSchema, PEERS_FILE, TICKET_FILE, viewIn, type KeeperView } from '../src/modules/keeper/worker.js';
 import type { WorkerView } from '../src/modules/network/join.js';
 import { WIPE_FILE, WIPED_FILE } from '../src/modules/keeper/uploads.js';
 import type { WorkerConfig } from '../src/modules/keeper/worker-config.js';
@@ -164,6 +164,21 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
       copy: { slot: null, leaderSize: null, migrations: null, old: null, upload: null, lastAttempt: null },
     });
     expect(viewIn('nothing')).toBeNull();
+  });
+
+  /* #2277: what one leader's view says of its schema is never the word of another. */
+  it("takes the leader's schema from a view only as the word of the leader it was asked of, while that one leads", () => {
+    const [first, second] = ['0b0f6c7e-3a43-4d0e-8a57-6f4f6f0a2b22', '6f0e2c1a-0d7b-4a53-9c58-2f1c7c0f6d11'];
+    const build = { version: '0.4.0', tag: 'v0.4.0', digest: `sha256:${'a'.repeat(64)}`, nodeDigest: 'sha256:node', updaterDigest: 'sha256:updater', commit: 'c0ffee' };
+    const answer = { build, go: null, copy: { slot: null, leaderSize: null, migrations: 179 } };
+    expect(confirmedSchema(answer, first, first)).toEqual({ from: first, migrations: 179, digest: build.digest });
+    /* Asked of one, answered once another leads, or asked with none in reach. */
+    expect(confirmedSchema(answer, first, second)).toBeNull();
+    expect(confirmedSchema(answer, undefined, first)).toBeNull();
+    expect(confirmedSchema(answer, first, undefined)).toBeNull();
+    /* A view that names no build, or no count, confirms nothing. */
+    expect(confirmedSchema({ ...answer, build: null }, first, first)).toBeNull();
+    expect(confirmedSchema({ build, copy: null }, first, first)).toBeNull();
   });
 
   it('says when it could not become a data machine', async () => {

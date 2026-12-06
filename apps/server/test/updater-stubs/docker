@@ -380,7 +380,15 @@ case "$1 $2" in
           *' run --rm --no-deps -T '*' migrate ')
             want=$(word HORNHOOF_UPLOAD_MIGRATIONS "$@")
             has=${STUB_BUILD_MIGRATIONS:-$want}
-            if [ "$has" = "$want" ] && [ -f "$(db_file hornhoof_handover)" ]; then
+            # STUB_HANDOVER_MIGRATE=foreign: the copy has a migration this build has not, so it waits and writes nothing;
+            # gone: the service does not run at all.
+            if [ "${STUB_HANDOVER_MIGRATE:-}" = foreign ]; then
+              echo "This machine's database has migrations this build does not have: it waits for an update that has them before it gives what it holds."
+              exit 3
+            elif [ "${STUB_HANDOVER_MIGRATE:-}" = gone ]; then
+              echo 'no such image' >&2
+              exit 1
+            elif [ "$has" = "$want" ] && [ -f "$(db_file hornhoof_handover)" ]; then
               printf '%s' "$want" > "$(db_file hornhoof_handover)"
               echo "The working copy is at the company server's schema: $want migrations."
             else

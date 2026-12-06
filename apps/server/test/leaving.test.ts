@@ -231,6 +231,36 @@ describe('the keeper of a machine that stops holding the data', () => {
     expect([s.uploads(), s.asked(), s.state.puts.map(put => put.id)]).toEqual([[`${again}.done`, `${again}.tar.gz`], null, [id, id, id, again, again]]);
   });
 
+  /* The head's rule on #2277: an updater of before, which packs at no schema, waits for its update with the reason said,
+     and is not asked to pack again and again. */
+  it('packs again only once at a schema while the updater says none, and then waits for its update', async () => {
+    const refused = () => ({ status: 422, body: Readable.from([JSON.stringify({ why: 'schema' })]) });
+    const s = stand();
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    const id = s.updater();
+    s.state.answer = refused();
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    /* Made again once; the updater says no schema again, and the leader cannot load that either. */
+    const again = s.updater();
+    s.state.answer = refused();
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    for (let looks = 0; looks < 3; looks++) {
+      s.later(RETRY_UPLOAD_MS);
+      s.state.answer = refused();
+      await s.leaving.step('waiting', undefined, SCHEMA);
+    }
+    expect([s.asked(), s.uploads()]).toEqual([null, [`${again}.done`, `${again}.tar.gz`]]);
+    expect(s.state.puts.map(put => put.id)).toEqual([id, again, again, again, again]);
+    expect(s.lines.filter(line => line.includes('updater packs nothing'))).toEqual([
+      "This machine's updater packs nothing at the company server's schema yet: it waits for its update before it packs what this machine holds again.",
+    ]);
+    /* At a schema the leader confirms anew, once more. */
+    const next: LeaderSchema = { migrations: 180, digest: `sha256:${'b'.repeat(64)}` };
+    await s.leaving.step('waiting', undefined, next);
+    expect(request(s)).toEqual({ id: s.asked(), migrations: 180, digest: next.digest });
+  });
+
   it('asks again for an upload the updater could not make', async () => {
     const s = stand();
     await s.leaving.step('waiting', undefined, SCHEMA);

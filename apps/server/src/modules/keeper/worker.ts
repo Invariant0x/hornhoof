@@ -191,6 +191,13 @@ function schemaIn(answer: unknown): { migrations: number; digest: string } | nul
   const migrations = viewIn(answer)?.copy?.migrations;
   return build && typeof migrations === 'number' ? { migrations, digest: build.digest } : null;
 }
+
+/* What one view confirms of the leader's schema, as the word of the leader it was asked of: none when another leads by
+   the time it answers, or none did when it was asked, as whose word it is cannot be told then. */
+export function confirmedSchema(answer: unknown, asked: string | undefined, leading: string | undefined): { from: string; migrations: number; digest: string } | null {
+  const said = schemaIn(answer);
+  return said && asked !== undefined && asked === leading ? { from: asked, ...said } : null;
+}
 const SignedShape = z.object({ payload: z.string(), signature: z.string() });
 const Renewed = z.object({ authorityPem: z.string(), role: z.enum(MACHINE_ROLES), certPem: z.string().nullable(), until: z.string().nullable(), view: z.unknown() });
 
@@ -423,6 +430,11 @@ export class WorkerKeeper {
 
   private leader(): ReturnType<PeerSessions['leader']> {
     return this.disconnected ? null : (this.sessions?.leader() ?? null);
+  }
+
+  /* The machine that leads now, by its row's id; none while none is in reach. */
+  private leaderMachine(): string | undefined {
+    return this.leader()?.machine;
   }
 
   private own(): string[] {
@@ -745,27 +757,23 @@ export class WorkerKeeper {
 
   private async readView(): Promise<void> {
     try {
+      /* Whose view it is: the leader it was asked of, which has to lead still once it answers. */
+      const asked = this.leaderMachine();
       const res = await this.askLeader('GET', '/api/network/peers');
-      if (res?.ok) this.takeView(res.json());
+      if (res?.ok) this.takeView(res.json(), asked);
       else if (res && !this.disconnected) throw new Error(`the company server answered ${res.status}`);
     } catch (err) {
       if (!this.stopped) this.sayHourly('view', `Could not read the network's state from the company server: ${reasonOf(err)}`);
     }
   }
 
-  /* What one view of the leader in reach confirms of its schema, as that leader's. */
-  private confirm(answer: unknown): void {
-    const said = schemaIn(answer);
-    const from = this.leader()?.machine;
-    this.confirmed = said && from ? { from, ...said } : null;
-  }
-
-  /* The leader's view, which alone also says what build the server runs and whether this machine may install it now. */
-  private takeView(answer: unknown): void {
+  /* The leader's view, which alone also says what build the server runs and whether this machine may install it now.
+     asked: the leader it was asked of. */
+  private takeView(answer: unknown, asked: string | undefined): void {
     this.mergeView(answer);
     const follow = Follow.safeParse(answer);
     if (follow.success) this.following.heard(follow.data.build, follow.data.go);
-    this.confirm(answer);
+    this.confirmed = confirmedSchema(answer, asked, this.leaderMachine());
     if (this.view) this.opts.onView?.(this.view);
     if ((this.opts.role ?? 'worker') === 'worker') void this.become();
     /* A keeper that keeps a copy needs the certificate that says so: with a worker's, no data machine opens its

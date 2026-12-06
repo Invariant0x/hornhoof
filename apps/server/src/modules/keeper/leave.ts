@@ -94,6 +94,8 @@ export class Leaving {
   private failedAt: number | null = null;
   /* The uploads the leader could not load for their schema. */
   private readonly unloaded = new Set<string>();
+  /* The schema an upload that said none was last made again at. */
+  private remadeAt: string | null = null;
 
   constructor(private readonly opts: LeavingOptions) {}
 
@@ -181,7 +183,19 @@ export class Leaving {
     } catch {
       return false;
     }
-    return said === '' ? this.unloaded.has(id) : said !== schemaWord(schema);
+    if (said !== '') return said !== schemaWord(schema);
+    return this.unloaded.has(id) && this.remakeOnce(schemaWord(schema));
+  }
+
+  /* An upload that says no schema is made again once at each schema the leader confirms: an updater of before, that
+     packs at none, makes the same again, and the machine then waits for that updater's update, packing nothing more. */
+  private remakeOnce(word: string): boolean {
+    if (this.remadeAt !== word) {
+      this.remadeAt = word;
+      return true;
+    }
+    this.sayOnce(`no schema ${word}`, "This machine's updater packs nothing at the company server's schema yet: it waits for its update before it packs what this machine holds again.");
+    return false;
   }
 
   /* The same upload is offered until the leader's view says it has it: a leader that took it and could not load it

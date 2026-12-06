@@ -317,12 +317,14 @@ copy_database() {
 # brought there by the migrate service of this build, which runs on it alone and only when this build's migrations and
 # the copy's history are the company server's. UPLOAD_WHY says why not.
 handover_copy() {
-  local db=$1 want=$2 said
+  local db=$1 want=$2 said ran=0
   UPLOAD_WHY="The working copy of this machine's database could not be made."
   copy_database "$db" hornhoof || return 1
   UPLOAD_WHY="This machine's database could not be brought to the company server's schema."
-  said=$(compose run --rm --no-deps -T -e "HORNHOOF_UPLOAD_MIGRATIONS=$want" migrate 2> /dev/null | tail -n 1 | tr -cd '[:print:]' | cut -c 1-300) || true
-  [ "$(migrations_in "$db" "$HANDOVER_DB" || true)" != "$want" ] || return 0
+  # The service's own answer decides, and the count only after it: one that waits for its update (3), or did not run,
+  # writes nothing, and a copy that has as many migrations already is not of the company server's schema for that.
+  said=$(compose run --rm --no-deps -T -e "HORNHOOF_UPLOAD_MIGRATIONS=$want" migrate 2> /dev/null | tail -n 1 | tr -cd '[:print:]' | cut -c 1-300) || ran=$?
+  [ "$ran" -ne 0 ] || [ "$(migrations_in "$db" "$HANDOVER_DB" || true)" != "$want" ] || return 0
   [ -z "$said" ] || UPLOAD_WHY=$said
   return 1
 }

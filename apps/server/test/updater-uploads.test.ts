@@ -165,6 +165,27 @@ describe('the updater and what a machine held when it stopped holding the data',
     }
   });
 
+  /* The count alone is no answer: a copy that has as many migrations as the company server may still not be of its
+     schema, and only this build's migrate service says it is. */
+  it("packs nothing, and says why, when this build's migrate service refuses the working copy or does not run, though the copy counts the company server's migrations", async () => {
+    const cases = [
+      { mode: 'foreign', said: "This machine's database has migrations this build does not have: it waits for an update that has them before it gives what it holds." },
+      { mode: 'gone', said: "This machine's database could not be brought to the company server's schema." },
+    ];
+    for (const c of cases) {
+      const s = stand(COPY_ENV);
+      writeFileSync(join(s.dir, 'migrations'), '23');
+      const id = randomUUID();
+      handOver(s, id);
+      const r = await runOnce(s, null, { ...COPY, STUB_HANDOVER_MIGRATE: c.mode });
+      expect(listed(s, 'uploads'), c.mode).toEqual([`${id}.failed`]);
+      expect(readFileSync(join(s.control, 'uploads', `${id}.failed`), 'utf8').trim(), c.mode).toBe(c.said);
+      expect(r.calls.some(call => call.includes(' TO STDOUT ')), c.mode).toBe(false);
+      expect(readFileSync(join(s.dir, 'migrations'), 'utf8'), c.mode).toBe('23');
+      expect(existsSync(join(s.dir, 'db-hornhoof_handover')), c.mode).toBe(false);
+    }
+  });
+
   it('loads an upload as data alone', async () => {
     const s = stand();
     const id = randomUUID();
