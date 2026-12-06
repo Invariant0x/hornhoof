@@ -9,35 +9,24 @@ const GB = 1_000_000_000;
 const gb = (n: number) => Math.round(n * GB);
 
 function measure(scope: 'host' | 'dockerVm', total: number | null, free: number | null, over: Partial<DiskMeasureView> = {}): DiskMeasureView {
-  if (total === null || free === null) {
-    return {
-      scope,
-      source: scope === 'host' ? 'hostMount' : 'node',
-      state: 'unavailable',
-      totalBytes: null,
-      freeBytes: null,
-      measuredAt: null,
-      validUntil: null,
-      why: 'Mount the installation folder read-only with install.sh.',
-      ...over,
-    };
-  }
+  const source = scope === 'host' ? 'hostMount' : 'node';
+  const missing = total === null || free === null;
   return {
     scope,
-    source: scope === 'host' ? 'hostMount' : 'node',
-    state: 'measured',
-    totalBytes: total,
-    freeBytes: free,
-    measuredAt: '2026-12-06T16:30:00.000Z',
-    validUntil: '2026-12-06T16:45:00.000Z',
-    why: null,
+    source,
+    state: missing ? 'unavailable' : 'measured',
+    totalBytes: missing ? null : total,
+    freeBytes: missing ? null : free,
+    measuredAt: missing ? null : '2026-12-06T16:30:00.000Z',
+    validUntil: missing ? null : '2026-12-06T16:45:00.000Z',
+    why: missing ? 'Mount the installation folder read-only with install.sh.' : null,
     ...over,
   };
 }
 
 function admission(reasons: DiskReasonView[]): DiskAdmissionView {
-  const status = reasons.some(r => r.effect === 'stop') ? 'stopped' : reasons.length > 0 ? 'warning' : 'allowed';
-  return { status, reasons };
+  if (reasons.some(r => r.effect === 'stop')) return { status: 'stopped', reasons };
+  return { status: reasons.length > 0 ? 'warning' : 'allowed', reasons };
 }
 
 function allWeights(reasons: DiskReasonView[]) {
@@ -654,5 +643,56 @@ describe('MachineDiskResources (#2375)', () => {
     expect(preview).toHaveTextContent(/2\s*GB/);
     fireEvent.click(within(preview).getByRole('button', { name: 'Run cleanup' }));
     expect(await screen.findByRole('dialog', { name: 'Cleanup report' })).toBeInTheDocument();
+  });
+
+  it('traps Tab and Shift+Tab inside cleanup preview, closes on Escape and backdrop click, and labels company IDs without names', async () => {
+    const disk = baseDisk({
+      budget: {
+        ...baseDisk().budget,
+        byCompany: [
+          { companyId: ME.company.id, kind: 'worktree', bytes: gb(3) },
+          { companyId: 'c-other', kind: 'cache', bytes: gb(2) },
+          { kind: 'log', bytes: gb(1) },
+        ],
+      },
+    });
+    mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': [200, { machines: [machineWithDisk(disk)], builtin: null }],
+      'POST /api/machines/m1/disk-cleanup/preview': [
+        200,
+        { plan: { expectedBytes: gb(1), take: [{ id: 'c1', kind: 'cache', bytes: gb(1) }], skips: [] } },
+      ],
+    });
+
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    const usage = region(card, 'Hornhoof usage');
+    expect(usage).toHaveTextContent(ME.company.name);
+    expect(usage).toHaveTextContent('Other company');
+    expect(usage).toHaveTextContent('This company');
+
+    const previewBtn = within(region(card, 'Cleanup')).getByRole('button', { name: 'Preview cleanup' });
+    previewBtn.focus();
+    fireEvent.click(previewBtn);
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'Cleanup preview' });
+    const [runBtn, cancelBtn] = within(dialog).getAllByRole('button');
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(document.activeElement).toBe(runBtn);
+
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(previewBtn);
+
+    fireEvent.click(previewBtn);
+    const reopened = await screen.findByRole('alertdialog', { name: 'Cleanup preview' });
+    fireEvent.pointerDown(reopened.parentElement!);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

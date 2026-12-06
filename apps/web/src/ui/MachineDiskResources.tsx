@@ -3,6 +3,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -15,7 +16,7 @@ import { ApiFailure, api } from '../api';
 import { errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import type { MachineRow } from '../screens/machine-rows';
 import type {
-  CleanupPlanItem,
+  CleanupPlannedItem,
   CleanupPlanView,
   CleanupReleasedItem,
   CleanupResultView,
@@ -277,7 +278,7 @@ function measureFreeNode(w: DiskWords, language: Language, m: DiskMeasureView): 
 
 function useFocusAfterBusy(busy: boolean, targetRef: RefObject<HTMLButtonElement | null>): () => void {
   const restore = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (busy || !restore.current) return;
     restore.current = false;
     targetRef.current?.focus();
@@ -725,7 +726,7 @@ function FileAreasBlock({ w, language, areas }: { w: DiskWords; language: Langua
   );
 }
 
-function cleanupEntryLabel(entry: CleanupPlanItem | CleanupReleasedItem, kinds: Record<string, string>): string {
+function cleanupEntryLabel(entry: CleanupPlannedItem | CleanupReleasedItem, kinds: Record<string, string>): string {
   if (entry.label) return entry.label;
   const mapped = entry.kind ? kinds[entry.kind] : undefined;
   return mapped ?? entry.id;
@@ -784,17 +785,18 @@ function SkipSection({ heading, w, language, skips }: { heading: string; w: Disk
   );
 }
 
-function wrapTabFocus(e: ReactKeyboardEvent<HTMLDivElement>, first: HTMLElement, last: HTMLElement) {
-  const target = !e.shiftKey && document.activeElement === last ? first : e.shiftKey && document.activeElement === first ? last : null;
-  if (!target) return;
-  e.preventDefault();
-  target.focus();
+function wrappedFocusTarget(shiftKey: boolean, first: HTMLElement, last: HTMLElement): HTMLElement | null {
+  if (shiftKey) return document.activeElement === first ? last : null;
+  return document.activeElement === last ? first : null;
 }
 
 function trapDialogTab(e: ReactKeyboardEvent<HTMLDivElement>, box: HTMLDivElement | null) {
   if (e.key !== 'Tab' || !box) return;
   const buttons = [...box.querySelectorAll<HTMLElement>('button:not(:disabled)')];
-  if (buttons.length) wrapTabFocus(e, buttons[0]!, buttons[buttons.length - 1]!);
+  const target = buttons.length ? wrappedFocusTarget(e.shiftKey, buttons[0]!, buttons[buttons.length - 1]!) : null;
+  if (!target) return;
+  e.preventDefault();
+  target.focus();
 }
 
 function CleanupFactsList({
@@ -945,7 +947,7 @@ function useCleanupDialogFocus(
   cancelRef: RefObject<HTMLButtonElement | null>,
   reportTitleRef: RefObject<HTMLHeadingElement | null>,
 ) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const target = mode === 'preview' ? cancelRef.current : reportTitleRef.current;
     target?.focus();
   }, [mode, stale, cancelRef, reportTitleRef]);
