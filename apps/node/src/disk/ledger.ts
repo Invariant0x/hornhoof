@@ -1,33 +1,200 @@
-import type { Admission, DiskWeight } from '@hornhoof/protocol';
+import { randomUUID } from 'node:crypto';
+import { closeSync, constants, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
+import { basename, join } from 'node:path';
+import { DISK_BUDGETS, type Admission, type DiskWeight } from '@hornhoof/protocol';
+import { z } from 'zod';
 
+/* The machine's one book of disk allocations (#2374), in the hornhoof-disk volume every node and updater of every
+   installation on the machine mounts: what was let in and not written yet, under a lease, the budget the owner chose, and
+   what stopped the last write of each weight. */
 export const DISK_LEDGER_FILE = 'disk-ledger.json';
+/* How long a write let in counts before it must be renewed: a node that stopped or restarted holds no bytes for longer. */
+export const DISK_LEASE_MS = 30 * 60_000;
+/* A lock older than this was left by a process that stopped inside the few milliseconds it holds one. */
+const STALE_LOCK_MS = 30_000;
+const WAIT_MS = 10_000;
+const STEP_MS = 5;
 
-export type LedgerEntry = { id: string; installation: string; companyId: string | null; kind: string; bytes: number; weight: DiskWeight; at: string; leaseUntil: string };
-export type LedgerState = { limitBytes: number; hostReserveBytes: number | null; entries: LedgerEntry[]; held: Record<DiskWeight, string[]> };
+const Bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const Weight = z.enum(['turn', 'light', 'heavy']);
+const Codes = z.array(z.string().max(40)).max(10);
+const Entry = z.object({
+  id: z.string().min(1).max(64),
+  installation: z.string().min(1).max(128),
+  companyId: z.string().max(64).nullable(),
+  kind: z.string().min(1).max(64),
+  bytes: Bytes,
+  weight: Weight,
+  at: z.iso.datetime(),
+  leaseUntil: z.iso.datetime(),
+});
+const State = z.object({
+  limitBytes: Bytes.refine(bytes => (DISK_BUDGETS as readonly number[]).includes(bytes)),
+  hostReserveBytes: Bytes.nullable(),
+  entries: z.array(Entry).max(10_000),
+  held: z.object({ turn: Codes, light: Codes, heavy: Codes }),
+});
+
+export type LedgerEntry = z.infer<typeof Entry>;
+export type LedgerState = z.infer<typeof State>;
+/* What admission is asked with: the budget, the reserve the owner set (null: worked out from the host), what is let in and
+   not written yet, and what stopped the last write of the same weight. */
 export type Book = { limitBytes: number; hostReserveBytes: number | null; reservedBytes: number; held: string[] };
 export type Ask = Omit<LedgerEntry, 'id' | 'at' | 'leaseUntil'>;
 type Options = { dir: string; now?: () => Date; leaseMs?: number; staleLockMs?: number; waitMs?: number; log?: (line: string) => void };
+type Step<T> = { next?: LedgerState; result: T };
 
+const empty = (): LedgerState => ({ limitBytes: DISK_BUDGETS[1], hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] } });
+const codeOf = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
+const pause = () => new Promise<void>(resolve => setTimeout(resolve, STEP_MS));
+
+/* One book for every installation: each change happens under a lock file only one process can make (O_EXCL), and the
+   book is written whole to a new file that takes its place, so a process that stops leaves the old book or the new one. */
 export class DiskLedger {
-  constructor(private readonly options: Options) {}
+  private readonly file: string;
+  private readonly lock: string;
 
+  constructor(private readonly options: Options) {
+    this.file = join(options.dir, DISK_LEDGER_FILE);
+    this.lock = `${this.file}.lock`;
+  }
+
+  /* The book as it stands, without what a lease no longer holds. */
   read(): Promise<LedgerState> {
-    throw new Error(`Not written yet: ${this.options.dir}`);
+    return this.locked(state => ({ result: state }));
   }
 
-  allocate(_ask: Ask, _admit: (book: Book, bytes: number) => Admission | Promise<Admission>): Promise<{ id: string | null; admission: Admission }> {
-    throw new Error('Not written yet.');
+  /* Lets a write in when admission does, given what is let in already, and keeps it under a lease; what stopped it, or
+     nothing once it goes, is kept for the next write of its weight. */
+  allocate(ask: Ask, admit: (book: Book, bytes: number) => Admission | Promise<Admission>): Promise<{ id: string | null; admission: Admission }> {
+    return this.locked(async state => {
+      const reservedBytes = state.entries.reduce((sum, entry) => sum + entry.bytes, 0);
+      const admission = await admit({ limitBytes: state.limitBytes, hostReserveBytes: state.hostReserveBytes, reservedBytes, held: state.held[ask.weight] }, ask.bytes);
+      const stopped = admission.status === 'stopped';
+      const held = { ...state.held, [ask.weight]: stopped ? admission.reasons.filter(r => r.effect === 'stop').map(r => r.code) : [] };
+      if (stopped) return { next: { ...state, held }, result: { id: null, admission } };
+      const now = this.now();
+      const entry: LedgerEntry = { ...ask, id: randomUUID(), at: now.toISOString(), leaseUntil: this.leaseFrom(now) };
+      return { next: { ...state, held, entries: [...state.entries, entry] }, result: { id: entry.id, admission } };
+    });
   }
 
-  release(_id: string): Promise<void> {
-    throw new Error('Not written yet.');
+  /* The write was done or given up: what it takes now shows in the next measure. */
+  release(id: string): Promise<void> {
+    return this.locked(state => ({ next: { ...state, entries: state.entries.filter(entry => entry.id !== id) }, result: undefined }));
   }
 
-  renew(_id: string): Promise<boolean> {
-    throw new Error('Not written yet.');
+  /* A write still going keeps its bytes for another lease; false once the lease ran out or it was let go. */
+  renew(id: string): Promise<boolean> {
+    return this.locked(state => {
+      if (!state.entries.some(entry => entry.id === id)) return { result: false };
+      const leaseUntil = this.leaseFrom(this.now());
+      return { next: { ...state, entries: state.entries.map(entry => (entry.id === id ? { ...entry, leaseUntil } : entry)) }, result: true };
+    });
   }
 
-  setBudget(_limitBytes: number, _hostReserveBytes: number | null): Promise<void> {
-    throw new Error('Not written yet.');
+  /* The owner's choice for the whole machine, which every installation reads from here. */
+  async setBudget(limitBytes: number, hostReserveBytes: number | null): Promise<void> {
+    if (!(DISK_BUDGETS as readonly number[]).includes(limitBytes)) throw new Error('A disk budget is 10 or 20 GB.');
+    if (hostReserveBytes !== null && !Bytes.safeParse(hostReserveBytes).success) throw new Error('A host reserve is a whole number of bytes.');
+    await this.locked(state => ({ next: { ...state, limitBytes, hostReserveBytes }, result: undefined }));
+  }
+
+  private now(): Date {
+    return (this.options.now ?? (() => new Date()))();
+  }
+
+  private leaseFrom(now: Date): string {
+    return new Date(now.getTime() + (this.options.leaseMs ?? DISK_LEASE_MS)).toISOString();
+  }
+
+  private async locked<T>(step: (state: LedgerState) => Step<T> | Promise<Step<T>>): Promise<T> {
+    await this.takeLock();
+    try {
+      const { next, result } = await step(this.load());
+      if (next) this.save(next);
+      return result;
+    } finally {
+      try {
+        unlinkSync(this.lock);
+      } catch (err) {
+        if (codeOf(err) !== 'ENOENT') throw err;
+      }
+    }
+  }
+
+  private load(): LedgerState {
+    let text: string;
+    try {
+      text = readFileSync(this.file, 'utf8');
+    } catch (err) {
+      if (codeOf(err) === 'ENOENT') return empty();
+      throw err;
+    }
+    let parsed: ReturnType<typeof State.safeParse> | null = null;
+    try {
+      parsed = State.safeParse(JSON.parse(text));
+    } catch {
+      parsed = null;
+    }
+    if (!parsed?.success) {
+      const aside = `${this.file}.broken-${Date.now()}`;
+      renameSync(this.file, aside);
+      this.options.log?.(`The disk book could not be read; it starts again with nothing let in, and the broken one stays as ${basename(aside)}.`);
+      return empty();
+    }
+    const now = this.now().getTime();
+    return { ...parsed.data, entries: parsed.data.entries.filter(entry => Date.parse(entry.leaseUntil) > now) };
+  }
+
+  private save(state: LedgerState): void {
+    const next = `${this.file}.${randomUUID()}.next`;
+    writeFileSync(next, JSON.stringify(state), { mode: 0o600 });
+    renameSync(next, this.file);
+  }
+
+  private async takeLock(): Promise<void> {
+    const deadline = Date.now() + (this.options.waitMs ?? WAIT_MS);
+    for (;;) {
+      try {
+        const fd = openSync(this.lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        writeSync(fd, new Date().toISOString());
+        closeSync(fd);
+        return;
+      } catch (err) {
+        if (codeOf(err) !== 'EEXIST') throw err;
+      }
+      if (this.dropStaleLock()) continue;
+      if (Date.now() >= deadline) throw new Error('The disk book is locked by another installation or node for too long.');
+      await pause();
+    }
+  }
+
+  /* Moves a stale lock aside and removes it; should another process have put a fresh lock in its place meanwhile, that one
+     goes back. Whether the lock is gone now. */
+  private dropStaleLock(): boolean {
+    let judged: Stats;
+    try {
+      judged = statSync(this.lock);
+    } catch (err) {
+      return codeOf(err) === 'ENOENT';
+    }
+    if (Date.now() - judged.mtimeMs <= (this.options.staleLockMs ?? STALE_LOCK_MS)) return false;
+    const aside = `${this.lock}.${randomUUID()}`;
+    try {
+      renameSync(this.lock, aside);
+    } catch (err) {
+      return codeOf(err) === 'ENOENT';
+    }
+    if (statSync(aside).ino !== judged.ino) {
+      try {
+        linkSync(aside, this.lock);
+      } catch {
+        /* Yet another process locked the book: its lock stands. */
+      }
+    }
+    unlinkSync(aside);
+    this.options.log?.('A lock of the disk book that a stopped process left was taken over.');
+    return true;
   }
 }
