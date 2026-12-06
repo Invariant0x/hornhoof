@@ -154,6 +154,7 @@ describe('keeper renewal trace', () => {
     expect(await s.events()).toMatchObject([{ decision: 'fence', reason: 'another_leader' }]);
     expect(s.holder.term()).toBeNull();
     expect(s.statements.filter(q => q.startsWith(update))).toEqual([]);
+    expect(s.lines.filter(line => line.startsWith(prefix)).join('\n')).not.toContain('fixture leads');
   });
 
   it('records a missing proof as a skip with no UPDATE, and still fences the expired lease', async () => {
@@ -190,6 +191,10 @@ describe('keeper renewal trace', () => {
     expect(events.every(e => e.attempt_id === events[0]!.attempt_id && e.keeper_run_id === events[0]!.keeper_run_id)).toBe(true);
     expect(events[0]!.keeper_run_id).toEqual(expect.any(String));
     expect(s.holder.standing()).toEqual({ term, kind: 'normal', until: s.state.proof!.wall + 10000 });
+    const traced = s.lines.filter(line => line.startsWith(prefix)).join('\n');
+    for (const leak of ['UPDATE', 'net_local', 'fixture.invalid', 'postgres:', new Date(s.state.proof!.wall + 10000).toISOString()]) {
+      expect(traced).not.toContain(leak);
+    }
   });
 
   it('keeps the DB outcome unknown at a timeout and correlates a later driver acknowledgement without renewing the holder', async () => {
