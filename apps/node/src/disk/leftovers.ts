@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, readdir, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { folderBytes } from './clean.js';
+import { DU_TIMEOUT_MS, folderBytes } from './clean.js';
 
 /* The test helpers of this repository make folders in the machine's temporary folder: the database a run starts from, the
    installs a migration test replays, and the copies of migrations. Their runs remove them as they end. A run that is killed
@@ -23,13 +23,19 @@ export const REMOVE_TIMEOUT_MS = 5 * 60_000;
 /* How long one look at the processes may take. One that takes longer counts as a look that could not read them, and so does
    one that starts while a read of an earlier look never came back: nothing goes. */
 export const LOOK_MS = 30_000;
-/* How long one cleaning may go on: no folder starts going after it, and the measure and removal of each end by then. */
+/* How long one cleaning, or one measure of the folders, may go on: no folder starts going or being counted after it, and the
+   count and removal of each end by then. */
 export const CLEAN_MS = 5 * 60_000;
+/* How many of the entries named as the helpers name their folders one pass looks at. A user may make any number of them: a
+   pass reads, counts and judges no more than these, and so ends in its time however many there are. */
+export const LEFTOVER_MOST = 1000;
 
 /* The user and group a folder is removed as. */
 export type Rights = { uid: number; gid: number };
 /* Removes a folder as the user who owns it, within timeoutMs; whether it all went. */
 export type Remover = (path: string, as: Rights, timeoutMs: number) => Promise<boolean>;
+/* What a folder takes, in bytes, counted within timeoutMs. */
+export type Measure = (path: string, timeoutMs: number) => Promise<number>;
 
 type Options = {
   tmp: string;
@@ -41,8 +47,10 @@ type Options = {
   proc?: string;
   now?: () => number;
   remove?: Remover;
+  measure?: Measure;
   lookMs?: number;
   cleanMs?: number;
+  most?: number;
 };
 
 export type Leftovers = { size(): Promise<number>; clean(): Promise<number> };
@@ -213,12 +221,20 @@ function alive(owner: Owner, seen: Seen, real: boolean): boolean {
   try { process.kill(owner.pid, 0); return true; } catch (error) { return failed(error) === 'EPERM'; }
 }
 
-/* The folders of the helpers in the temporary folder, as they are now. */
-async function found({ tmp, owners, now = Date.now }: Options): Promise<Found[]> {
+/* The folders of the helpers in the temporary folder, as they are now: of the entries named as they name them, no more than a
+   pass looks at, read one at a time. */
+async function found({ tmp, owners, now = Date.now, most = LEFTOVER_MOST }: Options): Promise<Found[]> {
   const list: Found[] = [];
-  for (const name of (await readdir(tmp).catch(() => [] as string[])).filter(entry => NAME.test(entry))) {
-    const path = join(tmp, name), info = await lstat(path).catch(() => null);
-    if (info?.isDirectory() && owners.includes(info.uid)) list.push({ path, name, ageMs: now() - info.mtimeMs, dev: info.dev, ino: info.ino, uid: info.uid, gid: info.gid });
+  let looked = 0;
+  try {
+    for await (const entry of await opendir(tmp)) {
+      if (!NAME.test(entry.name)) continue;
+      if (looked++ >= most) break;
+      const path = join(tmp, entry.name), info = await lstat(path).catch(() => null);
+      if (info?.isDirectory() && owners.includes(info.uid)) list.push({ path, name: entry.name, ageMs: now() - info.mtimeMs, dev: info.dev, ino: info.ino, uid: info.uid, gid: info.gid });
+    }
+  } catch {
+    /* A temporary folder that is not there or cannot be read further has what was read of it. */
   }
   return list;
 }
@@ -278,30 +294,38 @@ export const removeAs = (path: string, as: Rights, timeoutMs = REMOVE_TIMEOUT_MS
 
 /* The folder is still the one that was judged, not taken again by another name since; then it goes, as its owner, and its
    bytes are freed. Its measure and its removal end by the time given. */
-async function remove(one: Found, removal: Remover, until: number, now: () => number): Promise<number> {
+async function remove(one: Found, removal: Remover, measure: Measure, until: number, now: () => number): Promise<number> {
   const again = await lstat(one.path).catch(() => null);
   if (!again?.isDirectory() || again.dev !== one.dev || again.ino !== one.ino || again.uid !== one.uid) return 0;
   const left = () => Math.min(REMOVE_TIMEOUT_MS, until - now());
-  const bytes = await folderBytes(one.path, Math.max(1, left())).catch(() => 0);
+  const bytes = await measure(one.path, Math.max(1, left())).catch(() => 0);
   if (left() <= 0) return 0;
   return (await removal(one.path, { uid: again.uid, gid: again.gid }, left()).catch(() => false)) ? bytes : 0;
 }
 
 /* The folders the test helpers leave in the temporary folder: what nothing owns or holds any more goes. */
 export function testLeftovers(options: Options): Leftovers {
+  const { now = Date.now, measure = folderBytes } = options;
   return {
+    /* A measure has its time as a cleaning has, so that it ends however many folders a user leaves and however long each
+       takes to count. */
     async size() {
+      const until = now() + (options.cleanMs ?? CLEAN_MS);
       let bytes = 0;
-      for (const one of await found(options)) bytes += await folderBytes(one.path).catch(() => 0);
+      for (const one of await found(options)) {
+        const left = Math.min(DU_TIMEOUT_MS, until - now());
+        if (left <= 0) break;
+        bytes += await measure(one.path, left).catch(() => 0);
+      }
       return bytes;
     },
     /* A cleaning has its time, so that a pass ends however many folders a user leaves and however long they take to go. */
     async clean() {
-      const { now = Date.now } = options, until = now() + (options.cleanMs ?? CLEAN_MS);
+      const until = now() + (options.cleanMs ?? CLEAN_MS);
       let freed = 0;
       for (const one of await doomed(options, await found(options))) {
         if (until - now() <= 0) break;
-        freed += await remove(one, options.remove ?? removeAs, until, now);
+        freed += await remove(one, options.remove ?? removeAs, measure, until, now);
       }
       return freed;
     },

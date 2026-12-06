@@ -84,4 +84,14 @@ describe('which commands are light checks', () => {
   ])('heavy: %s', (...command) => {
     expect(lightCheck(command)).toBe(false);
   });
+
+  /* The node judges a command as it takes it, before anything else of it goes on: an agent's words, however they are made,
+     cost it no more than reading them once. */
+  it('judges words made to make a test file name slow, as long as an agent may send, in a moment', () => {
+    const words = ['_test.py::', '.test.ts::', '/test_a.py::'].map(piece => piece.repeat(Math.floor(100_000 / piece.length) - 1) + '\n');
+    const command = ['vitest', ...Array.from({ length: 8 }, (_, i) => words[i % words.length]!)];
+    const started = performance.now();
+    lightCheck(command);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });

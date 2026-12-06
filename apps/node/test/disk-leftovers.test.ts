@@ -401,6 +401,29 @@ describe('a look at processes that hold much or do not answer', () => {
     expect(limits).toEqual([5, 4, 3, 2, 1].map(minutes => minutes * MINUTE));
   });
 
+  it('measures no folder once a measure had its time, and gives each count of one no more than the time left', async () => {
+    processes({ pid: 10 });
+    for (let i = 0; i < 10; i++) folder(`hh-test-db-Mea${String(i).padStart(3, '0')}`, HOUR);
+    let now = clock;
+    const limits: number[] = [];
+    const leftovers = testLeftovers({ tmp, owners: [uid], checking: () => false, proc, now: () => now, cleanMs: 5 * MINUTE,
+      measure: async (_path, ms) => { limits.push(ms); now += MINUTE; return 1; } });
+    expect(await leftovers.size()).toBe(5);
+    expect(limits).toEqual([5, 4, 3, 2, 1].map(minutes => minutes * MINUTE));
+  });
+
+  it('looks at no more of the folders named as the helpers name theirs than it may in one pass, however many a user makes', async () => {
+    processes({ pid: 10 });
+    for (let i = 0; i < 6; i++) folder(`hh-test-db-Cap${String(i).padStart(3, '0')}`, HOUR);
+    const measured: string[] = [], removed: string[] = [];
+    const leftovers = testLeftovers({ tmp, owners: [uid], checking: () => false, proc, now: () => clock, most: 4,
+      measure: async path => { measured.push(path); return 1; }, remove: async path => { removed.push(path); return true; } });
+    expect(await leftovers.size()).toBe(4);
+    expect(measured).toHaveLength(4);
+    expect(await leftovers.clean()).toBe(4);
+    expect(removed).toHaveLength(4);
+  });
+
   it('kills a removal its owner stopped once its time is over, and counts it as failed', async () => {
     const started = Date.now();
     expect(await runAs('sh', ['-c', 'kill -STOP $$; exit 0'], { uid, gid: process.getgid?.() ?? 0 }, 300)).toBe(false);

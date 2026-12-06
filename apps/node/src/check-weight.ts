@@ -9,8 +9,9 @@ import { LIGHT_CHECK_TOOLS } from './command-guard.js';
 
 const TESTS = new Set(['vitest', 'jest', 'pytest']);
 const LIGHT = new Set([...LIGHT_CHECK_TOOLS, ...TESTS]);
-/* A test file as a runner is given it: a.test.ts, b.spec.jsx, test_c.py or d_test.py, also with the case after ::. */
-const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[^/]*\.py|_test\.py)(?:::.*)?$/;
+/* A test file as a runner is given it: a.test.ts, b.spec.jsx, test_c.py or d_test.py, also with the case after ::, whatever
+   that holds. The case runs to the end of the word, line breaks too, so a word is read once however an agent makes it. */
+const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[^/]*\.py|_test\.py)(?:::.*)?$/s;
 /* Coverage, as vitest, jest and pytest are asked for it: it writes data of every file a test reaches. */
 const COVERAGE = /^--(?:coverage|cov|collect-?coverage)(?:$|[.=-])/i;
 /* crapper runs the tests with coverage itself unless it reads what a test run already wrote or a saved report. */
