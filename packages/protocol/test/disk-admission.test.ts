@@ -123,8 +123,8 @@ describe('a host or Docker disk that could not be measured', () => {
 
 describe('turns, short checks and heavy work', () => {
   const full = { limitBytes: 10 * GB, usedBytes: 10.5 * GB, reservedBytes: 0 };
-  const lowVm = measured('dockerVm', 'node', { total: 960 * GB, free: 90 * GB }, AT);
-  const shortHost = measured('host', 'hostMount', { total: 500 * GB, free: 10 * GB }, AT);
+  const lowVm = () => measured('dockerVm', 'node', { total: 960 * GB, free: 90 * GB }, AT);
+  const shortHost = () => measured('host', 'hostMount', { total: 500 * GB, free: 10 * GB }, AT);
   const effects = (over: Partial<AdmitInput>) => (['turn', 'light', 'heavy'] as const).map(weight => admitWrite(roomy({ ...over, request: { bytes: 0, weight } })).status);
 
   it('lets turns and short checks go over the budget with a warning, and stops heavy work', () => {
@@ -135,11 +135,11 @@ describe('turns, short checks and heavy work', () => {
   });
 
   it("keeps the node's rule for a short Docker disk: turns go on, checks and builds wait", () => {
-    expect(effects({ dockerVm: lowVm })).toEqual(['warning', 'stopped', 'stopped']);
+    expect(effects({ dockerVm: lowVm() })).toEqual(['warning', 'stopped', 'stopped']);
   });
 
   it('stops everything that writes while the host is short', () => {
-    expect(effects({ host: shortHost })).toEqual(['stopped', 'stopped', 'stopped']);
+    expect(effects({ host: shortHost() })).toEqual(['stopped', 'stopped', 'stopped']);
   });
 });
 
