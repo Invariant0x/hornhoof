@@ -2115,7 +2115,7 @@ export class TerminalHost {
   }
 
   private async agyBannerUp(a: Agent): Promise<boolean> {
-    if ((a.busy && !a.restarting) || this.stillTyping(a)) return false;
+    if (this.bannerKeysWait(a)) return false;
     return this.inputLane(a, async () => {
       const screen = await this.opts.tmux.screen(a.name, 0, true);
       const banner = READY.antigravity(screen) && inputOf('antigravity', screen) === '' ? agyBannerOf(a, screen) : null;
@@ -2124,9 +2124,13 @@ export class TerminalHost {
         return false;
       }
       /* Someone may have started typing while the screen was read. */
-      if ((a.busy && !a.restarting) || this.stillTyping(a)) return false;
-      return this.pressBannerEscape(a, banner);
+      return !this.bannerKeysWait(a) && this.pressBannerEscape(a, banner);
     });
+  }
+
+  /* No Escape goes to a card while a turn runs, other than one the program starts anew for, or while someone types. */
+  private bannerKeysWait(a: Agent): boolean {
+    return (a.busy && !a.restarting) || this.stillTyping(a);
   }
 
   /* Whether the card still waits for its Escape. One whose words stayed after BANNER_PRESSES of them is the reply's own
