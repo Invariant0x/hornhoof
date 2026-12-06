@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { approvalPolicies, departments, tasks, turns } from '../src/db/schema.js';
+import { agents, approvalPolicies, departments, tasks, turns } from '../src/db/schema.js';
 import { answer, ask, createTask, loadTask, report, submit, verdict } from '../src/modules/tasks/engine.js';
 import { recordRelease } from '../src/modules/tasks/releases.js';
 import type { CompareResult, TreeReader } from '../src/modules/testruns/compare.js';
@@ -262,6 +262,21 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
       summary: 'Main without turn.', evidence: 'Checks.', review: { baseCommit: EXTRA },
     })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(TURN_HEAD) as unknown });
     expect((await f.detail(f.task.id)).echelons).toEqual(f.initialReady);
+
+    /* When the open turn branch is unreadable (not missing), taking main in fails closed; when missing, main is allowed. */
+    const baseReadCommit = f.ctx.readCommit!;
+    f.ctx.readCommit = async (repo, want, timeout) =>
+      'branch' in want && want.branch === f.lineBranch ? { problem: 'GitHub timeout.' } : baseReadCommit(repo, want, timeout);
+    await expect(submit(f.ctx, f.author.id, f.task.id, {
+      summary: 'Main with unreadable turn.', evidence: 'Checks.', review: { baseCommit: EXTRA },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(f.lineBranch) as unknown });
+
+    delete f.heads[f.lineBranch];
+    f.ctx.readCommit = baseReadCommit;
+    await submit(f.ctx, f.author.id, f.task.id, {
+      summary: 'Main before turn branch exists.', evidence: 'tsc && eslint exit 0', review: { baseCommit: EXTRA },
+    });
+    expect((await f.detail(f.task.id)).echelons).toMatchObject({ phase: 'ready', candidateId: f.initialReady.candidateId });
   });
 
   it.each([
@@ -328,6 +343,18 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
       acceptance: { candidateId: readyAgain.candidateId!, revision: readyAgain.revision, integrationCommit: MERGED },
     });
     expect(accepted.task).toMatchObject({ status: 'done', turnId: f.turnId });
+
+    /* When no eligible Tests owner is available, an overlapping take-in waits at Tests and wakes the head. */
+    const waiting = await readyTakeInFixture();
+    waiting.edges[`${BASE}..${TURN_HEAD}`] = { ...waiting.edges[`${BASE}..${TURN_HEAD}`]!, paths: [...FROM_TURN, ...OWN] };
+    waiting.edges[`${HEAD}..${MERGED}`] = { ...waiting.edges[`${HEAD}..${MERGED}`]!, paths: [...FROM_TURN, ...OWN] };
+    await waiting.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, waiting.tester.id));
+    const parked = await submit(waiting.ctx, waiting.author.id, waiting.task.id, {
+      summary: 'Overlapping merge while tester is off.', evidence: 'Local vitest passed.', review: { baseCommit: TURN_HEAD },
+    });
+    expect(parked.task).toMatchObject({ status: 'waiting', assigneeAgentId: null });
+    expect(parked.wakes).toMatchObject([{ agentId: waiting.head.id, taskId: waiting.task.id, why: 'blocked' }]);
+    expect((await waiting.detail(waiting.task.id)).echelons).toMatchObject({ phase: 'waiting', stage: 'tests' });
   });
 
   it('handles a 300-file capped comparison via whole trees and fails closed when a tree is incomplete', async () => {

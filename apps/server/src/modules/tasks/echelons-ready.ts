@@ -60,10 +60,13 @@ export async function maySubmitReadyTakeIn(ctx: Pick<Ctx, 'db'>, task: Task, age
   return (await availableExecutor(ctx.db, task)) === agentId;
 }
 
+function isMissingRef(read: Awaited<ReturnType<LineRepository['readCommit']>> | null): boolean {
+  return Boolean(read && 'problem' in read && read.missing === true);
+}
+
 async function turnBranchMissing(at: LineRepository, branch: string): Promise<boolean> {
   try {
-    const read = await at.readCommit(at.repo, { branch }, 5_000);
-    return 'problem' in read && read.missing === true;
+    return isMissingRef(await at.readCommit(at.repo, { branch }, 5_000));
   } catch {
     return false;
   }
@@ -218,15 +221,25 @@ async function testsWake(ctx: Reader, task: Task, owner: CheckerIdentity | null)
   return { agentId: await departmentHead(ctx.db, task), taskId: task.id, why: 'blocked', text: 'tests needs an eligible owner with the required ability and a model not weaker than the producer.' };
 }
 
-async function testsHandoffState(ctx: Reader, task: Task, route: Route, candidate: EchelonCandidate) {
-  if (skippedAuthorReview(route.state)) return reviewReplacement(ctx, task, route, candidate);
+function testsPlacement(owner: CheckerIdentity | null) {
+  if (owner) return { phase: 'active' as const, set: { status: 'open' as const, assigneeAgentId: owner.agentId, silent: 0 } };
+  return { phase: 'waiting' as const, set: { status: 'waiting' as const, assigneeAgentId: null, silent: 0 } };
+}
+
+function requireTestsStep(route: Route): { step: EchelonStep; ability: string } {
   const step = route.state.stages.find(item => item.stage === 'tests');
   const ability = route.state.abilities.tests;
   if (!step || !ability) throw refuse(409, 'task_invalid', 'This route has no Tests stage to check the merged task files.');
+  return { step, ability };
+}
+
+async function testsHandoffState(ctx: Reader, task: Task, route: Route, candidate: EchelonCandidate) {
+  if (skippedAuthorReview(route.state)) return reviewReplacement(ctx, task, route, candidate);
+  const { step, ability } = requireTestsStep(route);
   const owner = await checkerFor(ctx, task, candidate.producedBy, ability, step.ownerAgentId);
   const stages = activatedTestsSteps(route.state.stages, owner, candidate.id);
-  const state: Route['state'] = { ...route.state, stage: 'tests', phase: owner ? 'active' : 'waiting', candidateId: candidate.id, assignment: owner, stages };
-  const set = { status: owner ? ('open' as const) : ('waiting' as const), assigneeAgentId: owner ? owner.agentId : null, silent: 0 };
+  const { phase, set } = testsPlacement(owner);
+  const state: Route['state'] = { ...route.state, stage: 'tests', phase, candidateId: candidate.id, assignment: owner, stages };
   return { state, set, wakes: [await testsWake(ctx, task, owner)] };
 }
 
