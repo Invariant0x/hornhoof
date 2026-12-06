@@ -652,7 +652,7 @@ describe('MachineDiskResources (#2375)', () => {
         byCompany: [
           { companyId: ME.company.id, kind: 'worktree', bytes: gb(3) },
           { companyId: 'c-other', kind: 'cache', bytes: gb(2) },
-          { kind: 'log', bytes: gb(1) },
+          { companyId: null, kind: 'log', bytes: gb(1) },
         ],
       },
     });
@@ -667,7 +667,7 @@ describe('MachineDiskResources (#2375)', () => {
 
     render(<Machines me={ME} />);
     const card = await openResourcesCard();
-    const usage = region(card, 'Hornhoof usage');
+    const usage = region(card, 'Hornhoof usage on this machine');
     expect(usage).toHaveTextContent(ME.company.name);
     expect(usage).toHaveTextContent('Other company');
     expect(usage).toHaveTextContent('This company');
@@ -679,6 +679,13 @@ describe('MachineDiskResources (#2375)', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Cleanup preview' });
     const [runBtn, cancelBtn] = within(dialog).getAllByRole('button');
     expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(dialog, { key: 'Enter' });
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(document.activeElement).toBe(runBtn);
 
     fireEvent.keyDown(dialog, { key: 'Tab' });
     expect(document.activeElement).toBe(runBtn);
@@ -692,6 +699,8 @@ describe('MachineDiskResources (#2375)', () => {
 
     fireEvent.click(previewBtn);
     const reopened = await screen.findByRole('alertdialog', { name: 'Cleanup preview' });
+    fireEvent.pointerDown(reopened);
+    expect(screen.getByRole('alertdialog', { name: 'Cleanup preview' })).toBeInTheDocument();
     fireEvent.pointerDown(reopened.parentElement!);
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
