@@ -1,0 +1,127 @@
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Admission } from '@hornhoof/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DISK_LEDGER_FILE, DiskLedger, type Book } from '../src/disk/ledger.js';
+
+const GB = 1_000_000_000;
+const AT = new Date('2026-12-06T12:00:00.000Z');
+const later = (minutes: number) => () => new Date(AT.getTime() + minutes * 60_000);
+
+const folders: string[] = [];
+const folder = () => {
+  const made = mkdtempSync(join(tmpdir(), 'disk-ledger-'));
+  folders.push(made);
+  return made;
+};
+afterEach(() => {
+  for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true });
+});
+
+/* Admission by the budget alone, as admitWrite gives it for heavy work, with what the disk already holds. */
+const byBudget = (usedBytes: number) => (book: Book, bytes: number): Admission =>
+  usedBytes + book.reservedBytes + bytes > book.limitBytes
+    ? { status: 'stopped', reasons: [{ code: 'budget_exhausted', scope: 'budget', effect: 'stop', actualBytes: usedBytes + book.reservedBytes + bytes, thresholdBytes: book.limitBytes, resume: { usedAtMostBytes: book.limitBytes * 0.9 } }] }
+    : { status: 'allowed', reasons: [] };
+const ask = (installation: string, bytes: number) => ({ installation, companyId: 'company-a', kind: 'workingCopies', bytes, weight: 'heavy' as const });
+
+describe("a machine's book of disk allocations (#2374)", () => {
+  it('starts with the 20 GB budget and the reserve worked out from the host, and nothing let in', async () => {
+    const ledger = new DiskLedger({ dir: folder(), now: () => AT });
+    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] } });
+  });
+
+  it('keeps what it let in until it is written, under a lease, and counts it for the next write', async () => {
+    const ledger = new DiskLedger({ dir: folder(), now: () => AT });
+    const seen: number[] = [];
+    const admit = (book: Book, bytes: number) => {
+      seen.push(book.reservedBytes);
+      return byBudget(0)(book, bytes);
+    };
+    const first = await ledger.allocate(ask('install-a', 3 * GB), admit);
+    await ledger.allocate(ask('install-a', 2 * GB), admit);
+    expect(seen).toEqual([0, 3 * GB]);
+    expect(first.id).toEqual(expect.any(String));
+    expect((await ledger.read()).entries[0]).toEqual({
+      id: first.id, installation: 'install-a', companyId: 'company-a', kind: 'workingCopies', bytes: 3 * GB, weight: 'heavy',
+      at: AT.toISOString(), leaseUntil: later(30)().toISOString(),
+    });
+  });
+
+  it('lets nothing in that admission stops, and remembers what stopped it for the next time', async () => {
+    const ledger = new DiskLedger({ dir: folder(), now: () => AT });
+    const refused = await ledger.allocate(ask('install-a', 21 * GB), byBudget(0));
+    expect(refused).toMatchObject({ id: null, admission: { status: 'stopped' } });
+    expect(await ledger.read()).toMatchObject({ entries: [], held: { turn: [], light: [], heavy: ['budget_exhausted'] } });
+    await ledger.allocate(ask('install-a', GB), byBudget(0));
+    expect((await ledger.read()).held.heavy).toEqual([]);
+  });
+
+  it('is one book for two installations on the same machine', async () => {
+    const dir = folder();
+    const one = new DiskLedger({ dir, now: () => AT });
+    const other = new DiskLedger({ dir, now: () => AT });
+    await one.allocate(ask('install-a', 15 * GB), byBudget(0));
+    expect(await other.allocate(ask('install-b', 6 * GB), byBudget(0))).toMatchObject({ id: null, admission: { status: 'stopped' } });
+    expect((await other.read()).entries.map(e => e.installation)).toEqual(['install-a']);
+  });
+
+  it('never lets two installations writing at once past the budget', async () => {
+    const dir = folder();
+    const ledgers = [new DiskLedger({ dir, now: () => AT }), new DiskLedger({ dir, now: () => AT })];
+    /* An admission that waits on the way, as one that reads a measure does: without the lock, every write would see room. */
+    const slow = async (book: Book, bytes: number) => {
+      await new Promise(resolve => setImmediate(resolve));
+      return byBudget(0)(book, bytes);
+    };
+    const granted = await Promise.all(Array.from({ length: 20 }, (_, i) => ledgers[i % 2]!.allocate(ask(`install-${i % 2}`, GB), slow)));
+    expect(granted.filter(g => g.id !== null)).toHaveLength(20);
+    const over = await Promise.all(Array.from({ length: 6 }, (_, i) => ledgers[i % 2]!.allocate(ask(`install-${i % 2}`, GB), slow)));
+    expect(over.filter(g => g.id !== null)).toHaveLength(0);
+    expect((await ledgers[0]!.read()).entries.reduce((sum, e) => sum + e.bytes, 0)).toBe(20 * GB);
+  });
+
+  it('lets go of what was written or given up, and of what a stopped or restarted installation left once its lease ran out', async () => {
+    const dir = folder();
+    const ledger = new DiskLedger({ dir, now: () => AT });
+    const written = await ledger.allocate(ask('install-a', 4 * GB), byBudget(0));
+    const renewed = await ledger.allocate(ask('install-a', 5 * GB), byBudget(0));
+    await ledger.allocate(ask('install-a', 6 * GB), byBudget(0));
+    await ledger.release(written.id!);
+    expect(await new DiskLedger({ dir, now: later(20) }).renew(renewed.id!)).toBe(true);
+    /* After a restart 40 minutes on, only the lease renewed at 20 minutes still holds. */
+    const restarted = new DiskLedger({ dir, now: later(40) });
+    expect((await restarted.read()).entries.map(e => e.bytes)).toEqual([5 * GB]);
+    expect(await restarted.renew(written.id!)).toBe(false);
+  });
+
+  it('takes over a lock that a stopped process left behind, and waits for one that is held', async () => {
+    const dir = folder();
+    const lock = join(dir, `${DISK_LEDGER_FILE}.lock`);
+    writeFileSync(lock, 'held');
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lock, old, old);
+    expect((await new DiskLedger({ dir, now: () => AT }).allocate(ask('install-a', GB), byBudget(0))).id).not.toBeNull();
+    expect(existsSync(lock)).toBe(false);
+    writeFileSync(lock, 'held');
+    await expect(new DiskLedger({ dir, now: () => AT, waitMs: 50 }).allocate(ask('install-a', GB), byBudget(0))).rejects.toThrow('The disk book is locked');
+  });
+
+  it('starts a broken book again with nothing let in, keeping the broken one aside', async () => {
+    const dir = folder();
+    writeFileSync(join(dir, DISK_LEDGER_FILE), '{"limitBytes": 10000000000, "entries": [');
+    const logged: string[] = [];
+    const ledger = new DiskLedger({ dir, now: () => AT, log: line => logged.push(line) });
+    expect((await ledger.read()).entries).toEqual([]);
+    expect(readdirSync(dir).filter(name => name.startsWith(`${DISK_LEDGER_FILE}.broken-`))).toHaveLength(1);
+    expect(logged).toEqual([expect.stringContaining('could not be read')]);
+  });
+
+  it('takes a budget of 10 or 20 GB only, and keeps it for every installation', async () => {
+    const dir = folder();
+    await new DiskLedger({ dir, now: () => AT }).setBudget(10 * GB, 30 * GB);
+    expect(await new DiskLedger({ dir, now: () => AT }).read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
+    await expect(new DiskLedger({ dir, now: () => AT }).setBudget(15 * GB, null)).rejects.toThrow('10 or 20 GB');
+  });
+});
