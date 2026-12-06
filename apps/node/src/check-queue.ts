@@ -9,6 +9,11 @@ const leases = new Map<string, { lease: CheckLease; agentId: string | undefined;
 
 const blocked = new Map<number, { reason: string; weight: 'all' | 'heavy' }>();
 let recheckDisk: (() => Promise<void>) | null = null;
+/* What keeps a heavy check's room in the machine's disk budget from before it queues until it ends, and gives it back (#2374). */
+let reserveDisk: ((signal?: AbortSignal) => Promise<() => void>) | null = null;
+export function setDiskReserve(next: ((signal?: AbortSignal) => Promise<() => void>) | null): void {
+  reserveDisk = next;
+}
 export function setCheckClient(next: CheckClient | null): void {
   client = next;
   if (next) next.recheckRefusal = recheckDisk ?? undefined;
@@ -46,7 +51,10 @@ export async function withCheckSlot<T>(run: (signal: AbortSignal) => Promise<T>,
   const parent = leased.getStore();
   if (parent?.active) return reuseCheckLease(parent.lease.id, options.agentId ?? leases.get(parent.lease.id)?.agentId, options.signal ?? parent.lease.signal, run);
   if (!client) throw new Error('Machine check queue is not connected.');
-  const lease = await client.acquire(options), context = { lease, active: true };
+  const giveBack = options.weight === 'light' || !reserveDisk ? () => {} : await reserveDisk(options.signal);
+  let lease: CheckLease;
+  try { lease = await client.acquire(options); } catch (err) { giveBack(); throw err; }
+  const context = { lease, active: true };
   const entry = { lease, agentId: options.agentId, active: true, children: new Set<Promise<unknown>>() };
   leases.set(lease.id, entry);
   return leased.run(context, async () => {
@@ -54,7 +62,7 @@ export async function withCheckSlot<T>(run: (signal: AbortSignal) => Promise<T>,
     finally {
       context.active = false; entry.active = false;
       await Promise.allSettled(entry.children);
-      leases.delete(lease.id); lease.release();
+      leases.delete(lease.id); lease.release(); giveBack();
     }
   });
 }

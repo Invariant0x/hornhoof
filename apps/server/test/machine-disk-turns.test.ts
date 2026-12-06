@@ -1,4 +1,5 @@
 import type { Admission, AdmitReason, DiskReport, NodeLoad } from '@hornhoof/protocol';
+import { and, eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { agents } from '../src/db/schema.js';
 import { enqueueTurn, pumpWaiting } from '../src/modules/conversation/queue.js';
@@ -41,7 +42,8 @@ async function onMachine() {
   vi.spyOn(c.ctx.hub, 'loadOf').mockImplementation(() => load);
   const turn = (agentId: string) => enqueueTurn(c.ctx, { companyId: c.companyId, agentId, prompt: 'Start work.', createdBy: null });
   const status = async (jobId: string) => (await c.jobOf(jobId)).status;
-  const [orchestrator] = await c.db.insert(agents).values({ companyId: c.companyId, name: 'Orla', kind: 'orchestrator', roleKey: 'ORCHESTRATOR', subscriptionId: c.sub.id, model: '' }).returning();
+  /* The company's own orchestrator, on the same plan as everyone here. */
+  const [orchestrator] = await c.db.update(agents).set({ subscriptionId: c.sub.id }).where(and(eq(agents.companyId, c.companyId), eq(agents.kind, 'orchestrator'))).returning();
   const say = (turnAdmission: Admission) => {
     load = said(turnAdmission);
   };

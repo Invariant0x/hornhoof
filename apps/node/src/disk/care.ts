@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk } from '@hornhoof/protocol';
-import { setDiskRecheck, suspendCheckSlots } from '../check-queue.js';
+import { setDiskRecheck, setDiskReserve, suspendCheckSlots } from '../check-queue.js';
 import type { JobUser } from '../isolation.js';
 import { agentGit } from '../task-copies.js';
 import { AgentTurns, copiesRoom, IdleFolders } from './agent-folders.js';
@@ -26,6 +26,21 @@ const HOST_HOLD = -1;
 const BUDGET_HOLD = -2;
 const WEIGHTS: DiskWeight[] = ['turn', 'light', 'heavy'];
 const RELOOK_MS = 30_000;
+/* What a heavy check keeps of the machine's budget from before it queues until it ends: checks, builds and dependencies
+   that write more than they say before they start, so one size for all (#2374). */
+export const CHECK_DISK_RESERVE_BYTES = 2_000_000_000;
+/* How often a heavy check that does not fit asks the book again, and how often one that runs renews its lease. */
+const RESERVE_RETRY_MS = 5_000;
+const RENEW_MS = 10 * 60_000;
+
+const waitFor = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    }, { once: true });
+  });
 
 const gbFree = (bytes: number) => `${Math.floor((bytes / DISK_GB) * 10) / 10} GB`;
 const gbNeed = (bytes: number) => `${Math.ceil((bytes / DISK_GB) * 10) / 10} GB`;
@@ -64,6 +79,8 @@ type Options = {
   shared?: string | null;
   /* The node's name in the machine's book, for what its own folders take. */
   node?: string;
+  reserveRetryMs?: number;
+  renewMs?: number;
   /* The user the agents' git runs as, and its home. */
   owner: { user: JobUser | null; home: string | null };
   env?: Record<string, string | undefined>;
@@ -203,12 +220,56 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     const live = await Promise.resolve().then(() => disk()).catch(() => null);
     if (live && Math.min(live.free, live.total) >= diskResume(previous.threshold)) await pass();
   });
+  /* The leases of the room heavy checks keep, renewed while they run. */
+  const renewing = new Set<NodeJS.Timeout>();
+  /* Keeps a heavy check's room in the machine's budget, which every installation's nodes see, from before it queues until
+     it ends, waiting while it does not fit; what admission holds back otherwise, the check's own refusal says, so
+     nothing is kept then, nor before the node knows its disk, nor where the book cannot be read. */
+  const reserve = async (signal?: AbortSignal): Promise<() => void> => {
+    const none = () => {};
+    let told = false;
+    for (;;) {
+      signal?.throwIfAborted();
+      const report = activeKeeper.report;
+      const now = machine;
+      const held = holds(now);
+      if (!report || !now || held.every || held.heavy || diskReason(report)) return none;
+      const request = { bytes: CHECK_DISK_RESERVE_BYTES, weight: 'heavy' as const };
+      const got = await ledger
+        .allocate({ installation: rest.node ?? 'node', companyId: null, kind: 'checkTemp', ...request }, book =>
+          admitWrite({ budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host: now.measures.host, dockerVm: now.measures.dockerVm, hostReserveBytes: now.hostReserveBytes, vmThresholdBytes: report.threshold, request, held: book.held, now: new Date() }),
+        )
+        .catch((err: unknown) => {
+          log(`The machine's disk book could not keep room for a heavy check, which goes on without: ${err instanceof Error ? err.message : String(err)}`);
+          return null;
+        });
+      if (!got) return none;
+      if (got.id) {
+        const id = got.id;
+        const timer = setInterval(() => void ledger.renew(id).catch(() => {}), rest.renewMs ?? RENEW_MS);
+        timer.unref();
+        renewing.add(timer);
+        return () => {
+          clearInterval(timer);
+          renewing.delete(timer);
+          void ledger.release(id).catch((err: unknown) => log(`A heavy check's room could not be given back, which its lease does in half an hour: ${err instanceof Error ? err.message : String(err)}`));
+        };
+      }
+      if (!told) {
+        told = true;
+        log(`A heavy check waits for room in the machine's disk budget: ${got.admission.reasons.filter(r => r.effect === 'stop').map(admissionWords).join(' ')}`);
+      }
+      await waitFor(rest.reserveRetryMs ?? RESERVE_RETRY_MS, signal);
+    }
+  };
+  setDiskReserve(reserve);
   const first = setTimeout(() => void pass(), firstMs);
   const timer = setInterval(() => void pass(), everyMs);
   first.unref();
   timer.unref();
   return {
     pass,
+    reserve,
     report: (): DiskReport | undefined => (activeKeeper.report ? { ...activeKeeper.report, ...(machine ? { machine } : {}) } : undefined),
     tasks: () => tasks,
     /* The budget and the reserve the machine's owner chose, kept in the machine's book for every installation, and a
@@ -229,6 +290,9 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
       clearTimeout(first);
       clearInterval(timer);
       setDiskRecheck(null);
+      setDiskReserve(null);
+      for (const timer of renewing) clearInterval(timer);
+      renewing.clear();
       suspendCheckSlots(DISK_HOLD, null);
       suspendCheckSlots(HOST_HOLD, null);
       suspendCheckSlots(BUDGET_HOLD, null);

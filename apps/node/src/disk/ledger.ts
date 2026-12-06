@@ -39,9 +39,9 @@ const State = z.object({
 
 export type LedgerEntry = z.infer<typeof Entry>;
 export type LedgerState = z.infer<typeof State>;
-/* What admission is asked with: the budget, the reserve the owner set (null: worked out from the host), what is let in and
-   not written yet, and what stopped the last write of the same weight. */
-export type Book = { limitBytes: number; hostReserveBytes: number | null; reservedBytes: number; held: string[] };
+/* What admission is asked with: the budget, the reserve the owner set (null: worked out from the host), what every node
+   takes now and what is let in and not written yet, and what stopped the last write of the same weight. */
+export type Book = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: string[] };
 export type Ask = Omit<LedgerEntry, 'id' | 'at' | 'leaseUntil'>;
 /* What a pass decides from: the budget, what every node takes now and what is let in, and what stopped each weight last. */
 export type PassBook = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: Record<DiskWeight, string[]> };
@@ -76,7 +76,8 @@ export class DiskLedger {
   allocate(ask: Ask, admit: (book: Book, bytes: number) => Admission | Promise<Admission>): Promise<{ id: string | null; admission: Admission }> {
     return this.locked<{ id: string | null; admission: Admission }>(async state => {
       const reservedBytes = state.entries.reduce((sum, entry) => sum + entry.bytes, 0);
-      const admission = await admit({ limitBytes: state.limitBytes, hostReserveBytes: state.hostReserveBytes, reservedBytes, held: state.held[ask.weight] }, ask.bytes);
+      const usedBytes = Object.values(state.usage).reduce((sum, part) => sum + part.bytes, 0);
+      const admission = await admit({ limitBytes: state.limitBytes, hostReserveBytes: state.hostReserveBytes, usedBytes, reservedBytes, held: state.held[ask.weight] }, ask.bytes);
       const stopped = admission.status === 'stopped';
       const held = { ...state.held, [ask.weight]: stopped ? admission.reasons.filter(r => r.effect === 'stop').map(r => r.code) : [] };
       if (stopped) return { next: { ...state, held }, result: { id: null, admission } };
