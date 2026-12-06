@@ -27,16 +27,20 @@ type Target = {
 type Responder = typeof agents.$inferSelect | null;
 type MachineRow = { id: string; hostname: string; networkId: string | null; machineKey: string };
 
+function ioWords({ ioFullPct, ioSomePct }: TurnThrottle): string | null {
+  if (ioFullPct === null) return null;
+  const some = ioSomePct === null ? '' : ` (some ${ioSomePct}%)`;
+  return `disk IO pressure full avg60 ${ioFullPct}%${some}`;
+}
+
+function tempWords({ tempCelsius, tempLimitCelsius }: TurnThrottle): string | null {
+  if (tempCelsius === null) return null;
+  const limit = tempLimitCelsius === null ? '' : ` against ${tempLimitCelsius} C limit`;
+  return `disk temperature ${tempCelsius} C${limit}`;
+}
+
 function reasonWords(throttle: TurnThrottle): string {
-  const io =
-    throttle.ioFullPct === null
-      ? null
-      : `disk IO pressure full avg60 ${throttle.ioFullPct}%${throttle.ioSomePct !== null ? ` (some ${throttle.ioSomePct}%)` : ''}`;
-  const temp =
-    throttle.tempCelsius === null
-      ? null
-      : `disk temperature ${throttle.tempCelsius} C${throttle.tempLimitCelsius !== null ? ` against ${throttle.tempLimitCelsius} C limit` : ''}`;
-  return [io, temp].filter(Boolean).join(' and ') || 'disk load';
+  return [ioWords(throttle), tempWords(throttle)].filter(Boolean).join(' and ') || 'disk load';
 }
 
 function promptOf(target: Target): string {
@@ -46,12 +50,17 @@ function promptOf(target: Target): string {
   );
 }
 
+const rowLabel = (row: MachineRow): string => (HOST_NAME.test(row.hostname) ? `machine ${row.hostname}` : `machine ${row.id}`);
+
+function rowComputer(ctx: Ctx, row: MachineRow): string {
+  const isOwn = isBuiltinHost({ key: row.machineKey, networkId: row.networkId }, ctx.config.hostId, ctx.config.machineId);
+  return isOwn ? machineOfServer(ctx.config) : (row.networkId ?? row.id);
+}
+
 function rowTarget(ctx: Ctx, row: MachineRow, turns: MachineTurns | null): [string, Target] | null {
   if (!turns?.throttle) return null;
-  const isOwn = isBuiltinHost({ key: row.machineKey, networkId: row.networkId }, ctx.config.hostId, ctx.config.machineId);
-  const computer = isOwn ? machineOfServer(ctx.config) : (row.networkId ?? row.id);
-  const label = HOST_NAME.test(row.hostname) ? `machine ${row.hostname}` : `machine ${row.id}`;
-  return [computer, { key: `computer:${computer}`, label, ceiling: turns.ceiling, throttle: turns.throttle }];
+  const computer = rowComputer(ctx, row);
+  return [computer, { key: `computer:${computer}`, label: rowLabel(row), ceiling: turns.ceiling, throttle: turns.throttle }];
 }
 
 async function throttledTargets(ctx: Ctx, companyId: string): Promise<Target[]> {

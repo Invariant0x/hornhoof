@@ -320,13 +320,35 @@ describe("a machine's ceiling of turns at once", () => {
       .insert(agents)
       .values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: c.sub.id })
       .returning();
+    const [plan] = await c.db
+      .insert(subscriptions)
+      .values({ companyId: c.companyId, ownerPersonId: c.sub.ownerPersonId, kind: 'personal', provider: 'claude', label: 'Worker plan', status: 'ready' })
+      .returning();
+    const [box] = await c.db
+      .insert(machines)
+      .values({ companyId: c.companyId, personId: c.sub.ownerPersonId, hostname: 'alpha-box', machineKey: 'alpha-box', role: 'worker' })
+      .returning();
+    const [workerNode] = await c.db
+      .insert(nodes)
+      .values({ companyId: c.companyId, machineId: box!.id, subscriptionId: plan!.id, keyHash: 'alpha-node', status: 'ready', version: '0.46.0' })
+      .returning();
 
-    const setLoad = (full60: number, celsius: number) => {
-      vi.mocked(c.ctx.hub.loadOf).mockReturnValue({
-        ...machine(8, 16),
-        at: now,
-        ioPressure: { state: 'measured', some: { avg10: full60, avg60: full60 }, full: { avg10: full60, avg60: full60 } },
-        diskTemp: { state: 'measured', celsius, maxCelsius: 83.5, critCelsius: 86.5 },
+    const setLoad = (full60: number, celsius: number, workerHot = false) => {
+      vi.mocked(c.ctx.hub.loadOf).mockImplementation(node => {
+        if (node.kind === 'node' && node.nodeId === workerNode!.id) {
+          return {
+            ...machine(8, 16),
+            at: now,
+            ioPressure: { state: 'unavailable' },
+            diskTemp: workerHot ? { state: 'measured', celsius: 80.5, maxCelsius: null, critCelsius: null } : { state: 'unavailable' },
+          };
+        }
+        return {
+          ...machine(8, 16),
+          at: now,
+          ioPressure: { state: 'measured', some: { avg10: full60, avg60: full60 }, full: { avg10: full60, avg60: full60 } },
+          diskTemp: { state: 'measured', celsius, maxCelsius: 83.5, critCelsius: 86.5 },
+        };
       });
     };
     const opsTurns = () =>
@@ -350,7 +372,7 @@ describe("a machine's ceiling of turns at once", () => {
     await tellOfMachinesLow(c.ctx);
     expect(await opsTurns()).toHaveLength(1);
 
-    /* Recover for > 60 s, then start a second episode: Operations hears once more for the new episode. */
+    /* Recover for > 60 s, then start a second episode (plus a registered worker machine): Operations hears once per new episode. */
     now += 60_000;
     setLoad(4, 68);
     await tellOfMachinesLow(c.ctx);
@@ -359,8 +381,10 @@ describe("a machine's ceiling of turns at once", () => {
     await tellOfMachinesLow(c.ctx);
 
     now += 60_000;
-    setLoad(52, 80.4);
+    setLoad(52, 70, true);
     await tellOfMachinesLow(c.ctx);
-    expect(await opsTurns()).toHaveLength(2);
+    const allTurns = await opsTurns();
+    expect(allTurns).toHaveLength(3);
+    expect(allTurns.some(t => t.prompt.includes('machine alpha-box'))).toBe(true);
   });
 });
