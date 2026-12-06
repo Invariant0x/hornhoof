@@ -69,6 +69,8 @@ const AdmissionSchema = z.object({ status: z.enum(['allowed', 'warning', 'stoppe
 export const MachineDisk = z.object({
   budget: z.object({ limitBytes: Bytes.refine(bytes => (DISK_BUDGETS as readonly number[]).includes(bytes), 'A disk budget is 10 or 20 GB.'), usedBytes: Bytes, reservedBytes: Bytes }),
   hostReserveBytes: Bytes,
+  /* Since when new turns wait for the disk, while they do; null while they may start. */
+  heldSince: z.iso.datetime().nullable(),
   measures: z.object({ host: DiskMeasure.refine(m => m.scope === 'host'), dockerVm: DiskMeasure.refine(m => m.scope === 'dockerVm') }),
   admission: z.object({ turn: AdmissionSchema, light: AdmissionSchema, heavy: AdmissionSchema }),
 });

@@ -259,3 +259,28 @@ describe("a node's care of the machine's disk as a whole (#2374)", () => {
     expect(disk.report()?.machine?.admission.turn.status).toBe('allowed');
   });
 });
+
+describe("the owner's choice of a machine's disk budget (#2374)", () => {
+  it('is kept in the machine\'s book for every installation and counts from the next look on', async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.setBudget(10 * GB, 30 * GB);
+    expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 10 * GB }, hostReserveBytes: 30 * GB, heldSince: null });
+    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
+  });
+
+  it('says since when new turns wait, the same while they do', async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 10 * GB }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.pass();
+    const since = disk.report()?.machine?.heldSince;
+    expect(since).toEqual(expect.any(String));
+    await disk.pass();
+    expect(disk.report()?.machine?.heldSince).toBe(since);
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 100 * GB }));
+    await disk.pass();
+    expect(disk.report()?.machine?.heldSince).toBeNull();
+  });
+});

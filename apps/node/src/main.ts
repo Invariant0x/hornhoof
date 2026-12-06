@@ -552,6 +552,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       for (const waiter of tasksWaiters.splice(0)) waiter(m.tasks);
       return;
     }
+    /* The machine's owner chose a disk budget, or asked for a new look at the disk (#2374); the next load says the result. */
+    if (m.type === 'disk.budget') return void diskCare.setBudget(m.limitBytes, m.hostReserveBytes).catch((err: unknown) => log(`The disk budget could not be kept: ${err instanceof Error ? err.message : String(err)}`));
+    if (m.type === 'disk.measure') return void diskCare.pass();
     if (m.type === 'jobs.check') return emit(heldJobs(m.jobIds, holds()));
     if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, log: life.tail() });
     if (m.type === 'phone.probe' || m.type === 'phone.list' || m.type === 'phone.baseline' || m.type === 'phone.open' || m.type === 'phone.action' || m.type === 'phone.renew' || m.type === 'phone.revoke') return phones.handle(m);

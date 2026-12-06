@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { MACHINE_KINDS } from '@hornhoof/protocol';
+import { DISK_BUDGETS, HOST_RESERVE_MIN_BYTES, MACHINE_KINDS, type ServerMessage } from '@hornhoof/protocol';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { seesAgentId, viewerOf } from '../../auth/agent-view.js';
@@ -39,7 +39,7 @@ import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, typ
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
 import { silenceOnCards } from './machine-silent.js';
-import { machineFolders } from './machine-disk.js';
+import { budgetUse, machineFolders } from './machine-disk.js';
 import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
 import { nodesNotBack, type NotBack } from './not-back.js';
 import { machineProgramNodes, machineProgramState, machineProgramRoutes, programsFor } from './programs.js';
@@ -302,6 +302,8 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.get('/api/machines', async req => {
     const me = await requirePerson(req, db);
+    /* What the machine's shared disk budget holds as this person's company sees it, where its nodes say it (#2374). */
+    const withUse = (use: ReturnType<typeof budgetUse>) => (use ? { diskUse: use } : {});
     const live = and(eq(machines.companyId, me.companyId), isNull(machines.revokedAt), shownMachine(config));
     const rows = await db
       .select({ ...STORE_COLUMNS, reportAt: machines.reportAt, hostname: machines.hostname, os: machines.os, arch: machines.arch, kind: machines.kind, lendsTests: machines.lendsTests, ownerId: people.id, ownerName: people.name, machineKey: machines.machineKey, webPort: machines.webPort, path: machines.path, keepsBackups: machines.keepsBackups, heldBackups: machines.heldBackups, role: machines.role, uploadState: machines.uploadState })
@@ -403,6 +405,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
               online: hub.isOnline(own),
               load: builtinLoad,
               turns: turnsOn(own, machineOfServer(config)),
+              ...withUse(budgetUse(builtinLoad?.disk, me.companyId)),
               ...copyNamesOf(builtinLoad?.disk?.copies),
               replicas: { count: 0, bytes: 0, companies: [] },
               running: running(a => a.builtin && onOwn(a.builtinMachine), p => p.builtin && onOwn(p.builtinMachine)),
@@ -432,6 +435,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           serverInstall: isServerInstall(m.machineKey),
           ...state,
           turns: turnsOn({ kind: 'node' }, m.id),
+          ...withUse(budgetUse(state.load?.disk, me.companyId)),
           ...copyNamesOf(state.load?.disk?.copies),
           ...programs,
           programsOnline: programs.online,
@@ -483,6 +487,45 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (machine.personId !== me.id && me.scopeKind !== 'company') throw new ApiError(403, 'forbidden', 'Only the owner of this machine can do this.', 'not_owner');
     return machine;
   }
+
+  /* The nodes on a machine of the person's company that are on the line now, its computer's built-in node with them where
+     the server runs on it: each keeps the machine's disk book, so any of them carries the owner's word (#2374). */
+  async function diskNodes(me: Awaited<ReturnType<typeof requirePerson>>, id: string): Promise<NodeIdentity[]> {
+    const machine = await ownMachine(me, id);
+    if (machine.companyId !== me.companyId) throw new ApiError(404, 'not_found', 'This machine does not exist.', 'machine_unknown');
+    const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === id).map(n => nodeIdentity(n.id));
+    const server = await builtinMachine(db, config.hostId, me.companyId, config.machineId);
+    const own = server?.id === id ? [ownBuiltin(config)] : [];
+    return [...served, ...own].filter(node => hub.isOnline(node));
+  }
+  /* Tells the machine's nodes on the line, and answers 202, or 409 while none of them is. */
+  const tellDisk = async (me: Awaited<ReturnType<typeof requirePerson>>, id: string, reply: FastifyReply, message: ServerMessage) => {
+    const told = (await diskNodes(me, id)).filter(node => hub.send(node, message));
+    if (!told.length) throw new ApiError(409, 'conflict', 'No node of this machine is on the line now, so its disk cannot be changed or measured. Try again once it is.', 'machine_offline');
+    return reply.code(202).send({ told: told.length });
+  };
+
+  /* The budget of Hornhoof's share of the machine's disk, 10 or 20 GB, and the reserve its computer's own disk keeps (null:
+     a twentieth of it, at least 15 GB): the machine's owner decides, or the CEO, never through a head (#2374). */
+  const DiskBudgetBody = z.object({
+    limitBytes: z.union([z.literal(DISK_BUDGETS[0]), z.literal(DISK_BUDGETS[1])]),
+    hostReserveBytes: z.number().int().min(HOST_RESERVE_MIN_BYTES).max(Number.MAX_SAFE_INTEGER).nullable().default(null),
+  });
+  app.patch('/api/machines/:id/disk-budget', async (req, reply) => {
+    const me = await requirePerson(req, db);
+    const { id } = IdParams.parse(req.params);
+    const body = DiskBudgetBody.parse(req.body);
+    if (me.viaHead) throw notCeo();
+    return tellDisk(me, id, reply, { type: 'disk.budget', limitBytes: body.limitBytes, hostReserveBytes: body.hostReserveBytes });
+  });
+
+  /* A new look at the machine's disk now, with the computer's own, as its owner or the CEO asks: the next word of its nodes
+     says the result. */
+  app.post('/api/machines/:id/disk-measure', async (req, reply) => {
+    const me = await requirePerson(req, db);
+    const { id } = IdParams.parse(req.params);
+    return tellDisk(me, id, reply, { type: 'disk.measure' });
+  });
 
   app.post('/api/machines/:id/disconnect', async (req, reply) => {
     const me = await requirePerson(req, db);

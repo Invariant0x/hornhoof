@@ -76,3 +76,17 @@ export function workingFolders(nodes: { plan: string | null; disk: DiskReport | 
     .flatMap(({ plan, disk }) => (disk?.parts.workingCopies === undefined ? [] : [{ plan, bytes: disk.parts.workingCopies }]))
     .toSorted((a, b) => b.bytes - a.bytes);
 }
+
+/* What a machine's shared budget holds, as one company's people see it (#2374): what that company's nodes take there, by
+   kind, Docker's build cache, which every installation on the machine shares, once, and the rest, of other companies or
+   installations, without their names. Nothing from a node too old to say the machine's budget. */
+export type BudgetUse = { usedBytes: number; reservedBytes: number; sharedBytes: number; unattributedBytes: number; byCompany: { companyId: string; kind: string; bytes: number }[] };
+export function budgetUse(disk: DiskReport | null | undefined, companyId: string): BudgetUse | undefined {
+  const machine = disk?.machine;
+  if (!disk || !machine) return undefined;
+  const sharedBytes = disk.parts.buildCache ?? 0;
+  const byCompany = NODE_DISK_PARTS.flatMap(kind => (disk.parts[kind] ? [{ companyId, kind, bytes: disk.parts[kind] }] : [])).toSorted((a, b) => b.bytes - a.bytes || a.kind.localeCompare(b.kind));
+  const own = byCompany.reduce((sum, part) => sum + part.bytes, 0);
+  const { usedBytes, reservedBytes } = machine.budget;
+  return { usedBytes, reservedBytes, sharedBytes, unattributedBytes: Math.max(0, usedBytes - sharedBytes - own), byCompany };
+}

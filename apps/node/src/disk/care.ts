@@ -106,6 +106,8 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   const shared = rest.shared === undefined ? sharedDiskDir(env) : rest.shared;
   const ledger = new DiskLedger({ dir: shared ?? dir, log });
   let machine: MachineDisk | undefined;
+  /* Since when new turns wait for the disk, kept across passes while they do. */
+  let heldSince: string | null = null;
   /* The machine's disk as a whole after a pass: the node's own folders and Docker's build cache go into the book, which
      says what each weight may start; with no book to read, the node decides from its own share alone. */
   const lookAtMachine = async (report: DiskReport): Promise<MachineDisk> => {
@@ -129,7 +131,8 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
         return { book, admission: made.admission };
       });
     const { limitBytes, usedBytes, reservedBytes } = decided.book;
-    return { budget: { limitBytes, usedBytes, reservedBytes }, hostReserveBytes: reserve, measures: { host, dockerVm }, admission: decided.admission };
+    heldSince = decided.admission.turn.status === 'stopped' ? (heldSince ?? now.toISOString()) : null;
+    return { budget: { limitBytes, usedBytes, reservedBytes }, hostReserveBytes: reserve, heldSince, measures: { host, dockerVm }, admission: decided.admission };
   };
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
@@ -208,6 +211,12 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     pass,
     report: (): DiskReport | undefined => (activeKeeper.report ? { ...activeKeeper.report, ...(machine ? { machine } : {}) } : undefined),
     tasks: () => tasks,
+    /* The budget and the reserve the machine's owner chose, kept in the machine's book for every installation, and a
+       look at the disk with them (#2374). */
+    async setBudget(limitBytes: number, hostReserveBytes: number | null): Promise<void> {
+      await ledger.setBudget(limitBytes, hostReserveBytes);
+      await pass();
+    },
     /* The company's open tasks as a turn names them. */
     noteTasks(next: TaskStates | undefined): void {
       saveTasks(next);

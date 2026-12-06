@@ -272,3 +272,81 @@ describe('the card of a machine short of disk space', () => {
     expect(machine.copyNames).toEqual({ [hana!.id]: 'Hana' });
   });
 });
+
+describe("a machine whose computer's own disk holds new turns back (#2374)", () => {
+  const HELD_SINCE = '2026-12-06T12:00:00.000Z';
+  const HOST_SHORT = { code: 'host_reserve', scope: 'host', effect: 'stop', actualBytes: 21 * GB, thresholdBytes: 24_719_239_782, resume: { freeAtLeastBytes: 27_191_163_760 } } as const;
+  const measure = (scope: 'host' | 'dockerVm', total: number, free: number) => ({ scope, source: scope === 'host' ? 'hostMount' : 'node', state: 'measured', totalBytes: total, freeBytes: free, measuredAt: HELD_SINCE, validUntil: '2026-12-06T12:15:00.000Z', why: null }) as const;
+  const onMachine = (held: boolean, usedBytes = 12 * GB): DiskReport => {
+    const turn = held ? { status: 'stopped' as const, reasons: [HOST_SHORT] } : { status: 'allowed' as const, reasons: [] };
+    return {
+      ...ROOMY,
+      machine: {
+        budget: { limitBytes: 20 * GB, usedBytes, reservedBytes: GB },
+        hostReserveBytes: 24_719_239_782,
+        heldSince: held ? HELD_SINCE : null,
+        measures: { host: measure('host', 494_384_795_648, 21 * GB), dockerVm: measure('dockerVm', 500 * GB, 120 * GB) },
+        admission: { turn, light: turn, heavy: turn },
+      },
+    };
+  };
+
+  it('gives its owner and the CEO a card with the reason, the free space, the reserve and the room that lets turns start, and nobody else', async () => {
+    const { app, ceo, bob, carol, node, machine, bobId } = await bobsMachine();
+    await says(app, ceo, node, onMachine(true));
+    const card = { id: machine, hostname: 'worker-1', owner: { id: bobId, name: 'Bob' }, since: HELD_SINCE, disk: onMachine(true), names: {}, turnsHeld: [HOST_SHORT] };
+    expect(await cardsOf(app, ceo)).toEqual([card]);
+    expect(await cardsOf(app, bob)).toEqual([card]);
+    expect(await cardsOf(app, carol)).toEqual([]);
+    await says(app, ceo, node, onMachine(false));
+    expect(await cardsOf(app, ceo)).toEqual([]);
+  });
+
+  it("shows the shared budget by kind for the viewer's company alone, Docker's build cache once, and what others take without their names", async () => {
+    const { app, db, ceo, bob, carol, node } = await bobsMachine();
+    const [acme] = await db.select().from(companies);
+    /* Of 45 GB used: Docker's build cache 20 GB, which every installation shares; this company's nodes 19 GB; 6 GB of others. */
+    await says(app, ceo, node, onMachine(false, 45 * GB));
+    const use = {
+      usedBytes: 45 * GB,
+      reservedBytes: GB,
+      sharedBytes: 20 * GB,
+      unattributedBytes: 6 * GB,
+      byCompany: [
+        { companyId: acme!.id, kind: 'workingCopies', bytes: 12 * GB },
+        { companyId: acme!.id, kind: 'checkTemp', bytes: 5 * GB },
+        { companyId: acme!.id, kind: 'recordings', bytes: 2 * GB },
+      ],
+    };
+    const shown = async (token: string) => (await app.inject({ url: '/api/machines', ...as(token) })).json().machines.map((m: { diskUse?: unknown }) => m.diskUse);
+    expect(await shown(ceo)).toEqual([use]);
+    expect(await shown(bob)).toEqual([use]);
+    expect(await shown(carol), 'one who sees one department sees no machine of another person').toEqual([]);
+  });
+});
+
+describe("the owner's word on a machine's disk (#2374)", () => {
+  it('sets the budget and the reserve through a node of the machine, from its owner or the CEO, and from nobody else', async () => {
+    const { app, ceo, bob, carol, node, machine } = await bobsMachine();
+    const set = (token: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(token) });
+    const told = nextOf(node, 'disk.budget');
+    expect((await set(bob, { limitBytes: 10 * GB })).statusCode).toBe(202);
+    expect(await told).toEqual({ type: 'disk.budget', limitBytes: 10 * GB, hostReserveBytes: null });
+    const again = nextOf(node, 'disk.budget');
+    expect((await set(ceo, { limitBytes: 20 * GB, hostReserveBytes: 30 * GB })).statusCode).toBe(202);
+    expect(await again).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
+    expect((await set(carol, { limitBytes: 10 * GB })).statusCode).toBe(403);
+    expect((await set(bob, { limitBytes: 15 * GB })).statusCode).toBe(400);
+    expect((await set(bob, { limitBytes: 10 * GB, hostReserveBytes: 5 * GB })).statusCode).toBe(400);
+  });
+
+  it('asks a node of the machine to look at its disk again, and says so while none is on the line', async () => {
+    const { app, bob, node, machine } = await bobsMachine();
+    const measure = () => app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-measure`, ...as(bob) });
+    const told = nextOf(node, 'disk.measure');
+    expect((await measure()).statusCode).toBe(202);
+    expect(await told).toEqual({ type: 'disk.measure' });
+    node.close();
+    await until(async () => (await measure()).statusCode === 409);
+  });
+});

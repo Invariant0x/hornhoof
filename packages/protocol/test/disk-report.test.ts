@@ -106,6 +106,7 @@ describe("the machine's disk admission in a node's report (#2374)", () => {
   const machine = {
     budget: { limitBytes: 20 * GB, usedBytes: 12 * GB, reservedBytes: 0 },
     hostReserveBytes: 24_719_239_782,
+    heldSince: '2026-12-06T12:00:00.000Z',
     measures: { host, dockerVm },
     admission: { turn: { status: 'stopped', reasons: [stop] }, light: { status: 'stopped', reasons: [stop] }, heavy: { status: 'stopped', reasons: [stop] } },
   };
@@ -119,5 +120,15 @@ describe("the machine's disk admission in a node's report (#2374)", () => {
     expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, budget: { ...machine.budget, limitBytes: 15 * GB } } }).success).toBe(false);
     expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, admission: { ...machine.admission, turn: { status: 'stopped', reasons: [{ ...stop, code: 'disk_full' }] } } } }).success).toBe(false);
     expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, measures: { host: { ...host, scope: 'nas' }, dockerVm } } }).success).toBe(false);
+  });
+});
+
+describe("the server's word to a node of its machine's disk (#2374)", () => {
+  it('sets the budget to 10 or 20 GB with a reserve of at least 15 GB, or the reserve worked out from the disk', () => {
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 10 * GB, hostReserveBytes: null }))).toEqual({ type: 'disk.budget', limitBytes: 10 * GB, hostReserveBytes: null });
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB }))).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 15 * GB, hostReserveBytes: null }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 5 * GB }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.measure' }))).toEqual({ type: 'disk.measure' });
   });
 });
