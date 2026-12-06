@@ -245,7 +245,8 @@ describe('computer volume isolation', () => {
       'harness:/harness',
       'files:/files',
     ]);
-    expect(services.node!.volumes).toEqual(['nodedata:/data']);
+    /* The node shares only the machine's disk book with the updater and the other installations (#2374). */
+    expect(services.node!.volumes).toEqual(['nodedata:/data', 'disk:/disk']);
     /* By the volume each mount takes, in the short and the long form alike. */
     const sources = (service: Service) => (service.volumes ?? []).map(volume => (typeof volume === 'string' ? volume.split(':')[0] : volume.source));
     const mounting = Object.entries(services).filter(([, service]) => sources(service).includes('computer')).map(([name]) => name);

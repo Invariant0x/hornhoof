@@ -231,11 +231,11 @@ it('holds back heavy checks alone while only heavy work waits, and lets short ch
   client.online(true);
   const heavyQueued = client.acquire({ label: 'run_tests part' });
   const lightQueued = client.acquire({ label: 'vitest', weight: 'light' });
-  const rejected = expect(heavyQueued).rejects.toThrow('budget is spent');
+  const rejected = expect(heavyQueued).rejects.toThrow('budget on this machine is spent');
   client.refuse(null, "Hornhoof's disk budget on this machine is spent.");
   await rejected;
   expect(client.refused()).toBe("Hornhoof's disk budget on this machine is spent.");
-  await expect(client.acquire()).rejects.toThrow('budget is spent');
+  await expect(client.acquire()).rejects.toThrow('budget on this machine is spent');
   const light = requests.filter(frame => frame.type === 'check.acquire').at(1)!;
   client.receive({ type: 'check.state', id: light.id, state: 'running', position: 0 });
   (await lightQueued).release();
