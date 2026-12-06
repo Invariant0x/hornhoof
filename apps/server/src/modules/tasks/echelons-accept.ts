@@ -12,6 +12,7 @@ import { currentCandidate } from './echelons-candidates.js';
 import { AUTHOR_CHECK_PASSED, changeRoute, skippedAuthorReview, type Route } from './route-records.js';
 import { REVIEW_SKIP_ENABLED, requireAuthorReviewSkip } from './author-check.js';
 import { reopenAuthorReview } from './echelons-handoff.js';
+import { currentReadyTakeIn, type ReadyTakeIn } from './echelons-ready.js';
 import { requireTestsReport } from './echelons-tests.js';
 import { requireTaskHead } from './echelons-update.js';
 import { giver, refuse, type Moved, type Task, type Tx } from './state.js';
@@ -100,9 +101,28 @@ async function throughTakeIn(ctx: Reader, task: Task, target: TurnTarget, candid
   return { branch: target.branch, commit: merge, approval: null, autoProof: null, observedAt: new Date().toISOString(), takeIn: { taskId: takeIn.id, number: takeIn.number } };
 }
 
+async function intoTurnViaReadyTakeIn(ctx: Reader, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn) {
+  if (input.integrationCommit !== readyTakeIn.commit) {
+    throw refuse(409, 'task_changed', `Name the accepted take-in commit ${readyTakeIn.commit} on ${candidate.branch} as acceptance.integrationCommit.`);
+  }
+  const source = await headOf(ctx, target.repo, candidate.branch);
+  if (source !== readyTakeIn.commit) throw refuse(409, 'task_changed', 'The source changed after the take-in, or it cannot be read.');
+  try { await requireInclusion(ctx, target.repo, candidate.commit, readyTakeIn.commit); }
+  catch { throw refuse(409, 'task_changed', `${readyTakeIn.commit} does not hold the candidate ${candidate.commit}, or that could not be read.`); }
+  const { branch } = target;
+  await requireInTurn(ctx, target, readyTakeIn.commit, (head, holdsHead) => holdsHead
+    ? `fast-forward ${branch} to ${readyTakeIn.commit} first, then accept it.`
+    : `${readyTakeIn.commit} does not hold ${head}, the head of ${branch}, so ${branch} cannot go to it by fast-forward: take ${branch} into ${candidate.branch} again, then fast-forward ${branch} to it and accept it.`);
+  return {
+    branch: target.branch, commit: readyTakeIn.commit, approval: null, autoProof: null, observedAt: new Date().toISOString(),
+    takeIn: { commit: readyTakeIn.commit, baseCommit: readyTakeIn.baseCommit, line: readyTakeIn.line, merges: readyTakeIn.merges },
+  };
+}
+
 /* Read-only proof of a fast-forward of the turn branch to the exact candidate, already made through the authorized Git route,
    or of the take-in that brought it there. */
-async function intoTurn(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput) {
+async function intoTurn(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn | null) {
+  if (readyTakeIn) return intoTurnViaReadyTakeIn(ctx, target, candidate, input, readyTakeIn);
   if (input.integrationCommit !== candidate.commit) return throughTakeIn(ctx, task, target, candidate, input.integrationCommit);
   const source = await headOf(ctx, target.repo, candidate.branch);
   if (source !== candidate.commit) throw refuse(409, 'task_changed', 'The source changed after the checks, or it cannot be read.');
@@ -131,49 +151,69 @@ async function confirmMainApprovalInTx(tx: Tx, task: Task, commit: string, appro
 }
 
 /* Read-only proof of an integration into a main line of its own, already performed through the authorized Git route. */
-async function intoMain(ctx: Reader, task: Task, target: IntegrationTarget, candidate: EchelonCandidate, input: AcceptanceInput) {
+async function intoMain(ctx: Reader, task: Task, target: IntegrationTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn | null) {
+  const expectedSource = readyTakeIn ? readyTakeIn.commit : candidate.commit;
   const { approval, autoProof } = await verifyMainIntegrationApproval(ctx, task, input.integrationCommit);
   try {
     const source = await ctx.readCommit!(target.repo, { branch: candidate.branch }, 5_000);
     const main = await ctx.readCommit!(target.repo, { branch: target.branch }, 5_000);
-    if (!matchesObservedHead(source, candidate.branch, candidate.commit) || !matchesObservedHead(main, target.branch, input.integrationCommit)) throw new Error('stale integration');
-    await requireInclusion(ctx, target.repo, candidate.commit, input.integrationCommit);
+    if (!matchesObservedHead(source, candidate.branch, expectedSource) || !matchesObservedHead(main, target.branch, input.integrationCommit)) throw new Error('stale integration');
+    await requireInclusion(ctx, target.repo, candidate.commit, expectedSource);
+    await requireInclusion(ctx, target.repo, expectedSource, input.integrationCommit);
   } catch { throw refuse(409, 'task_changed', 'The source or integration changed, or candidate inclusion cannot be verified.'); }
-  return { branch: target.branch, commit: input.integrationCommit, approval, autoProof, observedAt: new Date().toISOString() };
+  return {
+    branch: target.branch, commit: input.integrationCommit, approval, autoProof, observedAt: new Date().toISOString(),
+    ...(readyTakeIn ? { takeIn: { commit: readyTakeIn.commit, baseCommit: readyTakeIn.baseCommit, line: readyTakeIn.line, merges: readyTakeIn.merges } } : {}),
+  };
 }
 
-async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput) {
+async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn | null) {
   if (!ctx.config || !ctx.readCommit) throw refuse(409, 'repo_invalid', 'The repository integration cannot be verified.');
   const target = await integrationTarget(ctx, task);
   if (!target) throw refuse(409, 'repo_invalid', 'The result has no repository to verify.');
   const turn = target.turn;
-  return { turn, integration: turn ? await intoTurn(ctx, task, { ...target, turn }, candidate, input) : await intoMain(ctx, task, target, candidate, input) };
+  return { turn, integration: turn ? await intoTurn(ctx, task, { ...target, turn }, candidate, input, readyTakeIn) : await intoMain(ctx, task, target, candidate, input, readyTakeIn) };
 }
 
-export async function acceptCandidate(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, value: AcceptanceInput | undefined): Promise<Moved> {
+function parseAcceptanceRequest(task: Task, route: Route, agentId: string, value: AcceptanceInput | undefined): AcceptanceInput {
   if (task.assigneeAgentId !== agentId) throw refuse(403, 'task_not_yours', 'Only the current accepting owner may close this candidate.');
-  await requireTaskHead(ctx, task, agentId);
   const input = AcceptanceInput.safeParse(value);
   if (!input.success) throw refuse(400, 'task_invalid', 'Acceptance needs the candidate, route revision and exact integration commit.');
   if (route.state.resultKind !== 'code' || route.state.phase !== 'ready') throw refuse(409, 'task_invalid', 'The required stages have not verified this result.');
   if (input.data.candidateId !== route.state.candidateId || input.data.revision !== route.revision) throw refuse(409, 'task_changed', 'Name the exact ready candidate and route revision.');
+  return input.data;
+}
+
+async function confirmHeldReadyTakeIn(tx: Tx, task: Task, route: Route, expected: ReadyTakeIn | null): Promise<void> {
+  const held = await currentReadyTakeIn(tx, task, route);
+  const expectedSha = expected ? expected.commit : null;
+  const heldSha = held ? held.commit : null;
+  if (heldSha !== expectedSha) throw refuse(409, 'task_changed', 'The ready take-in changed meanwhile. Read the task again.');
+}
+
+export async function acceptCandidate(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, value: AcceptanceInput | undefined): Promise<Moved> {
+  const parsed = parseAcceptanceRequest(task, route, agentId, value);
+  await requireTaskHead(ctx, task, agentId);
   if (!REVIEW_SKIP_ENABLED && skippedAuthorReview(route.state)) {
     const candidate = await currentCandidate(ctx.db, task, route);
     return reopenAuthorReview(ctx, task, route, candidate, agentId, tx => requireTaskHead({ db: tx }, task, agentId));
   }
   if (!requiredStagesComplete(route)) throw refuse(409, 'task_invalid', 'The required stages have not verified this result.');
   const candidate = await currentCandidate(ctx.db, task, route);
+  const readyTakeIn = await currentReadyTakeIn(ctx.db, task, route);
+  const verifiedRevision = readyTakeIn ? readyTakeIn.verifiedRevision : route.revision;
   await requireAuthorReviewSkip(ctx, task, route, candidate);
-  await requireTestsReport(ctx.db, task, route, candidate);
-  const { turn, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, input.data);
+  await requireTestsReport(ctx.db, task, route, candidate, verifiedRevision);
+  const { turn, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, parsed, readyTakeIn);
   const wakes = giver(task, 'done', agentId, summary);
   const row = await move(ctx, task, { status: 'done', assigneeAgentId: null, closedAt: new Date(), silent: 0, ...(turn ? { turnId: turn.id } : {}) }, {
     kind: 'report', actor: { agentId }, text: summary, data: { done: true, acceptedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, integration } }, returned: true,
   }, async tx => {
-    if (turn) await requireSameTurn(tx, task, turn, candidate.commit);
+    if (turn) await requireSameTurn(tx, task, turn, integration.commit);
     await requireTaskHead({ db: tx }, task, agentId);
+    await confirmHeldReadyTakeIn(tx, task, route, readyTakeIn);
     await requireAuthorReviewSkip({ db: tx, config: ctx.config }, task, route, candidate);
-    await requireTestsReport(tx, task, route, candidate);
+    await requireTestsReport(tx, task, route, candidate, verifiedRevision);
     if (!turn) await confirmMainApprovalInTx(tx, task, integration.commit, integration.approval, autoProof);
     await changeRoute(tx, route, { ...route.state, phase: 'done' });
   }, wakes);

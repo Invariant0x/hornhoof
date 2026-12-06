@@ -1,0 +1,382 @@
+import { and, eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { approvalPolicies, departments, tasks, turns } from '../src/db/schema.js';
+import { answer, ask, createTask, loadTask, report, submit, verdict } from '../src/modules/tasks/engine.js';
+import { recordRelease } from '../src/modules/tasks/releases.js';
+import type { CompareResult, TreeReader } from '../src/modules/testruns/compare.js';
+import { BASE, HEAD } from './development-echelons-fixture.js';
+import { testsFixture, verified } from './development-echelons-verification.js';
+
+const TURN_OLD = '6'.repeat(40);
+const TURN_HEAD = '7'.repeat(40);
+const TURN_LATER = '8'.repeat(40);
+const MERGED = 'e'.repeat(40);
+const MERGED_2 = 'f'.repeat(40);
+const EXTRA = '9'.repeat(40);
+const STRAY = '5'.repeat(40);
+const OWN = ['logic/totals.ts'];
+const FROM_TURN = ['logic/rates.ts'];
+const CAPPED = 'capped';
+
+type Edge = { paths: string[] | typeof CAPPED; commits?: { sha: string; parents: string[] }[] };
+
+async function readyTakeInFixture(options: {
+  inTurn?: boolean;
+  riskClass?: 'none' | 'security';
+  scope?: string[];
+  edges?: Record<string, Edge>;
+  heads?: Record<string, string>;
+} = {}) {
+  const f = await testsFixture();
+  if (options.riskClass === 'security' || options.scope) {
+    const created = await f.create({
+      riskClass: options.riskClass ?? 'none',
+      paths: options.scope ?? OWN,
+    });
+    f.task = created.task;
+    const initialBranch = `task-${f.task.number}`;
+    f.ctx.readCommit = async (_repo, want) => ({
+      branch: 'branch' in want ? want.branch : initialBranch,
+      commitSha: 'branch' in want && want.branch === 'main' ? BASE : HEAD,
+    });
+    await submit(f.ctx, f.author.id, f.task.id, { summary: 'Keep totals.', evidence: 'Focused checks.', review: { baseCommit: BASE } });
+    await verdict(f.ctx, f.reviewer.id, f.task.id, { pass: true, comment: 'Reviewed.', reviewedCommit: HEAD });
+    if (options.riskClass === 'security') {
+      await verdict(f.ctx, f.security.id, f.task.id, { pass: true, comment: 'Security checked.', reviewedCommit: HEAD });
+    }
+    const snap = (await f.detail(f.task.id)).echelons;
+    await report(f.ctx, f.tester.id, f.task.id, verified(snap));
+  } else {
+    await report(f.ctx, f.tester.id, f.task.id, f.verified());
+  }
+
+  const branchName = `task-${f.task.number}`;
+  let lineBranch = 'main';
+  let turnId: string | null = null;
+  if (options.inTurn !== false) {
+    const [turn] = await f.db.select().from(turns).where(and(eq(turns.companyId, f.task.companyId), eq(turns.departmentId, f.task.departmentId!), eq(turns.status, 'open')));
+    lineBranch = `turn-${turn!.number}`;
+    turnId = turn!.id;
+  } else {
+    const [product] = await f.db.insert(departments).values({
+      companyId: f.task.companyId,
+      parentId: f.task.departmentId!,
+      roleCode: 'DEV',
+      repoUrl: 'https://github.com/acme/app.git',
+    }).returning();
+    await f.db.update(tasks).set({ productId: product!.id, turnId: null }).where(eq(tasks.id, f.task.id));
+  }
+
+  const heads: Record<string, string> = {
+    main: options.inTurn === false ? TURN_HEAD : BASE,
+    ...(options.inTurn !== false ? { [lineBranch]: TURN_HEAD } : {}),
+    [branchName]: MERGED,
+    ...options.heads,
+  };
+
+  const turnCommits = [{ sha: TURN_OLD, parents: [BASE] }, { sha: TURN_HEAD, parents: [TURN_OLD] }];
+  const ownCommits = [{ sha: HEAD, parents: [BASE] }];
+  const mergeCommit = { sha: MERGED, parents: [HEAD, TURN_HEAD] };
+
+  const edges: Record<string, Edge> = {
+    [`${BASE}..${HEAD}`]: { paths: OWN, commits: ownCommits },
+    [`${BASE}..${TURN_OLD}`]: { paths: FROM_TURN, commits: [{ sha: TURN_OLD, parents: [BASE] }] },
+    [`${TURN_OLD}..${TURN_HEAD}`]: { paths: FROM_TURN, commits: [{ sha: TURN_HEAD, parents: [TURN_OLD] }] },
+    [`${BASE}..${TURN_HEAD}`]: { paths: FROM_TURN, commits: turnCommits },
+    [`${TURN_HEAD}..${TURN_HEAD}`]: { paths: [], commits: [] },
+    [`${BASE}..${BASE}`]: { paths: [], commits: [] },
+    [`${MERGED}..${MERGED}`]: { paths: [], commits: [] },
+    [`${TURN_HEAD}..${MERGED}`]: { paths: OWN, commits: [...ownCommits, mergeCommit] },
+    [`${HEAD}..${MERGED}`]: { paths: FROM_TURN, commits: [...turnCommits, mergeCommit] },
+    [`${BASE}..${MERGED}`]: { paths: [...OWN, ...FROM_TURN], commits: [...ownCommits, ...turnCommits, mergeCommit] },
+    ...options.edges,
+  };
+
+  f.ctx.readCommit = async (_repo, want) => {
+    const branch = 'branch' in want ? want.branch : `task-${want.task}`;
+    const sha = heads[branch];
+    return sha ? { branch, commitSha: sha } : { problem: `The repository has no branch ${branch}.`, missing: true };
+  };
+  f.ctx.readCompare = async (_repo, refs): Promise<CompareResult> => {
+    const edge = edges[`${refs.base}..${refs.head}`];
+    if (!edge) return { complete: false, reason: 'not-an-ancestor' };
+    if (edge.paths === CAPPED) {
+      return { complete: false, reason: 'too-many-files', lineage: { baseSha: refs.base, headSha: refs.head, commits: edge.commits ?? [] } };
+    }
+    return { complete: true, baseSha: refs.base, headSha: refs.head, paths: edge.paths, diff: '@@ -1 +1 @@\n-old\n+new', commits: edge.commits ?? [] };
+  };
+
+  const initialReady = (await f.detail(f.task.id)).echelons;
+  return { ...f, branchName, lineBranch, turnId, heads, edges, initialReady };
+}
+
+describe('submitting and accepting a take-in merge in phase ready (#2308)', () => {
+  it('lets the executor submit a clean take-in in ready without rerunning Tests, wakes the head, and accepts the merge', async () => {
+    const f = await readyTakeInFixture();
+    const moved = await submit(f.ctx, f.author.id, f.task.id, {
+      summary: `Merged ${f.lineBranch} into ${f.branchName}.`,
+      evidence: 'tsc --noEmit && eslint logic/totals.ts: exit 0',
+      review: { baseCommit: TURN_HEAD },
+    });
+    expect(moved.task).toMatchObject({ status: 'open', assigneeAgentId: f.head.id });
+    expect(moved.wakes).toMatchObject([{ agentId: f.head.id, taskId: f.task.id, why: 'reviewed' }]);
+
+    const ready = (await f.detail(f.task.id)).echelons;
+    expect(ready).toMatchObject({ phase: 'ready', stage: 'tests', candidateId: f.initialReady.candidateId, revision: f.initialReady.revision + 1 });
+
+    f.heads[f.lineBranch] = MERGED;
+    const accepted = await report(f.ctx, f.head.id, f.task.id, {
+      done: true,
+      summary: `Fast-forwarded ${f.lineBranch} to ${MERGED}.`,
+      acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED },
+    });
+    expect(accepted.task).toMatchObject({ status: 'done', assigneeAgentId: null, turnId: f.turnId });
+    expect((await f.detail(f.task.id)).log.findLast(e => e.kind === 'report')?.data).toMatchObject({
+      acceptedCandidate: {
+        candidateId: f.initialReady.candidateId,
+        commit: HEAD,
+        integration: { branch: f.lineBranch, commit: MERGED, takeIn: { commit: MERGED, baseCommit: TURN_HEAD, line: f.lineBranch } },
+      },
+    });
+  });
+
+  it('lets the head submit a clean take-in in ready (#2145 shape) and covers the take-in merge at release_turn without hiding stray commits', async () => {
+    const f = await readyTakeInFixture({ riskClass: 'security' });
+    /* Another checked task (#2381) brought TURN_OLD..TURN_HEAD into the turn before #2145 merged the turn in. */
+    const other = (await f.create({ paths: FROM_TURN })).task;
+    f.heads[`task-${other.number}`] = TURN_HEAD;
+    f.edges[`${BASE}..${TURN_HEAD}`] = { paths: FROM_TURN, commits: [{ sha: TURN_OLD, parents: [BASE] }, { sha: TURN_HEAD, parents: [TURN_OLD] }] };
+    await submit(f.ctx, f.author.id, other.id, { summary: 'Rates.', evidence: 'Checks pass.', review: { baseCommit: BASE } });
+    await verdict(f.ctx, f.reviewer.id, other.id, { pass: true, comment: 'OK.', reviewedCommit: TURN_HEAD });
+    const otherAtTests = (await f.detail(other.id)).echelons;
+    await report(f.ctx, f.tester.id, other.id, verified(otherAtTests));
+    const otherReady = (await f.detail(other.id)).echelons;
+    await report(f.ctx, f.head.id, other.id, {
+      done: true,
+      summary: 'Accepted into turn.',
+      acceptance: { candidateId: otherReady.candidateId!, revision: otherReady.revision, integrationCommit: TURN_HEAD },
+    });
+
+    const moved = await submit(f.ctx, f.head.id, f.task.id, {
+      summary: `Took ${f.lineBranch} (${TURN_HEAD}) into ${f.branchName}.`,
+      evidence: 'tsc --noEmit && eslint: exit 0',
+      review: { baseCommit: TURN_HEAD },
+    });
+    expect(moved.wakes).toEqual([]);
+    const ready = (await f.detail(f.task.id)).echelons;
+    expect(ready).toMatchObject({ phase: 'ready', candidateId: f.initialReady.candidateId });
+
+    f.heads[f.lineBranch] = MERGED;
+    await report(f.ctx, f.head.id, f.task.id, {
+      done: true,
+      summary: `Fast-forwarded ${f.lineBranch} to ${MERGED}.`,
+      acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED },
+    });
+
+    await f.db.insert(approvalPolicies).values({ companyId: f.task.companyId, departmentId: f.task.departmentId!, channel: 'commit', mode: 'every' });
+    await f.db.update(departments).set({ autonomousRelease: true }).where(eq(departments.id, f.task.departmentId!));
+    f.ctx.readCi = async () => ({ state: 'green', checks: 4 });
+    const releaseTask = (await createTask(f.ctx, { agentId: f.head.id }, {
+      title: 'Release turn', brief: 'Release.', body: 'Release.',
+      departmentId: f.task.departmentId!, assigneeAgentId: f.head.id, executor: false, resultKind: 'coordination', small: true, riskClass: 'none',
+    })).task;
+
+    const released = await recordRelease(f.ctx, f.head.id, f.task.companyId, { task: releaseTask.number, commit: MERGED });
+    expect(released).toMatchObject({ commit: MERGED, covered: true, uncovered: [], autonomousReleaseId: expect.any(String) });
+
+    /* If an unchecked commit was on the turn side of the merge, the ready take-in never covers it. */
+    f.edges[`${BASE}..${MERGED}`] = {
+      paths: [...OWN, ...FROM_TURN],
+      commits: [{ sha: STRAY, parents: [BASE] }, { sha: TURN_OLD, parents: [STRAY] }, { sha: TURN_HEAD, parents: [TURN_OLD] }, { sha: HEAD, parents: [BASE] }, { sha: MERGED, parents: [HEAD, TURN_HEAD] }],
+    };
+    const nextCommit = '4'.repeat(40);
+    f.heads[f.lineBranch] = nextCommit;
+    f.edges[`${BASE}..${nextCommit}`] = {
+      paths: [...OWN, ...FROM_TURN],
+      commits: [...f.edges[`${BASE}..${MERGED}`]!.commits!, { sha: nextCommit, parents: [MERGED] }],
+    };
+    await expect(recordRelease(f.ctx, f.head.id, f.task.companyId, { task: releaseTask.number, commit: nextCommit }))
+      .rejects.toMatchObject({ status: 403, message: expect.stringContaining(STRAY) as unknown });
+  });
+
+  it('supports a clean main-line take-in for a product repository and chained take-ins when the turn advances again', async () => {
+    const product = await readyTakeInFixture({ inTurn: false });
+    await fProductTakeIn(product);
+
+    const chained = await readyTakeInFixture();
+    await submit(chained.ctx, chained.author.id, chained.task.id, {
+      summary: 'First take-in.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD },
+    });
+    chained.heads[chained.lineBranch] = TURN_LATER;
+    chained.heads[chained.branchName] = MERGED_2;
+    const laterTurnCommits = [{ sha: TURN_OLD, parents: [BASE] }, { sha: TURN_HEAD, parents: [TURN_OLD] }, { sha: TURN_LATER, parents: [TURN_HEAD] }];
+    const firstMerge = { sha: MERGED, parents: [HEAD, TURN_HEAD] };
+    const secondMerge = { sha: MERGED_2, parents: [MERGED, TURN_LATER] };
+    chained.edges[`${BASE}..${TURN_LATER}`] = { paths: FROM_TURN, commits: laterTurnCommits };
+    chained.edges[`${TURN_HEAD}..${TURN_LATER}`] = { paths: FROM_TURN, commits: [{ sha: TURN_LATER, parents: [TURN_HEAD] }] };
+    chained.edges[`${TURN_LATER}..${TURN_LATER}`] = { paths: [], commits: [] };
+    chained.edges[`${TURN_LATER}..${MERGED_2}`] = { paths: OWN, commits: [{ sha: HEAD, parents: [BASE] }, firstMerge, secondMerge] };
+    chained.edges[`${MERGED}..${MERGED_2}`] = { paths: FROM_TURN, commits: [{ sha: TURN_LATER, parents: [TURN_HEAD] }, secondMerge] };
+    chained.edges[`${HEAD}..${MERGED_2}`] = { paths: FROM_TURN, commits: [...laterTurnCommits, firstMerge, secondMerge] };
+
+    await submit(chained.ctx, chained.author.id, chained.task.id, {
+      summary: 'Second take-in.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_LATER },
+    });
+    const ready = (await chained.detail(chained.task.id)).echelons;
+    chained.heads[chained.lineBranch] = MERGED_2;
+    /* Accepting the superseded first merge is refused; accepting the latest merge succeeds. */
+    await expect(report(chained.ctx, chained.head.id, chained.task.id, {
+      done: true, summary: 'Stale merge.', acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 409 });
+    const done = await report(chained.ctx, chained.head.id, chained.task.id, {
+      done: true, summary: 'Latest merge.', acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED_2 },
+    });
+    expect(done.task.status).toBe('done');
+  });
+
+  it('refuses ready submissions from anyone other than the executor or head', async () => {
+    const f = await readyTakeInFixture();
+    for (const caller of [f.reviewer.id, f.tester.id, f.security.id]) {
+      await expect(submit(f.ctx, caller, f.task.id, {
+        summary: 'Not mine.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD },
+      })).rejects.toMatchObject({ status: 403 });
+    }
+    expect((await f.detail(f.task.id)).echelons).toEqual(f.initialReady);
+  });
+
+  it('refuses a take-in against a non-current line commit or stale main when the turn moved ahead', async () => {
+    const f = await readyTakeInFixture();
+    f.edges[`${TURN_OLD}..${MERGED}`] = { paths: OWN, commits: [{ sha: HEAD, parents: [BASE] }, { sha: MERGED, parents: [HEAD, TURN_OLD] }] };
+    f.edges[`${HEAD}..${MERGED}`] = { paths: FROM_TURN, commits: [{ sha: TURN_OLD, parents: [BASE] }, { sha: MERGED, parents: [HEAD, TURN_OLD] }] };
+    await expect(submit(f.ctx, f.author.id, f.task.id, {
+      summary: 'Old turn commit.', evidence: 'Checks.', review: { baseCommit: TURN_OLD },
+    })).rejects.toMatchObject({ status: 409 });
+
+    /* Main moved to EXTRA (hotfix), while turn-N is at TURN_HEAD which MERGED does not hold. */
+    f.heads.main = EXTRA;
+    delete f.edges[`${TURN_HEAD}..${MERGED}`];
+    f.edges[`${BASE}..${EXTRA}`] = { paths: FROM_TURN, commits: [{ sha: EXTRA, parents: [BASE] }] };
+    f.edges[`${EXTRA}..${MERGED}`] = { paths: OWN, commits: [{ sha: HEAD, parents: [BASE] }, { sha: MERGED, parents: [HEAD, EXTRA] }] };
+    f.edges[`${HEAD}..${MERGED}`] = { paths: FROM_TURN, commits: [{ sha: EXTRA, parents: [BASE] }, { sha: MERGED, parents: [HEAD, EXTRA] }] };
+    await expect(submit(f.ctx, f.author.id, f.task.id, {
+      summary: 'Main without turn.', evidence: 'Checks.', review: { baseCommit: EXTRA },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(TURN_HEAD) as unknown });
+    expect((await f.detail(f.task.id)).echelons).toEqual(f.initialReady);
+  });
+
+  it.each([
+    ['an extra commit before the merge on the candidate side', [{ sha: EXTRA, parents: [HEAD] }, { sha: MERGED, parents: [EXTRA, TURN_HEAD] }]],
+    ['an extra commit on top of the merge', [{ sha: EXTRA, parents: [HEAD, TURN_HEAD] }, { sha: MERGED, parents: [EXTRA] }]],
+    ['an extra commit on the second parent side', [{ sha: EXTRA, parents: [TURN_HEAD] }, { sha: MERGED, parents: [HEAD, EXTRA] }]],
+    ['reversed merge parents', [{ sha: MERGED, parents: [TURN_HEAD, HEAD] }]],
+    ['an octopus merge with a third parent', [{ sha: MERGED, parents: [HEAD, TURN_HEAD, EXTRA] }]],
+  ])('refuses a ready take-in with %s', async (_case, tailCommits) => {
+    const f = await readyTakeInFixture();
+    f.edges[`${HEAD}..${MERGED}`] = { paths: FROM_TURN, commits: [{ sha: TURN_OLD, parents: [BASE] }, { sha: TURN_HEAD, parents: [TURN_OLD] }, ...tailCommits] };
+    f.edges[`${TURN_HEAD}..${MERGED}`] = { paths: OWN, commits: [{ sha: HEAD, parents: [BASE] }, ...tailCommits] };
+    await expect(submit(f.ctx, f.author.id, f.task.id, {
+      summary: 'Smuggled commit.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD },
+    })).rejects.toMatchObject({ status: 409 });
+    expect((await f.detail(f.task.id)).echelons).toEqual(f.initialReady);
+  });
+
+  it('refuses a merge that alters files the line did not bring or non-task files inside a broad scope', async () => {
+    const unbrought = await readyTakeInFixture();
+    unbrought.edges[`${HEAD}..${MERGED}`] = { ...unbrought.edges[`${HEAD}..${MERGED}`]!, paths: [...FROM_TURN, ...OWN] };
+    await expect(submit(unbrought.ctx, unbrought.author.id, unbrought.task.id, {
+      summary: 'Edited own file unbrought.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('logic/totals.ts') as unknown });
+
+    const broad = await readyTakeInFixture({ scope: ['logic/**'] });
+    broad.edges[`${TURN_HEAD}..${MERGED}`] = { ...broad.edges[`${TURN_HEAD}..${MERGED}`]!, paths: [...OWN, 'logic/rates.ts'] };
+    await expect(submit(broad.ctx, broad.author.id, broad.task.id, {
+      summary: 'Altered rates.ts.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('logic/rates.ts') as unknown });
+  });
+
+  it('sends a take-in merge that changes the task files back to Tests, then accepts it once Tests passes', async () => {
+    const f = await readyTakeInFixture();
+    f.edges[`${BASE}..${TURN_HEAD}`] = { ...f.edges[`${BASE}..${TURN_HEAD}`]!, paths: [...FROM_TURN, ...OWN] };
+    f.edges[`${HEAD}..${MERGED}`] = { ...f.edges[`${HEAD}..${MERGED}`]!, paths: [...FROM_TURN, ...OWN] };
+
+    const moved = await submit(f.ctx, f.author.id, f.task.id, {
+      summary: `Merged ${f.lineBranch} with overlapping logic/totals.ts.`,
+      evidence: 'Resolved overlap in logic/totals.ts; local vitest passed.',
+      review: { baseCommit: TURN_HEAD },
+    });
+    expect(moved.task).toMatchObject({ status: 'open', assigneeAgentId: f.tester.id });
+    expect(moved.wakes).toMatchObject([{ agentId: f.tester.id, taskId: f.task.id, why: 'assigned' }]);
+
+    const atTests = (await f.detail(f.task.id)).echelons;
+    expect(atTests).toMatchObject({ phase: 'active', stage: 'tests', ownerAgentId: f.tester.id });
+    expect(atTests.candidateId).not.toBe(f.initialReady.candidateId);
+    expect(atTests.stages.find(s => s.stage === 'review')?.status).toBe('complete');
+    expect(atTests.stages.find(s => s.stage === 'tests')).toMatchObject({ status: 'active', ownerAgentId: f.tester.id, inputCandidateId: atTests.candidateId });
+
+    await expect(report(f.ctx, f.head.id, f.task.id, {
+      done: true, summary: 'Too early.', acceptance: { candidateId: atTests.candidateId!, revision: atTests.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 403 });
+
+    await report(f.ctx, f.tester.id, f.task.id, verified(atTests));
+    const readyAgain = (await f.detail(f.task.id)).echelons;
+    expect(readyAgain).toMatchObject({ phase: 'ready', candidateId: atTests.candidateId });
+
+    f.heads[f.lineBranch] = MERGED;
+    const accepted = await report(f.ctx, f.head.id, f.task.id, {
+      done: true,
+      summary: `Fast-forwarded ${f.lineBranch} to ${MERGED} after Tests.`,
+      acceptance: { candidateId: readyAgain.candidateId!, revision: readyAgain.revision, integrationCommit: MERGED },
+    });
+    expect(accepted.task).toMatchObject({ status: 'done', turnId: f.turnId });
+  });
+
+  it('handles a 300-file capped comparison via whole trees and fails closed when a tree is incomplete', async () => {
+    const LINE = Array.from({ length: 301 }, (_, i) => `logic/turn/${i}.ts`);
+    const blob = (path: string, c: string) => ({ path, type: 'blob', mode: '100644', sha: c.repeat(40) });
+    const treeOf = (line: string, own: string) => [...LINE.map(p => blob(p, line)), blob('logic/totals.ts', own)];
+
+    const clean = await readyTakeInFixture();
+    clean.edges[`${BASE}..${TURN_HEAD}`] = { ...clean.edges[`${BASE}..${TURN_HEAD}`]!, paths: CAPPED };
+    clean.edges[`${HEAD}..${MERGED}`] = { ...clean.edges[`${HEAD}..${MERGED}`]!, paths: CAPPED };
+    const cleanTrees: Record<string, ReturnType<typeof treeOf>> = {
+      [BASE]: treeOf('0', '0'), [HEAD]: treeOf('0', '1'), [TURN_HEAD]: treeOf('2', '0'), [MERGED]: treeOf('2', '1'),
+    };
+    const serveTrees = (map: typeof cleanTrees, override?: (sha: string) => Awaited<ReturnType<TreeReader>> | null): TreeReader =>
+      async (_repo, sha) => override?.(sha) ?? (map[sha] ? { complete: true, paths: map[sha]!.map(e => e.path), entries: map[sha] } : { complete: false, reason: 'tree-unavailable' });
+
+    clean.ctx.readTree = serveTrees(cleanTrees);
+    await submit(clean.ctx, clean.author.id, clean.task.id, { summary: 'Large clean take-in.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD } });
+    expect((await clean.detail(clean.task.id)).echelons).toMatchObject({ phase: 'ready', candidateId: clean.initialReady.candidateId });
+
+    const overlap = await readyTakeInFixture();
+    overlap.edges[`${BASE}..${TURN_HEAD}`] = { ...overlap.edges[`${BASE}..${TURN_HEAD}`]!, paths: CAPPED };
+    overlap.edges[`${HEAD}..${MERGED}`] = { ...overlap.edges[`${HEAD}..${MERGED}`]!, paths: CAPPED };
+    overlap.ctx.readTree = serveTrees({ [BASE]: treeOf('0', '0'), [HEAD]: treeOf('0', '1'), [TURN_HEAD]: treeOf('2', '2'), [MERGED]: treeOf('2', '3') });
+    await submit(overlap.ctx, overlap.author.id, overlap.task.id, { summary: 'Large overlapping take-in.', evidence: 'Tests.', review: { baseCommit: TURN_HEAD } });
+    expect((await overlap.detail(overlap.task.id)).echelons).toMatchObject({ phase: 'active', stage: 'tests' });
+
+    const unread = await readyTakeInFixture();
+    unread.edges[`${BASE}..${TURN_HEAD}`] = { ...unread.edges[`${BASE}..${TURN_HEAD}`]!, paths: CAPPED };
+    unread.edges[`${HEAD}..${MERGED}`] = { ...unread.edges[`${HEAD}..${MERGED}`]!, paths: CAPPED };
+    unread.ctx.readTree = serveTrees(cleanTrees, sha => sha === MERGED ? { complete: false, reason: 'incomplete-tree' } : null);
+    await expect(submit(unread.ctx, unread.author.id, unread.task.id, { summary: 'Unread tree.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD } }))
+      .rejects.toMatchObject({ status: 409 });
+  });
+});
+
+async function fProductTakeIn(f: Awaited<ReturnType<typeof readyTakeInFixture>>) {
+  await f.db.insert(approvalPolicies).values({ companyId: f.task.companyId, departmentId: f.task.departmentId!, channel: 'commit', mode: 'every' });
+  await submit(f.ctx, f.author.id, f.task.id, {
+    summary: 'Merged main into product branch.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD },
+  });
+  const ready = (await f.detail(f.task.id)).echelons;
+  expect(ready.phase).toBe('ready');
+  f.heads.main = MERGED;
+  const asked = await ask(f.ctx, f.head.id, f.task.id, { kind: 'approval', text: 'Approve main integration.', commit: MERGED });
+  await answer(f.ctx, { personId: f.claude.ownerPersonId }, asked.request.id, { approve: true });
+  const done = await report(f.ctx, f.head.id, f.task.id, {
+    done: true, summary: 'Integrated to main.', acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED },
+  });
+  expect(done.task).toMatchObject({ status: 'done', turnId: null });
+  expect((await loadTask(f.db, f.task.id)).status).toBe('done');
+}

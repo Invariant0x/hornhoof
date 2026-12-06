@@ -97,7 +97,12 @@ async function commitsBetween(ctx: Reader, repo: Repo, base: string, head: strin
    from before holders named it; workStart the head of the turn branch, or main's, as the server read it when the work started,
    none where it could not or the work started before the server noted it. */
 type Turnkey = { report: string; live: boolean; start: string | null; workStart: string | null };
-type Accepted = { task: Task; commit: string; candidate: EchelonCandidate | null; verdicts: string[]; checkersLive: boolean; turnkey: Turnkey | null };
+type Accepted = { task: Task; commit: string; candidate: EchelonCandidate | null; verdicts: string[]; checkersLive: boolean; turnkey: Turnkey | null; takeInMerges: string[] };
+
+function takeInMergesOf(accepted: Record<string, unknown> | undefined): string[] {
+  const merges = (accepted?.integration as { takeIn?: { merges?: unknown } } | undefined)?.takeIn?.merges;
+  return Array.isArray(merges) ? merges.filter((sha): sha is string => typeof sha === 'string') : [];
+}
 
 /* What each result of the turn was accepted as, and the passing verdicts of its last checkers on that exact commit. Turnkey work
    has no checker: its holder did it whole with its own review, security check and tests, and closed it with the report that
@@ -107,7 +112,7 @@ async function acceptedResults(db: Ctx['db'], turn: Turn): Promise<Accepted[]> {
   const out: Accepted[] = [];
   for (const task of rows) {
     const [report] = await db.select({ id: taskEvents.id, agentId: taskEvents.agentId, data: taskEvents.data }).from(taskEvents).where(and(eq(taskEvents.taskId, task.id), eq(taskEvents.kind, 'report'), sql`(${taskEvents.data} ? 'acceptedCandidate' OR ${taskEvents.data} ? 'integration')`)).orderBy(desc(taskEvents.id)).limit(1);
-    const accepted = report?.data.acceptedCandidate as { candidateId?: string; commit?: string } | undefined;
+    const accepted = report?.data.acceptedCandidate as { candidateId?: string; commit?: string; integration?: Record<string, unknown> } | undefined;
     const integration = report?.data.integration as { commit?: string } | undefined;
     const [route] = await db.select().from(taskRoutes).where(eq(taskRoutes.taskId, task.id));
     const stages = (route?.state.stages ?? []).filter(step => (step.stage === 'review' || step.stage === 'security') && step.status === 'complete');
@@ -118,7 +123,7 @@ async function acceptedResults(db: Ctx['db'], turn: Turn): Promise<Accepted[]> {
     const live = owners.length ? await db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, owners), isNull(agents.removedAt), isNull(agents.switchedOffAt))) : [];
     const checkersLive = !!candidate && stages.length > 0 && live.length === new Set(owners).size && owners.every(id => id !== candidate.producedBy.agentId);
     const turnkey = route?.state.resultKind === 'turnkey' && report ? await turnkeyOf(db, report) : null;
-    out.push({ task, commit, candidate, verdicts, checkersLive, turnkey });
+    out.push({ task, commit, candidate, verdicts, checkersLive, turnkey, takeInMerges: takeInMergesOf(accepted) });
   }
   return out;
 }
@@ -174,12 +179,38 @@ async function coverage(ctx: Reader, repo: Repo, base: string, commit: string, r
     if (!own) { uncovered.push({ kind: 'task_unread', task: result.task.number }); continue; }
     for (const c of own) checked.add(c.sha);
   }
-  for (const sha of turnkeyCommits(brought, turnkeyLines(results), checked)) checked.add(sha);
+  for (const sha of extraCoveredCommits(brought, results, checked)) checked.add(sha);
   for (const c of brought) {
     if (checked.has(c.sha)) continue;
     uncovered.push({ kind: c.parents.length > 1 ? 'merge' : 'commit', commit: c.sha });
   }
   return uncovered;
+}
+
+function validTakeInStep(at: Map<string, Compared>, sha: string, prior: string): boolean {
+  const merge = at.get(sha);
+  return Boolean(merge && merge.parents.length === 2 && merge.parents[0] === prior);
+}
+
+function resultReadyMerges(at: Map<string, Compared>, result: Accepted, checked: Set<string>): string[] {
+  const candidate = result.candidate;
+  const eligible = Boolean(candidate && result.verdicts.length && result.checkersLive && checked.has(candidate.commit));
+  if (!eligible || !candidate) return [];
+  const covered: string[] = [];
+  let prior = candidate.commit;
+  for (const sha of result.takeInMerges) {
+    if (!validTakeInStep(at, sha, prior)) break;
+    covered.push(sha);
+    prior = sha;
+  }
+  return covered;
+}
+
+/* Clean take-in merges verified in ready on a checked candidate, together with turnkey first-parent lines. */
+function extraCoveredCommits(brought: Compared[], results: Accepted[], checked: Set<string>): string[] {
+  const at = new Map(brought.map(c => [c.sha, c]));
+  const takeIns = results.flatMap(result => resultReadyMerges(at, result, checked));
+  return [...takeIns, ...turnkeyCommits(brought, turnkeyLines(results), checked)];
 }
 
 /* The line each turnkey work's holder checked: from the commit it named down to where its branch started, never under where
