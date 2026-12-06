@@ -1,10 +1,21 @@
 import type { DiskReport } from '@hornhoof/protocol';
-import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { ApiFailure, api } from '../api';
 import { errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import type { MachineRow } from '../screens/machine-rows';
 import type {
+  CleanupPlanItem,
   CleanupPlanView,
   CleanupReleasedItem,
   CleanupResultView,
@@ -46,10 +57,15 @@ function Amount({ text }: { text: string }) {
   return <bdi className="disk-amount" dir="ltr">{text}</bdi>;
 }
 
+const METER_CLASSES: Record<MeterTone, string> = {
+  normal: 'cb-bar',
+  warn: 'cb-bar warn',
+  stop: 'cb-bar stop',
+};
+
 function DiskMeter({ used, tone }: { used: number; tone: MeterTone }) {
-  const cls = tone === 'stop' ? 'cb-bar stop' : tone === 'warn' ? 'cb-bar warn' : 'cb-bar';
   const clamped = Math.min(1, Math.max(0, used));
-  return <span className={cls} aria-hidden="true"><i style={{ inlineSize: `${percent(clamped)}%` }} /></span>;
+  return <span className={METER_CLASSES[tone]} aria-hidden="true"><i style={{ inlineSize: `${percent(clamped)}%` }} /></span>;
 }
 
 const hasNamedRight = (list: readonly string[], key: DiskPermissionKey): boolean =>
@@ -76,23 +92,39 @@ function defaultActRight(row: MachineRow, me: Me): boolean {
   return Boolean(row.owner && row.owner.id === me.person.id);
 }
 
+const hasAnyRight = (r: Omit<DiskRights, 'isReader'>): boolean =>
+  r.canBudget || r.canMeasure || r.canClean;
+
+function isReaderAccess(disk: MachineDiskView, act: boolean, anyRight: boolean, diskUse: DiskUseView | null | undefined): boolean {
+  if (disk.viewOnly) return true;
+  return !anyRight && !act && !diskUse;
+}
+
 function resolveRights(disk: MachineDiskView, row: MachineRow, me: Me): DiskRights {
   const act = defaultActRight(row, me);
   const base = disk.permissions ? explicitRights(disk.permissions) : { canBudget: act, canMeasure: act, canClean: act };
-  const anyRight = base.canBudget || base.canMeasure || base.canClean;
-  const isReader = Boolean(disk.viewOnly || (!anyRight && !act && !row.diskUse));
-  return isReader ? { canBudget: false, canMeasure: false, canClean: false, isReader: true } : { ...base, isReader: false };
+  if (isReaderAccess(disk, act, hasAnyRight(base), row.diskUse)) {
+    return { canBudget: false, canMeasure: false, canClean: false, isReader: true };
+  }
+  return { ...base, isReader: false };
+}
+
+function firstDefined<T>(a: T | undefined, b: T | undefined, c?: T | undefined): T | undefined {
+  if (a !== undefined) return a;
+  return b !== undefined ? b : c;
 }
 
 function mergeBudgetUsage(base: MachineDiskView['budget'], use: DiskUseView | null, physical: MachineDiskView['physical']): MachineDiskView['budget'] {
+  const u = use ?? ({} as Partial<DiskUseView>);
+  const p = physical ?? ({} as NonNullable<MachineDiskView['physical']>);
   return {
     ...base,
-    sharedBytes: base.sharedBytes ?? use?.sharedBytes ?? physical?.sharedBytes,
-    unattributedBytes: base.unattributedBytes ?? use?.unattributedBytes ?? physical?.unattributedBytes,
-    byCompany: base.byCompany ?? use?.byCompany ?? physical?.byCompany,
-    installations: base.installations ?? use?.installations,
-    growth: base.growth !== undefined ? base.growth : use?.growth,
-    partial: base.partial ?? use?.partial,
+    sharedBytes: firstDefined(base.sharedBytes, u.sharedBytes, p.sharedBytes),
+    unattributedBytes: firstDefined(base.unattributedBytes, u.unattributedBytes, p.unattributedBytes),
+    byCompany: firstDefined(base.byCompany, u.byCompany, p.byCompany),
+    installations: firstDefined(base.installations, u.installations),
+    growth: firstDefined(base.growth, u.growth),
+    partial: firstDefined(base.partial, u.partial),
   };
 }
 
@@ -103,20 +135,29 @@ function fallbackAreas(disk: MachineDiskView, row: MachineRow, me: Me): DiskFile
   return [{ id: store.id, name: me.company.name, usedBytes: store.usedBytes, limitBytes: store.areaBytes }];
 }
 
+function rawMachineDisk(row: MachineRow): MachineDiskView | null {
+  if (row.disk) return row.disk;
+  const report = row.load?.disk as DiskReportWithMachine | undefined;
+  return report?.machine ? { ...report.machine } : null;
+}
+
 function resolveMachineDisk(row: MachineRow, me: Me): MachineDiskView | null {
-  const fromReport = (row.load?.disk as DiskReportWithMachine | undefined)?.machine ?? null;
-  const raw = row.disk ?? (fromReport ? { ...fromReport } : null);
+  const raw = rawMachineDisk(row);
   if (!raw) return null;
   const budget = mergeBudgetUsage(raw.budget, row.diskUse ?? null, raw.physical);
   return { ...raw, budget, fileAreas: fallbackAreas(raw, row, me) };
 }
 
 export function diskAdmissionTrouble(row: MachineRow): boolean {
-  if (!row.online) return false;
-  const fromReport = (row.load?.disk as DiskReportWithMachine | undefined)?.machine ?? null;
-  const admission = (row.disk ?? fromReport)?.admission;
-  if (!admission) return false;
-  return [admission.turn, admission.light, admission.heavy].some(a => a.status !== 'allowed');
+  const raw = rawMachineDisk(row);
+  if (!row.online || !raw) return false;
+  const { turn, light, heavy } = raw.admission;
+  return [turn, light, heavy].some(a => a.status !== 'allowed');
+}
+
+function shouldReplaceReason(prev: DiskReasonView | undefined, next: DiskReasonView): boolean {
+  if (!prev) return true;
+  return prev.effect !== 'stop' && next.effect === 'stop';
 }
 
 function collectReasons(admission: MachineDiskView['admission']): DiskReasonView[] {
@@ -124,8 +165,7 @@ function collectReasons(admission: MachineDiskView['admission']): DiskReasonView
   for (const group of [admission.heavy, admission.light, admission.turn]) {
     for (const r of group.reasons) {
       const key = `${r.code}:${r.scope}`;
-      const prev = map.get(key);
-      if (!prev || (prev.effect !== 'stop' && r.effect === 'stop')) map.set(key, r);
+      if (shouldReplaceReason(map.get(key), r)) map.set(key, r);
     }
   }
   return [...map.values()];
@@ -173,11 +213,13 @@ function remedyLines(w: DiskWords, reasons: DiskReasonView[], canRaiseBudget: bo
   return [...new Set(reasons.map(r => singleRemedy(w, r.code, canRaiseBudget)))];
 }
 
+const isHostUnavailableReason = (r: DiskReasonView): boolean =>
+  r.code === 'measure_unavailable' && r.scope === 'host';
+
 function noticeTone(reasons: DiskReasonView[]): NoticeTone {
   if (!reasons.length) return 'normal';
   if (reasons.some(r => r.effect === 'stop')) return 'blocked';
-  if (reasons.every(r => r.code === 'measure_unavailable' && r.scope === 'host')) return 'neutral';
-  return 'warning';
+  return reasons.every(isHostUnavailableReason) ? 'neutral' : 'warning';
 }
 
 function noticeHeading(w: DiskWords, tone: NoticeTone): string {
@@ -233,6 +275,54 @@ function measureFreeNode(w: DiskWords, language: Language, m: DiskMeasureView): 
   return <>{value} <span className="muted">{w.outdatedMark(clock(language, m.measuredAt))}</span></>;
 }
 
+function useFocusAfterBusy(busy: boolean, targetRef: RefObject<HTMLButtonElement | null>): () => void {
+  const restore = useRef(false);
+  useEffect(() => {
+    if (busy || !restore.current) return;
+    restore.current = false;
+    targetRef.current?.focus();
+  }, [busy, targetRef]);
+  return () => {
+    restore.current = true;
+  };
+}
+
+function UnavailableWhyNote({ measure }: { measure: DiskMeasureView }) {
+  if (measure.state !== 'unavailable' || !measure.why) return null;
+  return <p className="cb-note">{measure.why}</p>;
+}
+
+function HostRefreshedNote({ w, language, measure, refreshed }: { w: DiskWords; language: Language; measure: DiskMeasureView; refreshed: boolean }) {
+  if (!refreshed || measure.state === 'unavailable' || measure.freeBytes === null) return null;
+  return <p className="cb-note" role="status">{w.hostRefreshed(gbText(language, w.unit, measure.freeBytes))}</p>;
+}
+
+function FailureAlert({ t, failure }: { t: Messages; failure: unknown }) {
+  if (failure === null) return null;
+  return <p className="alert" role="alert">{errorText(t, failure)}</p>;
+}
+
+function HostRefreshButton({
+  w,
+  canMeasure,
+  busy,
+  btnRef,
+  onClick,
+}: {
+  w: DiskWords;
+  canMeasure: boolean;
+  busy: boolean;
+  btnRef: RefObject<HTMLButtonElement | null>;
+  onClick: () => void;
+}) {
+  if (!canMeasure) return null;
+  return (
+    <button ref={btnRef} className="act" type="button" disabled={busy} onClick={onClick}>
+      {busy ? w.refreshingHost : w.refreshHost}
+    </button>
+  );
+}
+
 function HostDiskBlock({
   w,
   t,
@@ -258,20 +348,13 @@ function HostDiskBlock({
   const [refreshed, setRefreshed] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-
-  useEffect(() => {
-    if (!busy && restoreFocus.current) {
-      restoreFocus.current = false;
-      btnRef.current?.focus();
-    }
-  }, [busy]);
+  const markFocus = useFocusAfterBusy(busy, btnRef);
 
   const onRefresh = async () => {
     if (busy) return;
     setBusy(true);
     setFailure(null);
-    restoreFocus.current = true;
+    markFocus();
     try {
       await api.post(`/api/machines/${machineId}/disk-measure`);
       await refresh();
@@ -284,12 +367,7 @@ function HostDiskBlock({
     }
   };
 
-  const action = canMeasure ? (
-    <button ref={btnRef} className="act" type="button" disabled={busy} onClick={() => void onRefresh()}>
-      {busy ? w.refreshingHost : w.refreshHost}
-    </button>
-  ) : undefined;
-
+  const action = canMeasure ? <HostRefreshButton w={w} canMeasure={canMeasure} busy={busy} btnRef={btnRef} onClick={() => void onRefresh()} /> : undefined;
   const rows: Row[] = [
     ['used', w.used, measureUsedNode(w, language, measure)],
     ['available', w.available, measureFreeNode(w, language, measure)],
@@ -300,11 +378,9 @@ function HostDiskBlock({
     <Block title={w.host} actions={action}>
       <Rows rows={rows} />
       <p className="cb-note">{w.hostHint}</p>
-      {measure.state === 'unavailable' && measure.why && <p className="cb-note">{measure.why}</p>}
-      {refreshed && measure.state !== 'unavailable' && measure.freeBytes !== null && (
-        <p className="cb-note" role="status">{w.hostRefreshed(gbText(language, w.unit, measure.freeBytes))}</p>
-      )}
-      {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+      <UnavailableWhyNote measure={measure} />
+      <HostRefreshedNote w={w} language={language} measure={measure} refreshed={refreshed} />
+      <FailureAlert t={t} failure={failure} />
     </Block>
   );
 }
@@ -318,17 +394,21 @@ function VmDiskBlock({ w, language, measure }: { w: DiskWords; language: Languag
     <Block title={w.vm}>
       <Rows rows={rows} />
       <p className="cb-note">{w.vmHint}</p>
-      {measure.state === 'unavailable' && measure.why && <p className="cb-note">{measure.why}</p>}
+      <UnavailableWhyNote measure={measure} />
     </Block>
   );
+}
+
+function ratioMeterTone(total: number, limitBytes: number): MeterTone {
+  if (limitBytes <= 0) return 'normal';
+  if (total >= limitBytes) return 'stop';
+  return total / limitBytes >= 0.9 ? 'warn' : 'normal';
 }
 
 function budgetMeterTone(budget: MachineDiskView['budget'], reasons: DiskReasonView[]): MeterTone {
   const reason = reasons.find(r => r.code === 'budget_exhausted');
   if (reason) return reason.effect === 'stop' ? 'stop' : 'warn';
-  const total = budget.usedBytes + budget.reservedBytes;
-  if (budget.limitBytes > 0 && total >= budget.limitBytes) return 'stop';
-  return budget.limitBytes > 0 && total / budget.limitBytes >= 0.9 ? 'warn' : 'normal';
+  return ratioMeterTone(budget.usedBytes + budget.reservedBytes, budget.limitBytes);
 }
 
 function budgetUsedLine(w: DiskWords, language: Language, budget: MachineDiskView['budget']): string {
@@ -336,6 +416,78 @@ function budgetUsedLine(w: DiskWords, language: Language, budget: MachineDiskVie
   const limit = gbText(language, w.unit, budget.limitBytes);
   if (budget.reservedBytes > 0) return w.ofWithReserved(used, gbText(language, w.unit, budget.reservedBytes), limit);
   return w.of(used, limit);
+}
+
+function QuotaSelectField({
+  w,
+  t,
+  language,
+  selectId,
+  chosen,
+  busy,
+  failure,
+  saveRef,
+  onSelect,
+  onSave,
+}: {
+  w: DiskWords;
+  t: Messages;
+  language: Language;
+  selectId: string;
+  chosen: number;
+  busy: boolean;
+  failure: unknown;
+  saveRef: RefObject<HTMLButtonElement | null>;
+  onSelect: (next: number) => void;
+  onSave: () => void;
+}) {
+  const errorId = useId();
+  const hasError = failure !== null;
+  return (
+    <div className="field disk-budget-field">
+      <div className="disk-budget-form">
+        <span className="cb-select">
+          <select
+            id={selectId}
+            value={String(chosen)}
+            disabled={busy}
+            aria-invalid={hasError ? 'true' : undefined}
+            aria-describedby={hasError ? errorId : undefined}
+            onChange={e => onSelect(Number(e.target.value))}
+          >
+            {BUDGET_OPTIONS.map(opt => (
+              <option key={opt} value={String(opt)}>{gbText(language, w.unit, opt)}</option>
+            ))}
+          </select>
+        </span>
+        <button ref={saveRef} className="btn" type="button" disabled={busy} onClick={onSave}>
+          {busy ? w.saving : w.save}
+        </button>
+      </div>
+      {hasError && <p id={errorId} className="bad" role="alert">{errorText(t, failure)}</p>}
+    </div>
+  );
+}
+
+function QuotaFootnotes({
+  w,
+  language,
+  usedBytes,
+  cleanupDone,
+  saved,
+}: {
+  w: DiskWords;
+  language: Language;
+  usedBytes: number;
+  cleanupDone: boolean;
+  saved: boolean;
+}) {
+  return (
+    <>
+      {cleanupDone && <p className="cb-note">{w.physicalAfter(gbText(language, w.unit, usedBytes))}</p>}
+      {saved && <p className="cb-note" role="status">{w.saved}</p>}
+    </>
+  );
 }
 
 function QuotaBlock({
@@ -362,32 +514,29 @@ function QuotaBlock({
   onAnnounce: (msg: string) => void;
 }) {
   const selectId = useId();
-  const errorId = useId();
   const [draft, setDraft] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-
-  useEffect(() => {
-    if (!busy && restoreFocus.current) {
-      restoreFocus.current = false;
-      saveRef.current?.focus();
-    }
-  }, [busy]);
+  const markFocus = useFocusAfterBusy(busy, saveRef);
 
   const chosen = draft ?? budget.limitBytes;
   const total = budget.usedBytes + budget.reservedBytes;
   const ratio = budget.limitBytes > 0 ? total / budget.limitBytes : 0;
-  const tone = budgetMeterTone(budget, reasons);
+
+  const onSelect = (next: number) => {
+    setDraft(next);
+    setFailure(null);
+    setSaved(false);
+  };
 
   const onSave = async () => {
     if (busy) return;
     setBusy(true);
     setFailure(null);
     setSaved(false);
-    restoreFocus.current = true;
+    markFocus();
     try {
       await api.patch(`/api/machines/${machineId}/disk-budget`, { limitBytes: chosen });
       await refresh();
@@ -407,38 +556,24 @@ function QuotaBlock({
       w.usedQuota,
       <span className="cb-meter">
         <span className="disk-reading-line"><bdi>{budgetUsedLine(w, language, budget)}</bdi></span>
-        <DiskMeter used={ratio} tone={tone} />
+        <DiskMeter used={ratio} tone={budgetMeterTone(budget, reasons)} />
       </span>,
     ],
     canBudget && [
       'new-budget',
       <label htmlFor={selectId}>{w.newQuota}</label>,
-      <div className="field disk-budget-field">
-        <div className="disk-budget-form">
-          <span className="cb-select">
-            <select
-              id={selectId}
-              value={String(chosen)}
-              disabled={busy}
-              aria-invalid={failure !== null ? 'true' : undefined}
-              aria-describedby={failure !== null ? errorId : undefined}
-              onChange={e => {
-                setDraft(Number(e.target.value));
-                setFailure(null);
-                setSaved(false);
-              }}
-            >
-              {BUDGET_OPTIONS.map(opt => (
-                <option key={opt} value={String(opt)}>{gbText(language, w.unit, opt)}</option>
-              ))}
-            </select>
-          </span>
-          <button ref={saveRef} className="btn" type="button" disabled={busy} onClick={() => void onSave()}>
-            {busy ? w.saving : w.save}
-          </button>
-        </div>
-        {failure !== null && <p id={errorId} className="bad" role="alert">{errorText(t, failure)}</p>}
-      </div>,
+      <QuotaSelectField
+        w={w}
+        t={t}
+        language={language}
+        selectId={selectId}
+        chosen={chosen}
+        busy={busy}
+        failure={failure}
+        saveRef={saveRef}
+        onSelect={onSelect}
+        onSave={() => void onSave()}
+      />,
     ],
   ];
 
@@ -447,25 +582,29 @@ function QuotaBlock({
       <p className="cb-note">{w.quotaHint}</p>
       <Rows rows={rows} />
       <p className="cb-note">{w.physical}</p>
-      {cleanupDone && <p className="cb-note">{w.physicalAfter(gbText(language, w.unit, budget.usedBytes))}</p>}
-      {saved && <p className="cb-note" role="status">{w.saved}</p>}
+      <QuotaFootnotes w={w} language={language} usedBytes={budget.usedBytes} cleanupDone={cleanupDone} saved={saved} />
     </Block>
   );
 }
 
 function companyRowName(entry: DiskCompanyUsageView, me: Me, w: DiskWords): string {
   if (entry.companyName) return entry.companyName;
-  if (entry.companyId && entry.companyId === me.company.id) return me.company.name;
+  if (entry.companyId === me.company.id) return me.company.name;
   return entry.companyId ? w.otherCompany : w.thisCompany;
+}
+
+function companyEntryKey(item: DiskCompanyUsageView): string {
+  if (item.companyId) return item.companyId;
+  return item.companyName ?? 'self';
 }
 
 function sumCompanyRows(entries: DiskCompanyUsageView[], me: Me, w: DiskWords): [string, ReactNode, number][] {
   const sums = new Map<string, { label: string; bytes: number }>();
   for (const item of entries) {
-    const key = item.companyId ?? item.companyName ?? 'self';
+    const key = companyEntryKey(item);
     const prev = sums.get(key);
-    const label = prev?.label ?? companyRowName(item, me, w);
-    sums.set(key, { label, bytes: (prev?.bytes ?? 0) + item.bytes });
+    const label = prev ? prev.label : companyRowName(item, me, w);
+    sums.set(key, { label, bytes: (prev ? prev.bytes : 0) + item.bytes });
   }
   return [...sums.entries()].map(([key, v]) => [key, <bdi>{v.label}</bdi>, v.bytes]);
 }
@@ -499,40 +638,72 @@ function BreakdownSection({ title, language, unit, rows }: { title: string; lang
   );
 }
 
+function growthCompanyName(growth: DiskGrowthView, me: Me, w: DiskWords): string {
+  if (growth.companyName) return growth.companyName;
+  return growth.companyId === me.company.id ? me.company.name : w.thisCompany;
+}
+
 function GrowthNote({ w, language, me, growth }: { w: DiskWords; language: Language; me: Me; growth: DiskGrowthView }) {
-  const company = growth.companyName ?? (growth.companyId === me.company.id ? me.company.name : w.thisCompany);
+  const company = growthCompanyName(growth, me, w);
   const kind = w.kinds[growth.kind] ?? growth.kind;
   const sign = growth.deltaBytes >= 0 ? '+' : '-';
   const delta = `${sign}${gbText(language, w.unit, Math.abs(growth.deltaBytes))}`;
   return <p className="cb-note">{w.growth(company, kind, delta)}</p>;
 }
 
+function installationRows(language: Language, unit: string, budget: MachineDiskView['budget'], isReader: boolean): Row[] {
+  if (isReader || !budget.installations) return [];
+  return budget.installations.map(i => [`inst-${i.id}`, <bdi>{i.name}</bdi>, <Amount text={gbText(language, unit, i.bytes)} />]);
+}
+
+function UsageNotes({ w, budget, isReader }: { w: DiskWords; budget: MachineDiskView['budget']; isReader: boolean }) {
+  return (
+    <>
+      <p className="cb-note">{w.physical}</p>
+      {!isReader && budget.sharedBytes !== undefined && <p className="cb-note">{w.sharedHint}</p>}
+      {!isReader && budget.unattributedBytes !== undefined && <p className="cb-note">{w.unattributedHint}</p>}
+      {Boolean(budget.partial) && <p className="cb-note">{w.partialHint}</p>}
+    </>
+  );
+}
+
+function UsageBreakdowns({
+  w,
+  language,
+  me,
+  entries,
+  tail,
+  isReader,
+}: {
+  w: DiskWords;
+  language: Language;
+  me: Me;
+  entries: DiskCompanyUsageView[] | undefined;
+  tail: [string, ReactNode, number][];
+  isReader: boolean;
+}) {
+  if (isReader || !entries?.length) return null;
+  return (
+    <div className="disk-breakdowns">
+      <BreakdownSection title={w.byCompany} language={language} unit={w.unit} rows={[...sumCompanyRows(entries, me, w), ...tail]} />
+      <BreakdownSection title={w.byType} language={language} unit={w.unit} rows={[...sumKindRows(entries, w), ...tail]} />
+    </div>
+  );
+}
+
 function UsageBlock({ w, language, me, budget, isReader }: { w: DiskWords; language: Language; me: Me; budget: MachineDiskView['budget']; isReader: boolean }) {
   const tail = isReader ? [] : sharedTailRows(w, budget);
-  const instRows: Row[] = isReader
-    ? []
-    : (budget.installations ?? []).map(i => [`inst-${i.id}`, <bdi>{i.name}</bdi>, <Amount text={gbText(language, w.unit, i.bytes)} />]);
   const mainRows: Row[] = [
     ['all', w.all, <strong className="disk-metric"><Amount text={gbText(language, w.unit, budget.usedBytes)} /></strong>],
-    ...instRows,
+    ...installationRows(language, w.unit, budget, isReader),
     ...tail.map(([k, label, bytes]): Row => [k, label, <Amount text={gbText(language, w.unit, bytes)} />]),
   ];
-  const byCompany = !isReader && budget.byCompany?.length ? [...sumCompanyRows(budget.byCompany, me, w), ...tail] : [];
-  const byKind = !isReader && budget.byCompany?.length ? [...sumKindRows(budget.byCompany, w), ...tail] : [];
 
   return (
     <Block wide title={w.total}>
       <Rows rows={mainRows} />
-      <p className="cb-note">{w.physical}</p>
-      {!isReader && budget.sharedBytes !== undefined && <p className="cb-note">{w.sharedHint}</p>}
-      {!isReader && budget.unattributedBytes !== undefined && <p className="cb-note">{w.unattributedHint}</p>}
-      {budget.partial && <p className="cb-note">{w.partialHint}</p>}
-      {byCompany.length > 0 && (
-        <div className="disk-breakdowns">
-          <BreakdownSection title={w.byCompany} language={language} unit={w.unit} rows={byCompany} />
-          <BreakdownSection title={w.byType} language={language} unit={w.unit} rows={byKind} />
-        </div>
-      )}
+      <UsageNotes w={w} budget={budget} isReader={isReader} />
+      <UsageBreakdowns w={w} language={language} me={me} entries={budget.byCompany} tail={tail} isReader={isReader} />
       {!isReader && budget.growth && <GrowthNote w={w} language={language} me={me} growth={budget.growth} />}
     </Block>
   );
@@ -554,11 +725,17 @@ function FileAreasBlock({ w, language, areas }: { w: DiskWords; language: Langua
   );
 }
 
+function cleanupEntryLabel(entry: CleanupPlanItem | CleanupReleasedItem, kinds: Record<string, string>): string {
+  if (entry.label) return entry.label;
+  const mapped = entry.kind ? kinds[entry.kind] : undefined;
+  return mapped ?? entry.id;
+}
+
 function candidateRows(w: DiskWords, language: Language, plan: CleanupPlanView): [string, ReactNode, ReactNode][] {
   if (plan.take?.length) {
     return plan.take.map((item, i) => [
       `${item.id}-${i}`,
-      item.label ?? (item.kind ? w.cleanup.candidateKinds[item.kind] : undefined) ?? item.id,
+      cleanupEntryLabel(item, w.cleanup.candidateKinds),
       <Amount text={gbText(language, w.unit, item.bytes)} />,
     ]);
   }
@@ -572,16 +749,19 @@ function candidateRows(w: DiskWords, language: Language, plan: CleanupPlanView):
 function releasedRows(w: DiskWords, language: Language, items: (CleanupReleasedItem | string)[] | undefined): [string, ReactNode, ReactNode][] {
   return (items ?? []).map((entry, i) => {
     if (typeof entry === 'string') return [`rel-${i}`, <bdi>{entry}</bdi>, ''];
-    const label = entry.label ?? (entry.kind ? w.cleanup.doneKinds[entry.kind] : undefined) ?? entry.id;
-    return [`${entry.id}-${i}`, label, <Amount text={gbText(language, w.unit, entry.bytes)} />];
+    return [`${entry.id}-${i}`, cleanupEntryLabel(entry, w.cleanup.doneKinds), <Amount text={gbText(language, w.unit, entry.bytes)} />];
   });
+}
+
+function skipKeyId(item: CleanupSkipItem): string {
+  if (item.id) return item.id;
+  return item.object ?? item.reason;
 }
 
 function skipItemLabel(w: DiskWords, item: CleanupSkipItem): ReactNode {
   const mapped = w.cleanup.skipItems[item.reason];
   if (mapped) return mapped;
-  const raw = item.id ?? item.object ?? item.reason;
-  return <bdi>{raw}</bdi>;
+  return <bdi>{skipKeyId(item)}</bdi>;
 }
 
 function SkipSection({ heading, w, language, skips }: { heading: string; w: DiskWords; language: Language; skips: CleanupSkipItem[] }) {
@@ -591,7 +771,7 @@ function SkipSection({ heading, w, language, skips }: { heading: string; w: Disk
       <h3>{heading}</h3>
       <dl className="disk-skip-facts">
         {skips.map((s, i) => (
-          <Fragment key={`${s.id ?? s.object ?? s.reason}-${s.reason}-${i}`}>
+          <Fragment key={`${skipKeyId(s)}-${s.reason}-${i}`}>
             <dt>{skipItemLabel(w, s)}</dt>
             <dd>
               {s.bytes !== undefined && <Amount text={gbText(language, w.unit, s.bytes)} />}
@@ -604,19 +784,43 @@ function SkipSection({ heading, w, language, skips }: { heading: string; w: Disk
   );
 }
 
+function wrapTabFocus(e: ReactKeyboardEvent<HTMLDivElement>, first: HTMLElement, last: HTMLElement) {
+  const target = !e.shiftKey && document.activeElement === last ? first : e.shiftKey && document.activeElement === first ? last : null;
+  if (!target) return;
+  e.preventDefault();
+  target.focus();
+}
+
 function trapDialogTab(e: ReactKeyboardEvent<HTMLDivElement>, box: HTMLDivElement | null) {
   if (e.key !== 'Tab' || !box) return;
   const buttons = [...box.querySelectorAll<HTMLElement>('button:not(:disabled)')];
-  if (!buttons.length) return;
-  const first = buttons[0]!;
-  const last = buttons[buttons.length - 1]!;
-  if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  } else if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault();
-    last.focus();
-  }
+  if (buttons.length) wrapTabFocus(e, buttons[0]!, buttons[buttons.length - 1]!);
+}
+
+function CleanupFactsList({
+  leadLabel,
+  leadId,
+  leadValue,
+  items,
+}: {
+  leadLabel: string;
+  leadId: string;
+  leadValue: ReactNode;
+  items: [string, ReactNode, ReactNode][];
+}) {
+  return (
+    <dl className="disk-dialog-facts">
+      <dt>{leadLabel}</dt>
+      <dd id={leadId}>{leadValue}</dd>
+      {items.map(([k, label, value]) => (
+        <Fragment key={k}><dt>{label}</dt><dd>{value}</dd></Fragment>
+      ))}
+    </dl>
+  );
+}
+
+function estimateNoteText(w: DiskWords, itemsCount: number, expectedBytes: number): string {
+  return itemsCount === 0 && expectedBytes === 0 ? w.cleanup.empty : w.cleanup.estimateHint;
 }
 
 function CleanupPreviewContent({
@@ -642,32 +846,23 @@ function CleanupPreviewContent({
   failure: unknown;
   titleId: string;
   descId: string;
-  cancelRef: React.RefObject<HTMLButtonElement | null>;
+  cancelRef: RefObject<HTMLButtonElement | null>;
   onRun: () => void;
   onClose: () => void;
 }) {
   const items = candidateRows(w, language, plan);
+  const estimateValue = <strong className="disk-metric"><Amount text={gbText(language, w.unit, plan.expectedBytes)} /></strong>;
   return (
     <>
       <h2 id={titleId}>{w.cleanup.previewTitle}</h2>
       <p className="cb-note">{w.cleanup.scope}</p>
       <p className="cb-note">{w.cleanup.previewSource}</p>
       {stale && <p className="cb-warn" role="status">{w.cleanup.stalePreview}</p>}
-      <dl className="disk-dialog-facts">
-        <dt>{w.cleanup.estimate}</dt>
-        <dd id={descId}><strong className="disk-metric"><Amount text={gbText(language, w.unit, plan.expectedBytes)} /></strong></dd>
-        {items.map(([k, label, value]) => (
-          <Fragment key={k}><dt>{label}</dt><dd>{value}</dd></Fragment>
-        ))}
-      </dl>
+      <CleanupFactsList leadLabel={w.cleanup.estimate} leadId={descId} leadValue={estimateValue} items={items} />
       <SkipSection heading={w.cleanup.exclude} w={w} language={language} skips={plan.skips ?? []} />
-      {items.length === 0 && plan.expectedBytes === 0 ? (
-        <p className="cb-note">{w.cleanup.empty}</p>
-      ) : (
-        <p className="cb-note">{w.cleanup.estimateHint}</p>
-      )}
+      <p className="cb-note">{estimateNoteText(w, items.length, plan.expectedBytes)}</p>
       <p className="disk-irreversible">{w.cleanup.effect}</p>
-      {failure !== null && <p className="alert" role="alert">{errorText(t, failure)}</p>}
+      <FailureAlert t={t} failure={failure} />
       <div className="disk-dialog-acts">
         <button className="btn danger" type="button" disabled={busy} onClick={onRun}>
           {busy ? w.cleanup.running : w.cleanup.run}
@@ -682,6 +877,22 @@ function CleanupPreviewContent({
 
 function isPostMeasureUnavailable(result: CleanupResultView): boolean {
   return result.after?.state === 'unavailable' || result.measurement === 'unavailable';
+}
+
+function hostStableLine(w: DiskWords, language: Language, host: DiskMeasureView): string {
+  if (host.state === 'unavailable' || host.freeBytes === null) return w.hostUnavailableTitle;
+  return w.cleanup.hostStable(gbText(language, w.unit, host.freeBytes));
+}
+
+function freedAmountNode(w: DiskWords, language: Language, actualBytes: number | null | undefined): ReactNode {
+  if (actualBytes === null || actualBytes === undefined) return w.noReading;
+  return <strong className="disk-metric"><Amount text={gbText(language, w.unit, actualBytes)} /></strong>;
+}
+
+function CleanupStateWarning({ w, state }: { w: DiskWords; state: CleanupResultView['state'] }) {
+  if (state === 'partial') return <p className="cb-warn">{w.cleanup.statePartial}</p>;
+  if (state === 'interrupted') return <p className="cb-warn">{w.cleanup.stateInterrupted}</p>;
+  return null;
 }
 
 function CleanupReportContent({
@@ -704,34 +915,20 @@ function CleanupReportContent({
   result: CleanupResultView;
   titleId: string;
   amountId: string;
-  titleRef: React.RefObject<HTMLHeadingElement | null>;
+  titleRef: RefObject<HTMLHeadingElement | null>;
   onClose: () => void;
 }) {
   const items = releasedRows(w, language, result.released);
-  const hostFree = disk.measures.host.state === 'unavailable' || disk.measures.host.freeBytes === null
-    ? null
-    : gbText(language, w.unit, disk.measures.host.freeBytes);
-  const freedNode = result.actualBytes === null || result.actualBytes === undefined
-    ? w.noReading
-    : <strong className="disk-metric"><Amount text={gbText(language, w.unit, result.actualBytes)} /></strong>;
-
   return (
     <>
       <h2 id={titleId} ref={titleRef} tabIndex={-1} aria-describedby={amountId}>{w.cleanup.reportTitle}</h2>
       <p className="cb-note">{w.cleanup.scope}</p>
       <p className="cb-note">{w.cleanup.reportSource}</p>
-      {result.state === 'partial' && <p className="cb-warn">{w.cleanup.statePartial}</p>}
-      {result.state === 'interrupted' && <p className="cb-warn">{w.cleanup.stateInterrupted}</p>}
-      <dl className="disk-dialog-facts">
-        <dt>{w.cleanup.actual}</dt>
-        <dd id={amountId}>{freedNode}</dd>
-        {items.map(([k, label, value]) => (
-          <Fragment key={k}><dt>{label}</dt><dd>{value}</dd></Fragment>
-        ))}
-      </dl>
+      <CleanupStateWarning w={w} state={result.state} />
+      <CleanupFactsList leadLabel={w.cleanup.actual} leadId={amountId} leadValue={freedAmountNode(w, language, result.actualBytes)} items={items} />
       {isPostMeasureUnavailable(result) && <p className="cb-note">{w.cleanup.afterMeasureUnavailable}</p>}
       <SkipSection heading={w.cleanup.skip} w={w} language={language} skips={result.skips ?? []} />
-      <p className="cb-note">{hostFree === null ? w.hostUnavailableTitle : w.cleanup.hostStable(hostFree)}</p>
+      <p className="cb-note">{hostStableLine(w, language, disk.measures.host)}</p>
       <p className="cb-note">{w.physicalAfter(gbText(language, w.unit, disk.budget.usedBytes))}</p>
       <DiskStatusNotice w={w} language={language} disk={disk} reasons={reasons} canBudget={canBudget} isReader={false} inReport />
       <div className="disk-dialog-acts">
@@ -739,6 +936,33 @@ function CleanupReportContent({
       </div>
     </>
   );
+}
+
+/* #29: destructive confirmation focuses Cancel first; report focuses its heading with aria-describedby freed amount. */
+function useCleanupDialogFocus(
+  mode: 'preview' | 'report',
+  stale: boolean,
+  cancelRef: RefObject<HTMLButtonElement | null>,
+  reportTitleRef: RefObject<HTMLHeadingElement | null>,
+) {
+  useEffect(() => {
+    const target = mode === 'preview' ? cancelRef.current : reportTitleRef.current;
+    target?.focus();
+  }, [mode, stale, cancelRef, reportTitleRef]);
+}
+
+function useEscapeWhenIdle(busy: boolean, onClose: () => void) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!busy && takeEscape(e)) onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [busy, onClose]);
+}
+
+function onBackdropPointerDown(e: ReactPointerEvent<HTMLDivElement>, busy: boolean, onClose: () => void) {
+  if (!busy && e.target === e.currentTarget) onClose();
 }
 
 function CleanupModal({
@@ -778,23 +1002,12 @@ function CleanupModal({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const reportTitleRef = useRef<HTMLHeadingElement>(null);
 
-  /* #29: destructive confirmation focuses Cancel first; report focuses its heading with aria-describedby freed amount. */
-  useEffect(() => {
-    if (mode === 'preview') cancelRef.current?.focus();
-    else reportTitleRef.current?.focus();
-  }, [mode, stale]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!busy && takeEscape(e)) onClose();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [busy, onClose]);
+  useCleanupDialogFocus(mode, stale, cancelRef, reportTitleRef);
+  useEscapeWhenIdle(busy, onClose);
 
   const isPreview = mode === 'preview';
   return createPortal(
-    <div className="dialog-back" onPointerDown={e => !busy && e.target === e.currentTarget && onClose()}>
+    <div className="dialog-back" onPointerDown={e => onBackdropPointerDown(e, busy, onClose)}>
       <div
         ref={boxRef}
         className="dialog disk-cleanup-dialog"
@@ -804,7 +1017,7 @@ function CleanupModal({
         aria-describedby={isPreview ? amountId : undefined}
         onKeyDown={e => trapDialogTab(e, boxRef.current)}
       >
-        {isPreview && plan && (
+        {isPreview && plan ? (
           <CleanupPreviewContent
             w={w}
             t={t}
@@ -819,8 +1032,7 @@ function CleanupModal({
             onRun={onRun}
             onClose={onClose}
           />
-        )}
-        {!isPreview && result && (
+        ) : result ? (
           <CleanupReportContent
             w={w}
             language={language}
@@ -833,7 +1045,7 @@ function CleanupModal({
             titleRef={reportTitleRef}
             onClose={onClose}
           />
-        )}
+        ) : null}
       </div>
     </div>,
     document.body,
@@ -845,6 +1057,72 @@ const unwrapPlan = (res: { plan?: CleanupPlanView } | CleanupPlanView): CleanupP
 
 const unwrapResult = (res: { result?: CleanupResultView } | CleanupResultView): CleanupResultView =>
   'result' in res && res.result ? res.result : (res as CleanupResultView);
+
+function fetchCleanupPlan(machineId: string): Promise<CleanupPlanView> {
+  return api.post<{ plan?: CleanupPlanView } | CleanupPlanView>(`/api/machines/${machineId}/disk-cleanup/preview`).then(unwrapPlan);
+}
+
+function postCleanupRun(machineId: string, plan: CleanupPlanView): Promise<CleanupResultView> {
+  const body = plan.at ? { previewAt: plan.at } : undefined;
+  return api.post<{ result?: CleanupResultView } | CleanupResultView>(`/api/machines/${machineId}/disk-cleanup`, body).then(unwrapResult);
+}
+
+function recoverStalePlan(err: unknown, machineId: string): Promise<CleanupPlanView | null> {
+  if (!(err instanceof ApiFailure) || err.status !== 409) return Promise.resolve(null);
+  return fetchCleanupPlan(machineId).catch(() => null);
+}
+
+function useCleanupPreview(machineId: string, onPlan: (plan: CleanupPlanView) => void) {
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<unknown>(null);
+
+  const openPreview = async () => {
+    if (loadingPreview) return;
+    setLoadingPreview(true);
+    setPreviewError(null);
+    try {
+      onPlan(await fetchCleanupPlan(machineId));
+    } catch (err) {
+      setPreviewError(err);
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
+  return { loadingPreview, previewError, openPreview };
+}
+
+function useCleanupExecution(
+  machineId: string,
+  plan: CleanupPlanView | null,
+  refresh: () => Promise<void>,
+  onCleaned: () => void,
+  onSuccess: (res: CleanupResultView) => void,
+  onStale: (fresh: CleanupPlanView) => void,
+) {
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<unknown>(null);
+
+  const runCleanup = async () => {
+    if (running || !plan) return;
+    setRunning(true);
+    setRunError(null);
+    try {
+      const res = await postCleanupRun(machineId, plan);
+      await refresh();
+      onCleaned();
+      onSuccess(res);
+    } catch (err) {
+      const fresh = await recoverStalePlan(err, machineId);
+      if (fresh) onStale(fresh);
+      else setRunError(err);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return { running, runError, clearRunError: () => setRunError(null), runCleanup };
+}
 
 function CleanupBlock({
   w,
@@ -867,70 +1145,45 @@ function CleanupBlock({
   refresh: () => Promise<void>;
   onCleaned: () => void;
 }) {
-  const [loadingPreview, setLoadingPreview] = useState(false);
-  const [previewError, setPreviewError] = useState<unknown>(null);
   const [mode, setMode] = useState<'preview' | 'report' | null>(null);
   const [plan, setPlan] = useState<CleanupPlanView | null>(null);
   const [result, setResult] = useState<CleanupResultView | null>(null);
   const [stale, setStale] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [runError, setRunError] = useState<unknown>(null);
   const previewBtnRef = useRef<HTMLButtonElement>(null);
+
+  const exec = useCleanupExecution(
+    machineId,
+    plan,
+    refresh,
+    onCleaned,
+    res => {
+      setResult(res);
+      setMode('report');
+    },
+    fresh => {
+      setPlan(fresh);
+      setStale(true);
+    },
+  );
+
+  const preview = useCleanupPreview(machineId, nextPlan => {
+    setPlan(nextPlan);
+    setResult(null);
+    setStale(false);
+    exec.clearRunError();
+    setMode('preview');
+  });
 
   const closeModal = () => {
     setMode(null);
-    setRunError(null);
+    exec.clearRunError();
     setStale(false);
     previewBtnRef.current?.focus();
   };
 
-  const openPreview = async () => {
-    if (loadingPreview) return;
-    setLoadingPreview(true);
-    setPreviewError(null);
-    try {
-      const res = await api.post<{ plan?: CleanupPlanView } | CleanupPlanView>(`/api/machines/${machineId}/disk-cleanup/preview`);
-      setPlan(unwrapPlan(res));
-      setResult(null);
-      setStale(false);
-      setRunError(null);
-      setMode('preview');
-    } catch (err) {
-      setPreviewError(err);
-    } finally {
-      setLoadingPreview(false);
-    }
-  };
-
-  const runCleanup = async () => {
-    if (running || !plan) return;
-    setRunning(true);
-    setRunError(null);
-    try {
-      const body = plan.at ? { previewAt: plan.at } : undefined;
-      const res = await api.post<{ result?: CleanupResultView } | CleanupResultView>(`/api/machines/${machineId}/disk-cleanup`, body);
-      setResult(unwrapResult(res));
-      await refresh();
-      onCleaned();
-      setMode('report');
-    } catch (err) {
-      if (err instanceof ApiFailure && err.status === 409) {
-        const fresh = await api.post<{ plan?: CleanupPlanView } | CleanupPlanView>(`/api/machines/${machineId}/disk-cleanup/preview`).catch(() => null);
-        if (fresh) {
-          setPlan(unwrapPlan(fresh));
-          setStale(true);
-          return;
-        }
-      }
-      setRunError(err);
-    } finally {
-      setRunning(false);
-    }
-  };
-
   const action = (
-    <button ref={previewBtnRef} className="btn" type="button" disabled={loadingPreview} onClick={() => void openPreview()}>
-      {loadingPreview ? w.cleanup.previewLoading : w.cleanup.previewAction}
+    <button ref={previewBtnRef} className="btn" type="button" disabled={preview.loadingPreview} onClick={() => void preview.openPreview()}>
+      {preview.loadingPreview ? w.cleanup.previewLoading : w.cleanup.previewAction}
     </button>
   );
 
@@ -938,7 +1191,7 @@ function CleanupBlock({
     <>
       <Block wide title={w.cleanup.title} actions={action}>
         <p className="cb-note">{w.cleanup.hint}</p>
-        {previewError !== null && <p className="alert" role="alert">{errorText(t, previewError)}</p>}
+        <FailureAlert t={t} failure={preview.previewError} />
       </Block>
       {mode && (
         <CleanupModal
@@ -952,9 +1205,9 @@ function CleanupBlock({
           plan={plan}
           result={result}
           stale={stale}
-          busy={running}
-          failure={runError}
-          onRun={() => void runCleanup()}
+          busy={exec.running}
+          failure={exec.runError}
+          onRun={() => void exec.runCleanup()}
           onClose={closeModal}
         />
       )}
@@ -962,29 +1215,81 @@ function CleanupBlock({
   );
 }
 
-export function MachineDiskResources({ row, me, refresh }: { row: MachineRow; me: Me; refresh: () => Promise<void> }) {
-  const t = useT();
-  const { language } = useLanguage();
-  const w = t.machines.diskResources;
+function OfflineDiskSection({ w }: { w: DiskWords }) {
+  return (
+    <div className="cb-blocks cb-disk-section">
+      <Block wide title={w.section}>
+        <p role="status"><strong>{w.unavailable}</strong></p>
+        <p className="cb-note">{w.unavailableHint}</p>
+      </Block>
+    </div>
+  );
+}
+
+function OwnerTailBlocks({
+  w,
+  t,
+  language,
+  machineId,
+  disk,
+  rights,
+  reasons,
+  refresh,
+  onCleaned,
+}: {
+  w: DiskWords;
+  t: Messages;
+  language: Language;
+  machineId: string;
+  disk: MachineDiskView;
+  rights: DiskRights;
+  reasons: DiskReasonView[];
+  refresh: () => Promise<void>;
+  onCleaned: () => void;
+}) {
+  if (rights.isReader) return null;
+  const areas = disk.fileAreas ?? [];
+  return (
+    <>
+      {areas.length > 0 && <FileAreasBlock w={w} language={language} areas={areas} />}
+      {rights.canClean && (
+        <CleanupBlock
+          w={w}
+          t={t}
+          language={language}
+          machineId={machineId}
+          disk={disk}
+          reasons={reasons}
+          canBudget={rights.canBudget}
+          refresh={refresh}
+          onCleaned={onCleaned}
+        />
+      )}
+    </>
+  );
+}
+
+function OnlineDiskSection({
+  w,
+  t,
+  language,
+  row,
+  me,
+  disk,
+  refresh,
+}: {
+  w: DiskWords;
+  t: Messages;
+  language: Language;
+  row: MachineRow;
+  me: Me;
+  disk: MachineDiskView;
+  refresh: () => Promise<void>;
+}) {
   const [cleanupDone, setCleanupDone] = useState(false);
   const [announcement, setAnnouncement] = useState('');
-  const disk = resolveMachineDisk(row, me);
-
-  if (!disk) return null;
-  if (!row.online) {
-    return (
-      <div className="cb-blocks cb-disk-section">
-        <Block wide title={w.section}>
-          <p role="status"><strong>{w.unavailable}</strong></p>
-          <p className="cb-note">{w.unavailableHint}</p>
-        </Block>
-      </div>
-    );
-  }
-
   const rights = resolveRights(disk, row, me);
   const reasons = collectReasons(disk.admission);
-  const areas = disk.fileAreas ?? [];
 
   return (
     <div className="cb-blocks cb-disk-section">
@@ -1015,21 +1320,29 @@ export function MachineDiskResources({ row, me, refresh }: { row: MachineRow; me
         onAnnounce={setAnnouncement}
       />
       <UsageBlock w={w} language={language} me={me} budget={disk.budget} isReader={rights.isReader} />
-      {!rights.isReader && areas.length > 0 && <FileAreasBlock w={w} language={language} areas={areas} />}
-      {!rights.isReader && rights.canClean && (
-        <CleanupBlock
-          w={w}
-          t={t}
-          language={language}
-          machineId={row.id}
-          disk={disk}
-          reasons={reasons}
-          canBudget={rights.canBudget}
-          refresh={refresh}
-          onCleaned={() => setCleanupDone(true)}
-        />
-      )}
+      <OwnerTailBlocks
+        w={w}
+        t={t}
+        language={language}
+        machineId={row.id}
+        disk={disk}
+        rights={rights}
+        reasons={reasons}
+        refresh={refresh}
+        onCleaned={() => setCleanupDone(true)}
+      />
       {announcement && createPortal(<div className="sr" aria-live="polite" aria-atomic="true">{announcement}</div>, document.body)}
     </div>
   );
+}
+
+export function MachineDiskResources({ row, me, refresh }: { row: MachineRow; me: Me; refresh: () => Promise<void> }) {
+  const t = useT();
+  const { language } = useLanguage();
+  const w = t.machines.diskResources;
+  const disk = resolveMachineDisk(row, me);
+
+  if (!disk) return null;
+  if (!row.online) return <OfflineDiskSection w={w} />;
+  return <OnlineDiskSection w={w} t={t} language={language} row={row} me={me} disk={disk} refresh={refresh} />;
 }
