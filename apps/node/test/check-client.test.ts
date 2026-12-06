@@ -287,7 +287,7 @@ describe('a refusal for one class of check', () => {
     const client = granting();
     client.refuse(null, 'Builds wait.');
     const again = vi.fn(async () => { client.refuse(null, null); });
-    client.beforeRefusing = again;
+    client.recheckRefusal = again;
     expect(await outcome(client.acquire())).toBe('granted');
     expect(again).toHaveBeenCalledTimes(1);
     expect(await outcome(client.acquire())).toBe('granted');
@@ -298,7 +298,7 @@ describe('a refusal for one class of check', () => {
     const client = granting();
     client.refuse(null, 'Builds wait.');
     const again = vi.fn(async () => {});
-    client.beforeRefusing = again;
+    client.recheckRefusal = again;
     expect(await outcome(client.acquire({ light: true }))).toBe('granted');
     expect(again).not.toHaveBeenCalled();
   });
@@ -306,16 +306,16 @@ describe('a refusal for one class of check', () => {
   it('still refuses when looking again changed nothing, and when looking again fails', async () => {
     const client = granting();
     client.refuse(null, 'Builds wait.');
-    client.beforeRefusing = async () => {};
+    client.recheckRefusal = async () => {};
     expect(await outcome(client.acquire())).toBe('Builds wait.');
-    client.beforeRefusing = async () => { throw new Error('du failed'); };
+    client.recheckRefusal = async () => { throw new Error('du failed'); };
     expect(await outcome(client.acquire())).toBe('Builds wait.');
   });
 
   it('refuses all the same once looking again takes longer than it may, and at once when the check is called off', async () => {
     const client = granting();
     client.refuse(null, 'Builds wait.');
-    client.beforeRefusing = () => new Promise(() => {});
+    client.recheckRefusal = () => new Promise(() => {});
     client.lookAgainMs = 20;
     expect(await outcome(client.acquire())).toBe('Builds wait.');
     client.lookAgainMs = 60_000;

@@ -359,4 +359,36 @@ describe("a node's disk care", () => {
     expect(disk.pass()).not.toBe(look);
     await look;
   });
+
+  it('gives a check that meets a refusal the full pass that is under way, which does not end before it is done', async () => {
+    const disk = care(node(), () => 2 * GB, { settleMs: 0 });
+    const full = disk.pass();
+    expect(disk.settle()).toBe(full);
+    await full;
+    expect(disk.settle()).not.toBe(full);
+  });
+
+  it('does not clean or read again for a check refused by a stuck check group while the disk has room', async () => {
+    const checks = granting();
+    let reads = 0;
+    const disk = care(node(), () => { reads++; return 50 * GB; }, { settleMs: 0 });
+    await disk.pass();
+    const passed = disk.report(), readsAfter = reads;
+    suspendCheckSlots(777, 'Check group 777 has not stopped.');
+    await expect(checks.acquire({ light: true })).rejects.toThrow('Check group 777 has not stopped.');
+    expect(disk.report()).toBe(passed);
+    expect(reads).toBe(readsAfter);
+  });
+
+  it('still looks for a check it refuses when the disk cannot be read for the moment, and refuses it as it was', async () => {
+    const checks = granting();
+    let readable = true, free = 2 * GB;
+    const disk = care(node(), () => { if (!readable) throw new Error('statfs failed'); return free; }, { settleMs: 0 });
+    await disk.pass();
+    readable = false;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out of disk space/);
+    readable = true;
+    free = 50 * GB;
+    (await checks.acquire({ light: true })).release();
+  });
 });
