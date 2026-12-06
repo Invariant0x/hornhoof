@@ -58,7 +58,7 @@ const CORE_SHOWN: ShownCommand = { id: 'c1', kind: 'core', plans: [], machineId:
 /* The machine the server runs on, the next in line with an up-to-date copy and its access open, and a node that joined
    before machines had a core. */
 const MACHINES: MachineView[] = [
-  machine('m1', SERVER, { data: placed({ number: 1, why: 'server' }), keepsBackups: true, heldBackups: 0, plans: [PLAN] }),
+  machine('m1', SERVER, { data: placed({ number: 1, why: 'server' }), keepsBackups: true, heldBackups: 0, plans: [PLAN], turns: { running: 3, ceiling: 9 } }),
   machine('m2', BACKUP, { os: 'darwin', arch: 'arm64', data: placed({ number: 2, why: 'always.best_link', copy: { line: 'ready' } }), keepsBackups: true, heldBackups: 3, access: openAccess('m2', BACKUP) as MachineView['access'] }),
   machine('m3', NODE, { data: placed({}), needsCore: true, keepsBackups: null, heldBackups: null }),
 ];
@@ -261,8 +261,10 @@ for (const look of LOOKS) {
           await expect(panel.getByText(t.machines.nothing, { exact: true })).toBeVisible();
         } else if (tab === 'resources') {
           const now = panel.getByRole('region', { name: c.now, exact: true });
-          await expect(now.locator('.cb-rows > dt')).toHaveText([t.machines.load, t.machines.memory, t.machines.disk, t.machines.processor]);
+          /* The server's machine also says its turns against its ceiling (#2309). */
+          await expect(now.locator('.cb-rows > dt')).toHaveText([t.machines.load, t.machines.memory, t.machines.disk, t.machines.processor, ...(host === SERVER ? [t.machines.turns] : [])]);
           await expect(now.locator('.cb-rows > dd').first()).toContainText(t.machines.loadOf(13, 8));
+          if (host === SERVER) await expect(now.locator('.cb-rows > dd').last()).toHaveText(t.machines.turnsOf(3, 9));
         } else if (tab === 'plans') {
           /* The plans on the machine as one block; Add my plan in its title, where the CEO has a plan the machine has not. */
           const plans = panel.getByRole('region', { name: c.plansOn, exact: true });
