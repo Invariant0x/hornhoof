@@ -29,7 +29,8 @@ import { agentSeesTask as sees, taskLines, type TaskDetail } from './views.js';
 import { checksTask } from './look-checker.js';
 import { taskByRef } from './lookup.js';
 import { editTurn, giveTasks, turnName, turnRows, type Scope } from './turns.js';
-import { recordRelease, uncheckedInRelease } from './releases.js';
+import { recordPatchRelease, uncheckedToApprove } from './patch-releases.js';
+import { recordRelease } from './releases.js';
 import type { UncheckedItem } from './unchecked.js';
 import { topDepartment } from './turn-department.js';
 import { setUrgent } from './urgency.js';
@@ -129,7 +130,7 @@ const uncheckedCard = (unchecked?: UncheckedItem[] | null): { unchecked?: Unchec
 
 /* What the release of the commit an approval is asked of brings that no check covers; a choice names no commit. */
 const uncheckedAsked = (ctx: Ctx, task: Task, commit?: string, options?: unknown[]): Promise<UncheckedItem[] | null> =>
-  commit && !options?.length ? uncheckedInRelease(ctx, task, commit) : Promise.resolve(null);
+  commit && !options?.length ? uncheckedToApprove(ctx, task, commit) : Promise.resolve(null);
 
 /* An approval of a commit that the department's rule or autonomous release lets go, where it does. A release that brings
    what no check covers always goes to a person, who sees that on the card. */
@@ -705,13 +706,15 @@ class TaskTools {
       {
         description:
           "Records the release of your department's open turn before main moves, on the release task you hold: commit is a commit of the turn branch turn-<number>, its head or one the branch went past while it was checked. The release relies on the repository's CI for that exact commit: the GitHub Actions runs of it, which Hornhoof reads from github.com, never from your word; commit statuses and the checks of other apps prove nothing. Green CI, every job of every full run of the release workflow finished with success and no test job skipped, records it with no run, while a run of any other workflow, and a run of the release workflow that was not started by hand with its input full, counts for nothing; red CI, CI still under way and CI that ran nothing that succeeded refuse, naming the check and its link, so push the fix or let CI finish and record it again; a repository with no CI at all records with no run; a host that cannot be read now, or whose request limit is used up, records nothing and says so, and a repository on another host than github.com is refused as unreadable. Where no full run of the release workflow is on the commit yet, it starts that workflow with the input full set on the turn branch itself, once for each commit, which must be the head of the branch, and answers 'CI started, run N; the release records when it\'s green' with recorded false: the minute round then records the release when CI is green on that exact commit and tells you, or tells you why it did not, so start no run yourself and record nothing by hand. A token that cannot start workflows, or a repository whose settings name no release workflow (a person names it there, by the path of its file; Hornhoof never works it out, and says: name the release workflow in the repository settings), refuses and says why. The department's commit rule says whether the task needs approval of that exact commit. An unset rule needs no approval, but a release that brings what no check covers is recorded only once a person approved a card naming exactly that, whatever the rule, and autonomous release never approves it. When required, ask_person with commit asks the person responsible, or the orchestrator can answer for the owner. With autonomous release on, proof of each change can satisfy the approval rule and is recorded in its log. It uses an independent checker or, for turnkey work, the holder's own review, security check and tests, which cover only the first-parent line from the commit its holder named down to where its branch started. " +
-          'It says what the release brings, whether each of its commits was checked, and which results of the turn it leaves out because they joined the branch after the commit. The turn branch never stops for a release: keep taking finished work into it. Then fast-forward main to the commit and tag it vX.Y.Z, the next version of your department\'s repository after its own last version tag, which the answer names, or its first version tag where it has none: the tag closes the turn, and what the release left out goes into the next turn, whose branch you create from the head of this one.',
-        inputSchema: { task: Ref, commit: z.string().regex(/^[a-f0-9]{40}$/).describe("The exact commit of the turn branch: its head, where CI is to start on it, or one the repository's CI checked.") },
+          'It says what the release brings, whether each of its commits was checked, and which results of the turn it leaves out because they joined the branch after the commit. The turn branch never stops for a release: keep taking finished work into it. Then fast-forward main to the commit and tag it vX.Y.Z, the next version of your department\'s repository after its own last version tag, which the answer names, or its first version tag where it has none: the tag closes the turn, and what the release left out goes into the next turn, whose branch you create from the head of this one. ' +
+          "With branch, it records instead a patch X.N.k of your department's last release, Turn N tagged vX.N.0, before main moves: branch is release-X.N.k, whose commit names X.N.k in package.json, holds vX.N.0 and main, and brings nothing of the open turn's branch. A patch brings only the checked candidates of your department's tasks that passed all their stages, merges and the version commit, which changes nothing but our own versions in package.json files and package-lock.json and adds the [X.N.k] section to CHANGELOG.md; anything else refuses the record, with no approval to let it in. CI and the commit rule are as for a turn's release. Its tag vX.N.k belongs to Turn N, closes nothing and leaves the open turn open, and each task it brought is then closed with report on a commit of it.",
+        inputSchema: { task: Ref, commit: z.string().regex(/^[a-f0-9]{40}$/).describe("The exact commit of the turn branch: its head, where CI is to start on it, or one the repository's CI checked."), branch: z.string().regex(/^release-\d+\.\d+\.\d+$/).optional().describe('Only for a patch of the last release: its branch release-X.N.k, whose commit this then is.') },
       },
       async input =>
         this.run(async () => {
           const ref = typeof input.task === 'number' ? input.task : Number(String(input.task).replace(/^#/, ''));
-          const recorded = await recordRelease(this.ctx, this.job.agentId, this.job.companyId, { task: ref, commit: input.commit });
+          const asked = { task: ref, commit: input.commit };
+          const recorded = input.branch ? await recordPatchRelease(this.ctx, this.job.agentId, this.job.companyId, { ...asked, branch: input.branch }) : await recordRelease(this.ctx, this.job.agentId, this.job.companyId, asked);
           return { text: JSON.stringify(recorded) };
         }),
     );
