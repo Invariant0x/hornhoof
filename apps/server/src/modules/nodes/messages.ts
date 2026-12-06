@@ -530,7 +530,7 @@ async function handleLoadMessage(
   id: NodeIdentity,
   msg: Extract<NodeMessage, { type: 'load' }>,
   now: Date,
-  transport: NodeTransport,
+  transport?: NodeTransport,
 ): Promise<void> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- strip the message type tag from the node load
   const { type: _, live, checkLeases, ...load } = msg;
