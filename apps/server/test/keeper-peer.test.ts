@@ -256,6 +256,29 @@ describe('the peer link in the keeper', () => {
     }
   });
 
+  it("answers a data machine's beat, its ask for the next term and a switch it takes part in none of", async () => {
+    const c = await company();
+    const { keeper } = await keeperBeside(c, await listening(c.app));
+    const session = sessionOf((await keeper.peerPorts()).peer, await worker(c, 'data'));
+    const post = async (path: string, body: unknown): Promise<{ status: number; body: unknown }> => {
+      const stream = session.request({ ':method': 'POST', ':path': path, 'content-type': 'application/json' });
+      const status = new Promise<number>(resolve => stream.once('response', headers => resolve(Number(headers[':status']))));
+      stream.end(JSON.stringify(body));
+      let text = '';
+      for await (const chunk of stream) text += String(chunk);
+      return { status: await status, body: text ? JSON.parse(text) : null };
+    };
+
+    /* A beat is the keeper's own to judge: one that is no beat, and one from a machine it counts no peer of, are refused. */
+    expect((await post('/peer/beat', { machine: 'nobody' })).status).toBe(400);
+    const stranger = { machine: `ef56${'0'.repeat(28)}`, host: 'mac', stance: { kind: 'follow', term: null }, number: 1, reach: null, ready: false, full: false };
+    expect((await post('/peer/beat', stranger)).status).toBe(403);
+    /* Asked for the next term, it says where it stands, as its own beat. */
+    expect(await post('/peer/promise', {})).toMatchObject({ status: 200, body: { machine: MACHINE_ID } });
+    /* A keeper that takes part in no planned switch has none to answer. */
+    expect(await post('/peer/switch/any', {})).toEqual({ status: 404, body: { ok: false } });
+  });
+
   it('reads revocations as they come: the open session closes, a new one is refused, and the list is kept', async () => {
     const c = await company();
     const { keeper, dir } = await keeperBeside(c, await listening(c.app));

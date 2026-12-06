@@ -48,33 +48,65 @@ export const slotPrefix = (networkId: string): string => `copy_${networkId.slice
    it is. join: the slot this machine made for the copy when it took the server in the newest planned switch, while the
    copy's row still names an attempt below it: a copy that held everything the leader before had written joins that
    slot, and takes no row again. */
-export async function copyOrder(
-  ctx: Ctx,
-  row: { id: string; networkId: string | null; copyName: string | null; copyOld?: number | null; copyOldLed?: number | null; uploadState?: UploadState | null; dataLeftAt: Date | null; copyState?: string | null; linkMbps?: number | null; linkRttMs?: number | null },
-): Promise<CopyOrder> {
+export async function copyOrder(ctx: Ctx, row: CopyRow): Promise<CopyOrder> {
   const q = queryOf(ctx.db);
-  const found = row.copyName ? (await ctx.replication.slots()).find(slot => slot.name === row.copyName) : null;
-  const slot = !row.copyName ? null : !found ? 'missing' : found.walStatus === 'lost' ? 'lost' : 'ok';
+  const slot = await slotOf(ctx, row.copyName);
   const [sized] = await q<{ size: number }>('SELECT pg_database_size(current_database())::float8 AS size');
   const [counted] = await q<{ n: number }>('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations');
-  /* How far the leader is with the old database a copy that was made again still holds: until it is merged, or left
-     out, the copy keeps it. A merge that has no row yet gets one within the minute. */
-  const [merge] = row.copyOld ? await q<{ status: string }>('SELECT status FROM net.merges WHERE source = $1', [machineSource({ id: row.id, copyOld: row.copyOld, copyOldLed: row.copyOldLed })]) : [];
-  const old = !row.copyOld ? null : merge?.status === 'merged' ? 'merged' : merge?.status === 'done' ? 'done' : 'waiting';
-  const upload = !row.uploadState ? null : row.uploadState === 'kept' ? 'wipe' : row.uploadState;
-  const attempt = /_(\d+)$/.exec(row.copyName ?? '')?.[1];
-  const leader = ctx.config.machineId ?? undefined;
-  /* A copy that is not whole yet is not kept over a path measured too weak for it. */
-  const weak = row.copyState === 'ready' ? null : weakPath(row, sized ? Number(sized.size) : null);
+  const old = await oldOf(q, row);
+  const upload = uploadOwed(row.uploadState);
+  const attempt = attemptOf(row.copyName);
+  const leaderSize = sized ? Number(sized.size) : null;
   return {
-    slot, leaderSize: sized ? Number(sized.size) : null, migrations: counted?.n ?? null, old, upload,
-    ...(upload ? { uploadWhy: row.dataLeftAt ? ('scope' as const) : ('ranked' as const) } : {}),
-    lastAttempt: attempt ? Number(attempt) : null,
+    slot, leaderSize, migrations: counted?.n ?? null, old, upload,
+    ...uploadWhy(upload, row.dataLeftAt),
+    lastAttempt: attempt,
     applied: await appliedOf(ctx, row.id),
     ...(copyRetryAsked(ctx, row.id) ? { retry: true as const } : {}),
-    ...(weak ? { weak } : {}),
-    ...(leader === undefined ? {} : { leader, join: await slotToJoin(ctx, row.networkId ?? null, attempt ? Number(attempt) : 0) }),
+    ...weakOf(row, leaderSize),
+    ...(await leaderOf(ctx, row.networkId, attempt)),
   };
+}
+
+type CopyRow = { id: string; networkId: string | null; copyName: string | null; copyOld?: number | null; copyOldLed?: number | null; uploadState?: UploadState | null; dataLeftAt: Date | null; copyState?: string | null; linkMbps?: number | null; linkRttMs?: number | null };
+
+/* The copy's slot here: none while the copy named none, missing, lost, or as it should be. */
+async function slotOf(ctx: Ctx, copyName: string | null): Promise<CopyOrder['slot']> {
+  if (!copyName) return null;
+  const found = (await ctx.replication.slots()).find(slot => slot.name === copyName);
+  return !found ? 'missing' : found.walStatus === 'lost' ? 'lost' : 'ok';
+}
+
+/* How far the leader is with the old database a copy that was made again still holds: until it is merged, or left out,
+   the copy keeps it. A merge that has no row yet gets one within the minute. */
+async function oldOf(q: ReturnType<typeof queryOf>, row: CopyRow): Promise<CopyOrder['old']> {
+  if (!row.copyOld) return null;
+  const [merge] = await q<{ status: string }>('SELECT status FROM net.merges WHERE source = $1', [machineSource({ id: row.id, copyOld: row.copyOld, copyOldLed: row.copyOldLed })]);
+  return merge?.status === 'merged' ? 'merged' : merge?.status === 'done' ? 'done' : 'waiting';
+}
+
+const uploadOwed = (state: UploadState | null | undefined): CopyOrder['upload'] => (!state ? null : state === 'kept' ? 'wipe' : state);
+
+/* Why a machine owes what it holds: its owner's scope, when the row says when it lost the data, or the ranking. */
+const uploadWhy = (upload: CopyOrder['upload'], dataLeftAt: Date | null): Pick<CopyOrder, 'uploadWhy'> => (upload ? { uploadWhy: dataLeftAt ? 'scope' : 'ranked' } : {});
+
+/* The attempt the copy is named by. */
+const attemptOf = (copyName: string | null): number | null => {
+  const attempt = /_(\d+)$/.exec(copyName ?? '')?.[1];
+  return attempt ? Number(attempt) : null;
+};
+
+/* A copy that is not whole yet is not kept over a path measured too weak for it. */
+function weakOf(row: CopyRow, leaderSize: number | null): Pick<CopyOrder, 'weak'> {
+  const weak = row.copyState === 'ready' ? null : weakPath(row, leaderSize);
+  return weak ? { weak } : {};
+}
+
+/* This machine, whose view it is, and the slot it made for the copy to join; nothing from a server that runs under no
+   machine id. */
+async function leaderOf(ctx: Ctx, networkId: string | null, attempt: number | null): Promise<Pick<CopyOrder, 'leader' | 'join'>> {
+  const leader = ctx.config.machineId ?? undefined;
+  return leader === undefined ? {} : { leader, join: await slotToJoin(ctx, networkId ?? null, attempt ?? 0) };
 }
 
 /* How far a handover from that machine to this server applied its log, while no restore replaced it. */
