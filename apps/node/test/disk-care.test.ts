@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { TaskStates } from '@hornhoof/protocol';
+import type { Admission, TaskStates } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
 import { setCheckClient, withCheckSlot } from '../src/check-queue.js';
@@ -288,7 +288,7 @@ describe("the owner's choice of a machine's disk budget (#2374)", () => {
 });
 
 describe("a heavy check's room in the machine's budget (#2374)", () => {
-  const ALLOWED = { status: 'allowed', reasons: [] } as const;
+  const ALLOWED: Admission = { status: 'allowed', reasons: [] };
   const allowedAll = () => ({ turn: ALLOWED, light: ALLOWED, heavy: ALLOWED });
   /* A budget of 10 GB of which another installation's node takes 6.5 GB: room for one heavy check's 2 GB at a time. */
   const tight = async () => {
