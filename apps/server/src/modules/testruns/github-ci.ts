@@ -49,8 +49,9 @@ const Reported = z.object({ total_count: z.number().int().nonnegative() });
 const RunsPage = Reported.extend({ workflow_runs: z.array(WorkflowRun) });
 const ChecksReported = Reported.extend({ check_runs: z.array(z.object({ head_sha: Sha })) })
   .refine(({ total_count, check_runs }) => check_runs.length === Math.min(total_count, 1));
+/* Read a whole page of contexts, so a second one shows in the list whatever total_count counts. */
 const StatusReported = Reported.extend({ sha: Sha, statuses: z.array(z.object({ context: z.string().min(1) })) })
-  .refine(({ total_count, statuses }) => statuses.length === Math.min(total_count, 1));
+  .refine(({ total_count, statuses }) => statuses.length === Math.min(total_count, PER_PAGE));
 const RegisteredWorkflows = Reported.extend({ workflows: z.array(z.object({ id: z.number().int().positive() })) })
   .refine(({ total_count, workflows }) => workflows.length === Math.min(total_count, 1));
 const Workflows = z.array(z.object({ type: z.enum(['file', 'dir', 'symlink', 'submodule']), name: z.string().min(1) }));
@@ -158,7 +159,10 @@ async function hasWorkflows(json: Json, repo: RepoAddress, name: string, commit:
   try {
     const parsed = Workflows.safeParse(await json(repo, name, `contents/.github/workflows?ref=${commit}`, timeoutMs));
     if (!parsed.success) throw new Unread('its list of workflows was not readable');
-    if (parsed.data.some(file => file.type === 'file' && /\.ya?ml$/i.test(file.name))) return true;
+    /* A symlink or a submodule entry named as a workflow is taken for one: what GitHub runs of it is not read here. */
+    if (parsed.data.some(file => file.type !== 'dir' && /\.ya?ml$/i.test(file.name))) return true;
+    /* Git keeps no empty folder, so a listing with nothing in it contradicts the folder it lists. */
+    if (parsed.data.length === 0) throw new Unread('its workflow directory listing was empty');
     if (parsed.data.length >= 1_000) throw new Unread('its workflow directory listing may be incomplete');
     return false;
   } catch (error) {
@@ -173,7 +177,7 @@ async function hasWorkflows(json: Json, repo: RepoAddress, name: string, commit:
 async function hasReportedCi(json: Json, repo: RepoAddress, name: string, head: string, timeoutMs: number): Promise<boolean> {
   const checks = ChecksReported.safeParse(await json(repo, name, `commits/${head}/check-runs?filter=latest&per_page=1`, timeoutMs));
   if (!checks.success || checks.data.check_runs.some(check => check.head_sha !== head)) throw new Unread('its reported checks were not readable');
-  const statuses = StatusReported.safeParse(await json(repo, name, `commits/${head}/status?per_page=1`, timeoutMs));
+  const statuses = StatusReported.safeParse(await json(repo, name, `commits/${head}/status?per_page=${PER_PAGE}`, timeoutMs));
   if (!statuses.success || statuses.data.sha !== head) throw new Unread('its reported statuses were not readable');
   return checks.data.total_count > 0 || statuses.data.total_count > 1 || statuses.data.statuses.some(status => status.context !== 'hornhoof/tests');
 }

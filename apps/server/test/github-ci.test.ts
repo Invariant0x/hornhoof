@@ -292,9 +292,9 @@ describe("the repository's CI on one exact commit", () => {
     const RUNS_AT_DEFAULT = `actions/runs?head_sha=${DEFAULT}&per_page=100&page=1`;
     const REGISTERED = 'actions/workflows?per_page=1';
     const CHECKS_AT_DEFAULT = `commits/${DEFAULT}/check-runs?filter=latest&per_page=1`;
-    const STATUS_AT_DEFAULT = `commits/${DEFAULT}/status?per_page=1`;
+    const STATUS_AT_DEFAULT = `commits/${DEFAULT}/status?per_page=100`;
     const CHECKS_AT_COMMIT = `commits/${COMMIT}/check-runs?filter=latest&per_page=1`;
-    const STATUS_AT_COMMIT = `commits/${COMMIT}/status?per_page=1`;
+    const STATUS_AT_COMMIT = `commits/${COMMIT}/status?per_page=100`;
     const COMMIT_TREE = 'd'.repeat(40);
     const DEFAULT_TREE = 'e'.repeat(40);
     const ROOTS = { [COMMIT]: COMMIT_TREE, [DEFAULT]: DEFAULT_TREE };
@@ -401,7 +401,8 @@ describe("the repository's CI on one exact commit", () => {
       ['a registered disabled workflow', REGISTERED, { total_count: 2, workflows: [wf(1, 'CI', { state: 'disabled_manually' })] }],
       ['a check run on the default branch', CHECKS_AT_DEFAULT, { total_count: 1, check_runs: [{ head_sha: DEFAULT }] }],
       ['another status on the default branch', STATUS_AT_DEFAULT, { sha: DEFAULT, total_count: 1, statuses: [{ context: 'ci/test' }] }],
-      ['more statuses beyond the Hornhoof mark', STATUS_AT_DEFAULT, { sha: DEFAULT, total_count: 2, statuses: [LEGACY_STATUS] }],
+      ['more statuses beyond the Hornhoof mark', STATUS_AT_DEFAULT, { sha: DEFAULT, total_count: 2, statuses: [LEGACY_STATUS, { context: 'ci/jenkins' }] }],
+      ['a workflow file kept as a symlink on the default branch', `contents/.github/workflows?ref=${DEFAULT}`, [{ type: 'symlink', name: 'ci.yml' }]],
     ])('is stripped with no workflow file on either commit when GitHub reports %s', async (_what, at, body) => {
       github(path => path === at ? { body } : repository(undefined)(path));
       expect(await githubCiReader()(UNCONFIGURED, COMMIT)).toEqual({ state: 'stripped', branch: 'main' });
@@ -409,6 +410,8 @@ describe("the repository's CI on one exact commit", () => {
 
     it.each<[string, string, unknown]>([
       ['a check run', CHECKS_AT_COMMIT, { total_count: 1, check_runs: [{ head_sha: COMMIT }] }],
+      ['a workflow file kept as a symlink', `contents/.github/workflows?ref=${COMMIT}`, [{ type: 'symlink', name: 'ci.yaml' }]],
+      ['a workflow file listed as a submodule entry', `contents/.github/workflows?ref=${COMMIT}`, [{ type: 'submodule', name: 'ci.yml' }]],
       ['another status', STATUS_AT_COMMIT, { sha: COMMIT, total_count: 1, statuses: [{ context: 'ci/test' }] }],
     ])('requires a named workflow if the release candidate has %s and the default branch is clear', async (_what, at, body) => {
       github(path => path === at ? { body } : repository(undefined)(path));
@@ -449,6 +452,9 @@ describe("the repository's CI on one exact commit", () => {
       ['statuses from another commit', STATUS_AT_DEFAULT, { body: { sha: COMMIT, total_count: 1, statuses: [LEGACY_STATUS] } }],
       ['an incomplete status list', STATUS_AT_DEFAULT, { body: { sha: DEFAULT, total_count: 1, statuses: [] } }],
       ['an inconsistent empty status list', STATUS_AT_DEFAULT, { body: { sha: DEFAULT, total_count: 0, statuses: [LEGACY_STATUS] } }],
+      ['a status list shorter than its total', STATUS_AT_DEFAULT, { body: { sha: DEFAULT, total_count: 3, statuses: [LEGACY_STATUS, { context: 'ci/jenkins' }] } }],
+      ['an empty workflow folder listing, which no Git tree holds', `contents/.github/workflows?ref=${COMMIT}`, { body: [] }],
+      ['an empty workflow folder listing on the default branch', `contents/.github/workflows?ref=${DEFAULT}`, { body: [] }],
       ['the commit lookup returning a different SHA', `git/commits/${COMMIT}`, { body: { sha: DEFAULT, tree: { sha: COMMIT_TREE } } }],
       ['a truncated Git tree', `git/trees/${COMMIT_TREE}`, tree(COMMIT_TREE, [], true)],
       ['a Git tree for a different SHA', `git/trees/${DEFAULT_TREE}`, tree(COMMIT_TREE)],
