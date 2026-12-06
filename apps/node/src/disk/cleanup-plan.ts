@@ -1,22 +1,127 @@
+/* The kinds of what a machine keeps that a cleaning may take: a cache that can be made again, a temporary copy of work, a
+   diagnostic log, an artifact of a build or a check, an old backup. A database is never taken, by any rule. */
 export type CleanupKind = 'cache' | 'temporaryCopy' | 'log' | 'artifact' | 'backup' | 'database';
-export type Guard = 'database' | 'restore_point' | 'only_copy' | 'uncommitted' | 'unpushed' | 'active_job' | 'in_use' | 'other_area' | 'other_disk' | 'no_right' | 'unreadable';
+
+/* Why an object must stay now, whatever its age: strongest first, as the plan names only the first one an object has. */
+export const GUARDS = ['database', 'restore_point', 'only_copy', 'uncommitted', 'unpushed', 'active_job', 'in_use', 'other_area', 'other_disk', 'no_right', 'unreadable'] as const;
+export type Guard = (typeof GUARDS)[number];
+/* Why an object did not go: a guard, its term not yet over, all it takes held by links that stay, or, at the cleaning, that
+   it changed since the plan or is gone already. */
 export type SkipReason = Guard | 'not_due' | 'links_outside_scope' | 'changed' | 'gone';
+
+/* A piece of a disk, an inode, by its device and number: the bytes its blocks take, how many links it has on the disk, and
+   how many of them are in the object that names it. Its bytes come back only when the last link goes. */
 export type Block = { id: string; bytes: number; links: number; here: number };
+
+/* What a look at one object found: whose area it lies in and whose it is, its kind, when it last changed, the blocks it
+   holds, each once, why it must stay, and a fingerprint that tells whether it changed since. */
 export type CleanupObject = { id: string; area: string; kind: CleanupKind; owner: string; changedAt: number; blocks: Block[]; guards: Guard[]; fingerprint: string };
+
+/* How long an object of a kind stays after its last change, and how many of the newest of each owner stay whatever their age. */
 export type Retention = { maxAgeMs: number; keepNewest: number };
 export type CleanupPolicy = Record<Exclude<CleanupKind, 'database'>, Retention>;
+
+const DAY_MS = 24 * 3600_000;
+/* The terms a machine's owner starts with. A cache goes after a week unused, as the package store's entries do; a temporary
+   copy after a day; a log after two weeks; an artifact after a week; and of the backups of an owner, the three newest stay,
+   the others once a week old. A verified restore point and the only copy never go. */
 export const CLEANUP_POLICY: CleanupPolicy = {
-  cache: { maxAgeMs: 0, keepNewest: 0 },
-  temporaryCopy: { maxAgeMs: 0, keepNewest: 0 },
-  log: { maxAgeMs: 0, keepNewest: 0 },
-  artifact: { maxAgeMs: 0, keepNewest: 0 },
-  backup: { maxAgeMs: 0, keepNewest: 0 },
+  cache: { maxAgeMs: 7 * DAY_MS, keepNewest: 0 },
+  temporaryCopy: { maxAgeMs: DAY_MS, keepNewest: 0 },
+  log: { maxAgeMs: 14 * DAY_MS, keepNewest: 0 },
+  artifact: { maxAgeMs: 7 * DAY_MS, keepNewest: 0 },
+  backup: { maxAgeMs: 7 * DAY_MS, keepNewest: 3 },
 };
+
+/* An object the plan takes, and what of the bytes expected it brings: a block shared by several that go counts once, with
+   the first of them. */
 export type Planned = { id: string; area: string; kind: CleanupKind; owner: string; bytes: number; fingerprint: string };
 export type Skip = { id: string; reason: SkipReason; bytes?: number };
 export type CleanupPlan = { at: string; expectedBytes: number; take: Planned[]; skips: Skip[] };
-type Options = { now: number; areas: ReadonlySet<string>; policy?: CleanupPolicy };
 
-export function planCleanup(_objects: CleanupObject[], _options: Options): CleanupPlan {
-  return { at: '', expectedBytes: -1, take: [], skips: [] };
+type Options = {
+  now: number;
+  /* The areas this cleaning may take from; what lies in any other stays. */
+  areas: ReadonlySet<string>;
+  policy?: CleanupPolicy;
+};
+
+const sum = (blocks: Block[]) => blocks.reduce((total, block) => total + block.bytes, 0);
+
+/* The strongest reason an object must stay, or null. */
+function guardOf(object: CleanupObject, areas: ReadonlySet<string>): Guard | null {
+  const guards = new Set<Guard>(object.guards);
+  if (object.kind === 'database') guards.add('database');
+  if (!areas.has(object.area)) guards.add('no_right');
+  return GUARDS.find(guard => guards.has(guard)) ?? null;
+}
+
+/* The objects whose term is not over: younger than their kind's term, or among the newest of their owner's in that kind. */
+function notDue(objects: CleanupObject[], now: number, policy: CleanupPolicy): Set<string> {
+  const stay = new Set<string>();
+  const groups = new Map<string, CleanupObject[]>();
+  for (const object of objects) {
+    const key = JSON.stringify([object.area, object.owner, object.kind]);
+    groups.set(key, [...(groups.get(key) ?? []), object]);
+  }
+  for (const group of groups.values()) {
+    const { maxAgeMs, keepNewest } = policy[group[0]!.kind as keyof CleanupPolicy];
+    const newest = [...group].sort((a, b) => b.changedAt - a.changedAt);
+    newest.forEach((object, index) => {
+      if (index < keepNewest || now - object.changedAt < maxAgeMs) stay.add(object.id);
+    });
+  }
+  return stay;
+}
+
+/* The blocks whose every link is in the objects that go, so that their bytes come back. */
+function freedBlocks(going: CleanupObject[]): Set<string> {
+  const links = new Map<string, { here: number; links: number }>();
+  for (const block of going.flatMap(object => object.blocks)) {
+    const seen = links.get(block.id);
+    links.set(block.id, { here: (seen?.here ?? 0) + block.here, links: block.links });
+  }
+  return new Set([...links].filter(([, { here, links: all }]) => here >= all).map(([id]) => id));
+}
+
+/* What goes: the due objects without a guard, less those none of whose blocks would come back. Leaving one out may leave
+   another's shared block with a link that stays, so it looks again until nothing more is left out. */
+function going(due: CleanupObject[]): { take: CleanupObject[]; freed: Set<string>; idle: CleanupObject[] } {
+  let take = due;
+  const idle: CleanupObject[] = [];
+  for (;;) {
+    const freed = freedBlocks(take);
+    const empty = take.filter(object => !object.blocks.some(block => freed.has(block.id)));
+    if (!empty.length) return { take, freed, idle };
+    idle.push(...empty);
+    take = take.filter(object => !empty.includes(object));
+  }
+}
+
+/* What each object that goes brings: the freed blocks it holds that no object before it brought. */
+function shares(take: CleanupObject[], freed: Set<string>): Planned[] {
+  const counted = new Set<string>();
+  return take.map(object => {
+    const mine = object.blocks.filter(block => freed.has(block.id) && !counted.has(block.id));
+    for (const block of mine) counted.add(block.id);
+    return { id: object.id, area: object.area, kind: object.kind, owner: object.owner, bytes: sum(mine), fingerprint: object.fingerprint };
+  });
+}
+
+/* The plan of a cleaning from what a look found: what goes and the bytes that are expected to come back, counting a block
+   shared by hard links once and only when every link of it goes, and what stays with its reason. It takes nothing itself. */
+export function planCleanup(objects: CleanupObject[], { now, areas, policy = CLEANUP_POLICY }: Options): CleanupPlan {
+  const reasons = new Map<string, SkipReason>();
+  for (const object of objects) {
+    const guard = guardOf(object, areas);
+    if (guard) reasons.set(object.id, guard);
+  }
+  const open = objects.filter(object => !reasons.has(object.id));
+  const young = notDue(open, now, policy);
+  for (const id of young) reasons.set(id, 'not_due');
+  const { take, freed, idle } = going(open.filter(object => !young.has(object.id)));
+  for (const object of idle) reasons.set(object.id, 'links_outside_scope');
+  const planned = shares(take, freed);
+  const skips = objects.filter(object => reasons.has(object.id)).map(object => ({ id: object.id, reason: reasons.get(object.id)!, bytes: sum(object.blocks) }));
+  return { at: new Date(now).toISOString(), expectedBytes: planned.reduce((total, p) => total + p.bytes, 0), take: planned, skips };
 }
