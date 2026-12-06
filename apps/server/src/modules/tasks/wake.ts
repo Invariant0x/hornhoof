@@ -7,7 +7,7 @@ import { countOnly, idOnly, only } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { agentChanges, agentEvents, agents, jobs, requests, subscriptions, taskEvents, tasks, testRuns } from '../../db/schema.js';
 import { agentState, type AgentState } from '../conversation/state.js';
-import { insertTurn, keepLetter, openTypedTurn, pump, turnRefused } from '../conversation/queue.js';
+import { insertTurn, keepLetter, openTypedTurn, pump, pumpWaiting, turnRefused } from '../conversation/queue.js';
 import { type TurnMessage } from '../conversation/turn-types.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
 import { modelLimitUntil, refusedLimits } from '../conversation/limits.js';
@@ -781,7 +781,10 @@ export async function afterJob(ctx: Ctx, jobId: string): Promise<void> {
   } else if (!handled && job.error === 'machine_restarted') await afterRestartOutsideTask(ctx, jobId);
   await explainEnded(ctx, jobId);
   await leaveIfOff(ctx, job.agentId);
+  /* The place the turn freed on a full machine goes to a head's or the orchestrator's turn of any plan first (#2309). */
+  await pumpWaiting(ctx, undefined, true);
   await pump(ctx, job.agentId, job.subscriptionId);
+  await pumpWaiting(ctx, job.subscriptionId);
 }
 
 /* What the program itself says in a turn: only that shows it got the turn's prompt. A typed mark is a person's Enter or

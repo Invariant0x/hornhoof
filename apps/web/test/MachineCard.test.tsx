@@ -284,6 +284,21 @@ describe('a button that waits for a machine that is not connected', () => {
   });
 });
 
+/* #2309: a machine runs no more turns at once than its ceiling, over all its plans and departments; its card says how
+   many run and the ceiling under its resources now, and nothing of them for a machine whose node said nothing of its
+   processors. */
+describe("a machine's turns at its ceiling", () => {
+  it.each([
+    ['en', 'Resources', 'Now', ['Load', 'Memory', 'Disk', 'Processor', 'Turns'], "3 of 9, the machine's ceiling"],
+    ['ru', 'Ресурсы', 'Сейчас', ['Загрузка', 'Память', 'Диск', 'Процессор', 'Ходы'], '3 из 9, потолок машины'],
+  ] as const)('says how many turns run and its ceiling among what it reads now, in %s', async (language, tab, title, labels, turns) => {
+    show(language, { ...LAPTOP, turns: { running: 3, ceiling: 9 } } as MachineView);
+    const now = block(inTab(await open(), tab), title);
+    expect([...now.querySelectorAll('dt')].map(dt => dt.textContent)).toEqual(labels);
+    expect(fact(now, labels[4])).toBe(turns);
+  });
+});
+
 describe("a machine whose system killed a program for want of memory", () => {
   const SHORT = {
     en: 'The machine reported a shortage of memory. New agent programs wait, and what already runs there goes on.',

@@ -190,6 +190,12 @@ function nowRows(t: Messages, language: Language, load: NodeLoad): Row[] {
   ];
 }
 
+/* How many turns of all its plans and departments, the company's API keys' with them, run on the machine against its
+   ceiling (#2309); nothing of them while it said nothing of its processors. */
+function turnRows(t: Messages, { turns }: MachineRow): Row[] {
+  return turns ? [['turns', t.machines.turns, <bdi>{t.machines.turnsOf(turns.running, turns.ceiling)}</bdi>]] : [];
+}
+
 function diskReading(t: Messages, language: Language, load: NodeLoad): ReactNode {
   const { diskFree, diskTotal } = load;
   if (diskFree === undefined || diskTotal === undefined) return t.machines.unknown;
@@ -213,8 +219,8 @@ function resourceWarnings(t: Messages, language: Language, row: MachineRow, load
   ].filter((line): line is string => Boolean(line));
 }
 
-/* The Resources tab: what the machine reads of itself now beside its disk by part; while it is offline, or has not said,
-   the empty block. What is wrong stands under the readings. */
+/* The Resources tab: what the machine reads of itself now, with its turns against its ceiling, beside its disk by part;
+   while it is offline, or has not said, the empty block. What is wrong stands under the readings. */
 function ResourcesPanel({ row, subs }: { row: MachineRow; subs: SubView[] }) {
   const t = useT();
   const { language } = useLanguage();
@@ -226,7 +232,7 @@ function ResourcesPanel({ row, subs }: { row: MachineRow; subs: SubView[] }) {
     {(warnings.length > 0 || builtin) && <Blocks><Block wide title={t.cards.now}>{builtin}{warnings}</Block></Blocks>}
   </>;
   return <Blocks>
-    <Block title={t.cards.now}><Rows rows={nowRows(t, language, load)} />{builtin}{warnings}</Block>
+    <Block title={t.cards.now}><Rows rows={[...nowRows(t, language, load), ...turnRows(t, row)]} />{builtin}{warnings}</Block>
     <MachineDisk row={row} subs={subs} />
   </Blocks>;
 }

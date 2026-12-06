@@ -5,6 +5,17 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.46.1] - 2026-12-06
+
+### Fixed
+
+- A repository with no GitHub Actions can be released again when the only status left on its commit is an old Hornhoof test mark; empty, linked or partly read workflow listings and status contexts keep the release refused.
+- A machine runs no more turns at once than its processors and memory allow, counted over all its departments, plans and its built-in node's API key turns; urgent work still goes first, then heads and the orchestrator.
+
+### Added
+
+- A machine card shows the machine's turns against its ceiling in the Resources tab.
+
 ## [0.46.0] - 2026-12-01
 
 ### Fixed
