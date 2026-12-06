@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Admission } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DISK_LEDGER_FILE, DiskLedger, type Book } from '../src/disk/ledger.js';
+import { DISK_LEDGER_FILE, DiskLedger, type Book, type PassBook } from '../src/disk/ledger.js';
 
 const GB = 1_000_000_000;
 const AT = new Date('2026-12-06T12:00:00.000Z');
@@ -127,9 +127,9 @@ describe("a machine's book of disk allocations (#2374)", () => {
 });
 
 describe("a pass of a node's disk care through the book (#2374)", () => {
-  const stopAll = (book: { usedBytes: number; reservedBytes: number; limitBytes: number; held: Record<string, string[]> }) => {
+  const stopAll = (book: PassBook) => {
     const over = book.usedBytes + book.reservedBytes > book.limitBytes;
-    const heavy: Admission = over ? byBudget(book.usedBytes)({ ...book, held: book.held.heavy! }, 0) : { status: 'allowed', reasons: [] };
+    const heavy: Admission = over ? byBudget(book.usedBytes)({ ...book, held: book.held.heavy }, 0) : { status: 'allowed', reasons: [] };
     return { turn: { status: 'allowed', reasons: [] } as Admission, light: { status: 'allowed', reasons: [] } as Admission, heavy };
   };
 
@@ -162,7 +162,7 @@ describe("a pass of a node's disk care through the book (#2374)", () => {
     expect((await new DiskLedger({ dir, now: () => AT }).read()).held).toEqual({ turn: [], light: [], heavy: ['budget_exhausted'] });
     const held: string[][] = [];
     await new DiskLedger({ dir, now: () => AT }).pass('node-a', { ownBytes: 19 * GB }, book => {
-      held.push(book.held.heavy!);
+      held.push(book.held.heavy);
       return stopAll(book);
     });
     expect(held).toEqual([['budget_exhausted']]);

@@ -74,7 +74,7 @@ export class DiskLedger {
   /* Lets a write in when admission does, given what is let in already, and keeps it under a lease; what stopped it, or
      nothing once it goes, is kept for the next write of its weight. */
   allocate(ask: Ask, admit: (book: Book, bytes: number) => Admission | Promise<Admission>): Promise<{ id: string | null; admission: Admission }> {
-    return this.locked(async state => {
+    return this.locked<{ id: string | null; admission: Admission }>(async state => {
       const reservedBytes = state.entries.reduce((sum, entry) => sum + entry.bytes, 0);
       const admission = await admit({ limitBytes: state.limitBytes, hostReserveBytes: state.hostReserveBytes, reservedBytes, held: state.held[ask.weight] }, ask.bytes);
       const stopped = admission.status === 'stopped';

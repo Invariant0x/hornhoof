@@ -55,7 +55,7 @@ export type Admission = { status: 'allowed' | 'warning' | 'stopped'; reasons: Ad
 const ADMIT_CODES = ['budget_exhausted', 'host_reserve', 'vm_threshold', 'measure_unavailable', 'measure_expired'] as const;
 const AdmitReasonSchema = z.object({
   code: z.enum(ADMIT_CODES),
-  scope: z.enum(['budget', ...DISK_SCOPES]),
+  scope: z.enum(['budget', 'host', 'dockerVm']),
   effect: z.enum(['stop', 'warn']),
   actualBytes: Bytes.nullable(),
   thresholdBytes: Bytes,
