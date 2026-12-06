@@ -7,7 +7,7 @@ let client: CheckClient | null = null;
 const leased = new AsyncLocalStorage<{ lease: CheckLease; active: boolean }>();
 const leases = new Map<string, { lease: CheckLease; agentId: string | undefined; active: boolean; children: Set<Promise<unknown>> }>();
 
-const blocked = new Map<number, string>();
+const blocked = new Map<number, { reason: string; weight: 'all' | 'heavy' }>();
 let recheckDisk: (() => Promise<void>) | null = null;
 export function setCheckClient(next: CheckClient | null): void {
   client = next;
@@ -18,9 +18,11 @@ export function setDiskRecheck(next: (() => Promise<void>) | null): void {
   recheckDisk = next;
   if (client) client.recheckRefusal = next ?? undefined;
 }
-export function suspendCheckSlots(group: number, reason: string | null): void {
-  if (reason) blocked.set(group, reason); else blocked.delete(group);
-  client?.refuse(blocked.values().next().value ?? null);
+/* heavy: the reason holds back only checks that are not light, as a spent disk budget does (#2374). */
+export function suspendCheckSlots(group: number, reason: string | null, weight: 'all' | 'heavy' = 'all'): void {
+  if (reason) blocked.set(group, { reason, weight }); else blocked.delete(group);
+  const first = (of: 'all' | 'heavy') => [...blocked.values()].find(hold => hold.weight === of)?.reason ?? null;
+  client?.refuse(first('all'), first('heavy'));
 }
 export function checkQueueOffline(): boolean { return !client?.isOnline(); }
 export function checkSlotWaiting(agentId: string, jobId?: string | null): boolean { return client?.waiting(agentId, jobId) ?? false; }

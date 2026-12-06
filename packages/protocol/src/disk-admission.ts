@@ -51,6 +51,28 @@ export type AdmitReason = {
   measuredAt?: string | null;
 };
 export type Admission = { status: 'allowed' | 'warning' | 'stopped'; reasons: AdmitReason[] };
+
+const ADMIT_CODES = ['budget_exhausted', 'host_reserve', 'vm_threshold', 'measure_unavailable', 'measure_expired'] as const;
+const AdmitReasonSchema = z.object({
+  code: z.enum(ADMIT_CODES),
+  scope: z.enum(['budget', ...DISK_SCOPES]),
+  effect: z.enum(['stop', 'warn']),
+  actualBytes: Bytes.nullable(),
+  thresholdBytes: Bytes,
+  resume: z.union([z.object({ usedAtMostBytes: Bytes }), z.object({ freeAtLeastBytes: Bytes }), z.object({ measured: z.literal(true) })]),
+  why: z.string().max(300).nullable().optional(),
+  measuredAt: z.iso.datetime().nullable().optional(),
+});
+const AdmissionSchema = z.object({ status: z.enum(['allowed', 'warning', 'stopped']), reasons: z.array(AdmitReasonSchema).max(ADMIT_CODES.length) });
+/* What a node says of its machine's disk as a whole: the budget all installations share, the host's reserve, both areas as
+   measured, and what a turn, a short check and heavy work may start now. */
+export const MachineDisk = z.object({
+  budget: z.object({ limitBytes: Bytes.refine(bytes => (DISK_BUDGETS as readonly number[]).includes(bytes), 'A disk budget is 10 or 20 GB.'), usedBytes: Bytes, reservedBytes: Bytes }),
+  hostReserveBytes: Bytes,
+  measures: z.object({ host: DiskMeasure.refine(m => m.scope === 'host'), dockerVm: DiskMeasure.refine(m => m.scope === 'dockerVm') }),
+  admission: z.object({ turn: AdmissionSchema, light: AdmissionSchema, heavy: AdmissionSchema }),
+});
+export type MachineDisk = z.infer<typeof MachineDisk>;
 export type DiskObject = { dev: number; ino: number; bytes: number; companyId: string | null; kind: string };
 export type PhysicalUse = { usedBytes: number; sharedBytes: number; unattributedBytes: number; byCompany: { companyId: string; kind: string; bytes: number }[] };
 

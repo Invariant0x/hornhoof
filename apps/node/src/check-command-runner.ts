@@ -145,7 +145,8 @@ async function admitCommand(key: string, input: Command, signal: AbortSignal, re
   const run = input.wait ? held(res, input.group!, user?.uid ?? process.getuid!(), key, input) : (slotSignal: AbortSignal) => runCommand(key, input, slotSignal, res);
   const lease = input.lease ?? await enclosingLease(key, callerPid);
   if (lease) return reuseCheckLease(lease, key, signal, run);
-  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), signal, onPosition: position => { send(res, { type: 'queued', position }); } });
+  /* An agent's own check names its files, so it is a short one, which a spent disk budget does not hold back (#2374). */
+  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), weight: 'light', signal, onPosition: position => { send(res, { type: 'queued', position }); } });
 }
 
 function assertCommandUser(): void {

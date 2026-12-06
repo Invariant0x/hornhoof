@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueReply } from '@hornhoof/protocol';
 
-export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string };
+/* weight: light for a short check of named files, which a spent disk budget does not hold back; heavy, the default, for
+   whole parts, builds and dependencies (#2374). */
+export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string; weight?: 'light' | 'heavy' };
 export type CheckLease = { id: string; signal: AbortSignal; release(): void };
 type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortController; state: 'queued' | 'running'; resolve(lease: CheckLease): void; reject(reason: unknown): void; detach(): void };
 
@@ -10,20 +12,26 @@ type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortCont
 export class CheckClient {
   private connected = false;
   private refusal: string | null = null;
+  private heavyRefusal: string | null = null;
   refusalChanged: (() => void) | undefined;
   recheckRefusal: (() => Promise<void>) | undefined;
   isOnline(): boolean { return this.connected; }
   /* Pending claims can be granted at any time. Aborted holders still own their slot during cleanup. */
   leaseIds(): string[] { return [...this.entries.keys()]; }
-  refused(): string | null { return this.refusal; }
-  refuse(reason: string | null): void {
-    if (reason === this.refusal) return;
+  /* Why a heavy check would wait now, which says why any would. */
+  refused(): string | null { return this.refusal ?? this.heavyRefusal; }
+  /* reason holds every new check back, heavy those that are not light alone; queued ones they hold back go. */
+  refuse(reason: string | null, heavy: string | null = null): void {
+    if (reason === this.refusal && heavy === this.heavyRefusal) return;
     this.refusal = reason;
-    if (reason) for (const [id, entry] of this.entries) if (entry.state === 'queued') {
-      this.release(id); entry.reject(new Error(reason));
+    this.heavyRefusal = heavy;
+    for (const [id, entry] of this.entries) {
+      const why = entry.state === 'queued' ? this.refusalOf(entry.options) : null;
+      if (why) { this.release(id); entry.reject(new Error(why)); }
     }
     this.refusalChanged?.();
   }
+  private refusalOf(options: SlotOptions): string | null { return this.refusal ?? (options.weight === 'light' ? null : this.heavyRefusal); }
   private readonly entries = new Map<string, Pending>();
   /* Releases that did not reach the server, retried when the socket reopens. */
   private readonly letGo = new Set<string>();
@@ -58,9 +66,10 @@ export class CheckClient {
 
   async acquire(options: SlotOptions = {}): Promise<CheckLease> {
     options.signal?.throwIfAborted();
-    if (this.refusal) await this.recheckRefusal?.();
+    if (this.refusalOf(options)) await this.recheckRefusal?.();
     options.signal?.throwIfAborted();
-    if (this.refusal) throw new Error(this.refusal);
+    const refusal = this.refusalOf(options);
+    if (refusal) throw new Error(refusal);
     if (!this.connected) throw new Error('Machine check queue is offline.');
     const id = randomUUID(), frame = this.request(id, options);
     return new Promise((resolve, reject) => {

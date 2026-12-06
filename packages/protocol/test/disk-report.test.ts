@@ -98,3 +98,26 @@ describe('the replica part of a machine disk report', () => {
     expect(MachineReplicas.safeParse({ ...replicas, companies: [{ name: 'Example Company', bytes: -1 }] }).success).toBe(false);
   });
 });
+
+describe("the machine's disk admission in a node's report (#2374)", () => {
+  const host = { scope: 'host', source: 'hostMount', state: 'measured', totalBytes: 494_384_795_648, freeBytes: 18 * GB, measuredAt: '2026-12-06T12:00:00.000Z', validUntil: '2026-12-06T12:15:00.000Z', why: null };
+  const dockerVm = { scope: 'dockerVm', source: 'node', state: 'measured', totalBytes: 960 * GB, freeBytes: 560 * GB, measuredAt: '2026-12-06T12:00:00.000Z', validUntil: '2026-12-06T12:15:00.000Z', why: null };
+  const stop = { code: 'host_reserve', scope: 'host', effect: 'stop', actualBytes: 18 * GB, thresholdBytes: 24_719_239_782, resume: { freeAtLeastBytes: 27_191_163_760 } };
+  const machine = {
+    budget: { limitBytes: 20 * GB, usedBytes: 12 * GB, reservedBytes: 0 },
+    hostReserveBytes: 24_719_239_782,
+    measures: { host, dockerVm },
+    admission: { turn: { status: 'stopped', reasons: [stop] }, light: { status: 'stopped', reasons: [stop] }, heavy: { status: 'stopped', reasons: [stop] } },
+  };
+
+  it('carries the budget, both measures and what each weight of work may start, as a newer node says them', () => {
+    expect(DiskReport.parse({ ...DISK, machine }).machine).toEqual(machine);
+    expect(DiskReport.parse(DISK).machine).toBeUndefined();
+  });
+
+  it('takes no budget but 10 or 20 GB, no unknown reason and no measure of an unknown area', () => {
+    expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, budget: { ...machine.budget, limitBytes: 15 * GB } } }).success).toBe(false);
+    expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, admission: { ...machine.admission, turn: { status: 'stopped', reasons: [{ ...stop, code: 'disk_full' }] } } } }).success).toBe(false);
+    expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, measures: { host: { ...host, scope: 'nas' }, dockerVm } } }).success).toBe(false);
+  });
+});

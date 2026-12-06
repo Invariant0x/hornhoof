@@ -224,3 +224,23 @@ it('retries a release on reconnect after its send failed and the offline grace e
   ]);
   expect(client.leaseIds()).toEqual([]);
 });
+
+it('holds back heavy checks alone while only heavy work waits, and lets short checks of named files through (#2374)', async () => {
+  const requests: CheckQueueRequest[] = [];
+  const client = new CheckClient(frame => { requests.push(frame); return true; });
+  client.online(true);
+  const heavyQueued = client.acquire({ label: 'run_tests part' });
+  const lightQueued = client.acquire({ label: 'vitest', weight: 'light' });
+  const rejected = expect(heavyQueued).rejects.toThrow('budget is spent');
+  client.refuse(null, "Hornhoof's disk budget on this machine is spent.");
+  await rejected;
+  expect(client.refused()).toBe("Hornhoof's disk budget on this machine is spent.");
+  await expect(client.acquire()).rejects.toThrow('budget is spent');
+  const light = requests.filter(frame => frame.type === 'check.acquire').at(1)!;
+  client.receive({ type: 'check.state', id: light.id, state: 'running', position: 0 });
+  (await lightQueued).release();
+  client.refuse('The computer\'s own disk is short.', "Hornhoof's disk budget on this machine is spent.");
+  await expect(client.acquire({ weight: 'light' })).rejects.toThrow("computer's own disk is short");
+  client.refuse(null, null);
+  expect(client.refused()).toBeNull();
+});
