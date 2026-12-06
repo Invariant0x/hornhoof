@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Term } from '../../db/net.js';
 import type { Beats, Heard } from './beats.js';
 import { LEASE_MS, withinLease, type Clocks } from './lease.js';
+import type { RenewalProofSource } from './renew-trace.js';
 import type { Sql } from './lease-store.js';
 import { above } from './takeover-step.js';
 import { Ticker } from './ticker.js';
@@ -243,15 +244,20 @@ export class LeaseProofs {
     return proof !== null && withinLease(proof, this.clocks());
   }
 
-  private vouched(): Clocks | null {
-    return newer(newer(this.copyProof(), this.everyHolderProof()), this.byLink);
-  }
-
   /* When the newest proof was sent: a question at the link this machine itself answered, a beat whose answer from the
      copy commits wait for said it follows this keeper's term, the oldest of such answers from every other machine that
      holds the data, or when proofs first became needed under a standing lease. */
-  proof(): Clocks | null {
-    return newer(this.vouched(), this.began);
+  proof(observe?: (source: RenewalProofSource) => void): Clocks | null {
+    const copy = this.copyProof();
+    const holders = this.everyHolderProof();
+    const link = this.byLink;
+    const grace = this.began;
+    const proof = newer(newer(newer(copy, holders), link), grace);
+    if (!observe || !proof) return proof;
+    // The first match also wins a tie when two proof sources share the very same clock.
+    const candidates = [['sync_copy', copy], ['all_holders', holders], ['link', link], ['grace', grace]] as const;
+    observe(candidates.find(([, clock]) => clock === proof)![0]);
+    return proof;
   }
 
   private linkWhy(): string {
