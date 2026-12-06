@@ -191,11 +191,13 @@ describe('submitting a candidate after merging a newer main or turn commit (#228
     f.edges[`${OLDER_BASE}..${REPAIRED}`] = { paths: OWN_REPAIR, commits: [{ sha: BASE, parents: [OLDER_BASE] }, { sha: HEAD, parents: [BASE] }, { sha: MERGE, parents: [HEAD, MAIN_NEW] }, { sha: REPAIRED, parents: [MERGE] }] };
     await expect(submit(f.ctx, f.author.id, f.task.id, {
       summary: 'Moved base backwards.', evidence: 'Checks.', review: { baseCommit: OLDER_BASE },
-    })).rejects.toMatchObject({ status: 409 });
+    })).rejects.toMatchObject({ status: 409, message: `${OLDER_BASE} does not hold the original candidate base ${BASE}.` });
 
+    /* The other branch exists and holds the same repair, so only the branch rule can refuse it. */
+    f.heads['task-1-alt'] = REPAIRED;
     await expect(submit(f.ctx, f.author.id, f.task.id, {
       summary: 'Changed branch.', evidence: 'Checks.', review: { baseCommit: MAIN_NEW, branch: 'task-1-alt' },
-    })).rejects.toMatchObject({ status: 409 });
+    })).rejects.toMatchObject({ status: 409, message: 'A repair must keep the assigned branch task-1.' });
 
     delete f.edges[`${HEAD}..${REPAIRED}`];
     await expect(submit(f.ctx, f.author.id, f.task.id, {

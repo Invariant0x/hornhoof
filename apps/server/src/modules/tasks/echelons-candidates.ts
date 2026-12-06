@@ -114,7 +114,7 @@ export async function requireRepairHistory(
   parent: EchelonCandidate,
   candidate: EchelonCandidate,
 ): Promise<Record<string, unknown>> {
-  if (candidate.branch !== parent.branch) throw refuse(409, 'task_changed', 'A repair must keep the assigned branch and original candidate base.');
+  if (candidate.branch !== parent.branch) throw refuse(409, 'task_changed', `A repair must keep the assigned branch ${parent.branch}.`);
   const compared = await readRepairComparison(ctx, task, parent.commit, candidate.commit);
   const lineage = compared ? heldLineage(compared, parent.commit, candidate.commit) : null;
   if (!lineage) throw refuse(409, 'task_changed', 'The repair must include the assigned candidate commit.');
