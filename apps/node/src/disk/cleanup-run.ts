@@ -326,12 +326,19 @@ export async function measureDisk(scope: DiskMeasure['scope'], path: string, now
 
 const unmeasured = (scope: DiskMeasure['scope'], err: unknown): DiskMeasure => ({ scope, source: 'node', state: 'unavailable', totalBytes: null, freeBytes: null, measuredAt: null, validUntil: null, why: why(err).slice(0, 300) });
 
+/* Why an object of the plan is not to be touched now, before it is looked at again: the node names it no more, its area is
+   no longer to be cleaned, or too few copies of its file would stay on the machines. */
+async function refused(item: Planned, entry: CleanupEntry | undefined, options: RunOptions): Promise<SkipReason | null> {
+  if (!entry) return 'gone';
+  if (!(await (options.mayClean ?? (() => true))(item.area))) return 'no_right';
+  return entry.stored && entry.stored.copies - 1 < (options.minCopies ?? STORE_MIN_COPIES) ? 'too_few_copies' : null;
+}
+
 /* One object of the plan, looked at again as it is now: its area still to be cleaned, the object still there, nothing
    guarding it, and unchanged since the plan; only then it goes. */
 async function cleanOne(item: Planned, entry: CleanupEntry | undefined, options: RunOptions, aside: Aside): Promise<Outcome> {
-  if (!entry) return { skip: 'gone' };
-  if (!(await (options.mayClean ?? (() => true))(item.area))) return { skip: 'no_right' };
-  if (entry.stored && entry.stored.copies - 1 < (options.minCopies ?? STORE_MIN_COPIES)) return { skip: 'too_few_copies' };
+  const no = await refused(item, entry, options);
+  if (no || !entry) return { skip: no ?? 'gone' };
   const look = await lookNow(options.areas, options.live);
   const seen = await lookAtOne(entry, look);
   if (!seen) return { skip: 'gone' };
