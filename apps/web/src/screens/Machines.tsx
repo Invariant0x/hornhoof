@@ -3,7 +3,7 @@ import type { NodeLoad } from '@hornhoof/protocol';
 import { ApiFailure, api } from '../api';
 import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
-import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineTurns, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
+import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
 import { Ask } from '../ui/Ask';
 import { Bar, Share } from '../ui/Bar';
 import { Block, Blocks, CardTop, EmptyBlock, Halves, Meter, Rows, Warning, type Row } from '../ui/CardBlocks';
@@ -190,11 +190,10 @@ function nowRows(t: Messages, language: Language, load: NodeLoad): Row[] {
   ];
 }
 
-/* How many turns run on the machine against its ceiling (#2309), its plans' and the company's API keys' apart; nothing of
-   them while it said nothing of its processors. */
-function turnRows(t: Messages, row: MachineRow): Row[] {
-  const shown: [string, string, MachineTurns | null | undefined][] = [['turns', t.machines.turns, row.turns], ['keyTurns', t.machines.keyTurns, row.keyTurns]];
-  return shown.flatMap(([key, label, turns]): Row[] => (turns ? [[key, label, <bdi>{t.machines.turnsOf(turns.running, turns.ceiling)}</bdi>]] : []));
+/* How many turns of all its plans and departments, the company's API keys' with them, run on the machine against its
+   ceiling (#2309); nothing of them while it said nothing of its processors. */
+function turnRows(t: Messages, { turns }: MachineRow): Row[] {
+  return turns ? [['turns', t.machines.turns, <bdi>{t.machines.turnsOf(turns.running, turns.ceiling)}</bdi>]] : [];
 }
 
 function diskReading(t: Messages, language: Language, load: NodeLoad): ReactNode {

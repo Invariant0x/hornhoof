@@ -6,7 +6,7 @@ import { runsNow, NoSubscription } from './turn-records.js';
 import { modelLimitUntil, resets } from './limits.js';
 import { holdsWork, agentOnNode, liveSubscription, nodeOfAgent, conversationOf, type AgentTarget } from './placement.js';
 import { onAgent, onSubscription } from './line.js';
-import { holdsTurnForRoom, lockTurnLimit, machineCeiling } from './subscription-room.js';
+import { holdsTurnForRoom, lockTurnLimit, machineCap, type MachineCap } from './subscription-room.js';
 import { TURN_TIMEOUT_MS, INBOX_PROMPT, GONE_ALONG } from './constants.js';
 import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { idOnly, only } from '../../db/selections.js';
@@ -543,17 +543,17 @@ async function waitsForTasks(ctx: Ctx, job: { id: string; agentId: string | null
    the tasks that go out along with it, begins a new cycle: a server that stops once the turn went out never brings the
    line's old return back, and a turn whose cycle cannot be kept is not taken. The lines when one began a cycle. */
 async function take(ctx: Ctx, job: Queued, along: readonly Along[], sending: Sending): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
-  return ctx.db.transaction(tx => takeCurrent(tx, ctx.config, job, along, sending, (node, machineId) => machineCeiling(tx, ctx.hub, node, machineId)));
+  return ctx.db.transaction(tx => takeCurrent(tx, ctx.config, job, along, sending, (node, machineId) => machineCap(tx, ctx.hub, ctx.config, node, machineId)));
 }
 
 /* The turn's machine installs its build now: the turn is not taken and waits, and goes out when the machine is done. */
 const HELD = 'held';
 
-async function takeCurrent(tx: Tx, own: { machineId: string | null }, job: Queued, along: readonly Along[], sending: Sending, ceilingOf: (node: NodeIdentity, machineId: string) => Promise<number | null>): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
+async function takeCurrent(tx: Tx, own: { machineId: string | null }, job: Queued, along: readonly Along[], sending: Sending, capOf: (node: NodeIdentity, machineId: string) => Promise<MachineCap | null>): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
   if (await discardStaleTurns(tx, [job, ...along.map(j => ({ ...j, agentId: job.agentId }))])) return null;
   if ((await holdsMachine(tx, sending.nodeId)) || (await holdsBuiltin(tx, own, sending.builtinMachine))) return HELD;
   const node = sending.nodeId ? nodeIdentity(sending.nodeId) : builtinOf(sending.builtinMachine ?? ownMachine(own));
-  if (await holdsTurnForRoom(tx, sending.subscriptionId, job.agentId, node, ownMachine(own), machineId => ceilingOf(node, machineId))) return HELD;
+  if (await holdsTurnForRoom(tx, sending.subscriptionId, job.agentId, node, ownMachine(own), machineId => capOf(node, machineId))) return HELD;
   const [row] = await tx
     .update(jobs)
     .set({ ...sending, requestedPrompt: job.prompt, status: 'running', startedAt: new Date() })
@@ -649,9 +649,11 @@ const turnPriority = sql<number>`case
 /* The order in which turns that wait for a plan take its places; their tasks are joined to them. */
 const placeOrder = [turnPriority, asc(jobs.createdAt), firstTurnEvent, asc(jobs.id)];
 
-/* Heads and the orchestrator first: on a full machine they do not wait for hours behind the workers (#2309). */
+/* Heads and the orchestrator first: on a full machine they do not wait for hours behind the workers (#2309). Urgent work
+   still gets the next place before them, as released; the rest keeps placeOrder. */
 const LEADERS = ['orchestrator', 'head'] as const;
 const leaderFirst = sql<number>`case when ${inArray(agents.kind, [...LEADERS])} then 0 else 1 end`;
+const leaderOrder = [sql<number>`case when ${turnPriority} = 0 then 0 else 1 end`, leaderFirst, ...placeOrder];
 
 type PlanWake = { subscriptionId: string; agentId?: string; deferred?: boolean };
 const dispatchInProgress = new AsyncLocalStorage<{ ctx: Ctx; active: boolean; after: PlanWake[] }>();
@@ -705,7 +707,7 @@ async function rankedTurns(ctx: Ctx, subscriptionId: string, requestedAgent: str
     .innerJoin(agents, eq(agents.id, jobs.agentId))
     .leftJoin(tasks, eq(tasks.id, jobs.taskId))
     .where(inArray(jobs.id, [...firstTurns.keys()]))
-    .orderBy(leaderFirst, ...placeOrder);
+    .orderBy(...leaderOrder);
   return places.map(({ agentId, id }) => ({ agentId, id: firstTurns.get(id)! }));
 }
 

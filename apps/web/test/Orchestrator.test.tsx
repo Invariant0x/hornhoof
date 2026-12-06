@@ -256,10 +256,26 @@ describe('AgentWindow', () => {
   it.each([
     [{ label: 'Codex', running: 4, limit: 4 }, 'Waiting for room on Codex (4 of 4 in the department)'],
     [{ label: 'Codex', running: 9, limit: 9, machine: true }, "Waiting for room: the machine's ceiling is reached (9 of 9 turns of all its plans and departments)"],
+    /* A machine of five cores or fewer runs one turn at once: its word is in the singular. */
+    [{ label: 'Codex', running: 1, limit: 1, machine: true }, "Waiting for room: the machine's ceiling is reached (1 of 1 turn of all its plans and departments)"],
   ])('says what room his turn waits for (%j)', async (subscriptionWait, text) => {
     open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, subscriptionWait } }] });
     /* The line any build shows for a turn that waits for room, so an older one fails on its words rather than waiting. */
     expect((await screen.findByText(/^Waiting for room/)).textContent).toBe(text);
+  });
+
+  it.each([
+    [1, 'Ждет места: потолок машины занят (1 из 1 хода всех подписок и отделов)'],
+    [3, 'Ждет места: потолок машины занят (3 из 3 ходов всех подписок и отделов)'],
+    [21, 'Ждет места: потолок машины занят (21 из 21 хода всех подписок и отделов)'],
+  ])('says in Russian that the machine runs its ceiling of %i turns, in the form the number takes', async (limit, text) => {
+    localStorage.setItem('hh-lang', 'ru');
+    try {
+      open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, subscriptionWait: { label: 'Codex', running: limit, limit, machine: true } } }] });
+      expect((await screen.findByText(/^Ждет места/)).textContent).toBe(text);
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
   });
 
   it('says that his plan is at its limit and that his turns wait until it starts over', async () => {

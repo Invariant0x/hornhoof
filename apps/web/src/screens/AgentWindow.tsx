@@ -374,7 +374,7 @@ function stateNotes(t: Messages, language: Language, state: OrchestratorState, r
 
 /* A turn waits for a place of its department on the plan, or for one on the machine under its ceiling. */
 const roomWait = (t: Messages, wait: NonNullable<OrchestratorState['subscriptionWait']>, numbers: Intl.NumberFormat): string =>
-  wait.machine ? t.window.machineTurnsWait(numbers.format(wait.running), numbers.format(wait.limit)) : t.window.subscriptionWait(wait.label, numbers.format(wait.running), numbers.format(wait.limit));
+  wait.machine ? t.window.machineTurnsWait(numbers.format(wait.running), numbers.format(wait.limit), wait.limit) : t.window.subscriptionWait(wait.label, numbers.format(wait.running), numbers.format(wait.limit));
 
 const memoryNote = (t: Messages, state: OrchestratorState): WindowNote | null =>
   state.memoryWait ? { id: 'memory', word: t.window.notes.wait, text: t.window.memoryWait, tone: 'wait' } : null;

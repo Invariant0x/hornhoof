@@ -12,13 +12,10 @@ export type MachineRow = Omit<MachineView, 'owner' | 'lendsTests'> & {
   refusedBy: string[];
   /* The computer access of the machine the card stands for: the server's own on the server's card. */
   access: ComputerAccessView | null;
-  /* On the server's card: the turns of the company's API keys on its built-in node, counted under its ceiling apart from
-     those of the plans' nodes (#2309). */
-  keyTurns?: MachineTurns | null;
 };
 
 /* The turns of the built-in node against its machine's ceiling; none from an older server or one that said nothing. */
-const turnsOf = (builtin: BuiltinView | null): MachineTurns | null => builtin?.turns ?? null;
+const turnsOf = (builtin: BuiltinView): MachineTurns | null => builtin.turns ?? null;
 
 /* The server merges work in map order; older responses still keep built-in work apart. */
 function combinedRunning(machine: Running, builtin: Running): Running {
@@ -55,7 +52,6 @@ function joinedMachineRow(machine: MachineView, builtin: BuiltinView | null, key
     ...machineNotes(machine, builtin),
     plans: [...machine.plans, ...(builtin ? keys : [])],
     running: builtin ? combinedRunning(machine.running, builtin.running) : machine.running,
-    keyTurns: turnsOf(builtin),
   };
 }
 

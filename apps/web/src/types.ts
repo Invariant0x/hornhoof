@@ -958,8 +958,8 @@ export type MachineView = {
   plans: { id: string; provider: ProviderId; status: PlanStatus; online: boolean }[];
   /* What its nodes said last about how busy it is; none while no node of it is connected. */
   load: NodeLoad | null;
-  /* The turns of its plans' nodes, and its ceiling of turns at once (#2309); none while it said nothing of its processors.
-     Older servers omit it. */
+  /* The turns of all its plans and departments, its built-in node's API keys' with them, and its ceiling of turns at once
+     (#2309); none while it said nothing of its processors. Older servers omit it. */
   turns?: MachineTurns | null;
   /* The copies of company databases it holds, inside Docker's volumes: none while unmeasured. Older servers omit it. */
   replicas?: MachineReplicas | null;
