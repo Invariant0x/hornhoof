@@ -357,6 +357,20 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     expect((await waiting.detail(waiting.task.id)).echelons).toMatchObject({ phase: 'waiting', stage: 'tests' });
   });
 
+  it('sends a take-in that keeps the candidate version of a task file the line also changed back to Tests', async () => {
+    /* The line changed logic/totals.ts too, and the merge (as with git merge -s ours) kept the candidate's version of it. */
+    const f = await readyTakeInFixture();
+    f.edges[`${BASE}..${TURN_HEAD}`] = { ...f.edges[`${BASE}..${TURN_HEAD}`]!, paths: [...FROM_TURN, ...OWN] };
+
+    const moved = await submit(f.ctx, f.author.id, f.task.id, {
+      summary: `Merged ${f.lineBranch} keeping our logic/totals.ts.`, evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD },
+    });
+    expect(moved.task).toMatchObject({ status: 'open', assigneeAgentId: f.tester.id });
+    const detail = await f.detail(f.task.id);
+    expect(detail.echelons).toMatchObject({ phase: 'active', stage: 'tests', ownerAgentId: f.tester.id });
+    expect(detail.log.findLast(e => e.kind === 'submitted')?.data).toMatchObject({ touchedTaskPaths: OWN });
+  });
+
   it('handles a 300-file capped comparison via whole trees and fails closed when a tree is incomplete', async () => {
     const LINE = Array.from({ length: 301 }, (_, i) => `logic/turn/${i}.ts`);
     const blob = (path: string, c: string) => ({ path, type: 'blob', mode: '100644', sha: c.repeat(40) });
@@ -381,6 +395,14 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     overlap.ctx.readTree = serveTrees({ [BASE]: treeOf('0', '0'), [HEAD]: treeOf('0', '1'), [TURN_HEAD]: treeOf('2', '2'), [MERGED]: treeOf('2', '3') });
     await submit(overlap.ctx, overlap.author.id, overlap.task.id, { summary: 'Large overlapping take-in.', evidence: 'Tests.', review: { baseCommit: TURN_HEAD } });
     expect((await overlap.detail(overlap.task.id)).echelons).toMatchObject({ phase: 'active', stage: 'tests' });
+
+    /* The line changed logic/totals.ts as well, and the merge tree kept the candidate's version of it. */
+    const ours = await readyTakeInFixture();
+    ours.edges[`${BASE}..${TURN_HEAD}`] = { ...ours.edges[`${BASE}..${TURN_HEAD}`]!, paths: CAPPED };
+    ours.edges[`${HEAD}..${MERGED}`] = { ...ours.edges[`${HEAD}..${MERGED}`]!, paths: CAPPED };
+    ours.ctx.readTree = serveTrees({ [BASE]: treeOf('0', '0'), [HEAD]: treeOf('0', '1'), [TURN_HEAD]: treeOf('2', '2'), [MERGED]: treeOf('2', '1') });
+    await submit(ours.ctx, ours.author.id, ours.task.id, { summary: 'Large take-in keeping our totals.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD } });
+    expect((await ours.detail(ours.task.id)).echelons).toMatchObject({ phase: 'active', stage: 'tests' });
 
     const unread = await readyTakeInFixture();
     unread.edges[`${BASE}..${TURN_HEAD}`] = { ...unread.edges[`${BASE}..${TURN_HEAD}`]!, paths: CAPPED };

@@ -133,10 +133,11 @@ async function touchedByTrees(
   const allPaths = [...new Set([...priorTree.keys(), ...mergeTree.keys()])].sort();
   const beyond = allPaths.filter(path => priorTree.get(path) !== mergeTree.get(path) && oldBase.get(path) === newBase.get(path));
   if (beyond.length) throw refuse(409, 'task_invalid', `The merge changes what ${line} did not bring: ${namedPaths(beyond)}.`);
-  return ownPaths.filter(path => priorTree.get(path) !== mergeTree.get(path));
+  /* A task file the line changed counts even where the merge kept the candidate's version: that drops the line's change. */
+  return ownPaths.filter(path => priorTree.get(path) !== mergeTree.get(path) || oldBase.get(path) !== newBase.get(path));
 }
 
-/* Verifies that nothing outside the line and candidate changed, and returns any task files altered by the merge. */
+/* Verifies that nothing outside the line and candidate changed, and returns the task files the merge or the line changed. */
 async function touchedTaskFiles(
   at: LineRepository,
   parent: EchelonCandidate,
@@ -153,7 +154,7 @@ async function touchedTaskFiles(
   if (!brought || !merged) return touchedByTrees(at, [priorBase, candidate.baseCommit, priorCommit, candidate.commit], parent.paths, line);
   const beyond = merged.filter(path => !brought.includes(path));
   if (beyond.length) throw refuse(409, 'task_invalid', `The merge changes what ${line} did not bring: ${namedPaths(beyond)}.`);
-  return merged.filter(path => parent.paths.includes(path));
+  return parent.paths.filter(path => merged.includes(path) || brought.includes(path));
 }
 
 const lineNote = (line: ChosenLine, from: string, to: string) =>
