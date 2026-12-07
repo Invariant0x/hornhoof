@@ -1590,11 +1590,21 @@ updater_idle() {
   "${DOCKER[@]}" top "$1" 2> /dev/null | awk 'NR == 1 { table = ($NF == "CMD" || $NF == "COMMAND") } NR > 1 { rows++ } NR > 1 && /install\.sh/ { busy = 1 } END { exit !(table && rows && !busy) }'
 }
 
-# stop_old_updater <ids>: the one updater of these nodes from before it measured the computer's disk stops, so the one this
-# script starts in its place measures it. Only while no installer runs in it, as docker top shows right before the stop, which
-# waits for it as Docker stops a container; the nodes go on. One that measures, or more than one, stays.
+# docker_gives_folder <folder>: whether Docker gives a container that folder read-only, as start-nodes gives it to the updater
+# of these nodes. A Docker installed as a snap gives none of a hidden folder in the home folder, and Docker Desktop none of a
+# folder it does not share. Where the updater image cannot be had, this says nothing of the folder, and start-nodes fails as
+# it would.
+docker_gives_folder() {
+  "${DOCKER[@]}" image inspect "$UPDATER_BUILD" > /dev/null 2>&1 || "${DOCKER[@]}" pull "$UPDATER_BUILD" > /dev/null 2>&1 || return 0
+  "${DOCKER[@]}" run --rm --network none --mount "type=bind,source=$1,target=$1,readonly" --entrypoint true "$UPDATER_BUILD" > /dev/null 2>&1 && return 0
+  say "Docker cannot give the updater of these nodes the folder $1, so nothing measures this computer's disk, and Hornhoof shows it as unavailable. To have it measured, let Docker share that folder (Docker Desktop: Settings, Resources, File sharing; a Docker installed as a snap shares no hidden folder, so install Docker from docker.com instead), then run this command again."
+  return 1
+}
+
+# stop_old_updater <id>: the updater of these nodes from before it measured the computer's disk stops, so the one this script
+# starts in its place measures it. Only while no installer runs in it, as docker top shows right before the stop, which waits
+# for it as Docker stops a container; the nodes go on.
 stop_old_updater() {
-  [ "$#" -eq 1 ] && ! updater_measures "$1" || return 1
   if updater_idle "$1" && "${DOCKER[@]}" stop -t 30 "$1" > /dev/null 2>&1; then return 0; fi
   say "The updater of these nodes may be moving a node to a new build now, so it goes on as it is and does not measure this computer's disk yet: run this command again later."
   return 1
@@ -1602,9 +1612,10 @@ stop_old_updater() {
 
 # One updater for each server's nodes on this computer, on the updater image of the server's build by its digest, with Docker's
 # socket: it moves them to the server's build as their work ends, and itself to the server's updater, and measures the
-# computer's disk for them through host_disk_folder. One that runs stays, so it is never stopped while it replaces a node,
-# unless it runs from before it measured the disk and no installer runs in it. The server's own computer needs none, as the
-# server knows it or runs on localhost: the updater next to the server moves its nodes.
+# computer's disk for them through host_disk_folder where Docker gives it that folder, and as before where not. One that runs
+# stays, so it is never stopped while it replaces a node, unless it is the one updater, runs from before it measured the disk,
+# Docker gives the folder and no installer runs in it. The server's own computer needs none, as the server knows it or runs on
+# localhost: the updater next to the server moves its nodes.
 nodes_updater() {
   local host folder running
   [ -n "$UPDATER_BUILD" ] && [ -z "$LOCAL_SERVER" ] || return 0
@@ -1617,20 +1628,16 @@ nodes_updater() {
   fi
   folder=$(host_disk_folder || true)
   if [ -n "$running" ]; then
-    # shellcheck disable=SC2086 # one id a word
-    [ -n "$folder" ] && stop_old_updater $running || return 0
+    [ -n "$folder" ] && [ "$running" = "${running%%[[:space:]]*}" ] && ! updater_measures "$running" || return 0
+  fi
+  [ -z "$folder" ] || docker_gives_folder "$folder" || folder=''
+  if [ -n "$running" ]; then
+    [ -n "$folder" ] && stop_old_updater "$running" || return 0
   fi
   say "Starting the updater of these nodes. When this Hornhoof moves to another build, it moves them too, each once its work ends."
   start_nodes_updater "$host" ${folder:+"$folder"} && return 0
-  # A Docker that cannot give a container the folder, as one installed as a snap gives none of a hidden folder in the home
-  # folder, starts it as before, with no measure of the disk.
-  if [ -n "$folder" ] && start_nodes_updater "$host"; then
-    say "Docker could not give the updater of these nodes the folder $folder, so it does not measure this computer's disk for them."
-    return 0
-  fi
   say "Could not start the updater of these nodes, so they move to a new build of Hornhoof only when you run this command again."
-  # shellcheck disable=SC2086 # one id a word
-  [ -z "$running" ] || "${DOCKER[@]}" start $running > /dev/null 2>&1 || true
+  [ -z "$running" ] || "${DOCKER[@]}" start "$running" > /dev/null 2>&1 || true
 }
 
 # start_nodes_updater <host> [<folder>]: the updater of the server's build starts the one updater of these nodes, in a helper

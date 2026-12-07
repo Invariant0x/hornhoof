@@ -20,6 +20,11 @@ const CODEX = 'hornhoof-codex-9f1e2d3c';
 /* The updater of the nodes starts with the empty folder this script keeps in its own for it to measure the computer's disk
    through (#2413). */
 const START = (home: string) => `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${UPDATER} start-nodes ${SERVER} ${UPDATER} ${HOST} ${join(home, 'host-disk')}`;
+/* The start as before, with no folder: where Docker cannot give a container the folder. */
+const START_BEFORE = `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${UPDATER} start-nodes ${SERVER} ${UPDATER} ${HOST}`;
+/* Whether Docker gives a container the folder read-only, as start-nodes gives it to the updater. */
+const PROBE = (home: string) => `docker run --rm --network none --mount type=bind,source=${join(home, 'host-disk')},target=${join(home, 'host-disk')},readonly --entrypoint true ${UPDATER}`;
+const UNMEASURED = 'nothing measures this computer\'s disk';
 
 /* install.sh as a server serves it: the node and updater images of its build, and its own computer. */
 function served(hostId = ELSEWHERE, updater = UPDATER): string {
@@ -52,12 +57,24 @@ describe('install.sh and the updater of the nodes on a computer that is not the 
     expect(r.out).toContain('Starting the updater of these nodes');
   });
 
-  it('starts it as before, with no measure of the disk, where Docker cannot give it the folder', () => {
+  it('starts it as before, with no measure of the disk, where Docker cannot give a container the folder, and says how to have it measured', () => {
     const home = machine();
     const r = install({ script: served(), env: { HORNHOOF_HOME: home, STUB_HOST_DISK_MOUNT: 'fail' } });
     expect(r.code).toBe(0);
-    expect(starts(r.calls)).toEqual([START(home), `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${UPDATER} start-nodes ${SERVER} ${UPDATER} ${HOST}`]);
-    expect(r.out).toContain(`Docker could not give the updater of these nodes the folder ${join(home, 'host-disk')}`);
+    expect(r.calls).toContain(PROBE(home));
+    expect(starts(r.calls)).toEqual([START_BEFORE]);
+    expect(r.calls.indexOf(START_BEFORE)).toBeGreaterThan(r.calls.indexOf(PROBE(home)));
+    expect(r.out).toContain(`Docker cannot give the updater of these nodes the folder ${join(home, 'host-disk')}, so ${UNMEASURED}`);
+    expect(r.out).toContain('then run this command again');
+  });
+
+  it('tries it once with the folder where it fails to start for another reason, and says so as before', () => {
+    const home = machine();
+    const r = install({ script: served(), env: { HORNHOOF_HOME: home, STUB_START_NODES: 'fail' } });
+    expect(r.code).toBe(0);
+    expect(starts(r.calls)).toEqual([START(home)]);
+    expect(r.out).toContain('Could not start the updater of these nodes');
+    expect(r.out).not.toContain(UNMEASURED);
   });
 
   it('starts it when the install line updates the nodes on this machine', () => {
@@ -130,7 +147,8 @@ describe('install.sh and an updater of the nodes from before it measured the com
     const r = again({ STUB_NODES_UPDATER_TOP: 'idle' });
     expect(r.code).toBe(0);
     const top = r.calls.indexOf('docker top updater-cid');
-    expect(top).toBeGreaterThan(0);
+    expect(top).toBeGreaterThan(r.calls.indexOf(PROBE(r.home)));
+    expect(r.calls.indexOf(PROBE(r.home))).toBeGreaterThan(0);
     expect(r.calls[top + 1]).toBe(STOP);
     expect(r.calls.filter(c => c.includes('updater-cid') && /^docker (stop|rm|kill|restart|start)\b/.test(c))).toEqual([STOP]);
     expect(starts(r.calls)).toEqual([START(r.home)]);
@@ -152,11 +170,30 @@ describe('install.sh and an updater of the nodes from before it measured the com
     expect(r.out).toContain(LATER);
   });
 
+  it('leaves it running where Docker cannot give a container the folder, so the machine keeps its updater all along, as it would get one with no folder', () => {
+    const r = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_HOST_DISK_MOUNT: 'fail' });
+    expect(r.code).toBe(0);
+    expect(r.calls).toContain(PROBE(r.home));
+    expect(r.calls.some(c => c.startsWith('docker top') || (c.includes('updater-cid') && /^docker (stop|rm|kill|restart)\b/.test(c)))).toBe(false);
+    expect(starts(r.calls)).toEqual([]);
+    expect(r.out).toContain(UNMEASURED);
+    expect(r.out).not.toContain(LATER);
+  });
+
+  it('starts the old one again where the new one fails to start for another reason than the folder, which it does not try without', () => {
+    const r = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_START_NODES: 'fail' });
+    expect(r.code).toBe(0);
+    expect(r.calls.filter(c => c.includes('updater-cid') && /^docker (stop|rm|kill|restart|start)\b/.test(c))).toEqual([STOP, 'docker start updater-cid']);
+    expect(starts(r.calls)).toEqual([START(r.home)]);
+    expect(r.out).toContain('Could not start the updater of these nodes');
+    expect(r.out).not.toContain(UNMEASURED);
+  });
+
   it('leaves one that measures the disk already, through a folder it mounts read-only, and replaces only one that does not', () => {
     const home = machine();
     const kept = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: join(home, 'host-disk') }, home);
     expect(kept.code).toBe(0);
-    expect(kept.calls.some(c => c.startsWith('docker top') || c.startsWith('docker stop'))).toBe(false);
+    expect(kept.calls.some(c => c.startsWith('docker top') || c.startsWith('docker stop') || c.includes('--entrypoint true'))).toBe(false);
     expect(starts(kept.calls)).toEqual([]);
     expect(kept.out).not.toContain(LATER);
     const replaced = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: '/etc/hornhoof' });

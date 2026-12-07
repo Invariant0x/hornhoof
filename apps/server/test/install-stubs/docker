@@ -665,8 +665,12 @@ case "$1" in
     fi ;;
   run)
     case "${2:-}" in -d) node_starts "$@" ;; esac
-    # STUB_HOST_DISK_MOUNT=fail: Docker cannot give the updater of the nodes the folder it measures the computer's disk through.
-    case " $* " in *' start-nodes '*'/host-disk ') [ "${STUB_HOST_DISK_MOUNT:-}" != fail ] || exit 1 ;; esac
+    # STUB_HOST_DISK_MOUNT=fail: Docker cannot give a container the folder the updater of the nodes measures the computer's disk
+    # through. STUB_START_NODES=fail: the updater of the nodes does not start, for another reason.
+    case " $* " in
+      *' --mount type=bind,source='*'/host-disk,'*) [ "${STUB_HOST_DISK_MOUNT:-}" != fail ] || { echo 'docker: Error response from daemon: invalid mount config for type "bind": bind source path does not exist' >&2; exit 125; } ;;
+      *' start-nodes '*) [ "${STUB_START_NODES:-}" != fail ] || { echo 'docker: Error response from daemon: Conflict. The container name is already in use.' >&2; exit 125; } ;;
+    esac
     # STUB_WAIT_UPDATE is what the node's wait-update ends with. STUB_WAIT_BUSY names a node whose work ends late: its
     # wait-update ends free once another node was started meanwhile. Asked by the installer's own shell, which waits for it
     # alone and so never gets to another node, it ends unfree at once. Asked from a shell the installer started for this
