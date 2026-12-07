@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { applyCredential, credentialSecrets, dropCredential, heldCredential, keepRefusedSignIn, refusedSignIn } from '../src/credentials.js';
+import { applyCredential, credentialSecrets, dropCredential, heldCredential, keepRefusedSignIn, ownSignIn, refusedSignIn } from '../src/credentials.js';
 import { nodeIdentity, seal, unseal } from '../src/keys.js';
 import { runNode } from '../src/main.js';
 import { kimiModels } from '../src/providers/kimi.js';
@@ -214,6 +214,7 @@ describe('a sign-in its program refused', () => {
 
 describe('a sign-in its program refused, when the node starts again (#2424)', () => {
   const lastStatus = (received: { type: string; [k: string]: unknown }[]) => received.filter(m => m.type === 'status').at(-1);
+  const statuses = (received: { type: string }[]) => received.filter(m => m.type === 'status').length;
   const revoked: ProviderAdapter = { ...adapter, run: async () => ({ ok: false, sessionId: null, result: '', output: 'OAuth token revoked', error: 'not_logged_in', limits: null }) };
   const job = { type: 'job.run', jobId: 'j1', provider: 'claude', secret: null, subscriptionId: 's1', sessionId: null, model: null, timeoutMs: 2_147_483_647 - 30_000, prompt: 'hi', instructions: null, toolToken: null };
 
@@ -241,14 +242,107 @@ describe('a sign-in its program refused, when the node starts again (#2424)', ()
        hands it that sign-in again. */
     const { server } = await node({ loginCheckMs: 30 }, dir);
     expect(server.received.find(m => m.type === 'hello')).toMatchObject({ loggedIn: false });
-    await put(server, 1, TOKEN);
+    /* The same bytes under a new version are the same revoked sign-in. Each put is answered with a status before the next. */
+    for (const version of [1, 2]) {
+      const said = statuses(server.received);
+      await put(server, version, TOKEN);
+      await server.wait(() => statuses(server.received) > said);
+    }
     await vi.advanceTimersByTimeAsync(90);
     await server.marked();
     expect(server.received.filter(m => (m.type === 'status' || m.type === 'hello') && m.loggedIn === true)).toEqual([]);
     /* A new sign-in, as its owner gives once in Hornhoof, is tried at once. */
-    await put(server, 2, TOKEN.replace('a', 'b'));
+    await put(server, 3, TOKEN.replace('a', 'b'));
     await server.wait(() => lastStatus(server.received)?.loggedIn === true);
     expect(refusedSignIn(dir)).toBeNull();
+  });
+
+  it('keeps a plan signed in on the machine itself signed out after a restart, and is ready at once when it signs in there again', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-cred-'));
+    const home = join(dir, 'home');
+    mkdirSync(home, { recursive: true });
+    /* Claude Code signed in in a terminal keeps its sign-in in its own file; Hornhoof gave the node none. */
+    const signInHere = (letter: string) =>
+      writeFileSync(join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `sk-ant-oat01-${letter.repeat(40)}`, refreshToken: `sk-ant-ort01-${letter.repeat(40)}` } }));
+    signInHere('c');
+    fakeLooks();
+    const before = await fakeServer();
+    writeState(dir, { server: before.url, subscriptionId: 's1', provider: 'claude', key: 'node-key-1234567890' });
+    const first = await runNode({ dir, adapter: revoked, log: () => {}, loginCheckMs: 30 });
+    let firstStopped = false;
+    onTestFinished(() => { if (!firstStopped) first.stop(); });
+    await before.wait(() => before.received.some(m => m.type === 'hello'));
+    before.send(job);
+    await before.wait(() => lastStatus(before.received)?.loggedIn === false);
+    first.stop();
+    firstStopped = true;
+
+    const { server } = await node({ loginCheckMs: 30 }, dir);
+    expect(server.received.find(m => m.type === 'hello')).toMatchObject({ loggedIn: false });
+    /* Its owner signs in again in a terminal on the machine, and the next look finds it. */
+    signInHere('d');
+    await vi.advanceTimersByTimeAsync(90);
+    await server.wait(() => lastStatus(server.received)?.loggedIn === true);
+    expect(refusedSignIn(dir)).toBeNull();
+  });
+
+  it('takes no new sign-in that came while a turn ran for refused when that turn fails on the old one', async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const failsLate: ProviderAdapter = { ...adapter, run: async input => { await held; return revoked.run(input); } };
+    const { server, dir, me } = await node({ adapter: failsLate });
+    const put = async (version: number, token: string) =>
+      server.send({ type: 'cred.put', kind: 'claude_token', version, sealed: await seal(bytes(token), [me.recipient]) });
+    await put(1, TOKEN);
+    await server.wait(() => statuses(server.received) > 0 && lastStatus(server.received)?.loggedIn === true);
+    server.send(job);
+    await server.wait(() => server.received.some(m => m.type === 'job.started'));
+    /* Its owner signs in again in Hornhoof while the turn still runs on the old sign-in. */
+    const said = statuses(server.received);
+    await put(2, TOKEN.replace('a', 'b'));
+    await server.wait(() => statuses(server.received) > said);
+    release();
+    await server.wait(() => server.received.some(m => m.type === 'job.done'));
+    const ended = server.received.findIndex(m => m.type === 'job.done');
+    await server.wait(() => server.received.slice(ended).some(m => m.type === 'status'));
+    expect(server.received.slice(ended).find(m => m.type === 'status')).toMatchObject({ loggedIn: true });
+    expect(refusedSignIn(dir)).toBeNull();
+  });
+
+  it('still tells Hornhoof it is signed out when the mark cannot be kept for a restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-cred-'));
+    /* Something the node cannot replace stands where the mark goes. */
+    mkdirSync(join(dir, 'signin-refused'));
+    const { server, me, lines } = await node({ adapter: revoked }, dir);
+    server.send({ type: 'cred.put', kind: 'claude_token', version: 1, sealed: await seal(bytes(TOKEN), [me.recipient]) });
+    await server.wait(() => lastStatus(server.received)?.loggedIn === true);
+    server.send(job);
+    await server.wait(() => lastStatus(server.received)?.loggedIn === false || lines.some(l => l.includes('A message from Hornhoof failed')));
+    expect(lastStatus(server.received)).toMatchObject({ loggedIn: false });
+    expect(lines.filter(l => l.includes('could not be kept for a restart'))).toHaveLength(1);
+  });
+
+  it("reads a sign-in a program made on the machine from its own files, so another one there tells from it", () => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-own-'));
+    const text = (kind: Parameters<typeof ownSignIn>[1]) => {
+      const held = ownSignIn(home, kind);
+      return held === null ? null : new TextDecoder().decode(held);
+    };
+    expect(text('claude_token')).toBeNull();
+    expect(text('kimi_key')).toBeNull();
+    writeFileSync(join(home, '.credentials.json'), '{"claudeAiOauth":{"accessToken":"one"}}');
+    expect(text('claude_token')).toContain('"one"');
+    /* Kimi Code keeps one file for each of its sign-ins, in its credentials folder, read in the order of their names. */
+    mkdirSync(join(home, 'credentials'));
+    writeFileSync(join(home, 'credentials', 'kimi-code.json'), '{"access_token":"two"}');
+    writeFileSync(join(home, 'credentials', 'a-first.json'), '{"access_token":"three"}');
+    const kimi = text('kimi_key')!;
+    expect(kimi.indexOf('three')).toBeLessThan(kimi.indexOf('two'));
+    writeFileSync(join(home, 'credentials', 'kimi-code.json'), '{"access_token":"four"}');
+    expect(text('kimi_key')).not.toBe(kimi);
+    /* Codex and GLM keep theirs in the file Hornhoof writes, which the node reads already. */
+    expect(text('codex_auth')).toBeNull();
+    expect(text('glm_key')).toBeNull();
   });
 
   it('keeps only the SHA-256 of the sign-in, readable by the node alone, and takes nothing else for a mark', () => {
@@ -259,10 +353,10 @@ describe('a sign-in its program refused, when the node starts again (#2424)', ()
     expect(refusedSignIn(dir)).toBe('f'.repeat(64));
     expect(readFileSync(file, 'utf8')).toBe(`${'f'.repeat(64)}\n`);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    /* Refused while Hornhoof had given the node no sign-in. */
+    /* With no sign-in to name nothing is kept, and an empty or cut file, as a crash leaves, is no mark. */
     keepRefusedSignIn(dir, '');
-    expect(refusedSignIn(dir)).toBe('');
-    for (const text of ['not a hash\n', TOKEN, 'F'.repeat(64)]) {
+    expect(existsSync(file)).toBe(false);
+    for (const text of ['', '\n', 'f'.repeat(63), 'not a hash\n', TOKEN, 'F'.repeat(64)]) {
       writeFileSync(file, text);
       expect(refusedSignIn(dir)).toBeNull();
     }

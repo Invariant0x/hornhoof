@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CredKind } from '@hornhoof/protocol';
 import type { JobUser } from './isolation.js';
@@ -13,11 +13,16 @@ const LEASE_FILE = 'codex-lease';
 /* A machine of a Codex plan that another machine runs: it is signed out of Codex here, whatever file a Codex that still
    runs on it writes, until it holds the plan again. */
 const SPARE_FILE = 'codex-spare';
-/* The SHA-256 of the sign-in the plan's program refused, empty when Hornhoof gave the node none, kept with the node's state:
-   a node that starts again, as after an update, stays signed out on that sign-in, with no turn and no question to the
-   provider, until another one comes (#2424). */
+/* The SHA-256 of the sign-in the plan's program refused, kept with the node's state: a node that starts again, as after an
+   update, stays signed out on that sign-in, with no turn and no question to the provider, until another one comes (#2424).
+   With no sign-in to name there is no mark to keep, and the node finds out again on its first turn, as before. */
 const REFUSED_FILE = 'signin-refused';
-const REFUSED = /^([0-9a-f]{64})?$/;
+const REFUSED = /^[0-9a-f]{64}$/;
+/* Where a program keeps a sign-in made on the machine itself, as in a terminal, when Hornhoof gave none: Claude Code's
+   .credentials.json and Kimi Code's credentials folder. Codex and Claude Code in GLM mode keep theirs in the file Hornhoof
+   writes. */
+const OWN_FILE: Partial<Record<CredKind, string>> = { claude_token: '.credentials.json' };
+const OWN_FOLDER: Partial<Record<CredKind, string>> = { kimi_key: 'credentials' };
 
 /* A token or key is one word, so it cannot break the settings it goes into. */
 const WORD = /^[A-Za-z0-9._~+/=-]{8,4096}$/;
@@ -44,10 +49,30 @@ export function refusedSignIn(dir: string): string | null {
   return value !== null && REFUSED.test(value) ? value : null;
 }
 
-/* Marks the sign-in the plan's program refused, by its SHA-256, or takes the mark away with null. */
+/* Marks the sign-in the plan's program refused, by its SHA-256, or takes the mark away with null or no sign-in. */
 export function keepRefusedSignIn(dir: string, digest: string | null): void {
-  if (digest === null) rmSync(join(dir, REFUSED_FILE), { force: true });
-  else writePrivate(join(dir, REFUSED_FILE), `${digest}\n`, null);
+  if (digest && REFUSED.test(digest)) writePrivate(join(dir, REFUSED_FILE), `${digest}\n`, null);
+  else rmSync(join(dir, REFUSED_FILE), { force: true });
+}
+
+/* The sign-in the plan's program made on the machine itself, as its files hold it, or null where it keeps none there. */
+export function ownSignIn(home: string, kind: CredKind): Uint8Array | null {
+  const file = OWN_FILE[kind];
+  const folder = OWN_FOLDER[kind];
+  const names = file ? [file] : folder ? namesIn(join(home, folder)).map(name => join(folder, name)) : [];
+  const held = names.flatMap(name => {
+    const text = readPrivate(join(home, name));
+    return text === null ? [] : [`${name}\n${text}`];
+  });
+  return held.length > 0 ? new TextEncoder().encode(held.join('\n')) : null;
+}
+
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder).sort();
+  } catch {
+    return [];
+  }
 }
 
 /* The agents own the plan's home, so the node reads nothing there through a link. */
