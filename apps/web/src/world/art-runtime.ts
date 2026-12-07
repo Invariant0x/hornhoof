@@ -191,11 +191,16 @@ export class WorldArtLibrary {
     return null;
   }
 
+  /* A whole picture, or with a tint mask the part of it the mask keeps; null while loading or after a failure. */
+  pictureTexture(path: string, mask?: string): Texture | null {
+    return mask ? this.maskedTexture(path, mask) : this.texture(path);
+  }
+
   /* One frame of a sheet or a cut of a picture, cached per rectangle; with a tint mask, of the part the mask keeps. */
   frame(path: string, rect: ArtRect, mask?: string): Texture | null {
-    const base = mask ? this.maskedTexture(path, mask) : this.texture(path);
+    const base = this.pictureTexture(path, mask);
     if (!base) return null;
-    const key = `${path}${mask ? `|${mask}` : ''}#${rect.x},${rect.y},${rect.w},${rect.h}`;
+    const key = `${path}|${mask ?? ''}#${rect.x},${rect.y},${rect.w},${rect.h}`;
     let tex = this.frames.get(key);
     if (!tex) {
       const w = Math.min(rect.w, base.source.width - rect.x);

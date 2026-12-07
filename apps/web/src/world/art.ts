@@ -117,11 +117,17 @@ function flagMaskPaths(flagPath: string): string[] {
   return [tintMaskPath(flagPath), clothMaskPath(flagPath)];
 }
 
+/* The masks beside the flag slots among a pack's declared files, each with its flag. */
+function flagMasksOf(slots: readonly DeclaredArtFile[]): (readonly [mask: string, flag: string])[] {
+  return slots.filter(d => d.role === 'flag').flatMap(d => flagMaskPaths(d.path).map(mask => [mask, d.path] as const));
+}
+
 /* A flag's masks belong to the flag, so neither counts as undeclared, and each must match its picture. */
-function checkFlagMasks(index: ArtIndex, path: string, entry: ArtIndexEntry, errors: string[], layerOf: Map<string, string>): void {
-  for (const mp of flagMaskPaths(path)) {
+function checkFlagMasks(index: ArtIndex, slots: readonly DeclaredArtFile[], errors: string[], layerOf: Map<string, string>): void {
+  for (const [mp, path] of flagMasksOf(slots)) {
     const mask = index.files[mp];
-    if (!mask) continue;
+    const entry = index.files[path];
+    if (!mask || !entry) continue;
     layerOf.set(mp, path);
     if (mask.w !== entry.w || mask.h !== entry.h) errors.push(`${mp}: a flag mask must be the same size as ${path} (${entry.w} x ${entry.h})`);
   }
@@ -686,8 +692,7 @@ function stepFootprints(buildings: WorldArtCatalog['buildings']): Map<string, Fo
 export function drawnArtPaths(pack: WorldPackManifest, index: ArtIndex): ReadonlySet<string> {
   const slots = declaredArtFiles(pack);
   const declared = new Set(slots.map(d => d.path));
-  const out = new Set(declared);
-  for (const d of slots) if (d.role === 'flag') for (const mask of flagMaskPaths(d.path)) out.add(mask);
+  const out = new Set([...declared, ...flagMasksOf(slots).map(([mask]) => mask)]);
   for (const [path, entry] of Object.entries(index.files)) {
     const layers = (entry.passport as BuildingPicturePassport | undefined)?.layers;
     if (!declared.has(path) || !Array.isArray(layers)) continue;
@@ -739,10 +744,7 @@ export function validateArtIndex(pack: WorldPackManifest, index: ArtIndex): ArtI
       if (typeof layer?.file === 'string') checkLayerFiles(index, path, entry, artLayerPath(path, layer.file), errors, layerOf);
     }
   }
-  for (const d of declared) {
-    const entry = d.role === 'flag' ? index.files[d.path] : undefined;
-    if (entry) checkFlagMasks(index, d.path, entry, errors, layerOf);
-  }
+  checkFlagMasks(index, declared, errors, layerOf);
 
   for (const [path, entry] of Object.entries(index.files)) {
     const slot = byPath.get(path);
@@ -1038,7 +1040,7 @@ function hasPicturePassport(entry: ArtIndexEntry | undefined): entry is ArtIndex
   return Boolean(entry?.passport && 'groundAnchor' in entry.passport && 'corners' in entry.passport);
 }
 
-function hasAnchorPassport(entry: ArtIndexEntry | undefined): boolean {
+function hasAnchorPassport(entry: ArtIndexEntry | undefined): entry is ArtIndexEntry {
   return Boolean(entry?.passport && 'anchor' in entry.passport && !('frames' in entry.passport));
 }
 
@@ -1056,17 +1058,24 @@ function pushFlag(
   const flagPath = isDept ? 'flags/department.png' : 'flags/district.png';
   const wanted = isDept ? art.flags?.department : art.flags?.district;
   const entry = files[flagPath];
-  if (!wanted || !tint || !entry || !hasAnchorPassport(entry)) return;
-  /* Swaying by its cloth mask, the flag as drawn and, with a tint mask, its cloth alone tinted over it; without a tint
-     mask the whole flag takes the tint. */
+  if (wanted && tint && hasAnchorPassport(entry)) layers.push(...flagLayers(files, flagPath, entry, main, main.flagAnchor, tint));
+}
+
+/* Swaying by its cloth mask, the flag as drawn and, with a tint mask, its cloth alone tinted over it; without a tint
+   mask the whole flag takes the tint. */
+function flagLayers(
+  files: ArtIndex['files'],
+  flagPath: string,
+  entry: ArtIndexEntry,
+  main: BuildingPicturePassport,
+  at: ArtPoint,
+  tint: string,
+): BuildingArtLayer[] {
   const sway = clothSway(files, flagPath, entry);
+  const tinted = { ...attachedLayer(flagPath, entry, main, at, tint), ...sway };
   const mask = tintMaskPath(flagPath);
-  if (sameSize(files[mask], entry)) {
-    layers.push({ ...attachedLayer(flagPath, entry, main, main.flagAnchor), ...sway });
-    layers.push({ ...attachedLayer(flagPath, entry, main, main.flagAnchor, tint), tintMask: mask, ...sway });
-  } else {
-    layers.push({ ...attachedLayer(flagPath, entry, main, main.flagAnchor, tint), ...sway });
-  }
+  if (!sameSize(files[mask], entry)) return [tinted];
+  return [{ ...attachedLayer(flagPath, entry, main, at), ...sway }, { ...tinted, tintMask: mask }];
 }
 
 function sameSize(a: ArtIndexEntry | undefined, b: ArtIndexEntry): boolean {
