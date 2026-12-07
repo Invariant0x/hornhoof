@@ -212,6 +212,20 @@ describe('what the physical objects on a disk take', () => {
     ])).toEqual({ usedBytes: 4096, sharedBytes: 0, unattributedBytes: 0, byCompany: [{ companyId: 'company-a', kind: 'workingCopies', bytes: 4096 }] });
   });
 
+  it("lists each company's parts the biggest first, then by company and by kind", () => {
+    expect(physicalUse([
+      { dev: 3, ino: 1, bytes: 100, companyId: 'company-b', kind: 'workingCopies' },
+      { dev: 3, ino: 2, bytes: 100, companyId: 'company-a', kind: 'workingCopies' },
+      { dev: 3, ino: 3, bytes: 100, companyId: 'company-a', kind: 'recordings' },
+      { dev: 3, ino: 4, bytes: 200, companyId: 'company-b', kind: 'checkTemp' },
+    ]).byCompany).toEqual([
+      { companyId: 'company-b', kind: 'checkTemp', bytes: 200 },
+      { companyId: 'company-a', kind: 'recordings', bytes: 100 },
+      { companyId: 'company-a', kind: 'workingCopies', bytes: 100 },
+      { companyId: 'company-b', kind: 'workingCopies', bytes: 100 },
+    ]);
+  });
+
   it('keeps the same inode number on two devices apart', () => {
     expect(physicalUse([
       { dev: 1, ino: 5, bytes: 100, companyId: 'company-a', kind: 'recordings' },
