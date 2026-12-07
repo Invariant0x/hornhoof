@@ -15,6 +15,7 @@ import { CERT_FILE, type HeldCertificate } from '../src/modules/keeper/certifica
 import { machineKey, writePrivately } from '../src/modules/keeper/machine-keys.js';
 import { PIN_FILE, readPin } from '../src/modules/keeper/owner-pin.js';
 import { keyPrint } from '../src/modules/computer/owner-key.js';
+import type { CopyOrder } from '../src/modules/keeper/copy.js';
 import { confirmedSchema, PEERS_FILE, TICKET_FILE, viewIn, type KeeperView } from '../src/modules/keeper/worker.js';
 import type { WorkerView } from '../src/modules/network/join.js';
 import { WIPE_FILE, WIPED_FILE } from '../src/modules/keeper/uploads.js';
@@ -164,6 +165,14 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
       copy: { slot: null, leaderSize: null, migrations: null, old: null, upload: null, lastAttempt: null },
     });
     expect(viewIn('nothing')).toBeNull();
+  });
+
+  it("drops no word of the leader's copy order, the CEO's retry and a path measured weak included", () => {
+    /* Every field there is: one the keeper's reading does not name never reaches the maker of the copy. */
+    const copy: Required<CopyOrder> = { slot: 'missing', leaderSize: 1, migrations: 2, old: 'waiting', upload: null, uploadWhy: 'ranked', lastAttempt: 3, leader: 'leader', join: null, applied: null, retry: true, weak: 'late', keepOld: '20250102t030405' };
+    expect(viewIn({ copy })).toEqual({ copy });
+    /* A word of another shape, as a newer server might say, takes nothing else of the order away. */
+    expect(viewIn({ copy: { ...copy, retry: 'later', weak: 'narrow' } })?.copy).toEqual({ ...copy, retry: undefined, weak: undefined });
   });
 
   it('keeps the time an old database is to stay under, and takes nothing else for one', () => {

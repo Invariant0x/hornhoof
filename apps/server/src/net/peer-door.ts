@@ -12,7 +12,7 @@ const NOBODY_REGISTERED = 'No peer is registered for this connection.';
 /* A TCP connection, once it is up. */
 export function openTcp(target: Target): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
-    const socket = net.connect(target);
+    const socket = net.connect({ ...target, noDelay: true });
     socket.once('error', reject);
     socket.once('connect', () => {
       socket.off('error', reject);

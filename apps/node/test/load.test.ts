@@ -166,6 +166,54 @@ describe("a node's machine load", () => {
   });
 });
 
+/* The kernel's sensors under /sys/class/hwmon, each folder named for its driver, with temperatures in thousandths of a degree:
+   [now, the limit the sensor names] each, the limit left out where it names none. */
+function sensors(dirs: Record<string, { name: string; temps: [number, number?][] }>) {
+  const all: Record<string, string> = {};
+  const lists: Record<string, string[]> = { '/sys/class/hwmon': Object.keys(dirs) };
+  for (const [dir, { name, temps }] of Object.entries(dirs)) {
+    const at = `/sys/class/hwmon/${dir}`;
+    all[`${at}/name`] = `${name}\n`;
+    lists[at] = ['name'];
+    temps.forEach(([now, max], i) => {
+      all[`${at}/temp${i + 1}_input`] = `${now}\n`;
+      lists[at]!.push(`temp${i + 1}_input`);
+      if (max === undefined) return;
+      all[`${at}/temp${i + 1}_max`] = `${max}\n`;
+      lists[at]!.push(`temp${i + 1}_max`);
+    });
+  }
+  return { read: (path: string) => all[path] ?? null, list: (path: string) => lists[path] ?? [] };
+}
+
+/* #2295: one browser part on all the cores of a machine heated its disk; a disk says itself how hot it may get. */
+describe("the heat of a node's disks", () => {
+  it('names the hottest disk against the limit it sets itself, and no other sensor', () => {
+    const { read, list } = sensors({
+      hwmon0: { name: 'nvme', temps: [[71_360, 70_000], [75_000, 85_000]] },
+      hwmon1: { name: 'k10temp', temps: [[95_000, 70_000]] },
+      hwmon2: { name: 'drivetemp', temps: [[40_000, 60_000]] },
+    });
+    expect(machineLoad({ read, list, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 71.4, limit: 70, hot: true });
+  });
+
+  it('stays hot until it cooled 5 degrees below its limit', () => {
+    const at = (now: number) => sensors({ hwmon0: { name: 'nvme', temps: [[now, 70_000]] } });
+    expect(machineLoad({ ...at(66_000), hot: true, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 66, limit: 70, hot: true });
+    expect(machineLoad({ ...at(65_000), hot: true, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 65, limit: 70, hot: false });
+    expect(machineLoad({ ...at(69_000), hot: false, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 69, limit: 70, hot: false });
+    expect(machineLoad({ ...at(70_000), hot: false, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 70, limit: 70, hot: true });
+  });
+
+  it('says nothing of a disk with no limit of its own, nor of a machine with no such sensor', () => {
+    const { read, list } = sensors({ hwmon0: { name: 'nvme', temps: [[90_000], [80_000, 0]] } });
+    const named = machineLoad({ read, list, cpus: 8, load: 1 });
+    expect(named.cpus).toBe(8);
+    expect(named).not.toHaveProperty('diskHeat');
+    expect(machineLoad({ read: () => null, list: () => [], cpus: 8, load: 1 })).not.toHaveProperty('diskHeat');
+  });
+});
+
 describe("an agent program's share of its machine for tests", () => {
   it('is the share of the processors each program running there gets', () => {
     expect(programWorkers({ cpus: 10, memTotal: 32 * GIB }, 1)).toBe(10);

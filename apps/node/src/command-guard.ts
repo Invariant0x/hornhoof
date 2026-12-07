@@ -1829,13 +1829,20 @@ function refusal(found: readonly Finding[], kinds: readonly ('check' | 'unavaila
 const coverageOf = (found: readonly Finding[]): CommandCoverage => (found.some(item => item.kind === 'ordinary' && item.coverage === 'opaque') ? 'opaque' : 'recognized');
 const has = (found: readonly Finding[], kind: Finding['kind']): boolean => found.some(item => item.kind === kind);
 
+/* A command is named test files or a screenshot only where nothing else in it is more than a program the guard reads: an
+   install, a build or another check, or a program it cannot read, beside them makes the whole command ordinary, and so heavy
+   on the machine's disk budget (#2374). Whether it may run at all is told before this and stays as it was. */
+const onlyLight = (found: readonly Finding[]): boolean =>
+  found.every(item => item.kind === 'test_file' || item.kind === 'screenshot' || (item.kind === 'ordinary' && item.coverage === 'recognized'));
+
 function agentVerdict(found: readonly Finding[]): AgentCommandVerdict {
   const local = found.filter(item => item.kind !== 'check' || !['build', 'types', 'lint', 'format', 'coverage', 'quality', 'mutation'].includes(item.category));
   const denial = refusal(local, ['check', 'unavailable']);
   if (denial) return denial;
   const coverage = coverageOf(found);
-  if (has(found, 'test_file')) return { allow: true, kind: 'test_files', coverage };
-  return { allow: true, kind: has(found, 'screenshot') ? 'lightweight_screenshot' : 'ordinary', coverage };
+  const light = onlyLight(found);
+  if (light && has(found, 'test_file')) return { allow: true, kind: 'test_files', coverage };
+  return { allow: true, kind: light && has(found, 'screenshot') ? 'lightweight_screenshot' : 'ordinary', coverage };
 }
 
 function workVerdict(found: readonly Finding[]): WorkCommandVerdict {

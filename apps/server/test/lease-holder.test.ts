@@ -415,39 +415,45 @@ describe('a renewal that waits on a busy database', () => {
     return { h, db, lines, endedAt, asked, since, clocks, after, tickAfter, fences };
   }
 
-  /* What the keeper of the server wrote on 2026-11-30: a renewal ran out of time, and the next tick came 7.3 s after
-     the one that asked it, later than that disk explains, while the lease still stood. */
-  it('keeps the lease when one renewal runs out of time and the next one inside the lease commits', async () => {
+  /* What the keepers wrote on 2026-11-30 and 2026-12-06 (#2196): a renewal ran out of the time the disk gave it while the
+     lease still stood, and the one sent after it waited behind its commit for the row and then for its own. A renewal is
+     given all that its lease has left, whatever the disk, and keeps the lease once it commits within it. */
+  it('gives a renewal all that its lease has left, whatever the disk, and keeps the lease when it commits within it', async () => {
     const k = await leading(1130);
-    k.db.hangs = true;
+    k.db.during = [8500, 8500];
     await k.tickAfter(1000);
-    expect([k.since(), k.h.mode()]).toEqual([6280, 'lead']);
-    k.db.hangs = false;
-    await k.tickAfter(2020);
-    expect([k.h.mode(), k.h.term()?.number, k.fences()]).toEqual(['lead', 1, 0]);
-    /* The second is given only what the lease taken at 0 has left. */
-    expect(k.asked).toEqual([[1000, 5280], [8300, 1700]]);
-    expect(k.h.standing()!.until).toBe(T0.wall + 8300 + LEASE_MS);
+    expect(k.asked).toEqual([[1000, 9000]]);
+    expect([k.since(), k.h.mode(), k.h.standing()!.until]).toEqual([9500, 'lead', T0.wall + 1000 + LEASE_MS]);
     await k.tickAfter(1000);
-    expect([k.h.mode(), k.asked.length, k.fences()]).toEqual(['lead', 3, 0]);
-    expect(k.lines.filter(line => line.startsWith('The lease ended'))).toEqual([]);
+    expect([k.h.mode(), k.asked.length, k.fences()]).toEqual(['lead', 2, 0]);
+    expect(k.lines.filter(line => line.startsWith('Could not renew') || line.startsWith('The lease ended'))).toEqual([]);
+  });
+
+  /* The clocks went apart before the renewal was asked: the lease ends first on the one that went further, and the renewal
+     is given no more than that one leaves it. */
+  it.each([
+    ['the monotonic clock went further', 200, 1000],
+    ['the wall clock went further', 1000, 200],
+  ])('gives a renewal no more than its lease has left on either clock, when %s', async (_, wall, mono) => {
+    const k = await leading(null);
+    k.clocks(wall, mono);
+    await k.h.tick();
+    expect(k.asked).toEqual([[mono, LEASE_MS - Math.max(wall, mono)]]);
   });
 
   it.each([
-    ['a quick disk', null, [[1000, 4500], [6500, 3500]], 11_000],
-    ['a slow disk', 2949, [[1000, 7500], [9500, 500]], 11_000],
-  ] as const)('leaves once the lease ran out when every renewal runs out of time, after a second one inside it: %s', async (_name, fsyncP99Ms, attempts, endsAt) => {
+    ['a quick disk', null],
+    ['a slow disk', 2949],
+  ] as const)('leaves once the lease ran out when its one renewal gets no answer within it: %s', async (_name, fsyncP99Ms) => {
     const k = await leading(fsyncP99Ms);
     k.db.hangs = true;
     await k.tickAfter(1000);
-    expect(k.h.mode()).toBe('lead');
-    /* The second attempt was asked while the lease stood, and given no more than it had left: nobody leads from then on,
-       and the tick after it ends the lease a second after it ran out, whatever the disk. */
+    /* The renewal was waited for until the lease ended, whatever the disk, and no other went meanwhile: nobody leads from
+       then on, and the tick after it ends the lease a second after it ran out. */
+    expect([k.since(), k.h.mode(), k.h.term(), k.fences()]).toEqual([10_000, 'read', null, 0]);
     await k.tickAfter(1000);
-    expect([k.h.mode(), k.h.term(), k.fences()]).toEqual(['read', null, 0]);
-    await k.tickAfter(1000);
-    expect(k.asked).toEqual(attempts);
-    expect([k.fences(), k.endedAt]).toEqual([1, [endsAt]]);
+    expect(k.asked).toEqual([[1000, 9000]]);
+    expect([k.fences(), k.endedAt]).toEqual([1, [11_000]]);
     expect(k.lines.at(-1)).toContain('The lease ended (no renewal for 10 s)');
   });
 
@@ -468,15 +474,15 @@ describe('a renewal that waits on a busy database', () => {
     expect(k.lines.at(-1)).toContain('The lease ended (a tick came 7.3 s after the one before)');
   });
 
-  /* A keeper that stalled past the end of its lease before it asked: the database could still take a renewal its own clock
-     allows, as after the monotonic clock ran on alone. */
-  it('asks no renewal once the lease it would renew ran out, and ends it at the next tick', async () => {
+  /* A keeper that stalled to or past the end of its lease before it asked: the database could still take a renewal its own
+     clock allows, as after the monotonic clock ran on alone, and a zero budget is never sent. */
+  it.each([9000, 9500])('asks no renewal once the lease it would renew ran out (%d ms stall), and ends it at the next tick', async beforeMs => {
     const k = await leading(null);
-    k.db.before = 9500;
+    k.db.before = beforeMs;
     await k.tickAfter(1000);
     expect([k.asked, k.h.mode(), k.fences()]).toEqual([[], 'read', 0]);
     await k.tickAfter(1000);
-    expect([k.fences(), k.endedAt]).toEqual([1, [11_500]]);
+    expect([k.fences(), k.endedAt]).toEqual([1, [2000 + beforeMs]]);
   });
 
   it.each([

@@ -22,7 +22,11 @@ export type MachineLoad = {
   oomKills?: number;
   ioPressure?: IoPressure;
   diskTemp?: DiskTemp;
+  diskHeat?: DiskHeat;
 };
+
+/* The hottest disk, in degrees Celsius, against the limit it names itself, and whether it is too hot for new work. */
+export type DiskHeat = { celsius: number; limit: number; hot: boolean };
 
 type Disk = { free: number; total: number };
 
@@ -39,6 +43,8 @@ type Sources = {
   dir?: string;
   disk?: () => Disk | null;
   env?: Record<string, string | undefined>;
+  /* Whether the last look found a disk too hot: it stays so until it cooled DISK_COOLER_C below its limit. */
+  hot?: boolean;
 };
 
 const readText = (path: string): string | null => {
@@ -110,6 +116,51 @@ const hostFacts = (
   };
 };
 
+/* The kernel's sensors, a folder each named for its driver: an NVMe drive's and a SATA drive's (drivetemp) are disks. */
+const HWMON = '/sys/class/hwmon';
+const DISK_SENSORS: ReadonlySet<string> = new Set(['nvme', 'drivetemp']);
+/* A disk too hot for new work takes it again once it cooled this many degrees below its own limit. */
+export const DISK_COOLER_C = 5;
+
+/* Degrees Celsius from the kernel's thousandths of a degree, to a tenth. */
+const degrees = (text: string | null): number | null => {
+  const value = Number(text?.trim() || NaN);
+  return Number.isFinite(value) ? Math.round(value / 100) / 10 : null;
+};
+
+/* Each disk sensor's temperature and the limit it names, where it names both. */
+function diskReadings(read: (path: string) => string | null, list: ListDir): { celsius: number; limit: number }[] {
+  const disks = list(HWMON).filter(dir => DISK_SENSORS.has(read(`${HWMON}/${dir}/name`)?.trim() ?? ''));
+  return disks.flatMap(dir => list(`${HWMON}/${dir}`).flatMap(file => {
+    const at = `${HWMON}/${dir}/${file.replace(/_input$/, '')}`;
+    const celsius = file.endsWith('_input') ? degrees(read(`${at}_input`)) : null, limit = degrees(read(`${at}_max`));
+    return celsius !== null && limit !== null && limit > 0 ? [{ celsius, limit }] : [];
+  }));
+}
+
+/* The disk nearest to its own limit, or past it furthest, and whether it is too hot: from its limit on, and after a look
+   that found it so until it cooled DISK_COOLER_C below. */
+function diskHeat(read: (path: string) => string | null, list: ListDir, wasHot: boolean): DiskHeat | null {
+  const hottest = diskReadings(read, list).reduce<{ celsius: number; limit: number } | null>((top, r) => (!top || r.celsius - r.limit > top.celsius - top.limit ? r : top), null);
+  if (!hottest) return null;
+  return { ...hottest, hot: hottest.celsius >= hottest.limit || (wasHot && hottest.celsius > hottest.limit - DISK_COOLER_C) };
+}
+
+const heatOf = (read: (path: string) => string | null, list: ListDir, wasHot: boolean): Pick<MachineLoad, 'diskHeat'> => {
+  const heat = diskHeat(read, list, wasHot);
+  return heat ? { diskHeat: heat } : {};
+};
+
+/* The machine's load each time it is asked, the heat of its disks judged by the look before. */
+export function machineReader(dir: string): () => MachineLoad {
+  let hot = false;
+  return () => {
+    const now = machineLoad({ dir, hot });
+    hot = now.diskHeat?.hot ?? false;
+    return now;
+  };
+}
+
 /* The space of the disk a folder is on that a program of this user can still fill. */
 const diskOf = (path: string) => (): Disk | null => {
   try {
@@ -137,6 +188,7 @@ export function machineLoad({
   dir = process.cwd(),
   disk = diskOf(dir),
   env = process.env,
+  hot = false,
 }: Sources = {}): MachineLoad {
   const meminfo = read('/proc/meminfo') ?? '';
   const rawTotal = kilobytes(meminfo, 'MemTotal') ?? total ?? totalmem();
@@ -145,6 +197,7 @@ export function machineLoad({
   const space = disk();
   const cores = Math.max(1, cpus);
   const busy = Math.max(0, Math.round(load * 100) / 100);
+  const entries = listOf(read, list);
   return {
     cpus: cores,
     load: busy,
@@ -154,7 +207,8 @@ export function machineLoad({
     ...hostFacts(read, env, cores, busy, rawFree, rawTotal),
     ...oomKills(read('/proc/vmstat')),
     ioPressure: readIoPressure(read),
-    diskTemp: readDiskTemp(read, listOf(read, list)),
+    diskTemp: readDiskTemp(read, entries),
+    ...heatOf(read, entries, hot),
   };
 }
 

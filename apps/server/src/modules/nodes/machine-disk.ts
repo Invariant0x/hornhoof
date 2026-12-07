@@ -76,3 +76,26 @@ export function workingFolders(nodes: { plan: string | null; disk: DiskReport | 
     .flatMap(({ plan, disk }) => (disk?.parts.workingCopies === undefined ? [] : [{ plan, bytes: disk.parts.workingCopies }]))
     .toSorted((a, b) => b.bytes - a.bytes);
 }
+
+/* What a machine's shared budget holds, as one company's people see it (#2374): what that company's own nodes take there,
+   by kind, Docker's build cache, which every installation on the machine shares, once, and the rest, of other companies or
+   installations, without their names. nodes: the reports of the company's plan nodes on the machine; a built-in node runs
+   the turns of every company on its server, so its folders are nobody's by name. Nothing from a node too old to say the
+   machine's budget. */
+export type BudgetUse = { usedBytes: number; reservedBytes: number; sharedBytes: number; unattributedBytes: number; byCompany: { companyId: string; kind: string; bytes: number }[] };
+export function budgetUse(disk: DiskReport | null | undefined, companyId: string, nodes: readonly (DiskReport | null | undefined)[]): BudgetUse | undefined {
+  const machine = disk?.machine;
+  if (!disk || !machine) return undefined;
+  const sharedBytes = disk.parts.buildCache ?? 0;
+  const ownOf = (kind: (typeof NODE_DISK_PARTS)[number]) => nodes.reduce((sum, report) => sum + (report?.parts[kind] ?? 0), 0);
+  const byCompany = NODE_DISK_PARTS.flatMap(kind => (ownOf(kind) ? [{ companyId, kind, bytes: ownOf(kind) }] : [])).toSorted((a, b) => b.bytes - a.bytes || a.kind.localeCompare(b.kind));
+  const own = byCompany.reduce((sum, part) => sum + part.bytes, 0);
+  const { usedBytes, reservedBytes } = machine.budget;
+  return { usedBytes, reservedBytes, sharedBytes, unattributedBytes: Math.max(0, usedBytes - sharedBytes - own), byCompany };
+}
+
+/* What a machine's shared budget holds as a field of its card, where its nodes say it; nothing where they do not. */
+export function diskUseOf(load: { disk?: DiskReport | null | undefined } | null | undefined, companyId: string, nodes: readonly (DiskReport | null | undefined)[]): { diskUse?: BudgetUse } {
+  const use = budgetUse(load?.disk, companyId, nodes);
+  return use ? { diskUse: use } : {};
+}

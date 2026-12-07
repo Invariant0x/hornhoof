@@ -27,7 +27,7 @@ export type DockerDisk = {
 };
 
 /* Reads a regular, non-symlinked file up to MAX_BYTES so a link, FIFO or oversized file is ignored safely. */
-function readCapped(file: string): string | null {
+export function readCapped(file: string): string | null {
   let fd: number;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

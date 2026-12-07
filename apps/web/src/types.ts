@@ -340,6 +340,8 @@ export type OrchestratorState = {
   memoryWait?: boolean;
   /* machine: the turn waits for the machine's ceiling, over all its plans and departments (#2309). */
   subscriptionWait?: { label: string; running: number; limit: number; machine?: true } | null;
+  /* Its turns wait for a machine of its plan whose account runs its model: how many of the plan's machines run it (#2146). */
+  modelWait?: { model: string; name: string; machines: number } | null;
   reason: 'no_subscription' | 'waiting_machine' | 'needs_login' | 'needs_setup' | 'node_outdated' | 'machine_offline' | null;
   browserError?: string | null;
   busy: boolean;
@@ -1001,6 +1003,9 @@ export type MachineView = {
   heldBackups?: number | null;
   /* The area of its disk the company's files may take; null without a keeper. Older servers omit it. */
   fileStore?: FileStoreArea | null;
+  /* Shared physical disk budget, host/VM measures and write admission (#2374, #2375); older servers omit them. */
+  disk?: MachineDiskView | null;
+  diskUse?: DiskUseView | null;
   /* Its part in holding the company's data, for those who see the whole company. Older servers omit it. */
   data?: DataView | null;
 };
@@ -1022,11 +1027,12 @@ export type CopyLine =
   | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | null; since?: string; attempts?: number };
 
 /* A machine's place in the order of who holds the company's data, why it holds no copy, how its copy does, when it
-   stopped holding the data, and, for the machine the server last moved from, until when it ran the server, once its
-   copy is up to date again. Older servers omit that last one. upload: why the company server could not load what the
-   machine gave back, and since when, while it takes it no more on the build it runs. */
+   stopped holding the data, for the machine the server last moved from, until when it ran the server, once its copy is
+   up to date again, and whether its whole copy cannot take the server by itself over a path too slow or late. Older
+   servers omit those last two. upload: why the company server could not load what the machine gave back, and since
+   when, while it takes it no more on the build it runs. */
 export type DataView = {
-  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null;
+  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null; slowPath?: boolean;
   upload?: { why: UploadFail; since: string };
 };
 /* Why the company server could not load what a machine gave back. */
@@ -1054,7 +1060,7 @@ export type Switched = { id: string; kind: 'planned' | 'takeover' | 'ceo'; reaso
 
 /* Who holds the company: the machine that leads, those that keep a copy, the one commits wait for marked, and since
    when only the leader holds the changes. */
-export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean }[]; onlySince: string | null };
+export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean; slowPath?: boolean }[]; onlySince: string | null };
 
 /* What runs on a machine now: the employees whose program is there, busy while a turn of theirs runs, and the parts of
    runs it takes, of tests or of other work. */
@@ -1107,9 +1113,183 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
    what the disk they lie on has free, null before its keeper said. */
 export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
 
-/* How many turns of all plans and departments run on a machine, and how many it runs at once (#2309). */
-export type MachineTurns = { running: number; ceiling: number; throttle?: TurnThrottle | null };
-export type BuiltinView = { online: boolean; load: NodeLoad | null; turns?: MachineTurns | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
+/* How many turns of all plans and departments run on a machine, and how many it runs at once (#2309, #2374). */
+export type MachineTurns = { running: number; ceiling: number; throttle?: TurnThrottle | null; disk?: DiskReasonView[] };
+export type BuiltinView = { online: boolean; load: NodeLoad | null; turns?: MachineTurns | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; disk?: MachineDiskView | null; diskUse?: DiskUseView | null; silentSince?: string | null };
+
+export type DiskUseView = {
+  usedBytes: number;
+  reservedBytes: number;
+  sharedBytes: number;
+  unattributedBytes: number;
+  byCompany: DiskCompanyUsageView[];
+  installations?: DiskInstallationUsageView[];
+  growth?: DiskGrowthView | null;
+  partial?: boolean;
+};
+
+export type DiskScope = 'host' | 'dockerVm';
+export type DiskMeasureSource = 'node' | 'updater' | 'hostMount';
+export type DiskMeasureState = 'measured' | 'unavailable' | 'expired';
+
+export type DiskMeasureView = {
+  scope: DiskScope;
+  source: DiskMeasureSource;
+  state: DiskMeasureState;
+  totalBytes: number | null;
+  freeBytes: number | null;
+  measuredAt: string | null;
+  validUntil: string | null;
+  why: string | null;
+};
+
+export type DiskReasonCode = 'budget_exhausted' | 'host_reserve' | 'vm_threshold' | 'measure_unavailable' | 'measure_expired';
+export type DiskResumeView = { usedAtMostBytes: number } | { freeAtLeastBytes: number } | { measured: true };
+
+export type DiskReasonView = {
+  code: DiskReasonCode;
+  scope: 'budget' | DiskScope;
+  effect: 'stop' | 'warn';
+  actualBytes: number | null;
+  thresholdBytes: number;
+  resume: DiskResumeView;
+  why?: string | null;
+  measuredAt?: string | null;
+};
+
+export type DiskAdmissionView = {
+  status: 'allowed' | 'warning' | 'stopped';
+  reasons: DiskReasonView[];
+};
+
+export type DiskCompanyUsageView = {
+  companyId: string | null;
+  companyName?: string | null;
+  kind: string;
+  bytes: number;
+};
+
+export type DiskInstallationUsageView = {
+  id: string;
+  name: string;
+  bytes: number;
+};
+
+export type DiskGrowthView = {
+  companyId?: string | null;
+  companyName?: string | null;
+  kind: string;
+  deltaBytes: number;
+};
+
+export type DiskFileAreaView = {
+  id: string;
+  name: string;
+  usedBytes: number;
+  limitBytes: number;
+};
+
+export type DiskPermissionKey = 'diskBudget' | 'diskMeasure' | 'diskClean';
+export type DiskPermissionsView = Partial<Record<DiskPermissionKey, boolean>> | readonly string[];
+
+export type MachineDiskView = {
+  budget: {
+    limitBytes: number;
+    usedBytes: number;
+    reservedBytes: number;
+    sharedBytes?: number;
+    unattributedBytes?: number;
+    byCompany?: DiskCompanyUsageView[];
+    installations?: DiskInstallationUsageView[];
+    growth?: DiskGrowthView | null;
+    partial?: boolean;
+  };
+  physical?: {
+    usedBytes: number;
+    sharedBytes: number;
+    unattributedBytes: number;
+    byCompany: DiskCompanyUsageView[];
+  } | null;
+  hostReserveBytes: number;
+  heldSince?: string | null;
+  vmThresholdBytes?: number;
+  measures: {
+    host: DiskMeasureView;
+    dockerVm: DiskMeasureView;
+  };
+  admission: {
+    turn: DiskAdmissionView;
+    light: DiskAdmissionView;
+    heavy: DiskAdmissionView;
+  };
+  fileAreas?: DiskFileAreaView[];
+  permissions?: DiskPermissionsView;
+  viewOnly?: boolean;
+};
+
+export type CleanupKind = 'cache' | 'temporaryCopy' | 'log' | 'artifact' | 'backup' | 'database' | 'shared';
+export type CleanupSkipReason =
+  | 'database'
+  | 'only_copy'
+  | 'restore_point'
+  | 'active_job'
+  | 'in_use'
+  | 'uncommitted'
+  | 'unpushed'
+  | 'unreadable'
+  | 'not_due'
+  | 'no_right'
+  | 'other_area'
+  | 'links_outside_scope'
+  | 'changed'
+  | 'gone'
+  | 'other_disk'
+  | 'live_consumer'
+  | 'protected_recovery_point';
+
+export type CleanupPlannedItem = {
+  id: string;
+  kind?: CleanupKind | string;
+  owner?: string;
+  area?: string;
+  bytes: number;
+  label?: string;
+};
+
+export type CleanupSkipItem = {
+  id?: string;
+  object?: string;
+  kind?: CleanupKind | string;
+  reason: CleanupSkipReason | string;
+  bytes?: number;
+};
+
+export type CleanupPlanView = {
+  at?: string;
+  expectedBytes: number;
+  take?: CleanupPlannedItem[];
+  eligible?: { object: string; expectedBytes: number; occupiedBytes?: number }[];
+  skips: CleanupSkipItem[];
+};
+
+export type CleanupReleasedItem = {
+  id: string;
+  kind?: CleanupKind | string;
+  bytes: number;
+  label?: string;
+};
+
+export type CleanupResultView = {
+  state: 'complete' | 'partial' | 'interrupted';
+  scope?: DiskScope;
+  expectedBytes: number;
+  actualBytes: number | null;
+  measurement?: 'measured' | 'unavailable';
+  released?: (CleanupReleasedItem | string)[];
+  skips?: CleanupSkipItem[];
+  before?: DiskMeasureView | null;
+  after?: DiskMeasureView | null;
+};
 
 export type JobView = {
   id: string;
