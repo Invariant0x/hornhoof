@@ -1,12 +1,15 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type AdmitInput, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk } from '@hornhoof/protocol';
+import { CLEANUP_LIST_MAX, HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type AdmitInput, type CleanupPlanWire, type CleanupResultWire, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk, type NodeMessage } from '@hornhoof/protocol';
 import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { setDiskRecheck, setDiskReserve, suspendCheckSlots } from '../check-queue.js';
 import type { JobUser } from '../isolation.js';
 import { agentGit } from '../task-copies.js';
 import { AgentTurns, copiesRoom, IdleFolders } from './agent-folders.js';
 import { checkTemp } from './clean.js';
+import { NodeCleanup, type NodePlan } from './cleanup-care.js';
+import type { CleanupPlan, Skip } from './cleanup-plan.js';
+import type { CleanupLive, CleanupResult } from './cleanup-run.js';
 import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
 import { readHostDisk, sharedDiskDir } from './host.js';
@@ -125,6 +128,8 @@ type Options = {
   now?: () => Date;
   /* How often a walk out of turn asks again while the walk of another node runs. */
   passWaitMs?: number;
+  /* What the node's cleaning sees of the machine, beyond what the node knows itself: for a test. */
+  cleanupLive?: CleanupLive;
 };
 
 const readTasks = (file: string): TaskStates | null => {
@@ -330,9 +335,10 @@ class MachineBook {
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
-export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, ...rest }: Options) {
+export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, cleanupLive, ...rest }: Options) {
   lowPriority.logTo(log);
   const book = new MachineBook({ dir, env, log, everyMs, ...rest });
+  const cleaning = nodeCleaning(dir, owner, checking, log, rest.now, cleanupLive);
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -379,6 +385,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
         const fresh = await fetchTasks().catch(() => null);
         if (fresh) saveTasks(fresh);
       }
+      await cleaning.pass();
       return await activeKeeper.pass();
     } finally {
       await book.finish();
@@ -430,6 +437,15 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
       await book.setBudget(change);
       await pass();
     },
+    /* A plan of what may go from the node's own folders now, for the owner to look at first (#2393). */
+    planCleanup: (): Promise<CleanupPlan> => cleaning.plan(),
+    /* Carries out the plan the owner looked at, made at planAt, in the areas the owner may clean, and looks at the disk
+       again; a plan that is not the last one made is stale, and nothing goes. */
+    async cleanNow(planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> {
+      const result = await cleaning.clean(planAt, areas);
+      if (result !== 'stale_plan') void pass();
+      return result;
+    },
     /* The company's open tasks as a turn names them. */
     noteTasks(next: TaskStates | undefined): void {
       saveTasks(next);
@@ -450,6 +466,67 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
 }
 
 export type DiskCare = ReturnType<typeof startDiskCare>;
+
+/* The cleaning of the node's own folders (#2393), one at a time: what a cleaning a stop cut off left aside goes first, as
+   the node starts and before each cleaning after; then the care's walk takes what is due, or the owner's word what the plan
+   the owner looked at named. Caches and test folders stay while a check runs, which uses them. The files of the node's own
+   user and of the user its agents run as may go; another's stay. */
+function nodeCleaning(dir: string, owner: Options['owner'], checking: () => boolean, log: (line: string) => void, now: Options['now'], live: CleanupLive | undefined) {
+  const uids = [process.getuid?.(), owner.user?.uid].filter((uid): uid is number => uid !== undefined);
+  const cleanup = new NodeCleanup({ dir, log, now: () => (now ? now().getTime() : Date.now()), live: { uids, ...live }, busy: area => (area === 'cache' || area === 'tests') && checking() });
+  const finish = () =>
+    cleanup.finish().catch((err: unknown) => {
+      log(`A cleaning the node's stop cut off could not be finished now, so the next cleaning tries again: ${errorText(err)}`);
+    });
+  let last: Promise<unknown> = finish();
+  const oneAtATime = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = last.then(work, work);
+    last = next.catch(() => {});
+    return next;
+  };
+  return {
+    pass: (): Promise<void> =>
+      oneAtATime(async () => {
+        await finish();
+        await cleanup.pass();
+      }).catch((err: unknown) => log(`The disk's cleaning failed this time: ${errorText(err)}`)),
+    plan: (): Promise<CleanupPlan> => oneAtATime(() => cleanup.plan()).then(planned => planned.plan),
+    clean: (planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> =>
+      oneAtATime(async () => {
+        const planned: NodePlan | null = cleanup.planned;
+        if (planned?.plan.at !== planAt) return 'stale_plan' as const;
+        await finish();
+        return cleanup.clean(planned, area => areas.includes(area));
+      }),
+  };
+}
+
+/* The biggest objects of a list, as many as a word carries. */
+const biggest = <T extends { bytes?: number }>(list: T[]): T[] => [...list].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, CLEANUP_LIST_MAX);
+const skipsWire = (skips: Skip[]) => biggest(skips).map(({ id, reason, bytes }) => ({ id, reason, ...(bytes === undefined ? {} : { bytes }) }));
+const planWire = (plan: CleanupPlan): CleanupPlanWire => ({
+  at: plan.at,
+  expectedBytes: plan.expectedBytes,
+  take: biggest(plan.take).map(({ id, area, kind, owner, bytes }) => ({ id, area: area as CleanupPlanWire['take'][number]['area'], kind, owner, bytes })),
+  skips: skipsWire(plan.skips),
+});
+const resultWire = (result: CleanupResult): CleanupResultWire => ({ ...result, released: biggest(result.released), skips: skipsWire(result.skips) });
+
+/* The owner's word of a cleaning of the node's disk (#2393): a plan to look at first, or the cleaning of that plan. */
+export type CleanupWord = Extract<ProgramServerMessage, { type: 'disk.cleanup.plan' | 'disk.cleanup.run' }>;
+export const isCleanupWord = (m: ProgramServerMessage): m is CleanupWord => m.type === 'disk.cleanup.plan' || m.type === 'disk.cleanup.run';
+
+/* Answers the owner's word, by its request: the plan, or what the cleaning did; or why there is none. */
+export async function takeCleanupWord(care: Pick<DiskCare, 'planCleanup' | 'cleanNow'>, m: CleanupWord, say: (m: NodeMessage) => void): Promise<void> {
+  const failed = (err: unknown) => ({ error: errorText(err).slice(0, 300) || 'failed' });
+  if (m.type === 'disk.cleanup.plan') {
+    const answer = await care.planCleanup().then(plan => ({ plan: planWire(plan) }), failed);
+    say({ type: 'disk.cleanup.planned', requestId: m.requestId, ...answer });
+    return;
+  }
+  const answer = await care.cleanNow(m.planAt, m.areas).then(result => (result === 'stale_plan' ? { error: result } : { result: resultWire(result) }), failed);
+  say({ type: 'disk.cleanup.done', requestId: m.requestId, ...answer });
+}
 
 /* The word of the machine's owner to its nodes (#2374): a disk budget to keep, or a new look at the disk now. */
 export type DiskWord = Extract<ProgramServerMessage, { type: 'disk.budget' | 'disk.measure' }>;

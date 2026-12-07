@@ -67,9 +67,15 @@ export class NodeCleanup {
     return this.result;
   }
 
-  /* A plan of what may go now. An object whose own marks say its term is not over stays as not due without a walk of it, so
-     a plan reads no more of the disk than what may go. */
+  /* A plan of what may go now, for the owner to look at first: the one a cleaning at the owner's word carries out. */
   async plan(): Promise<NodePlan> {
+    this.last = await this.makePlan();
+    return this.last;
+  }
+
+  /* An object whose marks say its term is not over stays as not due without a walk of it, so a plan reads no more of the
+     disk than what may go. */
+  private async makePlan(): Promise<NodePlan> {
     const now = this.now();
     const entries = await this.entries(now);
     const due: CleanupEntry[] = [], early: Skip[] = [];
@@ -79,8 +85,7 @@ export class NodeCleanup {
     }
     const looked: CleanupObject[] = await lookAt(this.areas(), due, this.live());
     const plan = planCleanup(looked, { now, areas: new Set(NODE_AREAS.map(area => area.name)) });
-    this.last = { plan: { ...plan, skips: [...plan.skips, ...early] }, entries: due };
-    return this.last;
+    return { plan: { ...plan, skips: [...plan.skips, ...early] }, entries: due };
   }
 
   /* Carries out a plan, each object looked at again first, while its area may be cleaned: the word that asks for it names
@@ -99,9 +104,9 @@ export class NodeCleanup {
     return this.result;
   }
 
-  /* The care pass's cleaning: what is due goes, and what stays says why in the log. */
+  /* The care pass's cleaning: what is due goes. The plan the owner looks at stays as it was. */
   async pass(): Promise<CleanupResult> {
-    const result = await this.clean(await this.plan());
+    const result = await this.clean(await this.makePlan());
     if (result.released.length) this.options.log?.(`The disk's cleaning took ${result.actualBytes} bytes back from ${result.released.length} objects whose term was over.`);
     return result;
   }

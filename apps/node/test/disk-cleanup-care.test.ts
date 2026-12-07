@@ -6,14 +6,18 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { CleanupPlanWire, CleanupResultWire, type NodeMessage } from '@hornhoof/protocol';
+import { startDiskCare, takeCleanupWord, type CleanupWord } from '../src/disk/care.js';
 import { NodeCleanup, SEEN_FILE } from '../src/disk/cleanup-care.js';
 import { CLEANUP_FOLDER, type CleanupLive } from '../src/disk/cleanup-run.js';
+import { eventually } from '../../../test-support/eventually.mjs';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const KIB = 1024;
 const STORED_AT = new Date('2001-01-01T00:00:00.000Z');
 const KEY = (n: number) => n.toString(16).padStart(64, '0');
+const REQUEST = '6f1c2a10-0000-4000-8000-000000000002';
 
 const made: string[] = [];
 afterEach(() => {
@@ -168,5 +172,77 @@ describe("the cleaning of a node's own folder", () => {
     expect(finished.actualBytes).toBeGreaterThanOrEqual(64 * KIB);
     expect(existsSync(join(dir, 'tests', CLEANUP_FOLDER))).toBe(false);
     expect(await restarted.finish()).toMatchObject({ actualBytes: 0, released: [] });
+  });
+});
+
+/* The node's disk care with the cleaning in it: a node of its own, alone on its machine. */
+function careOf(dir: string) {
+  const started = startDiskCare({
+    dir,
+    owner: { user: null, home: null },
+    env: { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' },
+    checking: () => false,
+    log: () => {},
+    disk: () => ({ total: 500 * 1e9, free: 300 * 1e9 }),
+    firstMs: 3600_000,
+    cleanupLive: quiet,
+  });
+  cares.push(started);
+  return started;
+}
+const cares: { stop(): void }[] = [];
+afterEach(() => {
+  for (const care of cares.splice(0)) care.stop();
+});
+
+/* What a cleaning a stop cut off leaves aside in the tests area of a node. */
+async function cutOff(dir: string) {
+  fill(join(dir, 'tests', 'part-9', 'out.log'), daysBefore(Date.now(), 3), 32 * KIB);
+  const cut = new NodeCleanup({ dir, live: quiet, remove: () => Promise.reject(new Error('the node stopped')) });
+  await expect(cut.pass()).rejects.toThrow('the node stopped');
+  expect(readdirSync(join(dir, 'tests', CLEANUP_FOLDER))).toHaveLength(1);
+}
+
+describe("the node's disk care with its cleaning", () => {
+  it('finishes what a cleaning a stop cut off left aside as soon as the node starts, before any walk', async () => {
+    const dir = folder();
+    await cutOff(dir);
+    careOf(dir);
+    await eventually(() => !existsSync(join(dir, 'tests', CLEANUP_FOLDER)));
+  });
+
+  it('cleans what is due in its walk', async () => {
+    const dir = folder();
+    fill(join(dir, 'tests', 'part-1', 'out.log'), daysBefore(Date.now(), 3));
+    await careOf(dir).pass();
+    expect(existsSync(join(dir, 'tests', 'part-1'))).toBe(false);
+  });
+
+  it("shows the owner the plan first, and carries out that plan alone, in the areas the owner may clean", async () => {
+    const dir = folder();
+    fill(join(dir, 'tests', 'part-1', 'out.log'), daysBefore(Date.now(), 3), 32 * KIB);
+    const care = careOf(dir), said: NodeMessage[] = [];
+    const say = (m: NodeMessage) => void said.push(m);
+    const word = async (m: CleanupWord) => {
+      await takeCleanupWord(care, m, say);
+      return said.at(-1)!;
+    };
+    const planned = await word({ type: 'disk.cleanup.plan', requestId: REQUEST });
+    expect(planned).toMatchObject({ type: 'disk.cleanup.planned', requestId: REQUEST, plan: { take: [{ id: 'tests/part-1', area: 'tests', kind: 'temporaryCopy' }] } });
+    const plan = (planned as Extract<NodeMessage, { type: 'disk.cleanup.planned' }>).plan!;
+    expect(plan.expectedBytes).toBeGreaterThanOrEqual(32 * KIB);
+    expect(CleanupPlanWire.safeParse(plan).success).toBe(true);
+
+    expect(await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: new Date(0).toISOString(), areas: ['tests'] })).toEqual({ type: 'disk.cleanup.done', requestId: REQUEST, error: 'stale_plan' });
+    const refused = await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: plan.at, areas: ['cache'] });
+    expect(refused).toMatchObject({ result: { released: [], skips: [{ id: 'tests/part-1', reason: 'no_right' }] } });
+    expect(existsSync(join(dir, 'tests', 'part-1'))).toBe(true);
+
+    const done = await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: plan.at, areas: ['tests'] });
+    const result = (done as Extract<NodeMessage, { type: 'disk.cleanup.done' }>).result!;
+    expect(CleanupResultWire.safeParse(result).success).toBe(true);
+    expect(result.released.map(r => r.id)).toEqual(['tests/part-1']);
+    expect(result.actualBytes).toBeGreaterThanOrEqual(32 * KIB);
+    expect(existsSync(join(dir, 'tests', 'part-1'))).toBe(false);
   });
 });
