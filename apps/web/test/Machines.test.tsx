@@ -613,7 +613,7 @@ describe('Machines', () => {
     expect(within(inTab(await openCard('build-box'), 'plans')).queryByRole('button', { name: /заново/ })).not.toBeInTheDocument();
     const mac = inTab(card('dev-laptop'), 'plans');
     await user.click(within(mac).getByRole('button', { name: 'Установить Codex заново на dev-laptop' }));
-    expect(within(mac).getByText('Установить Codex заново на dev-laptop? Старый ключ узла сразу перестанет работать, а узел сохранит свой ID. Затем выполните команду на dev-laptop.')).toBeInTheDocument();
+    expect(within(mac).getByText('Установить Codex заново на dev-laptop? Старый ключ ноды сразу перестанет работать, а нода сохранит свой ID. Затем выполните команду на dev-laptop.')).toBeInTheDocument();
   });
 
   it('keeps machine and add-plan commands visible across tab switches and reloads with expiry, Copy and Cancel, and removes them on join, expiry or Cancel', async () => {
