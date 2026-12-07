@@ -474,15 +474,15 @@ describe('a renewal that waits on a busy database', () => {
     expect(k.lines.at(-1)).toContain('The lease ended (a tick came 7.3 s after the one before)');
   });
 
-  /* A keeper that stalled past the end of its lease before it asked: the database could still take a renewal its own clock
-     allows, as after the monotonic clock ran on alone. */
-  it('asks no renewal once the lease it would renew ran out, and ends it at the next tick', async () => {
+  /* A keeper that stalled to or past the end of its lease before it asked: the database could still take a renewal its own
+     clock allows, as after the monotonic clock ran on alone, and a zero budget is never sent. */
+  it.each([9000, 9500])('asks no renewal once the lease it would renew ran out (%d ms stall), and ends it at the next tick', async beforeMs => {
     const k = await leading(null);
-    k.db.before = 9500;
+    k.db.before = beforeMs;
     await k.tickAfter(1000);
     expect([k.asked, k.h.mode(), k.fences()]).toEqual([[], 'read', 0]);
     await k.tickAfter(1000);
-    expect([k.fences(), k.endedAt]).toEqual([1, [11_500]]);
+    expect([k.fences(), k.endedAt]).toEqual([1, [2000 + beforeMs]]);
   });
 
   it.each([
