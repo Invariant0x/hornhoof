@@ -83,7 +83,7 @@ async function questionRecipients(db: Ctx['db'], rows: TimedTask[], waits: (t: T
 
 /* Keep machine and repository failures readable without exposing command output. */
 const RUN_ERRORS: Record<string, WaitRunError> = {
-  timeout: 'timeout', machine_restarted: 'machine', machine_offline: 'machine', machine_disconnected: 'machine',
+  timeout: 'timeout', machine_restarted: 'machine', machine_interrupted: 'machine', machine_offline: 'machine', machine_disconnected: 'machine',
   subscription_removed: 'machine', no_machine: 'machine', clone_failed: 'repository', no_repository: 'repository',
   files_failed: 'files', commit_mismatch: 'revision', cancelled: 'stopped',
 };

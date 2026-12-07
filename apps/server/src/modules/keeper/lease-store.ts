@@ -3,7 +3,7 @@ import { readerRole, REFUSED_NAME_PATTERN } from '../../db/agent-sql.js';
 import { APP_NAME, KEEPER_NAME, stripSettings } from '../../db/client.js';
 import { keepErrors } from '../../db/confirm.js';
 import { FENCE_TRIGGER, JOURNAL_TRIGGER, type LeaseKind, type LeaseSync, type Term } from '../../db/net.js';
-import { queryTimeoutMs, RENEWAL_MAX_MS } from './lease.js';
+import { LEASE_MS, queryTimeoutMs } from './lease.js';
 import type { RenewalAttempt } from './renew-trace.js';
 
 /* A time of its own for one statement: all of it from when the statement is asked, the wait for the one before, the
@@ -215,25 +215,25 @@ async function closeSessions(sql: ClosableSql, bg: ClosableSql, plain?: Closable
   }
 }
 
-/* A timeout that follows the disk can grow while a session stands, and a renewal may take longer than a statement: the
-   session's own limit is the longest either may get. */
+/* A timeout that follows the disk can grow while a session stands, and such a session renews the lease, whose renewal is
+   waited for as long as the lease stands: the session's own limit is a whole lease, so the server cancels nothing the
+   keeper still waits for. */
 const serverStatementTimeoutMs = (given: number | (() => number), currentMs: number): number =>
-  Math.max(1, Math.ceil(typeof given === 'function' ? Math.max(currentMs, RENEWAL_MAX_MS) : currentMs));
+  Math.max(1, Math.ceil(typeof given === 'function' ? Math.max(currentMs, LEASE_MS) : currentMs));
 
-type EndSessions = (left?: () => Ask | undefined) => Promise<number>;
+type EndSessions = (by: number | null) => Promise<number>;
 
 async function renewLease(
   sql: Sql, endSessions: EndSessions, term: Term, kind: LeaseKind, until: Date, ending: boolean,
   sync?: LeaseSync, timeoutMs?: number, kept?: boolean, trace?: RenewalAttempt,
 ): Promise<boolean> {
-  const by = timeoutMs === undefined ? null : performance.now() + timeoutMs;
-  const left = (): Ask | undefined => (by === null ? undefined : { timeoutMs: by - performance.now() });
-  const ask = left();
+  const by = deadline({ timeoutMs });
+  const ask = askUntil(by);
   const { rows } = await sql.query(renewalSql(kept), [term.number, term.machine, term.split, kind, until, sync ?? null], trace ? { ...ask, renewTrace: trace } : ask);
   if (rows.length === 0) return false;
   if (ending) {
     trace?.endingSessions();
-    await endSessions(left);
+    await endSessions(by);
   }
   return true;
 }
@@ -245,20 +245,20 @@ async function renewLease(
 export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgroundSql?: ClosableSql; plain?: ClosableSql }): LeaseStore {
   const bg = opts.backgroundSql ?? sql;
   const agentRoles = roleLookup();
-  /* left: what is left then of the time the caller has, read once the roles are known. */
-  const endSessions: EndSessions = async left => {
+  /* by: when the caller's time is up; what is left of it is read once the roles are known. */
+  const endSessions: EndSessions = async by => {
     const roles = await agentRoles(sql);
-    return (await sql.query<{ ended: number }>(END_SESSIONS, [APP_NAME, roles], left?.())).rows[0]!.ended;
+    return (await sql.query<{ ended: number }>(END_SESSIONS, [APP_NAME, roles], askUntil(by))).rows[0]!.ended;
   };
   const fence = async (): Promise<void> => {
     await sql.query(FENCE);
-    await endSessions();
+    await endSessions(null);
   };
   return {
     take: (kind, until, sync = 'alone', term) => takeLease(sql, opts.machineId, fence, kind, until, sync, term),
     renew: (...args) => renewLease(sql, endSessions, ...args),
     fence,
-    endSessions: () => endSessions(),
+    endSessions: () => endSessions(null),
     problems: async () => (await bg.query<{ line: string }>(PROBLEMS, [REFUSED_NAME_PATTERN, await agentRoles(bg), SOURCE_TABLES])).rows.map(row => row.line),
     async commitSetting() {
       try {
@@ -288,8 +288,8 @@ type KeeperConnection = {
 async function runKeeperStatement<R>(
   connection: KeeperConnection, text: string, params: unknown[] | undefined, by: number | null, trace?: RenewalAttempt,
 ): Promise<{ rows: R[] }> {
-  const left = (): number => (by === null ? connection.timeoutMs() : Math.max(1, Math.ceil(by - performance.now())));
-  if (by !== null && performance.now() >= by) throw outOfTime();
+  const left = (): number => msLeft(by, connection.timeoutMs);
+  refuseWhenUp(by);
   try {
     const client = await connection.connected(left(), trace);
     const statement: pg.QueryConfig & { query_timeout: number } = { text, values: params, query_timeout: left() };
@@ -345,10 +345,10 @@ export function keeperSql(url: string, opts: { timeoutMs?: number | (() => numbe
   const connection = { timeoutMs, connected, drop };
   return {
     query<R = Record<string, unknown>>(text: string, params?: unknown[], ask?: Ask): Promise<{ rows: R[] }> {
-      const by = ask?.timeoutMs === undefined ? null : performance.now() + ask.timeoutMs;
+      const by = deadline(ask);
       const answer = last.then(() => runKeeperStatement<R>(connection, text, params, by, ask?.renewTrace));
       last = answer.catch(() => {});
-      return by === null ? answer : inTime(answer, by);
+      return inTime(answer, by);
     },
     async close() {
       await last;
@@ -361,9 +361,21 @@ export class KeeperQueryDeadline extends Error {}
 
 const outOfTime = (): Error => new KeeperQueryDeadline('Query read timeout: the time this statement was given ran out');
 
+/* When the time asked from now is up, by the monotonic clock; null when no time was given. */
+const deadline = (ask: Ask | undefined): number | null => (ask?.timeoutMs === undefined ? null : performance.now() + ask.timeoutMs);
+/* What is left until by, as a statement's own time; none when no time was given. */
+const askUntil = (by: number | null): Ask | undefined => (by === null ? undefined : { timeoutMs: by - performance.now() });
+/* What is left until by, never 0, which pg reads as no limit at all; the timeout as given when there is no by. */
+const msLeft = (by: number | null, given: () => number): number => (by === null ? given() : Math.max(1, Math.ceil(by - performance.now())));
+/* A statement whose time is already up by its turn is not sent at all. */
+const refuseWhenUp = (by: number | null): void => {
+  if (by !== null && performance.now() >= by) throw outOfTime();
+};
+
 /* The answer, or a refusal once by passes: a query still waiting for the one before it is never waited for past its
-   time. One that runs then ends by its own timeouts and drops its connection. */
-function inTime<T>(answer: Promise<T>, by: number): Promise<T> {
+   time. One that runs then ends by its own timeouts and drops its connection. Without a by, the answer as it comes. */
+function inTime<T>(answer: Promise<T>, by: number | null): Promise<T> {
+  if (by === null) return answer;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(outOfTime()), Math.max(0, by - performance.now()));
     answer.then(

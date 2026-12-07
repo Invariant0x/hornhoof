@@ -17,6 +17,9 @@ import { UUID, type Target } from './proxy.js';
 export const PEER_PATHS = { hello: '/peer/hello', backups: '/peer/backups/', files: '/peer/files/', storeBackup: '/peer/store-backup/', upload: '/peer/upload/', switch: '/peer/switch/', updating: '/peer/updating', beat: '/peer/beat', promise: '/peer/promise', goOn: '/peer/go-on', led: '/peer/led/' } as const;
 export const APP_AUTHORITY = 'app:8080';
 export const DB_AUTHORITY = 'db:5432';
+/* Both the stream and the session HTTP/2 receive windows: wide enough for copies and uploads over a delayed relay
+   without exceeding yamux's 6 MiB stream window in frpc. */
+export const PEER_WINDOW = 4 * 1024 * 1024;
 
 export type Peer = { machine: string; role: MachineRole; serial: string; until: Date; address: string };
 /* A sealed file of the store by the sha256 of its plain bytes. */
@@ -313,7 +316,14 @@ export class PeerServer {
   }
 
   private open(waiting: Waiting, context: tls.SecureContextOptions): void {
-    const server = http2.createSecureServer({ ...context, requestCert: true, rejectUnauthorized: true, allowHTTP1: false });
+    const server = http2.createSecureServer({
+      ...context,
+      requestCert: true,
+      rejectUnauthorized: true,
+      allowHTTP1: false,
+      noDelay: true,
+      settings: { initialWindowSize: PEER_WINDOW },
+    });
     this.servers.push(server);
     /* It stays on: after the start an error is one failed accept, and the next peer should still get through. */
     server.on('error', waiting.reject);
@@ -358,6 +368,7 @@ export class PeerServer {
     if (!peer) return this.refuse(session, address, NAMES_NO_MACHINE);
     const refusal = this.refusalNow(peer);
     if (refusal) return this.refuse(session, address, refusal);
+    session.setLocalWindowSize(PEER_WINDOW);
     this.sessions.set(session, peer);
     session.once('close', () => this.sessions.delete(session));
   }
@@ -432,6 +443,8 @@ export class PeerServer {
     stream.respond({ ':status': answer.status, 'content-type': 'application/json' });
     this.count(peer, Buffer.byteLength(said));
     stream.end(said);
+    /* Whatever the peer still sends is not read, nor held a whole window long. */
+    cutOnceAnswered(stream);
   }
 
   /* A bundle goes to a machine picked to hold it, with its length said first. A peer that leaves ends the reading. */
@@ -517,10 +530,13 @@ export class PeerServer {
     cutOnceAnswered(stream);
   }
 
+  /* Whatever the peer still sends on a hello is not read: the stream is closed once the answer has left, so a peer that
+     sends on holds no window of unread bytes on this machine. */
   private sayHello(stream: ServerHttp2Stream, peer: Peer): void {
     const said = JSON.stringify({ ...this.opts.hello(peer), seen: peer.address });
     stream.respond({ ':status': 200, 'content-type': 'application/json' });
     this.count(peer, Buffer.byteLength(said));
     stream.end(said);
+    cutOnceAnswered(stream);
   }
 }

@@ -61,6 +61,8 @@ export type ErrorReason =
   | 'programs_unavailable'
   | 'other_machine'
   | 'already_on_machine'
+  | 'node_unknown'
+  | 'node_connected'
   | 'already_connected'
   | 'no_node_online'
   | 'browser_failed'

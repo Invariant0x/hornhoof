@@ -238,20 +238,20 @@ upload_said() {
 }"
 }
 
-# make_upload <id> <db container>: every table of the company's three schemas in the database in use here, as CSV with
-# its header, one file a table, in one packed file for the keeper to send. The tables are written in a folder of the
-# updater's own first. UPLOAD_WHY says why it could not.
+# make_upload <id> <db container> [database]: every table of the company's three schemas in that database, hornhoof by
+# default, as CSV with its header, one file a table, in one packed file for the keeper to send. The tables are written in
+# a folder of the updater's own first. UPLOAD_WHY says why it could not.
 UPLOAD_WHY=''
 make_upload() {
-  local id=$1 db=$2 dir tables table status=0
+  local id=$1 db=$2 database=${3:-hornhoof} dir tables table status=0
   UPLOAD_WHY="This machine's database could not be asked."
-  tables=$(docker exec "$db" psql -U hornhoof -d hornhoof -At -c "SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema IN ('public', 'net', 'net_local') ORDER BY 1" 2> /dev/null) &&
+  tables=$(docker exec "$db" psql -U hornhoof -d "$database" -At -c "SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema IN ('public', 'net', 'net_local') ORDER BY 1" 2> /dev/null) &&
     [ -n "$tables" ] || return 1
   UPLOAD_WHY='A table could not be read.'
   for table in $tables; do plain_table "$table" || return 1; done
   UPLOAD_WHY='The folder for the upload could not be made.'
   dir=$(scratch upload) || return 1
-  publish "$CONTROL/uploads/$id.tar.gz" keeper pack_tables "$db" "$dir" "$tables" || status=$?
+  publish "$CONTROL/uploads/$id.tar.gz" keeper pack_tables "$db" "$database" "$dir" "$tables" || status=$?
   rm -rf -- "${dir:?}"
   case "$status" in
     0) return 0 ;;
@@ -261,25 +261,86 @@ make_upload() {
   return 1
 }
 
-# pack_tables <db container> <folder> <tables>: each table as CSV with its header into the folder, then all of them packed
-# on the standard output. It fails with 3 when a table could not be read, and with 4 when they could not be packed.
+# pack_tables <db container> <database> <folder> <tables>: each table as CSV with its header into the folder, then all of
+# them packed on the standard output. It fails with 3 when a table could not be read, and with 4 when they could not be
+# packed.
 pack_tables() {
-  local db=$1 dir=$2 table names=''
-  for table in $3; do
-    (umask 077 && docker exec "$db" psql -U hornhoof -d hornhoof -v ON_ERROR_STOP=1 -q -c "COPY $(quoted_table "$table") TO STDOUT (FORMAT csv, HEADER true)" > "$dir/$table.csv" 2> /dev/null) || return 3
+  local db=$1 database=$2 dir=$3 table names=''
+  for table in $4; do
+    (umask 077 && docker exec "$db" psql -U hornhoof -d "$database" -v ON_ERROR_STOP=1 -q -c "COPY $(quoted_table "$table") TO STDOUT (FORMAT csv, HEADER true)" > "$dir/$table.csv" 2> /dev/null) || return 3
     names="$names $table.csv"
   done
   # shellcheck disable=SC2086 # names is a list of file names made of checked table names.
   tar -czf - -C "$dir" $names 2> /dev/null || return 4
 }
 
-# The keeper of a machine that stopped holding the company's data asks, with upload.json {id}, for everything its
-# database holds, to send it to the company server. This answers in uploads/<id>.done beside uploads/<id>.tar.gz, or
-# in .failed with a line, and removes the request. Only a machine that keeps a copy makes one.
+# The database a hand-over packs once the keeper names the company server's schema: a working copy of this machine's,
+# which this build's migrations bring to that schema, as the company server loads what it gets into a database of its
+# own schema, where a column renamed since would come back empty (#2277). The machine's own database stays as it was
+# until the company server has the upload loaded and merged; the working copy goes once the upload is made or could
+# not be.
+HANDOVER_DB=hornhoof_handover
+
+# same_build <migrations> <digest>: whether this build's migrations are the company server's, by the digest of the build
+# it runs, which has to be the one of the app image this machine's keeper runs. The count is only a first look, which
+# the migrate service asks again of the build itself. UPLOAD_WHY says why not.
+same_build() {
+  local want=$1 digest=$2 image
+  UPLOAD_WHY="The count of the company server's migrations is no number."
+  [[ "$want" =~ ^[1-9][0-9]{0,5}$ ]] || return 1
+  UPLOAD_WHY="The company server in reach has not confirmed the build it runs: this machine waits for that before it gives what it holds."
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+  image=$(running keeper "$IMAGE")
+  UPLOAD_WHY="This machine runs another build than the company server: it waits for its update before it gives what it holds."
+  [ -n "$image" ] && [ "${image##*@}" = "$digest" ]
+}
+
+# migrations_in <db container> <database>: how many migrations that database has.
+migrations_in() {
+  docker exec "$1" psql -U hornhoof -d "$2" -At -c 'SELECT count(*) FROM drizzle.__drizzle_migrations' 2> /dev/null
+}
+
+drop_handover() {
+  docker exec "$1" psql -U hornhoof -d postgres -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS $HANDOVER_DB WITH (FORCE)" > /dev/null 2>&1
+}
+
+# copy_database <db container> <database>: the working copy, made anew of a dump of that database in one transaction.
+copy_database() {
+  local db=$1 from=$2
+  drop_handover "$db" || return 1
+  docker exec "$db" psql -U hornhoof -d postgres -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE $HANDOVER_DB" > /dev/null 2>&1 || return 1
+  (docker exec "$db" pg_dump -U hornhoof --no-owner --no-privileges --no-publications --no-subscriptions -d "$from" |
+    docker exec -i "$db" psql -U hornhoof -1 -v ON_ERROR_STOP=1 -q -d "$HANDOVER_DB") > /dev/null 2>&1
+}
+
+# handover_copy <db container> <migrations>: the working copy of this machine's database, at the company server's schema:
+# brought there by the migrate service of this build, which runs on it alone and only when this build's migrations and
+# the copy's history are the company server's. UPLOAD_WHY says why not.
+handover_copy() {
+  local db=$1 want=$2 said ran=0
+  UPLOAD_WHY="The working copy of this machine's database could not be made."
+  copy_database "$db" hornhoof || return 1
+  UPLOAD_WHY="This machine's database could not be brought to the company server's schema."
+  # The service's own answer decides, and the count only after it: one that waits for its update (3), or did not run,
+  # writes nothing, and a copy that has as many migrations already is not of the company server's schema for that.
+  said=$(compose run --rm --no-deps -T -e "HORNHOOF_UPLOAD_MIGRATIONS=$want" migrate 2> /dev/null | tail -n 1 | tr -cd '[:print:]' | cut -c 1-300) || ran=$?
+  [ "$ran" -ne 0 ] || [ "$(migrations_in "$db" "$HANDOVER_DB" || true)" != "$want" ] || return 0
+  [ -z "$said" ] || UPLOAD_WHY=$said
+  return 1
+}
+
+# The keeper of a machine that stopped holding the company's data asks, with upload.json {id, migrations, digest}, for
+# everything its database holds, to send it to the company server: at the schema of the company server's migrations, of
+# the build whose digest it names. A keeper of before names neither, and gets the database as it is. This answers in
+# uploads/<id>.done beside uploads/<id>.tar.gz, with the count and the digest it was made at, or in .failed with a line,
+# and removes the request. Only a machine that keeps a copy makes one.
 upload_request() {
-  local request="$CONTROL/upload.json" id db
+  local request="$CONTROL/upload.json" asked id want digest db database=hornhoof
   [ -n "$SERVER_DIR" ] && [ -f "$CONTROL/replica.json" ] || return 0
-  id=$(take "$request" quiet jq -r '.id // empty | tostring') || return 0
+  asked=$(take "$request") || return 0
+  id=$(jq -r '.id // empty | tostring' <<< "$asked" 2> /dev/null || true)
+  want=$(jq -r '.migrations // empty | tostring' <<< "$asked" 2> /dev/null || true)
+  digest=$(jq -r '.digest // empty | tostring' <<< "$asked" 2> /dev/null || true)
   if ! plain_id "$id" || [ -f "$CONTROL/uploads/$id.done" ] || [ -f "$CONTROL/uploads/$id.failed" ]; then
     rm -f "$request"
     return 0
@@ -287,13 +348,19 @@ upload_request() {
   db=$(compose ps -q db 2> /dev/null || true)
   [ -n "$db" ] || return 0
   uploads_dir || return 0
-  if make_upload "$id" "$db"; then
-    upload_said "$id" 'done' || true
+  if [ -n "$want" ]; then
+    database=''
+    if same_build "$want" "$digest" && handover_copy "$db" "$want"; then database=$HANDOVER_DB; fi
+  fi
+  if [ -n "$database" ] && make_upload "$id" "$db" "$database"; then
+    # The answer says the schema the upload was made at, for the keeper to make it again once the company server's moves.
+    upload_said "$id" 'done' ${want:+"$want $digest"} || true
   else
     remove_in "$CONTROL/uploads" "$id.tar.gz"
     upload_said "$id" failed "$UPLOAD_WHY" || true
     say "Could not make the upload of this machine's copy: $UPLOAD_WHY"
   fi
+  [ -z "$want" ] || drop_handover "$db" || true
   rm -f "$request"
 }
 
@@ -458,8 +525,10 @@ $tables
 $table
 "*) ;;
       *)
+        # A table this server has none of is a refusal at its schema: nothing of the upload counts as loaded.
         say "The upload holds a table this server has none of: $table."
-        continue
+        UPLOAD_WHY='The upload holds a table this server has none of.'
+        return 1
         ;;
     esac
     load_table "$loading" "$path" "$table" "$columns" || return 1
@@ -516,9 +585,10 @@ db_volume() {
     jq -r '((.services.db.volumes // []) | map(select(.type == "volume" and .target == "/var/lib/postgresql/data")) | .[0].source // empty) as $key | .volumes[$key].name // empty' 2> /dev/null || true
 }
 
-# Whether this machine's database may be wiped: 0 when no database of it ever led the company, or its volume is gone
-# already; 2 when one did; 1 when it could not be asked, which wipes nothing either. A database that led holds what
-# only a merge may bring back, and is never removed here.
+# Whether this machine's database may be wiped: 0 when no database of it ever led the company and none is kept under an
+# old name, or its volume is gone already; 2 when one led; 3 when one is kept under an old name; 1 when it could not be
+# asked, which wipes nothing either. A database that led holds what only a merge may bring back, and one the keeper
+# kept under an old name holds what the leader never merged, for a person to decide on: neither is removed here.
 wipe_check() {
   local volume db names name has led
   volume=$(db_volume)
@@ -532,6 +602,7 @@ wipe_check() {
   names=$(docker exec "$db" psql -U hornhoof -d postgres -tAc "SELECT COALESCE(string_agg(datname, ' '), '') FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'" 2> /dev/null) || return 1
   for name in $names; do
     plain_database "$name" || return 1
+    case "$name" in hornhoof_old_*) return 3 ;; esac
     has=$(docker exec "$db" psql -U hornhoof -d "$name" -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'net_local' AND c.relname = 'state'" 2> /dev/null | tr -d ' ') || return 1
     [ "$has" != 0 ] || continue
     # A term that ended in a planned handover wrote nothing the new leader lacks, and does not count.
@@ -671,6 +742,11 @@ wipe_request() {
         if [ "$checked" = 2 ]; then
           [ "$WIPE_SAID" = led ] || say "This machine's database once led the company, so it is not wiped."
           WIPE_SAID=led
+          return 0
+        fi
+        if [ "$checked" = 3 ]; then
+          [ "$WIPE_SAID" = aside ] || say "This machine keeps a database set aside for a person to decide on, so it is not wiped."
+          WIPE_SAID=aside
           return 0
         fi
         WIPE_WHY='could not ask its database whether it ever led'
