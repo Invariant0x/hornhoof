@@ -211,13 +211,19 @@ const unpublishedGuard = (real: string, live: CleanupLive): Promise<Guard | null
 const foreign = (uids: Set<number>, live: CleanupLive) => Boolean(live.uids && [...uids].some(uid => !live.uids!.includes(uid)));
 const jobIn = (real: string, look: Look) => look.jobs.some(job => within(job, real) || within(real, job));
 
+/* Why an object must stay, as the part of the node that keeps it says: a database, a verified restore point, the only
+   copy, or a file of the store something refers to. */
+const toldGuards = (entry: CleanupEntry): (Guard | null)[] => [
+  entry.kind === 'database' ? 'database' : null,
+  entry.restorePoint ? 'restore_point' : null,
+  entry.onlyCopy ? 'only_copy' : null,
+  entry.stored?.referenced ? 'referenced' : null,
+];
+
 /* Why an object must stay now, as the machine is. */
 async function guardsOf(real: string, entry: CleanupEntry, own: Place, found: Walk, look: Look): Promise<Guard[]> {
   const guards: (Guard | null)[] = [
-    entry.kind === 'database' ? 'database' : null,
-    entry.restorePoint ? 'restore_point' : null,
-    entry.onlyCopy ? 'only_copy' : null,
-    entry.stored?.referenced ? 'referenced' : null,
+    ...toldGuards(entry),
     foreign(found.uids, look.live) ? 'no_right' : null,
     inOtherArea(real, own, look) ? 'other_area' : null,
     jobIn(real, look) ? 'active_job' : null,
