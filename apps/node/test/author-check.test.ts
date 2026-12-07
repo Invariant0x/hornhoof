@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { lstat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,5 +156,70 @@ describe("an author check's folder once the check has ended", () => {
     expect(removals.map(removal => removal.path).sort()).toEqual(users().sort());
     expect(removals.map(removal => removal.as)).toEqual([user, user]);
     expect(lines).toEqual([`The author check's folder could not be removed: ${join(root, 'tmp')} stays: it changed while the node looked at it`]);
+  });
+
+  it("keeps user folders and logs why without losing work's result or error when /proc cannot be listed", async () => {
+    let root = '';
+    const look = theirs(() => [join(root, 'home'), join(root, 'repo')]);
+    const scored = await inAuthorFolder(runs, user, { proc: join(base, 'no-proc'), runs: { look, remove }, log: line => lines.push(line) }, folder => {
+      root = folder;
+      leftIn(folder);
+      return Promise.resolve('scored');
+    });
+
+    expect(scored).toBe('scored');
+    expect(readdirSync(root).sort()).toEqual(['home', 'repo']);
+    expect(removals).toEqual([]);
+    expect(lines).toEqual([`The author check's folder could not be removed: ${[join(root, 'home'), join(root, 'repo')].map(path => `${path} stays: the processes of the machine cannot be read`).join('; ')}`]);
+
+    lines = [];
+    await expect(inAuthorFolder(runs, user, { proc: join(base, 'no-proc'), runs: { remove }, log: line => lines.push(line) }, () => Promise.reject(new Error('checkout failed')))).rejects.toThrow('checkout failed');
+    expect(lines).toEqual([]);
+  });
+
+  it("uses removeOwned and options.proc by default, unlinking user symlinks and opening read-only subfolders", async () => {
+    const me = { uid: process.getuid!(), gid: process.getgid!() };
+    const node = { uid: me.uid + 42, gid: me.gid + 42 };
+    let root = '';
+    const scored = await inAuthorFolder(runs, me, {
+      proc: quiet,
+      runs: {
+        node,
+        look: async path => {
+          const seen = await lstat(path);
+          return path === runs || path === root ? Object.assign(Object.create(seen) as Stats, node) : seen;
+        },
+      },
+      log: line => lines.push(line),
+    }, folder => {
+      root = folder;
+      leftIn(folder);
+      mkdirSync(join(folder, 'repo', 'locked'), { mode: 0o700 });
+      writeFileSync(join(folder, 'repo', 'locked', 'mod'), 'x');
+      chmodSync(join(folder, 'repo', 'locked'), 0o500);
+      symlinkSync(join(outside, 'kept'), join(folder, 'repo', 'out-link'));
+      return Promise.resolve('scored');
+    });
+
+    expect(scored).toBe('scored');
+    expect(readdirSync(runs)).toEqual([]);
+    expect(readdirSync(outside)).toEqual(['kept']);
+    expect(lines).toEqual([]);
+  });
+
+  it('treats a zombie thread-group leader with live worker threads as still running', async () => {
+    const threaded = join(base, 'threaded');
+    mkdirSync(join(threaded, '777'), { recursive: true });
+    writeFileSync(join(threaded, '777', 'status'), `Name:\tworker\nState:\tZ (zombie)\nUid:\t${user.uid}\t${user.uid}\t${user.uid}\t${user.uid}\nThreads:\t2\n`);
+    let root = '';
+    const look = theirs(() => [join(root, 'home'), join(root, 'repo')]);
+    await inAuthorFolder(runs, user, { proc: quiet, runs: { proc: threaded, look, remove }, log: line => lines.push(line) }, folder => {
+      root = folder;
+      leftIn(folder);
+      return Promise.resolve('scored');
+    });
+
+    expect(removals).toEqual([]);
+    expect(lines).toEqual([`The author check's folder could not be removed: ${[join(root, 'home'), join(root, 'repo')].map(path => `${path} stays: a program of user ${user.uid} still runs`).join('; ')}`]);
   });
 });

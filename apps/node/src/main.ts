@@ -707,13 +707,13 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
 
   /* A product's harness, ahead of any run: it waits its turn like a part does, as it uses the same user. */
   function syncOne(m: HarnessRun, signal: AbortSignal) {
-    return withCheckSlot(granted => partUser.run(granted, () => syncHarness(m, { dir, user: testUser, hidden: [...known], signal: granted, harness, runtimes: testCapabilities.testRuntimes }), () => {}), { signal, label: 'Get a product test harness ready' });
+    return withCheckSlot(granted => partUser.run(granted, () => syncHarness(m, { dir, user: testUser, hidden: [...known], signal: granted, harness, runtimes: testCapabilities.testRuntimes, log }), () => {}), { signal, label: 'Get a product test harness ready' });
   }
 
   /* An agent's worktree gets its commit's dependencies from the company's harness, on a node that builds apart from its agents.
      A build takes the machine's turn for heavy work, as the agent's own install would. */
   const worktreeDependencies = testUser && testCapabilities.testHarness
-    ? (tree: Worktree, signal?: AbortSignal) => oldParts.then(() => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) }))
+    ? (tree: Worktree, signal?: AbortSignal) => oldParts.then(() => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, log, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) }))
     : undefined;
 
   async function runOne(m: JobRun, signal: AbortSignal) {

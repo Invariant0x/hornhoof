@@ -8,7 +8,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { MAX_RUN_FILES, RUN_FILE_BYTES, TEST_LOG_BYTES, type ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Remover } from '../src/disk/leftovers.js';
-import { clearShared, partFiles, partFolders, PartsAfterStart, putOutputs, removeOldParts, runTests, type PartFiles } from '../src/tests.js';
+import { clearShared, partFiles, partFolders, PartsAfterStart, putOutputs, removeOldParts, runTests, stopTestUser, type PartFiles } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 import { listenIn } from '../../../test-support/ports.mjs';
 
@@ -890,6 +890,52 @@ describe("the shared folders after a part", () => {
     expect(await clearShared(user, [shared], { proc: join(shared, 'no-proc'), look, remove: removing(calls) })).toEqual([]);
     expect(readdirSync(elsewhere)).toEqual(['u-file']);
     expect(calls).toEqual([]);
+  });
+
+  it('refuses to remove through a world-writable parent folder swapped for a link after it was walked', async () => {
+    const shared = nodeDir(), elsewhere = nodeDir(), proc = nodeDir();
+    mkdirSync(join(shared, 'open'), { mode: 0o777 });
+    chmodSync(join(shared, 'open'), 0o777);
+    writeFileSync(join(shared, 'open', 'u-inner.txt'), 'temp\n');
+    writeFileSync(join(shared, 'zz-after'), 'other\n');
+    writeFileSync(join(elsewhere, 'u-inner.txt'), 'must-not-delete\n');
+    const calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await sharedLook(path);
+      if (path === join(shared, 'zz-after')) {
+        rmSync(join(shared, 'open'), { recursive: true, force: true });
+        symlinkSync(elsewhere, join(shared, 'open'));
+      }
+      return seen;
+    };
+
+    const stays = await clearShared(user, [shared], { proc, look, remove: removing(calls) });
+
+    expect(calls).toEqual([]);
+    expect(readFileSync(join(elsewhere, 'u-inner.txt'), 'utf8')).toBe('must-not-delete\n');
+    expect(stays).toEqual([`${join(shared, 'open', 'u-inner.txt')} stays: its folder changed while the node looked at it`]);
+  });
+
+  it('keeps shared files when a zombie thread-group leader still has live worker threads, and runTests survives unlistable /proc', async () => {
+    const shared = nodeDir(), proc = nodeDir(), dir = nodeDir();
+    writeFileSync(join(shared, 'u-left.txt'), 'secret\n');
+    mkdirSync(join(proc, '8888'));
+    writeFileSync(join(proc, '8888', 'status'), `Name:\tworker\nState:\tZ (zombie)\nUid:\t${user.uid}\t${user.uid}\t${user.uid}\t${user.uid}\nThreads:\t3\n`);
+    const calls: { path: string; as: { uid: number; gid: number } }[] = [];
+
+    expect(await clearShared(user, [shared], { proc, look: sharedLook, remove: removing(calls) })).toEqual([
+      `What user ${user.uid} left in the shared folders stays: a program of user ${user.uid} still runs`,
+    ]);
+    expect(calls).toEqual([]);
+
+    const done = await runTests(run('https://example.invalid/none.git', { repo: null, kind: 'work', command: 'echo ok' }), {
+      dir,
+      proc: join(dir, 'no-proc'),
+      user: null,
+      hidden: [],
+    });
+    expect(done.ok).toBe(true);
+    await expect(stopTestUser(user, join(dir, 'no-proc'))).resolves.toBeUndefined();
   });
 });
 
