@@ -116,6 +116,22 @@ export function LogParagraph({ text, fullRef, prefix = '', className }: { text: 
   );
 }
 
+function TaskFileLink({ file }: { file: TaskFile }) {
+  const name = displayFileName(file.name);
+  if (AUTO_TEXT_FILE.test(file.name)) {
+    return (
+      <a className="req-link" href={attachmentPath(file.id)} target="_blank" rel="noopener noreferrer">
+        {name}
+      </a>
+    );
+  }
+  return (
+    <a className="req-link" href={attachmentPath(file.id)} download={name}>
+      {name}
+    </a>
+  );
+}
+
 export function TaskFiles({ files }: { files?: TaskFile[] }) {
   const t = useT();
   if (!files?.length) return null;
@@ -123,24 +139,12 @@ export function TaskFiles({ files }: { files?: TaskFile[] }) {
     <section aria-label={t.tasks.files}>
       <h4>{t.tasks.files}</h4>
       <ul className="tp-subs">
-        {files.map(f => {
-          const autoText = AUTO_TEXT_FILE.test(f.name);
-          const name = displayFileName(f.name);
-          return (
-            <li key={f.id}>
-              <a
-                className="req-link"
-                href={attachmentPath(f.id)}
-                download={autoText ? undefined : name}
-                target={autoText ? '_blank' : undefined}
-                rel={autoText ? 'noopener noreferrer' : undefined}
-              >
-                {name}
-              </a>
-              <small>{formatFileSize(t, f.size)}</small>
-            </li>
-          );
-        })}
+        {files.map(f => (
+          <li key={f.id}>
+            <TaskFileLink file={f} />
+            <small>{formatFileSize(t, f.size)}</small>
+          </li>
+        ))}
       </ul>
     </section>
   );

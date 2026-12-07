@@ -118,6 +118,7 @@ const productVersion = (): string => (JSON.parse(readFileSync(ROOT_PACKAGE, 'utf
 const migrationCount = (): number => readdirSync(MIGRATIONS).filter(f => f.endsWith('.sql')).length;
 
 const harnessSettings = (set: z.infer<typeof Env>): Pick<Config, 'harnessDir' | 'harnessBytes'> => ({ ...(set.HARNESS_DIR ? { harnessDir: set.HARNESS_DIR } : {}), harnessBytes: (set.HARNESS_MB ?? 20_480) * 1024 * 1024 });
+const cleanUrl = (url: string | undefined, fallback: string): string => (url ?? fallback).replace(/\/+$/, '');
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const raw = env.HORNHOOF_SECRET;
@@ -128,7 +129,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const checked = Env.safeParse(env);
   if (!checked.success) throw new Error(checked.error.issues.map(issue => issue.message).join('\n'));
   const set = checked.data;
-  const publicUrl = (set.PUBLIC_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
+  const publicUrl = cleanUrl(set.PUBLIC_URL, 'http://localhost:8080');
   const nodeKey = env.NODE_KEY || undefined;
   if (nodeKey && nodeKey.length < 32) throw new Error('NODE_KEY must be at least 32 characters. Generate one with: openssl rand -base64 32');
   return {
@@ -155,11 +156,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     nodeLeaderHoldMs: set.NODE_LEADER_HOLD_MS,
     controlDir: env.HORNHOOF_CONTROL_DIR || '/control',
     templatesDir: env.TEMPLATES_DIR || DEFAULT_TEMPLATES,
-    relayUrl: (set.RELAY_URL ?? 'https://hornhoof.org').replace(/\/+$/, ''),
-    telegramApiUrl: (set.TELEGRAM_API_URL ?? 'https://api.telegram.org').replace(/\/+$/, ''),
-    googleTokenUrl: (set.GOOGLE_TOKEN_URL ?? 'https://oauth2.googleapis.com/token').replace(/\/+$/, ''),
-    googleSheetsUrl: (set.GOOGLE_SHEETS_URL ?? 'https://sheets.googleapis.com').replace(/\/+$/, ''),
-    googleDriveUrl: (set.GOOGLE_DRIVE_URL ?? 'https://www.googleapis.com').replace(/\/+$/, ''),
+    relayUrl: cleanUrl(set.RELAY_URL, 'https://hornhoof.org'),
+    telegramApiUrl: cleanUrl(set.TELEGRAM_API_URL, 'https://api.telegram.org'),
+    googleTokenUrl: cleanUrl(set.GOOGLE_TOKEN_URL, 'https://oauth2.googleapis.com/token'),
+    googleSheetsUrl: cleanUrl(set.GOOGLE_SHEETS_URL, 'https://sheets.googleapis.com'),
+    googleDriveUrl: cleanUrl(set.GOOGLE_DRIVE_URL, 'https://www.googleapis.com'),
     ...(set.TRANSCRIBE_URL ? { transcribeUrl: set.TRANSCRIBE_URL } : {}),
     ...(set.TRANSCRIBE_KEY ? { transcribeKey: set.TRANSCRIBE_KEY } : {}),
     transcribeModel: set.TRANSCRIBE_MODEL ?? 'whisper-1',

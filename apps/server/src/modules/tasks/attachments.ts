@@ -151,20 +151,50 @@ export async function checkRoom(ctx: { db: Pick<Ctx['db'], 'select'>; config: Pi
   if (inCompany + size > ctx.config.taskFilesBytes) throw companyFull(inCompany, ctx.config.taskFilesBytes);
 }
 
+export type StoredFileBytes = { id: string; name: string; mediaType: string; bytes: Buffer };
+
+function extensionMimeType(name: string | null): string {
+  const lower = (name ?? '').toLowerCase();
+  if (lower.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  return lower.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/octet-stream';
+}
+
+function isInlineMediaType(mediaType: string | undefined): boolean {
+  return mediaType === 'text/plain' || Boolean(mediaType?.startsWith('image/'));
+}
+
 function personDownloadType(found: { name: string | null; mediaType?: string }): string {
   if (found.mediaType === 'text/plain') return 'text/plain; charset=utf-8';
   if (found.mediaType?.startsWith('image/')) return found.mediaType;
-  const lower = (found.name ?? '').toLowerCase();
-  if (lower.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  if (lower.endsWith('.csv')) return 'text/csv; charset=utf-8';
-  return 'application/octet-stream';
+  return extensionMimeType(found.name);
 }
 
 /* A file's name as a header carries it: every character past plain letters and digits encoded. */
 const headerName = (name: string) => encodeURIComponent(name).replace(/['()*!]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
+function streamContentType(found: { name: string | null; mediaType?: string }, forPerson: boolean | undefined): string {
+  if (forPerson) return personDownloadType(found);
+  return found.mediaType === 'text/plain' ? 'text/plain; charset=utf-8' : 'application/octet-stream';
+}
+
+function applyStreamFileHeaders(
+  reply: FastifyReply,
+  found: { name: string | null; length: number; mediaType?: string },
+  forPerson: boolean | undefined,
+): void {
+  if (forPerson && !isInlineMediaType(found.mediaType)) {
+    reply.header('content-disposition', `attachment; filename*=UTF-8''${headerName(found.name ?? 'file')}`);
+  }
+  reply
+    .header('x-content-type-options', 'nosniff')
+    .header('x-file-name', encodeURIComponent(found.name ?? ''))
+    .header('content-security-policy', "default-src 'none'")
+    .header('content-length', String(found.length))
+    .type(streamContentType(found, forPerson));
+}
+
 /* Sends a task or chat file in pieces, so the server never holds a whole one. */
-export async function sendFile(db: Db, reply: FastifyReply, found: { id: string; name: string | null; length: number; mediaType?: string }, forPerson = false) {
+export async function sendFile(db: Db, reply: FastifyReply, found: { id: string; name: string | null; length: number; mediaType?: string }, forPerson?: boolean) {
   const [ordinary] = await db.select({ id: attachments.id }).from(attachments).where(and(eq(attachments.id, found.id), isNull(attachments.operatorCaseId)));
   if (!ordinary) throw new ApiError(404, 'not_found', 'There is no such file.', 'attachment_unknown');
   async function* pieces(id: string, length: number) {
@@ -177,16 +207,8 @@ export async function sendFile(db: Db, reply: FastifyReply, found: { id: string;
       yield Buffer.from(piece.bytes);
     }
   }
-  if (forPerson && found.mediaType !== 'text/plain' && !found.mediaType?.startsWith('image/')) {
-    reply.header('content-disposition', `attachment; filename*=UTF-8''${headerName(found.name ?? 'file')}`);
-  }
-  return reply
-    .header('x-content-type-options', 'nosniff')
-    .header('x-file-name', encodeURIComponent(found.name ?? ''))
-    .header('content-security-policy', "default-src 'none'")
-    .header('content-length', String(found.length))
-    .type(forPerson ? personDownloadType(found) : found.mediaType === 'text/plain' ? 'text/plain; charset=utf-8' : 'application/octet-stream')
-    .send(Readable.from(pieces(found.id, found.length)));
+  applyStreamFileHeaders(reply, found, forPerson);
+  return reply.send(Readable.from(pieces(found.id, found.length)));
 }
 
 const IdParams = z.object({ id: z.uuid() });
@@ -240,19 +262,22 @@ async function chatFileForPerson(db: Db, me: Person, id: string) {
   return found;
 }
 
-/* Reads an attachment's bytes for a person only when that active person is allowed to see it on its task or agent chat. */
-export async function attachmentBytesForPerson(
-  db: Db,
-  person: Person,
-  id: string,
-): Promise<{ id: string; name: string; mediaType: string; bytes: Buffer } | null> {
+async function personStoredFile(db: Db, me: Person, id: string) {
+  return (await taskFileForPerson(db, me, id)) ?? (await chatFileForPerson(db, me, id));
+}
+
+async function allowedPersonFile(db: Db, person: Person, id: string) {
   if (person.status !== 'active') return null;
-  let allowed: { id: string; name: string | null; mediaType: string } | null = null;
   try {
-    allowed = (await taskFileForPerson(db, person, id)) ?? (await chatFileForPerson(db, person, id));
+    return await personStoredFile(db, person, id);
   } catch {
     return null;
   }
+}
+
+/* Reads an attachment's bytes for a person only when that active person is allowed to see it on its task or agent chat. */
+export async function attachmentBytesForPerson(db: Db, person: Person, id: string): Promise<StoredFileBytes | null> {
+  const allowed = await allowedPersonFile(db, person, id);
   if (!allowed) return null;
   const [row] = await db
     .select({ bytes: attachments.bytes })
@@ -272,17 +297,31 @@ function readsTaskFile(job: ToolJob, task: Task | null, file: { mediaType: strin
   return file.mediaType !== 'text/plain' || (task !== null && agentSeesTask({ id: job.agentId, kind: job.agentKind, departmentId: job.departmentId }, task));
 }
 
-function checkedUploadMeta(bytes: Buffer, asFile: boolean, toChat: boolean, hasTask: boolean, rawName: string | undefined) {
-  const name = asFile ? fileName(rawName ?? '') : null;
-  if (asFile && !name) throw new ApiError(400, 'validation', 'Name the file: name=<file name>.', 'attachment_invalid');
+function uploadFileName(asFile: boolean, rawName: string | undefined): string | null {
+  if (!asFile) return null;
+  const name = fileName(rawName ?? '');
+  if (!name) throw new ApiError(400, 'validation', 'Name the file: name=<file name>.', 'attachment_invalid');
+  return name;
+}
+
+function checkUploadSize(bytes: Buffer, asFile: boolean, toChat: boolean): void {
   if (toChat && !bytes.length) throw new ApiError(400, 'validation', 'This file is empty.', 'file_empty');
   if (!asFile && bytes.length > PICTURE_BYTES) {
     throw new ApiError(413, 'validation', `A picture is at most ${PICTURE_BYTES / 1024 / 1024} MB. Put a bigger file on its task.`, 'attachment_invalid');
   }
+}
+
+function uploadMediaType(bytes: Buffer, asFile: boolean, hasTask: boolean) {
   const pic = pictureType(bytes);
   const type = asFile ? (!hasTask && pic ? pic : 'application/octet-stream') : pic;
   if (!type) throw new ApiError(400, 'validation', 'Send a PNG, JPEG or WebP picture, or name the task a file is for.', 'attachment_invalid');
-  return { name, pic, type };
+  return { pic, type };
+}
+
+function checkedUploadMeta(bytes: Buffer, asFile: boolean, toChat: boolean, hasTask: boolean, rawName: string | undefined) {
+  const name = uploadFileName(asFile, rawName);
+  checkUploadSize(bytes, asFile, toChat);
+  return { name, ...uploadMediaType(bytes, asFile, hasTask) };
 }
 
 async function checkAttachmentSpace(ctx: Ctx, companyId: string, task: Task | null, toChat: boolean, size: number) {
@@ -356,12 +395,10 @@ export function attachmentRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.get('/api/attachments/:id', async (req, reply) => {
     const me = await requirePerson(req, db);
     const { id } = IdParams.parse(req.params);
-    const file = await taskFileForPerson(db, me, id);
+    const file = await personStoredFile(db, me, id);
     if (file) return sendFile(db, reply, file, true);
     const [picture] = await db.select({ operatorCaseId: attachments.operatorCaseId }).from(attachments).where(and(eq(attachments.id, id), eq(attachments.companyId, me.companyId)));
     if (picture?.operatorCaseId) return sendCasePicture(reply, await personCasePicture(db, me, id));
-    const chatFile = await chatFileForPerson(db, me, id);
-    if (chatFile) return sendFile(db, reply, chatFile, true);
     const [found] = await db
       .select({ name: attachments.name, mediaType: attachments.mediaType, bytes: attachments.bytes, personId: attachments.personId, agent: agents, task: tasks, request: requests })
       .from(attachments)

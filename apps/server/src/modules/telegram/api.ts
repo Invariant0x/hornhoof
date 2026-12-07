@@ -43,18 +43,28 @@ export class TelegramError extends Error {
 
 type Answer = { ok?: boolean; result?: unknown; error_code?: number; description?: string; parameters?: { retry_after?: number } };
 
-async function postTelegram<T>(base: string, token: string, method: string, init: RequestInit): Promise<T> {
-  let res: Response;
+async function fetchTelegram(url: string, init: RequestInit): Promise<Response> {
   try {
-    res = await fetch(`${base}/bot${token}/${method}`, init);
+    return await fetch(url, init);
   } catch {
     throw new TelegramError(null, 'Telegram could not be reached.');
   }
+}
+
+function telegramErrorWords(res: Response, answer: Answer | null, token: string): string {
+  return (answer?.description ?? `Telegram answered ${res.status}.`).replaceAll(token, '[token]');
+}
+
+function throwTelegramAnswerError(res: Response, answer: Answer | null, token: string): never {
+  const code = answer?.error_code ?? res.status;
+  const retry = answer?.parameters?.retry_after ?? null;
+  throw new TelegramError(code, telegramErrorWords(res, answer, token), retry);
+}
+
+async function postTelegram<T>(base: string, token: string, method: string, init: RequestInit): Promise<T> {
+  const res = await fetchTelegram(`${base}/bot${token}/${method}`, init);
   const answer = (await res.json().catch(() => null)) as Answer | null;
-  if (!answer?.ok) {
-    const words = (answer?.description ?? `Telegram answered ${res.status}.`).replaceAll(token, '[token]');
-    throw new TelegramError(answer?.error_code ?? res.status, words, answer?.parameters?.retry_after ?? null);
-  }
+  if (!answer?.ok) throwTelegramAnswerError(res, answer, token);
   return answer.result as T;
 }
 
@@ -85,6 +95,21 @@ export const sendText = (base: string, token: string, chatId: number, text: stri
 export const TELEGRAM_SEND_FILE_BYTES = 50 * 1024 * 1024;
 export const TELEGRAM_CAPTION_MAX = 1024;
 
+function checkDocumentBytes(bytes: Buffer): void {
+  if (!bytes.length || bytes.length > TELEGRAM_SEND_FILE_BYTES) {
+    throw new TelegramError(400, 'Bad Request: file must be non-empty and up to 50 MB.');
+  }
+}
+
+function buildDocumentForm(chatId: number, doc: { bytes: Buffer; name: string; mediaType?: string }, caption?: string): FormData {
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('document', new Blob([new Uint8Array(doc.bytes)], { type: doc.mediaType ?? 'application/octet-stream' }), doc.name || 'file');
+  const trimmed = caption?.trim();
+  if (trimmed) form.append('caption', splitForTelegram(trimmed, TELEGRAM_CAPTION_MAX)[0]!);
+  return form;
+}
+
 export async function sendDocument(
   base: string,
   token: string,
@@ -93,14 +118,8 @@ export async function sendDocument(
   caption?: string,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  if (!doc.bytes.length || doc.bytes.length > TELEGRAM_SEND_FILE_BYTES) {
-    throw new TelegramError(400, 'Bad Request: file must be non-empty and up to 50 MB.');
-  }
-  const form = new FormData();
-  form.append('chat_id', String(chatId));
-  form.append('document', new Blob([new Uint8Array(doc.bytes)], { type: doc.mediaType ?? 'application/octet-stream' }), doc.name || 'file');
-  if (caption?.trim()) form.append('caption', splitForTelegram(caption.trim(), TELEGRAM_CAPTION_MAX)[0]!);
-  return postTelegram<unknown>(base, token, 'sendDocument', { method: 'POST', body: form, signal });
+  checkDocumentBytes(doc.bytes);
+  return postTelegram<unknown>(base, token, 'sendDocument', { method: 'POST', body: buildDocumentForm(chatId, doc, caption), signal });
 }
 
 /* The most one Telegram message holds. */

@@ -95,6 +95,7 @@ describe('1-click spreadsheet download in TaskFiles, AgentWindow chat, and Googl
           },
         },
       ],
+      'DELETE /api/google-sheets': [204],
     });
     const first = render(
       <LanguageProvider>
@@ -113,6 +114,15 @@ describe('1-click spreadsheet download in TaskFiles, AgentWindow chat, and Googl
       path: '/api/google-sheets',
       body: { credentials: '{"type":"service_account"}', shareEmail: 'ivan@acme.com' },
     });
+
+    /* Change settings -> Cancel and Disconnect -> Keep -> Disconnect -> Disconnect flows. */
+    await user.click(within(part).getByRole('button', { name: 'Change settings' }));
+    await user.click(within(part).getByRole('button', { name: 'Cancel' }));
+    await user.click(within(part).getByRole('button', { name: 'Disconnect' }));
+    await user.click(within(part).getByRole('button', { name: 'Keep' }));
+    await user.click(within(part).getByRole('button', { name: 'Disconnect' }));
+    await user.click(within(part).getByRole('button', { name: 'Disconnect' }));
+    expect(await within(part).findByRole('button', { name: 'Connect Google Sheets' })).toBeInTheDocument();
     first.unmount();
 
     localStorage.setItem('hh-lang', 'ru');

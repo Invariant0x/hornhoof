@@ -1734,7 +1734,7 @@ describe('identity, defaults and shared instruction delivery', () => {
     expect(skill!.description.ru.length).toBeGreaterThan(10);
     expect(skill!.body).toContain('hh-xlsx');
     expect(skill!.body).toContain('hh-attach');
-    expect(skill!.body).toContain('send_telegram_file');
+    expect(skill!.body).toContain('telegram_file');
     expect(skill!.body).toContain('create_google_sheet');
     expect(skill!.body).toMatch(/error/i);
     expect(skill!.body).toMatch(/no such capability|cannot generate files/i);

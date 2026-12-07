@@ -18,18 +18,26 @@ function readStdin() {
   });
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const built = existsSync('/app/apps/node/dist/spreadsheet.js')
+function resolveModulePath() {
+  return existsSync('/app/apps/node/dist/spreadsheet.js')
     ? '/app/apps/node/dist/spreadsheet.js'
     : join(__dirname, 'dist', 'spreadsheet.js');
-  const { runSpreadsheetCli } = await import(pathToFileURL(built).href);
-  const stdin = args[0] === '-' ? await readStdin() : undefined;
-  const { out } = await runSpreadsheetCli(args, stdin);
+}
+
+function stdinFor(firstArg) {
+  return firstArg === '-' ? readStdin() : Promise.resolve(undefined);
+}
+
+async function main(args = process.argv.slice(2)) {
+  const { runSpreadsheetCli } = await import(pathToFileURL(resolveModulePath()).href);
+  const { out } = await runSpreadsheetCli(args, await stdinFor(args[0]));
   process.stdout.write(`${out}\n`);
 }
 
-main().catch(err => {
-  process.stderr.write(`${err && err.message ? err.message : String(err)}\n`);
+function fail(err) {
+  process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
   process.exit(1);
-});
+}
+
+if (require.main === module) main().catch(fail);
+module.exports = { main, resolveModulePath };

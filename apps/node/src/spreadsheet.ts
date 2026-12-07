@@ -87,78 +87,112 @@ function isObjectRow(item: unknown): item is Record<string, unknown> {
   return Boolean(item) && typeof item === 'object' && !Array.isArray(item);
 }
 
+function toRowCells(row: unknown): SpreadsheetCell[] {
+  return Array.isArray(row) ? row.map(toCell) : [toCell(row)];
+}
+
+function normalizeHeaders(headers: unknown): string[] | undefined {
+  return Array.isArray(headers) ? headers.map(h => String(h ?? '')) : undefined;
+}
+
 function normalizeSheetEntry(entry: unknown): SpreadsheetSheet {
   if (!isObjectRow(entry) || !Array.isArray(entry.rows)) throw new Error('Each sheet needs a rows array.');
   const name = typeof entry.name === 'string' ? entry.name : undefined;
   const rows = entry.rows as unknown[];
-  if (rows.length > 0 && isObjectRow(rows[0])) return sheetFromObjects(rows as Record<string, unknown>[], name);
-  const headers = Array.isArray(entry.headers) ? entry.headers.map(h => String(h ?? '')) : undefined;
-  return {
-    ...(name ? { name } : {}),
-    ...(headers ? { headers } : {}),
-    rows: rows.map(r => (Array.isArray(r) ? r.map(toCell) : [toCell(r)])),
-  };
+  if (isObjectRow(rows[0])) return sheetFromObjects(rows as Record<string, unknown>[], name);
+  const headers = normalizeHeaders(entry.headers);
+  return { ...(name ? { name } : {}), ...(headers ? { headers } : {}), rows: rows.map(toRowCells) };
 }
 
-function parseJsonInput(parsed: unknown): SpreadsheetSheet[] {
-  if (Array.isArray(parsed)) {
-    if (parsed.length === 0) return [{ headers: [], rows: [] }];
-    if (isObjectRow(parsed[0])) return [sheetFromObjects(parsed as Record<string, unknown>[])];
-    return [{ rows: parsed.map(r => (Array.isArray(r) ? r.map(toCell) : [toCell(r)])) }];
+function parseJsonArray(items: unknown[]): SpreadsheetSheet[] {
+  if (!items.length) return [{ headers: [], rows: [] }];
+  if (isObjectRow(items[0])) return [sheetFromObjects(items as Record<string, unknown>[])];
+  return [{ rows: items.map(toRowCells) }];
+}
+
+function parseJsonObjectInput(obj: Record<string, unknown>): SpreadsheetSheet[] {
+  if (Array.isArray(obj.sheets)) {
+    if (!obj.sheets.length) throw new Error('Provide at least one sheet in sheets.');
+    return obj.sheets.map(normalizeSheetEntry);
   }
-  if (isObjectRow(parsed) && Array.isArray(parsed.sheets)) {
-    if (!parsed.sheets.length) throw new Error('Provide at least one sheet in sheets.');
-    return parsed.sheets.map(normalizeSheetEntry);
-  }
-  if (isObjectRow(parsed) && Array.isArray(parsed.rows)) return [normalizeSheetEntry(parsed)];
+  if (Array.isArray(obj.rows)) return [normalizeSheetEntry(obj)];
   throw new Error('JSON table input must be an array of objects, an array of rows, or { sheets: [...] }.');
 }
 
+function parseJsonInput(parsed: unknown): SpreadsheetSheet[] {
+  if (Array.isArray(parsed)) return parseJsonArray(parsed);
+  if (isObjectRow(parsed)) return parseJsonObjectInput(parsed);
+  throw new Error('JSON table input must be an array of objects, an array of rows, or { sheets: [...] }.');
+}
+
+type DelimitedState = { rows: string[][]; row: string[]; cell: string; quoted: boolean };
+
+function stepQuotedChar(state: DelimitedState, ch: string, next: string | undefined): number {
+  if (ch === '"' && next === '"') {
+    state.cell += '"';
+    return 2;
+  }
+  if (ch === '"') state.quoted = false;
+  else state.cell += ch;
+  return 1;
+}
+
+function stepNewlineChar(state: DelimitedState, ch: string, next: string | undefined): number {
+  state.row.push(state.cell);
+  state.rows.push(state.row);
+  state.row = [];
+  state.cell = '';
+  return ch === '\r' && next === '\n' ? 2 : 1;
+}
+
+function stepUnquotedChar(state: DelimitedState, ch: string, next: string | undefined, sep: ',' | '\t'): number {
+  if (ch === '"' && state.cell.length === 0) {
+    state.quoted = true;
+    return 1;
+  }
+  if (ch === sep) {
+    state.row.push(state.cell);
+    state.cell = '';
+    return 1;
+  }
+  if (ch === '\r' || ch === '\n') return stepNewlineChar(state, ch, next);
+  state.cell += ch;
+  return 1;
+}
+
 function parseDelimitedRows(raw: string, sep: ',' | '\t'): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let quoted = false;
-  for (let i = 0; i < raw.length; i++) {
+  const state: DelimitedState = { rows: [], row: [], cell: '', quoted: false };
+  let i = 0;
+  while (i < raw.length) {
     const ch = raw[i]!;
-    if (quoted) {
-      if (ch === '"' && raw[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (ch === '"') quoted = false;
-      else cell += ch;
-      continue;
-    }
-    if (ch === '"' && cell.length === 0) quoted = true;
-    else if (ch === sep) {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\r' || ch === '\n') {
-      if (ch === '\r' && raw[i + 1] === '\n') i++;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else cell += ch;
+    const next = raw[i + 1];
+    i += state.quoted ? stepQuotedChar(state, ch, next) : stepUnquotedChar(state, ch, next, sep);
   }
-  if (quoted || cell.length > 0 || row.length > 0) {
-    row.push(cell);
-    rows.push(row);
+  if (state.quoted || state.cell.length > 0 || state.row.length > 0) {
+    state.row.push(state.cell);
+    state.rows.push(state.row);
   }
-  return rows;
+  return state.rows;
+}
+
+function looksLikeJson(ext: string, trimmed: string): boolean {
+  if (ext === '.json') return true;
+  if (ext === '.csv' || ext === '.tsv') return false;
+  return trimmed.startsWith('[') || trimmed.startsWith('{');
+}
+
+function pickDelimiter(ext: string, text: string): ',' | '\t' {
+  if (ext === '.tsv') return '\t';
+  return !ext && text.includes('\t') && !text.includes(',') ? '\t' : ',';
 }
 
 export function parseTableInput(raw: string, sourceName = ''): SpreadsheetSheet[] {
   const text = raw.replace(/^\uFEFF/, '');
   const trimmed = text.trim();
   const ext = extname(sourceName).toLowerCase();
-  if (ext === '.json' || (ext !== '.csv' && ext !== '.tsv' && (trimmed.startsWith('[') || trimmed.startsWith('{')))) {
-    return parseJsonInput(JSON.parse(trimmed));
-  }
-  const sep: ',' | '\t' = ext === '.tsv' || (!ext && text.includes('\t') && !text.includes(',')) ? '\t' : ',';
-  const parsed = parseDelimitedRows(text, sep);
-  if (!parsed.length) return [{ headers: [], rows: [] }];
-  return [{ headers: parsed[0]!, rows: parsed.slice(1) }];
+  if (looksLikeJson(ext, trimmed)) return parseJsonInput(JSON.parse(trimmed));
+  const parsed = parseDelimitedRows(text, pickDelimiter(ext, text));
+  return parsed.length ? [{ headers: parsed[0]!, rows: parsed.slice(1) }] : [{ headers: [], rows: [] }];
 }
 
 function csvField(cell: SpreadsheetCell): string {
@@ -173,14 +207,20 @@ export function buildCsv(sheet: SpreadsheetSheet): string {
   return `${allRows.map(row => row.map(csvField).join(',')).join('\r\n')}\r\n`;
 }
 
-function renderCellXml(col: number, rowNumber: number, value: SpreadsheetCell, header: boolean): string {
-  if ((value === null || value === undefined || value === '') && !header) return '';
-  const ref = `${columnLetters(col)}${rowNumber}`;
-  const style = header ? ' s="1"' : '';
+function isEmptyBodyCell(value: SpreadsheetCell, header: boolean): boolean {
+  return !header && (value === null || value === undefined || value === '');
+}
+
+function renderCellBodyXml(ref: string, style: string, value: SpreadsheetCell): string {
   if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style} t="n"><v>${value}</v></c>`;
   if (typeof value === 'boolean') return `<c r="${ref}"${style} t="b"><v>${value ? 1 : 0}</v></c>`;
-  const text = cleanXmlText(value === null || value === undefined ? '' : String(value));
+  const text = cleanXmlText(value == null ? '' : String(value));
   return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`;
+}
+
+function renderCellXml(col: number, rowNumber: number, value: SpreadsheetCell, header: boolean): string {
+  if (isEmptyBodyCell(value, header)) return '';
+  return renderCellBodyXml(`${columnLetters(col)}${rowNumber}`, header ? ' s="1"' : '', value);
 }
 
 function renderWorksheetXml(sheet: SpreadsheetSheet): string {
@@ -331,13 +371,22 @@ export function buildXlsx(sheets: SpreadsheetSheet[]): Buffer {
   return packZip(entries);
 }
 
-export async function runSpreadsheetCli(args: string[], stdin?: string): Promise<{ out: string }> {
-  if (args.length !== 2 || !args[0] || !args[1]) throw new Error(USAGE);
+function parseCliPaths(args: string[]): { inArg: string; outPath: string; outExt: string } {
   const [inArg, outPath] = args;
+  if (args.length !== 2 || !inArg || !outPath) throw new Error(USAGE);
   const outExt = extname(outPath).toLowerCase();
   if (outExt !== '.xlsx' && outExt !== '.csv') throw new Error(`${USAGE} (output must end in .xlsx or .csv)`);
-  const raw = inArg === '-' ? (stdin ?? '') : readFileSync(inArg, 'utf8');
-  const sheets = parseTableInput(raw, inArg === '-' ? '' : inArg);
+  return { inArg, outPath, outExt };
+}
+
+function readCliRaw(inArg: string, stdin: string | undefined): { raw: string; source: string } {
+  return inArg === '-' ? { raw: stdin ?? '', source: '' } : { raw: readFileSync(inArg, 'utf8'), source: inArg };
+}
+
+export async function runSpreadsheetCli(args: string[], stdin?: string): Promise<{ out: string }> {
+  const { inArg, outPath, outExt } = parseCliPaths(args);
+  const { raw, source } = readCliRaw(inArg, stdin);
+  const sheets = parseTableInput(raw, source);
   if (outExt === '.csv') writeFileSync(outPath, buildCsv(sheets[0]!), 'utf8');
   else writeFileSync(outPath, buildXlsx(sheets));
   return { out: outPath };

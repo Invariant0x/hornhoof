@@ -23,9 +23,12 @@ const LONGEST_PAUSE_MS = 60_000;
 const OPEN = ['queued', 'running'] as const;
 
 const textOf = (data: unknown): string => (data && typeof data === 'object' && 'text' in data && typeof data.text === 'string' ? data.text : '');
+const isPictureEntry = (p: unknown): p is { id: string } =>
+  Boolean(p && typeof p === 'object' && 'id' in p && typeof p.id === 'string');
+
 const picturesOfEvent = (data: unknown): { id: string }[] => {
-  if (!data || typeof data !== 'object' || !('pictures' in data) || !Array.isArray(data.pictures)) return [];
-  return data.pictures.filter((p): p is { id: string } => Boolean(p && typeof p === 'object' && 'id' in p && typeof p.id === 'string'));
+  if (!data || typeof data !== 'object' || !('pictures' in data)) return [];
+  return Array.isArray(data.pictures) ? data.pictures.filter(isPictureEntry) : [];
 };
 /* A chat that blocked the bot, or that Telegram does not know, takes nothing from it any more. */
 const chatGone = (err: unknown) => err instanceof TelegramError && (err.code === 403 || err.code === 400);
@@ -175,37 +178,60 @@ class Listener {
     });
   }
 
+  private async sendOneEventFile(person: Person, row: ReplyRow, picId: string): Promise<boolean> {
+    if (wasTelegramFileSent(row.jobId, row.chatId, picId)) return true;
+    const file = await attachmentBytesForPerson(this.ctx.db, person, picId);
+    if (!file) return false;
+    await sendDocument(
+      this.ctx.config.telegramApiUrl,
+      this.token,
+      row.chatId,
+      { bytes: file.bytes, name: file.name, mediaType: file.mediaType },
+      undefined,
+      this.abort.signal,
+    );
+    markTelegramFileSent(row.jobId, row.chatId, picId);
+    return true;
+  }
+
   private async sendEventFiles(person: Person, row: ReplyRow, data: unknown): Promise<boolean> {
     let sent = false;
     for (const pic of picturesOfEvent(data)) {
-      if (wasTelegramFileSent(row.jobId, row.chatId, pic.id)) {
-        sent = true;
-        continue;
-      }
-      const file = await attachmentBytesForPerson(this.ctx.db, person, pic.id);
-      if (!file) continue;
-      await sendDocument(
-        this.ctx.config.telegramApiUrl,
-        this.token,
-        row.chatId,
-        { bytes: file.bytes, name: file.name, mediaType: file.mediaType },
-        undefined,
-        this.abort.signal,
-      );
-      markTelegramFileSent(row.jobId, row.chatId, pic.id);
-      sent = true;
+      if (await this.sendOneEventFile(person, row, pic.id)) sent = true;
     }
     return sent;
+  }
+
+  private async sendReplyStep(
+    person: Person,
+    row: ReplyRow,
+    words: { seq: number; data: unknown },
+    answered: boolean,
+  ): Promise<boolean | 'gone'> {
+    const text = textOf(words.data);
+    let fileSent = false;
+    try {
+      await this.say(row.chatId, text);
+      fileSent = await this.sendEventFiles(person, row, words.data);
+    } catch (err) {
+      if (!chatGone(err)) throw err;
+      await this.ctx.db.delete(telegramReplies).where(eq(telegramReplies.id, row.id));
+      return 'gone';
+    }
+    const nextAnswered = answered || Boolean(text.trim()) || fileSent;
+    await this.ctx.db.update(telegramReplies).set({ afterSeq: words.seq, answered: nextAnswered }).where(eq(telegramReplies.id, row.id));
+    return nextAnswered;
+  }
+
+  private async dropReply(rowId: string): Promise<void> {
+    this.ended.delete(rowId);
+    await this.ctx.db.delete(telegramReplies).where(eq(telegramReplies.id, rowId));
   }
 
   private async answerOne(row: ReplyRow, settling: boolean): Promise<void> {
     const { db } = this.ctx;
     const person = await authorizedRecipient(db, this.bot, row.chatId);
-    if (!person) {
-      this.ended.delete(row.id);
-      await db.delete(telegramReplies).where(eq(telegramReplies.id, row.id));
-      return;
-    }
+    if (!person) return this.dropReply(row.id);
     /* Whether the turn is over is read before its words, so none it said before its end is missed. */
     const [job] = await db.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, row.jobId));
     const over = !job || !(OPEN as readonly string[]).includes(job.status);
@@ -216,18 +242,9 @@ class Listener {
       .orderBy(asc(agentEvents.seq));
     let answered = row.answered;
     for (const words of said) {
-      const text = textOf(words.data);
-      let fileSent = false;
-      try {
-        await this.say(row.chatId, text);
-        fileSent = await this.sendEventFiles(person, row, words.data);
-      } catch (err) {
-        if (!chatGone(err)) throw err;
-        await db.delete(telegramReplies).where(eq(telegramReplies.id, row.id));
-        return;
-      }
-      if (text.trim() || fileSent) answered = true;
-      await db.update(telegramReplies).set({ afterSeq: words.seq, answered }).where(eq(telegramReplies.id, row.id));
+      const outcome = await this.sendReplyStep(person, row, words, answered);
+      if (outcome === 'gone') return;
+      answered = outcome;
     }
     if (!over) return;
     const next = await turnGoingOn(this.ctx, row.jobId);

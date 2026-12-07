@@ -840,18 +840,20 @@ class Guard {
     return this.files.read(absolute, COMMAND_LIMITS.fileBytes);
   }
 
-  /* Whether this word is one regular file in the workspace, tracked or just written. */
-  async regularFile(word: Word, place: Place): Promise<boolean> {
+  private async regularKind(word: Word, place: Place, kind: 'file' | 'directory'): Promise<boolean> {
     if (unknownPath(word, place) || GLOB_LETTERS.test(word.text)) return false;
     const absolute = resolve(place.cwd!, word.text);
-    return (await this.inside(absolute)) && (await this.files.lstat(absolute)) === 'file';
+    return (await this.inside(absolute)) && (await this.files.lstat(absolute)) === kind;
+  }
+
+  /* Whether this word is one regular file in the workspace, tracked or just written. */
+  regularFile(word: Word, place: Place): Promise<boolean> {
+    return this.regularKind(word, place, 'file');
   }
 
   /* Whether this word is one folder in the workspace. */
-  async regularFolder(word: Word, place: Place): Promise<boolean> {
-    if (unknownPath(word, place) || GLOB_LETTERS.test(word.text)) return false;
-    const absolute = resolve(place.cwd!, word.text);
-    return (await this.inside(absolute)) && (await this.files.lstat(absolute)) === 'directory';
+  regularFolder(word: Word, place: Place): Promise<boolean> {
+    return this.regularKind(word, place, 'directory');
   }
 
   /* An executable the workspace has installed, for npx and its like to find without fetching one. */

@@ -11,22 +11,70 @@ const { basename } = require('node:path');
 const USAGE =
   'Usage: hh-attach FILE... (PNG, JPEG or WebP, up to 3 MB each), hh-attach --task 12 FILE..., hh-attach --chat FILE..., or hh-attach --task 12 --chat FILE... (any file, up to 50 MB each)';
 
+function isFlagOption(val) {
+  return val ? val.startsWith('--') : true;
+}
+
+function takeTaskOption(args, state) {
+  state.task = args[state.i + 1];
+  state.bad = isFlagOption(state.task);
+  state.i += 2;
+  return !state.bad;
+}
+
+function takeChatOption(state) {
+  state.chat = true;
+  state.i += 1;
+  return true;
+}
+
+function stepTaskIfMatch(args, state) {
+  return args[state.i] === '--task' ? takeTaskOption(args, state) : false;
+}
+
+function stepArg(args, state) {
+  return args[state.i] === '--chat' ? takeChatOption(state) : stepTaskIfMatch(args, state);
+}
+
+function stepWhileInBounds(args, state) {
+  return state.i < args.length ? stepArg(args, state) : false;
+}
+
+function sliceFiles(args, state) {
+  return state.bad ? [] : args.slice(state.i);
+}
+
+function finishParsedArgs(args, state) {
+  const files = sliceFiles(args, state);
+  return files.length ? { task: state.task, chat: state.chat, files } : null;
+}
+
 function parseArgs(args) {
-  let task;
-  let chat = false;
-  let i = 0;
-  while (i < args.length) {
-    if (args[i] === '--task') {
-      task = args[i + 1];
-      if (!task || task.startsWith('--')) return null;
-      i += 2;
-    } else if (args[i] === '--chat') {
-      chat = true;
-      i += 1;
-    } else break;
+  const state = { task: undefined, chat: false, i: 0, bad: false };
+  while (stepWhileInBounds(args, state)) {
+    /* advance options */
   }
-  const files = args.slice(i);
-  return files.length ? { task, chat, files } : null;
+  return finishParsedArgs(args, state);
+}
+
+function setTaskParam(query, task) {
+  if (task) query.set('task', task.replace(/^#/, ''));
+}
+
+function setChatParam(query, chat) {
+  if (chat) query.set('chat', '1');
+}
+
+function setNameIfNeeded(query, file) {
+  if (query.size) query.set('name', basename(file));
+}
+
+function attachQuery(task, chat, file) {
+  const query = new URLSearchParams();
+  setTaskParam(query, task);
+  setChatParam(query, chat);
+  setNameIfNeeded(query, file);
+  return query;
 }
 
 async function main() {
@@ -43,10 +91,7 @@ async function main() {
     } catch {
       throw new Error(`Cannot read ${file}.`);
     }
-    const query = new URLSearchParams();
-    if (task) query.set('task', task.replace(/^#/, ''));
-    if (chat) query.set('chat', '1');
-    if (task || chat) query.set('name', basename(file));
+    const query = attachQuery(task, chat, file);
     const to = query.size ? `${url}?${query}` : url;
     const res = await fetch(to, { method: 'POST', headers: { authorization: `Bearer ${pass}`, 'content-type': 'application/octet-stream' }, body: bytes });
     const body = await res.json().catch(() => ({}));
@@ -55,7 +100,10 @@ async function main() {
   }
 }
 
-main().catch(err => {
-  process.stderr.write(`${err.message}\n`);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    process.stderr.write(`${err.message}\n`);
+    process.exit(1);
+  });
+}
+module.exports = { parseArgs, attachQuery, main };

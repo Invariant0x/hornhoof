@@ -7,9 +7,20 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { createRequire } from 'node:module';
 import { listenIn } from '../../../test-support/ports.mjs';
 import { classifyAgentCommand } from '../src/command-guard.js';
-import { buildCsv, buildXlsx, parseTableInput } from '../src/spreadsheet.js';
+import { buildCsv, buildXlsx, parseTableInput, runSpreadsheetCli } from '../src/spreadsheet.js';
+
+const requireCjs = createRequire(import.meta.url);
+const hhAttach = requireCjs('../hh-attach.cjs') as {
+  parseArgs: (args: string[]) => { task?: string; chat: boolean; files: string[] } | null;
+  attachQuery: (task: string | undefined, chat: boolean, file: string) => URLSearchParams;
+};
+const hhXlsx = requireCjs('../hh-xlsx.cjs') as {
+  main: (args?: string[]) => Promise<void>;
+  resolveModulePath: () => string;
+};
 
 const XLSX_SCRIPT = fileURLToPath(new URL('../hh-xlsx.cjs', import.meta.url));
 const ATTACH_SCRIPT = fileURLToPath(new URL('../hh-attach.cjs', import.meta.url));
@@ -122,13 +133,43 @@ describe('built-in spreadsheet builder and hh-xlsx', () => {
     expect(sheet1).toContain('=HYPERLINK(&quot;http://evil&quot;,&quot;click&quot;)');
   });
 
-  it('builds RFC 4180 UTF-8 CSV and parses JSON arrays of objects, JSON rows and CSV/TSV text', () => {
+  it('builds RFC 4180 UTF-8 CSV and parses JSON arrays of objects, JSON rows and CSV/TSV text', async () => {
     const fromObjects = parseTableInput(JSON.stringify([{ Name: 'Alice, Inc.', Note: 'Line 1\n"Line 2"', Score: 19 }]));
     const csv = buildCsv(fromObjects[0]!);
     expect(csv).toBe('Name,Note,Score\r\n"Alice, Inc.","Line 1\n""Line 2""",19\r\n');
     const roundTrip = parseTableInput(csv, 'contacts.csv');
     expect(roundTrip[0]!.headers).toEqual(['Name', 'Note', 'Score']);
     expect(roundTrip[0]!.rows).toEqual([['Alice, Inc.', 'Line 1\n"Line 2"', '19']]);
+
+    /* Array-of-rows JSON, single-sheet object JSON, TSV text, empty input, and CLI helper branches. */
+    expect(parseTableInput('[]')[0]).toEqual({ headers: [], rows: [] });
+    expect(parseTableInput('[["A",1],["B",2]]')[0]!.rows).toEqual([['A', 1], ['B', 2]]);
+    expect(parseTableInput(JSON.stringify({ name: 'One', headers: ['Col'], rows: [['Val']] }))[0]).toEqual({
+      name: 'One',
+      headers: ['Col'],
+      rows: [['Val']],
+    });
+    expect(parseTableInput('H1\tH2\nV1\tV2\n', 'table.tsv')[0]).toEqual({ headers: ['H1', 'H2'], rows: [['V1', 'V2']] });
+    expect(parseTableInput('', 'empty.csv')[0]).toEqual({ headers: [], rows: [] });
+    expect(buildCsv({ rows: [] })).toBe('');
+    expect(() => parseTableInput('123', 'bad.json')).toThrow(/JSON table input/);
+    expect(() => parseTableInput('{"sheets":[]}')).toThrow(/at least one sheet/);
+
+    const dir = tempDir('hh-cli-direct-');
+    const directXlsx = join(dir, 'direct.xlsx');
+    const directCsv = join(dir, 'direct.csv');
+    await runSpreadsheetCli(['-', directXlsx], '[{"A":"1"}]');
+    await runSpreadsheetCli(['-', directCsv], '[{"A":"1"}]');
+    expect(readFileSync(directCsv, 'utf8')).toBe('A\r\n1\r\n');
+    await expect(runSpreadsheetCli(['-'])).rejects.toThrow(/Usage: hh-xlsx/);
+    await expect(runSpreadsheetCli(['-', join(dir, 'bad.txt')], '[]')).rejects.toThrow(/output must end/);
+
+    expect(hhAttach.parseArgs(['--chat', 'a.xlsx'])).toEqual({ task: undefined, chat: true, files: ['a.xlsx'] });
+    expect(hhAttach.parseArgs(['--task', '#12', '--chat', 'a.xlsx'])).toEqual({ task: '#12', chat: true, files: ['a.xlsx'] });
+    expect(hhAttach.parseArgs(['--task'])).toBeNull();
+    expect(hhAttach.parseArgs([])).toBeNull();
+    expect(hhAttach.attachQuery('#12', true, '/tmp/a.xlsx').toString()).toBe('task=12&chat=1&name=a.xlsx');
+    expect(hhXlsx.resolveModulePath()).toContain('spreadsheet.js');
   });
 
   it('runs hh-xlsx from CLI files and stdin, is installed in the node image and allowed by command-guard', async () => {

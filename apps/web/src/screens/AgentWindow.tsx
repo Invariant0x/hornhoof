@@ -282,6 +282,11 @@ function StateNotes({ state, ready, sub }: { state: OrchestratorState; ready: bo
   );
 }
 
+function AgentText({ data }: { data: unknown }) {
+  const value = field(data, 'text');
+  return value ? <Markdown text={value} /> : null;
+}
+
 export function AgentWindow({ me, org, agentId, staff = null, onClose, place, requests = [], onRequestsChanged = () => {} }: Props) {
   const t = useT();
   const { language } = useLanguage();
@@ -631,7 +636,7 @@ export function AgentWindow({ me, org, agentId, staff = null, onClose, place, re
       case 'text':
         return (
           <ChatEntry side="agent" who={agentName} at={e.at}>
-            {field(e.data, 'text') ? <Markdown text={field(e.data, 'text')} /> : null}
+            <AgentText data={e.data} />
             <SentPictures data={e.data} />
           </ChatEntry>
         );

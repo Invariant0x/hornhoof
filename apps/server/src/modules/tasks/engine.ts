@@ -1273,6 +1273,24 @@ export type Answer = { answer?: string; approve?: boolean; retry?: boolean; pick
 const sentByAgent = (picture: { companyId: string; agentId: string | null; personId: string | null }, companyId: string, agentId: string): boolean =>
   picture.companyId === companyId && picture.agentId === agentId && !picture.personId;
 
+function assertNotStoredFile(id: string, found: { taskId: string | null; name: string | null }): void {
+  if (found.taskId) throw refuse(400, 'task_invalid', `${id} is a file on a task, not a picture. Send the picture with hh-attach FILE, without --task.`);
+  if (found.name !== null) throw refuse(400, 'task_invalid', `${id} is a chat file, not a picture. Send the picture with hh-attach FILE, without --chat.`);
+}
+
+function assertPictureRow(
+  id: string,
+  found: { companyId: string; agentId: string; personId: string | null; requestId: string | null; taskId: string | null; name: string | null } | undefined,
+  companyId: string,
+  agentId: string,
+): void {
+  if (!found || !sentByAgent(found, companyId, agentId)) {
+    throw refuse(400, 'task_invalid', `${id} is not a picture you sent. Send it with hh-attach and use the id it prints.`);
+  }
+  assertNotStoredFile(id, found);
+  if (found.requestId) throw refuse(400, 'task_invalid', `${id} is shown in another request already. Send it again with hh-attach.`);
+}
+
 /* Pictures are the agent's own, from hh-attach, each shown once. A file put on a task is no picture, whatever it holds, and
    one a person sent the agent stays in that conversation. */
 async function checkPictures(db: Db, companyId: string, agentId: string, ids: string[]): Promise<void> {
@@ -1282,13 +1300,7 @@ async function checkPictures(db: Db, companyId: string, agentId: string, ids: st
     .select({ id: attachments.id, companyId: attachments.companyId, agentId: attachments.agentId, personId: attachments.personId, requestId: attachments.requestId, taskId: attachments.taskId, name: attachments.name })
     .from(attachments)
     .where(and(inArray(attachments.id, ids), isNull(attachments.operatorCaseId)));
-  for (const id of ids) {
-    const found = rows.find(r => r.id === id);
-    if (!found || !sentByAgent(found, companyId, agentId)) throw refuse(400, 'task_invalid', `${id} is not a picture you sent. Send it with hh-attach and use the id it prints.`);
-    if (found.taskId) throw refuse(400, 'task_invalid', `${id} is a file on a task, not a picture. Send the picture with hh-attach FILE, without --task.`);
-    if (found.name !== null) throw refuse(400, 'task_invalid', `${id} is a chat file, not a picture. Send the picture with hh-attach FILE, without --chat.`);
-    if (found.requestId) throw refuse(400, 'task_invalid', `${id} is shown in another request already. Send it again with hh-attach.`);
-  }
+  for (const id of ids) assertPictureRow(id, rows.find(r => r.id === id), companyId, agentId);
 }
 
 /* What a request is, for whom may take it. */

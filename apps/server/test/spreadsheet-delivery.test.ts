@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { HIDDEN } from '../src/db/agent-sql.js';
 import { agentEvents, agents, companies, departments, jobs, people, personAccess, subscriptions, telegramReplies } from '../src/db/schema.js';
 import { hashToken } from '../src/crypto/tokens.js';
+import { checkShareEmail, createOnGoogleSheets, parseGoogleCredentials } from '../src/modules/google/sheets.js';
 import { ask, createTask } from '../src/modules/tasks/engine.js';
 import { sendDocument, TelegramError } from '../src/modules/telegram/api.js';
 import { listenAt } from '../../../test-support/ports.mjs';
@@ -38,6 +39,10 @@ async function fakeGoogle() {
     const grantType = params.get('grant_type') ?? '';
     const assertion = params.get('assertion') ?? '';
     tokenCalls.push({ assertion, grantType });
+    if (grantType === 'refresh_token') {
+      if (params.get('refresh_token') !== 'rt-valid-5678') return reply.code(400).send({ error: 'invalid_grant' });
+      return { access_token: 'ya29.fake-google-token-secret', expires_in: 3600, token_type: 'Bearer' };
+    }
     const parts = assertion.split('.');
     if (parts.length !== 3) return reply.code(400).send({ error: 'invalid_grant' });
     const verify = createVerify('RSA-SHA256');
@@ -323,7 +328,7 @@ describe('1b. Telegram sendDocument delivery and recipient access boundaries', (
     expect(c.tg.sent.filter(s => s.chat_id === MKT_TG.id)).toHaveLength(0);
   });
 
-  it('lets a Marketing worker without its own bot send a task .xlsx via send_telegram_file only to people allowed to see it', async () => {
+  it('lets a Marketing worker without its own bot send a task .xlsx via telegram_file only to people allowed to see it', async () => {
     const c = await marketingCompany();
     const { token } = await c.startTurn(c.mktSeo.id);
     const up = await c.app.inject({
@@ -335,9 +340,9 @@ describe('1b. Telegram sendDocument delivery and recipient access boundaries', (
     const attachmentId = up.json().id as string;
     const client = await mcp(c.app, token);
 
-    /* Authorized CEO receives the file via the Marketing department bot. */
+    /* Authorized CEO receives the file via the Marketing department bot (by UUID and by name). */
     const sentOk = (await client.callTool({
-      name: 'send_telegram_file',
+      name: 'telegram_file',
       arguments: { person: c.ceo.id, attachment: attachmentId, caption: 'Контакты партнеров' },
     })) as ToolReply;
     expect(sentOk.isError).toBeFalsy();
@@ -348,13 +353,27 @@ describe('1b. Telegram sendDocument delivery and recipient access boundaries', (
       caption: 'Контакты партнеров',
     });
 
+    const sentByName = (await client.callTool({
+      name: 'telegram_file',
+      arguments: { person: 'Luiza', attachment: attachmentId },
+    })) as ToolReply;
+    expect(sentByName.isError).toBeFalsy();
+    expect(c.tg.sentDocuments).toHaveLength(2);
+
+    /* Missing recipient or disconnected Telegram returns clear error. */
+    const unknownPerson = (await client.callTool({
+      name: 'telegram_file',
+      arguments: { person: 'Nobody', attachment: attachmentId },
+    })) as ToolReply;
+    expect(unknownPerson.isError).toBe(true);
+
     /* Unauthorized Sales-only Sam is refused and receives zero Telegram documents. */
     const refused = (await client.callTool({
-      name: 'send_telegram_file',
+      name: 'telegram_file',
       arguments: { person: c.sam.id, attachment: attachmentId },
     })) as ToolReply;
     expect(refused.isError).toBe(true);
-    expect(c.tg.sentDocuments).toHaveLength(1);
+    expect(c.tg.sentDocuments).toHaveLength(2);
   });
 });
 
@@ -463,5 +482,40 @@ describe('1c. Google Sheets integration and clear .xlsx fallback when Google is 
     /* Deleting disconnects Google Sheets. */
     expect((await c.app.inject({ method: 'DELETE', url: '/api/google-sheets', ...as(c.ceoSession) })).statusCode).toBe(204);
     expect((await c.app.inject({ url: '/api/google-sheets', ...as(c.ceoSession) })).json()).toEqual({ google: null });
+  });
+
+  it('validates OAuth and service-account JSON keys, shareEmail, and Google API errors cleanly', async () => {
+    const google = await fakeGoogle();
+    expect(checkShareEmail('  team@acme.test  ')).toBe('team@acme.test');
+    expect(checkShareEmail('   ')).toBeNull();
+    expect(() => checkShareEmail('not-an-email')).toThrow();
+
+    const oauth = parseGoogleCredentials(
+      JSON.stringify({
+        account: 'ops@acme.test',
+        client_id: 'cid-1',
+        client_secret: 'csec-1',
+        refresh_token: 'rt-valid-5678',
+      }),
+    );
+    expect(oauth.account).toBe('ops@acme.test');
+    expect(oauth.keyLast4).toBe('5678');
+    expect(() => parseGoogleCredentials('not-json')).toThrow();
+    expect(() => parseGoogleCredentials('[]')).toThrow();
+    expect(() => parseGoogleCredentials('{"type":"service_account","client_email":"a@b.co","private_key":"bad"}')).toThrow();
+    expect(() => parseGoogleCredentials('{"client_id":"only"}')).toThrow();
+
+    const create = createOnGoogleSheets(`${google.base}/token`, google.base, google.base);
+    const ok = await create(
+      { ...oauth.secret, shareEmail: null },
+      { title: 'OAuth Sheet', sheets: [{ rows: [[true, null, 'hello']] }] },
+    );
+    expect(ok).toEqual({ spreadsheetId: 'sheet-1', url: 'https://docs.google.com/spreadsheets/d/sheet-1/edit' });
+
+    const badToken = await create(
+      { kind: 'oauth', account: 'ops', clientId: 'c', clientSecret: 's', refreshToken: 'bad', shareEmail: null },
+      { title: 'Fail', sheets: [{ rows: [['x']] }] },
+    );
+    expect('problem' in badToken && badToken.problem).toContain('Google token exchange answered 400');
   });
 });

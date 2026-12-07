@@ -26,37 +26,49 @@ export function checkShareEmail(raw: string | null | undefined): string | null {
   return trimmed;
 }
 
-function parseServiceAccount(obj: Record<string, unknown>): { secret: StoredGoogleSecret; account: string; keyLast4: string } {
-  const clientEmail = typeof obj.client_email === 'string' ? obj.client_email.trim() : '';
-  const privateKey = typeof obj.private_key === 'string' ? obj.private_key.trim() : '';
-  if (!EMAIL.test(clientEmail) || !privateKey) {
-    throw invalidGoogle('Service account JSON must contain client_email and private_key.');
-  }
+const strField = (obj: Record<string, unknown>, key: string): string => (typeof obj[key] === 'string' ? obj[key].trim() : '');
+
+function verifyPemKey(privateKey: string): void {
   try {
     createPrivateKey(privateKey);
   } catch {
     throw invalidGoogle('The private_key in the Google service account JSON could not be read.');
   }
-  const keyId = typeof obj.private_key_id === 'string' ? obj.private_key_id.trim() : '';
+}
+
+function serviceAccountLast4(obj: Record<string, unknown>, privateKey: string): string {
+  const keyId = strField(obj, 'private_key_id');
   const fallback = privateKey.replace(/-----[^-]+-----/g, '').replace(/[^A-Za-z0-9]/g, '');
-  const keyLast4 = (keyId.length >= 4 ? keyId.slice(-4) : fallback.slice(-4)) || '0000';
-  return { secret: { kind: 'service_account', clientEmail, privateKey }, account: clientEmail, keyLast4 };
+  return (keyId.length >= 4 ? keyId.slice(-4) : fallback.slice(-4)) || '0000';
+}
+
+function parseServiceAccount(obj: Record<string, unknown>): { secret: StoredGoogleSecret; account: string; keyLast4: string } {
+  const clientEmail = strField(obj, 'client_email');
+  const privateKey = strField(obj, 'private_key');
+  if (!EMAIL.test(clientEmail) || !privateKey) {
+    throw invalidGoogle('Service account JSON must contain client_email and private_key.');
+  }
+  verifyPemKey(privateKey);
+  return {
+    secret: { kind: 'service_account', clientEmail, privateKey },
+    account: clientEmail,
+    keyLast4: serviceAccountLast4(obj, privateKey),
+  };
 }
 
 function parseOauth(obj: Record<string, unknown>): { secret: StoredGoogleSecret; account: string; keyLast4: string } {
-  const clientId = typeof obj.client_id === 'string' ? obj.client_id.trim() : '';
-  const clientSecret = typeof obj.client_secret === 'string' ? obj.client_secret.trim() : '';
-  const refreshToken = typeof obj.refresh_token === 'string' ? obj.refresh_token.trim() : '';
+  const clientId = strField(obj, 'client_id');
+  const clientSecret = strField(obj, 'client_secret');
+  const refreshToken = strField(obj, 'refresh_token');
   if (!clientId || !clientSecret || !refreshToken) {
     throw invalidGoogle('Paste a Google service account JSON or OAuth JSON with client_id, client_secret and refresh_token.');
   }
-  const rawAccount = typeof obj.account === 'string' ? obj.account.trim() : '';
-  const account = (rawAccount || clientId).slice(0, 120);
+  const account = (strField(obj, 'account') || clientId).slice(0, 120);
   const keyLast4 = refreshToken.slice(-4).padStart(4, '0');
   return { secret: { kind: 'oauth', account, clientId, clientSecret, refreshToken }, account, keyLast4 };
 }
 
-export function parseGoogleCredentials(raw: string): { secret: StoredGoogleSecret; account: string; keyLast4: string } {
+function parseJsonObject(raw: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -66,9 +78,16 @@ export function parseGoogleCredentials(raw: string): { secret: StoredGoogleSecre
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw invalidGoogle('Google credentials must be a JSON object.');
   }
-  const obj = parsed as Record<string, unknown>;
-  if (obj.type === 'service_account' || ('client_email' in obj && 'private_key' in obj)) return parseServiceAccount(obj);
-  return parseOauth(obj);
+  return parsed as Record<string, unknown>;
+}
+
+function isServiceAccountObject(obj: Record<string, unknown>): boolean {
+  return obj.type === 'service_account' || ('client_email' in obj && 'private_key' in obj);
+}
+
+export function parseGoogleCredentials(raw: string): { secret: StoredGoogleSecret; account: string; keyLast4: string } {
+  const obj = parseJsonObject(raw);
+  return isServiceAccountObject(obj) ? parseServiceAccount(obj) : parseOauth(obj);
 }
 
 function signServiceAccountAssertion(clientEmail: string, privateKey: string, tokenUrl: string): string {
@@ -83,40 +102,45 @@ function signServiceAccountAssertion(clientEmail: string, privateKey: string, to
   return `${header}.${payload}.${sign.sign(privateKey).toString('base64url')}`;
 }
 
+function tokenFormBody(key: GoogleKey, tokenUrl: string): URLSearchParams {
+  if (key.kind === 'service_account') {
+    return new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: signServiceAccountAssertion(key.clientEmail, key.privateKey, tokenUrl),
+    });
+  }
+  return new URLSearchParams({
+    grant_type: 'refresh_token',
+    client_id: key.clientId,
+    client_secret: key.clientSecret,
+    refresh_token: key.refreshToken,
+  });
+}
+
 async function fetchAccessToken(tokenUrl: string, key: GoogleKey, signal: AbortSignal): Promise<string> {
-  const body =
-    key.kind === 'service_account'
-      ? new URLSearchParams({
-          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-          assertion: signServiceAccountAssertion(key.clientEmail, key.privateKey, tokenUrl),
-        })
-      : new URLSearchParams({
-          grant_type: 'refresh_token',
-          client_id: key.clientId,
-          client_secret: key.clientSecret,
-          refresh_token: key.refreshToken,
-        });
   const res = await fetch(tokenUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
+    body: tokenFormBody(key, tokenUrl).toString(),
     redirect: 'manual',
     signal,
   });
   const data = (await res.json().catch(() => null)) as { access_token?: string; error?: string } | null;
   if (!res.ok || !data?.access_token) {
-    throw new Error(`Google token exchange answered ${res.status}${data?.error ? ` (${data.error})` : ''}.`);
+    const detail = data?.error ? ` (${data.error})` : '';
+    throw new Error(`Google token exchange answered ${res.status}${detail}.`);
   }
   return data.access_token;
 }
 
+function googleCellValue(value: SheetCell) {
+  if (typeof value === 'number' && Number.isFinite(value)) return { numberValue: value };
+  if (typeof value === 'boolean') return { boolValue: value };
+  return { stringValue: value == null ? '' : String(value) };
+}
+
 function googleCell(value: SheetCell, bold = false) {
-  const userEnteredValue =
-    typeof value === 'number' && Number.isFinite(value)
-      ? { numberValue: value }
-      : typeof value === 'boolean'
-        ? { boolValue: value }
-        : { stringValue: value == null ? '' : String(value) };
+  const userEnteredValue = googleCellValue(value);
   return bold ? { userEnteredValue, userEnteredFormat: { textFormat: { bold: true } } } : { userEnteredValue };
 }
 
@@ -129,42 +153,62 @@ function buildSheetPayload(spec: SheetSpec, index: number) {
   return { properties: { title }, data: [{ startRow: 0, startColumn: 0, rowData }] };
 }
 
+async function postSpreadsheet(
+  sheetsUrl: string,
+  authHeaders: Record<string, string>,
+  input: { title: string; sheets: SheetSpec[] },
+  signal: AbortSignal,
+): Promise<{ spreadsheetId: string; spreadsheetUrl?: string } | { problem: string }> {
+  const res = await fetch(`${sheetsUrl}/v4/spreadsheets`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      properties: { title: input.title.trim().slice(0, 200) },
+      sheets: input.sheets.map(buildSheetPayload),
+    }),
+    redirect: 'manual',
+    signal,
+  });
+  const created = (await res.json().catch(() => null)) as { spreadsheetId?: string; spreadsheetUrl?: string } | null;
+  if (!res.ok || !created?.spreadsheetId) {
+    return { problem: `Google Sheets answered ${res.status} when creating the spreadsheet.` };
+  }
+  return { spreadsheetId: created.spreadsheetId, spreadsheetUrl: created.spreadsheetUrl };
+}
+
+async function shareSpreadsheet(
+  driveUrl: string,
+  authHeaders: Record<string, string>,
+  id: string,
+  shareEmail: string | null,
+  signal: AbortSignal,
+): Promise<string | null> {
+  if (!shareEmail) return null;
+  const shareRes = await fetch(`${driveUrl}/drive/v3/files/${encodeURIComponent(id)}/permissions`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ type: 'user', role: 'writer', emailAddress: shareEmail }),
+    redirect: 'manual',
+    signal,
+  });
+  return shareRes.ok ? null : `Google Drive answered ${shareRes.status} when sharing the spreadsheet.`;
+}
+
+function spreadsheetLink(id: string, rawUrl?: string): string {
+  return rawUrl?.startsWith('https://docs.google.com/') ? rawUrl : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`;
+}
+
 export function createOnGoogleSheets(tokenUrl: string, sheetsUrl: string, driveUrl: string, timeoutMs = 30_000): SpreadsheetCreator {
   return async (key, input) => {
     const signal = AbortSignal.timeout(timeoutMs);
     try {
       const accessToken = await fetchAccessToken(tokenUrl, key, signal);
       const authHeaders = { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' };
-      const res = await fetch(`${sheetsUrl}/v4/spreadsheets`, {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({
-          properties: { title: input.title.trim().slice(0, 200) },
-          sheets: input.sheets.map(buildSheetPayload),
-        }),
-        redirect: 'manual',
-        signal,
-      });
-      const created = (await res.json().catch(() => null)) as { spreadsheetId?: string; spreadsheetUrl?: string } | null;
-      if (!res.ok || !created?.spreadsheetId) {
-        return { problem: `Google Sheets answered ${res.status} when creating the spreadsheet.` };
-      }
-      const id = created.spreadsheetId;
-      if (key.shareEmail) {
-        const shareRes = await fetch(`${driveUrl}/drive/v3/files/${encodeURIComponent(id)}/permissions`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({ type: 'user', role: 'writer', emailAddress: key.shareEmail }),
-          redirect: 'manual',
-          signal,
-        });
-        if (!shareRes.ok) return { problem: `Google Drive answered ${shareRes.status} when sharing the spreadsheet.` };
-      }
-      const url =
-        created.spreadsheetUrl && created.spreadsheetUrl.startsWith('https://docs.google.com/')
-          ? created.spreadsheetUrl
-          : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`;
-      return { spreadsheetId: id, url };
+      const created = await postSpreadsheet(sheetsUrl, authHeaders, input, signal);
+      if ('problem' in created) return created;
+      const shareError = await shareSpreadsheet(driveUrl, authHeaders, created.spreadsheetId, key.shareEmail, signal);
+      if (shareError) return { problem: shareError };
+      return { spreadsheetId: created.spreadsheetId, url: spreadsheetLink(created.spreadsheetId, created.spreadsheetUrl) };
     } catch (err) {
       return { problem: err instanceof Error ? err.message : 'Google Sheets could not be reached.' };
     }
