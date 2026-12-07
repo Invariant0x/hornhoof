@@ -1581,7 +1581,8 @@ host_disk_folder() {
 updater_measures() {
   local mounts
   mounts=$("${DOCKER[@]}" inspect --format '{{range .Mounts}}{{if and (eq .Type "bind") (not .RW)}}{{println .Destination}}{{end}}{{end}}' "$1" 2> /dev/null) || return 0
-  printf '%s\n' "$mounts" | grep -q '/host-disk$'
+  case "$mounts"$'\n' in *$'/host-disk\n'*) return 0 ;; esac
+  return 1
 }
 
 # updater_idle <id>: whether docker top shows no installer in that updater, which runs one while it replaces a node. A docker

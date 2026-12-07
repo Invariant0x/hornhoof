@@ -193,7 +193,8 @@ describe('install.sh and an updater of the nodes from before it measured the com
     const home = machine();
     const kept = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: join(home, 'host-disk') }, home);
     expect(kept.code).toBe(0);
-    expect(kept.calls.some(c => c.startsWith('docker top') || c.startsWith('docker stop') || c.includes('--entrypoint true'))).toBe(false);
+    /* Each node this join starts gets a docker stop first, as any start of a node does; the updater gets none. */
+    expect(kept.calls.some(c => c.startsWith('docker top') || c === STOP || c.includes('--entrypoint true'))).toBe(false);
     expect(starts(kept.calls)).toEqual([]);
     expect(kept.out).not.toContain(LATER);
     const replaced = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: '/etc/hornhoof' });
@@ -251,9 +252,10 @@ describe('install.sh a server serves, for the updater of the nodes', () => {
   }
 
   it('names the updater image of its build by digest, so a computer that joins starts that updater', async () => {
-    const r = install({ script: await fromServer({ HORNHOOF_HOST_ID: ELSEWHERE }), env: { HORNHOOF_HOME: machine() } });
+    const home = machine();
+    const r = install({ script: await fromServer({ HORNHOOF_HOST_ID: ELSEWHERE }), env: { HORNHOOF_HOME: home } });
     expect(r.code).toBe(0);
-    expect(starts(r.calls)).toEqual([START]);
+    expect(starts(r.calls)).toEqual([START(home)]);
   });
 
   it('names its own computer, where a join starts none', async () => {
