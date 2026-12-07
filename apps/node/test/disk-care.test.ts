@@ -805,7 +805,7 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     (await second.release)();
   });
 
-  it("refuses the second installation once a fresh measure shows the first write took the room, and keeps Docker's disk to its line the same way (#2429)", async () => {
+  it("refuses the second installation once a fresh measure shows the first write took the room (#2429)", async () => {
     useControlledTimers();
     const shared = nearReserve(17 * GB);
     const a = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
@@ -821,18 +821,24 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     await eventually(() => second.refused !== null);
     expect(second.refused).toContain("13 GB free after this write, and Hornhoof keeps 15 GB free there");
     expect(second.got).toBe(false);
+  });
 
+  it("keeps Docker's disk to its line the same way when two installations ask at one measure of it (#2429)", async () => {
+    useControlledTimers();
     /* Docker's disk, measured by each node at its pass, 23 GB free over a line of 20 GB: one 2 GB write fits, two do not. */
-    const roomy = nearReserve(200 * GB);
-    const c = care(node(), () => 23 * GB, { total: 960 * GB, shared: roomy, node: 'node-d' });
-    const d = care(node(), () => 23 * GB, { total: 960 * GB, shared: roomy, node: 'node-e' });
-    await c.pass();
-    await d.pass();
-    const keptC = await c.reserve();
-    const third = reserving(d);
+    const shared = nearReserve(200 * GB);
+    const lines: string[] = [];
+    const a = care(node(), () => 23 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    const b = care(node(), () => 23 * GB, { total: 960 * GB, shared, node: 'node-c', log: line => lines.push(line) });
+    await a.pass();
+    await b.pass();
+    const giveBack = await a.reserve();
+    const second = reserving(b);
     await vi.advanceTimersByTimeAsync(100);
-    expect(third.got, "23 GB less node-d's 2 GB and these 2 GB leave 19 GB, under Docker's line of 20 GB").toBe(false);
-    keptC();
+    expect(second.got, "23 GB less node-a's 2 GB and these 2 GB leave 19 GB, under Docker's line of 20 GB").toBe(false);
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    expect(lines.find(line => line.includes('waits for room'))).toContain("Docker's disk is short: 19 GB free after this write");
+    giveBack();
   });
 
   it("starts a heavy check that waits for the room another node's check took no later than an interval after that check ends, measuring that node's folders out of turn without cleaning them or moving its place among the walks (#2393, F2)", async () => {
