@@ -6,10 +6,11 @@ import { requirePerson, type Person } from '../../auth/session.js';
 import type { Db } from '../../db/client.js';
 import { machines, nodeCodes, nodes, subscriptions } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
+import { idOnly } from '../../db/selections.js';
 import { createNodeCode, lockCommandOwner } from './codes.js';
 import { commandFor } from './command.js';
 import { nodeIdentity } from './hub.js';
-import { shownMachine } from './nodes.js';
+import { settlePlans, shownMachine } from './nodes.js';
 
 const RestoreParams = z.object({ id: z.uuid(), subscription: z.uuid() }).strict();
 
@@ -51,11 +52,16 @@ export function restoreNodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const { machine, plan } = await ownPair(db, config, me, id, subscription);
     const made = await db.transaction(async tx => {
       await lockCommandOwner(tx, me.id);
+      /* In the join's order, the commands, then the plan, then its node, so a press and the join of a command before it
+         wait for each other and never lock each other out. */
+      await endEarlierCommands(tx, me.id, machine.id, plan.id);
+      await tx.select(idOnly(subscriptions)).from(subscriptions).where(eq(subscriptions.id, plan.id)).for('update');
       const [node] = await tx.select({ id: nodes.id }).from(nodes).where(and(eq(nodes.machineId, machine.id), eq(nodes.subscriptionId, plan.id))).for('update');
       if (!node) throw nodeUnknown();
       if (hub.isOnline(nodeIdentity(node.id))) throw nodeConnected();
       await tx.update(nodes).set({ keyHash: null, status: 'needs_login' }).where(eq(nodes.id, node.id));
-      await endEarlierCommands(tx, me.id, machine.id, plan.id);
+      /* The plan's state follows its nodes, as wherever a key ends: with no other node signed in it waits for a machine. */
+      await settlePlans(tx, [plan.id]);
       const code = await createNodeCode(tx, { companyId: me.companyId, personId: me.id, subscriptionIds: [plan.id], machineId: machine.id });
       return commandFor(tx, config, me, code);
     });
