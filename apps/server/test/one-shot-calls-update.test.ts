@@ -41,13 +41,14 @@ function answer(node: FakeNode, run: JobRun, result: string) {
   node.send({ type: 'job.done', jobId: run.jobId, ok: true, sessionId: null, result, tail: '', error: null });
 }
 
-/* A batch with a judge whose one call runs on the machine, which counts it among its jobs; the turn that started it ended,
-   and the machine waits for its update, held by that call. Once the call answers, its judge is due while the machine
-   waits. */
+/* A batch with a judge whose one call runs on the machine; the turn that started it ended, and the machine waits for its
+   update, held by that call. The machine's last report, just before the call, counted no job, as a node counts a job only
+   in its next report, twenty seconds on: the call holds the update all the same (#2295). Once the call answers, its judge
+   is due while the machine waits. */
 async function judgeDue(s: Awaited<ReturnType<typeof stand>>) {
+  s.mac.node.send({ type: 'load', ...idle() });
   await s.call('start_calls', { brief: 'Check the links.', judge: 'Keep only the broken links that are real.' });
   const run = await nextOf(s.mac.node, 'job.run');
-  s.mac.node.send({ type: 'load', ...idle({ jobs: 1 }) });
   s.mac.node.send({ type: 'job.started', jobId: run.jobId });
   await until(async () => (await s.callJobs(false))[0]?.status === 'running');
   await s.c.db.update(jobs).set({ status: 'done', finishedAt: new Date() }).where(eq(jobs.id, s.turn.id));
@@ -151,6 +152,25 @@ describe('one-shot calls and a machine that updates', () => {
     expect(await s.call('start_calls', { brief: 'Fix the README.', branch: 'task-1' })).toMatchObject({ error: false });
     const back = await backFromUpdate(s);
     const run = await nextOf(back, 'job.run');
+    expect(run.workspace).toMatchObject({ repo: { branch: 'task-1' } });
+    expect(run.workspace).not.toHaveProperty('read');
+  });
+
+  it("go out, once their machine is back, with a clone to work in, though their input quotes a reading call's own words", async () => {
+    const s = await stand();
+    await s.call('start_calls', { brief: 'Read the diff and list what it breaks.', branch: 'task-1', read: true });
+    const reading = await nextOf(s.mac.node, 'job.run');
+    expect(reading.workspace).toMatchObject({ read: true });
+    answer(s.mac.node, reading, 'The link to the shop is broken.');
+    await until(async () => (await s.callJobs(false))[0]?.status === 'done');
+    await restarting(s);
+    /* The worker that fixes it is handed the reading worker's prompt, which tells of a reading clone. */
+    expect(await s.call('start_calls', { brief: 'Fix what the reading worker found and push it to a branch of your own.', branch: 'task-1', inputs: [reading.prompt] })).toMatchObject({ error: false });
+    expect((await s.callJobs(false)).filter(job => job.waitsForMachine !== null)).toHaveLength(1);
+    const back = await backFromUpdate(s);
+    const run = await nextOf(back, 'job.run');
+    expect(run.prompt).toContain("> The clone may hold only the folders the branch changed against the repository's default branch.");
+    expect(run.prompt).toContain('Install nothing: this call reads the code and the diff only.');
     expect(run.workspace).toMatchObject({ repo: { branch: 'task-1' } });
     expect(run.workspace).not.toHaveProperty('read');
   });

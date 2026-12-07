@@ -965,6 +965,8 @@ export const oneShotCalls = pgTable(
     input: text('input'),
     /* The branch of the task's repository the call works in a fresh clone of; none for an empty folder. */
     branch: text('branch'),
+    /* Whether the call only reads that clone (#2332), kept for a call that goes out later, once its machine is back. */
+    read: boolean('read').notNull().default(false),
     wantsVerdict: boolean('wants_verdict').notNull().default(false),
     verdict: jsonb('verdict').$type<CallVerdict>(),
     /* The judge's brief, on each call of a batch that has one. */

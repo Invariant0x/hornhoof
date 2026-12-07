@@ -7782,6 +7782,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "read": {
+          "name": "read",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "wants_verdict": {
           "name": "wants_verdict",
           "type": "boolean",

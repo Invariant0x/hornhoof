@@ -48,7 +48,8 @@ function changedByLaterMigrations(table: string, rows: SnapshotRow[]): unknown[]
   /* Migration 0094 keeps the numbers the company gave: its one task, and no turn. The tracker's migration marks every
      company there before it for its one-time upgrade. Migration 0159 defaults company theme to cyberpunk. */
   if (table === 'companies') return rows.map(row => ({ row: { ...row.row, task_numbers_used: 1, turn_numbers_used: 0, inbox_mode: 'inbox', tracker_due: true, theme: 'cyberpunk' } }));
-  if (table === 'jobs') return rows.map(row => ({ row: { ...row.row, builtin_machine: null, inbox_wake: false } }));
+  /* Migration 0185 sets no job waiting for its machine to come back from an update. */
+  if (table === 'jobs') return rows.map(row => ({ row: { ...row.row, builtin_machine: null, inbox_wake: false, waits_for_machine: null } }));
   /* The same for a part of a test run: none ran on a machine's built-in node before there were any. */
   if (table === 'test_parts') return rows.map(row => ({ row: { ...row.row, builtin_machine: null } }));
   /* Migration 0098 gives every person an empty Telegram, 0100 makes every one a person and no assistant, the deletion

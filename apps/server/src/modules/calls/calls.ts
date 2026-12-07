@@ -211,10 +211,6 @@ async function waitsForUpdate(ctx: Ctx, job: Job, place: Sending['place'], since
   return held !== undefined;
 }
 
-/* Whether a call that waited only reads its clone (#2332): its prompt, written as it was made, says so, and its clone is the
-   one the prompt describes. */
-const readsOnly = (job: Pick<Job, 'prompt'>): boolean => job.prompt.includes(READING);
-
 /* The fresh clone a call that waited goes out with: the branch it named, of its task's repository as it is now. */
 async function repoOfCall(ctx: Ctx, call: Call): Promise<Repo | null> {
   if (!call.branch) return null;
@@ -233,7 +229,7 @@ async function sendWaiting(ctx: Ctx, call: Call, job: Job): Promise<void> {
   const repo = await repoOfCall(ctx, call);
   if (call.branch && !repo) return endCall(ctx, job, `Its task's repository, to clone ${call.branch} from, is not set any more.`);
   const [claimed] = await ctx.db.update(jobs).set({ waitsForMachine: null }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'), eq(jobs.waitsForMachine, since))).returning({ id: jobs.id });
-  if (claimed) await send(ctx, { call, job, place, repo, read: readsOnly(job) }, since);
+  if (claimed) await send(ctx, { call, job, place, repo, read: call.read }, since);
 }
 
 /* Calls that wait for their machine to come back from an update: as a node says hello, as one stops waiting for its update,
@@ -280,7 +276,7 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
         .returning();
       const [call] = await tx
         .insert(oneShotCalls)
-        .values({ companyId: job.companyId, batch, number: i + 1, jobId: row!.id, callerAgentId: job.agentId, callerJobId: job.id, taskId: task.id, departmentId: task.productId ?? task.departmentId, stage, ...values, branch: repo?.branch ?? null, judgeBrief })
+        .values({ companyId: job.companyId, batch, number: i + 1, jobId: row!.id, callerAgentId: job.agentId, callerJobId: job.id, taskId: task.id, departmentId: task.productId ?? task.departmentId, stage, ...values, branch: repo?.branch ?? null, read, judgeBrief })
         .returning();
       out.push({ call: call!, job: row!, place, repo, read });
     }

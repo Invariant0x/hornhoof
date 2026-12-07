@@ -1,5 +1,5 @@
-/* 0185 gives a one-shot call a mark of its own for waiting while its machine updates, and the branch it clones, for when it
-   goes out later (#2295, 3); and a node since when it runs in a new container (#2295, 4). Jobs and nodes from before keep
+/* 0185 gives a one-shot call a mark of its own for waiting while its machine updates, and the branch it clones and whether it
+   only reads it, for when it goes out later (#2295, 3); and a node since when it runs in a new container (#2295, 4). Jobs and nodes from before keep
    what they hold: no job waits, and no node is said to run in a new container. The jobs that wait have an index. */
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -39,10 +39,11 @@ it('keeps the jobs and nodes from before, none of them waiting or in a new conta
   expect((await db.execute(sql`select indexdef from pg_indexes where indexname = 'jobs_calls_waiting_for_machine'`)).rows).toEqual([
     { indexdef: expect.stringMatching(/\(waits_for_machine\) WHERE \(waits_for_machine IS NOT NULL\)$/) },
   ]);
-  const added = await db.execute(sql`select table_name, column_name, data_type from information_schema.columns where (table_name, column_name) in (('one_shot_calls', 'branch'), ('nodes', 'container_since')) order by table_name`);
+  const added = await db.execute(sql`select table_name, column_name, data_type, is_nullable, column_default from information_schema.columns where (table_name, column_name) in (('one_shot_calls', 'branch'), ('one_shot_calls', 'read'), ('nodes', 'container_since')) order by table_name, column_name`);
   expect(added.rows).toEqual([
-    { table_name: 'nodes', column_name: 'container_since', data_type: 'timestamp with time zone' },
-    { table_name: 'one_shot_calls', column_name: 'branch', data_type: 'text' },
+    { table_name: 'nodes', column_name: 'container_since', data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null },
+    { table_name: 'one_shot_calls', column_name: 'branch', data_type: 'text', is_nullable: 'YES', column_default: null },
+    { table_name: 'one_shot_calls', column_name: 'read', data_type: 'boolean', is_nullable: 'NO', column_default: 'false' },
   ]);
   expect((await db.execute(sql`select version, boot->>'container' as container, container_since from nodes`)).rows).toEqual([{ version: '0.45.11', container: 'c0ffee000001', container_since: null }]);
   await migrate(db, through);
