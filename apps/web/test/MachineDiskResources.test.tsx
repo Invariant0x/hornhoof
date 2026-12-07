@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { Machines } from '../src/screens/Machines';
-import type { CleanupPlanView, CleanupResultView, DiskAdmissionView, DiskMeasureView, DiskReasonView, MachineDiskView, MachineView, Me } from '../src/types';
+import type { BuiltinView, CleanupPlanView, CleanupResultView, DiskAdmissionView, DiskMeasureView, DiskReasonView, MachineDiskView, MachineView, Me } from '../src/types';
 import { MACHINES, ME, mockApi, SUBS } from './api-mock';
 
 const GB = 1_000_000_000;
@@ -887,23 +887,29 @@ describe('MachineDiskResources review repairs (#2375)', () => {
     expect(document.activeElement).toBe(within(report).getByRole('button', { name: 'Close report' }));
   });
 
-  it('offers disk actions without server flags by the server rule: the machine owner or someone who sees the whole company', async () => {
+  /* The server's rule since #2374 (contract v1.3): the budget and the reserve are the computer's, shared by every company on it,
+     so only the one who joined it sets them, and no one on the server's own computer; a fresh reading and a cleanup are the
+     machine owner's or the CEO's. Someone else who sees the whole company gets none of them. */
+  it("offers disk actions without server flags by the server rule: the budget to the one who joined the computer, never on the server's own, a reading and a cleanup to them or the CEO", async () => {
     const noFlags = baseDisk({ permissions: undefined });
-    const someoneElse = { ...MACHINES[0]!, owner: { id: 'p9', name: 'Other owner' } };
-    const deputy: Me = { ...ME, person: { ...ME.person, id: 'p2', isOwner: false, scopeKind: 'company' }, canDecideCompany: false };
-    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(noFlags, { owner: someoneElse.owner }) });
-    const r1 = render(<Machines me={deputy} />);
-    const c1 = await openResourcesCard();
-    expect(within(c1).getByRole('button', { name: 'Save' })).toBeInTheDocument();
-    expect(within(c1).getByRole('button', { name: 'Refresh host reading' })).toBeInTheDocument();
-    r1.unmount();
+    const joiner = { id: 'p9', name: 'Other owner' };
+    const ceo: Me = { ...ME, person: { ...ME.person, id: 'p2', isOwner: true, scopeKind: 'company' } };
+    const deputy: Me = { ...ME, person: { ...ME.person, id: 'p3', isOwner: false, scopeKind: 'company' }, canDecideCompany: false };
+    const joined: Me = { ...ME, person: { ...ME.person, id: joiner.id, isOwner: false, scopeKind: 'listed' }, canDecideCompany: false };
+    const serverHere: BuiltinView = { online: true, load: null, running: { agents: [], parts: [] }, machine: { id: MACHINES[0]!.id, hostname: MACHINES[0]!.hostname } as BuiltinView['machine'] };
+    const offered = async (me: Me, builtin: BuiltinView | null = null) => {
+      mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: [machineWithDisk(noFlags, { owner: joiner })], builtin }] });
+      const shown = render(<Machines me={me} />);
+      const card = await openResourcesCard();
+      const has = (name: string) => within(card).queryByRole('button', { name }) !== null;
+      const seen = { budget: has('Save'), measure: has('Refresh host reading'), clean: has('Preview cleanup') };
+      shown.unmount();
+      return seen;
+    };
 
-    const member: Me = { ...deputy, person: { ...deputy.person, scopeKind: 'listed' } };
-    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(noFlags, { owner: someoneElse.owner }) });
-    render(<Machines me={member} />);
-    const c2 = await openResourcesCard();
-    expect(within(c2).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
-    expect(within(c2).queryByRole('button', { name: 'Refresh host reading' })).not.toBeInTheDocument();
-    expect(within(c2).queryByRole('button', { name: 'Preview cleanup' })).not.toBeInTheDocument();
+    expect(await offered(joined), 'the one who joined the computer').toEqual({ budget: true, measure: true, clean: true });
+    expect(await offered(ceo), 'the CEO of a computer someone else joined').toEqual({ budget: false, measure: true, clean: true });
+    expect(await offered(deputy), 'another who sees the whole company').toEqual({ budget: false, measure: false, clean: false });
+    expect(await offered(joined, serverHere), "the server's own computer").toEqual({ budget: false, measure: true, clean: true });
   });
 });

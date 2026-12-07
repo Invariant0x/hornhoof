@@ -95,12 +95,17 @@ function explicitRights(perms: DiskPermissionsView): Omit<DiskRights, 'isReader'
   };
 }
 
-/* The server's own rule for a machine's disk (ownMachine, #2374): its owner, or someone who sees the whole company. Being
-   the company's owner or deciding for it gives no right the server does not give. */
+/* The server's own rule for a machine's disk (#2374, contract v1.3): a fresh reading and a cleanup are the machine owner's
+   or the CEO's; someone else who sees the whole company, or decides for it, gets none. */
 function defaultActRight(row: MachineRow, me: Me): boolean {
-  if (me.person.scopeKind === 'company') return true;
-  return Boolean(row.owner && row.owner.id === me.person.id);
+  return joinedBy(row, me) || me.person.isOwner;
 }
+
+const joinedBy = (row: MachineRow, me: Me): boolean => Boolean(row.owner && row.owner.id === me.person.id);
+
+/* The budget and the reserve are kept once for the whole computer, for every company on it: only the one who joined it sets
+   them, and no one on the server's own computer, whose built-in node runs every company of the server (#2374). */
+const defaultBudgetRight = (row: MachineRow, me: Me): boolean => joinedBy(row, me) && !row.server;
 
 const hasAnyRight = (r: Omit<DiskRights, 'isReader'>): boolean =>
   r.canBudget || r.canMeasure || r.canClean;
@@ -114,7 +119,7 @@ function resolveRights(disk: MachineDiskView, row: MachineRow, me: Me): DiskRigh
   const act = defaultActRight(row, me);
   /* Actions follow the rights the server names; without them, the server's rule for the machine, so nothing is offered
      that it refuses. */
-  const base = disk.permissions ? explicitRights(disk.permissions) : { canBudget: act, canMeasure: act, canClean: act };
+  const base = disk.permissions ? explicitRights(disk.permissions) : { canBudget: defaultBudgetRight(row, me), canMeasure: act, canClean: act };
   if (isReaderAccess(disk, act, hasAnyRight(base), row.diskUse)) {
     return { canBudget: false, canMeasure: false, canClean: false, isReader: true };
   }
