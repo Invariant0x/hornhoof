@@ -72,12 +72,18 @@ function send(res: ServerResponse, frame: object): boolean {
   return !res.destroyed && !res.writableEnded && res.write(`${JSON.stringify(frame)}\n`);
 }
 
-async function assertCommandPolicy(key: string, input: Command, signal: AbortSignal): Promise<void> {
+async function assertCommandPolicy(key: string, input: Command, signal: AbortSignal): Promise<AgentCommandVerdict> {
   signal.throwIfAborted();
   const verdict = await commandPolicy(key, input);
   signal.throwIfAborted();
   if (!verdict.allow) throw new Error(refusalText(verdict));
+  return verdict;
 }
+
+/* What a check weighs on the machine's disk budget (#2374): light, which keeps no room and which a spent budget does not hold
+   back, only for test files the agent names or a screenshot; a build, an install, a run of types, style, coverage or
+   mutations, a whole suite or a program the guard cannot read is heavy. */
+const weightOf = (verdict: AgentCommandVerdict): 'light' | 'heavy' => (verdict.allow && (verdict.kind === 'test_files' || verdict.kind === 'lightweight_screenshot') ? 'light' : 'heavy');
 
 const STOP = 'The machine check slot ended.';
 
@@ -141,12 +147,11 @@ const held = (res: ServerResponse, group: CheckGroup, uid: number, key: string, 
 };
 
 /* jobId: the step of the tools Hornhoof opened for a command with no turn running, whose slot it is. */
-async function admitCommand(key: string, input: Command, signal: AbortSignal, res: ServerResponse, jobId: string | undefined, callerPid: number | undefined): Promise<boolean> {
+async function admitCommand(key: string, input: Command, weight: 'light' | 'heavy', signal: AbortSignal, res: ServerResponse, jobId: string | undefined, callerPid: number | undefined): Promise<boolean> {
   const run = input.wait ? held(res, input.group!, user?.uid ?? process.getuid!(), key, input) : (slotSignal: AbortSignal) => runCommand(key, input, slotSignal, res);
   const lease = input.lease ?? await enclosingLease(key, callerPid);
   if (lease) return reuseCheckLease(lease, key, signal, run);
-  /* An agent's own check names its files, so it is a short one, which a spent disk budget does not hold back (#2374). */
-  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), weight: 'light', signal, onPosition: position => { send(res, { type: 'queued', position }); } });
+  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), weight, signal, onPosition: position => { send(res, { type: 'queued', position }); } });
 }
 
 function assertCommandUser(): void {
@@ -168,11 +173,14 @@ export async function serveCheckCommand(key: string, body: Buffer, signal: Abort
   try {
     /* One that only waits runs in the agent's shell as it would with no queue, whatever it is. */
     if (input.wait && checkQueueOffline()) { send(res, { type: 'unavailable' }); return false; }
+    let verdict: AgentCommandVerdict;
     if (input.wait) {
       if (!input.group) throw new Error('A waiting check must register its process group.');
       await assertCheckGroup(input.group, user?.uid ?? process.getuid!(), callerPid);
-    } else await assertCommandPolicy(key, input, signal);
-    return await admitCommand(key, input, signal, res, jobId, callerPid);
+      /* One that only waits is not held to the guard, which still says what it weighs. */
+      verdict = await commandPolicy(key, input);
+    } else verdict = await assertCommandPolicy(key, input, signal);
+    return await admitCommand(key, input, weightOf(verdict), signal, res, jobId, callerPid);
   } catch (error) {
     send(res, { type: 'error', message: error instanceof Error ? error.message : 'Check command stopped.' });
     return false;
