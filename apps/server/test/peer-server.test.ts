@@ -1285,7 +1285,7 @@ describe('PeerServer', () => {
       },
     });
     const door = await stand.open('peer');
-    expect(door.tls.noDelay).toBe(true);
+    expect((door.tls as { noDelay?: boolean }).noDelay).toBe(true);
 
     /* A relay hop whose return path holds back WINDOW_UPDATE frames once the upload body starts flowing. */
     let holdReturn = false;

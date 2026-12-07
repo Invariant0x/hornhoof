@@ -47,7 +47,7 @@ describe("the keeper's door to another machine's database", () => {
   it('passes what an allowed address sends', async () => {
     const far = await echo();
     const { door: made, port } = await door({ connect: far.connect });
-    expect(made['server']?.noDelay).toBe(true);
+    expect((made['server'] as { noDelay?: boolean } | null)?.noDelay).toBe(true);
     const a = client(port);
     a.socket.write('one two');
     await until(() => a.got() === 'one two');

@@ -486,7 +486,6 @@ export class PeerSessions {
       const socket = tls.connect({
         host,
         port,
-        noDelay: true,
         cert: held.certPem,
         key: this.opts.key.privatePem,
         ca: held.authorityPem,
@@ -494,6 +493,7 @@ export class PeerSessions {
         ALPNProtocols: ['h2'],
         checkServerIdentity: (_name, cert) => this.notTheMachine(target, cert.raw),
       });
+      socket.setNoDelay(true);
       let h2: ClientHttp2Session | undefined;
       let settled = false;
       const settle = (session: Session | null) => {
