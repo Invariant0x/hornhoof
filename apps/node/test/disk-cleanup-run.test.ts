@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { open, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,7 +17,7 @@ afterEach(() => {
 
 /* A machine of synthetic data: two companies' areas side by side on one disk. */
 function machine() {
-  const top = mkdtempSync(join(tmpdir(), 'hh-cleanup-'));
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'hh-cleanup-')));
   made.push(top);
   const areas: CleanupArea[] = [
     { name: 'a', root: join(top, 'company-a') },
@@ -44,6 +44,22 @@ const age = (path: string, daysOld: number) => {
   }
 };
 const entry = (area: string, path: string, over: Partial<CleanupEntry> = {}): CleanupEntry => ({ area, path, kind: 'cache', owner: `company-${area}`, ...over });
+
+/* git as a test runs it, with none of the machine's own settings. */
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: GIT_ENV });
+/* A remote with one commit on main, and a clone of it to start from. */
+function published(top: string): { remote: string; seed: string } {
+  const remote = join(top, 'remote.git');
+  git(top, 'init', '-q', '--bare', remote);
+  const seed = join(top, 'seed');
+  git(top, 'clone', '-q', remote, seed);
+  writeFileSync(join(seed, 'README'), 'synthetic\n');
+  git(seed, 'add', 'README');
+  git(seed, 'commit', '-q', '-m', 'first');
+  git(seed, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  return { remote, seed };
+}
 
 /* Nobody holds a file and no job runs, unless a test says so. */
 const quiet: CleanupLive = { holders: async () => [], activeJobs: () => [] };
@@ -153,15 +169,7 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
 
   it('keeps a copy with uncommitted or unpushed work, and takes one that is all on its remote', async () => {
     const { top, areas, a } = machine();
-    const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
-    const remote = join(top, 'remote.git');
-    git(top, 'init', '-q', '--bare', remote);
-    const seed = join(top, 'seed');
-    git(top, 'clone', '-q', remote, seed);
-    writeFileSync(join(seed, 'README'), 'synthetic\n');
-    git(seed, 'add', 'README');
-    git(seed, 'commit', '-q', '-m', 'first');
-    git(seed, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+    const { remote } = published(top);
     for (const name of ['clean', 'dirty', 'ahead']) git(a, 'clone', '-q', '--branch', 'main', remote, join('copies', name));
     writeFileSync(join(a, 'copies', 'dirty', 'notes.txt'), 'not committed\n');
     writeFileSync(join(a, 'copies', 'ahead', 'more.txt'), 'committed here only\n');
@@ -183,6 +191,41 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(existsSync(join(a, 'copies', 'dirty', 'notes.txt'))).toBe(true);
     expect(existsSync(join(a, 'copies', 'ahead', 'more.txt'))).toBe(true);
     expect(existsSync(join(a, 'copies', 'clean'))).toBe(false);
+  });
+
+  it('keeps a copy whose work git holds beyond its checked-out branch, one git works in or another worktree needs, and a folder git does not know', async () => {
+    const { top, areas, a } = machine();
+    const { remote, seed } = published(top);
+    const copies = ['stashed', 'branched', 'busy', 'host'];
+    for (const name of copies) git(a, 'clone', '-q', '--branch', 'main', remote, join('copies', name));
+    writeFileSync(join(a, 'copies', 'stashed', 'README'), 'changed, then stashed\n');
+    git(join(a, 'copies', 'stashed'), 'stash', '-q');
+    git(join(a, 'copies', 'branched'), 'checkout', '-q', '-b', 'wip');
+    writeFileSync(join(a, 'copies', 'branched', 'wip.txt'), 'on a branch of its own\n');
+    git(join(a, 'copies', 'branched'), 'add', 'wip.txt');
+    git(join(a, 'copies', 'branched'), 'commit', '-q', '-m', 'wip');
+    git(join(a, 'copies', 'branched'), 'checkout', '-q', 'main');
+    writeFileSync(join(a, 'copies', 'busy', '.git', 'index.lock'), '');
+    git(join(a, 'copies', 'host'), 'worktree', 'add', '-q', '-b', 'elsewhere', join(top, 'elsewhere'));
+    git(seed, 'worktree', 'add', '-q', '-b', 'side', join(a, 'copies', 'locked'), 'origin/main');
+    git(seed, 'worktree', 'lock', join(a, 'copies', 'locked'));
+    fill(join(a, 'copies', 'plain', 'file.txt'), KIB);
+    const names = [...copies, 'locked', 'plain'];
+    for (const name of names) age(join(a, 'copies', name), 3);
+    const live: CleanupLive = { ...quiet, unpublished: gitGuard(agentGit(a, { user: null, home: null })!) };
+    const entries = names.map(name => entry('a', `copies/${name}`, { kind: 'temporaryCopy' }));
+
+    const plan = await planned(areas, entries, live);
+
+    expect(plan.take).toEqual([]);
+    expect(reasons(plan.skips)).toEqual({
+      'a/copies/stashed': 'uncommitted',
+      'a/copies/branched': 'unpushed',
+      'a/copies/busy': 'in_use',
+      'a/copies/host': 'in_use',
+      'a/copies/locked': 'in_use',
+      'a/copies/plain': 'unreadable',
+    });
   });
 
   it('keeps a temporary copy whose work cannot be told to be published', async () => {
@@ -239,6 +282,39 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(reasons(result.skips)['a/store/cd/cc22']).toBe('referenced');
     expect(existsSync(join(a, 'store', 'cd', 'cc22'))).toBe(true);
     expect(result.released.map(r => r.id)).toEqual(['a/backups/db-0.dump', 'a/backups/files-0.tar']);
+  });
+
+  it('keeps a database at the cleaning whatever the plan said of it, and an object the node names otherwise since the plan', async () => {
+    const { areas, a } = machine();
+    for (const name of ['db', 'dump', 'theirs', 'listed']) fill(join(a, name, 'x.bin'), 8 * KIB);
+    const entries = ['db', 'dump', 'theirs', 'listed'].map(name => entry('a', name));
+    const plan = await planned(areas, entries);
+    expect(plan.take).toHaveLength(4);
+    const listed = plan.take.find(t => t.id === 'a/listed')!;
+    const told = { ...plan, take: [...plan.take.filter(t => t !== listed), { ...listed, kind: 'database' as const }] };
+    const now = [entry('a', 'db', { kind: 'database' }), entry('a', 'dump', { kind: 'backup' }), entry('a', 'theirs', { owner: 'company-b' }), entry('a', 'listed')];
+
+    const result = await run(told, areas, now);
+
+    expect(reasons(result.skips)).toEqual({ 'a/db': 'database', 'a/dump': 'changed', 'a/theirs': 'changed', 'a/listed': 'database' });
+    expect(result.released).toEqual([]);
+    for (const name of ['db', 'dump', 'theirs', 'listed']) expect(existsSync(join(a, name, 'x.bin'))).toBe(true);
+  });
+
+  it('keeps the floor of copies of a file through one cleaning, as each copy that goes leaves one fewer', async () => {
+    const { areas, a } = machine();
+    for (const name of ['one', 'two', 'three']) fill(join(a, 'store', name, 'ff44'), 8 * KIB);
+    const copy = (name: string, copies: number) => entry('a', `store/${name}/ff44`, { stored: { sha256: 'ff44', copies, referenced: false } });
+    const plan = await planned(areas, ['one', 'two', 'three'].map(name => copy(name, 5)));
+    expect(plan.take).toHaveLength(3);
+
+    const result = await run(plan, areas, [copy('one', 3), copy('two', 3), copy('three', 3)]);
+
+    expect(result.released.map(r => r.id)).toEqual(['a/store/one/ff44']);
+    expect(reasons(result.skips)).toEqual({ 'a/store/two/ff44': 'too_few_copies', 'a/store/three/ff44': 'too_few_copies' });
+    const fewest = await run(plan, areas, [copy('two', 3), copy('three', 2)]);
+    expect(reasons(fewest.skips)).toEqual({ 'a/store/one/ff44': 'gone', 'a/store/two/ff44': 'too_few_copies', 'a/store/three/ff44': 'too_few_copies' });
+    expect(existsSync(join(a, 'store', 'two', 'ff44')) && existsSync(join(a, 'store', 'three', 'ff44'))).toBe(true);
   });
 
   it('keeps a copy at the cleaning once other copies of the file went since the plan', async () => {
@@ -433,6 +509,73 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(second.released.map(r => r.id)).toEqual([first.skips[0]!.id]);
     expect(existsSync(join(a, CLEANUP_FOLDER))).toBe(false);
     expect(readdirSync(a)).toEqual([]);
+  });
+
+  it('finishes only the object it put aside, by its inode: another in its place stays, as does what a note it cannot read names', async () => {
+    const { top, areas, a } = machine();
+    for (const name of ['one', 'two']) fill(join(a, name, 'x.bin'), 16 * KIB);
+    const entries = ['one', 'two'].map(name => entry('a', name));
+    const down = () => Promise.reject(new Error('the machine went down'));
+    for (const name of ['one', 'two']) await expect(run(await planned(areas, [entry('a', name)]), areas, entries, { remove: down })).rejects.toThrow('the machine went down');
+    const runOf = (id: string) => readdirSync(join(a, CLEANUP_FOLDER)).find(name => readFileSync(join(a, CLEANUP_FOLDER, name, '0.json'), 'utf8').includes(`"${id}"`))!;
+    const [one, two] = ['a/one', 'a/two'].map(id => join(CLEANUP_FOLDER, runOf(id)));
+    const swapped = join(a, one!, '0');
+    fill(join(top, 'not-the-one', 'x.bin'), 4 * KIB);
+    rmSync(swapped, { recursive: true });
+    renameSync(join(top, 'not-the-one'), swapped);
+    const cut = join(a, two!, '0.json');
+    writeFileSync(cut, readFileSync(cut, 'utf8').slice(0, 5));
+    const outside = join(top, 'outside.json');
+    writeFileSync(outside, JSON.stringify({ id: 'a/planted', root: '0:0' }));
+    fill(join(a, two!, '1', 'planted.bin'), KIB);
+    symlinkSync(outside, join(a, two!, '1.json'));
+
+    const finished = await finishCleanup(areas, quiet);
+
+    expect(finished.released).toEqual([]);
+    expect(reasons(finished.skips)).toEqual({ 'a/one': 'changed', [`a/${two}/0`]: 'unreadable' });
+    expect(readFileSync(join(swapped, 'x.bin')).length).toBe(4 * KIB);
+    expect(existsSync(join(a, two!, '0', 'x.bin'))).toBe(true);
+    expect(existsSync(join(a, two!, '1', 'planted.bin'))).toBe(true);
+    expect(readFileSync(outside, 'utf8')).toContain('a/planted');
+  });
+
+  it("keeps an object of an area another area names too, by another path to the same folder", async () => {
+    const { top, a } = machine();
+    const alias = join(top, 'alias');
+    symlinkSync(a, alias);
+    const areas: CleanupArea[] = [{ name: 'a', root: a }, { name: 'twin', root: alias }];
+    fill(join(a, 'cache', 'x.bin'), 8 * KIB);
+    const entries = [entry('a', 'cache')];
+    const plan = await planned(areas, entries, quiet, ['a']);
+    expect(reasons(plan.skips)).toEqual({ 'a/cache': 'other_area' });
+    const forced = planCleanup([{ ...(await lookAt([areas[0]!], entries, quiet))[0]!, changedAt: 0 }], { now: Date.now(), areas: new Set(['a']) });
+    expect(forced.take).toHaveLength(1);
+    const result = await run(forced, areas, entries, { mayClean: area => area === 'a' });
+    expect(reasons(result.skips)).toEqual({ 'a/cache': 'other_area' });
+    expect(existsSync(join(a, 'cache', 'x.bin'))).toBe(true);
+  });
+
+  it('keeps an object a job works in when the job names its folder through a link, or one not made yet', async () => {
+    const { top, areas, a } = machine();
+    const through = join(top, 'through');
+    symlinkSync(a, through);
+    for (const name of ['job', 'later']) fill(join(a, name, 'x.bin'), 8 * KIB);
+    const live: CleanupLive = { ...quiet, activeJobs: () => [join(through, 'job', 'run-1'), `${join(through, 'later', 'run-2')}/`] };
+    const plan = await planned(areas, [entry('a', 'job'), entry('a', 'later')], live);
+    expect(reasons(plan.skips)).toEqual({ 'a/job': 'active_job', 'a/later': 'active_job' });
+  });
+
+  it('says an object whose folder went is gone, and the cleaning complete', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'store', 'cd', 'cc22'), 8 * KIB);
+    const entries = [entry('a', 'store/cd/cc22')];
+    const plan = await planned(areas, entries);
+    rmSync(join(a, 'store'), { recursive: true });
+    const result = await run(plan, areas, entries);
+    expect(result.state).toBe('complete');
+    expect(reasons(result.skips)).toEqual({ 'a/store/cd/cc22': 'gone' });
+    expect(await lookAt(areas, entries, quiet)).toEqual([]);
   });
 
   it('says the disk could not be measured, and still names what went and the bytes it freed', async () => {
