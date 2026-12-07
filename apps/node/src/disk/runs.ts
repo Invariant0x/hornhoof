@@ -11,7 +11,7 @@ import { removeAs, runAs, type Remover, type Rights } from './leftovers.js';
    only once no program of theirs runs. */
 
 /* How long one removal with another user's rights may take. */
-const REMOVE_MS = 5 * 60_000;
+export const REMOVE_MS = 5 * 60_000;
 
 export type RunsOptions = {
   /* The user and group the node runs as. */

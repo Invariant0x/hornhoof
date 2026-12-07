@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, chownSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Stats } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { mutationResultMatches, CheckSlotQueue, KeptFiles, TestExecution, parseTestEnvironment, supportsTestProfile, validateEnvironmentDescription, type HarnessSynced, type Command, type EnvironmentDescription, type EnvironmentProblem, type FileOutcome, type InputDigest, type RepositoryScope, type RuntimeCapability, type TestEnvironmentReceipt, type TestEnvironmentV1, COMMIT_SHA, MAX_RUN_FILES, ownBranch, RUN_FILE_BYTES, TEST_LOG_BYTES, type NodeMessage, type ServerMessage, type TestError } from '@hornhoof/protocol';
@@ -8,7 +8,7 @@ import { browserEnv, ensureRepoBrowser, playwrightVersionIn } from './browser.js
 import { ensurePasswd, FIRST_UID, prepareFolder, userFor, type JobUser } from './isolation.js';
 import { stripEscapes } from './providers/process.js';
 import { redact } from './redact.js';
-import { chown as fsChown, copyFile as fsCopyFile, mkdir as fsMkdir, mkdtemp as fsMkdtemp, readFile as fsReadFile, rmdir as fsRmdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
+import { chown as fsChown, copyFile as fsCopyFile, lstat, mkdir as fsMkdir, mkdtemp as fsMkdtemp, readdir, readFile as fsReadFile, rmdir as fsRmdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
 import type { AgentFs } from './agent-fs.js';
 import { privateCacheRoot, pruneCache, readReady, restoreCache, type CacheContext, type CacheEntry } from './test-cache.js';
 import { EnvironmentFailure, TestPartUser, MANIFEST, buildSharedTestInvocation, buildTestInvocation, sharedVitestCommand, harnessPlatform, harnessVersion, openEnvironment, prepareDependencies, prepareEnvironment, preparationInputDigest, readTestEnvironment, safeCheckoutPath, setupEnv, type BuilderSetup, type PreparationBuilder, type PreparationContext, type PreparedDependencies, type SharedMember } from './test-environment.js';
@@ -19,7 +19,8 @@ import { namedWorkers, partShare, vitestWorkers } from './vitest-workers.js';
 import { collectKept, parseFailedTests, parseFileReport, parseMutationReport, readJobFile, REPORT_BYTES, restoreKept, type FailedTest } from './test-report.js';
 import { gitEnv } from './workspace.js';
 import { currentCheckLease } from './check-queue.js';
-import { removeOne, removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
+import { liveUsers, REMOVE_MS, removeOne, removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
+import type { Remover } from './disk/leftovers.js';
 import { deadlineSignal, deadlineTimer } from './test-context.js';
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
@@ -186,37 +187,59 @@ function runIn(bin: string, args: string[], o: { cwd: string; env: NodeJS.Proces
 /* Where every user may write, so what a part leaves there outlives its folder. */
 const SHARED = ['/tmp', '/var/tmp', '/dev/shm'];
 
-/* Removes what a user left in these folders and in the folders inside them every user may write to, so the next part,
-   of whatever department, finds none of it. A link goes, never what it points to. What stays, and why. */
-export function clearShared(user: JobUser, places: readonly string[]): Promise<string[]> {
-  const uid = user.uid;
-  const sweep = (folder: string) => {
-    let names: string[] = [];
-    try {
-      names = readdirSync(folder);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const path = join(folder, name);
-      try {
-        const st = lstatSync(path);
-        if (st.uid === uid) rmSync(path, { recursive: true, force: true });
-        else if (st.isDirectory() && (st.mode & 0o002) !== 0) sweep(path);
-      } catch {
-        /* Gone meanwhile. */
-      }
-    }
-  };
-  for (const place of places) sweep(place);
-  return Promise.resolve([]);
+/* Removes what the user of checks left in these folders and in the folders of others inside them every user may write to, so
+   the next part, of whatever department, finds none of it. It goes with that user's rights alone, once no program of theirs
+   runs: one that slipped past the stop could swap a folder for a link while a removal with the node's rights, which are root's,
+   went through it (#2428). A link of theirs goes, never what it points to, and what others own stays. The node only looks,
+   never following a link, and walks no folder that is no longer the one it looked at. What stays, and why. */
+export async function clearShared(user: JobUser, places: readonly string[], options: RunsOptions = {}): Promise<string[]> {
+  const look = options.look ?? lstat, found: string[] = [];
+  for (const place of places) await leftBy(user.uid, place, look, found);
+  if (!found.length) return [];
+  const why = await stillRunning(user.uid, options.proc ?? '/proc');
+  if (why) return [`What user ${user.uid} left in the shared folders stays: ${why}`];
+  return removeLeft(found, user, options.remove ?? removeOwned, look);
+}
+
+/* Why what a user owns stays this time, or null once no program of theirs runs. */
+async function stillRunning(uid: number, proc: string): Promise<string | null> {
+  const live = await liveUsers(proc);
+  if (!live) return 'the processes of the machine cannot be read';
+  return live.has(uid) ? `a program of user ${uid} still runs` : null;
+}
+
+/* Each path with its owner's rights alone; what is still theirs after, and why. */
+async function removeLeft(found: string[], user: JobUser, remove: Remover, look: (path: string) => Promise<Stats>): Promise<string[]> {
+  const stays: string[] = [];
+  for (const path of found) {
+    await remove(path, { uid: user.uid, gid: user.gid }, REMOVE_MS).catch(() => false);
+    if (await look(path).then(left => left.uid === user.uid, () => false)) stays.push(`${path} stays: not all of it could be removed`);
+  }
+  return stays;
+}
+
+/* What a user owns in a folder, and in the folders of others in it every user may write to. */
+async function leftBy(uid: number, folder: string, look: (path: string) => Promise<Stats>, found: string[]): Promise<void> {
+  for (const name of await readdir(folder).catch(() => [] as string[])) {
+    const path = join(folder, name), seen = await look(path).catch(() => null);
+    if (seen?.uid === uid) found.push(path);
+    else if (seen && openToAll(seen) && await stillFolder(path, seen)) await leftBy(uid, path, look, found);
+  }
+}
+
+const openToAll = (seen: Stats) => seen.isDirectory() && (seen.mode & 0o002) !== 0;
+
+/* The folder the node looked at is still there under its name, not swapped for a link or another folder since. */
+async function stillFolder(path: string, seen: Stats): Promise<boolean> {
+  const again = await lstat(path).catch(() => null);
+  return Boolean(again?.isDirectory() && again.dev === seen.dev && again.ino === seen.ino);
 }
 
 /* What the user of a part, a build or a sync left where every user writes, once their programs were stopped: only a user of
    the node's own, never the node's or a person's. */
-async function clearSharedOf(user: JobUser, tell: (line: string) => void): Promise<void> {
+async function clearSharedOf(user: JobUser, options: Pick<Options, 'proc' | 'runs'>, tell: (line: string) => void): Promise<void> {
   if (user.uid < FIRST_UID) return;
-  const stays = await clearShared(user, SHARED);
+  const stays = await clearShared(user, SHARED, { proc: options.proc, ...options.runs });
   if (stays.length) tell(`What the run left in the shared folders could not all be removed: ${stays.join('; ')}`);
 }
 
@@ -644,7 +667,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
     error ??= 'failed';
   } finally {
     if (user) await stopTestUser(user, proc);
-    if (user) await clearSharedOf(user, line => out.line(line));
+    if (user) await clearSharedOf(user, options, line => out.line(line));
     try {
       error = await sendMade({ msg, outbox, user, files, out, options, deadline, ran, error, exitCode });
     } catch (err) {
@@ -903,7 +926,7 @@ async function productBuilder(state: PreparationState, inputs: InputDigest[], de
 }
 async function closeBuilder(user: JobUser, root: string, state: PreparationState): Promise<void> {
   await stopTestUser(user, state.options.proc);
-  await clearSharedOf(user, line => state.out.line(line));
+  await clearSharedOf(user, state.options, line => state.out.line(line));
   await removeWorked(root, user, state.options, line => state.out.line(line));
 }
 /* A unit that failed tells what the build said last. */
@@ -1118,7 +1141,7 @@ const productSecrets = (msg: Pick<TestRun, 'repo'>, hidden: string[]): string[] 
 function failedProductSignal(state: ProductState | undefined, options: Options): AbortSignal { return state?.signal ?? options.signal ?? new AbortController().signal; }
 async function leaveNothing(state: PreparationState): Promise<void> {
   await stopTestUser(state.user, state.options.proc);
-  await clearSharedOf(state.user, line => state.out.line(line));
+  await clearSharedOf(state.user, state.options, line => state.out.line(line));
   await removeWorked(state.root, state.user, state.options, line => state.out.line(line));
 }
 async function cleanupProduct(state: ProductState | undefined, out: Output): Promise<TestError | null> {

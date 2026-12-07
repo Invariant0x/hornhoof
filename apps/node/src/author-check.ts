@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { docsOnly, type AuthorCheckDone, type AuthorCheckRun } from '@hornhoof/protocol';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { prepareFolder, type JobUser } from './isolation.js';
 import { runProgram } from './providers/process.js';
 import type { TestPartUser } from './test-environment.js';
 import { authorComparison, checkoutCommit } from './test-mirror.js';
-import type { RunsOptions } from './disk/runs.js';
+import { removeOne, removeOwned, type RunsOptions } from './disk/runs.js';
 import { partBase, stopTestUser } from './tests.js';
 
 const CHECK_MS = 30 * 60_000;
@@ -91,7 +91,10 @@ async function runAuthorCheck(run: AuthorCheckRun, dir: string, user: JobUser, s
 }
 
 /* A folder of its own in the folder of runs for one author check, which its user works in; once the check has ended, its
-   user's programs are stopped and the folder goes. */
+   user's programs are stopped and the folder goes. The stop looks for them once, and a program that forked past it could swap
+   a folder for a link while the node's removal, which is root's, went through it; so what that user owns goes with their
+   rights alone, once no program of theirs runs, and the node walks only its own folders that are still the ones it looked at
+   (#2428). What stays, and why, the node's log says. */
 export async function inAuthorFolder<T>(runs: string, user: JobUser, options: AuthorOptions, work: (root: string) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(runs, 'author-check-'));
   try {
@@ -99,7 +102,8 @@ export async function inAuthorFolder<T>(runs: string, user: JobUser, options: Au
     return await work(root);
   } finally {
     await stopTestUser(user, options.proc);
-    await rm(root, { recursive: true, force: true });
+    const stays = await removeOne(root, { remove: removeOwned, proc: options.proc, ...options.runs }).catch((error: unknown) => [`${root} stays: ${error instanceof Error ? error.message : String(error)}`]);
+    if (stays.length) options.log?.(`The author check's folder could not be removed: ${stays.join('; ')}`);
   }
 }
 

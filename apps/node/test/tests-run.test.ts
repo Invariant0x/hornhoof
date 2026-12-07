@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { MAX_RUN_FILES, RUN_FILE_BYTES, TEST_LOG_BYTES, type ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Remover } from '../src/disk/leftovers.js';
@@ -803,10 +803,93 @@ describe("the shared folders after a part", () => {
     await clearShared({ uid: me + 1, gid: process.getgid!() }, [shared]);
     expect(readdirSync(shared).sort()).toEqual(['cache', 'left.txt', 'link']);
 
-    await clearShared({ uid: me, gid: process.getgid!() }, [shared, join(shared, 'missing')]);
+    /* No program of the user runs, which the node reads in an empty /proc: here the user is the test itself. */
+    await clearShared({ uid: me, gid: process.getgid!() }, [shared, join(shared, 'missing')], { proc: nodeDir() });
     expect(readdirSync(shared)).toEqual([]);
     expect(existsSync(shared)).toBe(true);
     expect(readdirSync(elsewhere)).toEqual(['keep.txt']);
+  });
+
+  /* What the user of checks left there goes with their rights alone, once no program of theirs runs: one that slipped past the
+     stop could swap a folder for a link while a removal with the node's rights, which are root's, went through it (#2428). A
+     test runs as one user, so what is named u-… is what the node is told the user of checks owns, in a group of another's. */
+  const user = { uid: 20_001, gid: 20_001 };
+  const sharedLook = async (path: string): Promise<Stats> => {
+    const seen = await lstat(path);
+    return basename(path).startsWith('u-') ? Object.assign(Object.create(seen) as Stats, { uid: user.uid, gid: 5 }) : seen;
+  };
+  /* A removal with the owner's rights, which a test, being one user, makes as itself. */
+  const removing = (calls: { path: string; as: { uid: number; gid: number } }[]): Remover => (path, as) => {
+    calls.push({ path, as });
+    rmSync(path, { recursive: true, force: true });
+    return Promise.resolve(true);
+  };
+  const running = (proc: string, uid: number) => {
+    mkdirSync(join(proc, '99999999'));
+    writeFileSync(join(proc, '99999999', 'status'), `Name:\tnode\nState:\tS (sleeping)\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+  };
+
+  it("removes what the user of checks left there with their rights alone: a link of theirs, never what it points to, and nothing of others", async () => {
+    const shared = nodeDir(), elsewhere = nodeDir(), proc = nodeDir();
+    writeFileSync(join(elsewhere, 'keep.txt'), 'keep\n');
+    writeFileSync(join(shared, 'u-left.txt'), 'secret\n');
+    mkdirSync(join(shared, 'u-cache'));
+    writeFileSync(join(shared, 'u-cache', 'blob'), 'x');
+    symlinkSync(join(elsewhere, 'keep.txt'), join(shared, 'u-link'));
+    writeFileSync(join(shared, 'other.txt'), 'theirs\n');
+    mkdirSync(join(shared, 'open'));
+    chmodSync(join(shared, 'open'), 0o777);
+    writeFileSync(join(shared, 'open', 'u-inner.txt'), 'x');
+    writeFileSync(join(shared, 'open', 'other-inner.txt'), 'y');
+    const calls: { path: string; as: { uid: number; gid: number } }[] = [];
+
+    const stays = await clearShared(user, [shared], { proc, look: sharedLook, remove: removing(calls) });
+
+    expect(readFileSync(join(elsewhere, 'keep.txt'), 'utf8')).toBe('keep\n');
+    expect(readdirSync(shared).sort()).toEqual(['open', 'other.txt']);
+    expect(readdirSync(join(shared, 'open'))).toEqual(['other-inner.txt']);
+    expect(calls.map(call => call.path).sort()).toEqual([join(shared, 'open', 'u-inner.txt'), join(shared, 'u-cache'), join(shared, 'u-left.txt'), join(shared, 'u-link')]);
+    expect(new Set(calls.map(call => JSON.stringify(call.as)))).toEqual(new Set([JSON.stringify(user)]));
+    expect(stays).toEqual([]);
+  });
+
+  it('leaves what the user of checks left there while a program of theirs still runs, and says why', async () => {
+    const shared = nodeDir(), proc = nodeDir(), me = { uid: process.getuid!(), gid: process.getgid!() };
+    writeFileSync(join(shared, 'left.txt'), 'secret\n');
+    running(proc, me.uid);
+    const calls: { path: string; as: { uid: number; gid: number } }[] = [];
+
+    const stays = await clearShared(me, [shared], { proc, remove: removing(calls) });
+
+    expect(readdirSync(shared)).toEqual(['left.txt']);
+    expect(calls).toEqual([]);
+    expect(stays).toEqual([`What user ${me.uid} left in the shared folders stays: a program of user ${me.uid} still runs`]);
+  });
+
+  it("says what stays when the user's removal leaves it, or when the processes of the machine cannot be read", async () => {
+    const shared = nodeDir(), proc = nodeDir();
+    writeFileSync(join(shared, 'u-held'), 'x');
+    const calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    const fails: Remover = (path, as) => { calls.push({ path, as }); return Promise.resolve(false); };
+
+    expect(await clearShared(user, [shared], { proc: join(shared, 'no-proc'), look: sharedLook, remove: fails })).toEqual([`What user ${user.uid} left in the shared folders stays: the processes of the machine cannot be read`]);
+    expect(calls).toEqual([]);
+    expect(await clearShared(user, [shared], { proc, look: sharedLook, remove: fails })).toEqual([`${join(shared, 'u-held')} stays: not all of it could be removed`]);
+    expect(calls).toEqual([{ path: join(shared, 'u-held'), as: user }]);
+  });
+
+  it('never walks into a folder of others swapped for a link, nor reads the processes when the user left nothing', async () => {
+    const shared = nodeDir(), elsewhere = nodeDir();
+    chmodSync(elsewhere, 0o777);
+    writeFileSync(join(elsewhere, 'u-file'), 'kept where it is');
+    symlinkSync(elsewhere, join(shared, 'open'));
+    /* When the node looked, open was a folder every user writes in; by the time it walks it, a link out. */
+    const look = (path: string) => (path === join(shared, 'open') ? lstat(elsewhere) : sharedLook(path));
+    const calls: { path: string; as: { uid: number; gid: number } }[] = [];
+
+    expect(await clearShared(user, [shared], { proc: join(shared, 'no-proc'), look, remove: removing(calls) })).toEqual([]);
+    expect(readdirSync(elsewhere)).toEqual(['u-file']);
+    expect(calls).toEqual([]);
   });
 });
 

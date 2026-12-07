@@ -409,7 +409,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* A list of runtimes the start left incomplete is completed later, and Hornhoof hears of it with the status. */
   const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser, () => tellStatus()).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
   const partUser = new PartsAfterStart(oldParts);
-  const authorChecks = new AuthorChecks(dir, testUser, partUser, emit);
+  const authorChecks = new AuthorChecks(dir, testUser, partUser, emit, { log });
   const testMessages = new NodeTestMessages({ dir, describe: describeEnvironment, capabilities: testCapabilities, stopped: () => stopped, testing, unconfirmed: { has: partId => outbox.doneParts().includes(partId) }, run: testOne, harness: syncOne, emit });
   const noRunsNow = () => checks.refused() ?? noRunsBecause(testUser, browserError);
   const tellStatus = () => {
