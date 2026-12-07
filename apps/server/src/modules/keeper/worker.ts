@@ -155,6 +155,12 @@ const Copy = z.object({
      a server of the build before names none of them. */
   leader: z.string().optional(), join: z.string().nullable().optional(),
   applied: z.object({ term: z.number().int().min(0), lsn: z.string().regex(/^[0-9A-Fa-f]{1,8}\/[0-9A-Fa-f]{1,8}$/) }).nullable().optional(),
+  /* The CEO's word to make a copy again that was given up, and a path the leader measures too weak for one. A word of
+     another shape is no word, and takes nothing else of the order away. */
+  retry: z.literal(true).optional().catch(undefined),
+  weak: z.enum(['slow', 'late']).optional().catch(undefined),
+  /* The moment an old database that stays here is named after; it goes into a database's name, so nothing else reads. */
+  keepOld: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).optional().catch(undefined),
 });
 /* dataSecret: a server of the build before says none, which reads as none. hidden: one from before hidden names says
    nothing of it. */
@@ -184,6 +190,20 @@ export function viewIn(answer: unknown): Partial<KeeperView> | null {
 /* The server's build and this machine's turn to install it, as the leader's view names them; none when it names none. */
 const Build = z.object({ version: z.string(), tag: z.string(), digest: z.string(), nodeDigest: z.string(), updaterDigest: z.string(), commit: z.string() });
 const Follow = z.object({ build: Build.nullable().catch(null).default(null), go: z.object({ commit: z.string(), until: z.string(), leftMs: z.number().min(0) }).nullable().catch(null).default(null) });
+/* What one view confirms of the leader's schema: the count of its migrations and the digest of its build, both of it
+   or nothing (#2277). */
+function schemaIn(answer: unknown): { migrations: number; digest: string } | null {
+  const build = Follow.safeParse(answer).data?.build;
+  const migrations = viewIn(answer)?.copy?.migrations;
+  return build && typeof migrations === 'number' ? { migrations, digest: build.digest } : null;
+}
+
+/* What one view confirms of the leader's schema, as the word of the leader it was asked of: none when another leads by
+   the time it answers, or none did when it was asked, as whose word it is cannot be told then. */
+export function confirmedSchema(answer: unknown, asked: string | undefined, leading: string | undefined): { from: string; migrations: number; digest: string } | null {
+  const said = schemaIn(answer);
+  return said && asked !== undefined && asked === leading ? { from: asked, ...said } : null;
+}
 const SignedShape = z.object({ payload: z.string(), signature: z.string() });
 const Renewed = z.object({ authorityPem: z.string(), role: z.enum(MACHINE_ROLES), certPem: z.string().nullable(), until: z.string().nullable(), view: z.unknown() });
 
@@ -231,6 +251,9 @@ export class WorkerKeeper {
   private front: http.Server | null = null;
   private timers: NodeJS.Timeout[] = [];
   private view: View | null = null;
+  /* The company server's schema as the last view of the leader in reach confirmed it: the count of its migrations and
+     the digest of the build it runs, both of that one view, and the leader it came from (#2277). */
+  private confirmed: { from: string; migrations: number; digest: string } | null = null;
   private readonly revoked = new Set<string>();
   private disconnected = false;
   private stopped = false;
@@ -358,6 +381,13 @@ export class WorkerKeeper {
     return this.view;
   }
 
+  /* The schema the leader in reach confirmed in its last view; none while that view named either part not, and none
+     once another machine leads or none is in reach, as what one leader said is no word of another. */
+  leaderSchema(): { migrations: number; digest: string } | null {
+    const said = this.confirmed;
+    return said && said.from === this.leader()?.machine ? { migrations: said.migrations, digest: said.digest } : null;
+  }
+
   status(): WorkerStatus {
     const held = this.certificates?.current() ?? null;
     const leader = this.leader();
@@ -407,6 +437,11 @@ export class WorkerKeeper {
 
   private leader(): ReturnType<PeerSessions['leader']> {
     return this.disconnected ? null : (this.sessions?.leader() ?? null);
+  }
+
+  /* The machine that leads now, by its row's id; none while none is in reach. */
+  private leaderMachine(): string | undefined {
+    return this.leader()?.machine;
   }
 
   private own(): string[] {
@@ -742,19 +777,26 @@ export class WorkerKeeper {
 
   private async readView(): Promise<void> {
     try {
+      /* Whose view it is: the leader it was asked of, which has to lead still once it answers. */
+      const asked = this.leaderMachine();
       const res = await this.askLeader('GET', '/api/network/peers');
-      if (res?.ok) this.takeView(res.json());
-      else if (res && !this.disconnected) throw new Error(`the company server answered ${res.status}`);
+      if (res?.ok) return this.takeView(res.json(), asked);
+      /* A view not read confirms nothing: the leader may be starting again on another build. */
+      this.confirmed = null;
+      if (res && !this.disconnected) throw new Error(`the company server answered ${res.status}`);
     } catch (err) {
+      this.confirmed = null;
       if (!this.stopped) this.sayHourly('view', `Could not read the network's state from the company server: ${reasonOf(err)}`);
     }
   }
 
-  /* The leader's view, which alone also says what build the server runs and whether this machine may install it now. */
-  private takeView(answer: unknown): void {
+  /* The leader's view, which alone also says what build the server runs and whether this machine may install it now.
+     asked: the leader it was asked of. */
+  private takeView(answer: unknown, asked: string | undefined): void {
     this.mergeView(answer);
     const follow = Follow.safeParse(answer);
     if (follow.success) this.following.heard(follow.data.build, follow.data.go);
+    this.confirmed = confirmedSchema(answer, asked, this.leaderMachine());
     if (this.view) this.opts.onView?.(this.view);
     if ((this.opts.role ?? 'worker') === 'worker') void this.become();
     /* A keeper that keeps a copy needs the certificate that says so: with a worker's, no data machine opens its

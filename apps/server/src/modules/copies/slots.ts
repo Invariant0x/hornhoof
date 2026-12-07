@@ -3,7 +3,7 @@ import type { Db } from '../../db/client.js';
 import type { UploadState } from '../../db/schema.js';
 import type { CopyOrder } from '../keeper/copy.js';
 import { queryOf } from '../merge/leader.js';
-import { machineSource } from '../merge/source.js';
+import { KEEP_STAMP_SQL, machineSource } from '../merge/source.js';
 import { findThisMachine } from '../network/store.js';
 import { weakPath } from './path.js';
 import { copyRetryAsked } from './retry.js';
@@ -38,6 +38,28 @@ export function replicationOf(db: Db): Replication {
 /* What every slot of a machine's copy starts with, whatever the attempt: the first 16 hex characters of its network id. */
 export const slotPrefix = (networkId: string): string => `copy_${networkId.slice(0, 16).toLowerCase()}_`;
 
+/* How far the leader is with the old database a copy that was made again still holds: until it is merged, or left
+   out, the copy keeps it. A merge that has no row yet gets one within the minute. One merged from a working copy, as
+   its version was older than the leader's, stays on its machine under a name of the moment it was merged (keepOld):
+   the machine hears that it waits, so a keeper from before that name drops nothing. */
+async function oldOf(q: ReturnType<typeof queryOf>, row: { id: string; copyOld?: number | null; copyOldLed?: number | null }): Promise<Pick<CopyOrder, 'old' | 'keepOld'>> {
+  if (!row.copyOld) return { old: null };
+  const [merge] = await q<{ status: string; keep: string | null }>(
+    `SELECT status, CASE WHEN counts ->> 'upgraded' = 'true' THEN ${KEEP_STAMP_SQL} END AS keep FROM net.merges WHERE source = $1`,
+    [machineSource({ id: row.id, copyOld: row.copyOld, copyOldLed: row.copyOldLed })],
+  );
+  if (merge?.keep) return { old: 'waiting', keepOld: merge.keep };
+  return { old: merge?.status === 'merged' ? 'merged' : merge?.status === 'done' ? 'done' : 'waiting' };
+}
+
+/* What a machine that gave up its copy still owes, as the leader says it: nothing once the leader keeps what it held,
+   and it wipes then; but none of a machine whose old database stays there, which a keeper of any build hears as
+   nothing more asked of it. */
+function uploadWord(state: UploadState | null, keepOld: string | undefined): CopyOrder['upload'] {
+  if (state !== 'kept') return state;
+  return keepOld === undefined ? 'wipe' : 'received';
+}
+
 /* What the leader tells a machine that keeps a copy: whether its slot is there and whole, how big the leader's database
    is, to count the copy's progress against, and how many migrations the leader's schema has, so a copy made with
    another schema makes itself again. slot: null while the copy named none. A machine that stopped holding the data is
@@ -54,11 +76,11 @@ export async function copyOrder(ctx: Ctx, row: CopyRow): Promise<CopyOrder> {
   const [sized] = await q<{ size: number }>('SELECT pg_database_size(current_database())::float8 AS size');
   const [counted] = await q<{ n: number }>('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations');
   const old = await oldOf(q, row);
-  const upload = uploadOwed(row.uploadState);
+  const upload = uploadWord(row.uploadState ?? null, old.keepOld);
   const attempt = attemptOf(row.copyName);
   const leaderSize = sized ? Number(sized.size) : null;
   return {
-    slot, leaderSize, migrations: counted?.n ?? null, old, upload,
+    slot, leaderSize, migrations: counted?.n ?? null, ...old, upload,
     ...uploadWhy(upload, row.dataLeftAt),
     lastAttempt: attempt,
     applied: await appliedOf(ctx, row.id),
@@ -76,16 +98,6 @@ async function slotOf(ctx: Ctx, copyName: string | null): Promise<CopyOrder['slo
   const found = (await ctx.replication.slots()).find(slot => slot.name === copyName);
   return !found ? 'missing' : found.walStatus === 'lost' ? 'lost' : 'ok';
 }
-
-/* How far the leader is with the old database a copy that was made again still holds: until it is merged, or left out,
-   the copy keeps it. A merge that has no row yet gets one within the minute. */
-async function oldOf(q: ReturnType<typeof queryOf>, row: CopyRow): Promise<CopyOrder['old']> {
-  if (!row.copyOld) return null;
-  const [merge] = await q<{ status: string }>('SELECT status FROM net.merges WHERE source = $1', [machineSource({ id: row.id, copyOld: row.copyOld, copyOldLed: row.copyOldLed })]);
-  return merge?.status === 'merged' ? 'merged' : merge?.status === 'done' ? 'done' : 'waiting';
-}
-
-const uploadOwed = (state: UploadState | null | undefined): CopyOrder['upload'] => (!state ? null : state === 'kept' ? 'wipe' : state);
 
 /* Why a machine owes what it holds: its owner's scope, when the row says when it lost the data, or the ranking. */
 const uploadWhy = (upload: CopyOrder['upload'], dataLeftAt: Date | null): Pick<CopyOrder, 'uploadWhy'> => (upload ? { uploadWhy: dataLeftAt ? 'scope' : 'ranked' } : {});

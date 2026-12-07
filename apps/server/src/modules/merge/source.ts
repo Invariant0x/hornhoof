@@ -16,6 +16,9 @@ export const KEPT_NAME = /^hornhoof_before_[A-Za-z0-9_]{1,47}$/;
 export const UPLOAD_NAME = /^hornhoof_upload_([0-9a-f]{16})_([0-9]{8}t[0-9]{6})$/;
 /* A database of the leader's own Postgres that a merge reads: one a restore kept, or one made of an upload. */
 export const setAside = (name: string): boolean => KEPT_NAME.test(name) || UPLOAD_NAME.test(name);
+/* The moment a merged database that stays on its machine is named after, in SQL over a row of net.merges: when it was
+   merged, in UTC. The machine calls it hornhoof_old_ and that moment. */
+export const KEEP_STAMP_SQL = `to_char(merged_at AT TIME ZONE 'UTC', 'YYYYMMDD"t"HH24MISS')`;
 /* The source of a copy's old database: the row of its machine, and the attempt whose database it is, or, for a
    database that led, the number of the term it led under. */
 export const MACHINE_SOURCE = /^machine:([0-9a-f-]{36}):(led-)?([1-9][0-9]{0,8})$/;
@@ -43,23 +46,24 @@ export function sourceUrl(databaseUrl: string, database: string): string {
   return address.toString();
 }
 
-/* A kept database of the leader's own Postgres, or one made of an upload, read with the app's own credentials. A name
-   that is neither's is refused before any connection, and a connection that landed on another database is closed
-   unread. */
-export async function keptSource(config: Config, database: string, label: string): Promise<MergeSource> {
-  if (!setAside(database)) throw new Error('The merge source is not the kept database.');
-  if (!config.databaseUrl) throw new Error('This Hornhoof has no database address, so it cannot read a kept database.');
-  const client = new pg.Client({ connectionString: sourceUrl(config.databaseUrl, database), application_name: 'hornhoof-merge', options: SOURCE_SETTINGS, ...KEEP_ALIVE });
+/* The connection of a source in the one snapshot every query of it reads; one that landed on another database reads
+   nothing. */
+async function takeSnapshot(client: pg.Client, database: string): Promise<void> {
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const { rows } = await client.query<{ name: string }>('SELECT current_database() AS name');
+  if (rows[0]!.name !== database) throw new Error('The merge source is not the kept database.');
+}
+
+/* A database of the leader's own Postgres, read in one snapshot with the app's own credentials. A connection that
+   landed on another database is closed unread. */
+export async function ownSource(databaseUrl: string, database: string, label: string): Promise<MergeSource> {
+  const client = new pg.Client({ connectionString: sourceUrl(databaseUrl, database), application_name: 'hornhoof-merge', options: SOURCE_SETTINGS, ...KEEP_ALIVE });
   keepErrors(client);
   await client.connect();
-  try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const { rows } = await client.query<{ name: string }>('SELECT current_database() AS name');
-    if (rows[0]?.name !== database) throw new Error('The merge source is not the kept database.');
-  } catch (err) {
+  await takeSnapshot(client, database).catch(async (err: unknown) => {
     await client.end().catch(() => undefined);
     throw err;
-  }
+  });
   return {
     label,
     query: async <T>(text: string, params?: unknown[]) => (await client.query(text, params)).rows as T[],
@@ -68,6 +72,14 @@ export async function keptSource(config: Config, database: string, label: string
       await client.end().catch(() => undefined);
     },
   };
+}
+
+/* A kept database of the leader's own Postgres, or one made of an upload. A name that is neither's is refused before
+   any connection. */
+export async function keptSource(config: Config, database: string, label: string): Promise<MergeSource> {
+  if (!setAside(database)) throw new Error('The merge source is not the kept database.');
+  if (!config.databaseUrl) throw new Error('This Hornhoof has no database address, so it cannot read a kept database.');
+  return ownSource(config.databaseUrl, database, label);
 }
 
 /* The old database of a copy on another machine, read through the door this server's keeper opened to it: the door's

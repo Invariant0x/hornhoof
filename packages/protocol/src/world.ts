@@ -522,8 +522,8 @@ export function nextSubscriptionResetAt(plan: SupplyReading, now = Date.now()): 
 }
 
 /* What a plan has used, as its card on the map says it: the model group it speaks for, none for a plan with one limit;
-   the share of that part's fullest window as the list and the plan's card show it; whether the plan or the group is at
-   its limit; and when the share was read, where it is no longer current. */
+   the share of the window its limit waits on while refused, else of that part's fullest window; whether the plan or the
+   group is at its limit; and when the share was read, where it is no longer current. */
 export type PlanShare = Readonly<{ group: string | null; used: number | null; reached: boolean; readAt: string | null }>;
 
 /* When a window's share is the last one read rather than the current one: the reading is old, or the window started over
@@ -538,14 +538,32 @@ type SharedPlan = SupplyReading & { readonly status: string; readonly kind: stri
 /* Whether a plan's card shows limits: the plan works, is paid as a plan and has told of them. */
 const showsLimits = (plan: SharedPlan): boolean => plan.status === 'ready' && plan.kind === 'personal' && plan.limits !== null;
 
+const untried = (w: Window): boolean => w.utilization === null && w.resetsAt === null;
+const blocking = (w: Window): boolean => !untried(w) && (w.utilization === null || w.utilization >= 1);
+
+/* The open window whose reset ends a refusal: the blocking one the limit state waits on, else the fullest where every
+   window was told (#2351). */
+function refusalWindow(windows: Limits['windows'], resetsAt: string | null): Window | undefined {
+  const blockers = windows.filter(blocking);
+  if (blockers.length) return blockers.find(w => w.resetsAt === resetsAt);
+  return windows.some(untried) ? undefined : speaking(windows) ?? undefined;
+}
+
+/* The window a plan's share on the map comes from: while the plan or its group waits at its limit, the open window that
+   stops it; otherwise the fullest of its windows, including one read earlier, so an old share still shows with its age. */
+function shareWindow(plan: SharedPlan, state: ReturnType<typeof limitState>, now: number): Window | undefined {
+  if (state.reached) return refusalWindow(shownWindows(plan, state.group, now), state.resetsAt);
+  return speaking((state.group ?? plan.limits!).windows) ?? undefined;
+}
+
 /* The share of a plan that works and keeps limits; an API key and a plan that does not work have none. */
 export function subscriptionShare(plan: SharedPlan, now = Date.now()): PlanShare {
   if (!showsLimits(plan)) return { group: null, used: null, reached: false, readAt: null };
-  const { group, reached } = limitState(plan, now);
-  const fullest = speaking((group ?? plan.limits!).windows);
-  const said = { group: group?.name ?? null, reached };
-  if (!fullest) return { ...said, used: null, readAt: null };
-  return { ...said, used: fullest.utilization, readAt: oldReading(plan.limitsUpdatedAt, fullest, now) };
+  const state = limitState(plan, now);
+  const window = shareWindow(plan, state, now);
+  const said = { group: state.group?.name ?? null, reached: state.reached };
+  if (!window) return { ...said, used: null, readAt: null };
+  return { ...said, used: window.utilization, readAt: oldReading(plan.limitsUpdatedAt, window, now) };
 }
 
 /* Sizes a machine's district hub building from its reported CPU cores and RAM bytes. */

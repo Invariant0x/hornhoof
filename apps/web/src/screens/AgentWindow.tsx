@@ -368,6 +368,7 @@ function stateNotes(t: Messages, language: Language, state: OrchestratorState, r
     !state.limitUntil && state.budgetUntil ? { id: 'budget', word: w.wait, text: t.window.budgetUntil(clock(language, state.budgetUntil)!), tone: 'wait' } : null,
     state.machineDrain ? { id: 'drain', word: w.wait, text: t.window.machineDrain, tone: 'wait' } : null,
     wait ? { id: 'subscription-room', word: w.wait, text: roomWait(t, wait, numbers), tone: 'wait' } : null,
+    modelNote(t, state, numbers),
   ];
   return notes.filter((note): note is WindowNote => Boolean(note));
 }
@@ -375,6 +376,10 @@ function stateNotes(t: Messages, language: Language, state: OrchestratorState, r
 /* A turn waits for a place of its department on the plan, or for one on the machine under its ceiling. */
 const roomWait = (t: Messages, wait: NonNullable<OrchestratorState['subscriptionWait']>, numbers: Intl.NumberFormat): string =>
   wait.machine ? t.window.machineTurnsWait(numbers.format(wait.running), numbers.format(wait.limit), wait.limit) : t.window.subscriptionWait(wait.label, numbers.format(wait.running), numbers.format(wait.limit));
+
+/* A turn waits for a machine of its plan whose account runs its model (#2146). */
+const modelNote = (t: Messages, state: OrchestratorState, numbers: Intl.NumberFormat): WindowNote | null =>
+  state.modelWait ? { id: 'model', word: t.window.notes.wait, text: t.window.modelWait(state.modelWait.name, numbers.format(state.modelWait.machines), state.modelWait.machines), tone: 'wait' } : null;
 
 const memoryNote = (t: Messages, state: OrchestratorState): WindowNote | null =>
   state.memoryWait ? { id: 'memory', word: t.window.notes.wait, text: t.window.memoryWait, tone: 'wait' } : null;

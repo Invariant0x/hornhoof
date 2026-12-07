@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { machineLoad, programWorkers } from '../src/load.js';
 
 const GIB = 1024 ** 3;
+const UNAVAILABLE = { ioPressure: { state: 'unavailable' }, diskTemp: { state: 'unavailable' } } as const;
 const files = (all: Record<string, string>) => (path: string) => all[path] ?? null;
+const dirs = (all: Record<string, string[]>) => (path: string) => all[path] ?? [];
 
 describe("a node's machine load", () => {
   it('counts the memory Linux can give a new program, with the cache it can drop', () => {
@@ -19,8 +21,79 @@ describe("a node's machine load", () => {
     expect(machineLoad({ read, cpus: 4, load: 0.5 })).toMatchObject({ memFree: 3 * GIB, memTotal: 4 * GIB });
   });
 
-  it('takes what the system says is free where there is no /proc', () => {
-    expect(machineLoad({ read: () => null, cpus: 10, load: 1, free: 6 * GIB, total: 32 * GIB })).toMatchObject({ cpus: 10, load: 1, memFree: 6 * GIB, memTotal: 32 * GIB });
+  it('takes what the system says is free where there is no /proc, and marks IO pressure and disk temperature unavailable', () => {
+    expect(machineLoad({ read: () => null, cpus: 10, load: 1, free: 6 * GIB, total: 32 * GIB })).toMatchObject({
+      cpus: 10,
+      load: 1,
+      memFree: 6 * GIB,
+      memTotal: 32 * GIB,
+      ...UNAVAILABLE,
+    });
+  });
+
+  it('reads Linux IO pressure and NVMe composite temperature with hardware limits, ignoring secondary sensors without valid limits', () => {
+    const read = files({
+      '/proc/meminfo': 'MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\n',
+      '/proc/pressure/io': 'some avg10=12.50 avg60=38.00 avg300=44.25 total=80000\nfull avg10=7.25 avg60=28.50 avg300=33.00 total=42000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_input': '79400\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_max': '83500\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_crit': '86500\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_input': '98200\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_max': '65000000\n',
+    });
+    const list = dirs({
+      '/sys/class/nvme': ['nvme0'],
+      '/sys/class/nvme/nvme0': ['hwmon2'],
+      '/sys/class/nvme/nvme0/hwmon2': ['temp1_input', 'temp1_max', 'temp1_crit', 'temp2_input', 'temp2_max'],
+    });
+    const reported = machineLoad({ read, list, cpus: 12, load: 3.5, disk: () => null, env: {} });
+    expect(reported.ioPressure).toEqual({
+      state: 'measured',
+      some: { avg10: 12.5, avg60: 38, avg300: 44.25 },
+      full: { avg10: 7.25, avg60: 28.5, avg300: 33 },
+    });
+    expect(reported.diskTemp).toEqual({
+      state: 'measured',
+      celsius: 79.4,
+      maxCelsius: 83.5,
+      critCelsius: 86.5,
+    });
+
+    /* When a secondary sensor carries its own valid firmware threshold and exceeds it further, that sensor wins. */
+    const withCalibratedSecond = files({
+      '/proc/meminfo': 'MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_input': '65000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp1_max': '83000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_input': '104000\n',
+      '/sys/class/nvme/nvme0/hwmon2/temp2_max': '105000\n',
+    });
+    expect(machineLoad({ read: withCalibratedSecond, list, cpus: 16, load: 1, disk: () => null, env: {} }).diskTemp).toEqual({
+      state: 'measured',
+      celsius: 104,
+      maxCelsius: 105,
+      critCelsius: null,
+    });
+
+    const fallbackDevice = machineLoad({
+      read: files({
+        '/proc/pressure/io': 'some avg10=1.00\n',
+        '/sys/class/nvme/nvme0/device/hwmon0/temp1_input': '62500\n',
+      }),
+      list: dirs({
+        '/sys/class/nvme': ['nvme0'],
+        '/sys/class/nvme/nvme0': ['subsystem'],
+        '/sys/class/nvme/nvme0/device': ['hwmon0'],
+        '/sys/class/nvme/nvme0/device/hwmon0': ['temp1_input'],
+      }),
+      cpus: 8,
+      load: 0.5,
+      free: 4 * GIB,
+      total: 16 * GIB,
+      disk: () => null,
+      env: {},
+    });
+    expect(fallbackDevice.ioPressure).toEqual({ state: 'unavailable' });
+    expect(fallbackDevice.diskTemp).toEqual({ state: 'measured', celsius: 62.5, maxCelsius: null, critCelsius: null });
   });
 
   it("reads how many processes the machine's kernel killed for want of memory, and nothing where there is no /proc", () => {
@@ -44,17 +117,18 @@ describe("a node's machine load", () => {
       diskTotal: 460 * GIB,
       hostCpus: 10,
       hostMemory: 32 * GIB,
+      ...UNAVAILABLE,
     });
   });
 
   it('names its own processor and leaves out what it cannot tell', () => {
     const load = machineLoad({ read: () => null, cpus: 8, load: 0, free: GIB, total: 2 * GIB, cpuModel: 'AMD EPYC 7B13', disk: () => null, env: { HORNHOOF_HOST_CPUS: 'many' } });
-    expect(load).toEqual({ cpus: 8, load: 0, memFree: GIB, memTotal: 2 * GIB, cpuModel: 'AMD EPYC 7B13' });
+    expect(load).toEqual({ cpus: 8, load: 0, memFree: GIB, memTotal: 2 * GIB, cpuModel: 'AMD EPYC 7B13', ...UNAVAILABLE });
   });
 
   it('names no processor when the system calls it unknown, as Linux on arm64 does in Docker on a Mac', () => {
     const load = machineLoad({ read: () => null, cpus: 10, load: 0, free: GIB, total: 2 * GIB, cpuModel: 'unknown', disk: () => null, env: {} });
-    expect(load).toEqual({ cpus: 10, load: 0, memFree: GIB, memTotal: 2 * GIB });
+    expect(load).toEqual({ cpus: 10, load: 0, memFree: GIB, memTotal: 2 * GIB, ...UNAVAILABLE });
     expect(machineLoad({ read: () => null, cpus: 10, cpuModel: 'Unknown CPU', disk: () => null, env: { HORNHOOF_HOST_CPU: 'Apple M5' } }).cpuModel).toBe('Apple M5');
   });
 
@@ -84,10 +158,59 @@ describe("a node's machine load", () => {
       hostLoad: 6.25,
       hostMemFree: 8 * GIB,
       hostMemory: 16 * GIB,
+      ...UNAVAILABLE,
     });
 
     const withoutBootId = machineLoad({ read: files({ ...base, '/proc/sys/kernel/random/boot_id': '   \n' }), cpus: 4, load: 0.5, cpuModel: '', disk: () => null, env: {} });
-    expect(withoutBootId).toEqual({ cpus: 4, load: 0.5, memFree: 3 * GIB, memTotal: 4 * GIB });
+    expect(withoutBootId).toEqual({ cpus: 4, load: 0.5, memFree: 3 * GIB, memTotal: 4 * GIB, ...UNAVAILABLE });
+  });
+});
+
+/* The kernel's sensors under /sys/class/hwmon, each folder named for its driver, with temperatures in thousandths of a degree:
+   [now, the limit the sensor names] each, the limit left out where it names none. */
+function sensors(dirs: Record<string, { name: string; temps: [number, number?][] }>) {
+  const all: Record<string, string> = {};
+  const lists: Record<string, string[]> = { '/sys/class/hwmon': Object.keys(dirs) };
+  for (const [dir, { name, temps }] of Object.entries(dirs)) {
+    const at = `/sys/class/hwmon/${dir}`;
+    all[`${at}/name`] = `${name}\n`;
+    lists[at] = ['name'];
+    temps.forEach(([now, max], i) => {
+      all[`${at}/temp${i + 1}_input`] = `${now}\n`;
+      lists[at]!.push(`temp${i + 1}_input`);
+      if (max === undefined) return;
+      all[`${at}/temp${i + 1}_max`] = `${max}\n`;
+      lists[at]!.push(`temp${i + 1}_max`);
+    });
+  }
+  return { read: (path: string) => all[path] ?? null, list: (path: string) => lists[path] ?? [] };
+}
+
+/* #2295: one browser part on all the cores of a machine heated its disk; a disk says itself how hot it may get. */
+describe("the heat of a node's disks", () => {
+  it('names the hottest disk against the limit it sets itself, and no other sensor', () => {
+    const { read, list } = sensors({
+      hwmon0: { name: 'nvme', temps: [[71_360, 70_000], [75_000, 85_000]] },
+      hwmon1: { name: 'k10temp', temps: [[95_000, 70_000]] },
+      hwmon2: { name: 'drivetemp', temps: [[40_000, 60_000]] },
+    });
+    expect(machineLoad({ read, list, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 71.4, limit: 70, hot: true });
+  });
+
+  it('stays hot until it cooled 5 degrees below its limit', () => {
+    const at = (now: number) => sensors({ hwmon0: { name: 'nvme', temps: [[now, 70_000]] } });
+    expect(machineLoad({ ...at(66_000), hot: true, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 66, limit: 70, hot: true });
+    expect(machineLoad({ ...at(65_000), hot: true, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 65, limit: 70, hot: false });
+    expect(machineLoad({ ...at(69_000), hot: false, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 69, limit: 70, hot: false });
+    expect(machineLoad({ ...at(70_000), hot: false, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 70, limit: 70, hot: true });
+  });
+
+  it('says nothing of a disk with no limit of its own, nor of a machine with no such sensor', () => {
+    const { read, list } = sensors({ hwmon0: { name: 'nvme', temps: [[90_000], [80_000, 0]] } });
+    const named = machineLoad({ read, list, cpus: 8, load: 1 });
+    expect(named.cpus).toBe(8);
+    expect(named).not.toHaveProperty('diskHeat');
+    expect(machineLoad({ read: () => null, list: () => [], cpus: 8, load: 1 })).not.toHaveProperty('diskHeat');
   });
 });
 

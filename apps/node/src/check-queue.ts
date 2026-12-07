@@ -7,8 +7,13 @@ let client: CheckClient | null = null;
 const leased = new AsyncLocalStorage<{ lease: CheckLease; active: boolean }>();
 const leases = new Map<string, { lease: CheckLease; agentId: string | undefined; active: boolean; children: Set<Promise<unknown>> }>();
 
-const blocked = new Map<number, string>();
+const blocked = new Map<number, { reason: string; weight: 'all' | 'heavy' }>();
 let recheckDisk: (() => Promise<void>) | null = null;
+/* What keeps a heavy check's room in the machine's disk budget from before it queues until it ends, and gives it back (#2374). */
+let reserveDisk: ((signal?: AbortSignal) => Promise<() => void>) | null = null;
+export function setDiskReserve(next: ((signal?: AbortSignal) => Promise<() => void>) | null): void {
+  reserveDisk = next;
+}
 export function setCheckClient(next: CheckClient | null): void {
   client = next;
   if (next) next.recheckRefusal = recheckDisk ?? undefined;
@@ -18,9 +23,11 @@ export function setDiskRecheck(next: (() => Promise<void>) | null): void {
   recheckDisk = next;
   if (client) client.recheckRefusal = next ?? undefined;
 }
-export function suspendCheckSlots(group: number, reason: string | null): void {
-  if (reason) blocked.set(group, reason); else blocked.delete(group);
-  client?.refuse(blocked.values().next().value ?? null);
+/* heavy: the reason holds back only checks that are not light, as a spent disk budget does (#2374). */
+export function suspendCheckSlots(group: number, reason: string | null, weight: 'all' | 'heavy' = 'all'): void {
+  if (reason) blocked.set(group, { reason, weight }); else blocked.delete(group);
+  const first = (of: 'all' | 'heavy') => [...blocked.values()].find(hold => hold.weight === of)?.reason ?? null;
+  client?.refuse(first('all'), first('heavy'));
 }
 export function checkQueueOffline(): boolean { return !client?.isOnline(); }
 export function checkSlotWaiting(agentId: string, jobId?: string | null): boolean { return client?.waiting(agentId, jobId) ?? false; }
@@ -37,6 +44,13 @@ export async function reuseCheckLease<T>(id: string, agentId: string | undefined
   finally { context.active = false; entry.children.delete(pending); }
 }
 
+/* A slot of the machine's queue for a check that is not light, with its room kept in the machine's disk budget from before
+   it queues; the room goes back when it gets no slot, and else when the check ends (#2374). */
+async function slotWithRoom(queue: CheckClient, options: SlotOptions): Promise<{ lease: CheckLease; giveBack: () => void }> {
+  const giveBack = options.weight === 'light' || !reserveDisk ? () => {} : await reserveDisk(options.signal);
+  try { return { lease: await queue.acquire(options), giveBack }; } catch (err) { giveBack(); throw err; }
+}
+
 /* The callback covers checkout, dependency preparation, services, execution and cleanup.
    Use its signal for child processes: it includes both the caller's deadline and loss of the lease. */
 export async function withCheckSlot<T>(run: (signal: AbortSignal) => Promise<T>, options: SlotOptions = {}): Promise<T> {
@@ -44,7 +58,8 @@ export async function withCheckSlot<T>(run: (signal: AbortSignal) => Promise<T>,
   const parent = leased.getStore();
   if (parent?.active) return reuseCheckLease(parent.lease.id, options.agentId ?? leases.get(parent.lease.id)?.agentId, options.signal ?? parent.lease.signal, run);
   if (!client) throw new Error('Machine check queue is not connected.');
-  const lease = await client.acquire(options), context = { lease, active: true };
+  const { lease, giveBack } = await slotWithRoom(client, options);
+  const context = { lease, active: true };
   const entry = { lease, agentId: options.agentId, active: true, children: new Set<Promise<unknown>>() };
   leases.set(lease.id, entry);
   return leased.run(context, async () => {
@@ -52,7 +67,7 @@ export async function withCheckSlot<T>(run: (signal: AbortSignal) => Promise<T>,
     finally {
       context.active = false; entry.active = false;
       await Promise.allSettled(entry.children);
-      leases.delete(lease.id); lease.release();
+      leases.delete(lease.id); lease.release(); giveBack();
     }
   });
 }

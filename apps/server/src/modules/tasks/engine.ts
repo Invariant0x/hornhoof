@@ -438,6 +438,18 @@ function requireSubmissionStage(task: Task, route: Route): void {
 
 /* The commit as it is handed in: read from the repository, inside the paths the head approved, and on top of what the
    stage received. Development names the base every later stage keeps, so it starts on a line its department releases. */
+async function verifySubmittedLine(
+  ctx: Live,
+  task: Task,
+  prior: Awaited<ReturnType<typeof currentCandidate>> | null,
+  candidate: ReturnType<typeof producedCandidate>,
+  checkerStage: boolean,
+): Promise<Record<string, unknown>> {
+  const baseMoved = prior ? await requireRepairHistory(ctx, task, prior, candidate) : {};
+  if (!checkerStage && !Object.keys(baseMoved).length) await requireBaseOnLine(ctx, task, candidate.baseCommit);
+  return baseMoved;
+}
+
 async function commitHandIn(ctx: Live, agentId: string, task: Task, route: Route, r: Submission) {
   const prior = route.state.candidateId ? await currentCandidate(ctx.db, task, route) : null;
   const checkerStage = route.state.stage !== 'development';
@@ -445,9 +457,8 @@ async function commitHandIn(ctx: Live, agentId: string, task: Task, route: Route
   const input = checkerStage ? prior : null;
   const producer = input ? await checkingIdentity(ctx, task, route, input) : await producerIdentity(ctx.db, task, agentId);
   const candidate = producedCandidate(route, producer, review);
-  if (prior) await requireRepairHistory(ctx, task, prior, candidate);
-  if (!checkerStage) await requireBaseOnLine(ctx, task, candidate.baseCommit);
-  return { input, candidate, review, recorded: undefined };
+  const baseMoved = await verifySubmittedLine(ctx, task, prior, candidate, checkerStage);
+  return { input, candidate, review, recorded: undefined, baseMoved };
 }
 
 async function submitCandidate(ctx: Live, agentId: string, taskId: string, r: Submission, operation: ReturnType<typeof submissionOperation>): Promise<Moved> {
@@ -455,12 +466,14 @@ async function submitCandidate(ctx: Live, agentId: string, taskId: string, r: Su
   const route = await routeOf(ctx.db, task);
   requireSubmissionStage(task, route);
   if (route.state.stage === 'tests') return submitAtTests(ctx, agentId, task, route, r, operation);
-  const { input, candidate, review, recorded } = route.state.resultKind === 'document' ? await documentHandIn(ctx, agentId, task, route, r) : await commitHandIn(ctx, agentId, task, route, r);
+  const { input, candidate, review, recorded, baseMoved } = route.state.resultKind === 'document'
+    ? { ...(await documentHandIn(ctx, agentId, task, route, r)), baseMoved: {} }
+    : await commitHandIn(ctx, agentId, task, route, r);
   const next = await submittedHandoff(ctx, task, route, candidate);
   const unstuck = stuckGoes(ctx, task);
   const row = await move(ctx, task, next.set, {
     kind: 'submitted', actor: { agentId }, text: r.summary, returned: true,
-    data: { evidence: r.evidence, candidate, ...(operation ? { operation } : {}), routeRevision: route.revision, ...(review ? { review } : {}), ...(recorded ? { recorded } : {}), ...(next.authorCheckSkip ? { authorCheckSkip: next.authorCheckSkip } : {}), ...skippedData(next.skipped) },
+    data: { evidence: r.evidence, candidate, ...baseMoved, ...(operation ? { operation } : {}), routeRevision: route.revision, ...(review ? { review } : {}), ...(recorded ? { recorded } : {}), ...(next.authorCheckSkip ? { authorCheckSkip: next.authorCheckSkip } : {}), ...skippedData(next.skipped) },
   }, async tx => {
     if (input) await heldCheckingIdentity(tx, task, route, input, candidate.producedBy);
     await changeRoute(tx, route, next.state);

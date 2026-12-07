@@ -21,10 +21,10 @@ export const STOP_RENEW_MS = 10_000;
 export type Flag = LeaseSync | null;
 
 /* A copy as one look sees it. number: its place in the server order. name: the name of its slot and its connection.
-   finished: it holds every table. keptPaceMs: for how long it has kept pace. replyAgeMs: the leader's own time since
+   finished: it holds every table. weak: its path is measured too weak for commits to wait on it. keptPaceMs: for how long it has kept pace. replyAgeMs: the leader's own time since
    it last saw the copy's answer change, null with no connection. confirmed: how far its slot says it holds the
    changes. syncState: what Postgres says of its connection. */
-export type CopySample = { machine: string; networkId: string; number: number; name: string; finished: boolean; keptPaceMs: number; replyAgeMs: number | null; confirmed: string | null; syncState: string | null };
+export type CopySample = { machine: string; networkId: string; number: number; name: string; finished: boolean; keptPaceMs: number; replyAgeMs: number | null; confirmed: string | null; syncState: string | null; weak: boolean };
 
 /* One look. listed: the other machines that hold the data, with a copy or still without. others: those of them that
    named a copy. setting: the copy Postgres waits for with each commit, by its name, or none. route: the route of the
@@ -76,11 +76,11 @@ const NONE: SyncAction = { do: 'none' };
 const POST_OFF: SyncAction = { do: 'post', state: 'off' };
 const CLEAR: SyncAction = { do: 'clear' };
 
-export type DropReason = 'silent' | 'slow';
+export type DropReason = 'silent' | 'slow' | 'weak';
 
-/* Why commits stop waiting on a named copy: either its connection brought no new answer in SILENT_REPLY_MS, or commits
-   waited over SLOW_WAIT_MS at every look for SLOW_FOR_MS while the copy took fewer than SLOW_BYTES. */
-export function dropReason(copy: CopySample, s: SyncSample): DropReason | null {
+/* Why a named copy is silent: either its connection brought no new answer in SILENT_REPLY_MS, or commits waited over
+   SLOW_WAIT_MS at every look for SLOW_FOR_MS while the copy took fewer than SLOW_BYTES. */
+export function dropReason(copy: CopySample, s: SyncSample): 'silent' | 'slow' | null {
   if (copy.replyAgeMs === null || copy.replyAgeMs > SILENT_REPLY_MS) return 'silent';
   return s.slowForMs >= SLOW_FOR_MS && s.namedBytes5s < SLOW_BYTES ? 'slow' : null;
 }
@@ -89,9 +89,31 @@ function silent(copy: CopySample, s: SyncSample): boolean {
   return dropReason(copy, s) !== null;
 }
 
-/* The lowest-numbered copy that holds every table and has kept pace long enough to be named. */
+/* The copies that hold every table and have kept pace long enough to be named, lowest number first. */
+function keepingPace(s: SyncSample): CopySample[] {
+  return s.others.filter(copy => copy.finished && copy.keptPaceMs >= PACE_FOR_MS).sort((a, b) => a.number - b.number);
+}
+
+/* Why commits stop waiting on a named copy: it is silent, or its path measures too weak while another copy over a
+   strong path is ready to be named instead and the server is not to move there. With no such copy, a weak one that
+   keeps pace is the one commits wait for: a confirmed change then lies on two machines, not on the leader alone. */
+export function whyDrop(copy: CopySample, s: SyncSample): DropReason | null {
+  const stronger = keepingPace(s).some(other => !other.weak && other.name !== copy.name);
+  return dropReason(copy, s) ?? (copy.weak && stronger && copy.networkId !== s.target ? 'weak' : null);
+}
+
+/* The copy to name: the lowest-numbered one over a strong path, else the lowest-numbered one over a weak path, of those
+   that hold every table and have kept pace long enough. */
 function best(s: SyncSample): CopySample | undefined {
-  return s.others.filter(copy => copy.finished && copy.keptPaceMs >= PACE_FOR_MS).sort((a, b) => a.number - b.number)[0];
+  const ready = keepingPace(s);
+  return ready.find(copy => !copy.weak) ?? ready[0];
+}
+
+/* Whether a copy that kept pace takes the named one's place: it has a lower number, over a path no weaker. A copy over
+   a strong path stays named while a burst of writes leaves it behind for a moment, or commits would move to a weak path
+   with every burst. */
+function outranks(better: CopySample, named: CopySample): boolean {
+  return better.number < named.number && (named.weak || !better.weak);
 }
 
 /* The copy of the machine the server is to move to, once it may be named: commits wait for it then, whatever its
@@ -119,11 +141,11 @@ function decide(s: SyncSample, m: SyncMemory): { action: SyncAction; flag: Flag 
   }
   if (s.setting !== null) {
     const named = s.others.find(copy => copy.name === s.setting);
-    if (!named || silent(named, s)) return dropped();
+    if (!named || whyDrop(named, s)) return dropped();
     const target = moveTarget(s);
     if (target && target.name !== named.name) return dropped();
     const better = best(s);
-    if (better && better.number < named.number && named.networkId !== s.target) return dropped();
+    if (better && outranks(better, named) && named.networkId !== s.target) return dropped();
     if (m.w === null) {
       if (named.syncState !== 'sync') return { action: NONE, flag: 'copy' };
       return { action: m.checkpointed ? { do: 'read_w' } : { do: 'checkpoint' }, flag: 'copy' };

@@ -1,11 +1,12 @@
 import type { NodeLoad } from '@hornhoof/protocol';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { agents, departments, machines, nodes, subscriptions, tasks } from '../src/db/schema.js';
+import { agents, departments, jobs, machines, nodes, subscriptions, tasks } from '../src/db/schema.js';
 import { enqueueTurn } from '../src/modules/conversation/queue.js';
 import { holdsTurnForRoom, machineCap } from '../src/modules/conversation/subscription-room.js';
 import { ownMachine, type NodeIdentity } from '../src/modules/nodes/hub.js';
+import { tellOfMachinesLow } from '../src/modules/nodes/machine-low-signal.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
 import { createRoute, departmentStages } from '../src/modules/tasks/echelons-store.js';
 import { routeOf } from '../src/modules/tasks/route-records.js';
@@ -222,5 +223,221 @@ describe("a machine's ceiling of turns at once", () => {
     const turns = [];
     for (const agent of [...sellers, ...builders]) turns.push(await c.turn(agent.id));
     expect(await Promise.all(turns.map(c.status))).toEqual([...Array(8).fill('running'), 'queued']);
+  });
+
+  it('lowers the ceiling to 1 under high disk IO pressure or NVMe heat without stopping running turns, and restores after hysteresis', async () => {
+    let now = Date.parse('2026-11-20T12:00:00.000Z');
+    const c = await atMachine(null);
+    c.ctx.clock = () => now;
+    vi.spyOn(c.ctx.hub, 'report').mockImplementation((_id, next) => {
+      vi.mocked(c.ctx.hub.loadOf).mockReturnValue({ ...next, at: now });
+    });
+    const report = async (extra: Partial<NodeLoad>) => {
+      await handleNodeMessage(c.ctx, BUILTIN, {
+        type: 'load',
+        cpus: 6,
+        load: 0,
+        tests: 0,
+        jobs: 0,
+        memFree: 16 * GIB,
+        memTotal: 16 * GIB,
+        ...extra,
+      });
+    };
+
+    /* Unavailable sensors (macOS) and readings just below tempWarn (76.4 C vs 76.5 C) keep the ceiling of 3. */
+    await report({ ioPressure: { state: 'unavailable' }, diskTemp: { state: 'unavailable' } });
+    const builders = await c.team(c.dev.id, 'DEV-BE', 4);
+    const t0 = await c.turn(builders[0]!.id);
+    const t1 = await c.turn(builders[1]!.id);
+    await report({
+      ioPressure: { state: 'measured', some: { avg10: 25, avg60: 50 }, full: { avg10: 15, avg60: 20 } },
+      diskTemp: { state: 'measured', celsius: 76.4, maxCelsius: 83.5, critCelsius: 86.5 },
+    });
+    expect((await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin.turns).toEqual({
+      running: 2,
+      ceiling: 3,
+    });
+
+    /* Heavy IO stall (some 68 %, full 54 %) and hot NVMe (81.4 C at 83.5 C max) lower ceiling to 1; running 2 turns go on, 3rd waits. */
+    now += 20_000;
+    await report({
+      ioPressure: { state: 'measured', some: { avg10: 60, avg60: 68, avg300: 68 }, full: { avg10: 51, avg60: 54, avg300: 54 } },
+      diskTemp: { state: 'measured', celsius: 81.4, maxCelsius: 83.5, critCelsius: 86.5 },
+    });
+    const t2 = await c.turn(builders[2]!.id);
+    expect(await Promise.all([t0, t1, t2].map(c.status))).toEqual(['running', 'running', 'queued']);
+    const throttled = (await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin.turns;
+    expect(throttled).toMatchObject({
+      running: 2,
+      ceiling: 1,
+      throttle: { baseCeiling: 3, ioFullPct: 54, tempCelsius: 81.4, tempLimitCelsius: 83.5 },
+    });
+
+    /* Finish one running turn so 1 turn runs at ceiling 1; queue a head turn and an urgent worker turn, then finish the last running turn: urgent goes first. */
+    await c.finish(t0);
+    expect(await c.status(t2), '1 running turn still fills ceiling 1').toBe('queued');
+    const headTurn = await c.turn(c.head.id);
+    const urgentTurn = await c.taskTurn(builders[3]!.id, { urgent: true });
+    await c.finish(t1);
+    expect(await Promise.all([urgentTurn, headTurn, t2].map(c.status))).toEqual(['running', 'queued', 'queued']);
+
+    /* Deadband (full 16 % > 12 % clear) holds ceiling at 1; calm (full 6 %, temp 70 C) holds until 60 s, then restores 3 and starts queued turns. */
+    now += 20_000;
+    await report({
+      ioPressure: { state: 'measured', some: { avg10: 18, avg60: 22 }, full: { avg10: 14, avg60: 16 } },
+      diskTemp: { state: 'measured', celsius: 74.5, maxCelsius: 83.5, critCelsius: 86.5 },
+    });
+    expect(await Promise.all([headTurn, t2].map(c.status))).toEqual(['queued', 'queued']);
+
+    now += 20_000;
+    const calm: Partial<NodeLoad> = {
+      ioPressure: { state: 'measured', some: { avg10: 5, avg60: 8 }, full: { avg10: 3, avg60: 6 } },
+      diskTemp: { state: 'measured', celsius: 70, maxCelsius: 83.5, critCelsius: 86.5 },
+    };
+    await report(calm);
+    now += 30_000;
+    await report(calm);
+    expect(await Promise.all([headTurn, t2].map(c.status)), 'still inside 60 s hysteresis hold').toEqual(['queued', 'queued']);
+
+    now += 30_000;
+    await report(calm);
+    expect(await Promise.all([urgentTurn, headTurn, t2].map(c.status)), 'restored ceiling 3 starts waiting turns').toEqual([
+      'running',
+      'running',
+      'running',
+    ]);
+  });
+
+  it('sends Operations one signal per disk-pressure episode and no repeats across a long episode', async () => {
+    let now = Date.parse('2026-11-20T14:00:00.000Z');
+    const c = await atMachine(null);
+    c.ctx.clock = () => now;
+    vi.spyOn(c.ctx.hub, 'isOnline').mockReturnValue(true);
+
+    const [ops] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [fixer] = await c.db
+      .insert(agents)
+      .values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: c.sub.id })
+      .returning();
+    const [plan] = await c.db
+      .insert(subscriptions)
+      .values({ companyId: c.companyId, ownerPersonId: c.sub.ownerPersonId, kind: 'personal', provider: 'claude', label: 'Worker plan', status: 'ready' })
+      .returning();
+    const [box] = await c.db
+      .insert(machines)
+      .values({ companyId: c.companyId, personId: c.sub.ownerPersonId, hostname: 'alpha-box', machineKey: 'alpha-box', role: 'worker' })
+      .returning();
+    const [workerNode] = await c.db
+      .insert(nodes)
+      .values({ companyId: c.companyId, machineId: box!.id, subscriptionId: plan!.id, keyHash: 'alpha-node', status: 'ready', version: '0.46.0' })
+      .returning();
+
+    const setLoad = (full60: number, celsius: number, workerHot = false) => {
+      vi.mocked(c.ctx.hub.loadOf).mockImplementation(node => {
+        if (node.kind === 'node' && node.nodeId === workerNode!.id) {
+          return {
+            ...machine(8, 16),
+            at: now,
+            ioPressure: { state: 'unavailable' },
+            diskTemp: workerHot ? { state: 'measured', celsius: 80.5, maxCelsius: null, critCelsius: null } : { state: 'unavailable' },
+          };
+        }
+        return {
+          ...machine(8, 16),
+          at: now,
+          ioPressure: { state: 'measured', some: { avg10: full60, avg60: full60 }, full: { avg10: full60, avg60: full60 } },
+          diskTemp: { state: 'measured', celsius, maxCelsius: 83.5, critCelsius: 86.5 },
+        };
+      });
+    };
+    const opsTurns = () =>
+      c.db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.agentId, fixer!.id), eq(jobs.kind, 'conversation')))
+        .orderBy(asc(jobs.createdAt));
+
+    /* Long episode spanning 20 minutes and fluctuating severity sends exactly one Operations turn. */
+    setLoad(54, 81.4);
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+    expect((await opsTurns())[0]!.prompt).toContain('81.4');
+
+    now += 5 * 60_000;
+    setLoad(35, 79.5);
+    await tellOfMachinesLow(c.ctx);
+    now += 15 * 60_000;
+    setLoad(58, 82.1);
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+
+    /* Recover for > 60 s, then start a second episode (plus a registered worker machine): Operations hears once per new episode. */
+    now += 60_000;
+    setLoad(4, 68);
+    await tellOfMachinesLow(c.ctx);
+    now += 65_000;
+    setLoad(4, 68);
+    await tellOfMachinesLow(c.ctx);
+
+    now += 60_000;
+    setLoad(52, 70, true);
+    await tellOfMachinesLow(c.ctx);
+    const allTurns = await opsTurns();
+    expect(allTurns).toHaveLength(3);
+    expect(allTurns.some(t => t.prompt.includes('machine alpha-box'))).toBe(true);
+  });
+  it('keeps one disk-pressure episode, its signal and its calm hold across a node that drops and comes back', async () => {
+    let now = Date.parse('2026-11-20T16:00:00.000Z');
+    const c = await atMachine(null);
+    c.ctx.clock = () => now;
+    vi.spyOn(c.ctx.hub, 'isOnline').mockReturnValue(true);
+    const [ops] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [fixer] = await c.db
+      .insert(agents)
+      .values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: c.sub.id })
+      .returning();
+    const opsTurns = () => c.db.select().from(jobs).where(and(eq(jobs.agentId, fixer!.id), eq(jobs.kind, 'conversation')));
+    const pressure = (full60: number, some60: number): Partial<NodeLoad> => ({
+      ioPressure: { state: 'measured', some: { avg10: some60, avg60: some60 }, full: { avg10: full60, avg60: full60 } },
+      diskTemp: { state: 'unavailable' },
+    });
+    /* Each word is said at the fake clock's now; null is a node that dropped and says nothing. */
+    const say = (extra: Partial<NodeLoad> | null) => vi.mocked(c.ctx.hub.loadOf).mockReturnValue(extra && { ...machine(8, 16), ...extra, at: now });
+    const turns = async () => (await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin.turns;
+
+    /* Some 65 % with full 10 % lowers 9 to 5, and Operations hears once, of the some figure that crossed its threshold. */
+    say(pressure(10, 65));
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+    expect((await opsTurns())[0]!.prompt).toContain('disk IO pressure some avg60 65% (full 10%)');
+    expect((await turns()).ceiling).toBe(5);
+
+    /* The node drops under the load and comes back still loaded: the same episode, no second signal. */
+    now += 20_000;
+    say(null);
+    await tellOfMachinesLow(c.ctx);
+    now += 20_000;
+    say(pressure(52, 66));
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+    expect((await turns()).ceiling).toBe(1);
+
+    /* Calm for 30 s, a drop, calm again: the hold counts from the first calm report and restores 9 only at 60 s. */
+    now += 20_000;
+    say(pressure(4, 8));
+    expect((await turns()).ceiling).toBe(1);
+    now += 30_000;
+    say(null);
+    await tellOfMachinesLow(c.ctx);
+    now += 20_000;
+    say(pressure(4, 8));
+    expect((await turns()).ceiling, '50 s of calm').toBe(1);
+    now += 10_000;
+    say(pressure(4, 8));
+    const restored = await turns();
+    expect(restored.ceiling, '60 s of calm').toBe(9);
+    expect(restored.throttle).toBeUndefined();
+    expect(await opsTurns()).toHaveLength(1);
   });
 });

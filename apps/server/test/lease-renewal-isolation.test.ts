@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { Keeper } from '../src/modules/keeper/keeper.js';
-import { LEASE_MS, RENEWAL_MAX_MS, type Clocks } from '../src/modules/keeper/lease.js';
+import { LEASE_MS, type Clocks } from '../src/modules/keeper/lease.js';
 import { LeaseHolder } from '../src/modules/keeper/lease-holder.js';
 import { keeperSql, leaseOfMachine, leaseStore, type Sql } from '../src/modules/keeper/lease-store.js';
 import { readKeeperState } from '../src/modules/keeper/state.js';
@@ -356,7 +356,14 @@ describe('keeper lease renewal isolation under DB load', () => {
     onTestFinished(() => dynamic.close());
     await expect(dynamic.query('SELECT 1')).rejects.toThrow();
 
-    expect(startupPayloads[0]).toContain('-c synchronous_commit=local -c statement_timeout=250');
-    expect(startupPayloads[1]).toContain(`-c synchronous_commit=local -c statement_timeout=${RENEWAL_MAX_MS}`);
+    const longer = keeperSql(url, { timeoutMs: () => LEASE_MS + 5_000 });
+    onTestFinished(() => longer.close());
+    await expect(longer.query('SELECT 1')).rejects.toThrow();
+
+    expect(startupPayloads[0]).toContain('-c synchronous_commit=local -c statement_timeout=250\0');
+    /* A session whose time follows the disk renews the lease, and a renewal is waited for as long as its lease stands: the
+       server cancels none of its statements before a lease could run out, nor before a longer disk timeout. */
+    expect(startupPayloads[1]).toContain(`-c synchronous_commit=local -c statement_timeout=${LEASE_MS}\0`);
+    expect(startupPayloads[2]).toContain(`-c synchronous_commit=local -c statement_timeout=${LEASE_MS + 5_000}\0`);
   });
 });

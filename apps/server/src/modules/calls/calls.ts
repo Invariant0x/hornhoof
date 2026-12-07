@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { modelsFor, OUTSIDE_MATERIAL, repoFolder, type Workspace } from '@hornhoof/protocol';
+import { OUTSIDE_MATERIAL, repoFolder, type Workspace } from '@hornhoof/protocol';
 import type { EchelonOneShot, EchelonStage, EchelonsSnapshot } from '@hornhoof/protocol/echelons';
-import { and, asc, eq, inArray, notExists, TransactionRollbackError } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, notExists, TransactionRollbackError } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Ctx } from '../../app.js';
 import { agents, jobs, oneShotCalls, subscriptions, taskRoutes, tasks, type CallVerdict } from '../../db/schema.js';
@@ -11,13 +11,15 @@ import { repoAt } from '../departments/repository.js';
 import { dispatchJob } from '../jobs/dispatch.js';
 import { KEY_NOT_HELD, mayHoldKey } from '../nodes/builtin.js';
 import { identityOf, nodeIdentity, ownBuiltin } from '../nodes/hub.js';
-import { planNodes } from '../nodes/nodes.js';
+import { planNodes, type NodeRow } from '../nodes/nodes.js';
+import { modelName, runsModel, turnModel, type ModelPlan } from '../conversation/model-nodes.js';
 import { CLOSED, refuse, type Task, type Wake } from '../tasks/state.js';
 import { note, published } from '../tasks/events.js';
 import { keepWakes, wakeQueued } from '../tasks/outbox.js';
 import { taskFor } from '../testruns/run-records.js';
 import type { ToolJob } from '../tools/job.js';
 import { onTask } from '../tasks/file-policy.js';
+import { nodeHeld, nodeHeldFrom, RESTART_LEASE_MS } from '../updates/drain-state.js';
 
 type Call = typeof oneShotCalls.$inferSelect;
 type Job = typeof jobs.$inferSelect;
@@ -43,11 +45,24 @@ async function placeOf(ctx: Ctx, job: ToolJob): Promise<Place> {
   const { sub } = row;
   const at = (nodeId: string | null, builtinMachine: string | null): Place => ({ subscriptionId: sub.id, nodeId, builtinMachine });
   if (sub.kind === 'api_key') return at(null, await keyMachine(ctx, sub, row.job.builtinMachine));
-  const online = (await planNodes(ctx.db, [sub.id])).filter(n => n.status === 'ready' && ctx.hub.isOnline(nodeIdentity(n.id)));
+  const { online, none } = await callNodes(ctx, sub, job.agentId);
   const node = online.find(n => n.id === row.job.nodeId) ?? online[0];
-  if (!node) throw refuse(409, 'machine_offline', NO_MACHINE);
+  if (!node) throw refuse(409, 'machine_offline', none);
   return at(node.id, null);
 }
+
+/* The online nodes of the plan whose accounts run the caller's model, as its turns go, and what a caller is told when there
+   is none (#2146). Calls count in no turn limit. */
+async function callNodes(ctx: Ctx, sub: ModelPlan & { id: string }, agentId: string): Promise<{ online: NodeRow[]; none: string }> {
+  const all = await planNodes(ctx.db, [sub.id]);
+  const [caller] = await ctx.db.select({ model: agents.model }).from(agents).where(eq(agents.id, agentId));
+  const model = turnModel(sub, caller?.model);
+  const runs = runsModel(ctx, all, model);
+  const online = all.filter(n => n.status === 'ready' && ctx.hub.isOnline(nodeIdentity(n.id)) && runs(n));
+  return { online, none: model && all.some(n => !runs(n)) ? noMachineFor(modelName(sub, model)) : NO_MACHINE };
+}
+
+export const noMachineFor = (model: string) => `No machine of your plan that runs ${model} is online to run one-shot calls. Start one of them, or do the work in your own turn.`;
 
 /* The machine an API key's calls run on, the one of the caller's turn: online, and one that may hold the key. */
 async function keyMachine(ctx: Ctx, sub: { kind: 'api_key' | 'personal'; companyId: string }, machine: string | null): Promise<string | null> {
@@ -133,13 +148,18 @@ const cut = (text: string, max = SHOWN_CHARS) => (text.length > max ? `${text.sl
 /* The caller's model, when its plan runs it; else the program's own default. */
 async function modelOf(ctx: Ctx, agentId: string, subscriptionId: string): Promise<string | null> {
   const [row] = await ctx.db.select({ model: agents.model, provider: subscriptions.provider, models: subscriptions.models }).from(agents).innerJoin(subscriptions, eq(subscriptions.id, subscriptionId)).where(eq(agents.id, agentId));
-  return row?.model && modelsFor(row.provider, row.models).some(m => m.id === row.model) ? row.model : null;
+  return row ? turnModel(row, row.model) : null;
 }
 
 type Sending = { call: Call; job: Job; place: Pick<Place, 'subscriptionId' | 'nodeId' | 'builtinMachine'>; repo: Repo | null; read?: boolean };
+type Sent = 'sent' | 'waits' | 'failed';
 
-/* Each call goes to its node; one that cannot go out ends at once, and its batch hears of it as of any end. */
-async function send(ctx: Ctx, { call, job, place, repo, read = false }: Sending): Promise<void> {
+/* As long as an update may hold a node: its wait for the work on it, then its restart. */
+const machineWaitMs = (ctx: Ctx): number => ctx.config.nodeUpdateWaitMs + RESTART_LEASE_MS;
+
+/* Each call goes to its node. One whose node is held for an update waits for it to come back, from since on; one that
+   cannot go out otherwise ends at once, and its batch hears of it as of any end. */
+async function send(ctx: Ctx, { call, job, place, repo, read = false }: Sending, since = new Date()): Promise<Sent> {
   const sent = await dispatchJob(ctx, {
     id: job.id,
     ...place,
@@ -150,13 +170,102 @@ async function send(ctx: Ctx, { call, job, place, repo, read = false }: Sending)
     instructions: null,
     toolToken: null,
     call: true,
+    withTurn: await turnRunsThere(ctx, call, place),
     ...(repo ? { workspace: { key: job.id, repo, ...(read ? { read: true } : {}) } } : {}),
   });
-  if (sent) return;
-  /* A judge goes where its calls ran, which may have come to be a machine that may not hold the key. */
-  const tail = place.builtinMachine && !(await mayHoldKey(ctx, ctx.db, call.companyId, place.builtinMachine)) ? KEY_NOT_HELD : NO_MACHINE;
-  await ctx.db.update(jobs).set({ status: 'failed', error: 'machine_offline', tail, finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued')));
-  await callEnded(ctx, call.jobId);
+  if (sent) {
+    await calledOffMeanwhile(ctx, job, place);
+    return 'sent';
+  }
+  /* A judge goes where its calls ran, and a call that waited where it was to go: either may have come to be a machine that
+     may not hold the key, which no wait mends. */
+  if (place.builtinMachine && !(await mayHoldKey(ctx, ctx.db, call.companyId, place.builtinMachine))) {
+    await endCall(ctx, job, KEY_NOT_HELD);
+    return 'failed';
+  }
+  if (await waitsForUpdate(ctx, job, place, since)) return 'waits';
+  await endCall(ctx, job, NO_MACHINE);
+  return 'failed';
+}
+
+/* A call stopped while it went out: the stop's word to its node may have come before the call itself, which the node then
+   runs, so the node hears it again. A stop writes its end before it tells the node, so one or the other comes after the
+   call (#2295). */
+async function calledOffMeanwhile(ctx: Ctx, job: Job, place: Sending['place']): Promise<void> {
+  const [now] = await ctx.db.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, job.id));
+  if (!now || !ended(now)) return;
+  const node = await nodeOfCall(ctx, place);
+  if (node) ctx.hub.send(node, { type: 'job.cancel', jobId: job.id });
+}
+
+/* A call that did not go out ends here, saying why, and its batch hears of it as of any end. */
+async function endCall(ctx: Ctx, job: Job, tail: string): Promise<void> {
+  const [ended] = await ctx.db.update(jobs).set({ status: 'failed', error: 'machine_offline', tail, waitsForMachine: null, finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'))).returning({ id: jobs.id });
+  if (ended) await callEnded(ctx, job.id);
+}
+
+/* Whether the turn that started the call still runs on the node it goes to, which then waits for that turn anyway. */
+async function turnRunsThere(ctx: Ctx, call: Call, place: Sending['place']): Promise<boolean> {
+  if (!call.callerJobId) return false;
+  const [turn] = await ctx.db.select({ status: jobs.status, nodeId: jobs.nodeId, builtinMachine: jobs.builtinMachine }).from(jobs).where(eq(jobs.id, call.callerJobId));
+  return turn?.status === 'running' && turn.nodeId === place.nodeId && (place.nodeId !== null || turn.builtinMachine === place.builtinMachine);
+}
+
+/* The node a call goes to, while its plan is there. */
+async function nodeOfCall(ctx: Ctx, place: Sending['place']) {
+  const [sub] = await ctx.db.select().from(subscriptions).where(eq(subscriptions.id, place.subscriptionId));
+  return sub && !sub.removedAt ? identityOf(sub, place.nodeId, place.builtinMachine, ownBuiltin(ctx.config)) : null;
+}
+
+/* A call whose node waits for an update, or restarts for one, waits for the node to come back: it is on no node meanwhile. */
+async function waitsForUpdate(ctx: Ctx, job: Job, place: Sending['place'], since: Date): Promise<boolean> {
+  const node = await nodeOfCall(ctx, place);
+  if (!node || !nodeHeld(ctx, node)) return false;
+  const [held] = await ctx.db.update(jobs).set({ waitsForMachine: since }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'))).returning({ id: jobs.id });
+  return held !== undefined;
+}
+
+/* The fresh clone a call that waited goes out with: the branch it named, of its task's repository as it is now. */
+async function repoOfCall(ctx: Ctx, call: Call): Promise<Repo | null> {
+  if (!call.branch) return null;
+  const [task] = await ctx.db.select({ productId: tasks.productId, departmentId: tasks.departmentId }).from(tasks).where(eq(tasks.id, call.taskId));
+  const found = task ? await repoAt(ctx, [task.productId, task.departmentId]) : null;
+  return found ? { ...found.repo, branch: call.branch } : null;
+}
+
+/* One call that waits for its machine: it ends once it waited the limit, and goes once its node is back and takes it. */
+async function sendWaiting(ctx: Ctx, call: Call, job: Job): Promise<void> {
+  const since = job.waitsForMachine!;
+  if (Date.now() - since.getTime() >= machineWaitMs(ctx)) return endCall(ctx, job, `It waited ${took(machineWaitMs(ctx))} for the machine of your plan to come back from its update. Start one of its machines, or do the work in your own turn.`);
+  const place = { subscriptionId: job.subscriptionId, nodeId: job.nodeId, builtinMachine: job.builtinMachine };
+  const node = await nodeOfCall(ctx, place);
+  if (node && (!ctx.hub.isReady(node) || nodeHeldFrom(ctx, node, null, false, await turnRunsThere(ctx, call, place)))) return;
+  const repo = await repoOfCall(ctx, call);
+  if (call.branch && !repo) return endCall(ctx, job, `Its task's repository, to clone ${call.branch} from, is not set any more.`);
+  const [claimed] = await ctx.db.update(jobs).set({ waitsForMachine: null }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'), eq(jobs.waitsForMachine, since))).returning({ id: jobs.id });
+  if (claimed) await send(ctx, { call, job, place, repo, read: call.read }, since);
+}
+
+/* Calls that wait for their machine to come back from an update: as a node says hello, as one stops waiting for its update,
+   and each minute for the limit. */
+export async function sendWaitingCalls(ctx: Ctx): Promise<void> {
+  const waiting = await ctx.db.select({ call: oneShotCalls, job: jobs }).from(jobs).innerJoin(oneShotCalls, eq(oneShotCalls.jobId, jobs.id))
+    .where(and(isNotNull(jobs.waitsForMachine), eq(jobs.status, 'queued'))).orderBy(asc(jobs.waitsForMachine), asc(oneShotCalls.number));
+  for (const { call, job } of waiting) {
+    try {
+      await sendWaiting(ctx, call, job);
+    } catch (err) {
+      ctx.log.error({ error: loggable(err), jobId: job.id }, 'A one-shot call that waits for its machine could not be sent.');
+    }
+  }
+}
+
+/* The repository whose branch each call of a batch works in a fresh clone of, when the batch names one. */
+async function cloneOf(ctx: Ctx, task: Task, branch: string | undefined): Promise<Repo | null> {
+  if (!branch) return null;
+  const found = await repoAt(ctx, [task.productId, task.departmentId]);
+  if (!found) throw refuse(409, 'repo_invalid', `#${task.number} has no repository to clone ${branch} from: its department has none set. Leave out branch to run in an empty folder.`);
+  return { ...found.repo, branch };
 }
 
 /* Starts the calls on the caller's own plan and machine, one per input or count copies of the brief. */
@@ -164,9 +273,7 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
   const task = await taskFor(ctx, job, input.task, 'work');
   if (CLOSED.includes(task.status)) throw refuse(409, 'task_invalid', `#${task.number} is closed.`);
   const place = await placeOf(ctx, job);
-  const found = input.branch ? await repoAt(ctx, [task.productId, task.departmentId]) : null;
-  if (input.branch && !found) throw refuse(409, 'repo_invalid', `#${task.number} has no repository to clone ${input.branch} from: its department has none set. Leave out branch to run in an empty folder.`);
-  const repo = found && input.branch ? { ...found.repo, branch: input.branch } : null, read = input.read === true;
+  const repo = await cloneOf(ctx, task, input.branch), read = input.read === true;
   /* At a one-shot stage its owner holds, the route says how many calls run it and what the judge reads them for. */
   const { stage, oneShot } = await stageOf(ctx, task, job.agentId);
   const judgeBrief = input.judge ?? oneShot?.judge ?? null;
@@ -183,7 +290,7 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
         .returning();
       const [call] = await tx
         .insert(oneShotCalls)
-        .values({ companyId: job.companyId, batch, number: i + 1, jobId: row!.id, callerAgentId: job.agentId, callerJobId: job.id, taskId: task.id, departmentId: task.productId ?? task.departmentId, stage, ...values, judgeBrief })
+        .values({ companyId: job.companyId, batch, number: i + 1, jobId: row!.id, callerAgentId: job.agentId, callerJobId: job.id, taskId: task.id, departmentId: task.productId ?? task.departmentId, stage, ...values, branch: repo?.branch ?? null, read, judgeBrief })
         .returning();
       out.push({ call: call!, job: row!, place, repo, read });
     }
@@ -191,11 +298,19 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
   });
   ctx.bus.publish(job.companyId, { type: 'org' });
   const answered = input.wait ? waitFor(batch, signal) : null;
-  for (const one of made) await send(ctx, one);
+  const sent: Sent[] = [];
+  for (const one of made) sent.push(await send(ctx, one));
   if (answered) return answered;
   const n = made.length;
   const judged = judgeBrief ? ' Once they have all ended, a judge call reads every answer and gives its verdict.' : '';
-  return `Started ${n} one-shot ${n === 1 ? 'call' : 'calls'} on #${task.number} in batch ${batch}. Each runs once on your plan's machine, as many at once as its memory holds, and answers.${judged} When the whole batch has ended you are woken on #${task.number} with every answer; calls with batch ${batch} shows how they go before that.`;
+  return `Started ${n} one-shot ${n === 1 ? 'call' : 'calls'} on #${task.number} in batch ${batch}. Each runs once on your plan's machine, as many at once as its memory holds, and answers.${judged}${waitWords(ctx, sent)} When the whole batch has ended you are woken on #${task.number} with every answer; calls with batch ${batch} shows how they go before that.`;
+}
+
+/* What the caller is told of calls that wait for their machine's update. */
+function waitWords(ctx: Ctx, sent: Sent[]): string {
+  const waiting = sent.filter(s => s === 'waits').length;
+  const who = waiting === sent.length ? (waiting === 1 ? 'it waits' : 'they wait') : `${waiting} of them wait`;
+  return waiting ? ` Your plan's machine is updating: ${who} for it and go once it is back, for up to ${took(machineWaitMs(ctx))}.` : '';
 }
 
 /* The account of the batch, once it has ended; or, when the caller's tool call goes away first, word that it is woken. */
@@ -381,15 +496,19 @@ export async function callsView(ctx: Ctx, job: ToolJob, input: { batch?: string;
   return input.batch ? batches[0]! : { task: task.number, batches };
 }
 
-/* A call its node has not started yet: the node is told to drop it, and it ends here at once. */
+/* A call its node has not started yet: it ends here at once, and then its node is told to drop it, so a call that goes out
+   meanwhile, and reads its end after it went, or comes before this word, is dropped either way (#2295). */
 async function stopUnstarted(ctx: Ctx, job: Job): Promise<void> {
+  const [stopped] = await ctx.db.update(jobs).set({ status: 'failed', error: 'cancelled', result: 'Stopped.', waitsForMachine: null, finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'))).returning({ id: jobs.id });
+  /* One that started meanwhile is stopped as any running one is. */
+  if (!stopped) {
+    await ctx.callEffects.cancelJob(ctx, job.id);
+    return;
+  }
   const [sub] = await ctx.db.select().from(subscriptions).where(eq(subscriptions.id, job.subscriptionId));
   const node = sub ? identityOf(sub, job.nodeId, job.builtinMachine, ownBuiltin(ctx.config)) : null;
   if (node) ctx.hub.send(node, { type: 'job.cancel', jobId: job.id });
-  const [stopped] = await ctx.db.update(jobs).set({ status: 'failed', error: 'cancelled', result: 'Stopped.', finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'))).returning({ id: jobs.id });
-  /* One that started meanwhile is stopped as any running one is. */
-  if (stopped) await callEnded(ctx, job.id);
-  else await ctx.callEffects.cancelJob(ctx, job.id);
+  await callEnded(ctx, job.id);
 }
 
 /* Stops every call of a batch that waits or runs. */

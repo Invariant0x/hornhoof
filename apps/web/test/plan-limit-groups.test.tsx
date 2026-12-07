@@ -1,6 +1,7 @@
 import { limitState } from '@hornhoof/protocol';
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { LanguageProvider } from '../src/i18n';
 import { en } from '../src/i18n/en';
 import { Subscriptions } from '../src/screens/Subscriptions';
 import type { Limits, RunningAgent, SubView } from '../src/types';
@@ -113,7 +114,7 @@ describe('a plan that keeps its limits by model group', () => {
       limitsUpdatedAt: '2099-11-19T20:00:00.000Z',
     };
     const { container } = render(<LimitCell sub={plan} name="five_hour" now={Date.parse('2099-11-19T20:01:00.000Z')} />);
-    expect(container.textContent).toMatch(/^Claude and GPT models: 100%, resets in /);
+    expect(container.textContent).toMatch(/^Claude and GPT models: 100%, limit reached, resets in /);
     expect(container.textContent).not.toContain('Gemini Models');
     expect(container.querySelectorAll('.bar')).toHaveLength(1);
     expect(container.querySelector<HTMLElement>('.bar i')?.style.width).toBe('100%');
@@ -133,7 +134,7 @@ describe('a plan that keeps its limits by model group', () => {
 
     const spent = { ...alpha, status: 'rejected' as const, windows: [{ ...alpha.windows[0]!, utilization: 1 }] };
     rerender(<LimitCell sub={{ ...base, agents: staff, limits: { status: 'rejected', windows: spent.windows, complete: true, groups: [spent, beta] } }} name="five_hour" now={now} />);
-    expect(container.textContent).toMatch(/^Tier Alpha: 100%, resets in /);
+    expect(container.textContent).toMatch(/^Tier Alpha: 100%, limit reached, resets in /);
 
     /* Equal employee counts or no employees on the plan keep the first group reported by the provider. */
     rerender(<LimitCell sub={{ ...base, agents: [agentOn('a1', 'alpha-1'), agentOn('a2', 'beta-pro')] }} name="five_hour" now={now} />);
@@ -262,11 +263,11 @@ describe('a plan whose employees wait on one of its model groups', () => {
     const { five, week, inRow, windows, refusal } = await shown(sub);
     expect(inRow).toEqual([week]);
     expect(five).toBe('');
-    expect(week).toMatch(/^Claude and GPT models: 100%, resets in /);
+    expect(week).toMatch(/^Claude and GPT models: 100%, limit reached, resets in /);
     expect(windows).toHaveLength(1);
     expect(windows[0]).toMatchObject({ window: `${GROUP}: 7\u00a0days`, share: '100%' });
     expect(windows[0]!.reset).toMatch(/^Limit reached, resets in /);
-    expect(week).toBe(`${GROUP}: 100%, ${windows[0]!.reset!.replace('Limit reached, ', '')}`);
+    expect(week).toBe(`${GROUP}: 100%, ${windows[0]!.reset!.toLowerCase()}`);
     /* The window says the refusal itself. */
     expect(refusal).toEqual([]);
   });
@@ -427,5 +428,42 @@ describe('a plan whose employees wait on one of its model groups', () => {
     /* Its bar keeps the share it read, in the pink of a limit at its end. */
     expect(spent[0]!.querySelector('.bar')!.className).toBe('bar max');
     expect(spent[0]!.querySelector('.bar > i')!.getAttribute('style')).toBe('width: 40%;');
+  });
+
+  it('writes the refusal in pink ink at 100% too in the list (EN and RU), on the employee card, and when an off-list window is full (#2351)', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2099-11-19T20:00:00.000Z'));
+    onTestFinished(() => {
+      localStorage.removeItem('hh-lang');
+      vi.useRealTimers();
+    });
+    const sub = stuck(WEEK_OUT);
+    const words = `limit reached, resets in ${left(Date.now())}`;
+    expect(listed(sub, 'seven_day')).toEqual({
+      words: `${GROUP}: 100%, ${words}`,
+      bar: 'bar max',
+      held: [{ words, title: clock('en', END) }],
+    });
+
+    const emp = render(<LimitMeters sub={sub} now={Date.now()} model="claude-opus-5-5" />);
+    const gauge = emp.container.querySelector<HTMLElement>('.gauge')!;
+    expect(gauge.querySelector('.bar')!.className).toBe('bar max');
+    const empSaid = gauge.querySelector('.limit-held > bdi')!;
+    expect(empSaid.textContent).toBe(`Limit reached, resets in ${left(Date.now())}`);
+    expect(empSaid).toHaveAttribute('title', clock('en', END)!);
+    expect(emp.container.querySelector('.part-note')).toBeNull();
+    emp.unmount();
+
+    const opusFull: Limits = { status: 'rejected', windows: [half('five_hour', 0.4, SOONER), half('seven_day', 0.5, SOONER), half('seven_day_opus', 1, END)] };
+    expect(listed({ ...SUBS[0]!, limits: opusFull, limitsUpdatedAt: undefined }, 'seven_day')).toEqual({
+      words: expect.stringMatching(/^50%, resets in .*limit reached, resets in /),
+      bar: 'bar',
+      held: [{ words, title: clock('en', END) }],
+    });
+
+    localStorage.setItem('hh-lang', 'ru');
+    const ruCell = render(<LanguageProvider><LimitCell sub={sub} name="seven_day" now={Date.now()} /></LanguageProvider>);
+    expect(ruCell.container.textContent).toMatch(/^Claude and GPT models: 100%, лимит исчерпан, до сброса /);
+    expect(ruCell.container.querySelector('.limit-held')).toHaveTextContent(/^лимит исчерпан, до сброса /);
   });
 });

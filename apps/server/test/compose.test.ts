@@ -245,7 +245,8 @@ describe('computer volume isolation', () => {
       'harness:/harness',
       'files:/files',
     ]);
-    expect(services.node!.volumes).toEqual(['nodedata:/data']);
+    /* The node shares only the machine's disk book with the updater and the other installations (#2374). */
+    expect(services.node!.volumes).toEqual(['nodedata:/data', 'disk:/disk']);
     /* By the volume each mount takes, in the short and the long form alike. */
     const sources = (service: Service) => (service.volumes ?? []).map(volume => (typeof volume === 'string' ? volume.split(':')[0] : volume.source));
     const mounting = Object.entries(services).filter(([, service]) => sources(service).includes('computer')).map(([name]) => name);
@@ -346,5 +347,34 @@ esac
     const [heard, commandLine] = readFileSync(calls, 'utf8').split('\n');
     expect(heard).toBe('heard');
     expect(commandLine!.includes('POSTGRES_PASSWORD=')).toBe(false);
+  });
+});
+
+describe("the machine's shared disk volume (#2374)", () => {
+  const top = parse(composeText) as { volumes: Record<string, { name?: string } | null> };
+
+  it('is mounted by the built-in node and the updater, and named the same for every installation on the machine', () => {
+    expect(compose.services.node!.volumes).toContain('disk:/disk');
+    expect(compose.services.updater!.volumes).toContain('disk:/disk');
+    expect(top.volumes.disk).toEqual({ name: 'hornhoof-disk' });
+  });
+
+  it('is mounted by the nodes of plans that install.sh starts, by the same name', () => {
+    const install = readFileSync(fileURLToPath(new URL('../../../scripts/install.sh', import.meta.url)), 'utf8');
+    expect(install).toMatch(/-v "\$name:\/data" -v hornhoof-disk:\/disk /);
+  });
+
+  /* Two installations on one machine are two compose projects: without a fixed name each would get a book of its own. */
+  it.runIf(hasCompose())('is one volume for two compose projects on the same machine', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-compose-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, 'compose.yaml'), composeText);
+    writeFileSync(join(dir, '.env'), '');
+    const volumeOf = (project: string) => {
+      const config = JSON.parse(execFileSync('docker', ['compose', '-p', project, '-f', 'compose.yaml', 'config', '--format', 'json'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) as { volumes: Record<string, { name: string }> };
+      return { disk: config.volumes.disk!.name, data: config.volumes.nodedata!.name };
+    };
+    expect(volumeOf('company-one')).toEqual({ disk: 'hornhoof-disk', data: 'company-one_nodedata' });
+    expect(volumeOf('company-two')).toEqual({ disk: 'hornhoof-disk', data: 'company-two_nodedata' });
   });
 });

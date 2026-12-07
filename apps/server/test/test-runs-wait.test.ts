@@ -94,6 +94,17 @@ describe('a run that ends while the one who started it waits', () => {
       expect(prompt).toContain('FAIL cart.test.ts');
     });
 
+    /* #2295: the command passed, and what it made could not go on the task, as Hornhoof was out of reach for long. */
+    it('says the files of a part that passed did not go on the task, not that it could not fetch them', async () => {
+      const c = await company();
+      const ivan = await c.machine(c.ceo, 'dev-mac');
+      await waitingOn(c, run);
+      ivan.node.send(done(await nextOf(ivan.node, 'tests.run'), { ok: false, exitCode: 0, error: 'files_failed', log: 'These did not go on the task: shots.zip.\n' }));
+      const prompt = await endedOnce(c, new RegExp(`${run.name} 1 failed`));
+      expect(prompt).toContain('what it made did not go on the task');
+      expect(prompt).not.toContain('could not be fetched');
+    });
+
     it('ends the wait and wakes the agent once when it runs out of time', async () => {
       const c = await company();
       const ivan = await c.machine(c.ceo, 'dev-mac');

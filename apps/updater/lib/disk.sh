@@ -9,6 +9,7 @@ DISK_CLEANED_MAX=50
 DISK_STATE_MAX_BYTES=65536
 DISK_FUTURE_S=300
 DISK_PRIVATE_DIR=''
+DISK_HOST_AT=0
 
 # Shared jq helpers: parse Docker human sizes (SI and IEC) into integer bytes, and RFC3339 timestamps (with optional
 # fractional seconds and timezone offsets) into Unix epoch seconds.
@@ -200,6 +201,40 @@ disk_fs_space() {
   raw=$(df -Pk / 2> /dev/null || true)
   out=$(printf '%s\n' "$raw" | awk 'NR == 2 && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { printf "%.0f %.0f\n", $2 * 1024, $4 * 1024 }' || true)
   printf '%s\n' "${out:-0 0}"
+}
+
+# Total and free bytes of the filesystem a folder is on, from its statfs as df reads it; nothing where it cannot.
+disk_space_of() {
+  local raw out
+  raw=$(df -Pk -- "$1" 2> /dev/null || true)
+  out=$(printf '%s\n' "$raw" | awk 'NR == 2 && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && $2 > 0 { printf "%.0f %.0f\n", $2 * 1024, $4 * 1024 }' || true)
+  [ -n "$out" ] || return 1
+  printf '%s\n' "$out"
+}
+
+# What the computer's own disk holds, read through the install folder this updater mounts from the computer at the same
+# path, written for the nodes of every installation on the machine into the shared volume hornhoof-disk (#2374). On a Mac
+# the folder lies on the Mac's own disk, outside Docker's virtual machine, which may still have room when the Mac has none.
+# Nothing is written into the folder, and nothing at all where no shared volume is mounted. At most once per
+# HORNHOOF_HOST_DISK_EVERY seconds (default 5 minutes), as a measure counts for 15.
+disk_host_measure() {
+  local dir=${HORNHOOF_DISK_DIR:-/disk} folder=${SERVER_DIR:-/srv/hornhoof} every now stamp tmp total='' free=''
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+  every=$(disk_setting "${HORNHOOF_HOST_DISK_EVERY:-}" 3600 300)
+  now=$(date +%s)
+  plain_number "$now" || return 0
+  if [ "$every" -gt 0 ] && [ "$now" -lt "$DISK_HOST_AT" ]; then return 0; fi
+  DISK_HOST_AT=$((now + every))
+  stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  tmp=$(mktemp "$dir/.host-disk.XXXXXX" 2> /dev/null) || return 0
+  if [ -d "$folder" ]; then read -r total free <<< "$(disk_space_of "$folder" || true)" || true; fi
+  if plain_number "$total" && plain_number "$free"; then
+    jq -nc --arg at "$stamp" --argjson total "$total" --argjson free "$free" '{at: $at, total: $total, free: $free}' > "$tmp" 2> /dev/null
+  else
+    jq -nc --arg at "$stamp" --arg why "The updater could not read the computer's disk through the install folder: update Hornhoof, or run install.sh again." '{at: $at, why: $why}' > "$tmp" 2> /dev/null
+  fi || { rm -f -- "$tmp"; return 0; }
+  chmod 644 "$tmp" 2> /dev/null || true
+  mv -f -- "$tmp" "$dir/host-disk.json" 2> /dev/null || rm -f -- "$tmp"
 }
 
 # Removes old images of Hornhoof's three repositories, keeping the two newest per repository (for rollback) and any image

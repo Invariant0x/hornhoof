@@ -563,6 +563,87 @@ describe('a part of other work on a node', () => {
     expect(done.log).toMatch(/a\.txt could not go on the task: Hornhoof answered 413/);
     expect(done.log).toMatch(/Put on the task: b\.txt/);
   });
+
+  /* #2295: Hornhoof restarts for its update for minutes, and what a part made waits for it instead of going nowhere. */
+  const unreached = (tries: { n: number }, failing: number, onFirst?: () => void): PartFiles => ({
+    get: async () => Buffer.alloc(0),
+    put: async () => {
+      tries.n += 1;
+      if (tries.n === 1) onFirst?.();
+      if (tries.n <= failing) throw new TypeError('fetch failed');
+    },
+  });
+
+  it('puts what it made on the task once Hornhoof is back, as after a restart for its update', async () => {
+    fakeClock();
+    const tries = { n: 0 };
+    let ended = false;
+    const done = runTests(work({ command: 'echo a > "$HH_OUT/a.txt"' }), { dir: nodeDir(), user: null, hidden: [], files: unreached(tries, 3) }).finally(() => { ended = true; });
+    for (let tried = 1; tried <= 3; tried++) {
+      await eventually(() => tries.n >= tried || ended);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    const result = await done;
+    expect(result).toMatchObject({ ok: true, exitCode: 0, error: null });
+    expect(result.log).toMatch(/Put on the task: a\.txt\./);
+    expect(tries.n).toBe(4);
+  });
+
+  it("puts what it made on the task though the machine's check slot was lost meanwhile, as its own stop never came", async () => {
+    fakeClock();
+    const tries = { n: 0 }, lease = new AbortController();
+    let ended = false;
+    const files = unreached(tries, 1, () => { lease.abort(new Error('Machine check queue lease was lost.')); });
+    const done = runTests(work({ command: 'echo a > "$HH_OUT/a.txt"' }), { dir: nodeDir(), user: null, hidden: [], files, signal: lease.signal, stop: new AbortController().signal }).finally(() => { ended = true; });
+    await eventually(() => tries.n >= 1 || ended);
+    /* The slot is lost with the first try, and the part goes on: it waits to try again. */
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const result = await done;
+    expect(tries.n).toBe(2);
+    expect(result.log).not.toMatch(/Stopped before/);
+    expect(result.log).toMatch(/Put on the task: a\.txt\./);
+  });
+
+  /* An upload Hornhoof holds without an answer, as a connection that hangs, until the time for the files is over. */
+  const hanging = (tries: { n: number }): PartFiles => ({
+    get: async () => Buffer.alloc(0),
+    put: (_partId, _name, _bytes, signal) => new Promise<void>((_, reject) => {
+      tries.n += 1;
+      const gone = () => { reject(signal?.reason ?? new Error('Aborted.')); };
+      if (signal?.aborted) gone();
+      else signal?.addEventListener('abort', gone, { once: true });
+    }),
+  });
+
+  it('fails, and names what did not go on the task, when the time for the files is over in the middle of an upload', async () => {
+    fakeClock();
+    const tries = { n: 0 };
+    let ended = false;
+    const command = 'echo a > "$HH_OUT/a.txt"; echo b > "$HH_OUT/b.txt"';
+    const done = runTests(work({ command, timeoutMs: 60_000 }), { dir: nodeDir(), user: null, hidden: [], files: hanging(tries) }).finally(() => { ended = true; });
+    await eventually(() => tries.n >= 1 || ended);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const result = await done;
+    expect(result).toMatchObject({ ok: false, exitCode: 0, error: 'files_failed' });
+    expect(result.log).not.toMatch(/Stopped before/);
+    expect(result.log).toMatch(/These did not go on the task, as Hornhoof could not be reached for 10 min: a\.txt, b\.txt\./);
+  });
+
+  it('fails, and names what did not go on the task, when Hornhoof stays out of reach', async () => {
+    fakeClock();
+    const tries = { n: 0 };
+    let ended = false;
+    const done = runTests(work({ command: 'echo a > "$HH_OUT/a.txt"' }), { dir: nodeDir(), user: null, hidden: [], files: unreached(tries, Infinity) }).finally(() => { ended = true; });
+    await eventually(() => tries.n >= 1 || ended);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const result = await done;
+    expect(result).toMatchObject({ ok: false, exitCode: 0, error: 'files_failed' });
+    expect(result.log).toMatch(/These did not go on the task, as Hornhoof could not be reached for 10 min: a\.txt\./);
+  });
 });
 
 describe("a part's files through Hornhoof", () => {
