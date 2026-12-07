@@ -2,7 +2,7 @@ import { ofOperations, type Agent } from './staff.js';
 import { randomUUID } from 'node:crypto';
 import { ProgramKey, type OperatorQuestion, type ProgramInputResult, type ProgramView } from '@hornhoof/protocol/program-operator';
 import { redactExact } from '@hornhoof/protocol/redaction';
-import { and, desc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, departments, jobs, programOperatorCases, subscriptions } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
@@ -14,6 +14,7 @@ import type { OperatorCaller } from './authorization.js';
 import { settleAnsweredQuestions, syncOperatorCases } from './cases.js';
 import { operatorNotification } from './notifications.js';
 import { pictureSecrets, renderPicture, storeCasePicture } from './pictures.js';
+import { programNodeOnPlan, reachedNode } from './recovery-state.js';
 import { requestProgramInput, requestProgramView, type ProgramAt } from './rpc.js';
 import { operatorTransaction } from './transactions.js';
 type Job = typeof jobs.$inferSelect;
@@ -35,12 +36,9 @@ export async function authorizeAccess(ctx: Ctx, caller: OperatorCaller): Promise
   return found.me;
 }
 
-/* What reached a node: a turn that started there, one that runs, or one that went out to a node named and waits there. A
-   message that waits in the employee's queue on no node yet is none, however new: the turn it waits behind has the screen. */
-const reachedNode = or(isNotNull(jobs.startedAt), eq(jobs.status, 'running'), and(eq(jobs.status, 'queued'), or(isNotNull(jobs.nodeId), isNotNull(jobs.builtinMachine))));
-
-/* The employee's program where its last turn on its plan went, of any department and on any plan. Never the caller's own,
-   and never a person's own assistant's, which is its owner's alone. */
+/* The employee's program, of any department and on any plan: on a personal plan on the node its recovery state is asked on
+   too, on a key where its last turn went. Never the caller's own, and never a person's own assistant's, which is its owner's
+   alone. */
 async function programOf(ctx: Ctx, me: Agent, employee: string): Promise<Program> {
   const [target] = await ctx.db.select().from(agents).where(and(eq(agents.id, employee), eq(agents.companyId, me.companyId), ne(agents.kind, 'assistant'), isNull(agents.removedAt)));
   if (!target || target.id === me.id) throw accessRefused();
@@ -49,8 +47,10 @@ async function programOf(ctx: Ctx, me: Agent, employee: string): Promise<Program
     .innerJoin(subscriptions, eq(subscriptions.id, jobs.subscriptionId))
     .where(and(eq(agents.id, target.id), eq(jobs.companyId, me.companyId), eq(jobs.kind, 'conversation'), eq(subscriptions.companyId, me.companyId), reachedNode))
     .orderBy(desc(jobs.createdAt)).limit(1);
-  const node = found && identityOf(found.sub, found.job.nodeId, found.job.builtinMachine, ownBuiltin(ctx.config));
-  if (!found || !node) throw unavailable('no_program');
+  if (!found) throw unavailable('no_program');
+  const nodeId = found.sub.kind === 'personal' ? await programNodeOnPlan(ctx, { agentId: found.agent.id, companyId: me.companyId, subscriptionId: found.sub.id, placedNodeId: found.agent.nodeId }) : null;
+  const node = identityOf(found.sub, nodeId, found.job.builtinMachine, ownBuiltin(ctx.config));
+  if (!node) throw unavailable('no_program');
   return { agentId: found.agent.id, node, job: found.job, name: found.agent.name };
 }
 

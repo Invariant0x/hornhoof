@@ -8,12 +8,12 @@ import { requestRecoveryState } from './rpc.js';
 
 type Case = typeof programOperatorCases.$inferSelect;
 
-/* What reached a node: a turn that started there, runs there, or waits on a named node. */
-const reachedNode = or(
-  isNotNull(jobs.startedAt),
-  eq(jobs.status, 'running'),
-  and(eq(jobs.status, 'queued'), isNotNull(jobs.nodeId)),
-);
+/* What reached a node: a turn that started there, one that runs, or one that went out to a node named and waits there. A
+   message that waits in the employee's queue on no node yet is none, however new: the turn it waits behind has the program. */
+export const reachedNode = or(isNotNull(jobs.startedAt), eq(jobs.status, 'running'), and(eq(jobs.status, 'queued'), or(isNotNull(jobs.nodeId), isNotNull(jobs.builtinMachine))));
+
+/* A turn that is going on now: it runs, or it went out to a node named and waits there. */
+const goingOn = or(eq(jobs.status, 'running'), and(eq(jobs.status, 'queued'), isNotNull(jobs.nodeId)));
 
 const noProgramState = (row: Case): OperatorRecoveryState => ({
   type: 'program.recovery_state',
@@ -41,23 +41,32 @@ async function liveNodeOnPlan(ctx: Ctx, nodeId: string | null, subscriptionId: s
   return placed?.id ?? null;
 }
 
-async function latestJobNodeOnPlan(ctx: Ctx, row: Case, subscriptionId: string): Promise<string | null> {
-  const [lastJob] = await ctx.db
+type OnPlan = { agentId: string; companyId: string; subscriptionId: string };
+
+/* The live node of the plan the employee's newest turn of these is on. */
+async function newestTurnNodeOnPlan(ctx: Ctx, at: OnPlan, which: SQL | undefined): Promise<string | null> {
+  const [turn] = await ctx.db
     .select({ nodeId: jobs.nodeId })
     .from(jobs)
-    .innerJoin(nodes, and(eq(nodes.id, jobs.nodeId), eq(nodes.subscriptionId, subscriptionId), liveNode))
-    .where(and(eq(jobs.agentId, row.agentId), eq(jobs.companyId, row.companyId), eq(jobs.kind, 'conversation'), eq(jobs.subscriptionId, subscriptionId), isNotNull(jobs.nodeId), reachedNode))
+    .innerJoin(nodes, and(eq(nodes.id, jobs.nodeId), eq(nodes.subscriptionId, at.subscriptionId), liveNode))
+    .where(and(eq(jobs.agentId, at.agentId), eq(jobs.companyId, at.companyId), eq(jobs.kind, 'conversation'), eq(jobs.subscriptionId, at.subscriptionId), which))
     .orderBy(desc(jobs.createdAt))
     .limit(1);
-  return lastJob?.nodeId ?? null;
+  return turn?.nodeId ?? null;
 }
 
-async function recoveryNodeId(ctx: Ctx, row: Case, subscriptionId: string, agentNodeId: string | null, samePlan: boolean): Promise<string | null> {
-  const placed = await liveNodeOnPlan(ctx, agentNodeId, subscriptionId);
-  if (placed && (!samePlan || placed !== row.nodeId)) return placed;
-  const recent = await latestJobNodeOnPlan(ctx, row, subscriptionId);
-  if (recent) return recent;
-  return samePlan ? liveNodeOnPlan(ctx, row.nodeId, subscriptionId) : null;
+/* The node of an employee's program on its personal plan, which its screen, the keys typed into it and its recovery state all
+   ask: the node of the turn going on now; else the node the employee was placed on; else the node its newest turn started on.
+   Each is a live node of the plan: a turn that waits on no node, one that ended on none and a node that left the plan point
+   nowhere and are passed over. */
+export async function programNodeOnPlan(ctx: Ctx, at: OnPlan & { placedNodeId: string | null }): Promise<string | null> {
+  return (await newestTurnNodeOnPlan(ctx, at, goingOn)) ?? (await liveNodeOnPlan(ctx, at.placedNodeId, at.subscriptionId)) ?? newestTurnNodeOnPlan(ctx, at, reachedNode);
+}
+
+/* Where the employee's program is now; else, on the plan of the case, the case's own node while it is live. */
+async function recoveryNodeId(ctx: Ctx, row: Case, current: { subscriptionId: string; placedNodeId: string | null }, samePlan: boolean): Promise<string | null> {
+  const placed = await programNodeOnPlan(ctx, { agentId: row.agentId, companyId: row.companyId, ...current });
+  return placed ?? (samePlan ? liveNodeOnPlan(ctx, row.nodeId, current.subscriptionId) : null);
 }
 
 /* Ask the employee's current node rather than a stale case.nodeId left behind after a plan or node switch. */
@@ -69,7 +78,7 @@ export async function currentRecoveryState(ctx: Ctx, row: Case): Promise<Operato
     .where(and(eq(agents.id, row.agentId), isNull(agents.removedAt)));
   if (!current || current.subKind !== 'personal') return noProgramState(row);
   const [caseJob] = await ctx.db.select({ subscriptionId: jobs.subscriptionId }).from(jobs).where(eq(jobs.id, row.jobId));
-  const nodeId = await recoveryNodeId(ctx, row, current.subId, current.agentNodeId, current.subId === caseJob?.subscriptionId);
+  const nodeId = await recoveryNodeId(ctx, row, { subscriptionId: current.subId, placedNodeId: current.agentNodeId }, current.subId === caseJob?.subscriptionId);
   return nodeId ? requestRecoveryState(ctx, { ...row, nodeId }) : noProgramState(row);
 }
 
