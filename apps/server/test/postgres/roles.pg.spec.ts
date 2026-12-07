@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { formerAgentRole, HIDDEN, openAgentSql, orchestratorRole, readerRole, SECRET, type AgentSql, type SqlMode } from '../../src/db/agent-sql.js';
+import { formerAgentRole, HIDDEN, NET_LOCAL_GUARD, openAgentSql, orchestratorRole, readerRole, SECRET, type AgentSql, type SqlMode } from '../../src/db/agent-sql.js';
 import { APP_NAME, openPool } from '../../src/db/client.js';
 import { LEASE_REFUSED } from '../../src/db/net.js';
 import { agents, companies, people } from '../../src/db/schema.js';
@@ -129,6 +129,17 @@ it('signs the orchestrator in under a login of its own where the app is fenced, 
   expect((await fixture.admin.query(GUARDS)).rows).toEqual(
     NET_LOCAL.flatMap(table => ['net_local_owner_truncate', 'net_local_owner_writes'].map(trigger => ({ table, trigger }))),
   );
+  /* A start that finds the guard as made takes no lock on net_local, so the keeper's renewal never waits behind it. */
+  const starter = await fixture.admin.connect();
+  try {
+    await starter.query('BEGIN');
+    await starter.query(NET_LOCAL_GUARD);
+    const locks = await starter.query("SELECT c.relname AS table, l.mode FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.pid = pg_backend_pid() AND c.relnamespace = 'net_local'::regnamespace AND l.mode <> 'AccessShareLock'");
+    expect(locks.rows).toEqual([]);
+  } finally {
+    await starter.query('ROLLBACK');
+    starter.release();
+  }
   const held = await netLocal(fixture.admin);
   for (const table of NET_LOCAL) {
     for (const statement of [
