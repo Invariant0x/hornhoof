@@ -581,6 +581,45 @@ describe('the peer link in the keeper', () => {
     expect(await own()).toEqual(['192.168.1.5']);
   });
 
+  it('reports peer HTTP/2 limit episodes from the leading keeper to Operations once per episode', async () => {
+    const c = await company(false);
+    const { agents: agentsTable, departments: departmentsTable, jobs: jobsTable, subscriptions: subscriptionsTable } = await import('../src/db/schema.js');
+    const [sub] = await c.db.select().from(subscriptionsTable);
+    await c.db.update(subscriptionsTable).set({ status: 'ready' }).where(eq(subscriptionsTable.id, sub!.id));
+    const [ops] = await c.db.insert(departmentsTable).values({ companyId: c.companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [fixer] = await c.db
+      .insert(agentsTable)
+      .values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: sub!.id })
+      .returning();
+
+    const { keeper } = await keeperBeside(c, await listening(c.app), folder(), { reportEveryMs: 3_600_000 });
+    const { peer } = await keeper.peerPorts();
+    const w = await worker(c);
+
+    /* Open 17 sessions from the same worker machine: the 17th hits the per-machine session limit (429). */
+    const opened = Array.from({ length: 17 }, () => sessionOf(peer, w));
+    const statuses = await Promise.all(
+      opened.map(
+        s =>
+          new Promise<number | null>(resolve => {
+            const st = s.request({ ':method': 'GET', ':path': '/peer/hello' });
+            st.on('error', ignore);
+            st.once('response', h => resolve(Number(h[':status'])));
+            st.once('close', () => resolve(null));
+            st.end();
+          }),
+      ),
+    );
+    expect(statuses.filter(code => code === 200)).toHaveLength(16);
+    expect(statuses.filter(code => code === 429)).toHaveLength(1);
+
+    await keeper['identity']!['report']();
+    await keeper['identity']!['report']();
+    const turns = await c.db.select().from(jobsTable).where(eq(jobsTable.agentId, fixer!.id));
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.prompt).toContain(`on machine ${w.id}.`);
+  });
+
   it('opens a door to a copy its app names', async () => {
     const c = await company(false);
     const target = await listening(c.app);

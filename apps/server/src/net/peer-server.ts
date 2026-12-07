@@ -20,6 +20,23 @@ export const DB_AUTHORITY = 'db:5432';
 /* Both the stream and the session HTTP/2 receive windows: wide enough for copies and uploads over a delayed relay
    without exceeding yamux's 6 MiB stream window in frpc. */
 export const PEER_WINDOW = 4 * 1024 * 1024;
+export const MAX_SESSIONS_PER_MACHINE = 16;
+export const MAX_STREAMS_PER_SESSION = 64;
+export const MAX_UNREAD_BYTES_PER_MACHINE = 8 * PEER_WINDOW;
+export const PEER_LIMIT_KINDS = ['sessions', 'streams', 'unread'] as const;
+export type PeerLimitKind = (typeof PEER_LIMIT_KINDS)[number];
+export type PeerLimitEpisode = {
+  machine: string;
+  since: string;
+  kinds: PeerLimitKind[];
+  refused: number;
+};
+export type PeerLimits = {
+  maxSessionsPerMachine?: number;
+  maxStreamsPerSession?: number;
+  maxUnreadBytesPerMachine?: number;
+  episodeQuietMs?: number;
+};
 
 export type Peer = { machine: string; role: MachineRole; serial: string; until: Date; address: string };
 /* A sealed file of the store by the sha256 of its plain bytes. */
@@ -55,6 +72,7 @@ export type PeerServerOptions = {
   /* What takes the bundle a machine that led sealed of its own database, and says how its record went; without it,
      none is taken. */
   leds?: { put(peer: Peer, id: string, body: Readable): Promise<number> };
+  limits?: PeerLimits;
   log: (line: string) => void;
   now?: () => Date;
   sweepMs?: number;
@@ -74,6 +92,10 @@ const SWITCH_BODY_BYTES = 64 * 1024;
 const ANSWER_LEAVES_MS = 10;
 const ANSWER_LEAVES_LOOKS = 500;
 const MINUTE_MS = 60_000;
+const EPISODE_QUIET_MS = 5 * MINUTE_MS;
+const OVER_LIMIT_SESSION_MS = 250;
+const RAW_STREAM_SLACK = 16;
+const LIMIT_HEADER = 'x-hornhoof-limit';
 const ANY_ADDRESS = '0.0.0.0';
 const CERT_REVOKED = 'CERT_REVOKED';
 const CERT_HAS_EXPIRED = 'CERT_HAS_EXPIRED';
@@ -170,15 +192,97 @@ function isGone(stream: ServerHttp2Stream): boolean {
   return stream.destroyed || stream.closed;
 }
 
+function cannotAnswer(stream: ServerHttp2Stream): boolean {
+  return isGone(stream) || stream.headersSent;
+}
+
 function answerEmpty(stream: ServerHttp2Stream, status: number): void {
-  if (!isGone(stream)) stream.respond({ ':status': status }, { endStream: true });
+  if (!cannotAnswer(stream)) stream.respond({ ':status': status }, { endStream: true });
 }
 
 /* A short answer with its body as JSON, which leaves whole before the stream is cut. */
 function answerSaid(stream: ServerHttp2Stream, status: number, body: object): void {
-  if (isGone(stream)) return;
+  if (cannotAnswer(stream)) return;
   stream.respond({ ':status': status, 'content-type': 'application/json' });
   stream.end(JSON.stringify(body));
+}
+
+function drainReadable(stream: ServerHttp2Stream): void {
+  while (stream.read() !== null) {
+    /* Discard buffered unread input on a shed or refused stream. */
+  }
+  stream.on('data', ignore);
+}
+
+function refuseLimit(stream: ServerHttp2Stream, kind: PeerLimitKind): void {
+  if (!cannotAnswer(stream)) {
+    stream.respond({ ':status': 429, [LIMIT_HEADER]: kind });
+  }
+  drainReadable(stream);
+  setImmediate(() => {
+    if (!isGone(stream)) stream.close(http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
+  });
+}
+
+type TrackedStream = {
+  session: Http2Session;
+  stream: ServerHttp2Stream;
+  machine: string;
+  body?: PassThrough;
+  far?: Duplex;
+  source?: Readable;
+};
+
+type EpisodeState = {
+  since: string;
+  lastAt: number;
+  kinds: Set<PeerLimitKind>;
+  refused: number;
+};
+
+function readableBuffer(source: Readable | undefined): number {
+  return source && !source.destroyed ? source.readableLength : 0;
+}
+
+function duplexBuffer(far: Duplex | undefined): number {
+  return far && !far.destroyed ? far.readableLength + far.writableLength : 0;
+}
+
+function entryUnread(entry: TrackedStream): number {
+  if (isGone(entry.stream)) return 0;
+  const streamBytes = entry.stream.readableLength + entry.stream.writableLength;
+  return streamBytes + readableBuffer(entry.body) + duplexBuffer(entry.far) + readableBuffer(entry.source);
+}
+
+function destroyTrackedSides(entry: TrackedStream): void {
+  if (entry.body) {
+    entry.stream.unpipe(entry.body);
+    entry.body.destroy();
+  }
+  entry.far?.destroy();
+  entry.source?.destroy();
+}
+
+function shedTrackedStream(entry: TrackedStream): void {
+  destroyTrackedSides(entry);
+  if (!entry.stream.headersSent) return refuseLimit(entry.stream, 'unread');
+  drainReadable(entry.stream);
+  if (!isGone(entry.stream)) entry.stream.close(http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
+}
+
+function orderedUnread(set: Set<TrackedStream>, trigger?: TrackedStream): TrackedStream[] {
+  const newestFirst = [...set].reverse();
+  if (!trigger || !set.has(trigger)) return newestFirst;
+  return [trigger, ...newestFirst.filter(entry => entry !== trigger)];
+}
+
+function pipeToBody(stream: ServerHttp2Stream, tracked: TrackedStream): PassThrough {
+  const body = new PassThrough();
+  tracked.body = body;
+  body.on('error', ignore);
+  stream.pipe(body);
+  stream.once('close', () => body.destroy());
+  return body;
 }
 
 /* A stream that was answered is closed with whatever the peer still sends, once the answer has left: a reset sent ahead
@@ -224,20 +328,193 @@ function bodyWithin(stream: ServerHttp2Stream, max: number): Promise<Buffer | nu
   });
 }
 
-async function tunnel(stream: ServerHttp2Stream, opening: Promise<Duplex>, sent?: (bytes: number) => void): Promise<void> {
+async function tunnel(stream: ServerHttp2Stream, opening: Promise<Duplex>, tracked: TrackedStream, sent?: (bytes: number) => void): Promise<void> {
   const far = await opening.catch(() => null);
   if (!far) return answerEmpty(stream, 502);
   far.on('error', ignore);
-  if (isGone(stream)) {
+  if (isGone(stream) || stream.headersSent) {
     far.destroy();
     return;
   }
+  tracked.far = far;
   stream.respond({ ':status': 200 });
   joinBothWays(stream, far, sent);
 }
 
 function closeServer(server: Http2SecureServer): Promise<void> {
   return new Promise(resolve => server.close(() => resolve()));
+}
+
+class PeerLimiter {
+  readonly maxSessions: number;
+  readonly maxStreams: number;
+  readonly maxUnread: number;
+  private readonly quietMs: number;
+  private readonly sessionStreams = new Map<Http2Session, Set<ServerHttp2Stream>>();
+  private readonly machineStreams = new Map<string, Set<TrackedStream>>();
+  private readonly overLimit = new Map<Http2Session, Peer>();
+  private readonly episodes = new Map<string, EpisodeState>();
+  private readonly pending = new Set<string>();
+
+  constructor(
+    limits: PeerLimits | undefined,
+    private readonly sessions: ReadonlyMap<Http2Session, Peer>,
+    private readonly now: () => Date,
+    private readonly say: (machine: string, kind: PeerLimitKind) => void,
+  ) {
+    this.maxSessions = limits?.maxSessionsPerMachine ?? MAX_SESSIONS_PER_MACHINE;
+    this.maxStreams = limits?.maxStreamsPerSession ?? MAX_STREAMS_PER_SESSION;
+    this.maxUnread = limits?.maxUnreadBytesPerMachine ?? MAX_UNREAD_BYTES_PER_MACHINE;
+    this.quietMs = limits?.episodeQuietMs ?? EPISODE_QUIET_MS;
+  }
+
+  sessionsFor(machine: string): number {
+    let count = 0;
+    for (const [session, peer] of this.sessions) {
+      if (peer.machine === machine && !session.destroyed && !session.closed) count++;
+    }
+    return count;
+  }
+
+  admitSession(session: ServerHttp2Session, peer: Peer): boolean {
+    if (this.sessionsFor(peer.machine) < this.maxSessions) return true;
+    this.note(peer.machine, 'sessions');
+    this.overLimit.set(session, peer);
+    const drop = setTimeout(() => session.destroy(), OVER_LIMIT_SESSION_MS);
+    drop.unref();
+    session.once('close', () => {
+      clearTimeout(drop);
+      this.overLimit.delete(session);
+    });
+    return false;
+  }
+
+  overLimitPeer(session: Http2Session | undefined): Peer | undefined {
+    return session ? this.overLimit.get(session) : undefined;
+  }
+
+  checkNewStream(session: Http2Session, machine: string): PeerLimitKind | null {
+    const active = this.streamsOf(session);
+    if (active.size >= this.maxStreams) return (this.note(machine, 'streams'), 'streams');
+    if (this.unreadBytes(machine) >= this.maxUnread) return (this.note(machine, 'unread'), 'unread');
+    return null;
+  }
+
+  trackStream(session: Http2Session, stream: ServerHttp2Stream, machine: string): TrackedStream {
+    const onSession = this.streamsOf(session);
+    onSession.add(stream);
+    let onMachine = this.machineStreams.get(machine);
+    if (!onMachine) {
+      onMachine = new Set();
+      this.machineStreams.set(machine, onMachine);
+    }
+    const entry: TrackedStream = { session, stream, machine };
+    onMachine.add(entry);
+    const origPush = stream.push.bind(stream);
+    stream.push = ((chunk: unknown, encoding?: BufferEncoding) => {
+      const ok = origPush(chunk, encoding);
+      if (chunk !== null) this.enforceUnread(machine, entry);
+      return ok;
+    }) as typeof stream.push;
+    stream.once('close', () => this.untrack(entry, onSession, onMachine));
+    return entry;
+  }
+
+  unreadBytes(machine: string): number {
+    let sum = 0;
+    for (const entry of this.machineStreams.get(machine) ?? []) sum += entryUnread(entry);
+    for (const [session, peer] of this.sessions) {
+      if (peer.machine === machine && !session.destroyed) sum += session.socket?.writableLength ?? 0;
+    }
+    return sum;
+  }
+
+  enforceUnread(machine: string, trigger?: TrackedStream): void {
+    const set = this.machineStreams.get(machine);
+    if (!set || this.unreadBytes(machine) <= this.maxUnread) return;
+    for (const entry of orderedUnread(set, trigger)) {
+      if (this.unreadBytes(machine) <= this.maxUnread) break;
+      this.shedOne(machine, set, entry);
+    }
+  }
+
+  private shedOne(machine: string, set: Set<TrackedStream>, entry: TrackedStream): void {
+    if (entryUnread(entry) <= 0) return;
+    set.delete(entry);
+    if (set.size === 0) this.machineStreams.delete(machine);
+    this.note(machine, 'unread');
+    shedTrackedStream(entry);
+  }
+
+  scheduleCheck(machine: string): void {
+    if (this.pending.has(machine)) return;
+    this.pending.add(machine);
+    setImmediate(() => {
+      this.pending.delete(machine);
+      this.enforceUnread(machine);
+    });
+  }
+
+  episodesNow(): PeerLimitEpisode[] {
+    this.pruneEpisodes(this.now().getTime());
+    return [...this.episodes.entries()].map(([machine, ep]) => ({
+      machine,
+      since: ep.since,
+      kinds: [...ep.kinds],
+      refused: ep.refused,
+    }));
+  }
+
+  private streamsOf(session: Http2Session): Set<ServerHttp2Stream> {
+    let set = this.sessionStreams.get(session);
+    if (!set) {
+      set = new Set();
+      this.sessionStreams.set(session, set);
+      session.once('close', () => this.sessionStreams.delete(session));
+    }
+    for (const stream of set) if (isGone(stream)) set.delete(stream);
+    return set;
+  }
+
+  private untrack(entry: TrackedStream, onSession: Set<ServerHttp2Stream>, onMachine: Set<TrackedStream>): void {
+    onSession.delete(entry.stream);
+    onMachine.delete(entry);
+    if (onMachine.size === 0) this.machineStreams.delete(entry.machine);
+  }
+
+  private hasFullSession(machine: string): boolean {
+    for (const [session, peer] of this.sessions) {
+      if (peer.machine === machine && (this.sessionStreams.get(session)?.size ?? 0) >= this.maxStreams) return true;
+    }
+    return false;
+  }
+
+  private atLimitNow(machine: string): boolean {
+    if (this.sessionsFor(machine) >= this.maxSessions) return true;
+    if (this.unreadBytes(machine) >= this.maxUnread) return true;
+    return this.hasFullSession(machine);
+  }
+
+  private pruneEpisodes(atMs: number): void {
+    for (const [machine, ep] of this.episodes) {
+      if (atMs - ep.lastAt >= this.quietMs && !this.atLimitNow(machine)) this.episodes.delete(machine);
+    }
+  }
+
+  private note(machine: string, kind: PeerLimitKind): void {
+    const now = this.now();
+    const atMs = now.getTime();
+    this.pruneEpisodes(atMs);
+    const existing = this.episodes.get(machine);
+    if (existing) {
+      existing.lastAt = atMs;
+      existing.kinds.add(kind);
+      existing.refused += 1;
+    } else {
+      this.episodes.set(machine, { since: now.toISOString(), lastAt: atMs, kinds: new Set([kind]), refused: 1 });
+    }
+    this.say(machine, kind);
+  }
 }
 
 export class PeerServer {
@@ -249,12 +526,20 @@ export class PeerServer {
   /* What this machine's database sent each peer, by the peer's machine. */
   private readonly toDb = new Map<string, number>();
   private readonly sent = new Map<string, number>();
+  private readonly limiter: PeerLimiter;
   private sweeper: NodeJS.Timeout | undefined;
   /* Node ends a refused certificate's socket before it says so, and the socket no longer knows its address by then. The
      plain socket under it closes just before, in the same turn of the loop, so this is that address. */
   private lastClosed = '';
 
-  constructor(private readonly opts: PeerServerOptions) {}
+  constructor(private readonly opts: PeerServerOptions) {
+    this.limiter = new PeerLimiter(
+      opts.limits,
+      this.sessions,
+      () => this.now(),
+      (machine, kind) => this.sayOnce(`limit:${machine}:${kind}`, `The peer link refused a ${kind} request from machine ${machine}: HTTP/2 peer limit reached`),
+    );
+  }
 
   listen(port: number, kind: Kind, host: string = ANY_ADDRESS): Promise<number> {
     return new Promise((resolve, reject) => {
@@ -280,6 +565,12 @@ export class PeerServer {
 
   private count(peer: Peer, bytes: number): void {
     this.sent.set(peer.machine, (this.sent.get(peer.machine) ?? 0) + bytes);
+    this.limiter.scheduleCheck(peer.machine);
+  }
+
+  /* Active or recent HTTP/2 limit episodes observed by this peer server, by peer machine. */
+  limitEpisodes(): PeerLimitEpisode[] {
+    return this.limiter.episodesNow();
   }
 
   /* The bytes this machine's database sent that machine on its streams since this server started: whether a copy still
@@ -322,7 +613,7 @@ export class PeerServer {
       rejectUnauthorized: true,
       allowHTTP1: false,
       noDelay: true,
-      settings: { initialWindowSize: PEER_WINDOW },
+      settings: { initialWindowSize: PEER_WINDOW, maxConcurrentStreams: this.limiter.maxStreams + RAW_STREAM_SLACK },
     });
     this.servers.push(server);
     /* It stays on: after the start an error is one failed accept, and the next peer should still get through. */
@@ -368,6 +659,7 @@ export class PeerServer {
     if (!peer) return this.refuse(session, address, NAMES_NO_MACHINE);
     const refusal = this.refusalNow(peer);
     if (refusal) return this.refuse(session, address, refusal);
+    if (!this.limiter.admitSession(session, peer)) return;
     session.setLocalWindowSize(PEER_WINDOW);
     this.sessions.set(session, peer);
     session.once('close', () => this.sessions.delete(session));
@@ -388,31 +680,42 @@ export class PeerServer {
     }
   }
 
+  private onOverLimitStream(session: Http2Session, overPeer: Peer, stream: ServerHttp2Stream): void {
+    if (this.refusalNow(overPeer)) return void session.destroy();
+    refuseLimit(stream, 'sessions');
+    stream.once('close', () => session.close());
+  }
+
   private onStream(kind: Kind, stream: ServerHttp2Stream, headers: IncomingHttpHeaders): void {
     stream.on('error', ignore);
     const session = stream.session;
+    const overPeer = this.limiter.overLimitPeer(session);
+    if (session && overPeer) return this.onOverLimitStream(session, overPeer, stream);
     const peer = session && this.sessions.get(session);
     if (!peer || this.refusalNow(peer)) {
       session?.destroy();
       return;
     }
-    this.answer(routeOf(headers, kind, peer.role, this.opts.db), stream, peer);
+    const limited = this.limiter.checkNewStream(session, peer.machine);
+    if (limited) return refuseLimit(stream, limited);
+    const tracked = this.limiter.trackStream(session, stream, peer.machine);
+    this.answer(routeOf(headers, kind, peer.role, this.opts.db), stream, peer, tracked);
   }
 
-  private answer(route: Route, stream: ServerHttp2Stream, peer: Peer): void {
+  private answer(route: Route, stream: ServerHttp2Stream, peer: Peer, tracked: TrackedStream): void {
     if (route.to === 'hello') return this.sayHello(stream, peer);
-    if (route.to === 'app') return void tunnel(stream, this.opts.door.connect(peer), bytes => this.count(peer, bytes));
+    if (route.to === 'app') return void tunnel(stream, this.opts.door.connect(peer), tracked, bytes => this.count(peer, bytes));
     if (route.to === 'db') {
-      return void tunnel(stream, openTcp(route.db), bytes => {
+      return void tunnel(stream, openTcp(route.db), tracked, bytes => {
         this.toDb.set(peer.machine, (this.toDb.get(peer.machine) ?? 0) + bytes);
         this.count(peer, bytes);
       });
     }
-    if (route.to === 'bundle') return route.put ? void this.takeBundle(stream, peer, route.id) : this.giveBundle(stream, peer, route.id);
-    if (route.to === 'file') return void (route.put ? this.takeFile(stream, peer, route.sha256, route.backup === true) : this.giveFile(stream, peer, route.sha256, route.backup === true));
-    if (route.to === 'upload') return void this.takeUpload(stream, peer, route.id, route.length);
+    if (route.to === 'bundle') return route.put ? void this.takeBundle(stream, peer, route.id, tracked) : this.giveBundle(stream, peer, route.id, tracked);
+    if (route.to === 'file') return void (route.put ? this.takeFile(stream, peer, route.sha256, route.backup === true, tracked) : this.giveFile(stream, peer, route.sha256, route.backup === true, tracked));
+    if (route.to === 'upload') return void this.takeUpload(stream, peer, route.id, route.length, tracked);
     if (route.to === 'switch') return void this.answerSwitch(stream, peer, route.method, route.path);
-    if (route.to === 'led') return void this.takeLed(stream, peer, route.id);
+    if (route.to === 'led') return void this.takeLed(stream, peer, route.id, tracked);
     answerEmpty(stream, route.status);
   }
 
@@ -448,10 +751,11 @@ export class PeerServer {
   }
 
   /* A bundle goes to a machine picked to hold it, with its length said first. A peer that leaves ends the reading. */
-  private giveBundle(stream: ServerHttp2Stream, peer: Peer, id: string): void {
+  private giveBundle(stream: ServerHttp2Stream, peer: Peer, id: string, tracked: TrackedStream): void {
     const found = this.opts.backups?.get(peer, id) ?? { status: 404 as const };
     if (found.status !== 200) return answerEmpty(stream, found.status);
     const bundle = found.stream();
+    tracked.source = bundle;
     bundle.on('error', () => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR));
     stream.once('close', () => bundle.destroy());
     stream.respond({ ':status': 200, 'content-type': 'application/octet-stream', 'content-length': found.length });
@@ -462,11 +766,8 @@ export class PeerServer {
   /* A bundle comes back from a machine that holds it. What takes it reads a copy of the stream and may cut that at any
      moment, while the stream itself stays for the answer; then it is closed with whatever the peer still sends, so one
      that is refused is cut as soon as it has its answer. */
-  private async takeBundle(stream: ServerHttp2Stream, peer: Peer, id: string): Promise<void> {
-    const body = new PassThrough();
-    body.on('error', ignore);
-    stream.pipe(body);
-    stream.once('close', () => body.destroy());
+  private async takeBundle(stream: ServerHttp2Stream, peer: Peer, id: string, tracked: TrackedStream): Promise<void> {
+    const body = pipeToBody(stream, tracked);
     const status = this.opts.backups ? await this.opts.backups.put(peer, id, body).catch(() => 400 as const) : 404;
     stream.unpipe(body);
     body.destroy();
@@ -475,11 +776,12 @@ export class PeerServer {
   }
 
   /* A sealed file goes to a machine that holds the company's files, as a bundle does. */
-  private async giveFile(stream: ServerHttp2Stream, peer: Peer, sha256: string, backup: boolean): Promise<void> {
+  private async giveFile(stream: ServerHttp2Stream, peer: Peer, sha256: string, backup: boolean, tracked: TrackedStream): Promise<void> {
     const found = (await this.opts.files?.get(peer, sha256, backup).catch(() => null)) ?? { status: 404 as const };
-    if (stream.destroyed) return;
+    if (cannotAnswer(stream)) return;
     if (found.status !== 200) return answerEmpty(stream, found.status);
     const file = found.stream();
+    tracked.source = file;
     file.on('error', () => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR));
     stream.once('close', () => file.destroy());
     stream.respond({ ':status': 200, 'content-type': 'application/octet-stream', 'content-length': found.length });
@@ -488,11 +790,8 @@ export class PeerServer {
   }
 
   /* A file this machine asked for comes back from one that holds it, taken as a bundle that comes back is. */
-  private async takeFile(stream: ServerHttp2Stream, peer: Peer, sha256: string, backup: boolean): Promise<void> {
-    const body = new PassThrough();
-    body.on('error', ignore);
-    stream.pipe(body);
-    stream.once('close', () => body.destroy());
+  private async takeFile(stream: ServerHttp2Stream, peer: Peer, sha256: string, backup: boolean, tracked: TrackedStream): Promise<void> {
+    const body = pipeToBody(stream, tracked);
     const status = this.opts.files ? await this.opts.files.put(peer, sha256, body, backup).catch(() => 400) : 404;
     stream.unpipe(body);
     body.destroy();
@@ -501,11 +800,8 @@ export class PeerServer {
   }
 
   /* The bundle of a database that led, taken as the bundle above is; the answer is how its record went. */
-  private async takeLed(stream: ServerHttp2Stream, peer: Peer, id: string): Promise<void> {
-    const body = new PassThrough();
-    body.on('error', ignore);
-    stream.pipe(body);
-    stream.once('close', () => body.destroy());
+  private async takeLed(stream: ServerHttp2Stream, peer: Peer, id: string, tracked: TrackedStream): Promise<void> {
+    const body = pipeToBody(stream, tracked);
     const status = this.opts.leds ? await this.opts.leds.put(peer, id, body).catch(() => 400) : 404;
     stream.unpipe(body);
     body.destroy();
@@ -517,11 +813,8 @@ export class PeerServer {
      takes it reads a copy of the stream, and a machine that is refused, or sends too much, is cut as soon as it has its
      answer. The machine says first how long it is: a stream that a peer cut ends here as one that was sent whole does.
      One that is refused for a reason is told it. */
-  private async takeUpload(stream: ServerHttp2Stream, peer: Peer, id: string, length: number | null): Promise<void> {
-    const body = new PassThrough();
-    body.on('error', ignore);
-    stream.pipe(body);
-    stream.once('close', () => body.destroy());
+  private async takeUpload(stream: ServerHttp2Stream, peer: Peer, id: string, length: number | null, tracked: TrackedStream): Promise<void> {
+    const body = pipeToBody(stream, tracked);
     const answer: UploadAnswer | { status: 404; why?: undefined } = this.opts.uploads ? await this.opts.uploads.put(peer, id, body, length).catch((): UploadAnswer => ({ status: 400 })) : { status: 404 };
     stream.unpipe(body);
     body.destroy();
