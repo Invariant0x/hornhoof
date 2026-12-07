@@ -2,11 +2,14 @@ import { eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { describe, expect, it } from 'vitest';
 import { orchestratorHeaders } from '../src/auth/internal.js';
-import { agents, departments, machines, nodeCodes, nodes, people } from '../src/db/schema.js';
+import { agents, departments, machines, nodeCodes, nodes, people, subscriptions } from '../src/db/schema.js';
 import { hashToken } from '../src/crypto/tokens.js';
 import { departmentsOfMachines } from '../src/modules/departments/machines.js';
 import { identify } from '../src/modules/nodes/socket.js';
 import { as, connectNode, invitePerson, listen, setUpCompany, testApp, until } from './helpers.js';
+
+/* A plan's state, which follows its nodes. */
+const planStatus = async (app: FastifyInstance, planId: string) => (await app.ctx.db.select({ status: subscriptions.status }).from(subscriptions).where(eq(subscriptions.id, planId)))[0]!.status;
 
 /* Two synthetic computers of the CEO's: alpha keeps the plan's node that works, beta the one whose install was lost. */
 const ALPHA = { machineId: 'mac-2403-alpha', hostname: 'alpha-box', os: 'darwin', arch: 'arm64' };
@@ -67,7 +70,9 @@ describe('the owner installs a lost node of a personal plan again on one machine
     expect(res.statusCode).toBe(201);
     expect(res.json()).toMatchObject({ id: expect.any(String), command: expect.stringContaining('--join '), expiresAt: expect.any(String) });
     expect(await keyOpens(c.app, c.lost.key)).toBeNull();
-    expect(await c.row(c.lost.nodeId)).toMatchObject({ keyHash: null, machineId: c.beta.machine.id, subscriptionId: c.planId });
+    expect(await c.row(c.lost.nodeId)).toMatchObject({ keyHash: null, status: 'needs_login', machineId: c.beta.machine.id, subscriptionId: c.planId });
+    /* Its node on alpha keeps the plan ready. */
+    expect(await planStatus(c.app, c.planId)).toBe('ready');
     /* Another machine runs it no command of this one. */
     expect((await join(c.app, res.json().command, ALPHA)).json().error.reason).toBe('other_machine');
     const back = await join(c.app, res.json().command, BETA);
@@ -82,6 +87,20 @@ describe('the owner installs a lost node of a personal plan again on one machine
     expect((await c.db.select().from(agents).where(eq(agents.id, c.ben.id)))[0]!.nodeId).toBe(c.lost.nodeId);
     expect((await departmentsOfMachines(c.db, c.companyId)).get(c.beta.machine.id)).toEqual(ticksBefore);
     expect(ticksBefore).toEqual([c.dev.id]);
+  });
+
+  it('puts a plan whose only node with a key was the lost one back to waiting for a machine, until the join', async () => {
+    const c = await lostOnBeta();
+    const only = (await c.app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['claude'] }, ...as(c.ceo) })).json().subscriptions[0].id as string;
+    const add = (await c.app.inject({ method: 'POST', url: `/api/machines/${c.beta.machine.id}/plans`, payload: { subscription: only }, ...as(c.ceo) })).json();
+    expect((await join(c.app, add.command, BETA)).statusCode).toBe(200);
+    expect(await planStatus(c.app, only)).toBe('needs_login');
+    const res = await c.restore(as(c.ceo), c.beta.machine.id, only);
+    expect(res.statusCode).toBe(201);
+    expect(await planStatus(c.app, only)).toBe('waiting_machine');
+    expect((await join(c.app, res.json().command, BETA)).statusCode).toBe(200);
+    expect(await planStatus(c.app, only)).toBe('needs_login');
+    expect(await planStatus(c.app, c.planId)).toBe('ready');
   });
 
   it('refuses another person, a head acting for the owner, a plan that is not on the machine and a connected node, and changes nothing then', async () => {
