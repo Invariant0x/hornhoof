@@ -104,7 +104,8 @@ function defaultActRight(row: MachineRow, me: Me): boolean {
 const joinedBy = (row: MachineRow, me: Me): boolean => Boolean(row.owner && row.owner.id === me.person.id);
 
 /* The budget and the reserve are kept once for the whole computer, for every company on it: only the one who joined it sets
-   them, and no one on the server's own computer, whose built-in node runs every company of the server (#2374). */
+   them, and no one on the server's own computer, whose built-in node runs every company of the server (#2374). A cleanup
+   reaches every installation on the computer, so it follows the same rule. */
 const defaultBudgetRight = (row: MachineRow, me: Me): boolean => joinedBy(row, me) && !row.server;
 
 const hasAnyRight = (r: Omit<DiskRights, 'isReader'>): boolean =>
@@ -119,7 +120,9 @@ function resolveRights(disk: MachineDiskView, row: MachineRow, me: Me): DiskRigh
   const act = defaultActRight(row, me);
   /* Actions follow the rights the server names; without them, the server's rule for the machine, so nothing is offered
      that it refuses. */
-  const base = disk.permissions ? explicitRights(disk.permissions) : { canBudget: defaultBudgetRight(row, me), canMeasure: act, canClean: act };
+  const named = disk.permissions ? explicitRights(disk.permissions) : { canBudget: defaultBudgetRight(row, me), canMeasure: act, canClean: defaultBudgetRight(row, me) };
+  /* No word of one company sets the budget of, or cleans, the server's own computer, whatever the flags say. */
+  const base = row.server ? { ...named, canBudget: false, canClean: false } : named;
   if (isReaderAccess(disk, act, hasAnyRight(base), row.diskUse)) {
     return { canBudget: false, canMeasure: false, canClean: false, isReader: true };
   }
@@ -236,6 +239,12 @@ const REASON_FORMATTERS: Record<DiskReasonCode, (w: DiskWords, language: Languag
   },
 };
 
+/* A reason in words; one of a newer server that this screen does not know yet stays visible by its code. */
+function reasonLine(w: DiskWords, language: Language, r: DiskReasonView): string {
+  const format = Object.hasOwn(REASON_FORMATTERS, r.code) ? REASON_FORMATTERS[r.code] : null;
+  return format ? format(w, language, r) : w.otherReason(String(r.code));
+}
+
 function singleRemedy(w: DiskWords, code: DiskReasonCode, canRaiseBudget: boolean): string {
   if (code === 'measure_unavailable') return w.hostUnknownNext;
   if (code === 'host_reserve' || code === 'measure_expired') return w.hostRemedy;
@@ -251,10 +260,13 @@ function remedyLines(w: DiskWords, reasons: DiskReasonView[], canRaiseBudget: bo
 const isHostUnavailableReason = (r: DiskReasonView): boolean =>
   r.code === 'measure_unavailable' && r.scope === 'host';
 
-function noticeTone(reasons: DiskReasonView[]): NoticeTone {
-  if (!reasons.length) return 'normal';
-  if (reasons.some(r => r.effect === 'stop')) return 'blocked';
-  return reasons.every(isHostUnavailableReason) ? 'neutral' : 'warning';
+/* The worst of what the server's admission says and its reasons: work it holds is never shown as normal, even where it gives
+   no reason, and an effect this screen does not know counts as a stop. */
+function noticeTone(reasons: DiskReasonView[], admission: MachineDiskView['admission']): NoticeTone {
+  const statuses = [admission.turn.status, admission.light.status, admission.heavy.status];
+  if (statuses.includes('stopped') || reasons.some(r => r.effect !== 'warn')) return 'blocked';
+  if (reasons.length && reasons.every(isHostUnavailableReason)) return 'neutral';
+  return reasons.length || statuses.some(status => status !== 'allowed') ? 'warning' : 'normal';
 }
 
 /* A pause names the work it holds: everything where turns wait, checks and builds where short checks wait, else only builds,
@@ -290,9 +302,9 @@ function DiskStatusNotice({
   isReader: boolean;
   inReport?: boolean;
 }) {
-  const tone = noticeTone(reasons);
+  const tone = noticeTone(reasons, disk.admission);
   const canRaise = canBudget && disk.budget.limitBytes < 20 * DISK_GB;
-  const lines = reasons.length ? reasons.map(r => REASON_FORMATTERS[r.code](w, language, r)) : [w.normalHint];
+  const lines = reasons.length ? reasons.map(r => reasonLine(w, language, r)) : tone === 'normal' ? [w.normalHint] : [];
   const remedies = remedyLines(w, reasons, canRaise, isReader);
   const cls = inReport ? `cb-disk-notice ${tone}` : `cb-disk-notice ${tone} wide`;
   return (

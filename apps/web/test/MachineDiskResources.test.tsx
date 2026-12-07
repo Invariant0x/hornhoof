@@ -888,17 +888,18 @@ describe('MachineDiskResources review repairs (#2375)', () => {
   });
 
   /* The server's rule since #2374 (contract v1.3): the budget and the reserve are the computer's, shared by every company on it,
-     so only the one who joined it sets them, and no one on the server's own computer; a fresh reading and a cleanup are the
-     machine owner's or the CEO's. Someone else who sees the whole company gets none of them. */
-  it("offers disk actions without server flags by the server rule: the budget to the one who joined the computer, never on the server's own, a reading and a cleanup to them or the CEO", async () => {
+     so only the one who joined it sets them, and no one on the server's own computer; a fresh reading is the machine owner's
+     or the CEO's. A cleanup reaches every installation on the computer, so it follows the budget. Someone else who sees the
+     whole company gets none of them. */
+  it("offers disk actions without server flags by the server rule: the budget and a cleanup to the one who joined the computer, never on the server's own, a reading to them or the CEO", async () => {
     const noFlags = baseDisk({ permissions: undefined });
     const joiner = { id: 'p9', name: 'Other owner' };
     const ceo: Me = { ...ME, person: { ...ME.person, id: 'p2', isOwner: true, scopeKind: 'company' } };
     const deputy: Me = { ...ME, person: { ...ME.person, id: 'p3', isOwner: false, scopeKind: 'company' }, canDecideCompany: false };
     const joined: Me = { ...ME, person: { ...ME.person, id: joiner.id, isOwner: false, scopeKind: 'listed' }, canDecideCompany: false };
     const serverHere: BuiltinView = { online: true, load: null, running: { agents: [], parts: [] }, machine: { id: MACHINES[0]!.id, hostname: MACHINES[0]!.hostname } as BuiltinView['machine'] };
-    const offered = async (me: Me, builtin: BuiltinView | null = null) => {
-      mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: [machineWithDisk(noFlags, { owner: joiner })], builtin }] });
+    const offered = async (me: Me, builtin: BuiltinView | null = null, disk = noFlags) => {
+      mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: [machineWithDisk(disk, { owner: joiner })], builtin }] });
       const shown = render(<Machines me={me} />);
       const card = await openResourcesCard();
       const has = (name: string) => within(card).queryByRole('button', { name }) !== null;
@@ -908,8 +909,28 @@ describe('MachineDiskResources review repairs (#2375)', () => {
     };
 
     expect(await offered(joined), 'the one who joined the computer').toEqual({ budget: true, measure: true, clean: true });
-    expect(await offered(ceo), 'the CEO of a computer someone else joined').toEqual({ budget: false, measure: true, clean: true });
+    expect(await offered(ceo), 'the CEO of a computer someone else joined').toEqual({ budget: false, measure: true, clean: false });
     expect(await offered(deputy), 'another who sees the whole company').toEqual({ budget: false, measure: false, clean: false });
-    expect(await offered(joined, serverHere), "the server's own computer").toEqual({ budget: false, measure: true, clean: true });
+    expect(await offered(joined, serverHere), "the server's own computer").toEqual({ budget: false, measure: true, clean: false });
+    expect(await offered(joined, serverHere, baseDisk()), "the server's own computer, whatever flags it has").toEqual({ budget: false, measure: true, clean: false });
+  });
+
+  it('never calls the disk normal while the server holds work back, even with no reason given, and shows a reason it does not know yet', async () => {
+    const show = async (disk: MachineDiskView) => {
+      mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: [machineWithDisk(disk)], builtin: null }] });
+      const shown = render(<Machines me={ME} />);
+      const card = await openResourcesCard();
+      const status = within(card).getByText(HEAVY_HEADING).closest('[role="status"]') as HTMLElement;
+      const text = status.textContent ?? '';
+      shown.unmount();
+      return text;
+    };
+    const allowed = { status: 'allowed' as const, reasons: [] };
+    const silent = await show(baseDisk({ admission: { turn: allowed, light: allowed, heavy: { status: 'stopped', reasons: [] } } }));
+    expect(silent).not.toContain('New operations can use disk space.');
+
+    const newer = { code: 'inode_reserve', scope: 'host', effect: 'stop', actualBytes: 1, thresholdBytes: 2, resume: { measured: true } } as unknown as DiskReasonView;
+    const told = await show(baseDisk({ admission: { turn: allowed, light: allowed, heavy: { status: 'stopped', reasons: [newer] } } }));
+    expect(told).toContain('inode_reserve');
   });
 });

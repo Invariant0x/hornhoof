@@ -1214,6 +1214,7 @@ export const en = {
       stoppedChecks: 'Checks and builds wait. Turns go on.',
       stoppedHeavy: 'Builds, full checks and new working copies wait. Turns and short checks go on.',
       hostUnavailableTitle: 'Host reading unavailable',
+      otherReason: (code: string) => `The server holds disk work back for a reason this screen does not know yet: ${code}.`,
       noReading: 'No reading',
       outdatedMark: (at: string | null) => (at ? `Expired (${at})` : 'Expired'),
       host: 'Host disk',
