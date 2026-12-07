@@ -322,12 +322,12 @@ function ShareBar({ share: { used, reached } }: { share: PlanShare }) {
   );
 }
 
-/* The refusal in words where the share does not show it, as the plan's card says it. */
+/* The refusal in words, in the pink ink of a limit at its end, as the plan's card says it (#2351). */
 function HeldNote({ share, resetsAt }: { share: PlanShare; resetsAt: string | null }) {
   const t = useT();
   const { language } = useLanguage();
   const now = useNow();
-  if (!share.reached || share.used === null || share.used >= 1) return null;
+  if (!share.reached || share.used === null) return null;
   const said = untilReset(t, language, resetsAt, now, left => t.subs.limitReached(left));
   return <p className="limit-held" title={said.title}>{said.words}</p>;
 }

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statfsSync } from 'node:fs';
 import { availableParallelism, cpus as processors, freemem, loadavg, totalmem } from 'node:os';
+import type { DiskTemp, IoPressure } from '@hornhoof/protocol';
+import { readDiskTemp, readEntries, readIoPressure, type ListDir } from './disk-pressure.js';
 import { vitestWorkers, WORKER_BYTES } from './vitest-workers.js';
 
 export type MachineLoad = {
@@ -18,6 +20,8 @@ export type MachineLoad = {
   hostMemory?: number;
   /* How many processes the machine's kernel killed for want of memory since it started, where it says. */
   oomKills?: number;
+  ioPressure?: IoPressure;
+  diskTemp?: DiskTemp;
 };
 
 type Disk = { free: number; total: number };
@@ -26,6 +30,7 @@ type Disk = { free: number; total: number };
    Docker's on a Mac, what the machine has: HORNHOOF_HOST_CPU, HORNHOOF_HOST_CPUS and HORNHOOF_HOST_MEMORY. */
 type Sources = {
   read?: (path: string) => string | null;
+  list?: ListDir;
   cpus?: number;
   load?: number;
   free?: number;
@@ -118,8 +123,12 @@ const diskOf = (path: string) => (): Disk | null => {
 /* The machine as a test run meets it: its processors, the load average over the last minute, and the memory a new program
    can get. On Linux that is MemAvailable, which counts the cache the system drops when asked, and a container with a
    memory limit gets at most what is left under it. Linux also counts the processes its kernel killed for want of memory. */
+const listOf = (read: (path: string) => string | null, list: ListDir | undefined): ListDir =>
+  list ?? (read === readText ? readEntries : () => []);
+
 export function machineLoad({
   read = readText,
+  list,
   cpus = availableParallelism(),
   load = loadavg()[0]!,
   free,
@@ -144,6 +153,8 @@ export function machineLoad({
     ...(space ? { diskFree: Math.min(space.free, space.total), diskTotal: space.total } : {}),
     ...hostFacts(read, env, cores, busy, rawFree, rawTotal),
     ...oomKills(read('/proc/vmstat')),
+    ioPressure: readIoPressure(read),
+    diskTemp: readDiskTemp(read, listOf(read, list)),
   };
 }
 

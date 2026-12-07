@@ -14,6 +14,7 @@ import { said } from '../conversation/live.js';
 import { keepLeftInput } from '../conversation/left-input.js';
 import { unheard } from '../conversation/unheard.js';
 import { clearNodeWords, holdForWords, pump, pumpWaiting, startProgram, wordsSettled } from '../conversation/queue.js';
+import { ceilingRoseOnLoad } from '../conversation/subscription-room.js';
 import { budgetUntil, limitUntil, refusedLimits } from '../conversation/limits.js';
 import { nodeOfAgent } from '../conversation/placement.js';
 import { onAgent } from '../conversation/line.js';
@@ -405,18 +406,9 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       deliver(ctx, msg.kind, msg.version, kept, id.nodeId);
       return;
     }
-    case 'load': {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- strip the message type tag from the node load
-      const { type: _, live, checkLeases, ...load } = msg;
-      ctx.hub.report(id, load);
-      await touchNodeSeen(ctx, id, now);
-      await checkQueueLoad(ctx, id, checkLeases, transport);
-      /* A machine that freed up takes a part that waits, and one whose kernel killed nothing more for want of memory starts
-         the programs that waited. */
-      await pumpTests(ctx);
-      for (const agentId of programsLive(ctx, id, live)) await pump(ctx, agentId);
+    case 'load':
+      await handleLoadMessage(ctx, id, msg, now, transport);
       return;
-    }
     case 'tasks.read': {
       const companyId =
         id.kind === 'node'
@@ -539,6 +531,24 @@ async function signinNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMessage): 
 
 /* After a node's status: a plan connecting on it may be ready now. */
 const settledOn = async (ctx: Ctx, id: NodeIdentity) => { if (id.kind === 'node') await connectionSettled(ctx, id.nodeId); };
+
+async function handleLoadMessage(
+  ctx: Ctx,
+  id: NodeIdentity,
+  msg: Extract<NodeMessage, { type: 'load' }>,
+  now: Date,
+  transport?: NodeTransport,
+): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- strip the message type tag from the node load
+  const { type: _, live, checkLeases, ...load } = msg;
+  ctx.hub.report(id, load);
+  const ceilingRose = await ceilingRoseOnLoad(ctx, id);
+  await touchNodeSeen(ctx, id, now);
+  await checkQueueLoad(ctx, id, checkLeases, transport);
+  await pumpTests(ctx);
+  for (const agentId of programsLive(ctx, id, live)) await pump(ctx, agentId);
+  if (ceilingRose) await pumpWaiting(ctx);
+}
 
 const testStatusReady = (unblocked: boolean, msg: Extract<NodeMessage, { type: 'status' }>): boolean => unblocked || msg.testEnvironmentVersion === 1;
 async function testNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMessage): Promise<boolean> {
