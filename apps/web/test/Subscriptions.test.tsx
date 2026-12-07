@@ -148,6 +148,55 @@ describe('Subscriptions', () => {
     expect(facts('Codex', 'node-a')).toEqual(['Online', "The plan's node is not connected"]);
   });
 
+  it('respects explicit hostOnline: false during a running turn, aligns PlanFix host and title, and sorts and filters not_connected (#2161)', async () => {
+    const seen = '2026-11-24T16:12:00.000Z';
+    const expectedTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(seen));
+    const claude = {
+      ...SUBS[0]!, agents: [], online: true, status: 'ready' as const,
+      machines: [{ id: 'm1', hostname: 'node-grace', status: 'ready' as const, online: true, hostOnline: false, hostLastSeenAt: seen }],
+    };
+    const codex = {
+      ...SUBS[1]!, online: false, status: 'needs_login' as const,
+      machines: [
+        { id: 'm2', hostname: 'node-old', status: 'needs_login' as const, online: false, hostOnline: false, hostLastSeenAt: seen },
+        { id: 'm3', hostname: 'node-live', status: 'needs_login' as const, online: false, hostOnline: true, hostLastSeenAt: seen },
+      ],
+    };
+    const kimi = {
+      ...SUBS[2]!, online: false, status: 'ready' as const,
+      machines: [{ id: 'm4', hostname: 'node-off', status: 'ready' as const, online: false, hostOnline: false, hostLastSeenAt: seen }],
+    };
+    const agy = {
+      ...SUBS[1]!, id: 's-agy', provider: 'antigravity' as const, label: 'Antigravity', online: true, status: 'needs_login' as const,
+      machines: [{ id: 'm3', hostname: 'node-live', status: 'needs_login' as const, online: true, hostOnline: true, hostLastSeenAt: seen }],
+    };
+    mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }], 'GET /api/machines': [200, { machines: [] }], 'GET /api/subscriptions': [200, { subscriptions: [claude, agy, codex, kimi] }] });
+    render(<Subscriptions me={ME} />);
+    const claudeRow = await waitFor(() => screen.getByRole('row', { name: /^Claude\b/ }));
+    expect([...claudeRow.querySelectorAll('.where-list [role="img"]')].map(dot => dot.getAttribute('aria-label'))).toEqual(['Offline']);
+
+    const table = screen.getByRole('table');
+    const ordered = () => [...table.querySelectorAll('tbody tr.rm')].map(row => row.querySelector('.nm-l b')?.textContent);
+    expect(ordered()).toEqual(['Kimi', 'Codex', 'Antigravity', 'Claude']);
+    fireEvent.click(within(table).getByRole('button', { name: /^Status\b/ }));
+    expect(ordered()).toEqual(['Claude', 'Antigravity', 'Codex', 'Kimi']);
+
+    const statusGroup = screen.getByRole('group', { name: 'Status' });
+    fireEvent.click(within(statusGroup).getByRole('button', { name: /^The plan's node is not connected/ }));
+    expect(ordered()).toEqual(['Codex']);
+    fireEvent.click(within(statusGroup).getAllByRole('button')[0]!);
+
+    openCards();
+    const graceRegion = within(planTab(rowOf('Claude'), 'Machines')).getByRole('region', { name: 'node-grace' });
+    expect(['Machine', 'Subscription', 'Last contact'].map(label => fact(graceRegion, label))).toEqual(['Offline', 'Online', expectedTime]);
+
+    const codexFix = fixBlock(rowOf('Codex'))!;
+    expect(codexFix.querySelector('h4')?.textContent).toBe("The plan's node is not connected");
+    expect(codexFix).toHaveTextContent('node-live is connected to Hornhoof.');
+    expect(codexFix).toHaveTextContent('Sign-in can be checked when the subscription reconnects on node-live.');
+    expect(codexFix).not.toHaveTextContent('node-old');
+  });
+
   it('names the machine that waits for the first setup when that machine is offline', async () => {
     const machines = [{ ...MACHINE, id: 'm2', hostname: 'node-b', status: 'needs_login' as const }, { ...MACHINE, hostname: 'node-a', status: 'needs_setup' as const, online: false }];
     lists({ 'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[1]!, id: 's-agy', provider: 'antigravity', label: 'Antigravity', status: 'needs_setup', machines }] }] });

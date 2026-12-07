@@ -143,7 +143,7 @@ function MachinesCell({ sub: s }: { sub: SubView }) {
   if (!s.machines.length) return <span className="muted">{t.subs.noMachine}</span>;
   /* Only each machine's name with a dot for whether it is online; the plan's own state is in its status column. */
   return <ul className="where-list" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => {
-    const online = m.online || m.hostOnline === true;
+    const online = m.hostOnline ?? m.online;
     const said = online ? t.machines.online : t.machines.noConnection;
     return <li key={m.id} className="where-machine"><i className={`dot ${online ? 'online' : 'offline'}`} role="img" aria-label={said} title={said} /><bdi>{m.hostname}</bdi></li>;
   })}</ul>;
@@ -167,13 +167,14 @@ function fixWords(t: Messages, s: SubView): string {
   if (s.status === 'waiting_machine') return t.cards.notes.waiting(s.owner.name);
   if (s.status === 'needs_setup') return setupWords(t, s);
   const online = s.machines.find(m => m.online);
-  return online ? t.cards.notes.login(online.hostname, s.owner.name) : t.cards.notes.loginOffline(s.machines[0]?.hostname ?? '');
+  const host = s.machines.find(m => m.hostOnline) ?? s.machines[0];
+  return online ? t.cards.notes.login(online.hostname, s.owner.name) : t.cards.notes.loginOffline(host?.hostname ?? '');
 }
 
 /* A plan signed in on its machine whose program asks its owner there to accept its terms, which nobody else may do. */
 function setupWords(t: Messages, s: SubView): string {
   const waiting = s.machines.filter(m => m.status === 'needs_setup');
-  const there = waiting.find(m => m.online) ?? waiting[0];
+  const there = waiting.find(m => m.online) ?? waiting.find(m => m.hostOnline) ?? waiting[0];
   if (!there?.online) return t.cards.notes.setupOffline(there?.hostname ?? '');
   return t.cards.notes.setup(there.hostname, s.owner.name, PROGRAM_NAMES[s.provider]);
 }
@@ -552,7 +553,8 @@ function PlanFix(props: PlanProps) {
   const { language } = useLanguage();
   const { sub: s, me, controls: c } = props;
   const old = Boolean(c.note?.command);
-  const title = old || s.status === 'needs_login' ? t.cards.signInTitle : t.subs.states[planState(s)];
+  const state = planState(s);
+  const title = old || (s.status === 'needs_login' && state !== 'not_connected') ? t.cards.signInTitle : t.subs.states[state];
   const actions = those(signInAction(t, props), keyAction(t, props));
   return (
     <Block wide title={title} actions={actions.length ? actions.map((a, i) => <ActionButton key={a.key} action={a} className={i ? 'act' : 'btn'} />) : undefined}>
@@ -597,7 +599,7 @@ type PlanMachine = SubView['machines'][number];
 function MachineOfPlan({ sub: s, machine: m }: { sub: SubView; machine: PlanMachine }) {
   const t = useT();
   const { language } = useLanguage();
-  const online = m.online || m.hostOnline === true;
+  const online = m.hostOnline ?? m.online;
   const state = m.online ? m.status : online ? 'not_connected' : 'offline';
   const heard = !online && m.hostLastSeenAt ? new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(m.hostLastSeenAt)) : null;
   return (

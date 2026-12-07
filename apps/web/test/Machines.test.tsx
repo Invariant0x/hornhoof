@@ -339,6 +339,32 @@ describe('Machines', () => {
     expect(states(inTab(card('build-box'), 'plans'))).toEqual([offline]);
   });
 
+  it('keeps an offline company API key Offline on an online server host, shows Setup needed when connected, and hides stale limits on an offline host (#2161)', async () => {
+    const limits = { status: 'rejected', windows: [{ name: 'one_day', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };
+    const subscriptions = [
+      { ...SUBS[0]!, limits },
+      SUBS[1]!,
+      SUBS[2]!,
+      { ...SUBS[3]!, online: false },
+    ];
+    const builtin: BuiltinView = { ...BUILTIN, online: false, machine: { id: 'm1', hostname: 'dev-laptop' } };
+    const here = {
+      ...MACHINES[0]!,
+      plans: [
+        { id: 's-codex', provider: 'codex' as const, status: 'needs_setup' as const, online: true },
+        { id: 's-claude', provider: 'claude' as const, status: 'ready' as const, online: false },
+      ],
+    };
+    const away = { ...MACHINES[1]!, plans: [{ id: 's-claude', provider: 'claude' as const, status: 'ready' as const, online: false }] };
+    lists({ 'GET /api/subscriptions': [200, { subscriptions }], 'GET /api/machines': [200, { machines: [here, away], builtin }] }, builtin);
+    render(<Machines me={ME} />);
+    const states = (node: HTMLElement) => [...within(node).getByRole('tabpanel').querySelectorAll('.cb-rows .status')].map(state => state.textContent);
+    expect(states(inTab(await openCard('dev-laptop'), 'plans'))).toEqual(['Setup needed', "The plan's node is not connected", 'Offline']);
+    const offlinePlans = inTab(card('build-box'), 'plans');
+    expect(states(offlinePlans)).toEqual(['Offline']);
+    expect(offlinePlans).not.toHaveTextContent('limit reached');
+  });
+
   it('holds the pool and the table head while the machines come, both busy, and fills them once they came', async () => {
     let finish!: (reply: [number, unknown]) => void;
     lists({ 'GET /api/machines': () => new Promise(resolve => { finish = resolve; }) });

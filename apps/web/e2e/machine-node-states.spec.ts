@@ -1,10 +1,10 @@
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import type { ShippedLanguage, Messages } from '../src/i18n';
+import { LANGUAGES, type ShippedLanguage, type Messages } from '../src/i18n';
 import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
 import type { MachineView, Org, SubView } from '../src/types';
-import type { BuiltinSkinId } from '../src/skins/registry';
+import { BUILTIN_SKINS, type BuiltinSkinId } from '../src/skins/registry';
 import { ME, serveApi } from './api';
 import { openCardTab } from './machine-card-tabs';
 
@@ -17,6 +17,14 @@ test.describe.configure({ timeout: 0 });
 const NOW = Date.parse('2026-11-24T18:00:00.000Z');
 const SEEN = '2026-11-24T16:12:00.000Z';
 const WORDS: Record<ShippedLanguage, Messages> = { en, ru };
+const READS: Record<ShippedLanguage, 'left' | 'right'> = { en: 'left', ru: 'left' };
+
+const rankedLocales = LANGUAGES.map(({ id }) => {
+  const t = WORDS[id];
+  const text = [t.subs.states.ready, t.subs.states.not_connected, t.subs.states.offline, t.machines.online, t.machines.noConnection, t.subs.lastContact];
+  return { id, length: text.join('').length };
+}).sort((a, b) => a.length - b.length);
+const TEST_LOCALES = [...new Set([rankedLocales[0]!.id, rankedLocales.at(-1)!.id, ...LANGUAGES.map(l => l.id).filter(id => READS[id] === 'right')])];
 
 const machine = (id: string, hostname: string, online: boolean, plans: MachineView['plans']): MachineView => ({
   id, hostname, os: 'linux', arch: 'x86_64', owner: { id: 'p1', name: 'Ivan' }, online, lastSeenAt: online ? null : SEEN, plans,
@@ -31,15 +39,17 @@ const PLAN_BASE: Omit<SubView, 'id' | 'provider' | 'label' | 'status' | 'online'
   budget: null, isOrchestrator: false, accounts: [], accountsDiffer: false, signedInOnce: true, leaseMachine: null, agents: [],
 };
 const NODE_A = { id: 'm1', hostname: 'node-a', hostOnline: true, hostLastSeenAt: new Date(NOW).toISOString() };
+const NODE_B = { id: 'm2', hostname: 'node-b', status: 'ready' as const, online: false, hostOnline: false, hostLastSeenAt: SEEN };
 const PLANS: SubView[] = [
   { ...PLAN_BASE, id: 's-claude', provider: 'claude', label: 'Claude', status: 'ready', online: true, machines: [
     { ...NODE_A, status: 'ready', online: true },
-    { id: 'm2', hostname: 'node-b', status: 'ready', online: false, hostOnline: false, hostLastSeenAt: SEEN },
+    NODE_B,
   ] },
   { ...PLAN_BASE, id: 's-codex', provider: 'codex', label: 'Codex', status: 'ready', online: false, machines: [{ ...NODE_A, status: 'ready', online: false }] },
+  { ...PLAN_BASE, id: 's-kimi', provider: 'kimi', label: 'Kimi', status: 'ready', online: false, machines: [NODE_B] },
 ];
 
-async function openScreen(page: Page, language: ShippedLanguage, skin: BuiltinSkinId, width: number, tab: 'machines' | 'subscriptions') {
+async function openScreen(page: Page, language: ShippedLanguage, skin: BuiltinSkinId, width: number, tab: 'machines' | 'subscriptions'): Promise<Locator> {
   await page.setViewportSize({ width, height: 1000 });
   await page.clock.install({ time: NOW });
   await serveApi(page);
@@ -55,13 +65,17 @@ async function openScreen(page: Page, language: ShippedLanguage, skin: BuiltinSk
   await page.route('**/api/machines/access', route => route.fulfill({ json: { views: [] } }));
   await page.goto('/');
   await page.getByRole('navigation').getByRole('button', { name: WORDS[language].shell.tabs[tab], exact: true }).click();
-  await expect(page.getByRole('table')).toBeVisible();
+  const table = page.locator('table:not([aria-busy="true"] table)');
+  await expect(table).toBeVisible();
+  await expect(table.locator('tbody tr.rm').first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
+  return table;
 }
 
 /* The states shown in a part of the page, each whole inside the page's width. */
 async function statesIn(scope: Locator, page: Page): Promise<string[]> {
   const states = scope.locator('.status');
+  await expect(states.first()).toBeVisible();
   const width = page.viewportSize()!.width;
   const said: string[] = [];
   for (const state of await states.all()) {
@@ -83,13 +97,14 @@ function shot(info: TestInfo, name: string): string {
   return process.env.HH_OUT ? join(process.env.HH_OUT, file) : info.outputPath(file);
 }
 
-for (const language of ['en', 'ru'] as const) for (const skin of ['light', 'cyberpunk'] as const) for (const width of [1440, 375]) {
-  const look = `${language} ${skin === 'light' ? 'light' : 'dark'} ${width}`;
-  const name = `${language}-${skin === 'light' ? 'light' : 'dark'}-${width}`;
+for (const language of TEST_LOCALES) for (const { id: skin } of BUILTIN_SKINS) for (const width of [1440, 375]) {
+  const look = `${language} ${skin === 'light' ? 'light' : `dark ${skin}`} ${width}`;
+  const name = `${language}-${skin === 'light' ? 'light' : skin === 'cyberpunk' ? 'dark' : skin}-${width}`;
 
   test(`Machines tells a plan's node that is not connected from a machine that is offline ${look}`, async ({ page }, info) => {
     const t = WORDS[language];
-    await openScreen(page, language, skin, width, 'machines');
+    const table = await openScreen(page, language, skin, width, 'machines');
+    expect(await statesIn(table, page)).toEqual([t.machines.online, t.machines.noConnection]);
     for (const [hostname, states] of [['node-a', [t.subs.states.ready, t.subs.states.not_connected]], ['node-b', [t.subs.states.offline]]] as const) {
       const card = page.getByRole('article', { name: hostname, exact: true });
       if (!(await card.isVisible())) await page.getByRole('button', { name: t.tables.openCard(hostname), exact: true }).click();
@@ -102,18 +117,23 @@ for (const language of ['en', 'ru'] as const) for (const skin of ['light', 'cybe
 
   test(`Subscriptions says each machine and the plan's node on it apart ${look}`, async ({ page }, info) => {
     const t = WORDS[language];
-    await openScreen(page, language, skin, width, 'subscriptions');
-    const table = page.getByRole('table');
-    expect(await statesIn(table, page)).toEqual(expect.arrayContaining([t.subs.states.ready, t.subs.states.not_connected]));
+    const table = await openScreen(page, language, skin, width, 'subscriptions');
+    expect(await statesIn(table, page)).toEqual([t.subs.states.offline, t.subs.states.not_connected, t.subs.states.ready]);
     expect(await noSideScroll(page)).toBe(true);
     await page.screenshot({ path: shot(info, `subscriptions-list-${name}`), fullPage: true });
     for (const [plan, facts] of [['Codex', [t.machines.online, t.subs.states.not_connected]], ['Claude', [t.machines.online, t.subs.states.ready, t.machines.noConnection, t.subs.states.offline]]] as const) {
       const card = page.getByRole('article', { name: `${plan}, Ivan`, exact: true });
       if (!(await card.isVisible())) await page.getByRole('button', { name: t.tables.openCard(plan), exact: true }).click();
-      await card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.machines}`) }).click();
+      const tab = card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.machines}`) });
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
       const panel = card.getByRole('tabpanel');
       expect(await statesIn(panel, page)).toEqual(facts);
-      if (plan === 'Claude') await expect(panel.getByText(t.subs.lastContact, { exact: true })).toBeVisible();
+      if (plan === 'Claude') {
+        await expect(panel.getByText(t.subs.lastContact, { exact: true })).toBeVisible();
+        const formatted = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(SEEN));
+        await expect(panel.getByText(formatted, { exact: true })).toBeVisible();
+      }
       expect(await noSideScroll(page)).toBe(true);
       await card.screenshot({ path: shot(info, `subscriptions-${plan.toLowerCase()}-${name}`) });
     }
