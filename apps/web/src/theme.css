@@ -102,7 +102,7 @@ input[type='number']::-webkit-outer-spin-button, input[type='number']::-webkit-i
 .act:hover { border-color: var(--cyan); color: var(--cyan-ink); }
 .act:disabled { opacity: .45; cursor: not-allowed; border-color: var(--line2); color: var(--ink); }
 /* A primary destructive action, such as confirming permanent cleanup (#2375). */
-.btn.danger:not(.ghost) { background: var(--red); color: var(--on-red); }
+.disk-cleanup-dialog .btn.danger:not(.ghost) { background: var(--red); color: var(--on-red); }
 /* A secondary button or a row's action that removes, stops or takes back: pink words with no fill at rest, and a pink
    frame on hover. */
 :is(.btn.ghost, .act).danger { background: transparent; color: var(--pink-ink); }

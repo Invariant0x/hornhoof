@@ -1,6 +1,7 @@
 import type { DiskReport } from '@hornhoof/protocol';
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -54,6 +55,12 @@ type NoticeTone = 'normal' | 'warning' | 'blocked' | 'neutral';
 const gbText = (language: Language, unit: string, bytes: number): string =>
   `${diskGigabytes(language, bytes)}\u00A0${unit}`;
 
+/* As the server's own words round (#2374 admissionWords): free space, used space and a budget round down to a tenth of a
+   GB, a threshold of free space and the free space work resumes at round up, so a stop never reads as room. */
+const TENTH_GB = DISK_GB / 10;
+const gbDown = (language: Language, unit: string, bytes: number): string => gbText(language, unit, Math.floor(bytes / TENTH_GB) * TENTH_GB);
+const gbUp = (language: Language, unit: string, bytes: number): string => gbText(language, unit, Math.ceil(bytes / TENTH_GB) * TENTH_GB);
+
 function Amount({ text }: { text: string }) {
   return <bdi className="disk-amount" dir="ltr">{text}</bdi>;
 }
@@ -88,8 +95,10 @@ function explicitRights(perms: DiskPermissionsView): Omit<DiskRights, 'isReader'
   };
 }
 
+/* The server's own rule for a machine's disk (ownMachine, #2374): its owner, or someone who sees the whole company. Being
+   the company's owner or deciding for it gives no right the server does not give. */
 function defaultActRight(row: MachineRow, me: Me): boolean {
-  if (me.person.isOwner || me.canDecideCompany) return true;
+  if (me.person.scopeKind === 'company') return true;
   return Boolean(row.owner && row.owner.id === me.person.id);
 }
 
@@ -103,6 +112,8 @@ function isReaderAccess(disk: MachineDiskView, act: boolean, anyRight: boolean, 
 
 function resolveRights(disk: MachineDiskView, row: MachineRow, me: Me): DiskRights {
   const act = defaultActRight(row, me);
+  /* Actions follow the rights the server names; without them, the server's rule for the machine, so nothing is offered
+     that it refuses. */
   const base = disk.permissions ? explicitRights(disk.permissions) : { canBudget: act, canMeasure: act, canClean: act };
   if (isReaderAccess(disk, act, hasAnyRight(base), row.diskUse)) {
     return { canBudget: false, canMeasure: false, canClean: false, isReader: true };
@@ -153,8 +164,11 @@ export function diskAdmissionTrouble(row: MachineRow): boolean {
   const raw = rawMachineDisk(row);
   if (!row.online || !raw) return false;
   const { turn, light, heavy } = raw.admission;
-  return [turn, light, heavy].some(a => a.status !== 'allowed');
+  return [turn, light, heavy].some(a => a.status !== 'allowed') || budgetReason(raw.budget) !== null;
 }
+
+/* The old disk-by-part block stands only for a node that sends no machine-wide report: one figure, from one source. */
+export const hasMachineDiskReport = (row: MachineRow): boolean => rawMachineDisk(row) !== null;
 
 function shouldReplaceReason(prev: DiskReasonView | undefined, next: DiskReasonView): boolean {
   if (!prev) return true;
@@ -172,28 +186,43 @@ function collectReasons(admission: MachineDiskView['admission']): DiskReasonView
   return [...map.values()];
 }
 
+/* The budget holds heavy work while what is used and let in is past it, as the server's admission does (#2374), even where
+   the admission read last does not say so yet: a fresh host reading lifts no pause of the budget. */
+function budgetReason(budget: MachineDiskView['budget']): DiskReasonView | null {
+  const actual = budget.usedBytes + budget.reservedBytes;
+  if (budget.limitBytes <= 0 || actual <= budget.limitBytes) return null;
+  return { code: 'budget_exhausted', scope: 'budget', effect: 'stop', actualBytes: actual, thresholdBytes: budget.limitBytes, resume: { measured: true } };
+}
+
+/* The reasons the status stands on: the worst of the host reserve, the Docker VM threshold and the budget. */
+function diskReasons(disk: MachineDiskView): DiskReasonView[] {
+  const reasons = collectReasons(disk.admission);
+  const own = budgetReason(disk.budget);
+  return own && !reasons.some(r => r.code === 'budget_exhausted') ? [...reasons, own] : reasons;
+}
+
 function resumeAmount(language: Language, unit: string, resume: DiskResumeView): string | null {
-  if ('freeAtLeastBytes' in resume) return gbText(language, unit, resume.freeAtLeastBytes);
-  if ('usedAtMostBytes' in resume) return gbText(language, unit, resume.usedAtMostBytes);
+  if ('freeAtLeastBytes' in resume) return gbUp(language, unit, resume.freeAtLeastBytes);
+  if ('usedAtMostBytes' in resume) return gbDown(language, unit, resume.usedAtMostBytes);
   return null;
 }
 
 function actualOrNoReading(w: DiskWords, language: Language, bytes: number | null): string {
-  return bytes === null ? w.noReading : gbText(language, w.unit, bytes);
+  return bytes === null ? w.noReading : gbDown(language, w.unit, bytes);
 }
 
 const REASON_FORMATTERS: Record<DiskReasonCode, (w: DiskWords, language: Language, r: DiskReasonView) => string> = {
   host_reserve: (w, lang, r) => {
     const fn = r.effect === 'stop' ? w.stopHost : w.warnHost;
-    return fn(actualOrNoReading(w, lang, r.actualBytes), gbText(lang, w.unit, r.thresholdBytes), resumeAmount(lang, w.unit, r.resume));
+    return fn(actualOrNoReading(w, lang, r.actualBytes), gbUp(lang, w.unit, r.thresholdBytes), resumeAmount(lang, w.unit, r.resume));
   },
   vm_threshold: (w, lang, r) => {
     const fn = r.effect === 'stop' ? w.stopVm : w.warnVm;
-    return fn(actualOrNoReading(w, lang, r.actualBytes), gbText(lang, w.unit, r.thresholdBytes), resumeAmount(lang, w.unit, r.resume));
+    return fn(actualOrNoReading(w, lang, r.actualBytes), gbUp(lang, w.unit, r.thresholdBytes), resumeAmount(lang, w.unit, r.resume));
   },
   budget_exhausted: (w, lang, r) => {
     const fn = r.effect === 'stop' ? w.stopQuota : w.warnQuota;
-    return fn(actualOrNoReading(w, lang, r.actualBytes), gbText(lang, w.unit, r.thresholdBytes), resumeAmount(lang, w.unit, r.resume));
+    return fn(actualOrNoReading(w, lang, r.actualBytes), gbDown(lang, w.unit, r.thresholdBytes), resumeAmount(lang, w.unit, r.resume));
   },
   measure_unavailable: (w, _lang, r) => (r.scope === 'dockerVm' ? w.vmUnknownHint : w.hostUnknownHint),
   measure_expired: (w, lang, r) => {
@@ -223,14 +252,20 @@ function noticeTone(reasons: DiskReasonView[]): NoticeTone {
   return reasons.every(isHostUnavailableReason) ? 'neutral' : 'warning';
 }
 
-function noticeHeading(w: DiskWords, tone: NoticeTone): string {
-  const headings: Record<NoticeTone, string> = {
+/* A pause names the work it holds: everything where turns wait, checks and builds where short checks wait, else only builds,
+   full checks and new working copies (the budget holds only those). */
+function stoppedHeading(w: DiskWords, admission: MachineDiskView['admission']): string {
+  if (admission.turn.status === 'stopped') return w.stopped;
+  return admission.light.status === 'stopped' ? w.stoppedChecks : w.stoppedHeavy;
+}
+
+function noticeHeading(w: DiskWords, tone: NoticeTone, admission: MachineDiskView['admission']): string {
+  const headings: Record<Exclude<NoticeTone, 'blocked'>, string> = {
     normal: w.normal,
     warning: w.warning,
-    blocked: w.stopped,
     neutral: w.hostUnavailableTitle,
   };
-  return headings[tone];
+  return tone === 'blocked' ? stoppedHeading(w, admission) : headings[tone];
 }
 
 function DiskStatusNotice({
@@ -257,22 +292,27 @@ function DiskStatusNotice({
   const cls = inReport ? `cb-disk-notice ${tone}` : `cb-disk-notice ${tone} wide`;
   return (
     <div className={cls} role={inReport ? undefined : 'status'}>
-      <p><strong>{noticeHeading(w, tone)}</strong></p>
+      <p><strong>{noticeHeading(w, tone, disk.admission)}</strong></p>
       {lines.map((line, i) => <p key={`r-${i}`}>{line}</p>)}
       {remedies.map((line, i) => <p key={`m-${i}`}>{line}</p>)}
     </div>
   );
 }
 
+/* A reading is expired where it says so or where the server's admission found it too old to count (only admission marks it,
+   #2374), so the block never shows as fresh what the status calls expired. */
+const isExpired = (m: DiskMeasureView, reasons: DiskReasonView[]): boolean =>
+  m.state === 'expired' || reasons.some(r => r.code === 'measure_expired' && r.scope === m.scope);
+
 function measureUsedNode(w: DiskWords, language: Language, m: DiskMeasureView): ReactNode {
   if (m.state === 'unavailable' || m.totalBytes === null || m.freeBytes === null) return w.noReading;
-  return <Amount text={gbText(language, w.unit, Math.max(0, m.totalBytes - m.freeBytes))} />;
+  return <Amount text={gbDown(language, w.unit, Math.max(0, m.totalBytes - m.freeBytes))} />;
 }
 
-function measureFreeNode(w: DiskWords, language: Language, m: DiskMeasureView): ReactNode {
+function measureFreeNode(w: DiskWords, language: Language, m: DiskMeasureView, expired: boolean): ReactNode {
   if (m.state === 'unavailable' || m.freeBytes === null) return w.noReading;
-  const value = <Amount text={gbText(language, w.unit, m.freeBytes)} />;
-  if (m.state !== 'expired') return value;
+  const value = <Amount text={gbDown(language, w.unit, m.freeBytes)} />;
+  if (!expired) return value;
   return <>{value} <span className="muted">{w.outdatedMark(clock(language, m.measuredAt))}</span></>;
 }
 
@@ -293,9 +333,21 @@ function UnavailableWhyNote({ measure }: { measure: DiskMeasureView }) {
   return <p className="cb-note">{measure.why}</p>;
 }
 
-function HostRefreshedNote({ w, language, measure, refreshed }: { w: DiskWords; language: Language; measure: DiskMeasureView; refreshed: boolean }) {
-  if (!refreshed || measure.state === 'unavailable' || measure.freeBytes === null) return null;
-  return <p className="cb-note" role="status">{w.hostRefreshed(gbText(language, w.unit, measure.freeBytes))}</p>;
+function HostRefreshedNote({ w, language, measure, confirmed, expired }: { w: DiskWords; language: Language; measure: DiskMeasureView; confirmed: boolean; expired: boolean }) {
+  if (!confirmed || expired || measure.state === 'unavailable' || measure.freeBytes === null) return null;
+  return <p className="cb-note" role="status">{w.hostRefreshed(gbDown(language, w.unit, measure.freeBytes))}</p>;
+}
+
+/* The server answers a request for a reading or a budget as soon as it told the machine (202); what changed shows only once
+   the machine's next report carries it. requested: the value the request was made against, until the report differs. */
+function useConfirmedChange<T>(current: T, onConfirmed: (value: T) => void) {
+  const [requested, setRequested] = useState<{ from: T } | null>(null);
+  useEffect(() => {
+    if (!requested || Object.is(current, requested.from)) return;
+    setRequested(null);
+    onConfirmed(current);
+  }, [current, requested, onConfirmed]);
+  return { pending: requested !== null, request: (from: T) => setRequested({ from }) };
 }
 
 function FailureAlert({ t, failure }: { t: Messages; failure: unknown }) {
@@ -330,6 +382,7 @@ function HostDiskBlock({
   language,
   machineId,
   measure,
+  reasons,
   reserveBytes,
   canMeasure,
   refresh,
@@ -340,27 +393,34 @@ function HostDiskBlock({
   language: Language;
   machineId: string;
   measure: DiskMeasureView;
+  reasons: DiskReasonView[];
   reserveBytes: number;
   canMeasure: boolean;
   refresh: () => Promise<void>;
   onAnnounce: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [refreshed, setRefreshed] = useState(false);
+  const [confirmedAt, setConfirmedAt] = useState<string | null | undefined>(undefined);
   const [failure, setFailure] = useState<unknown>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const markFocus = useFocusAfterBusy(busy, btnRef);
+  const expired = isExpired(measure, reasons);
+  const onConfirmed = useCallback((at: string | null) => {
+    setConfirmedAt(at);
+    onAnnounce(measure.freeBytes === null ? w.noReading : w.hostRefreshed(gbDown(language, w.unit, measure.freeBytes)));
+  }, [measure.freeBytes, onAnnounce, w, language]);
+  const reading = useConfirmedChange(measure.measuredAt, onConfirmed);
 
   const onRefresh = async () => {
     if (busy) return;
     setBusy(true);
     setFailure(null);
     markFocus();
+    const from = measure.measuredAt;
     try {
       await api.post(`/api/machines/${machineId}/disk-measure`);
+      reading.request(from);
       await refresh();
-      setRefreshed(true);
-      onAnnounce(w.refreshHost);
     } catch (err) {
       setFailure(err);
     } finally {
@@ -371,8 +431,8 @@ function HostDiskBlock({
   const action = canMeasure ? <HostRefreshButton w={w} canMeasure={canMeasure} busy={busy} btnRef={btnRef} onClick={() => void onRefresh()} /> : undefined;
   const rows: Row[] = [
     ['used', w.used, measureUsedNode(w, language, measure)],
-    ['available', w.available, measureFreeNode(w, language, measure)],
-    ['reserve', w.reserve, <><Amount text={gbText(language, w.unit, reserveBytes)} /> <span className="muted">{w.reserveHint}</span></>],
+    ['available', w.available, measureFreeNode(w, language, measure, expired)],
+    ['reserve', w.reserve, <><Amount text={gbUp(language, w.unit, reserveBytes)} /> <span className="muted">{w.reserveHint}</span></>],
   ];
 
   return (
@@ -380,16 +440,17 @@ function HostDiskBlock({
       <Rows rows={rows} />
       <p className="cb-note">{w.hostHint}</p>
       <UnavailableWhyNote measure={measure} />
-      <HostRefreshedNote w={w} language={language} measure={measure} refreshed={refreshed} />
+      {reading.pending && <p className="cb-note" role="status">{w.hostRequested}</p>}
+      <HostRefreshedNote w={w} language={language} measure={measure} confirmed={confirmedAt !== undefined && confirmedAt === measure.measuredAt} expired={expired} />
       <FailureAlert t={t} failure={failure} />
     </Block>
   );
 }
 
-function VmDiskBlock({ w, language, measure }: { w: DiskWords; language: Language; measure: DiskMeasureView }) {
+function VmDiskBlock({ w, language, measure, reasons }: { w: DiskWords; language: Language; measure: DiskMeasureView; reasons: DiskReasonView[] }) {
   const rows: Row[] = [
     ['used', w.used, measureUsedNode(w, language, measure)],
-    ['available', w.available, measureFreeNode(w, language, measure)],
+    ['available', w.available, measureFreeNode(w, language, measure, isExpired(measure, reasons))],
   ];
   return (
     <Block title={w.vm}>
@@ -413,9 +474,9 @@ function budgetMeterTone(budget: MachineDiskView['budget'], reasons: DiskReasonV
 }
 
 function budgetUsedLine(w: DiskWords, language: Language, budget: MachineDiskView['budget']): string {
-  const used = gbText(language, w.unit, budget.usedBytes);
-  const limit = gbText(language, w.unit, budget.limitBytes);
-  if (budget.reservedBytes > 0) return w.ofWithReserved(used, gbText(language, w.unit, budget.reservedBytes), limit);
+  const used = gbDown(language, w.unit, budget.usedBytes);
+  const limit = gbDown(language, w.unit, budget.limitBytes);
+  if (budget.reservedBytes > 0) return w.ofWithReserved(used, gbDown(language, w.unit, budget.reservedBytes), limit);
   return w.of(used, limit);
 }
 
@@ -476,16 +537,19 @@ function QuotaFootnotes({
   usedBytes,
   cleanupDone,
   saved,
+  pending,
 }: {
   w: DiskWords;
   language: Language;
   usedBytes: number;
   cleanupDone: boolean;
   saved: boolean;
+  pending: boolean;
 }) {
   return (
     <>
-      {cleanupDone && <p className="cb-note">{w.physicalAfter(gbText(language, w.unit, usedBytes))}</p>}
+      {cleanupDone && <p className="cb-note">{w.physicalAfter(gbDown(language, w.unit, usedBytes))}</p>}
+      {pending && <p className="cb-note" role="status">{w.budgetRequested}</p>}
       {saved && <p className="cb-note" role="status">{w.saved}</p>}
     </>
   );
@@ -521,6 +585,19 @@ function QuotaBlock({
   const [failure, setFailure] = useState<unknown>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const markFocus = useFocusAfterBusy(busy, saveRef);
+  const [sent, setSent] = useState<number | null>(null);
+  const onConfirmed = useCallback(() => {
+    setDraft(null);
+    setSaved(true);
+    onAnnounce(w.saved);
+  }, [onAnnounce, w]);
+
+  /* Saved only once the machine's report carries the budget asked for; until then the choice stays as made. */
+  useEffect(() => {
+    if (sent === null || budget.limitBytes !== sent) return;
+    setSent(null);
+    onConfirmed();
+  }, [sent, budget.limitBytes, onConfirmed]);
 
   const chosen = draft ?? budget.limitBytes;
   const total = budget.usedBytes + budget.reservedBytes;
@@ -530,6 +607,7 @@ function QuotaBlock({
     setDraft(next);
     setFailure(null);
     setSaved(false);
+    setSent(null);
   };
 
   const onSave = async () => {
@@ -540,10 +618,9 @@ function QuotaBlock({
     markFocus();
     try {
       await api.patch(`/api/machines/${machineId}/disk-budget`, { limitBytes: chosen });
+      setDraft(chosen);
+      setSent(chosen);
       await refresh();
-      setDraft(null);
-      setSaved(true);
-      onAnnounce(w.saved);
     } catch (err) {
       setFailure(err);
     } finally {
@@ -583,20 +660,23 @@ function QuotaBlock({
       <p className="cb-note">{w.quotaHint}</p>
       <Rows rows={rows} />
       <p className="cb-note">{w.physical}</p>
-      <QuotaFootnotes w={w} language={language} usedBytes={budget.usedBytes} cleanupDone={cleanupDone} saved={saved} />
+      <QuotaFootnotes w={w} language={language} usedBytes={budget.usedBytes} cleanupDone={cleanupDone} saved={saved} pending={sent !== null} />
     </Block>
   );
 }
 
-function companyRowName(entry: DiskCompanyUsageView, me: Me, w: DiskWords): string {
-  if (entry.companyName) return entry.companyName;
-  if (entry.companyId === me.company.id) return me.company.name;
-  return entry.companyId ? w.otherCompany : w.thisCompany;
+/* Bytes of no company (companyId null) belong to none, and a company of another name is another company, never this one. */
+function companyLabel(companyId: string | null | undefined, companyName: string | null | undefined, me: Me, w: DiskWords): string {
+  if (companyName) return companyName;
+  if (companyId === me.company.id) return me.company.name;
+  return companyId ? w.otherCompany : w.noCompany;
 }
+
+const companyRowName = (entry: DiskCompanyUsageView, me: Me, w: DiskWords): string => companyLabel(entry.companyId, entry.companyName, me, w);
 
 function companyEntryKey(item: DiskCompanyUsageView): string {
   if (item.companyId) return item.companyId;
-  return item.companyName ?? 'self';
+  return item.companyName ?? 'no-company';
 }
 
 function sumCompanyRows(entries: DiskCompanyUsageView[], me: Me, w: DiskWords): [string, ReactNode, number][] {
@@ -639,10 +719,7 @@ function BreakdownSection({ title, language, unit, rows }: { title: string; lang
   );
 }
 
-function growthCompanyName(growth: DiskGrowthView, me: Me, w: DiskWords): string {
-  if (growth.companyName) return growth.companyName;
-  return growth.companyId === me.company.id ? me.company.name : w.thisCompany;
-}
+const growthCompanyName = (growth: DiskGrowthView, me: Me, w: DiskWords): string => companyLabel(growth.companyId, growth.companyName, me, w);
 
 function GrowthNote({ w, language, me, growth }: { w: DiskWords; language: Language; me: Me; growth: DiskGrowthView }) {
   const company = growthCompanyName(growth, me, w);
@@ -790,13 +867,24 @@ function wrappedFocusTarget(shiftKey: boolean, first: HTMLElement, last: HTMLEle
   return document.activeElement === last ? first : null;
 }
 
+const TABBABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/* Where focus is on nothing the order holds (the report's title, or the dialog itself while its buttons wait), Tab goes to
+   the first and Shift+Tab to the last; with nothing to go to, focus stays inside. */
+function trapTarget(shiftKey: boolean, items: HTMLElement[]): HTMLElement | null {
+  const first = items[0]!;
+  const last = items[items.length - 1]!;
+  if (!items.includes(document.activeElement as HTMLElement)) return shiftKey ? last : first;
+  return wrappedFocusTarget(shiftKey, first, last);
+}
+
 function trapDialogTab(e: ReactKeyboardEvent<HTMLDivElement>, box: HTMLDivElement | null) {
   if (e.key !== 'Tab' || !box) return;
-  const buttons = [...box.querySelectorAll<HTMLElement>('button:not(:disabled)')];
-  const target = buttons.length ? wrappedFocusTarget(e.shiftKey, buttons[0]!, buttons[buttons.length - 1]!) : null;
-  if (!target) return;
+  const items = [...box.querySelectorAll<HTMLElement>(TABBABLE)];
+  const target = items.length ? trapTarget(e.shiftKey, items) : null;
+  if (items.length && !target) return;
   e.preventDefault();
-  target.focus();
+  target?.focus();
 }
 
 function CleanupFactsList({
@@ -843,7 +931,7 @@ function CleanupPreviewContent({
   t: Messages;
   language: Language;
   plan: CleanupPlanView;
-  stale: boolean;
+  stale: number;
   busy: boolean;
   failure: unknown;
   titleId: string;
@@ -859,7 +947,7 @@ function CleanupPreviewContent({
       <h2 id={titleId}>{w.cleanup.previewTitle}</h2>
       <p className="cb-note">{w.cleanup.scope}</p>
       <p className="cb-note">{w.cleanup.previewSource}</p>
-      {stale && <p className="cb-warn" role="status">{w.cleanup.stalePreview}</p>}
+      {stale > 0 && <p key={stale} className="cb-warn" role="status">{w.cleanup.stalePreview}</p>}
       <CleanupFactsList leadLabel={w.cleanup.estimate} leadId={descId} leadValue={estimateValue} items={items} />
       <SkipSection heading={w.cleanup.exclude} w={w} language={language} skips={plan.skips ?? []} />
       <p className="cb-note">{estimateNoteText(w, items.length, plan.expectedBytes)}</p>
@@ -883,7 +971,7 @@ function isPostMeasureUnavailable(result: CleanupResultView): boolean {
 
 function hostStableLine(w: DiskWords, language: Language, host: DiskMeasureView): string {
   if (host.state === 'unavailable' || host.freeBytes === null) return w.hostUnavailableTitle;
-  return w.cleanup.hostStable(gbText(language, w.unit, host.freeBytes));
+  return w.cleanup.hostStable(gbDown(language, w.unit, host.freeBytes));
 }
 
 function freedAmountNode(w: DiskWords, language: Language, actualBytes: number | null | undefined): ReactNode {
@@ -931,7 +1019,7 @@ function CleanupReportContent({
       {isPostMeasureUnavailable(result) && <p className="cb-note">{w.cleanup.afterMeasureUnavailable}</p>}
       <SkipSection heading={w.cleanup.skip} w={w} language={language} skips={result.skips ?? []} />
       <p className="cb-note">{hostStableLine(w, language, disk.measures.host)}</p>
-      <p className="cb-note">{w.physicalAfter(gbText(language, w.unit, disk.budget.usedBytes))}</p>
+      <p className="cb-note">{w.physicalAfter(gbDown(language, w.unit, disk.budget.usedBytes))}</p>
       <DiskStatusNotice w={w} language={language} disk={disk} reasons={reasons} canBudget={canBudget} isReader={false} inReport />
       <div className="disk-dialog-acts">
         <button className="btn ghost" type="button" onClick={onClose}>{w.cleanup.close}</button>
@@ -940,17 +1028,34 @@ function CleanupReportContent({
   );
 }
 
-/* #29: destructive confirmation focuses Cancel first; report focuses its heading with aria-describedby freed amount. */
+/* #29: destructive confirmation focuses Cancel first, again for each new plan; report focuses its heading with
+   aria-describedby freed amount. */
 function useCleanupDialogFocus(
   mode: 'preview' | 'report',
-  stale: boolean,
+  plan: CleanupPlanView | null,
   cancelRef: RefObject<HTMLButtonElement | null>,
   reportTitleRef: RefObject<HTMLHeadingElement | null>,
 ) {
   useLayoutEffect(() => {
     const target = mode === 'preview' ? cancelRef.current : reportTitleRef.current;
     target?.focus();
-  }, [mode, stale, cancelRef, reportTitleRef]);
+  }, [mode, plan, cancelRef, reportTitleRef]);
+}
+
+/* While a run disables both buttons, focus rests on the dialog itself, so the trap still holds; when the run ends without a
+   report, Cancel takes it back. */
+function useFocusWhileBusy(busy: boolean, mode: 'preview' | 'report', boxRef: RefObject<HTMLDivElement | null>, cancelRef: RefObject<HTMLButtonElement | null>) {
+  const wasBusy = useRef(false);
+  useLayoutEffect(() => {
+    if (busy) {
+      wasBusy.current = true;
+      boxRef.current?.focus();
+      return;
+    }
+    if (!wasBusy.current) return;
+    wasBusy.current = false;
+    if (mode === 'preview') cancelRef.current?.focus();
+  }, [busy, mode, boxRef, cancelRef]);
 }
 
 function useEscapeWhenIdle(busy: boolean, onClose: () => void) {
@@ -992,7 +1097,7 @@ function CleanupModal({
   canBudget: boolean;
   plan: CleanupPlanView | null;
   result: CleanupResultView | null;
-  stale: boolean;
+  stale: number;
   busy: boolean;
   failure: unknown;
   onRun: () => void;
@@ -1004,7 +1109,8 @@ function CleanupModal({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const reportTitleRef = useRef<HTMLHeadingElement>(null);
 
-  useCleanupDialogFocus(mode, stale, cancelRef, reportTitleRef);
+  useCleanupDialogFocus(mode, plan, cancelRef, reportTitleRef);
+  useFocusWhileBusy(busy, mode, boxRef, cancelRef);
   useEscapeWhenIdle(busy, onClose);
 
   const isPreview = mode === 'preview';
@@ -1012,6 +1118,7 @@ function CleanupModal({
     <div className="dialog-back" onPointerDown={e => onBackdropPointerDown(e, busy, onClose)}>
       <div
         ref={boxRef}
+        tabIndex={-1}
         className="dialog disk-cleanup-dialog"
         role={isPreview ? 'alertdialog' : 'dialog'}
         aria-modal="true"
@@ -1150,7 +1257,7 @@ function CleanupBlock({
   const [mode, setMode] = useState<'preview' | 'report' | null>(null);
   const [plan, setPlan] = useState<CleanupPlanView | null>(null);
   const [result, setResult] = useState<CleanupResultView | null>(null);
-  const [stale, setStale] = useState(false);
+  const [stale, setStale] = useState(0);
   const previewBtnRef = useRef<HTMLButtonElement>(null);
 
   const exec = useCleanupExecution(
@@ -1164,14 +1271,14 @@ function CleanupBlock({
     },
     fresh => {
       setPlan(fresh);
-      setStale(true);
+      setStale(n => n + 1);
     },
   );
 
   const preview = useCleanupPreview(machineId, nextPlan => {
     setPlan(nextPlan);
     setResult(null);
-    setStale(false);
+    setStale(0);
     exec.clearRunError();
     setMode('preview');
   });
@@ -1179,7 +1286,7 @@ function CleanupBlock({
   const closeModal = () => {
     setMode(null);
     exec.clearRunError();
-    setStale(false);
+    setStale(0);
     previewBtnRef.current?.focus();
   };
 
@@ -1291,7 +1398,7 @@ function OnlineDiskSection({
   const [cleanupDone, setCleanupDone] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const rights = resolveRights(disk, row, me);
-  const reasons = collectReasons(disk.admission);
+  const reasons = diskReasons(disk);
 
   return (
     <div className="cb-blocks cb-disk-section">
@@ -1303,12 +1410,13 @@ function OnlineDiskSection({
         language={language}
         machineId={row.id}
         measure={disk.measures.host}
+        reasons={reasons}
         reserveBytes={disk.hostReserveBytes}
         canMeasure={rights.canMeasure}
         refresh={refresh}
         onAnnounce={setAnnouncement}
       />
-      <VmDiskBlock w={w} language={language} measure={disk.measures.dockerVm} />
+      <VmDiskBlock w={w} language={language} measure={disk.measures.dockerVm} reasons={reasons} />
       <QuotaBlock
         w={w}
         t={t}

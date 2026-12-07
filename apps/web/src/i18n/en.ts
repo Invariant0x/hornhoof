@@ -1211,6 +1211,8 @@ export const en = {
       normalHint: 'New operations can use disk space.',
       warning: 'Warning',
       stopped: 'New disk-writing operations paused',
+      stoppedChecks: 'Checks and builds wait. Turns go on.',
+      stoppedHeavy: 'Builds, full checks and new working copies wait. Turns and short checks go on.',
       hostUnavailableTitle: 'Host reading unavailable',
       noReading: 'No reading',
       outdatedMark: (at: string | null) => (at ? `Expired (${at})` : 'Expired'),
@@ -1225,6 +1227,7 @@ export const en = {
       refreshHost: 'Refresh host reading',
       refreshingHost: 'Refreshing...',
       hostRefreshed: (available: string) => `Host reading refreshed. Available: ${available}.`,
+      hostRequested: 'Reading requested from the machine. It shows here once the machine sends it.',
       quota: 'Physical disk budget for this machine',
       quotaHint: 'One limit for all Hornhoof installations on this machine. Host reserve and company file areas are tracked separately.',
       physical: 'Source: confirmed physical disk usage on the host. Scope: all Hornhoof installations on this machine.',
@@ -1236,18 +1239,19 @@ export const en = {
       save: 'Save',
       saving: 'Saving...',
       saved: 'Machine budget saved.',
+      budgetRequested: 'Budget sent to the machine. It shows as saved once the machine confirms it.',
       warnHost: (available: string, reserve: string, resume: string | null) =>
         `Host space is close to the reserve: ${available} free, ${reserve} required${resume ? `, resumes at ${resume} free` : ''}.`,
       stopHost: (available: string, reserve: string, resume: string | null) =>
-        `Available host space is below the reserve: ${available} free, ${reserve} required${resume ? `, resumes at ${resume} free` : ''}.`,
+        `Available host space is below the reserve: ${available} free, ${reserve} required${resume ? `, resumes at ${resume} free` : ''}. No new turn, check or build starts.`,
       warnVm: (available: string, threshold: string, resume: string | null) =>
         `Docker VM space is close to its threshold: ${available} free, ${threshold} required${resume ? `, resumes at ${resume} free` : ''}.`,
       stopVm: (available: string, threshold: string, resume: string | null) =>
-        `Available Docker VM space is below its threshold: ${available} free, ${threshold} required${resume ? `, resumes at ${resume} free` : ''}.`,
+        `Available Docker VM space is below its threshold: ${available} free, ${threshold} required${resume ? `, resumes at ${resume} free` : ''}. Checks and builds wait.`,
       warnQuota: (used: string, limit: string, resume: string | null) =>
         `Usage is close to the shared machine budget: ${used} of ${limit}${resume ? `, resumes at or below ${resume}` : ''}.`,
       stopQuota: (used: string, limit: string, resume: string | null) =>
-        `Physical usage has reached the applied machine budget: ${used} used, ${limit} limit${resume ? `, resumes at or below ${resume}` : ''}.`,
+        `Physical usage has reached the applied machine budget: ${used} used, ${limit} limit${resume ? `, resumes at or below ${resume}` : ''}. Builds, full checks and new working copies wait.`,
       hostUnknownHint: 'Host reserve cannot be checked until a current host reading is available.',
       vmUnknownHint: 'Docker VM threshold cannot be checked until a current VM disk reading is available.',
       expiredHostHint: (available: string, at: string | null) =>
@@ -1269,6 +1273,7 @@ export const en = {
       byCompany: 'By company',
       thisCompany: 'This company',
       otherCompany: 'Other company',
+      noCompany: 'Not tied to a company',
       byType: 'By data type',
       kinds: {
         workingCopies: 'Working folders',
@@ -1299,7 +1304,7 @@ export const en = {
         estimate: 'Estimated space to free inside Docker VM',
         estimateHint: 'The estimate reflects the candidates in this preview. Space freed may differ.',
         actual: 'Actually freed inside Docker VM',
-        afterMeasureUnavailable: 'Post-cleanup Docker VM disk reading is No reading right now. Refresh readings to confirm free space.',
+        afterMeasureUnavailable: 'The Docker VM disk reading after cleanup is unavailable right now. Refresh readings to confirm free space.',
         statePartial: 'Partial cleanup: some eligible items remained in use or protected.',
         stateInterrupted: 'Cleanup was interrupted before all items were processed.',
         exclude: 'Excluded from estimate',

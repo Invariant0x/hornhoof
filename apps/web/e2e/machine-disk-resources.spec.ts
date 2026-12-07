@@ -369,7 +369,7 @@ for (const width of [1440, 375] as const) {
       onMeasure: () => {
         currentDisk = {
           ...currentDisk,
-          measures: { ...currentDisk.measures, host: measure('host', gb(500), gb(26)) },
+          measures: { ...currentDisk.measures, host: measure('host', gb(500), gb(26), { measuredAt: '2026-12-06T16:31:00.000Z' }) },
           admission: allWeights([]),
         };
         return { status: 202, body: { told: 1 } };
@@ -445,11 +445,21 @@ for (const width of [1440, 375] as const) {
     await expect(reportDialog).toHaveCount(0);
     await expect(previewBtn).toBeFocused();
 
-    /* 3. Refresh host reading recovers status to Normal. */
-    const refreshBtn = card.getByRole('region', { name: w.host, exact: true }).getByRole('button', { name: w.refreshHost, exact: true });
+    /* 3. A fresh host reading clears the reserve but not the budget: 12 GB used of the 10 GB saved keeps builds waiting. */
+    const hostRegion = card.getByRole('region', { name: w.host, exact: true });
+    const refreshBtn = hostRegion.getByRole('button', { name: w.refreshHost, exact: true });
     await refreshBtn.click();
-    await expect(card.getByText(w.normal, { exact: true })).toBeVisible();
+    await expect(hostRegion.getByRole('status').filter({ hasText: new RegExp(`26\\s*${w.unit}`) })).toBeVisible();
+    await expect(hostRegion.getByText(w.hostRequested, { exact: true })).toHaveCount(0);
+    await expect(card.getByText(w.stoppedHeavy, { exact: true })).toBeVisible();
+    await expect(card.getByText(w.normal, { exact: true })).toHaveCount(0);
     await expect(refreshBtn).toBeFocused();
+    await capturePiece(page, card, info, `disk-host-refreshed-budget-held-${width}.png`);
+
+    /* 4. Raising the budget back to 20 GB recovers the status to Normal. */
+    await select.selectOption(String(gb(20)));
+    await save.click();
+    await expect(card.getByText(w.normal, { exact: true })).toBeVisible();
     await capturePiece(page, card, info, `disk-recovered-normal-${width}.png`);
 
     expect(errors).toEqual([]);

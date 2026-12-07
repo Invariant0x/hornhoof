@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { Machines } from '../src/screens/Machines';
-import type { CleanupPlanView, CleanupResultView, DiskAdmissionView, DiskMeasureView, DiskReasonView, MachineDiskView, MachineView } from '../src/types';
+import type { CleanupPlanView, CleanupResultView, DiskAdmissionView, DiskMeasureView, DiskReasonView, MachineDiskView, MachineView, Me } from '../src/types';
 import { MACHINES, ME, mockApi, SUBS } from './api-mock';
 
 const GB = 1_000_000_000;
@@ -122,6 +123,15 @@ async function openResourcesCard(): Promise<HTMLElement> {
 }
 
 const region = (card: HTMLElement, name: string) => within(card).getByRole('region', { name });
+const HEAVY_HEADING = 'Builds, full checks and new working copies wait. Turns and short checks go on.';
+const CHECKS_HEADING = 'Checks and builds wait. Turns go on.';
+
+/* A deferred reply, so a test sees the screen while a request is still out. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(r => { resolve = r; });
+  return { promise, resolve };
+}
 const factValue = (part: HTMLElement, label: string) => within(part).getByText(label, { selector: 'dt, dt span, dt bdi' }).closest('dt')!.nextElementSibling?.textContent ?? '';
 
 afterEach(() => localStorage.clear());
@@ -356,8 +366,11 @@ describe('MachineDiskResources (#2375)', () => {
       admission: allWeights([budgetStop]),
     });
     fireEvent.click(within(region(card2, 'Host disk')).getByRole('button', { name: 'Refresh host reading' }));
-    await waitFor(() => expect(within(card2).getByText('New disk-writing operations paused').closest('[role="status"]')).not.toHaveTextContent(/17\.5\s*GB/));
-    expect(within(card2).getByText('New disk-writing operations paused').closest('[role="status"]')).toHaveTextContent(/20\.4\s*GB/);
+    /* Only builds and full checks wait for the budget: the heading says so, never that all writing is paused. */
+    const heavyOnly = await within(card2).findByText(HEAVY_HEADING);
+    expect(within(card2).queryByText('New disk-writing operations paused')).not.toBeInTheDocument();
+    expect(heavyOnly.closest('[role="status"]')).not.toHaveTextContent(/17\.5\s*GB/);
+    expect(heavyOnly.closest('[role="status"]')).toHaveTextContent(/20\.4\s*GB/);
   });
 
   it('enforces separate server permissions for budget, host measure refresh, cleanup, and view-only access', async () => {
@@ -396,11 +409,9 @@ describe('MachineDiskResources (#2375)', () => {
       thresholdBytes: gb(15),
       resume: { freeAtLeastBytes: gb(16.5) },
     };
+    /* The viewer gets every figure an owner gets, so only the view-only code can hide them. */
     const readerDisk = baseDisk({
       viewOnly: true,
-      permissions: { diskBudget: false, diskMeasure: false, diskClean: false },
-      budget: { limitBytes: gb(20), usedBytes: gb(12), reservedBytes: 0 },
-      fileAreas: [],
       admission: allWeights([hostStop]),
     });
     mockApi({
@@ -411,6 +422,10 @@ describe('MachineDiskResources (#2375)', () => {
     const c3 = await openResourcesCard();
     expect(within(c3).getByText('View only')).toBeInTheDocument();
     expect(within(c3).getByText('Contact the machine owner to resolve this.')).toBeInTheDocument();
+    expect(within(c3).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(within(c3).queryByRole('button', { name: 'Refresh host reading' })).not.toBeInTheDocument();
+    expect(within(c3).queryByText('Installation A')).not.toBeInTheDocument();
+    expect(within(c3).queryByText('North Studio')).not.toBeInTheDocument();
     expect(within(c3).queryByText('By company')).not.toBeInTheDocument();
     expect(within(c3).queryByText('By data type')).not.toBeInTheDocument();
     expect(within(c3).queryByRole('region', { name: 'Company file areas' })).not.toBeInTheDocument();
@@ -420,15 +435,16 @@ describe('MachineDiskResources (#2375)', () => {
   it('saves 10 or 20 GB budget, preserves draft and marks field invalid on error, and keeps focus on Save after success', async () => {
     let failSave = true;
     let savedLimit = gb(20);
-    mockApi({
+    const calls = mockApi({
       'GET /api/subscriptions': [200, { subscriptions: SUBS }],
       'GET /api/machines': () => [200, { machines: [machineWithDisk(baseDisk({ budget: { ...baseDisk().budget, limitBytes: savedLimit } }))], builtin: null }],
       'PATCH /api/machines/m1/disk-budget': body => {
         if (failSave) return [503, { error: { code: 'unavailable', message: 'Could not save budget right now. Try again.' } }];
         savedLimit = (body as { limitBytes: number }).limitBytes;
-        return [200, { limitBytes: savedLimit }];
+        return [202, { told: 1 }];
       },
     });
+    const patches = () => calls.filter(c => c.method === 'PATCH');
 
     render(<Machines me={ME} />);
     const card = await openResourcesCard();
@@ -442,12 +458,17 @@ describe('MachineDiskResources (#2375)', () => {
     await waitFor(() => expect(select).toHaveAttribute('aria-invalid', 'true'));
     expect(select.value).toBe(String(gb(10)));
     expect(within(budgetBlock).getByRole('alert')).toBeInTheDocument();
+    expect(document.activeElement).toBe(save);
 
     failSave = false;
     fireEvent.click(save);
+    fireEvent.click(save);
     await waitFor(() => expect(within(budgetBlock).getByText('Machine budget saved.')).toBeInTheDocument());
     expect(select).not.toHaveAttribute('aria-invalid');
+    expect(select.value).toBe(String(gb(10)));
     expect(document.activeElement).toBe(save);
+    /* One request for the failed save and one for the second, whatever the double click: only the budget, in bytes. */
+    expect(patches().map(c => c.body)).toEqual([{ limitBytes: gb(10) }, { limitBytes: gb(10) }]);
   });
 
   it('runs cleanup preview in alertdialog #29 (Cancel focused first, standard button order) and shows partial report without changing host or confirmed physical usage', async () => {
@@ -565,7 +586,7 @@ describe('MachineDiskResources (#2375)', () => {
 
     const report = await screen.findByRole('dialog', { name: 'Cleanup report' });
     expect(factValue(report, 'Actually freed inside Docker VM')).toBe('0.4\u00A0GB');
-    expect(report).toHaveTextContent(/No reading/);
+    expect(report).toHaveTextContent('The Docker VM disk reading after cleanup is unavailable right now.');
     expect(report).toHaveTextContent(/interrupted/i);
     fireEvent.click(within(report).getByRole('button', { name: 'Close report' }));
 
@@ -665,12 +686,14 @@ describe('MachineDiskResources (#2375)', () => {
       ],
     });
 
+    const user = userEvent.setup();
     render(<Machines me={ME} />);
     const card = await openResourcesCard();
     const usage = region(card, 'Hornhoof usage on this machine');
     expect(usage).toHaveTextContent(ME.company.name);
     expect(usage).toHaveTextContent('Other company');
-    expect(usage).toHaveTextContent('This company');
+    expect(usage).toHaveTextContent('Not tied to a company');
+    expect(usage).not.toHaveTextContent('This company');
 
     const previewBtn = within(region(card, 'Cleanup')).getByRole('button', { name: 'Preview cleanup' });
     previewBtn.focus();
@@ -680,17 +703,14 @@ describe('MachineDiskResources (#2375)', () => {
     const [runBtn, cancelBtn] = within(dialog).getAllByRole('button');
     expect(document.activeElement).toBe(cancelBtn);
 
-    fireEvent.keyDown(dialog, { key: 'Enter' });
-    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    /* user.tab moves focus as a browser does unless the dialog takes the key, so each step proves the trap. */
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(runBtn);
+    await user.tab({ shift: true });
     expect(document.activeElement).toBe(cancelBtn);
-
-    fireEvent.keyDown(dialog, { key: 'Tab' });
+    await user.tab();
     expect(document.activeElement).toBe(runBtn);
-
-    fireEvent.keyDown(dialog, { key: 'Tab' });
-    expect(document.activeElement).toBe(runBtn);
-
-    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    await user.tab();
     expect(document.activeElement).toBe(cancelBtn);
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -703,5 +723,187 @@ describe('MachineDiskResources (#2375)', () => {
     expect(screen.getByRole('alertdialog', { name: 'Cleanup preview' })).toBeInTheDocument();
     fireEvent.pointerDown(reopened.parentElement!);
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
+describe('MachineDiskResources review repairs (#2375)', () => {
+  const machines = (disk: MachineDiskView, over: Partial<MachineView> = {}) => [200, { machines: [machineWithDisk(disk, over)], builtin: null }] as [number, object];
+
+  it('keeps the budget pause after a fresh host reading: the status stands on the worst of host reserve, VM threshold and budget', async () => {
+    /* The Design case: 12 GB used of a 10 GB budget, the host refreshed with room, and an admission read before the budget changed. */
+    let current = baseDisk({
+      budget: { ...baseDisk().budget, limitBytes: gb(10), usedBytes: gb(12), reservedBytes: 0 },
+      measures: { host: measure('host', gb(500), gb(13)), dockerVm: measure('dockerVm', gb(160), gb(108)) },
+      admission: allWeights([{ code: 'host_reserve', scope: 'host', effect: 'stop', actualBytes: gb(13), thresholdBytes: gb(15), resume: { freeAtLeastBytes: gb(16.5) } }]),
+    });
+    mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': () => machines(current),
+      'POST /api/machines/m1/disk-measure': () => [202, { told: 1 }],
+    });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    current = { ...current, measures: { ...current.measures, host: measure('host', gb(500), gb(26), { measuredAt: '2026-12-06T16:31:00.000Z' }) }, admission: allWeights([]) };
+    fireEvent.click(within(region(card, 'Host disk')).getByRole('button', { name: 'Refresh host reading' }));
+    const heading = await within(card).findByText(HEAVY_HEADING);
+    expect(within(card).queryByText('Normal')).not.toBeInTheDocument();
+    expect(heading.closest('[role="status"]')).toHaveTextContent(/12\s*GB used, 10\s*GB limit/);
+  });
+
+  it('shows the old disk-by-part block only for a node without the machine-wide report, and never a 0 GB Hornhoof total for it', async () => {
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(baseDisk()) });
+    const r1 = render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    expect(factValue(region(card, 'Hornhoof usage on this machine'), 'All installations')).toBe('12\u00A0GB');
+    expect(within(card).queryByText('Hornhoof in all')).not.toBeInTheDocument();
+    expect(within(card).queryByText('Disk by part')).not.toBeInTheDocument();
+    r1.unmount();
+
+    const base = MACHINES[0]!;
+    const oldReport = { total: gb(500), free: gb(230), threshold: gb(15), parts: { images: gb(3) }, low: null, cleaned: [] };
+    const oldNode = { ...base, disk: null, load: { ...base.load!, disk: oldReport as unknown as NonNullable<MachineView['load']>['disk'] } };
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: [oldNode], builtin: null }] });
+    render(<Machines me={ME} />);
+    const oldCard = await openResourcesCard();
+    expect(within(oldCard).getByText('Hornhoof in all')).toBeInTheDocument();
+  });
+
+  it('marks a reading expired when only the admission says so, and says no fresh refresh over it', async () => {
+    const expired: DiskReasonView = { code: 'measure_expired', scope: 'host', effect: 'warn', actualBytes: gb(40), thresholdBytes: gb(15), resume: { measured: true }, measuredAt: '2026-12-06T16:00:00.000Z' };
+    const disk = baseDisk({
+      measures: { host: measure('host', gb(500), gb(40), { measuredAt: '2026-12-06T16:00:00.000Z' }), dockerVm: measure('dockerVm', gb(160), gb(108)) },
+      admission: allWeights([expired]),
+    });
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(disk) });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    expect(factValue(region(card, 'Host disk'), 'Available')).toMatch(/^40\s*GB Expired/);
+    expect(factValue(region(card, 'Docker VM disk'), 'Available')).toBe('108\u00A0GB');
+  });
+
+  it('rounds free space down and the reserve and resume point up, so a stop never reads as room', async () => {
+    const hostStop: DiskReasonView = { code: 'host_reserve', scope: 'host', effect: 'stop', actualBytes: 14_960_000_000, thresholdBytes: 14_960_000_001, resume: { freeAtLeastBytes: 16_456_000_001 } };
+    const disk = baseDisk({
+      hostReserveBytes: 14_960_000_001,
+      measures: { host: measure('host', gb(500), 14_960_000_000), dockerVm: measure('dockerVm', gb(160), gb(108)) },
+      admission: allWeights([hostStop]),
+    });
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(disk) });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    const status = within(card).getByText('New disk-writing operations paused').closest('[role="status"]') as HTMLElement;
+    expect(status).toHaveTextContent(/14\.9\s*GB free, 15\s*GB required, resumes at 16\.5\s*GB free/);
+    expect(factValue(region(card, 'Host disk'), 'Available')).toBe('14.9\u00A0GB');
+    expect(factValue(region(card, 'Host disk'), 'Host reserve')).toMatch(/^15\s*GB/);
+  });
+
+  it('names checks and builds as what waits for the Docker VM threshold, while turns go on', async () => {
+    const vmStop: DiskReasonView = { code: 'vm_threshold', scope: 'dockerVm', effect: 'stop', actualBytes: gb(8), thresholdBytes: gb(12), resume: { freeAtLeastBytes: gb(13.2) } };
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(baseDisk({ admission: allWeights([vmStop]) })) });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    expect(within(card).getByText(CHECKS_HEADING)).toBeInTheDocument();
+    expect(within(card).queryByText('New disk-writing operations paused')).not.toBeInTheDocument();
+  });
+
+  it('credits growth of another company without a name to another company, never to this one', async () => {
+    const disk = baseDisk({ budget: { ...baseDisk().budget, growth: { companyId: 'c-other', kind: 'backups', deltaBytes: gb(1) } } });
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(disk) });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    expect(within(region(card, 'Hornhoof usage on this machine')).getByText(/Largest change/)).toHaveTextContent('Other company backups, +1');
+  });
+
+  it('says a budget or a host reading was only requested while the machine has not sent it (202), and confirms it once it has', async () => {
+    let limit = gb(20);
+    let hostAt = '2026-12-06T16:30:00.000Z';
+    let hostFree = gb(230);
+    const disk = () => baseDisk({ budget: { ...baseDisk().budget, limitBytes: limit }, measures: { host: measure('host', gb(500), hostFree, { measuredAt: hostAt }), dockerVm: measure('dockerVm', gb(160), gb(108)) } });
+    mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': () => machines(disk()),
+      'PATCH /api/machines/m1/disk-budget': () => [202, { told: 1 }],
+      'POST /api/machines/m1/disk-measure': () => [202, { told: 1 }],
+    });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    const budget = region(card, 'Physical disk budget for this machine');
+    const host = region(card, 'Host disk');
+    const select = within(budget).getByLabelText('New budget') as HTMLSelectElement;
+
+    fireEvent.change(select, { target: { value: String(gb(10)) } });
+    fireEvent.click(within(budget).getByRole('button', { name: 'Save' }));
+    await within(budget).findByText(/Budget sent to the machine/);
+    expect(within(budget).queryByText('Machine budget saved.')).not.toBeInTheDocument();
+    expect(select.value).toBe(String(gb(10)));
+
+    fireEvent.click(within(host).getByRole('button', { name: 'Refresh host reading' }));
+    await within(host).findByText(/Reading requested from the machine/);
+    expect(within(host).queryByText(/Host reading refreshed/)).not.toBeInTheDocument();
+
+    /* The machine's next report carries both: the budget asked for and a new host reading. */
+    limit = gb(10);
+    hostAt = '2026-12-06T16:32:00.000Z';
+    hostFree = gb(229);
+    fireEvent.click(within(host).getByRole('button', { name: 'Refresh host reading' }));
+    expect(await within(budget).findByText('Machine budget saved.')).toBeInTheDocument();
+    expect(await within(host).findByText(/^Host reading refreshed\. Available: 229\sGB\.$/)).toBeInTheDocument();
+    expect(within(host).queryByText(/Reading requested from the machine/)).not.toBeInTheDocument();
+  });
+
+  it('keeps focus inside both cleanup dialogs: from the report title, while a run is out, and back on Cancel after it fails', async () => {
+    const user = userEvent.setup();
+    const run = deferred<[number, object]>();
+    let failRun = true;
+    mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': machines(baseDisk()),
+      'POST /api/machines/m1/disk-cleanup/preview': [200, { plan: { expectedBytes: gb(1), take: [{ id: 'c1', kind: 'cache', bytes: gb(1) }], skips: [] } }],
+      'POST /api/machines/m1/disk-cleanup': () => (failRun ? run.promise : [200, { result: { state: 'complete', expectedBytes: gb(1), actualBytes: gb(1), released: [], skips: [] } }]),
+    });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    await user.click(within(region(card, 'Cleanup')).getByRole('button', { name: 'Preview cleanup' }));
+    const preview = await screen.findByRole('alertdialog', { name: 'Cleanup preview' });
+    const runBtn = within(preview).getByRole('button', { name: 'Run cleanup' });
+    await user.click(runBtn);
+    await waitFor(() => expect(runBtn).toBeDisabled());
+    expect(preview.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBeDisabled();
+    await user.tab();
+    expect(preview.contains(document.activeElement)).toBe(true);
+
+    await act(async () => run.resolve([503, { error: { code: 'unavailable', message: 'Cleanup is busy.' } }]));
+    await within(preview).findByRole('alert');
+    expect(document.activeElement).toBe(within(preview).getByRole('button', { name: 'Cancel' }));
+
+    failRun = false;
+    await user.click(within(preview).getByRole('button', { name: 'Run cleanup' }));
+    const report = await screen.findByRole('dialog', { name: 'Cleanup report' });
+    expect(document.activeElement).toBe(within(report).getByRole('heading', { name: 'Cleanup report' }));
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(within(report).getByRole('button', { name: 'Close report' }));
+    await user.tab();
+    expect(document.activeElement).toBe(within(report).getByRole('button', { name: 'Close report' }));
+  });
+
+  it('offers disk actions without server flags by the server rule: the machine owner or someone who sees the whole company', async () => {
+    const noFlags = baseDisk({ permissions: undefined });
+    const someoneElse = { ...MACHINES[0]!, owner: { id: 'p9', name: 'Other owner' } };
+    const deputy: Me = { ...ME, person: { ...ME.person, id: 'p2', isOwner: false, scopeKind: 'company' }, canDecideCompany: false };
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(noFlags, { owner: someoneElse.owner }) });
+    const r1 = render(<Machines me={deputy} />);
+    const c1 = await openResourcesCard();
+    expect(within(c1).getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(within(c1).getByRole('button', { name: 'Refresh host reading' })).toBeInTheDocument();
+    r1.unmount();
+
+    const member: Me = { ...deputy, person: { ...deputy.person, scopeKind: 'listed' } };
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(noFlags, { owner: someoneElse.owner }) });
+    render(<Machines me={member} />);
+    const c2 = await openResourcesCard();
+    expect(within(c2).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(within(c2).queryByRole('button', { name: 'Refresh host reading' })).not.toBeInTheDocument();
+    expect(within(c2).queryByRole('button', { name: 'Preview cleanup' })).not.toBeInTheDocument();
   });
 });

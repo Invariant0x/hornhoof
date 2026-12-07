@@ -27,7 +27,7 @@ import { ProgramVersions } from '../ui/ProgramVersions';
 import { TickBox } from '../ui/TickBox';
 import { DrainLine, DrainMark } from '../ui/MachineDrain';
 import { diskGigabytes, DiskParts, gigabytes, LowDisk, type FolderRow } from '../ui/MachineDisk';
-import { diskAdmissionTrouble, MachineDiskResources } from '../ui/MachineDiskResources';
+import { diskAdmissionTrouble, hasMachineDiskReport, MachineDiskResources } from '../ui/MachineDiskResources';
 import { LimitSummary } from '../ui/PlanLimits';
 import { RouteUnavailable, unavailableFailure, type CardRoute } from './RouteUnavailable';
 import { addablePlans, machinePool, machineRows, type MachineRow } from './machine-rows';
@@ -52,10 +52,11 @@ const folderRows = (t: Messages, row: MachineRow, subs: SubView[]): FolderRow[] 
     return { plan: sub ? [subName(t, sub), sub.tier].filter(Boolean).join(' ') : provider ? PROVIDER_NAMES[provider] : null, bytes };
   });
 
-/* The machine's disk by part, while it is on the line and its nodes say it. */
+/* The machine's disk by part, while it is on the line and its nodes say it, for a node with no machine-wide report: where
+   that report comes, its section below holds the one figure of Hornhoof's use (#2375). */
 function MachineDisk({ row, subs }: { row: MachineRow; subs: SubView[] }) {
   const t = useT();
-  const disk = row.online ? row.load?.disk : undefined;
+  const disk = row.online && !hasMachineDiskReport(row) ? row.load?.disk : undefined;
   return disk ? <DiskParts disk={disk} replicas={row.replicas ?? null} folders={folderRows(t, row, subs)} copyNames={row.copyNames} /> : null;
 }
 
