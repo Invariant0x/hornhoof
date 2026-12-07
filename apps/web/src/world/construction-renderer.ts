@@ -57,7 +57,7 @@ function artLoopAnchors(
   const index = art.library.index;
   if (!index) return null;
   const resolved = resolveBuildingArt(pack, index, building, state, { variant: art.variants.get(building.id) });
-  if (!resolved || resolved.layers.some(l => !art.library.frame(l.path, l.frame))) return null;
+  if (!resolved || resolved.layers.some(l => !art.library.frame(l.path, l.frame, l.tintMask))) return null;
   const p = resolved.passport;
   const s = tileW / resolved.artPxPerTile;
   const at = (pt: ArtPoint) => ({ x: ctr.x + (pt.x - p.groundAnchor.x) * s, y: ctr.y + (pt.y - p.groundAnchor.y) * s });

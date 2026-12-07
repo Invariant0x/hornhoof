@@ -3,11 +3,12 @@
    in one depth order. A pack without art, a folder without an index or a file that fails to load all leave the flat
    placeholders in place. */
 
-import { Container, Graphics, ImageSource, MeshSimple, Rectangle, RenderLayer, Sprite, Texture } from 'pixi.js';
+import { BufferImageSource, Container, Graphics, ImageSource, MeshSimple, Rectangle, RenderLayer, Sprite, Texture } from 'pixi.js';
 import { ART_CONTRACT_VERSION, validateArtIndex, type ArtIndex, type ArtIndexEntry, type ArtRect } from './art';
 import { worldArtFiles, type WorldArtFiles } from './art-files';
 import { CLOTH_COLS, CLOTH_ROWS, clothIndices, clothUvs, clothVertexWeights, greyOf } from './cloth';
 import type { WorldPackManifest } from './manifest';
+import { maskedPremultiplied } from './tint-mask';
 
 export type WorldArtStats = {
   indexedFiles: number;
@@ -32,16 +33,32 @@ function usableIndex(pack: WorldPackManifest, raw: ArtIndex): ArtIndex | null {
 export type GreyPicture = Readonly<{ data: Uint8ClampedArray; w: number; h: number }>;
 /* Reads a grey picture (a cloth mask) one byte per pixel; rejects when it cannot. */
 export type GreyReader = (url: string) => Promise<GreyPicture>;
+/* Reads a picture's RGBA pixels, straight alpha, four bytes per pixel; rejects when it cannot. */
+export type PixelReader = (url: string) => Promise<GreyPicture>;
 
-async function greyOfBlob(blob: Blob | null): Promise<GreyPicture> {
-  if (!blob) throw new Error('no mask');
+async function pixelsOfBlob(blob: Blob | null): Promise<GreyPicture> {
+  if (!blob) throw new Error('no picture');
   const bitmap = await createImageBitmap(blob);
   /* A closed bitmap reads 0 by 0, so its size is taken first. */
   const { width: w, height: h } = bitmap;
   const ctx = new OffscreenCanvas(w, h).getContext('2d')!;
   ctx.drawImage(bitmap, 0, 0);
   bitmap.close();
-  return { data: greyOf(ctx.getImageData(0, 0, w, h).data), w, h };
+  return { data: ctx.getImageData(0, 0, w, h).data, w, h };
+}
+
+async function greyOfBlob(blob: Blob | null): Promise<GreyPicture> {
+  const { data, w, h } = await pixelsOfBlob(blob);
+  return { data: greyOf(data), w, h };
+}
+
+/* The part of a picture its tint mask keeps (tint-mask.ts) as a texture, premultiplied, mipmaps for far zooms. */
+function maskedTextureOf(picture: GreyPicture, mask: GreyPicture): Texture {
+  if (mask.w !== picture.w || mask.h !== picture.h) throw new Error('mask size');
+  const resource = maskedPremultiplied(picture.data, mask.data);
+  return new Texture({
+    source: new BufferImageSource({ resource, width: picture.w, height: picture.h, format: 'rgba8unorm', alphaMode: 'premultiplied-alpha', autoGenerateMipmaps: true }),
+  });
 }
 
 /* A picture as a texture the way the PixiJS loader makes one: alpha premultiplied on upload, mipmaps for far zooms. */
@@ -58,17 +75,21 @@ export class WorldArtLibrary {
   private readonly textures = new Map<string, Texture | 'loading' | 'failed'>();
   private readonly frames = new Map<string, Texture>();
   private readonly cloths = new Map<string, Float32Array | 'loading' | 'failed'>();
+  private readonly masked = new Map<string, Texture | 'loading' | 'failed'>();
   private readonly listeners = new Set<() => void>();
   private destroyed = false;
 
   private readonly grey: GreyReader;
+  private readonly pixels: PixelReader;
   private readonly files: WorldArtFiles | null;
 
-  private constructor(baseUrl: string, index: ArtIndex | null, files: WorldArtFiles | null, grey?: GreyReader) {
+  private constructor(baseUrl: string, index: ArtIndex | null, files: WorldArtFiles | null, grey?: GreyReader, pixels?: PixelReader) {
     this.baseUrl = baseUrl;
     this.index = index;
     this.files = files;
-    this.grey = grey ?? (url => (files ? files.blob(url.slice(baseUrl.length)) : Promise.resolve(null)).then(greyOfBlob));
+    const blob = (url: string) => (files ? files.blob(url.slice(baseUrl.length)) : Promise.resolve(null));
+    this.grey = grey ?? (url => blob(url).then(greyOfBlob));
+    this.pixels = pixels ?? (url => blob(url).then(pixelsOfBlob));
     this.stats = {
       indexedFiles: index ? Object.keys(index.files).length : 0,
       loadedTextures: 0,
@@ -86,12 +107,13 @@ export class WorldArtLibrary {
     pack: WorldPackManifest,
     files: WorldArtFiles | null = worldArtFiles(pack),
     grey?: GreyReader,
+    pixels?: PixelReader,
   ): Promise<WorldArtLibrary> {
     const baseUrl = pack.art?.baseUrl;
     if (!baseUrl || !files) return WorldArtLibrary.none();
     const raw = await files.index();
     const index = raw ? usableIndex(pack, raw) : null;
-    return index ? new WorldArtLibrary(baseUrl, index, files, grey) : WorldArtLibrary.none();
+    return index ? new WorldArtLibrary(baseUrl, index, files, grey, pixels) : WorldArtLibrary.none();
   }
 
   onChange(listener: () => void): () => void {
@@ -141,11 +163,39 @@ export class WorldArtLibrary {
     return null;
   }
 
-  /* One frame of a sheet or a cut of a picture, cached per rectangle. */
-  frame(path: string, rect: ArtRect): Texture | null {
-    const base = this.texture(path);
+  /* The part of a picture its tint mask keeps (a flag's cloth, tint-mask.ts), or null while either loads or after one
+     failed or the two differ in size. */
+  maskedTexture(path: string, mask: string): Texture | null {
+    if (!this.index?.files[path] || !this.index.files[mask]) return null;
+    const key = `${path}|${mask}`;
+    const known = this.masked.get(key);
+    if (known instanceof Texture) return known;
+    if (known) return null;
+    this.masked.set(key, 'loading');
+    Promise.all([this.pixels(`${this.baseUrl}${path}`), this.grey(`${this.baseUrl}${mask}`)])
+      .then(([picture, grey]) => maskedTextureOf(picture, grey))
+      .then(
+        tex => {
+          if (this.destroyed) {
+            tex.destroy(true);
+            return;
+          }
+          this.masked.set(key, tex);
+          this.stats.loadedTextures++;
+          for (const l of this.listeners) l();
+        },
+        () => {
+          if (!this.destroyed) this.masked.set(key, 'failed');
+        },
+      );
+    return null;
+  }
+
+  /* One frame of a sheet or a cut of a picture, cached per rectangle; with a tint mask, of the part the mask keeps. */
+  frame(path: string, rect: ArtRect, mask?: string): Texture | null {
+    const base = mask ? this.maskedTexture(path, mask) : this.texture(path);
     if (!base) return null;
-    const key = `${path}#${rect.x},${rect.y},${rect.w},${rect.h}`;
+    const key = `${path}${mask ? `|${mask}` : ''}#${rect.x},${rect.y},${rect.w},${rect.h}`;
     let tex = this.frames.get(key);
     if (!tex) {
       const w = Math.min(rect.w, base.source.width - rect.x);
@@ -162,10 +212,11 @@ export class WorldArtLibrary {
     this.listeners.clear();
     for (const tex of this.frames.values()) tex.destroy(false);
     this.frames.clear();
-    for (const tex of this.textures.values()) {
+    for (const tex of [...this.textures.values(), ...this.masked.values()]) {
       if (tex instanceof Texture) tex.destroy(true);
     }
     this.textures.clear();
+    this.masked.clear();
   }
 }
 

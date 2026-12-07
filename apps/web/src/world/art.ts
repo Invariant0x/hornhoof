@@ -19,6 +19,7 @@ import type {
   WorldPackManifest,
 } from './manifest';
 import { hashSeed } from './prng';
+import { tintMaskPath } from './tint-mask';
 import type { ResidentEntity, ResidentPose } from './residents';
 
 import { ART_CONTRACT_VERSION, ART_INDEX_FILE } from './art-contract';
@@ -109,6 +110,21 @@ function checkClothAmplitude(lp: string, le: ArtIndexEntry | undefined, errors: 
 /* The cloth mask beside a layer: awning.png -> awning_w.png. */
 export function clothMaskPath(layerPath: string): string {
   return layerPath.replace(/\.png$/, '_w.png');
+}
+
+/* A flag's masks beside it: what takes the tint (tint-mask.ts) and how it sways (cloth.ts). */
+function flagMaskPaths(flagPath: string): string[] {
+  return [tintMaskPath(flagPath), clothMaskPath(flagPath)];
+}
+
+/* A flag's masks belong to the flag, so neither counts as undeclared, and each must match its picture. */
+function checkFlagMasks(index: ArtIndex, path: string, entry: ArtIndexEntry, errors: string[], layerOf: Map<string, string>): void {
+  for (const mp of flagMaskPaths(path)) {
+    const mask = index.files[mp];
+    if (!mask) continue;
+    layerOf.set(mp, path);
+    if (mask.w !== entry.w || mask.h !== entry.h) errors.push(`${mp}: a flag mask must be the same size as ${path} (${entry.w} x ${entry.h})`);
+  }
 }
 
 /* Passport of a small attached picture (flag, capstone): the point that touches its parent. */
@@ -668,8 +684,10 @@ function stepFootprints(buildings: WorldArtCatalog['buildings']): Map<string, Fo
    catalog's slots with the layers and cloth masks their passports name, and the ground, liquid, street and plant files
    the pack's manifest names. It may name files the folder lacks. */
 export function drawnArtPaths(pack: WorldPackManifest, index: ArtIndex): ReadonlySet<string> {
-  const declared = new Set(declaredArtFiles(pack).map(d => d.path));
+  const slots = declaredArtFiles(pack);
+  const declared = new Set(slots.map(d => d.path));
   const out = new Set(declared);
+  for (const d of slots) if (d.role === 'flag') for (const mask of flagMaskPaths(d.path)) out.add(mask);
   for (const [path, entry] of Object.entries(index.files)) {
     const layers = (entry.passport as BuildingPicturePassport | undefined)?.layers;
     if (!declared.has(path) || !Array.isArray(layers)) continue;
@@ -720,6 +738,10 @@ export function validateArtIndex(pack: WorldPackManifest, index: ArtIndex): ArtI
     for (const layer of layers) {
       if (typeof layer?.file === 'string') checkLayerFiles(index, path, entry, artLayerPath(path, layer.file), errors, layerOf);
     }
+  }
+  for (const d of declared) {
+    const entry = d.role === 'flag' ? index.files[d.path] : undefined;
+    if (entry) checkFlagMasks(index, d.path, entry, errors, layerOf);
   }
 
   for (const [path, entry] of Object.entries(index.files)) {
@@ -837,6 +859,8 @@ export type BuildingArtLayer = Readonly<{
   /* Art pixels from the building ground point (main picture groundAnchor) to this layer's anchor. */
   offset: ArtPoint;
   tint?: string;
+  /* Only the part of the picture this grey mask keeps is drawn, in `tint` (tint-mask.ts): a flag's cloth. */
+  tintMask?: string;
   blend?: 'multiply';
   /* Sways by the cloth mask at `mask`, its free edge lifting up to `amplitude` picture px (cloth.ts). */
   sway?: Readonly<{ mask: string; amplitude: number }>;
@@ -1031,9 +1055,22 @@ function pushFlag(
   const tint = isDept ? options.departmentColor : options.districtColor;
   const flagPath = isDept ? 'flags/department.png' : 'flags/district.png';
   const wanted = isDept ? art.flags?.department : art.flags?.district;
-  if (wanted && tint && hasAnchorPassport(files[flagPath])) {
-    layers.push(attachedLayer(flagPath, files[flagPath]!, main, main.flagAnchor, tint));
+  const entry = files[flagPath];
+  if (!wanted || !tint || !entry || !hasAnchorPassport(entry)) return;
+  /* Swaying by its cloth mask, the flag as drawn and, with a tint mask, its cloth alone tinted over it; without a tint
+     mask the whole flag takes the tint. */
+  const sway = clothSway(files, flagPath, entry);
+  const mask = tintMaskPath(flagPath);
+  if (sameSize(files[mask], entry)) {
+    layers.push({ ...attachedLayer(flagPath, entry, main, main.flagAnchor), ...sway });
+    layers.push({ ...attachedLayer(flagPath, entry, main, main.flagAnchor, tint), tintMask: mask, ...sway });
+  } else {
+    layers.push({ ...attachedLayer(flagPath, entry, main, main.flagAnchor, tint), ...sway });
   }
+}
+
+function sameSize(a: ArtIndexEntry | undefined, b: ArtIndexEntry): boolean {
+  return Boolean(a && a.w === b.w && a.h === b.h);
 }
 
 /* Chooses the pictures for a building at its current growth or construction stage,

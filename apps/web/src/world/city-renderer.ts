@@ -132,9 +132,10 @@ export function placeLayerSprite(ctx: CityArtContext, layer: BuildingArtLayer, t
 /* A layer with a loaded cloth mask goes in as a cloth mesh for the wind pass; false for any other, drawn still. */
 export function placeCloth(ctx: CityArtContext, layer: BuildingArtLayer, centre: Point2D, s: number, buildingId: string): boolean {
   const weights = layer.sway && ctx.swaying ? ctx.library.clothWeights(layer.sway.mask) : null;
-  const texture = weights ? ctx.library.texture(layer.path) : null;
+  const texture = !weights ? null : layer.tintMask ? ctx.library.maskedTexture(layer.path, layer.tintMask) : ctx.library.texture(layer.path);
   if (!weights || !texture || !layer.sway || !ctx.swaying) return false;
   const mesh = ctx.pool.cloth(texture);
+  if (layer.tint) mesh.tint = parseArtTint(layer.tint);
   mesh.scale.set(s);
   mesh.position.set(centre.x + (layer.offset.x - layer.anchor.x) * s, centre.y + (layer.offset.y - layer.anchor.y) * s);
   const cloth: ClothLayer = { mesh, weights, w: layer.frame.w, h: layer.frame.h, amplitude: layer.sway.amplitude, phase: hashPhase(buildingId) };
@@ -152,7 +153,7 @@ function drawBuildingArtPixi(
   tileW: number,
   tileH: number,
 ): boolean {
-  const textures = art.layers.map(l => ctx.library.frame(l.path, l.frame));
+  const textures = art.layers.map(l => ctx.library.frame(l.path, l.frame, l.tintMask));
   if (textures.some(t => !t)) return false;
   const centre = artFootprintCentre(b, tileW, tileH);
   const s = tileW / art.artPxPerTile;
