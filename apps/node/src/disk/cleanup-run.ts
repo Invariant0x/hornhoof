@@ -357,7 +357,14 @@ export async function putAside(from: string, to: string, root: string, move: typ
   return 'changed';
 }
 
-type Outcome = { released: Released } | { skip: SkipReason; bytes?: number };
+type Outcome = { released: Released } | { skip: SkipReason };
+
+/* Why an object aside stays there now: a process holds it, or what processes hold cannot be told. */
+async function heldIn(target: string, live: CleanupLive): Promise<SkipReason | null> {
+  const held = await heldNow(live);
+  if (!held) return 'unreadable';
+  return held.some(holder => within(holder.path, target)) ? 'in_use' : null;
+}
 
 /* The folders where one cleaning puts objects aside, one in each area, with a note beside each object naming it and the
    inode it looked at, written before the object moves, so a cleaning cut off can be finished, and only with that inode. */
@@ -377,21 +384,30 @@ class Aside {
     return ownFolder(st) ? folder : null;
   }
 
+  /* The folder of this cleaning in an area, or null where the area's folder aside is not the node's own. */
+  private async folderFor(place: Place): Promise<string | null> {
+    const aside = await asideFolder(place, true);
+    return aside && this.folderIn(aside);
+  }
+
+  /* An object that did not move, or moved back: its note goes with it. One that moved and could not go back stays aside as
+     changed, with its note, which a finishing reads. */
+  private async stayed(stays: SkipReason, target: string, notePath: string): Promise<Outcome> {
+    if (stays !== 'changed' || !(await lstat(target).catch(() => null))) await unlink(notePath).catch(() => {});
+    return { skip: stays };
+  }
+
   /* Moves an object aside, counts what comes back as it lies there, and removes it. One a process holds once it is aside,
      as one may that had it open before, stays there with its note, for a finishing to take once it is free. */
   async take(id: string, seen: Seen, place: Place, live: CleanupLive): Promise<Outcome> {
-    const aside = await asideFolder(place, true);
-    const folder = aside && (await this.folderIn(aside));
+    const folder = await this.folderFor(place);
     if (!folder) return { skip: 'no_right' };
     const target = join(folder, String(this.next++)), notePath = `${target}.json`;
     await writeFile(notePath, JSON.stringify({ id, root: seen.root }), { mode: 0o600, flag: 'wx' });
     const stays = await putAside(seen.real!, target, seen.root!);
-    if (stays) {
-      if (stays !== 'changed' || !(await lstat(target).catch(() => null))) await unlink(notePath).catch(() => {});
-      return { skip: stays };
-    }
-    const held = await heldNow(live);
-    if (!held || held.some(holder => within(holder.path, target))) return { skip: held ? 'in_use' : 'unreadable' };
+    if (stays) return this.stayed(stays, target, notePath);
+    const held = await heldIn(target, live);
+    if (held) return { skip: held };
     const bytes = await walk(target).then(
       found => freedOf(found.inodes.values()),
       () => freedOf(seen.object.blocks),
@@ -489,16 +505,26 @@ async function cleanOne(item: Planned, entry: CleanupEntry | undefined, options:
    gone since the plan, and then an older one is the newest left (#2373). Each is looked at again; as at the plan, one a
    guard keeps takes no place among them. */
 async function amongNewest(entry: CleanupEntry, object: CleanupObject, options: RunOptions, look: Look): Promise<boolean> {
-  const keep = entry.kind === 'database' ? 0 : (options.policy ?? CLEANUP_POLICY)[entry.kind].keepNewest;
+  const keep = keepOf(entry.kind, options.policy ?? CLEANUP_POLICY);
   if (!keep) return false;
-  const line = (other: CleanupEntry) => other.area === entry.area && other.owner === entry.owner && other.kind === entry.kind && (other.series ?? null) === (entry.series ?? null);
-  const others = new Map(options.entries.filter(other => line(other) && idOf(other) !== idOf(entry)).map(other => [idOf(other), other]));
+  const others = new Map(options.entries.filter(other => sameLine(other, entry) && idOf(other) !== idOf(entry)).map(other => [idOf(other), other]));
+  return (await newerOf(others.values(), object.changedAt, look)) < keep;
+}
+
+/* How many of the newest of a kind stay. */
+const keepOf = (kind: CleanupKind, policy: CleanupPolicy): number => (kind === 'database' ? 0 : policy[kind].keepNewest);
+/* Whether two objects are of one owner's line of a kind, in one area. */
+const sameLine = (one: CleanupEntry, other: CleanupEntry): boolean =>
+  one.area === other.area && one.owner === other.owner && one.kind === other.kind && (one.series ?? null) === (other.series ?? null);
+
+/* How many of the objects are there now, newer than a time, and kept by no guard. */
+async function newerOf(entries: Iterable<CleanupEntry>, changedAt: number, look: Look): Promise<number> {
   let newer = 0;
-  for (const other of others.values()) {
-    const one = await lookAtOne(other, look);
-    if (one && !one.object.guards.length && one.object.changedAt > object.changedAt) newer++;
+  for (const entry of entries) {
+    const one = await lookAtOne(entry, look);
+    if (one && !one.object.guards.length && one.object.changedAt > changedAt) newer++;
   }
-  return newer < keep;
+  return newer;
 }
 
 type Done = { released: Released[]; skips: Skip[]; interrupted: boolean };
