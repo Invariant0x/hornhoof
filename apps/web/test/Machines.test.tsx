@@ -37,17 +37,18 @@ const openCard = async (name: string) => {
   return card(name);
 };
 /* Opens a tab of a machine's card, in either language, a tab with a mark in it too (#2190), and gives the card back. */
-type CardTabKey = 'resources' | 'plans' | 'settings' | 'connections';
-const tabName = (key: CardTabKey) => new RegExp(`^(${en.cards.tabs[key]}|${ru.cards.tabs[key]})(, |$)`);
+type CardTabKey = 'employees' | 'resources' | 'plans' | 'settings' | 'connections';
+const tabName = (key: CardTabKey) => new RegExp(`^(${en.cards.tabs[key]}|${ru.cards.tabs[key]})( \\d+)?(, |$)`);
 const inTab = (node: HTMLElement, key: CardTabKey) => {
   const tab = within(node).getByRole('tab', { name: tabName(key) });
   if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
   return node;
 };
-/* The card's Settings tab: the server and data copy, the system, the owner's settings and the files. */
+/* The card's Settings tab: the machine, its access and programs, the company's use, the server and data copy. */
 const settings = (name: string) => inTab(card(name), 'settings');
 const openSettings = async (name: string) => inTab(await openCard(name), 'settings');
-const meter = (node: HTMLElement, label: string) => within(node).getByText(label, { selector: '.g-l' }).closest('.gauge')!;
+/* The value beside a label of the card's Resources tab. */
+const reading = (node: HTMLElement, label: string) => within(node).getByText(label, { selector: 'dt' }).nextElementSibling!;
 
 /* The value next to a label in a machine's card or in the pool. */
 const fact = (within_: HTMLElement, label: string) => within(within_).getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
@@ -134,6 +135,37 @@ describe('the departments a machine works for', () => {
     expect(screen.queryByText(/no machine of its own/)).not.toBeInTheDocument();
   });
 
+  /* The words of a tick that does not count, written out, so that code without them fails on them and not before. */
+  const IDLE: Record<string, { line: string; any: RegExp }> = {
+    en: { line: "Sales does not count here: the machine's owner does not see this department. Give them the department or choose another machine.", any: /does not count here/ },
+    ru: { line: 'Sales: здесь не действует, владелец машины не видит этот отдел. Дайте ему отдел или выберите другую машину.', any: /здесь не действует/ },
+  };
+
+  it.each(LANGUAGES)("shows a tick that does not count, and why, in $name", async ({ id }) => {
+    localStorage.setItem('hh-lang', id);
+    const t = { en, ru }[id];
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({ departmentsIdle: ['d1'] }), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [SALES] }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const mine = await openSettings('dev-laptop');
+    expect(within(mine).getByRole('checkbox', { name: t.machines.departmentLabel('dev-laptop', 'Sales') })).toBeChecked();
+    /* Sales alone: the tick of Marketing counts. */
+    expect(within(mine).queryAllByText(IDLE[id]!.any).map(line => line.textContent)).toEqual([IDLE[id]!.line]);
+  });
+
+  it.each(LANGUAGES)("says why a department cannot be ticked on a machine whose owner does not see it, in $name", async ({ id }) => {
+    localStorage.setItem('hh-lang', id);
+    const t = { en, ru }[id];
+    /* A message of its own, so the words shown come from the reason alone. */
+    const refused = { error: { code: 'conflict', message: 'Refused.', reason: 'machine_owner_lacks_department' } };
+    lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [409, refused] });
+    const user = userEvent.setup();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const mine = await openSettings('dev-laptop');
+    await user.click(within(mine).getByRole('checkbox', { name: t.machines.departmentLabel('dev-laptop', t.templates.marketing.name) }));
+    /* The refusal is shown once it came, in what words its reason has. */
+    expect((await screen.findAllByRole('alert')).map(alert => alert.textContent)).toContain(t.errors.machine_owner_lacks_department);
+  });
+
   it('ticks the departments a machine works for on its card, and reads the machines again', async () => {
     const calls = lists({ 'GET /api/machines': [200, { machines: withDepartments({}), builtin: BUILTIN, departments: [SALES, MARKETING], withoutMachine: [MARKETING] }], 'PATCH /api/machines/m1': [200, { lendsTests: true, departments: ['d1', 'd2'] }] });
     const user = userEvent.setup();
@@ -191,7 +223,7 @@ describe('Machines', () => {
     const reason = 'Check group 4242 has not stopped. New checks wait until its processes are gone.';
     lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, checkError: reason }], builtin: null }] });
     render(<Machines me={ME} />);
-    const mac = await openCard('dev-laptop');
+    const mac = inTab(await openCard('dev-laptop'), 'resources');
     expect(within(mac).getByText('Checks paused')).toHaveAttribute('title', reason);
     expect(within(mac).getByText(reason)).toBeInTheDocument();
   });
@@ -241,33 +273,54 @@ describe('Machines', () => {
     lists({ 'GET /api/machines': () => [200, { machines: MACHINES, builtin: { ...BUILTIN, machine: joined ? { id: 'm1', hostname: 'dev-laptop' } : null } }] });
     const view = render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     const mac = await openSettings('dev-laptop');
-    const priority = within(mac).getByRole('heading', { name: title }).closest('section')!;
-    expect(priority.textContent).toBe(`${title}1${line}`);
-    expect(priority.querySelector('button, input, select')).toBeNull();
-    expect(within(settings('build-box')).queryByRole('heading', { name: title })).not.toBeInTheDocument();
+    expect(fact(mac, title)).toBe(`1${line}`);
+    expect(reading(mac, title).querySelector('button, input, select')).toBeNull();
+    expect(within(settings('build-box')).queryByText(title, { selector: 'dt' })).not.toBeInTheDocument();
     view.unmount();
     joined = false;
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     await openSettings(builtinName);
     settings('dev-laptop');
     settings('build-box');
-    expect(screen.queryByRole('heading', { name: title })).not.toBeInTheDocument();
+    expect(screen.queryByText(title, { selector: 'dt' })).not.toBeInTheDocument();
   });
 
   it.each([
-    ['en', 'Ivan, limit reached until ', 'Ivan, sign-in needed', 'No plans on this machine yet'],
-    ['ru', 'Ivan, лимит исчерпан до ', 'Ivan, нужен вход', 'На этой машине пока нет подписок'],
+    ['en', 'limit reached, resets in 1\u00a0h ', 'Sign-in needed', 'No plans on this machine yet'],
+    ['ru', 'лимит исчерпан, до сброса 1\u00a0ч ', 'Нужен вход', 'На этой машине пока нет подписок'],
   ])('lists plans with their local states and empty text in %s', async (language, limited, login, empty) => {
     localStorage.setItem('hh-lang', language);
     const limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };
     lists({ 'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[0]!, tier: 'Max', limits }, ...SUBS.slice(1)] }] });
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     const mac = inTab(await openCard('dev-laptop'), 'plans');
-    const plans = mac.querySelector('.plist')!;
-    expect(within(plans as HTMLElement).getAllByRole('listitem').map(item => item.querySelector('.nm')?.textContent)).toEqual([
-      expect.stringMatching(new RegExp(`^Claude Max${limited}`)), `Codex${login}`,
-    ]);
+    /* A row for each plan: its mark and name, then its state there, its limits and its owner. */
+    const rows = [...mac.querySelectorAll('.cb-rows > dt')].map(name => [name.querySelector('.cb-mark-name > span:last-child')!.textContent, name.nextElementSibling!.textContent]);
+    expect(rows.map(([name]) => name)).toEqual(['Claude Max', 'Codex']);
+    for (const piece of [limited, '100%', 'Ivan']) expect(rows[0]![1]).toContain(piece);
+    for (const piece of [login, 'Ivan']) expect(rows[1]![1]).toContain(piece);
     expect(within(inTab(card('build-box'), 'plans')).getByText(empty)).toBeInTheDocument();
+  });
+
+  /* A plan at its limit says until when on the machine whatever window holds it, as the row did before the tabs (#2249),
+     and one that is offline there says only that. */
+  it('says until when the limit of a plan holds on the machine whatever its window, and nothing of it while offline', async () => {
+    const limits = { status: 'rejected', windows: [{ name: 'one_day', utilization: 1, resetsAt: new Date(Date.now() + 80 * 60_000).toISOString() }] };
+    const subscriptions = [{ ...SUBS[0]!, limits }, ...SUBS.slice(1)];
+    const claudeRow = (mac: HTMLElement) => [...mac.querySelectorAll('.cb-rows > dt')].find(name => name.textContent?.includes('Claude'))!.nextElementSibling!;
+    lists({ 'GET /api/subscriptions': [200, { subscriptions }] });
+    const { unmount } = render(<Machines me={ME} />);
+    const held = claudeRow(inTab(await openCard('dev-laptop'), 'plans'));
+    expect(held).toHaveTextContent('limit reached, resets in 1 h ');
+    /* The exact time is in the tooltip of those words (#2339). */
+    expect(within(held as HTMLElement).getByText(/^limit reached, resets in /)).toHaveAttribute('title', clock('en', limits.windows[0]!.resetsAt)!);
+    unmount();
+    const away = MACHINES.map(m => m.id === 'm1' ? { ...m, plans: m.plans.map(plan => ({ ...plan, online: false })) } : m);
+    lists({ 'GET /api/subscriptions': [200, { subscriptions }], 'GET /api/machines': [200, { machines: away, builtin: BUILTIN }] });
+    render(<Machines me={ME} />);
+    const row = claudeRow(inTab(await openCard('dev-laptop'), 'plans'));
+    expect(row).toHaveTextContent('Offline');
+    expect(row).not.toHaveTextContent('limit reached');
   });
 
   it('holds the pool and the table head while the machines come, both busy, and fills them once they came', async () => {
@@ -297,13 +350,13 @@ describe('Machines', () => {
     render(<Machines me={ME} />);
     const mac = await openCard('dev-laptop');
     expect(within(mac).getByText('Online')).toBeInTheDocument();
-    expect(meter(mac, 'Processor').textContent).toBe('Processor8 coresApple M2 Pro, the machine has 10');
-    expect(meter(mac, 'Processor').querySelector('b')).toHaveTextContent(/^8$/);
-    expect(meter(mac, 'Memory').textContent).toBe('Memory6GB freeof 12 GB, the machine has 32 GB');
+    inTab(mac, 'resources');
+    expect(fact(mac, 'Processor')).toBe('Apple M2 Pro, 8 cores, the machine has 10');
+    expect(fact(mac, 'Memory')).toBe('6 of 12 GB free, the machine has 32 GB');
     expect(within(mac).getByText('Docker on this Mac is set smaller than the Mac, so Hornhoof uses only part of it.')).toBeInTheDocument();
-    expect(meter(mac, 'Load').querySelector('b')?.textContent).toBe('25%');
-    expect(meter(mac, 'Disk').textContent).toBe('Disk120GB freeof 460 GB');
-    expect(within(inTab(mac, 'plans')).getByRole('list', { name: 'Plans on this machine' })).toBeInTheDocument();
+    expect(fact(mac, 'Load')).toBe('25% of 8 cores');
+    expect(fact(mac, 'Disk')).toBe('120 of 460 GB free');
+    expect(within(inTab(mac, 'plans')).getByRole('region', { name: 'Plans on this machine' })).toBeInTheDocument();
     inTab(mac, 'settings');
     expect(fact(mac, 'Owner')).toBe('Ivan');
     expect(fact(mac, 'System')).toBe('macOS, arm64');
@@ -314,22 +367,24 @@ describe('Machines', () => {
     lists();
     render(<Machines me={ME} />);
     const pool = await screen.findByRole('region', { name: 'All machines together', busy: false });
-    const mac = await openCard('dev-laptop');
+    const mac = inTab(await openCard('dev-laptop'), 'resources');
     const signs = (node: Element | null | undefined) => [...(node?.querySelectorAll('.pct') ?? [])].map(n => n.textContent);
     const busy = within(pool).getByText('Busy now', { selector: 'dt' }).nextElementSibling;
-    const load = meter(mac, 'Load').querySelector('.g-f b');
+    const load = reading(mac, 'Load');
     expect([busy?.textContent, signs(busy)]).toEqual(['21%', ['%']]);
-    expect([load?.textContent, signs(load)]).toEqual(['25%', ['%']]);
+    /* The card's reading is words in the text font, so its sign needs no piece of its own (#2249). */
+    expect([load.textContent, signs(load)]).toEqual(['25% of 8 cores', []]);
     expect(signs(within(pool).getByText('Processor cores', { selector: 'dt' }).nextElementSibling)).toEqual([]);
-    expect(signs(meter(mac, 'Memory'))).toEqual([]);
+    expect(signs(reading(mac, 'Memory'))).toEqual([]);
   });
 
   it('does not draw an invalid resource bar when a node reports zero total memory or disk', async () => {
     lists({}, { ...BUILTIN, load: { ...BUILTIN.load!, memFree: 0, memTotal: 0, diskFree: 0, diskTotal: 0 } });
     render(<Machines me={ME} />);
-    const own = await openCard('Built-in node');
-    expect(meter(own, 'Memory').querySelector('.bar i')).not.toBeInTheDocument();
-    expect(meter(own, 'Disk').querySelector('.bar i')).not.toBeInTheDocument();
+    const own = inTab(await openCard('Built-in node'), 'resources');
+    expect(reading(own, 'Load').querySelector('.cb-bar')).toBeInTheDocument();
+    expect(reading(own, 'Memory').querySelector('.cb-bar')).not.toBeInTheDocument();
+    expect(reading(own, 'Disk').querySelector('.cb-bar')).not.toBeInTheDocument();
   });
 
   it('says what runs on a machine now: its employees and the parts of test runs', async () => {
@@ -337,14 +392,11 @@ describe('Machines', () => {
     lists();
     render(<Machines me={ME} />);
     const mac = await openCard('dev-laptop');
-    const now = within(mac).getByRole('region', { name: 'What runs on dev-laptop now' });
-    expect(within(now).getByRole('region', { name: 'Development' })).toHaveTextContent('Bruno');
-    expect(within(now).getByTitle('Checkout API')).toHaveTextContent('#12');
-    expect(within(now).getByText('12 min')).toBeInTheDocument();
+    const now = within(mac).getByRole('tabpanel');
+    expect(within(now).getByRole('list', { name: 'Development' })).toHaveTextContent('Bruno');
+    expect(within(now).getByTitle('Checkout API')).toHaveTextContent('#12 · 12 min');
     expect(within(now).getByText('Started by Bruno')).toBeInTheDocument();
-    expect(now.querySelectorAll('.segs i')).toHaveLength(2);
-    expect(now.querySelectorAll('.segs i.here')).toHaveLength(1);
-    expect(within(now).getByRole('region', { name: 'Test runs' })).toHaveTextContent('Tests of task 12, part 1 of 2');
+    expect(within(now).getByRole('list', { name: 'Test runs' })).toHaveTextContent('Tests of task 12, part 1 of 2');
     expect(within(card('build-box')).getByText('Nothing, the machine is offline.')).toBeInTheDocument();
   });
 
@@ -367,19 +419,18 @@ describe('Machines', () => {
     render(<Machines me={ME} />);
     const box = await openCard('build-box');
     expect(within(box).getByText('Last seen 5 minutes ago')).toBeInTheDocument();
-    expect(within(box).getByText('No recent resource readings.')).toBeInTheDocument();
+    expect(within(inTab(box, 'resources')).getByText('No recent resource readings.')).toBeInTheDocument();
     expect(fact(inTab(box, 'settings'), 'System')).toBe('Linux, x86_64');
     expect(within(box).queryByText('No plan')).not.toBeInTheDocument();
     const own = card('Built-in node');
-    expect(meter(own, 'Processor').querySelector('.g-f')?.textContent).toBe('4 cores');
-    expect(meter(own, 'Memory').textContent).toBe('Memory2.5GB freeof 8 GB');
-    expect(meter(own, 'Disk').querySelector('b')?.textContent).toBe('unknown');
-    /* The programs stand in the Settings tab (#2190), under what runs on it. */
+    expect(within(own).getByRole('button', { name: 'Open Orchestrator' })).toBeInTheDocument();
+    inTab(own, 'resources');
+    expect(fact(own, 'Processor')).toBe('4 cores');
+    expect(fact(own, 'Memory')).toBe('2.5 of 8 GB free');
+    expect(fact(own, 'Disk')).toBe('unknown');
+    /* The programs stand in the Settings tab (#2190). */
     inTab(own, 'settings');
-    expect(within(own).getAllByRole('button')).toEqual([
-      within(own).getByRole('button', { name: 'Open Orchestrator' }),
-      within(own).getByRole('button', { name: 'Update programs' }),
-    ]);
+    expect(within(own).getAllByRole('button')).toEqual([within(own).getByRole('button', { name: 'Update programs' })]);
     expect(within(own).getByRole('button', { name: 'Update programs' })).toBeDisabled();
     expect(within(own).getByTitle('The company server runs on this machine now')).toHaveTextContent('Company server here');
     expect(within(box).queryByText('Company server here')).not.toBeInTheDocument();
@@ -399,10 +450,10 @@ describe('Machines', () => {
     expect(mac.querySelector('.corner')).toBeInTheDocument();
     expect(within(screen.getByRole('button', { name: 'Open the card of dev-laptop' })).getByTitle('The company server runs on this machine now')).toHaveTextContent('Company server here');
     expect(within(screen.getByRole('row', { name: 'build-box' })).queryByTitle('The company server runs on this machine now')).not.toBeInTheDocument();
-    expect(within(mac).getByText("The server runs here too, with its built-in node for the company's keys and test runs.")).toBeInTheDocument();
-    expect(within(within(mac).getByRole('region', { name: 'What runs on dev-laptop now' })).getByText('Orchestrator')).toBeInTheDocument();
+    expect(within(within(mac).getByRole('tabpanel')).getByText('Orchestrator')).toBeInTheDocument();
+    expect(within(inTab(mac, 'resources')).getByText("The server runs here too, with its built-in node for the company's keys and test runs.")).toBeInTheDocument();
     expect(screen.getAllByRole('row').filter(r => r.classList.contains('rm'))).toHaveLength(2);
-    expect(within(card('build-box')).queryByText(/built-in node/)).not.toBeInTheDocument();
+    expect(within(inTab(card('build-box'), 'resources')).queryByText(/built-in node/)).not.toBeInTheDocument();
     expect(within(mac).getByTitle('The company server runs on this machine now')).toHaveTextContent('Company server here');
     expect(within(card('build-box')).queryByText('Company server here')).not.toBeInTheDocument();
   });
@@ -411,9 +462,9 @@ describe('Machines', () => {
     const machine = { ...MACHINES[0]!, online: false, load: null, browserError: 'machine browser reason', drain: { state: 'restarting' as const, since: '2026-11-04T17:00:00.000Z' } };
     lists({ 'GET /api/machines': [200, { machines: [machine], builtin: { ...BUILTIN, machine: { id: machine.id, hostname: machine.hostname }, browserError: 'builtin browser reason', drain: { state: 'waiting', turnsLeft: 2, partsLeft: 0, since: '2026-11-04T18:00:00.000Z' } } }] });
     render(<Machines me={ME} />);
-    const mac = await openCard('dev-laptop');
+    const mac = inTab(await openCard('dev-laptop'), 'resources');
     expect(fact(await screen.findByRole('region', { name: 'All machines together', busy: false }), 'Machines online')).toBe('1 of 1');
-    expect(meter(mac, 'Processor')).toHaveTextContent('4 cores');
+    expect(fact(mac, 'Processor')).toBe('4 cores');
     expect(within(mac).getByText('Online', { selector: '.status' })).toBeInTheDocument();
     expect(within(mac).getByText(/machine browser reason/, { selector: 'p' })).toBeInTheDocument();
     expect(within(mac).queryByText(/builtin browser reason/)).not.toBeInTheDocument();
@@ -426,9 +477,10 @@ describe('Machines', () => {
     const merged = { ...MACHINES[0]!, running: { agents: [...BUILTIN.running.agents, ...MACHINES[0]!.running.agents], parts: MACHINES[0]!.running.parts } };
     lists({ 'GET /api/machines': [200, { machines: [merged], builtin: { ...BUILTIN, machine: { id: merged.id, hostname: merged.hostname } } }] });
     render(<Machines me={ME} />);
-    const running = within(await openCard('dev-laptop')).getByRole('region', { name: 'What runs on dev-laptop now' });
-    expect(within(running).getByText('3 agents, 1 working, 1 test run')).toBeInTheDocument();
-    expect(within(running).getAllByRole('region').map(r => r.getAttribute('aria-label'))).toEqual(['Company', 'Development', 'Test runs']);
+    const mac = await openCard('dev-laptop');
+    expect(within(mac).getByRole('tab', { name: 'Employees 3' })).toBeInTheDocument();
+    const running = within(mac).getByRole('tabpanel');
+    expect(within(running).getAllByRole('list').map(r => r.getAttribute('aria-label'))).toEqual(['Company', 'Development', 'Test runs']);
     expect(within(running).getAllByText('Orchestrator')).toHaveLength(1);
   });
 
@@ -600,8 +652,8 @@ describe('Machines', () => {
     const mine = await openSettings('dev-laptop');
     const keep = within(mine).getByRole('checkbox', { name: "Keep the company's backups on dev-laptop" });
     expect(keep).toBeChecked();
-    expect(fact(mine, 'Backups')).toContain('Keep company backups');
-    expect(within(mine).getByText('Backups held: 2')).toBeInTheDocument();
+    expect(fact(mine, 'Backups')).toContain('Keep backups here');
+    expect(within(mine).getByText('2 held')).toBeInTheDocument();
     await user.click(keep);
     await vi.waitFor(() => expect(calls.find(c => c.method === 'PATCH')).toEqual({ method: 'PATCH', path: '/api/machines/m1', body: { keepsBackups: false } }));
     await vi.waitFor(() => expect(keep).not.toBeChecked());
@@ -620,15 +672,23 @@ describe('Machines', () => {
     const mine = await openSettings('dev-laptop');
     const room = within(mine).getByRole('combobox', { name: "Room for the company's files on dev-laptop" });
     expect(room).toHaveValue('default');
-    expect(within(room).getAllByRole('option').map(option => option.textContent).slice(0, 3)).toEqual(['Default, 10 GB', 'None', '5 GB']);
-    expect(fact(mine, 'They take')).toBe('2 of 10 GB');
-    expect(fact(mine, 'Free on its disk')).toBe('40 GB');
+    expect(within(room).getAllByRole('option').map(option => option.textContent).slice(0, 3)).toEqual(['10 GB (default)', 'None', '5 GB']);
+    expect(fact(mine, 'In use')).toBe('2 of 10 GB, 40 GB free on disk');
     await user.selectOptions(room, String(20 * GIB));
     await vi.waitFor(() => expect(calls.find(c => c.method === 'PATCH')).toEqual({ method: 'PATCH', path: '/api/machines/m1', body: { fileStoreLimitBytes: 20 * GIB } }));
     /* The list is read again, for what the setting gives. */
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === '/api/machines').length).toBe(2));
     /* A machine without a keeper keeps none of them, and says nothing of them. */
-    expect(within(settings('build-box')).queryByText('Company files')).not.toBeInTheDocument();
+    expect(within(settings('build-box')).queryByText('Room for company files')).not.toBeInTheDocument();
+  });
+
+  /* What the disk had free stays on the card while the machine is offline, as it did before the tabs (#2249). */
+  it("shows what the disk of an offline machine had free for the company's files, as it last said", async () => {
+    const store = { id: 'm1', limitBytes: null, areaBytes: 10 * GIB, usedBytes: 2 * GIB, diskFree: 40 * GIB };
+    const away = MACHINES.map(machine => (machine.id === 'm1' ? { ...machine, online: false, load: null, fileStore: store } : { ...machine, fileStore: null }));
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: away, builtin: BUILTIN }] });
+    render(<Machines me={ME} />);
+    expect(fact(await openSettings('dev-laptop'), 'In use')).toBe('2 of 10 GB, 40 GB free on disk');
   });
 
   it("shows the server's own room for the company's files on the built-in card, for the CEO alone to set", async () => {
@@ -639,7 +699,7 @@ describe('Machines', () => {
     const server = await openSettings('Built-in node');
     const room = within(server).getByRole('combobox', { name: "Room for the company's files on Built-in node" });
     expect(room).toHaveValue('0');
-    expect(within(server).queryByText('Free on its disk')).not.toBeInTheDocument();
+    expect(fact(server, 'In use')).toBe('0 of 0 GB');
     await user.selectOptions(room, 'default');
     await vi.waitFor(() => expect(calls.find(c => c.method === 'PATCH')).toEqual({ method: 'PATCH', path: '/api/machines/own-row', body: { fileStoreLimitBytes: null } }));
     unmount();
@@ -648,7 +708,7 @@ describe('Machines', () => {
     render(<Machines me={{ ...ME, person: { ...ME.person, id: 'p9', isOwner: false } }} />);
     const read = await openSettings('Built-in node');
     expect(within(read).queryByRole('combobox', { name: /company's files/ })).not.toBeInTheDocument();
-    expect(fact(read, 'Room for them')).toBe('None');
+    expect(fact(read, 'Room for company files')).toBe('None');
   });
 
   it("shows whether another person's machine keeps backups, without the switch", async () => {
@@ -706,8 +766,8 @@ describe('Machines', () => {
     await shownTable();
     expect(within(screen.getByRole('row', { name: 'dev-laptop' })).getByTitle(note)).toHaveTextContent(mark);
     expect(within(screen.getByRole('row', { name: 'build-box' })).queryByText(mark)).not.toBeInTheDocument();
-    const mac = settings('dev-laptop');
-    expect(within(mac).getByText(note, { selector: 'p' })).toBeInTheDocument();
+    const words = { en, ru }[language as 'en' | 'ru'].machines;
+    expect(fact(settings('dev-laptop'), words.build)).toBe(words.buildNote('3fe094e', '8de55ce'));
     expect(within(card('build-box')).queryByText(mark)).not.toBeInTheDocument();
     /* A node from before builds says none. */
     view.unmount();
@@ -743,7 +803,7 @@ describe('Machines', () => {
     expect(screen.getByRole('row', { name: 'build-box' }).querySelector('.marks')).toHaveTextContent(/^0$/);
     expect(within(screen.getByRole('row', { name: 'build-box' })).queryByText(mark)).not.toBeInTheDocument();
     expect(within(screen.getByRole('row', { name: builtinName })).getByTitle(note)).toHaveTextContent(mark);
-    expect(within(card('dev-laptop')).getByText(note, { selector: 'p' })).toBeInTheDocument();
+    expect(within(inTab(card('dev-laptop'), 'resources')).getByText(note, { selector: 'p' })).toBeInTheDocument();
     const plansSort = within(screen.getByRole('columnheader', { name: plansHeader })).getByRole('button');
     await userEvent.click(plansSort);
     expect(plansSort.closest('th')).toHaveAttribute('aria-sort', 'descending');
@@ -772,6 +832,9 @@ describe('Machines', () => {
     expect(within(screen.getByRole('row', { name: 'build-box' })).queryByText(mark)).not.toBeInTheDocument();
     const mac = card('dev-laptop');
     expect(within(mac).getByRole('tab', { name: resources })).toBeInTheDocument();
+    /* The head carries the mark, and the Resources tab says it in words. */
+    expect(within(mac.querySelector<HTMLElement>('.cv-head')!).getByText(mark)).toHaveAttribute('title', `${claude(at)} ${own(at)}`);
+    inTab(mac, 'resources');
     expect(within(mac).getByText(claude(at), { selector: 'p' })).toBeInTheDocument();
     expect(within(mac).getByText(own(at), { selector: 'p' })).toBeInTheDocument();
     expect(within(card('build-box')).queryByText(mark)).not.toBeInTheDocument();
@@ -796,13 +859,14 @@ describe('Machines', () => {
     expect(fact(pool, 'Машин в сети')).toBe('2 из 3');
     expect(fact(pool, 'Свободно памяти')).toBe('8,5 из 20 ГБ');
     const mac = card('dev-laptop');
-    expect(meter(mac, 'Процессор').textContent).toBe('Процессор8 ядерApple M2 Pro, у машины 10');
-    expect(meter(mac, 'Память').textContent).toBe('Память6ГБ свободноиз 12 ГБ, у машины 32 ГБ');
+    expect(within(mac).getByRole('list', { name: 'Прогоны тестов' })).toHaveTextContent('Тесты задачи 12, часть 1 из 2');
+    inTab(mac, 'resources');
+    expect(fact(mac, 'Процессор')).toBe('Apple M2 Pro, 8 ядер, у машины 10');
+    expect(fact(mac, 'Память')).toBe('Свободно 6 из 12 ГБ, у машины 32 ГБ');
     expect(within(mac).getByText('Docker на этом Mac настроен меньше самого Mac, поэтому Hornhoof использует только часть.')).toBeInTheDocument();
-    expect(meter(mac, 'Диск').textContent).toBe('Диск120ГБ свободноиз 460 ГБ');
-    expect(within(mac).getByRole('region', { name: 'Что сейчас идет на dev-laptop' })).toHaveTextContent('Тесты задачи 12, часть 1 из 2');
-    expect(within(card('build-box')).getByText('Свежих данных о ресурсах нет.')).toBeInTheDocument();
-    expect(meter(card('Встроенная нода'), 'Процессор').querySelector('.g-f')).toHaveTextContent('4 ядра');
+    expect(fact(mac, 'Диск')).toBe('Свободно 120 из 460 ГБ');
+    expect(within(inTab(card('build-box'), 'resources')).getByText('Свежих данных о ресурсах нет.')).toBeInTheDocument();
+    expect(fact(inTab(card('Встроенная нода'), 'resources'), 'Процессор')).toBe('4 ядра');
     expect(within(screen.getByRole('group', { name: 'Тесты' })).getByRole('button', { name: /^Отдана под тесты/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Подключить машину' })).toBeInTheDocument();
     expect(within(inTab(mac, 'plans')).getByRole('button', { name: 'Добавить мою подписку на dev-laptop' })).toBeInTheDocument();
@@ -823,13 +887,13 @@ describe('Machines', () => {
     /* Its place stands in the same block, above the line, which has a part of its own (#1027). */
     const role = within(mac).getByRole('region', { name: language === 'en' ? 'Server and data copy' : 'Сервер и копия данных' });
     expect(within(role).getByText('2')).toBeInTheDocument();
-    expect(within(role).getByText(line).closest('section')?.querySelector('h5')?.textContent).toBe(language === 'en' ? 'Data copy' : 'Копия данных');
+    expect(fact(role, language === 'en' ? 'Data copy' : 'Копия данных')).toBe(line);
   });
 
   it("writes every state of a copy, and a machine's place without one", async () => {
     const lines: [object, string][] = [
       [{ number: 2, copy: { line: 'remaking', progress: 10 } }, 'Copy: being made again, 10%'],
-      [{ number: 2, copy: { line: 'ready' } }, 'Copy: up to date'],
+      [{ number: 2, copy: { line: 'ready' } }, 'Up to date'],
       [{ number: 2, copy: { line: 'saving' } }, 'Copy: saving what it did while it led'],
       [{ number: 3, copy: { line: 'behind', minutes: 4 } }, 'Copy: 4 min behind'],
       [{ number: 2, copy: { line: 'catching_up' } }, 'Copy: catching up'],
@@ -948,7 +1012,7 @@ describe('Machines', () => {
     render(<Machines me={{ ...ME, person: { ...ME.person, isOwner: false, scopeKind: 'listed' } }} />);
     await shownTable();
     expect(screen.queryByRole('columnheader', { name: /Priority/ })).not.toBeInTheDocument();
-    expect(within(settings('dev-laptop')).queryByRole('heading', { name: 'Priority' })).not.toBeInTheDocument();
+    expect(within(settings('dev-laptop')).queryByText('Priority', { selector: 'dt' })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -968,13 +1032,13 @@ describe('Machines', () => {
     const { calls } = shown('en', four(), { 'PUT /api/machines/p1/priority': [204] });
     const user = userEvent.setup();
     const second = await openSettings('host-2');
-    expect(within(second).getByRole('radiogroup', { name: 'Priority' })).toBeInTheDocument();
-    expect(radios(second)).toEqual([['Automatically', true], ['By hand', false], ['Does not take the server', false]]);
+    expect(within(second).getByRole('radiogroup', { name: 'Server order' })).toBeInTheDocument();
+    expect(radios(second)).toEqual([['Automatic', true], ['Manual', false], ['Keep out', false]]);
     expect(within(second).queryByRole('combobox', { name: 'Priority of host-2' })).not.toBeInTheDocument();
-    /* By hand keeps the machine at its number. */
-    await user.click(within(second).getByRole('radio', { name: 'By hand' }));
+    /* Manual keeps the machine at its number. */
+    await user.click(within(second).getByRole('radio', { name: 'Manual' }));
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'PUT')).toEqual([{ method: 'PUT', path: '/api/machines/p1/priority', body: { pin: 2 } }]));
-    await user.click(within(second).getByRole('radio', { name: 'Does not take the server' }));
+    await user.click(within(second).getByRole('radio', { name: 'Keep out' }));
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'PUT').at(-1)).toEqual({ method: 'PUT', path: '/api/machines/p1/priority', body: { pin: 'none' } }));
     /* The server's machine and a machine set by hand elsewhere offer nothing to press here. */
     expect(within(settings('host-1')).queryByRole('radio')).not.toBeInTheDocument();
@@ -986,7 +1050,7 @@ describe('Machines', () => {
     const user = userEvent.setup();
     const second = await openSettings('host-2');
     expect(within(second).getByText('Number set by hand')).toBeInTheDocument();
-    expect(radios(second)).toEqual([['Automatically', false], ['By hand', true], ['Does not take the server', false]]);
+    expect(radios(second)).toEqual([['Automatic', false], ['Manual', true], ['Keep out', false]]);
     const select = within(second).getByRole('combobox', { name: 'Priority of host-2' }) as HTMLSelectElement;
     expect([[...select.options].map(option => option.value), select.value]).toEqual([['2', '3', '4'], '2']);
     await user.selectOptions(select, '3');
@@ -999,8 +1063,7 @@ describe('Machines', () => {
     lists({ 'GET /api/machines': [200, { machines: four(), builtin: null, priority: true }] });
     render(<Machines me={{ ...ME, person: { ...ME.person, isOwner: false } }} />);
     const second = await openSettings('host-2');
-    expect(within(second).getByText('Always online, best connection to machine 1')).toBeInTheDocument();
-    expect(within(within(second).getByRole('heading', { name: 'Priority' }).closest('section')!).getByText('2')).toBeInTheDocument();
+    expect(fact(second, 'Priority')).toBe('2Always online, best connection to machine 1');
     expect(within(second).queryByRole('radio')).not.toBeInTheDocument();
     expect(within(second).queryByRole('combobox', { name: 'Priority of host-2' })).not.toBeInTheDocument();
   });
@@ -1010,12 +1073,12 @@ describe('Machines', () => {
     const user = userEvent.setup();
     const out = await openSettings('host-4');
     expect(within(out).getByText('Never takes the server: set by hand')).toBeInTheDocument();
-    expect(radios(out)).toEqual([['Automatically', false], ['By hand', false], ['Does not take the server', true]]);
-    expect(screen.getByRole('button', { name: 'Open the card of host-4' }).closest('tr')!.querySelector('.k-prio')).toHaveTextContent('Does not take the server');
-    await user.click(within(out).getByRole('radio', { name: 'Automatically' }));
+    expect(radios(out)).toEqual([['Automatic', false], ['Manual', false], ['Keep out', true]]);
+    expect(screen.getByRole('button', { name: 'Open the card of host-4' }).closest('tr')!.querySelector('.k-prio')).toHaveTextContent('Never takes the server: set by hand');
+    await user.click(within(out).getByRole('radio', { name: 'Automatic' }));
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'PUT')).toEqual([{ method: 'PUT', path: '/api/machines/p3/priority', body: { pin: null } }]));
-    /* By hand, from out: the place after the last one there is. */
-    await user.click(within(out).getByRole('radio', { name: 'By hand' }));
+    /* Manual, from out: the place after the last one there is. */
+    await user.click(within(out).getByRole('radio', { name: 'Manual' }));
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'PUT').at(-1)).toEqual({ method: 'PUT', path: '/api/machines/p3/priority', body: { pin: 4 } }));
   });
 
@@ -1139,7 +1202,7 @@ describe('Machines', () => {
     await user.click(within(fourth).getByRole('button', { name: yes }));
     /* Said in the part itself, as an alert. */
     await vi.waitFor(() => expect(within(fourth).getByText(updating)).toHaveAttribute('role', 'alert'));
-    expect(within(fourth).getByText(updating).closest('.prio')).not.toBeNull();
+    expect(within(fourth).getByText(updating).closest('.cb-block')).not.toBeNull();
     /* The question stays, to be asked again or called off. */
     expect(within(fourth).getByRole('button', { name: yes })).toBeEnabled();
     first.view.unmount();
@@ -1190,8 +1253,8 @@ describe('Machines', () => {
   });
 
   it.each([
-    ['en', "Cannot take the server: the company's data stays only on machines of people who see the whole company, and Anna sees no department.", 'Copy: up to date', 'Cannot take the server'],
-    ['ru', 'Не может взять сервер: данные компании хранятся только на машинах тех, кто видит всю компанию, а Anna не видит ни одного отдела.', 'Копия: актуальна', 'Не может взять сервер'],
+    ['en', "Cannot take the server: the company's data stays only on machines of people who see the whole company, and Anna sees no department.", en.machines.copy.upToDate, 'Cannot take the server'],
+    ['ru', 'Не может взять сервер: данные компании хранятся только на машинах тех, кто видит всю компанию, а Anna не видит ни одного отдела.', ru.machines.copy.upToDate, 'Не может взять сервер'],
   ])('says in %s why a machine that holds an up-to-date copy has no place, in its card and beside its dash', async (language, reason, copy, cannot) => {
     const anna = { ...MACHINES[0]!, id: 'u0', hostname: 'anna-mac', data: held({ unfit: { why: 'scope', person: 'Anna', departments: 0 }, copy: { line: 'ready' } }) };
     const waits = { ...MACHINES[0]!, id: 'u1', hostname: 'next-mac', data: held({}) };
@@ -1203,11 +1266,10 @@ describe('Machines', () => {
     expect(cell('anna-mac').querySelector('.pdash')).toHaveAttribute('title', reason);
     /* A machine with no reason against it, which waits for the ranking, keeps the short words. */
     expect(cell('next-mac').textContent).toBe(cannot);
-    const part = within(settings('anna-mac')).getByRole('heading', { name: language === 'en' ? 'Priority' : 'Приоритет' }).closest('section')!;
-    expect(within(part).getByText(reason)).toBeInTheDocument();
-    /* The copy's line stands in the same block, in a part of its own beside Priority (#1027). */
+    expect(fact(settings('anna-mac'), language === 'en' ? 'Priority' : 'Приоритет')).toBe(reason);
+    /* The copy's line stands in the same block, in a row of its own under Priority (#1027). */
     const block = within(settings('anna-mac')).getByRole('region', { name: language === 'en' ? 'Server and data copy' : 'Сервер и копия данных' });
-    expect(within(block).getByText(copy).closest('section')?.querySelector('h5')?.textContent).toBe(language === 'en' ? 'Data copy' : 'Копия данных');
+    expect(fact(block, language === 'en' ? 'Data copy' : 'Копия данных')).toBe(copy);
   });
 
   it("shows the server's machine as 1", async () => {
@@ -1215,8 +1277,8 @@ describe('Machines', () => {
     lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, data: held({ number: null }) }], builtin: { ...BUILTIN, machine: { id: 'm1', hostname: 'dev-laptop' } }, priority: true }] });
     const view = render(<Machines me={ME} />);
     const mac = await openSettings('dev-laptop');
-    const part = within(mac).getByRole('heading', { name: 'Priority' }).closest('section')!;
-    expect(part.textContent).toBe('Priority1The company server runs hereIf machine 1 goes away, machine 2 takes the server, then 3.');
+    expect(fact(mac, 'Priority')).toBe('1The company server runs here');
+    expect(within(mac).getByText('If machine 1 goes away, machine 2 takes the server, then 3.')).toBeInTheDocument();
     expect(within(mac).queryByRole('radio')).not.toBeInTheDocument();
     view.unmount();
     /* A company whose only machine is the server's. */
@@ -1296,7 +1358,7 @@ describe('Machines', () => {
       </LanguageProvider>,
     );
     expect(fact(await screen.findByRole('region', { name: 'Все машины вместе', busy: false }), 'Машин в сети')).toBe('1 из 2');
-    expect(within(card('dev-laptop')).getByText('Здесь же работает сервер и его встроенная нода: ключи компании и прогоны тестов.')).toBeInTheDocument();
+    expect(within(inTab(card('dev-laptop'), 'resources')).getByText('Здесь же работает сервер и его встроенная нода: ключи компании и прогоны тестов.')).toBeInTheDocument();
     expect(within(card('dev-laptop')).getByTitle('Сервер компании сейчас работает на этой машине')).toHaveTextContent('Здесь сервер компании');
     expect(within(card('build-box')).queryByText('Здесь сервер компании')).not.toBeInTheDocument();
     expect(screen.queryByRole('article', { name: 'Встроенная нода' })).not.toBeInTheDocument();
@@ -1487,9 +1549,9 @@ describe("each machine's place in the company's network", () => {
     show();
     const debian = await openCard('debian');
     expect(within(debian).getByText(badge)).toBeInTheDocument();
-    expect(within(debian).getByText(refusal)).toBeInTheDocument();
+    expect(within(inTab(debian, 'resources')).getByText(refusal)).toBeInTheDocument();
     expect(fact(inTab(debian, 'settings'), openHere)).toBe('localhost:8080');
-    const mac = card('dev-laptop');
+    const mac = inTab(card('dev-laptop'), 'resources');
     expect(within(mac).queryByText(refusal)).not.toBeInTheDocument();
     expect(fact(inTab(mac, 'settings'), openHere)).toBe('localhost:8081');
     /* A machine with no core has no address of its own for the company. */
@@ -1571,7 +1633,8 @@ describe("computer access on a machine's card", () => {
     return show(machines, builtin, routes);
   };
   /* The access part of a card (#1115): its owner can close or reopen it. */
-  const part = (card_: HTMLElement) => within(card_).getByRole('region', { name: /^(Computer access|Доступ к машинам)$/ });
+  const part = (card_: HTMLElement) => within(card_).getByRole('region', { name: /^(Computer access|Доступ к машине)$/ });
+  const OPEN = { selector: '.status' };
 
   it('closes standing access and reopens it from the card without signing or choosing a duration', async () => {
     const calls = showLive([mac()], server(), {
@@ -1579,12 +1642,12 @@ describe("computer access on a machine's card", () => {
       open: () => [200, ofServer()],
     });
     const access = part(await openSettings('debian'));
-    expect(within(access).getByText('Access open')).toBeInTheDocument();
+    expect(within(access).getByText('Open', OPEN)).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(within(access).getByRole('button', { name: 'Close access' }));
     expect(await within(access).findByText('The owner closed access to this machine.')).toBeInTheDocument();
     await user.click(within(access).getByRole('button', { name: 'Reopen access' }));
-    expect(await within(access).findByText('Access open')).toBeInTheDocument();
+    expect(await within(access).findByText('Open', OPEN)).toBeInTheDocument();
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
     expect(calls.filter(call => call.method === 'POST')).toEqual([
       { method: 'POST', path: '/api/machines/m-server/access/close', body: undefined },
@@ -1595,7 +1658,7 @@ describe("computer access on a machine's card", () => {
   it('shows all-company access and lets only the owner change it, even while offline', async () => {
     show([mac({ scope: 'all_agents', canOpen: false, canClose: false })], server({ reachable: false }));
     const others = part(await openSettings('dev-laptop'));
-    expect(within(others).getByText('Full access for the team')).toBeInTheDocument();
+    expect(within(others).getByText('Open', OPEN)).toBeInTheDocument();
     expect(within(others).getByText('Every company employee')).toBeInTheDocument();
     expect(within(others).getByText("On a Mac this reaches Docker's Linux system, not macOS itself.")).toBeInTheDocument();
     expect(within(others).queryByRole('button', { name: 'Close access' })).not.toBeInTheDocument();
@@ -1614,7 +1677,7 @@ describe("computer access on a machine's card", () => {
     await user.click(within(access).getByRole('button', { name: 'Reopen access' }));
     expect(await within(access).findByRole('alert')).toHaveTextContent('Access could not be changed. Check your connection and try again.');
     await user.click(within(access).getByRole('button', { name: 'Retry' }));
-    expect(await within(access).findByText('Access open')).toBeInTheDocument();
+    expect(await within(access).findByText('Open', OPEN)).toBeInTheDocument();
     expect(calls.filter(call => call.path === '/api/machines/m-server/access/open').map(call => call.body)).toEqual([undefined, undefined]);
     expect(within(access).queryByRole('alert')).not.toBeInTheDocument();
   });

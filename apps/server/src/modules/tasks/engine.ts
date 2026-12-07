@@ -4,7 +4,7 @@ import { slotVerdict } from './slots.js';
 import { CLOSED, SILENT_TURNS, GOING_ON_TURNS, COMMIT, refuse, notYours, loadTask, stillOpen, listed, openAfter, taskSpot, giver, waitsForPerson, liveAgent, workingAgent, requireOwner, mayAsk, requestSubject, type Task, type Request, type Actor, type Wake, type Moved, type Tx, type Live } from './state.js';
 import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { countOnly, idOnly, only } from '../../db/selections.js';
-import { applyTurnCleanup, prepareRouteChange, publishRouteChanges, requireTaskHead } from './echelons-update.js';
+import { applyRouteChange, applyTurnCleanup, prepareRouteChange, publishRouteChanges, requireTaskHead } from './echelons-update.js';
 import { newTrackerFields, type TrackerFields, type TrackerInput } from '../tracker/task-fields.js';
 import { nudgeTrackerKeepers } from '../tracker/nudge.js';
 import { writeEdit, type TaskEdit } from '../tracker/edit.js';
@@ -15,8 +15,8 @@ import { requireBaseOnLine } from './echelons-main.js';
 import { acceptCandidate, type AcceptanceInput } from './echelons-accept.js';
 import { architectureReport, coordinationReport } from './echelons-report.js';
 import { replayedSubmission, submissionOperation, type Submission } from './echelons-operations.js';
-import { checkerFor, checkingIdentity, hasChecker, heldCheckingIdentity, keptFromReview, producerIdentity } from './echelons-assign.js';
-import { producedCandidate, currentCandidate, currentHanded, requireRepairHistory } from './echelons-candidates.js';
+import { barredFromStage, checkerFor, checkingIdentity, hasChecker, heldCheckingIdentity, producerIdentity } from './echelons-assign.js';
+import { checkedProducer, producedCandidate, currentCandidate, currentHanded, requireRepairHistory } from './echelons-candidates.js';
 import { acceptDocument, documentHandIn } from './echelons-document.js';
 import type { Recorded } from './recorded.js';
 import { submittedHandoff } from './echelons-handoff.js';
@@ -437,16 +437,27 @@ function requireSubmissionStage(task: Task, route: Route): void {
 
 /* The commit as it is handed in: read from the repository, inside the paths the head approved, and on top of what the
    stage received. Development names the base every later stage keeps, so it starts on a line its department releases. */
+async function verifySubmittedLine(
+  ctx: Live,
+  task: Task,
+  prior: Awaited<ReturnType<typeof currentCandidate>> | null,
+  candidate: ReturnType<typeof producedCandidate>,
+  checkerStage: boolean,
+): Promise<Record<string, unknown>> {
+  const baseMoved = prior ? await requireRepairHistory(ctx, task, prior, candidate) : {};
+  if (!checkerStage && !Object.keys(baseMoved).length) await requireBaseOnLine(ctx, task, candidate.baseCommit);
+  return baseMoved;
+}
+
 async function commitHandIn(ctx: Live, agentId: string, task: Task, route: Route, r: Submission) {
   const prior = route.state.candidateId ? await currentCandidate(ctx.db, task, route) : null;
   const checkerStage = route.state.stage !== 'development';
   const review = await captureReview(ctx, { ...task, executorAgentId: agentId }, r.review, prior?.branch);
-  const producer = await producerIdentity(ctx.db, task, agentId);
-  if (prior && checkerStage) await checkingIdentity(ctx, task, route, prior);
+  const input = checkerStage ? prior : null;
+  const producer = input ? await checkingIdentity(ctx, task, route, input) : await producerIdentity(ctx.db, task, agentId);
   const candidate = producedCandidate(route, producer, review);
-  if (prior) await requireRepairHistory(ctx, task, prior, candidate);
-  if (!checkerStage) await requireBaseOnLine(ctx, task, candidate.baseCommit);
-  return { input: checkerStage ? prior : null, candidate, review, recorded: undefined };
+  const baseMoved = await verifySubmittedLine(ctx, task, prior, candidate, checkerStage);
+  return { input, candidate, review, recorded: undefined, baseMoved };
 }
 
 async function submitCandidate(ctx: Live, agentId: string, taskId: string, r: Submission, operation: ReturnType<typeof submissionOperation>): Promise<Moved> {
@@ -454,14 +465,16 @@ async function submitCandidate(ctx: Live, agentId: string, taskId: string, r: Su
   const route = await routeOf(ctx.db, task);
   requireSubmissionStage(task, route);
   if (route.state.stage === 'tests') return submitAtTests(ctx, agentId, task, route, r, operation);
-  const { input, candidate, review, recorded } = route.state.resultKind === 'document' ? await documentHandIn(ctx, agentId, task, route, r) : await commitHandIn(ctx, agentId, task, route, r);
+  const { input, candidate, review, recorded, baseMoved } = route.state.resultKind === 'document'
+    ? { ...(await documentHandIn(ctx, agentId, task, route, r)), baseMoved: {} }
+    : await commitHandIn(ctx, agentId, task, route, r);
   const next = await submittedHandoff(ctx, task, route, candidate);
   const unstuck = stuckGoes(ctx, task);
   const row = await move(ctx, task, next.set, {
     kind: 'submitted', actor: { agentId }, text: r.summary, returned: true,
-    data: { evidence: r.evidence, candidate, ...(operation ? { operation } : {}), routeRevision: route.revision, ...(review ? { review } : {}), ...(recorded ? { recorded } : {}), ...(next.authorCheckSkip ? { authorCheckSkip: next.authorCheckSkip } : {}), ...skippedData(next.skipped) },
+    data: { evidence: r.evidence, candidate, ...baseMoved, ...(operation ? { operation } : {}), routeRevision: route.revision, ...(review ? { review } : {}), ...(recorded ? { recorded } : {}), ...(next.authorCheckSkip ? { authorCheckSkip: next.authorCheckSkip } : {}), ...skippedData(next.skipped) },
   }, async tx => {
-    if (input) await heldCheckingIdentity(tx, task, route, input);
+    if (input) await heldCheckingIdentity(tx, task, route, input, candidate.producedBy);
     await changeRoute(tx, route, next.state);
     await unstuck.also(tx);
   }, next.wakes);
@@ -708,7 +721,8 @@ async function waitingRouteChecker(ctx: Live, task: Task, route: Route) {
   const ability = route.state.abilities[route.state.stage];
   if (!ability) return null;
   const handed = await currentHanded(ctx.db, task, route);
-  return checkerFor(ctx, task, handed.producedBy, ability, null, undefined, await keptFromReview(ctx.db, task, route.state.stage, handed));
+  const excluded = await barredFromStage(ctx.db, task, route.state, route.state.stage, handed);
+  return checkerFor(ctx, task, await checkedProducer(ctx.db, task, route, handed), ability, null, undefined, excluded);
 }
 
 export async function resumeWaitingRoutes(ctx: Live, actor: Actor, agent: Leaver, text: string): Promise<{ wakes: Wake[] }> {
@@ -781,7 +795,7 @@ export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: T
   let edited: Task | null = null;
   const row = await move(ctx, task, set, { kind: 'updated', actor: { agentId }, data: { fields: Object.keys(c), ...independentData(declaration), ...(policy ? { turnCleanup: policy } : {}) } }, async (tx, row) => {
     if (policy) changed = await applyTurnCleanup(tx, task, policy.turnId, agentId, c.cleanup!, wakes);
-    await changeRoute(tx, route, revised.state, revised.paths);
+    await applyRouteChange(tx, task, route, revised);
     if (set.after) await rebindAfter(tx, row, await checkAfter(tx, task.companyId, set.after), c.afterPlans, { agentId });
     independent = await insertIndependentChange(tx, row, agentId, independentChange, wakes);
     await wakeUpdatedHolder(tx, task, row, set, holder, wakes, c);
@@ -793,7 +807,7 @@ export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: T
   return { task: edited ?? row, wakes };
 }
 
-function futureAssignmentOnly(change: TaskChange): boolean {
+function stageAssignmentOnly(change: TaskChange): boolean {
   return change.echelonStage !== undefined && Object.keys(change).every(key => ['echelonStage', 'ownerAgentId'].includes(key));
 }
 
@@ -853,7 +867,7 @@ async function insertIndependentChange(tx: Tx, row: Task, agentId: string, chang
 }
 
 async function wakeUpdatedHolder(tx: Tx, task: Task, row: Task, set: Partial<Task>, holder: string | null, wakes: Wake[], change: TaskChange): Promise<void> {
-  if (futureAssignmentOnly(change)) return;
+  if (stageAssignmentOnly(change)) return;
   if (!(await openAfter(tx, row)).length && holder) wakes.push({ agentId: holder, taskId: task.id, why: set.assigneeAgentId ? (row.status === 'review' ? 'review' : 'assigned') : 'updated' });
 }
 

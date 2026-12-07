@@ -5,6 +5,103 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.46.1] - 2026-12-06
+
+### Fixed
+
+- A repository with no GitHub Actions can be released again when the only status left on its commit is an old Hornhoof test mark; empty, linked or partly read workflow listings and status contexts keep the release refused.
+- A machine runs no more turns at once than its processors and memory allow, counted over all its departments, plans and its built-in node's API key turns; urgent work still goes first, then heads and the orchestrator.
+
+### Added
+
+- A machine card shows the machine's turns against its ceiling in the Resources tab.
+
+## [0.46.0] - 2026-12-01
+
+### Fixed
+
+- When a provider refuses a plan or model group before any window reaches 100%, the subscription list, plan card, machine card, employee card and map mark the waiting limit as reached in pink with its reset time.
+- Subscription list entries omit window labels and token counts that have no value, and employee tiles omit empty role lines.
+- Assigning a machine to a department requires whole-department access for both the person changing it and the machine's active owner; if the owner loses access, the assignment stops counting for files and turns and shows why on the card.
+- Turns and one-shot calls that use a company API key run on another machine's built-in node only while that machine's active owner can see the whole company.
+- Updating a machine waits for all of its nodes in parallel and updates each node as soon as its own live work ends, and a node updater on another computer retries after a minute when it could not reach the server.
+- Stopping a worker keeper logs once when a disk probe write takes over five seconds, and exiting to switch keeper role no longer waits on that write.
+- Before removing a closed task's worktree or task clone, the node checks directly with the remote that all commits, worktree refs and submodules are pushed and that no process or git lock uses the folder, while treating regenerated author-check metrics as disposable.
+- Test run parts receive their core share in `HH_PART_CORES`, and Hornhoof's browser test runs use at most half of that share instead of half of the whole machine.
+- An unstarted task assigned to a busy worker waits for them instead of moving to a peer, and moves to a free peer of the same role only when the worker cannot start because of a plan limit, a missing plan, sign-in or machine, or machines away for over five minutes.
+- Task-scoped computer access stays active when a turn picks up that task's waiting turn along the way, without extending to side tool steps.
+- Silent test or work parts and runs waiting over 30 minutes without a free machine alert the starter's department head, or Operations when there is none, and hold those alerts while the task is paused.
+- The `agents` view marks paused tasks so Operations leaves them alone until resumed, and `failures` omits stale turns from failure lists and blocked tasks.
+- Messaging your own department head about a task that moved on sends the note without the task tag, message refusals suggest a route that works, and interrupted database reads or unconfirmed sends tell the agent how to retry safely.
+- Candidate scope refusals list the out-of-scope paths, comments that leave a task blocked say so, blank phone captures note when an app may block screenshots, and terminal logs record who closed each view.
+
+### Added
+
+- One-shot calls with `read: true` in `start_calls` check out only the folders their branch changed against the default branch, skip package and browser setup, and read other files through git.
+- Operations is alerted once per server version when a connected node stays on another version for 20 minutes with no update waiting.
+- The node image includes `pstree`, `ffmpeg`, `ffprobe`, `numpy`, `imageio-ffmpeg` and the Python `playwright` package matched to the node's browsers.
+
+### Changed
+
+- Machine and subscription cards open directly into tabs under the header using shared blocks and one employee grid (`Employees`, `Resources`, `Plans`, `Settings` and `Connection` on machines; `Employees`, `Usage`, `Machines` and `Settings` on subscriptions), with counts and attention marks on tabs and plan limits in the header.
+- Agent worktrees with a matching lockfile reuse the node's cached dependency build through read-only hard links instead of copying the full install into each worktree.
+- Development skills keep tasks with their own Review, Security or Tests stages on the task branch via `submit` until the head fast-forwards the turn branch, while tasks without those stages keep the batch turn-branch flow.
+
+## [0.45.20] - 2026-12-01
+
+### Fixed
+
+- A plan's row, card, machine view and map show the same limit: the model group its employees run on, or the exhausted one, with the same numbers and reset time everywhere.
+- A limit window the provider did not report is no longer shown as 100% with an unknown reset.
+
+## [0.45.19] - 2026-12-01
+
+### Fixed
+
+- The leading server keeps its lease through a slow or stalled database while no other machine could take the lead.
+- Stopping the keeper waits for its last disk write, so nothing is written to its folder after it stops.
+
+## [0.45.18] - 2026-12-01
+
+### Fixed
+
+- The server verifies built-in node connections before accepting them.
+- When an agent's program stays silent for five minutes without starting a turn, Hornhoof retries that turn up to twice and then alerts Operations.
+- Task status changes no longer bring forward a manager's scheduled tracker check when it runs daily or less often.
+- The leading server can stay in charge when the relay is silent and every other eligible machine confirms it is following.
+
+## [0.45.17] - 2026-12-01
+
+### Fixed
+
+- Claude gets its first instruction only once Hornhoof's tools are ready, and waits for them as long as Claude Code allows.
+- Two checks nested in one slot each get their own warm service data, so one no longer deletes the other's.
+- The node reads an agent's repository for warm checks without following links, as the agents' user, within size limits and without blocking; with no agents' user it runs nothing a repository declares.
+- A warm service that stopped is started again from the current repository, and a stopped check releases the node's reader and the service's start lock.
+- The PGlite test template is built under a lock, and cleanup leaves templates a running check uses.
+
+## [0.45.16] - 2026-12-01
+
+### Fixed
+
+- Database reconciliation can finish when the machine that supplied the earlier database now leads and its earlier changes are already present.
+- The installer avoids 192.168.x.x for Hornhoof Docker networks. The installation guide explains how to replace an overlapping network.
+
+## [0.45.15] - 2026-12-01
+
+### Fixed
+
+- One slow read of the database on a busy disk no longer ends the server's lease: the renewal has its own connection and tries again within the lease's time.
+- An employee in a plan's queue is ranked by the most urgent of its waiting turns.
+
+## [0.45.14] - 2026-12-01
+
+### Fixed
+
+- A machine that comes back after being away starts its app again.
+- The files of Antigravity's first setup belong to the agent's user, and the setup no longer walks folders as root.
+- The timer of the turn queue writes nothing to the database once the app has left lead.
+
 ## [0.45.13] - 2026-11-30
 
 ### Fixed

@@ -101,10 +101,23 @@ export type FolderOps = {
   chmod(path: string, mode: number): void;
 };
 
-/* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. */
-function chownTree(path: string, uid: number, gid: number): void {
-  lchownSync(path, uid, gid);
-  if (lstatSync(path).isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid);
+/* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. Nor does a file of more
+   than one name go to anyone but root: another name of it may be outside the folder, as the node's stored dependencies
+   are, which worktrees take by hard links, read-only and the node's (#2332). Handed over, they would be the agent's to
+   change for every worktree and test part that takes them. To root such a file goes only where takesEntry says. */
+export function chownTree(path: string, uid: number, gid: number, lchown: (path: string, uid: number, gid: number) => void = lchownSync, from = lstatSync(path).uid): void {
+  const stat = lstatSync(path);
+  if (!takesEntry(stat, uid, from)) return;
+  lchown(path, uid, gid);
+  if (stat.isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid, lchown, from);
+}
+
+/* Whether a tree handed over takes this entry, from: the tree's owner before. A file of more than one name, another of which
+   may be outside the tree, goes to root only where it is that owner's own, so the tree keeps no file the owner before may
+   still change; another user's file the owner before gave a name in it stays that user's (#2332). To anyone but root it
+   never goes. */
+export function takesEntry(stat: { isDirectory(): boolean; nlink: number; uid: number }, uid: number, from: number): boolean {
+  return stat.isDirectory() || stat.nlink <= 1 || (uid === 0 && stat.uid === from);
 }
 
 const REAL_OPS: FolderOps = {
@@ -147,6 +160,48 @@ export function agentUser({ status = '/proc/self/status', passwd = '/etc/passwd'
   const entry = existsSync(passwd) ? readFileSync(passwd, 'utf8').split('\n').find(line => line.startsWith('node:')) : undefined;
   const [, , uid, gid] = entry?.split(':') ?? [];
   return uid && gid && /^\d+$/.test(uid) && /^\d+$/.test(gid) ? { uid: Number(uid), gid: Number(gid) } : null;
+}
+
+/* SETGID and SETUID: what a root process needs to start a program as another user. */
+const SWITCH_CAPS = (1n << 6n) | (1n << 7n);
+
+type HomeOwner = { uid: number; gid: number; folder: boolean };
+const ownerOfPath = (path: string): HomeOwner | null => {
+  try {
+    const st = lstatSync(path);
+    return { uid: st.uid, gid: st.gid, folder: st.isDirectory() };
+  } catch {
+    return null;
+  }
+};
+
+export type LoginUser = { user: JobUser | null } | { refused: string };
+
+/* Who the install command's sign-in and first setup run the plan's program as, in the agents' home. The user the node
+   runs its agents as, where it may. docker exec can come without a power the running node has: such a root still never
+   writes their home as root, so it runs the program as the home's owner when it may switch user, and refuses else. A node
+   that is not root, or whose agents' home is root's or not there yet, runs it as itself, as its agents run. */
+export function loginUser(home: string, { status = '/proc/self/status', passwd = '/etc/passwd', ownerOf = ownerOfPath } = {}): LoginUser {
+  const agents = agentUser({ status, passwd });
+  if (agents) return { user: agents };
+  let text = '';
+  try {
+    text = readFileSync(status, 'utf8');
+  } catch {
+    return { user: null };
+  }
+  if (field(text, 'Uid') !== '0') return { user: null };
+  const owner = ownerOf(home);
+  if (!owner) return { user: null };
+  if (!owner.folder) return { refused: `${home} is not a folder, so the program has no home to run in here. Ask Operations to look at this machine's node.` };
+  if (owner.uid === 0) return { user: null };
+  const caps = field(text, 'CapEff');
+  if (caps && (BigInt(`0x${caps}`) & SWITCH_CAPS) === SWITCH_CAPS) return { user: { uid: owner.uid, gid: owner.gid } };
+  return {
+    refused:
+      `This runs as root without SETUID and SETGID, so it cannot start the program as user ${owner.uid}, who owns ${home}, and stops here instead of leaving the program's files there to root. ` +
+      "Give it SETUID and SETGID, as the install command gives the node's container, and run it again.",
+  };
 }
 
 /* A command line that runs as the agents' user, from a node that runs as root. */

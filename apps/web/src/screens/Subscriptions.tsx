@@ -1,5 +1,5 @@
 import { RouteUnavailable, unavailableFailure } from './RouteUnavailable';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { api, ApiFailure, isAway } from '../api';
 import { useStream } from '../live';
 import { doneOf, useHeldRows, useLoad } from '../ui/Loading';
@@ -14,21 +14,22 @@ import { usePlanCommands } from './use-plan-commands';
 import { commandForPlan, SubscriptionCommandBlocks, SubscriptionInstall } from './SubscriptionCommands';
 import { ConnectPanel } from '../ui/ConnectPanel';
 import { isKeyPlan, KeyForm } from '../ui/KeyForm';
-import { resetDurationAt, useNow } from '../ui/reset';
+import { useNow } from '../ui/reset';
 import { SignInPanel } from '../ui/SignInPanel';
-import { CardFrame, CardHead, Facts, MachineMark, NameWithSign, Part } from '../ui/Cards';
+import { Block, Blocks, CardTop, EmptyBlock, Halves, Rows, type Row } from '../ui/CardBlocks';
+import { CardFrame, NameWithSign } from '../ui/Cards';
+import { CardTabs, type CardTab } from '../ui/CardTabs';
 import { PayIcon, ProviderMark } from '../ui/icons';
 import { AgentsCell, agentAmounts, RunningNow } from '../ui/RunningNow';
-import { LimitCell, PlanLimitParts } from '../ui/PlanLimits';
+import { LimitCell, PlanHeadLimits } from '../ui/PlanLimits';
 import { providerFilter, type FilterGroup } from '../ui/TableTools';
 import { HeldTable, SortTable, type TableColumn } from '../ui/SortTable';
 import type { TableSearch } from '../ui/TableTools';
 import { ApiForm } from '../ui/ApiForm';
-import { TokenCount, TokenGauges } from '../ui/Tokens';
+import { TokenCount, UsagePanel } from '../ui/Tokens';
 import { Edge } from '../ui/Edge';
 import { LoadFailure } from '../ui/LoadFailure';
-import { clock, limitStateNow, planStateOnMachine, shortName, stateOf, subName, TERMINAL_SIGNIN, windowName, windowUsage } from '../ui/subscription';
-import { keepUnits } from '../ui/units';
+import { shortName, stateOf, subName, TERMINAL_SIGNIN, windowName, windowUsage } from '../ui/subscription';
 import { replaceSubscription } from './subscription-list';
 import { sayIf } from '@hornhoof/protocol';
 export { clock } from '../ui/subscription';
@@ -42,16 +43,16 @@ type Signing = { subId: string; nodeId: string; hostname: string };
 
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
-/* Where a personal plan's sign-in works: on any of its owner's machines once signed in from Hornhoof (Codex on one of
-   them at a time), else only on the machines it was signed in on by hand. */
-function signinLine(t: Messages, language: Language, s: SubView): string | null {
+/* Where a personal plan's sign-in works: on all of its owner's machines once signed in from Hornhoof (Codex on one of
+   them at a time), else only on the machines it was signed in on by hand; nothing while none is signed in. */
+function signinWords(t: Messages, language: Language, s: SubView): ReactNode {
   if (s.kind !== 'personal') return null;
   if (s.signedInOnce) {
-    if (s.provider === 'codex' && s.leaseMachine) return t.subs.leaseOn(s.leaseMachine);
-    return keepUnits(t.subs.signedInOnce(s.owner.name, s.machines.filter(m => m.online).length));
+    const leased = s.provider === 'codex' && s.leaseMachine ? t.subs.leaseOn(s.leaseMachine) : null;
+    return <span className="cb-stack"><span>{t.subs.signInAll}</span>{leased && <span className="muted">{leased}</span>}</span>;
   }
   const ready = s.machines.filter(m => m.status === 'ready').map(m => m.hostname);
-  return ready.length ? t.subs.signedInOn(new Intl.ListFormat(language, { type: 'conjunction' }).format(ready)) : null;
+  return ready.length ? <span>{t.subs.signedInOn(new Intl.ListFormat(language, { type: 'conjunction' }).format(ready))}</span> : null;
 }
 
 /* The tier the plan's machines say they run on. A Claude plan signed in from Hornhoof holds a sign-in for a year that does
@@ -109,10 +110,11 @@ function TokensCell({ sub: s }: { sub: SubView }) {
    as a bdi dir="ltr" does on a page: a narrow table shows the name from an attribute, where no element can stand. */
 const ltrPiece = (text: string) => `\u2066${text}\u2069`;
 
-/* A limit's column. An API has no plan limits: it says so once across both limit columns, under the name of both. */
+/* A limit's column. Its cell, as that of the tokens, may have nothing to say: an entry then leaves its name out too
+   (k-opt, theme.css). An API has no plan limits: it says so once across both limit columns, under the name of both. */
 function limitColumn(t: Messages, now: number, key: string): TableColumn<SubView> {
   const span = key === 'five_hour' ? (s: SubView) => (s.kind === 'api_key' ? { columns: 2, label: t.subs.limits } : null) : undefined;
-  return { key, label: ltrPiece(windowName(t, key)), direction: -1, value: s => windowUsage(s, key), cell: s => <LimitCell sub={s} name={key} now={now} />, span };
+  return { key, label: ltrPiece(windowName(t, key)), direction: -1, value: s => windowUsage(s, key, now), className: 'k-opt', cell: s => <LimitCell sub={s} name={key} now={now} />, span };
 }
 
 function subscriptionColumns(t: Messages, now: number): TableColumn<SubView>[] {
@@ -123,7 +125,7 @@ function subscriptionColumns(t: Messages, now: number): TableColumn<SubView>[] {
     { key: 'serves', label: t.tables.serves, direction: 1, value: s => [s.place.kind === 'company' ? 0 : 1, s.place.name], cell: s => s.place.kind === 'company' ? t.people.wholeCompany : s.place.name },
     { key: 'machines', label: t.subs.columns.machine, direction: -1, value: s => s.kind === 'api_key' ? null : s.machines.length, cell: s => <MachinesCell sub={s} /> },
     ...['five_hour', 'seven_day'].map(key => limitColumn(t, now, key)),
-    { key: 'tokens', label: t.subs.tokensColumn, direction: -1, value: s => s.tokens?.month.total ?? null, cell: s => <TokensCell sub={s} /> },
+    { key: 'tokens', label: t.subs.tokensColumn, direction: -1, value: s => s.tokens?.month.total ?? null, className: 'k-opt', cell: s => <TokensCell sub={s} /> },
     { key: 'agents', label: t.tables.agents, direction: -1, value: s => agentAmounts(s.agents ?? []), cell: s => <AgentsCell agents={s.agents ?? []} /> },
   ];
 }
@@ -140,14 +142,6 @@ function MachinesCell({ sub: s }: { sub: SubView }) {
   })}</ul>;
 }
 
-function PlanMachines({ sub: s, now }: { sub: SubView; now: number }) {
-  const t = useT();
-  const { language } = useLanguage();
-  if (s.kind === 'api_key') return <ul className="plist"><li><MachineMark /><span className="nm"><b>{t.subs.builtin}</b><small>{t.cards.builtinSmall}</small></span></li></ul>;
-  const line = signinLine(t, language, s);
-  return <>{s.machines.length ? <ul className="plist" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => <li key={m.id}><MachineMark /><span className="nm"><b>{m.hostname}</b><small>{s.owner.name}, {planStateOnMachine(t, language, m, s.limits, now, s.limitsUpdatedAt)}</small></span></li>)}</ul> : <p className="part-note" dir="auto">{t.subs.noMachine}</p>}{line && <p className="part-note" dir="auto">{line}</p>}</>;
-}
-
 function hostContactLine(t: Messages, language: Language, machines: SubView['machines']): string {
   const connected = machines.find(m => m.hostOnline);
   if (connected) return t.cards.notes.hostConnected(connected.hostname);
@@ -158,19 +152,6 @@ function hostContactLine(t: Messages, language: Language, machines: SubView['mac
   }
   if (host?.hostOnline === false) return t.cards.notes.hostContactUnknown(host.hostname);
   return t.cards.notes.offline(host?.hostname ?? '');
-}
-
-/* What the head of the card says under the state: until when a plan at its limit waits, or where an offline plan waits.
-   Only a reading still current stops a plan. */
-function stateLine(t: Messages, language: Language, s: SubView, now: number): string | null {
-  const state = stateOf(s);
-  if (state === 'offline') return hostContactLine(t, language, s.machines);
-  if (state !== 'ready' || s.kind !== 'personal') return null;
-  const limit = limitStateNow(s, s.limits, now);
-  if (!limit.reached) return null;
-  const at = clock(language, limit.resetsAt);
-  const duration = resetDurationAt(t, limit.resetsAt, now);
-  return at && duration ? t.cards.notes.limit(at, duration) : t.cards.notes.limitUnknown;
 }
 
 /* What keeps a plan that is not ready from working, and where: it waits for its machine, for the first setup of its
@@ -188,18 +169,6 @@ function setupWords(t: Messages, s: SubView): string {
   const there = waiting.find(m => m.online) ?? waiting[0];
   if (!there?.online) return t.cards.notes.setupOffline(there?.hostname ?? '');
   return t.cards.notes.setup(there.hostname, s.owner.name, PROGRAM_NAMES[s.provider]);
-}
-
-function PlanAccount({ sub: s }: { sub: SubView }) {
-  const t = useT();
-  const tier = tierLine(t, s);
-  const email = accountEmail(s);
-  const differ = differLine(t, s);
-  return <Part title={s.kind === 'api_key' ? t.cards.ownerKey : t.cards.ownerAccount}><Facts items={[
-    [t.tables.owner, s.owner.name],
-    s.kind === 'api_key' ? [t.cards.key, t.cards.keyEnds(s.last4 ?? '')] : [t.cards.account, <>{tier && <span>{tier}</span>}{email && <small>{email}</small>}{differ && <small className="signin-line warn">{differ}</small>}{!tier && !email && !differ && PROVIDER_NAMES[s.provider]}</>],
-    [t.tables.serves, s.place.kind === 'company' ? t.people.wholeCompany : s.place.name],
-  ]} /></Part>;
 }
 
 function subscriptionFilters(t: Messages, subs: SubView[]): FilterGroup<SubView>[] {
@@ -284,6 +253,9 @@ type PlanControls = {
   remove: (sub: SubView) => unknown;
   endSignIn: (signing: Signing, error: string | null) => void;
   stopSignIn: (signing: Signing) => unknown;
+  /* The tab its card shows, and the way to show another. */
+  tab: PlanTab | undefined;
+  openTab: (id: string, tab: PlanTab) => void;
   /* A plan's connection after its sign-in code that failed or takes too long: try it again, or stop it. */
   retryConnection: (sub: SubView) => unknown;
   cancelConnection: (sub: SubView) => unknown;
@@ -292,11 +264,9 @@ type PlanControls = {
 
 type PlanProps = { sub: SubView; me: Me; controls: PlanControls };
 
-/* The turn limit as a row of the settings' grid: its name, then its field with Save beside it and what is wrong with it under
-   both. */
-function PlanTurnLimit({ value, save }: { value: number; save(limit: number): Promise<boolean> }) {
+/* The turn limit's field with Save beside it, and what is wrong with it under both. */
+function PlanTurnLimit({ id, value, save }: { id: string; value: number; save(limit: number): Promise<boolean> }) {
   const t = useT();
-  const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -317,62 +287,64 @@ function PlanTurnLimit({ value, save }: { value: number; save(limit: number): Pr
       setSaving(false);
     }
   }
-  return <>
-    <dt><label htmlFor={id}>{t.subs.turnLimit}</label></dt>
-    <dd>
-      <form className="field plan-limit" noValidate onSubmit={event => void submit(event)} aria-busy={saving}>
-        <input id={id} ref={field} type="number" min={1} max={5} step={1} value={draft ?? String(value)} disabled={saving}
-          aria-describedby={invalid ? `${id}-note` : undefined} aria-invalid={invalid || undefined}
-          onChange={event => { setDraft(event.target.value); setInvalid(false); }} />
-        <button type="submit" className="btn ghost" disabled={saving || draft === null}>{saving ? t.common.saving : t.common.save}</button>
-        {invalid && <span id={`${id}-note`} className="bad" dir="auto">{t.subs.turnLimitProblem}</span>}
-      </form>
-    </dd>
-  </>;
+  return (
+    <form className="field plan-limit" noValidate onSubmit={event => void submit(event)} aria-busy={saving}>
+      <input id={id} ref={field} type="number" min={1} max={5} step={1} value={draft ?? String(value)} disabled={saving}
+        aria-describedby={invalid ? `${id}-note` : undefined} aria-invalid={invalid || undefined}
+        onChange={event => { setDraft(event.target.value); setInvalid(false); }} />
+      <button type="submit" className="act" disabled={saving || draft === null}>{saving ? t.common.saving : t.common.save}</button>
+      {invalid && <span id={`${id}-note`} className="bad" dir="auto">{t.subs.turnLimitProblem}</span>}
+    </form>
+  );
 }
 
-/* What a plan may run on each machine and how much of its usage budget tasks may spend, in the label and value grid of the
-   card's facts: each name in its column, its field beside it. */
-function PlanSettings({ sub: s, me, controls, showBudget }: PlanProps & { showBudget: boolean }) {
+/* Company scope changes an API connection's name, models and place, and so does a person who runs the department it serves. */
+const changesApi = (s: SubView, me: Me) => s.kind === 'api_key' && (me.person.scopeKind === 'company' || s.canChange === true);
+
+/* Who may set what a plan's tasks may use and which plans take them over: its owner and company scope. */
+const owns = (s: SubView, me: Me) => s.owner.id === me.person.id || me.person.scopeKind === 'company';
+
+/* How much of a personal plan's usage budget tasks may spend. */
+function shareRow(t: Messages, id: string, { sub: s, me, controls }: PlanProps): Row {
+  if (!owns(s, me)) return ['share', t.subs.share, s.budget === null ? t.subs.shareAll : `${s.budget}%`];
+  return ['share', <label htmlFor={id}>{t.subs.share}</label>, (
+    <span className="cb-select">
+      <select id={id} aria-label={t.subs.shareLabel(subName(t, s))} value={s.budget === null ? '' : String(s.budget)} onChange={e => controls.setBudget(s, e.target.value ? Number(e.target.value) : null)}>
+        <option value="">{t.subs.shareAll}</option>
+        {SHARES.map(n => <option key={n} value={String(n)}>{`${n}%`}</option>)}
+      </select>
+    </span>
+  )];
+}
+
+/* How many turns the plan runs at once on each machine. */
+function turnsRow(t: Messages, id: string, { sub: s, me, controls }: PlanProps): Row {
+  if (!owns(s, me) && !changesApi(s, me)) return ['turns', t.subs.turnLimit, s.turnLimit ?? 4];
+  return ['turns', <label htmlFor={id}>{t.subs.turnLimit}</label>, <PlanTurnLimit key={s.id} id={id} value={s.turnLimit ?? 4} save={limit => controls.setTurnLimit(s, limit)} />];
+}
+
+/* The Tasks block: what tasks may spend of a personal plan that works beside how many turns it runs, on one line where
+   both fit; a plan that does not work sets its turns alone. */
+function TasksBlock(props: PlanProps) {
   const t = useT();
-  const heading = useId();
-  const field = useId();
-  const editable = s.owner.id === me.person.id || me.person.scopeKind === 'company';
+  const share = useId();
+  const turns = useId();
+  const limit = turnsRow(t, turns, props);
   return (
-    <section className="plan-settings" aria-labelledby={heading}>
-      <h4 id={heading}>{t.tables.settings}</h4>
-      <dl className="facts plan-facts">
-        {showBudget && (editable ? <>
-          <dt><label htmlFor={field}>{t.subs.share}</label></dt>
-          <dd>
-            <span className="select-wrap">
-              <select id={field} className="sel" aria-label={t.subs.shareLabel(subName(t, s))} value={s.budget === null ? '' : String(s.budget)} onChange={e => controls.setBudget(s, e.target.value ? Number(e.target.value) : null)}>
-                <option value="">{t.subs.shareAll}</option>
-                {SHARES.map(n => <option key={n} value={String(n)}>{`${n}%`}</option>)}
-              </select>
-            </span>
-          </dd>
-        </> : <>
-          <dt>{t.subs.share}</dt>
-          <dd>{s.budget === null ? t.subs.shareAll : `${s.budget}%`}</dd>
-        </>)}
-        {editable || changesApi(s, me)
-          ? <PlanTurnLimit key={s.id} value={s.turnLimit ?? 4} save={limit => controls.setTurnLimit(s, limit)} />
-          : <><dt>{t.subs.turnLimit}</dt><dd>{s.turnLimit ?? 4}</dd></>}
-      </dl>
-    </section>
+    <Block wide title={t.shell.tabs.tasks}>
+      {props.sub.kind === 'personal' && works(props.sub, props.controls.note)
+        ? <Halves><Rows rows={[shareRow(t, share, props)]} /><Rows rows={[limit]} /></Halves>
+        : <Rows rows={[limit]} />}
+    </Block>
   );
 }
 
 /* One action of a plan: its words, its name that says which plan, and whether it is busy now, as a test that runs. */
 type Action = { key: string; text: string; label: string; run: () => unknown; busy?: boolean };
 
-function testActions(t: Messages, { sub: s, me, controls: c }: PlanProps): Action[] {
-  const name = subName(t, s);
-  return [
-    ...(s.online ? [{ key: 'test', text: t.subs.runTest, label: t.subs.runTestLabel(name), run: () => c.runTest(s), busy: c.test?.phase === 'running' }] : []),
-    ...(me.person.scopeKind === 'company' && s.place.kind === 'company' && !s.isOrchestrator ? [{ key: 'orchestrator', text: t.subs.useForOrchestrator, label: t.subs.useForOrchestratorLabel(name), run: () => c.makeOrchestrator(s) }] : []),
-  ];
+/* A test of a plan that works, while one of its machines is on the line. */
+function testAction(t: Messages, { sub: s, controls: c }: PlanProps): Action | null {
+  return s.online && works(s, c.note) ? { key: 'test', text: t.subs.runTest, label: t.subs.runTestLabel(subName(t, s)), run: () => c.runTest(s), busy: c.test?.phase === 'running' } : null;
 }
 
 function signInAction(t: Messages, { sub: s, me, controls: c }: PlanProps): Action | null {
@@ -387,81 +359,104 @@ function keyAction(t: Messages, { sub: s, me, controls: c }: PlanProps): Action 
   return { key: 'key', text: t.subs.pasteKey, label: t.subs.pasteKeyLabel(subName(t, s)), run: () => c.setKeyFor(s.id) };
 }
 
-/* Company scope changes an API connection's name, models and place, and so does a person who runs the department it serves. */
-const changesApi = (s: SubView, me: Me) => s.kind === 'api_key' && (me.person.scopeKind === 'company' || s.canChange === true);
-
 function editAction(t: Messages, { sub: s, me, controls: c }: PlanProps): Action | null {
-  if (!changesApi(s, me) || c.editing) return null;
+  if (!changesApi(s, me) || c.editing || !works(s, c.note)) return null;
   return { key: 'edit', text: t.subs.editApi, label: t.subs.editApiLabel(subName(t, s)), run: () => c.setEditFor(s.id) };
 }
+
+const those = (...actions: (Action | null)[]): Action[] => actions.filter((a): a is Action => a !== null);
 
 /* A busy action keeps its focus and its place, and does nothing until it is done. */
 function ActionButton({ action: a, className }: { action: Action; className: string }) {
   return <button className={className} type="button" aria-label={a.label} aria-disabled={a.busy || undefined} onClick={() => { if (!a.busy) a.run(); }}>{a.text}</button>;
 }
 
-const removable = (s: SubView, me: Me) => s.owner.id === me.person.id || me.person.scopeKind === 'company' || changesApi(s, me);
+const removable = (s: SubView, me: Me) => owns(s, me) || changesApi(s, me);
 
-function RemoveButtons({ sub: s, me, controls: c }: PlanProps) {
-  const t = useT();
-  return removable(s, me) ? <button className="act danger" type="button" aria-label={t.subs.removeLabel(subName(t, s))} onClick={() => c.setConfirm(s.id)}>{t.subs.remove}</button> : null;
-}
-
-/* Whether a foot's buttons stand in one row with each label on one line, measured as the foot is laid out: each button
-   is as wide as its words on one line while the foot is measured, and back as it was before anything is drawn. */
-function useOneRow(foot: RefObject<HTMLDivElement | null>, actions: string): boolean {
-  const [one, setOne] = useState(true);
-  useLayoutEffect(() => {
-    const row = foot.current;
-    if (!row || typeof ResizeObserver === 'undefined') return;
-    const measure = () => {
-      row.classList.add('measuring');
-      const buttons = [...row.children].map(b => b.getBoundingClientRect().width + parseFloat(getComputedStyle(b).marginInlineStart));
-      const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
-      row.classList.remove('measuring');
-      setOne(buttons.reduce((sum, w) => sum + w, 0) + gap * (buttons.length - 1) <= row.clientWidth + 0.5);
-    };
-    const watch = new ResizeObserver(measure);
-    watch.observe(row);
-    void document.fonts?.ready.then(measure);
-    return () => watch.disconnect();
-  }, [foot, actions]);
-  return one;
-}
-
-/* The foot of a working plan's card: what its test says, then its actions on one end edge. The first of them is the one
-   filled button, Run a test when the plan can run one; Remove ends the foot, apart from the rest. While Remove asks, its
-   question stands in the foot's place, and Cancel gives the focus back to Remove. When they do not fit in one row with each
-   label whole, they stand in two matched columns, Remove in the end one. */
-function PlanFoot(props: PlanProps) {
-  const t = useT();
-  const { sub: s, me, controls: c } = props;
-  const actions = [...testActions(t, props), editAction(t, props), signInAction(t, props), keyAction(t, props)].filter((a): a is Action => a !== null);
-  const remove = removable(s, me);
-  const removeButton = useRef<HTMLButtonElement>(null);
+/* The question Remove asks, with the focus on its Cancel; once it is called off, the focus goes back to Remove. */
+function useRemoveQuestion(asking: boolean) {
+  const button = useRef<HTMLButtonElement>(null);
   const question = useRef<HTMLDivElement>(null);
-  const row = useRef<HTMLDivElement>(null);
-  const oneRow = useOneRow(row, `${actions.map(a => a.text).join(' ')} ${remove} ${c.asking}`);
-  /* In two columns Remove ends the second; it has a button beside it when an odd number of actions comes before it. */
-  const apart = actions.length > 0 && (oneRow || actions.length % 2 === 1);
   const asked = useRef(false);
   useEffect(() => {
-    if (c.asking) question.current?.querySelector<HTMLButtonElement>('button.ghost')?.focus();
-    else if (asked.current) removeButton.current?.focus();
-    asked.current = c.asking;
-  }, [c.asking]);
-  if (!actions.length && !remove && !c.test && !c.note) return null;
+    if (asking) question.current?.querySelector<HTMLButtonElement>('button.ghost')?.focus();
+    else if (asked.current) button.current?.focus();
+    asked.current = asking;
+  }, [asking]);
+  return { button, question };
+}
+
+/* The Orchestrator's row of a plan it does not run on, with the button that gives a ready plan to it. */
+function orchestratorRow(t: Messages, { sub: s, me, controls: c }: PlanProps): Row | null {
+  if (s.isOrchestrator) return null;
+  const may = me.person.scopeKind === 'company' && s.place.kind === 'company' && works(s, c.note);
+  return ['orchestrator', t.subs.orchestrator, <>
+    <span>{t.subs.orchestratorNotUsed}</span>
+    {may && <button className="act cb-end" type="button" aria-label={t.subs.useForOrchestratorLabel(subName(t, s))} onClick={() => c.makeOrchestrator(s)}>{t.subs.useForOrchestrator}</button>}
+  </>];
+}
+
+/* The account a personal plan is signed in with, its tier and address where known, and that its machines differ; for an
+   API connection, the end of its key. */
+function accountRow(t: Messages, s: SubView): Row {
+  if (s.kind === 'api_key') return ['account', t.cards.key, t.cards.keyEnds(s.last4 ?? '')];
+  const tier = tierLine(t, s);
+  const email = accountEmail(s);
+  const differ = differLine(t, s);
+  return ['account', t.cards.account, <>
+    {tier && <span>{tier}</span>}{email && <span className="muted">{email}</span>}{differ && <span className="signin-line warn">{differ}</span>}
+    {!tier && !email && !differ && <span>{PROVIDER_NAMES[s.provider]}</span>}
+  </>];
+}
+
+/* Where the plan is signed in, with the ways to sign it in again while it works; the block above the employees offers
+   them while it does not. */
+function signInRow(t: Messages, language: Language, props: PlanProps): Row | null {
+  /* A plan that waits for its sign-in says where only once it has one. */
+  const words = props.sub.status === 'ready' ? signinWords(t, language, props.sub) : null;
+  const actions = broken(props.sub) ? [] : those(signInAction(t, props), keyAction(t, props));
+  if (!words && !actions.length) return null;
+  return ['signin', t.subs.signInRow, <>
+    {words}
+    {actions.length > 0 && <span className="cb-end cb-acts">{actions.map(a => <ActionButton key={a.key} action={a} className="act" />)}</span>}
+  </>];
+}
+
+/* The buttons of the Account block's title: the plan's test, an API connection's edit, and removal; none where this
+   person may do none of them. */
+function accountActions(t: Messages, props: PlanProps, removeButton: RefObject<HTMLButtonElement | null>): ReactNode {
+  const { sub: s, me, controls: c } = props;
+  const test = testAction(t, props);
+  const edit = editAction(t, props);
+  const remove = removable(s, me);
+  if (!test && !edit && !remove) return undefined;
+  return <>
+    {test && <ActionButton action={test} className="btn" />}
+    {edit && <ActionButton action={edit} className="act" />}
+    {remove && <button ref={removeButton} className="act danger" type="button" aria-label={t.subs.removeLabel(subName(t, s))} onClick={() => c.setConfirm(s.id)}>{t.subs.remove}</button>}
+  </>;
+}
+
+/* The Account block: whose the plan is and how it is signed in, with its test, edit and removal in the title. What a test
+   or a sign-in pressed here says, and the question before a removal, stand under the rows. */
+function AccountBlock(props: PlanProps) {
+  const t = useT();
+  const { language } = useLanguage();
+  const { sub: s, controls: c } = props;
+  const { button, question } = useRemoveQuestion(c.asking);
   return (
-    <div className="plan-card-actions">
+    <Block title={t.cards.account} actions={accountActions(t, props, button)}>
+      <Rows rows={[
+        ['owner', t.tables.owner, s.owner.name],
+        accountRow(t, s),
+        signInRow(t, language, props),
+        ['serves', t.tables.serves, s.place.kind === 'company' ? t.subs.servesCompany : s.place.name],
+        orchestratorRow(t, props),
+      ]} />
       {c.test && <TestResult test={c.test} />}
-      <SignInNote note={c.note} />
-      {c.asking ? <div className="plan-ask" ref={question}><RemoveAsk sub={s} controls={c} /></div> : (actions.length > 0 || remove) && (
-        <div className={oneRow ? 'form-foot' : 'form-foot two-columns'} ref={row}>
-          {actions.map((a, i) => <ActionButton key={a.key} action={a} className={i === 0 ? 'btn' : 'btn ghost'} />)}
-          {remove && <button ref={removeButton} className={apart ? 'btn ghost danger plan-remove apart' : 'btn ghost danger plan-remove'} type="button" aria-label={t.subs.removeLabel(subName(t, s))} onClick={() => c.setConfirm(s.id)}>{t.subs.remove}</button>}
-        </div>
-      )}
-    </div>
+      {!broken(s) && <SignInNote note={c.note} />}
+      {c.asking && <div ref={question}><RemoveAsk sub={s} controls={c} /></div>}
+    </Block>
   );
 }
 
@@ -524,60 +519,136 @@ function RemoveAsk({ sub: s, controls: c }: Omit<PlanProps, 'me'>) {
   return c.asking ? <Ask text={s.kind === 'api_key' ? t.subs.removeKeyAsk(name) : t.subs.removeAsk(name)} yes={t.subs.yesRemove} onYes={() => c.remove(s)} onNo={() => c.setConfirm(null)} /> : null;
 }
 
-/* A plan works once it is ready. Until then, or while its sign-in has found nodes too old for it, all there is to show is
-   what is wrong and what to do: its card is one block. */
-const needsFix = (s: SubView, note: SignNote | null): boolean => s.status !== 'ready' || Boolean(note?.command);
+/* A plan works once it is ready and a machine of it is on the line. */
+const broken = (s: SubView): boolean => s.status !== 'ready' || !s.online;
 
-/* The card of a plan that does not work, in one block across it: what is wrong and where, or the nodes too old for its
-   sign-in with the command that updates them, then what to do about it and Remove. Its owner sees the steps to its work
-   with the one to take now, unless those nodes come first, and for a plan waiting for its machine the install command. */
+/* What a plan offers only while it is ready and its sign-in found no nodes too old for it, online or not: what tasks may
+   spend, its fallback plans, its test, the orchestrator, and an API connection's edit. */
+const works = (s: SubView, note: SignNote | null): boolean => s.status === 'ready' && !note?.command;
+
+/* Until it works, or while its sign-in has found nodes too old for it, its card says what to do above its employees. */
+const needsFix = (s: SubView, note: SignNote | null): boolean => broken(s) || Boolean(note?.command);
+
+/* Where an offline plan waits, then what keeps one that is not ready from working; the second gives way to the nodes too
+   old for its sign-in. */
+function fixLines(t: Messages, language: Language, s: SubView, old: boolean): string[] {
+  const where = stateOf(s) === 'offline' ? hostContactLine(t, language, s.machines) : null;
+  const why = old || s.status === 'ready' ? null : fixWords(t, s);
+  return [where, why].filter((line): line is string => line !== null);
+}
+
+/* What is wrong and where, or the nodes too old for its sign-in with the command that updates them, then what to do
+   about it. Its owner sees the steps to its work with the one to take now, unless those nodes come first, and for a plan
+   waiting for its machine the install command. */
 function PlanFix(props: PlanProps) {
   const t = useT();
+  const { language } = useLanguage();
   const { sub: s, me, controls: c } = props;
+  const old = Boolean(c.note?.command);
+  const title = old || s.status === 'needs_login' ? t.cards.signInTitle : t.subs.states[stateOf(s)];
+  const actions = those(signInAction(t, props), keyAction(t, props));
   return (
-    <section className="blk blk-fix">
-      {!c.note?.command && <p>{fixWords(t, s)}</p>}
+    <Block wide title={title} actions={actions.length ? actions.map((a, i) => <ActionButton key={a.key} action={a} className={i ? 'act' : 'btn'} />) : undefined}>
+      {fixLines(t, language, s, old).map(line => <p key={line} className="cb-line">{line}</p>)}
       <SubscriptionInstall sub={s} ownerId={me.person.id} command={c.command}
-        showSteps={!c.note?.command && !s.connecting && s.owner.id === me.person.id} signing={Boolean(c.signing)} onNew={() => c.newCommand(s)} />
+        showSteps={!old && !s.connecting && s.owner.id === me.person.id} signing={Boolean(c.signing)} onNew={() => c.newCommand(s)} />
       <SignInNote note={c.note} />
-      <div className="machine-actions">{[signInAction(t, props), keyAction(t, props)].map(a => a && <ActionButton key={a.key} action={a} className="act" />)}<RemoveButtons {...props} /></div>
-      <RemoveAsk sub={s} controls={c} />
-    </section>
+    </Block>
   );
 }
 
-/* The card of a plan that works: the plan and its limits, the agents on it, and its machines with what to do. */
-function PlanWorking({ sub: s, me, controls, now }: PlanProps & { now: number }) {
+type PlanTab = 'people' | 'usage' | 'machines' | 'settings';
+
+/* The tabs of a plan's card: the counts of its employees and machines, and a mark on the tabs that show why it does not
+   work. An API connection runs on the server's own node, which is no machine to count. */
+function planTabs(t: Messages, s: SubView, fix: boolean): CardTab<PlanTab>[] {
+  const words = t.cards.tabs;
+  const down = s.machines.some(m => !m.online || m.status !== 'ready');
+  return [
+    { key: 'people', name: words.employees, count: s.agents?.length ?? 0, mark: fix },
+    { key: 'usage', name: words.usage },
+    { key: 'machines', name: words.machines, mark: fix && down, ...(s.kind === 'api_key' ? {} : { count: s.machines.length }) },
+    { key: 'settings', name: t.tables.settings },
+  ];
+}
+
+/* The Employees tab: what to do while the plan does not work, then those who run on it. */
+function EmployeesPanel(props: PlanProps & { fix: boolean }) {
   const t = useT();
+  const { sub: s, me, fix } = props;
+  const agents = s.agents ?? [];
   return <>
-    <section className="blk blk-facts">
-      <h4>{t.cards.aboutPlan}</h4>
-      <PlanLimitParts sub={s} now={now} />
-      <Part title={t.subs.tokens.title}><TokenGauges sub={s} /></Part>
-      <PlanAccount sub={s} />
-    </section>
-    <RunningNow title={t.cards.agentsOn} label={t.cards.agentsOn} agents={s.agents ?? []} me={me} plan />
-    <section className="blk blk-side">
-      <h4>{t.cards.machinesOf}</h4>
-      <PlanMachines sub={s} now={now} />
-    </section>
-    <PlanSettings sub={s} me={me} controls={controls} showBudget={s.kind === 'personal'} />
-    <PlanFallbacks sub={s} plans={controls.plans} editable={s.owner.id === me.person.id || me.person.scopeKind === 'company' || changesApi(s, me)} onChange={list => controls.setFallbacks(s, list)} />
-    <PlanFoot sub={s} me={me} controls={controls} />
+    {fix && <div className="cb-lead"><Blocks><PlanFix {...props} /></Blocks></div>}
+    {agents.length ? <RunningNow agents={agents} me={me} /> : <EmptyBlock mark={<ProviderMark provider={s.provider} protocol={s.api?.protocol} />} title={t.cards.noAgents} hint={t.cards.noAgentsHint} />}
   </>;
 }
 
-function SubscriptionDetails({ sub: s, me, controls, now }: PlanProps & { now: number }) {
+type PlanMachine = SubView['machines'][number];
+
+/* A machine of the plan: whose the plan is, whether the machine is on the line, how the plan does there, and when it was
+   last heard from while it is not. */
+function MachineOfPlan({ sub: s, machine: m }: { sub: SubView; machine: PlanMachine }) {
   const t = useT();
   const { language } = useLanguage();
+  const online = m.online || m.hostOnline === true;
+  const state = m.online ? m.status : 'offline';
+  const heard = !online && m.hostLastSeenAt ? new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(m.hostLastSeenAt)) : null;
+  return (
+    <Block title={<bdi>{m.hostname}</bdi>}>
+      <Rows rows={[
+        ['owner', t.tables.owner, s.owner.name],
+        ['machine', t.tables.machine, <span className={`status ${online ? 'ready' : 'offline'}`}>{online ? t.machines.online : t.machines.noConnection}</span>],
+        ['plan', t.subs.columns.subscription, <span className={`status ${state}`}>{t.subs.states[state]}</span>],
+        heard !== null && ['contact', t.subs.lastContact, <bdi>{heard}</bdi>],
+      ]} />
+    </Block>
+  );
+}
+
+/* The Machines tab: a block for each machine of the plan. */
+function MachinesPanel({ sub: s }: { sub: SubView }) {
+  const t = useT();
+  if (s.kind === 'api_key') return <Blocks><Block wide title={t.subs.builtin}><p className="cb-note cb-row">{t.cards.builtinSmall}</p></Block></Blocks>;
+  if (!s.machines.length) return <Blocks><Block wide title={t.cards.tabs.machines}><p className="cb-note cb-row">{t.subs.noMachine}</p></Block></Blocks>;
+  return <Blocks>{s.machines.map(m => <MachineOfPlan key={m.id} sub={s} machine={m} />)}</Blocks>;
+}
+
+/* The head of a plan's card: its provider, name and how it is paid, its state, and at the end its limits. */
+function PlanTop({ sub: s, now }: { sub: SubView; now: number }) {
+  const t = useT();
+  return (
+    <CardTop mark={<ProviderMark provider={s.provider} protocol={s.api?.protocol} />} name={<NameWithSign name={shortName(t, s)} sign={<KindSign kind={s.kind} />} />}
+      under={s.isOrchestrator && t.subs.orchestrator} aside={<PlanHeadLimits sub={s} now={now} />}>
+      <SubscriptionStatus sub={s} />
+    </CardTop>
+  );
+}
+
+/* A plan's card (#2223): its head, then its tabs, one open at a time; its sign-in window and its forms stand under
+   them. */
+function SubscriptionDetails({ sub: s, me, controls, now }: PlanProps & { now: number }) {
+  const t = useT();
+  const fix = needsFix(s, controls.note);
+  const open = controls.tab ?? 'people';
+  const panels: Record<PlanTab, () => ReactNode> = {
+    people: () => <EmployeesPanel sub={s} me={me} controls={controls} fix={fix} />,
+    usage: () => <UsagePanel sub={s} />,
+    machines: () => <MachinesPanel sub={s} />,
+    settings: () => (
+      <Blocks>
+        <AccountBlock sub={s} me={me} controls={controls} />
+        {works(s, controls.note) && <PlanFallbacks sub={s} plans={controls.plans} editable={owns(s, me) || changesApi(s, me)} onChange={list => controls.setFallbacks(s, list)} />}
+        <TasksBlock sub={s} me={me} controls={controls} />
+      </Blocks>
+    ),
+  };
   return (
     <CardFrame label={`${subName(t, s)}, ${s.owner.name}`} accent={s.isOrchestrator}
-      head={<CardHead mark={<ProviderMark provider={s.provider} protocol={s.api?.protocol} />} name={shortName(t, s)} sign={<KindSign kind={s.kind} />} under={s.isOrchestrator && t.subs.orchestrator} state={<SubscriptionStatus sub={s} />} line={stateLine(t, language, s, now)} />}
+      head={<PlanTop sub={s} now={now} />}
       extra={<PlanExtra sub={s} controls={controls} now={now} />}>
-      {needsFix(s, controls.note) ? <>
-        <PlanFix sub={s} me={me} controls={controls} />
-        <PlanSettings sub={s} me={me} controls={controls} showBudget={false} />
-      </> : <PlanWorking sub={s} me={me} controls={controls} now={now} />}
+      <CardTabs label={t.cards.tabs.label(subName(t, s))} tabs={planTabs(t, s, fix)} open={open} onOpen={tab => controls.openTab(s.id, tab)} marked={t.cards.tabs.marked}>
+        {panels[open]()}
+      </CardTabs>
     </CardFrame>
   );
 }
@@ -633,6 +704,8 @@ export function Subscriptions({ me, onHome }: { me: Me; onHome?: () => void }) {
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [editFor, setEditFor] = useState<string | null>(null);
   const [connectingApi, setConnectingApi] = useState(false);
+  /* The tab each card shows, kept while the card is drawn again. */
+  const [tabs, setTabs] = useState<Record<string, PlanTab>>({});
   const live = useRef(true);
   const polls = useRef(new Map<ReturnType<typeof setTimeout>, () => void>());
   useEffect(() => {
@@ -796,6 +869,7 @@ export function Subscriptions({ me, onHome }: { me: Me; onHome?: () => void }) {
             signing: signing?.subId === s.id ? signing : null,
             note: signNote?.subId === s.id ? signNote : null,
             keying: keyFor === s.id,
+            tab: tabs[s.id], openTab: (id, tab) => setTabs(all => ({ ...all, [id]: tab })),
             editing: editFor === s.id, setEditFor,
             saved: subscription => { setEditFor(null); setSubs(list => replaceSubscription(list, subscription, 'update')); }, places,
             setBudget, setTurnLimit, setFallbacks, plans, runTest, makeOrchestrator, signIn, setKeyFor, newCommand, setConfirm, remove, endSignIn, stopSignIn, retryConnection, cancelConnection,

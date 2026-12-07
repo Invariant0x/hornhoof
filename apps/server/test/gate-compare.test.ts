@@ -9,6 +9,42 @@ const fixture = (files: { filename: string; previous_filename?: string; patch?: 
 const repo = { url: 'https://github.com/acme/shop.git', token: 'fixture-token-never-output' };
 afterEach(() => vi.unstubAllGlobals());
 
+describe('a text file of a commit', () => {
+  const { readRepoFile } = githubReaders();
+
+  it('reads it as the commit keeps it, without following redirects', async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response('{"version":"1.7.1"}'));
+    vi.stubGlobal('fetch', fetcher);
+    expect(await readRepoFile(repo, 'apps/web/package.json', sha)).toEqual({ text: '{"version":"1.7.1"}' });
+    expect(fetcher.mock.calls[0]![0]).toBe(`https://api.github.com/repos/acme/shop/contents/apps/web/package.json?ref=${sha}`);
+    expect(fetcher.mock.calls[0]![1]).toMatchObject({ redirect: 'manual', headers: { accept: 'application/vnd.github.raw+json' } });
+  });
+
+  it('asks nothing for a name that is no full commit id', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    expect(await readRepoFile(repo, 'package.json', 'main')).toEqual({ problem: 'The commit is not a full commit id.' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing of another host', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    expect(await readRepoFile({ ...repo, url: 'https://gitlab.com/acme/shop' }, 'package.json', sha)).toEqual({ problem: 'Only a repository on github.com can be read.' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('names the file GitHub did not give, with nothing of its answer', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(`no ${repo.token}`, { status: 404 })));
+    expect(await readRepoFile(repo, 'package.json', sha)).toEqual({ problem: `GitHub didn't give package.json of ${sha}.` });
+  });
+
+  it('says that GitHub refuses for its rate limit', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '2000000000' } })));
+    expect(await readRepoFile(repo, 'package.json', sha)).toEqual({ problem: expect.stringMatching(/limit/i) as unknown });
+  });
+});
+
 describe('trusted repository comparison', () => {
   it('reads actual changed paths and patches, pinned to the returned commits, without following redirects', async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(fixture())));

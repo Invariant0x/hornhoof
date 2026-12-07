@@ -7,6 +7,7 @@ import { enqueueTurn } from '../conversation/queue.js';
 import { ciAddress, repoAt } from '../departments/repository.js';
 import type { CiAt } from '../testruns/github-ci.js';
 import { ciLine, readCiOf } from './release-ci.js';
+import { recordPatchRelease } from './patch-releases.js';
 import { recordRelease } from './releases.js';
 import type { Task } from './state.js';
 
@@ -40,8 +41,11 @@ function nextOf(ci: CiAt, row: Row, now: number): Next {
   return lost ? { do: 'end', note: `no GitHub Actions run appeared on the commit within ${NO_RUN_MS / 60_000} minutes of starting it.` } : { do: 'wait' };
 }
 
+/* A request of a patch is on its release branch, of a turn released already; every other one is of an open turn's branch. */
+const ofPatch = (row: Row): boolean => row.branch.startsWith('release-');
+
 /* Whether the request has nothing to wait for: its turn was released, or its release task closed. */
-const moved = (task: Task | undefined, turn: typeof turns.$inferSelect | undefined): boolean => !task || !turn || turn.status !== 'open' || task.status === 'done' || task.status === 'cancelled';
+const moved = (row: Row, task: Task | undefined, turn: typeof turns.$inferSelect | undefined): boolean => !task || !turn || (turn.status !== 'open' && !ofPatch(row)) || task.status === 'done' || task.status === 'cancelled';
 
 /* One request that waits: recorded where its release was recorded meanwhile or CI is green; ended where CI came to nothing, or
    the turn or the task moved on; otherwise it waits on. */
@@ -53,7 +57,7 @@ async function settleOne(ctx: Ctx, row: Row): Promise<void> {
   }
   const [task] = await ctx.db.select().from(tasks).where(eq(tasks.id, row.taskId));
   const [turn] = await ctx.db.select().from(turns).where(eq(turns.id, row.turnId));
-  if (moved(task, turn)) {
+  if (moved(row, task, turn)) {
     await end(ctx, row, 'the turn was released, or the release task closed, before CI was green.', false);
     return;
   }
@@ -66,12 +70,13 @@ async function settleOne(ctx: Ctx, row: Row): Promise<void> {
 
 async function end(ctx: Ctx, row: Row, note: string, say = true): Promise<void> {
   if (!(await settle(ctx, row, { state: 'ended', note })).length || !say) return;
-  await tell(ctx, row, `CI on ${row.commit} ended with no release recorded: ${note} Hornhoof starts CI once for each commit: push a new commit to ${row.branch}, and record that one with release_turn.`);
+  await tell(ctx, row, `CI on ${row.commit} ended with no release recorded: ${note} Hornhoof starts CI once for each commit: push a new commit to ${row.branch}, and record that one with release_turn${ofPatch(row) ? ` and branch ${row.branch}` : ''}.`);
 }
 
 async function recordWaiting(ctx: Ctx, row: Row, task: Task): Promise<void> {
   try {
-    const view = await recordRelease(ctx, row.agentId, row.companyId, { task: task.number, commit: row.commit });
+    const input = { task: task.number, commit: row.commit };
+    const view = ofPatch(row) ? await recordPatchRelease(ctx, row.agentId, row.companyId, { ...input, branch: row.branch }) : await recordRelease(ctx, row.agentId, row.companyId, input);
     /* Its own read of CI may have seen no run where the round saw green: nothing is recorded, and the request waits on. */
     if (!('release' in view)) return;
     if (!(await settle(ctx, row, { state: 'recorded', releaseId: view.release })).length) return;
