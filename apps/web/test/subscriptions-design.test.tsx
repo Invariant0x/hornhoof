@@ -43,6 +43,19 @@ const openCard = async (text: string) => {
   fireEvent.click(within(row(text)).getByRole('button', { name: /^(Open the card of |Открыть карточку )/ }));
   return screen.findByRole('article', { name: text === 'Claude' ? /^Claude, / : new RegExp(text) });
 };
+/* A card opened on its Usage tab, where its tokens stand (#2223). */
+const openUsage = async (text: string) => {
+  const card = await openCard(text);
+  fireEvent.click(within(card).getByRole('tab', { name: /^(Usage|Расход)(, |$)/ }));
+  return card;
+};
+const region = (card: HTMLElement, name: string) => within(card).queryByRole('region', { name });
+/* The block of the tokens by period once its sums came. */
+const tokensCame = (card: HTMLElement, name: string) => waitFor(() => {
+  const found = region(card, name);
+  expect(found?.querySelector('.tk-sum')).toBeTruthy();
+  return found!;
+}, { timeout: 5000 });
 
 afterEach(() => {
   localStorage.clear();
@@ -221,47 +234,46 @@ describe('the search of the section', () => {
   });
 });
 
-describe('the Tokens part of an open card', () => {
+describe('the Usage tab of an open card', () => {
   const n = (language: string, value: number) => new Intl.NumberFormat(language).format(value);
 
   it.each([
     ['en', 'Input', 'Output', 'Cache', 'tokens', 'By model, 30 days', 'Default model'],
     ['ru', 'Ввод', 'Вывод', 'Кэш', 'токенов', 'По моделям за 30 дней', 'Модель по умолчанию'],
-  ])('in %s names in, out and cache as the reference does, gives each tile its whole count, and splits 30 days by model', async (language, input, output, cache, tokens, byModel, defaultModel) => {
+  ])('in %s names in, out and cache as the reference does, gives each period its whole count, and splits 30 days by model', async (language, input, output, cache, tokens, byModel, defaultModel) => {
     lists();
     show(language);
     await screen.findByRole('table');
-    const card = await openCard('WXYZ');
-    const part = await waitFor(() => {
-      const found = [...card.querySelectorAll('.blk-facts .part')].find(p => p.querySelector('.models'));
-      expect(found).toBeDefined();
-      return found as HTMLElement;
-    });
+    const card = await openUsage('WXYZ');
+    const words = language === 'en' ? en.subs.tokens : ru.subs.tokens;
+    const part = await tokensCame(card, words.title);
+    const sums = [...part.querySelectorAll('.tk-sum')];
+    expect(sums).toHaveLength(4);
     const today = periods(1_250_000).today;
-    const tile = within(part).getByRole('group', { name: new RegExp(`${n(language, today.total)} ${tokens}`) });
-    expect(tile).toHaveAttribute('title', `${n(language, today.total)} ${tokens}`);
-    expect(tile.textContent).toContain(`${input}\u00a0${n(language, today.input)}`);
-    expect(tile.textContent).toContain(`${output}\u00a0${n(language, today.output)}`);
-    expect(tile.textContent).toMatch(new RegExp(`${cache}\u00a0`));
-    expect(within(part).getAllByRole('group', { name: new RegExp(` ${tokens}$`) })).toHaveLength(4);
+    const whole = `${n(language, today.total)} ${tokens}`;
+    expect(sums[0]!.querySelector('b')).toHaveAttribute('title', whole);
+    /* A screen reader hears the whole count where a short one stands. */
+    expect(sums[0]!.querySelector('b > .sr')?.textContent).toBe(whole);
+    expect(sums[0]!.textContent).toContain(`${input}\u00a0${n(language, today.input)}`);
+    expect(sums[0]!.textContent).toContain(`${output}\u00a0${n(language, today.output)}`);
+    expect(sums[0]!.textContent).toMatch(new RegExp(`${cache}\u00a0`));
 
-    const models = part.querySelector('.models')!;
-    expect(models.textContent).toContain(byModel);
-    const rows = [...models.querySelectorAll('li')];
-    expect(rows.map(r => r.querySelector('.mname')!.textContent)).toEqual(['Llama 4 Maverick', 'qwen/qwen-3-coder', defaultModel]);
-    expect(rows[0]!.textContent).toContain(n(language, 19_687_500));
-    expect(rows[0]!.textContent).toContain(new Intl.NumberFormat(language, { style: 'percent' }).format(0.75));
-    expect(rows[0]!.querySelector<HTMLElement>('.bar i')!.style.inlineSize).toBe('75%');
-    expect(decl('.models .bar i', 'background')).toBe('var(--cyan-ink)');
+    const models = region(card, byModel)!;
+    expect([...models.querySelectorAll('.cb-rows > dt')].map(name => name.textContent)).toEqual(['Llama 4 Maverick', 'qwen/qwen-3-coder', defaultModel]);
+    const first = models.querySelector('.cb-rows > dd')!;
+    expect(first.textContent).toContain(n(language, 19_687_500));
+    expect(first.textContent).toContain(new Intl.NumberFormat(language, { style: 'percent' }).format(0.75));
+    expect(first.querySelector('.cb-bar > i')).toHaveAttribute('style', 'inline-size: 75%;');
+    expect(decl('.cb-bar > i', 'background')).toBe('var(--cyan)');
   });
 
-  it('shows no split by model, nor its frame, where no turn told its model', async () => {
+  it('shows no split by model, nor its block, where no turn told its model', async () => {
     lists();
     show();
     await screen.findByRole('table');
-    const card = await openCard('Claude');
-    await waitFor(() => expect(card.querySelectorAll('.blk-facts .gauge').length).toBeGreaterThan(0));
-    expect(card.querySelector('.models')).toBeNull();
+    const card = await openUsage('Claude');
+    await tokensCame(card, 'Tokens');
+    expect(region(card, en.subs.tokens.byModel)).toBeNull();
   });
 
   /* Design #1053: a page laid out right to left read a count unit first, «млн 25» for «25 млн», and a tile's name «дней 7».
@@ -272,49 +284,43 @@ describe('the Tokens part of an open card', () => {
     show(language);
     await screen.findByRole('table');
     const cell = row('WXYZ').querySelector(`td[data-label="${column}"]`)!;
-    const card = await openCard('WXYZ');
-    const part = await waitFor(() => {
-      const found = [...card.querySelectorAll('.blk-facts .part')].find(p => p.querySelector('.models'));
-      expect(found).toBeDefined();
-      return found as HTMLElement;
-    });
+    const card = await openUsage('WXYZ');
+    const words = language === 'en' ? en.subs.tokens : ru.subs.tokens;
+    const part = await tokensCame(card, words.title);
     const pieces = (el: Element) => [...el.querySelectorAll('bdi')].map(b => `${b.getAttribute('dir')} ${b.textContent}`);
     const counts = periods(1_250_000);
     expect(pieces(cell)).toEqual([`ltr ${tokenCount(language, ROUTER.tokens!.month.total)}`]);
-    const words = language === 'en' ? en.subs.tokens : ru.subs.tokens;
-    expect([...part.querySelectorAll('.g-l')].map(pieces)).toEqual((['today', 'week', 'month', 'all'] as const).map(p => [`ltr ${words[p].replace(/(\d) /, '$1\u00a0')}`]));
-    expect([...part.querySelectorAll('.g-f b')].map(pieces)).toEqual((['today', 'week', 'month', 'all'] as const).map(p => [`ltr ${tokenCount(language, counts[p].total)}`]));
-    const today = [...part.querySelectorAll('.gauge')][0]!;
-    const lines = [...today.querySelectorAll('.g-s > span')];
+    expect([...part.querySelectorAll('.cb-rows > dt')].map(pieces)).toEqual((['today', 'week', 'month', 'all'] as const).map(p => [`ltr ${words[p].replace(/(\d) /, '$1\u00a0')}`]));
+    expect([...part.querySelectorAll('.tk-sum > b')].map(pieces)).toEqual((['today', 'week', 'month', 'all'] as const).map(p => [`ltr ${tokenCount(language, counts[p].total)}`]));
+    const lines = [...part.querySelector('.tk-split')!.children];
     expect(lines.map(pieces)).toEqual([counts.today.input, counts.today.output, counts.today.cacheRead + counts.today.cacheWrite].map(c => [`ltr ${tokenCount(language, c)}`]));
     for (const line of lines) expect(line.lastChild?.nodeName, line.textContent!).toBe('BDI');
     const share = new Intl.NumberFormat(language, { style: 'percent' });
-    expect([...part.querySelectorAll('.models .dd')].map(pieces)).toEqual(MODELS.map(m => [`ltr ${n(language, m.total)}`, `ltr ${share.format(m.total / 26_250_000)}`]));
+    expect([...region(card, words.byModel)!.querySelectorAll('.tk-model')].map(pieces)).toEqual(MODELS.map(m => [`ltr ${n(language, m.total)}`, `ltr ${share.format(m.total / 26_250_000)}`]));
   });
 });
 
 /* Style book 1.5, section 4 (#1611): a plan whose list told no sums holds the room of its Tokens part while the card asks
    for them, with the ring and its words, and says that there were no turns only once the answer came. A failed ask says
    why, with Retry. */
-describe('the Tokens part while its tokens come', () => {
+describe('the Tokens block while its tokens come', () => {
   const route = `GET /api/subscriptions/${SUBS[0]!.id}/tokens?zone=${encodeURIComponent(zone)}`;
   const BARE = [{ ...SUBS[0]!, tokens: undefined }];
-  const tokensPart = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>('.blk-facts .part')].find(p => p.querySelector('.part-h')?.textContent === 'Tokens')!;
-
   it('holds the room with the ring and its words until the answer, never saying that there were no turns before it', async () => {
     let open: () => void = () => {};
     const opened = new Promise<void>(go => { open = go; });
     lists({ 'GET /api/subscriptions': [200, { subscriptions: BARE }], [route]: async () => { await opened; return [200, { tokens: periods(20), models: [] }]; } });
     show();
     await screen.findByRole('table');
-    const card = await openCard('Claude');
-    const part = await waitFor(() => tokensPart(card));
+    const card = await openUsage('Claude');
+    const part = region(card, 'Tokens')!;
     expect(part.querySelector('.load-hold')).toHaveAttribute('aria-busy', 'true');
     expect(within(part).getByText('Loading…')).toBeInTheDocument();
     expect(within(part).queryByText(en.subs.tokens.none)).toBeNull();
     open();
-    await waitFor(() => expect(part.querySelectorAll('.gauge')).toHaveLength(4), { timeout: 5000 });
-    expect(part.querySelector('.load-hold')).toBeNull();
+    const came = await tokensCame(card, 'Tokens');
+    expect(came.querySelectorAll('.tk-sum')).toHaveLength(4);
+    expect(came.querySelector('.load-hold')).toBeNull();
   });
 
   it('says why a failed ask failed, with Retry, which asks again', async () => {
@@ -322,12 +328,12 @@ describe('the Tokens part while its tokens come', () => {
     lists({ 'GET /api/subscriptions': [200, { subscriptions: BARE }], [route]: () => (fail ? [500, { error: { code: 'internal', message: 'No.' } }] : [200, { tokens: periods(20), models: [] }]) });
     show();
     await screen.findByRole('table');
-    const card = await openCard('Claude');
+    const card = await openUsage('Claude');
     const alert = await within(card).findByRole('alert');
     expect(alert).toHaveTextContent(en.load.failed.server);
     expect(within(card).queryByText(en.subs.tokens.none)).toBeNull();
     fail = false;
     await userEvent.click(within(alert).getByRole('button', { name: en.common.retry }));
-    await waitFor(() => expect(tokensPart(card).querySelectorAll('.gauge')).toHaveLength(4), { timeout: 5000 });
+    expect((await tokensCame(card, 'Tokens')).querySelectorAll('.tk-sum')).toHaveLength(4);
   });
 });

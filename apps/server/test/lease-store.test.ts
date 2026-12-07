@@ -53,6 +53,21 @@ describe('the lease the keeper holds in the database', () => {
     expect(await s.lease.renew(term, 'normal', FAR, false)).toBe(false);
   });
 
+  it('brings a lapsed lease of its own term back only when asked as one its keeper kept, and never a fenced one', async () => {
+    const s = await store();
+    const term = await s.lease.take('normal', FAR);
+    const kept = (of: typeof term) => s.lease.renew(of, 'normal', FAR, false, undefined, undefined, true);
+    expect(await s.writes()).toBe('committed');
+    const changes = () => s.db.update(companies).set({ name: 'Acme Two' }).then(() => 'committed', err => (isLeaseRefused(err) ? 'refused' : Promise.reject(err)));
+    await s.run.query(`UPDATE net_local.lease SET until = $1`, [PAST]);
+    /* While it is lapsed nothing commits, whatever its keeper holds in mind. */
+    expect([await changes(), await s.lease.renew(term, 'normal', FAR, false)]).toEqual(['refused', false]);
+    expect([await kept({ ...term, number: term.number + 1 }), await kept({ ...term, machine: 'machine-b' }), await changes()]).toEqual([false, false, 'refused']);
+    expect([await kept(term), await changes()]).toEqual([true, 'committed']);
+    await s.lease.fence();
+    expect([await kept(term), await changes(), (await s.leaseRow()).ended]).toEqual([false, 'refused', true]);
+  });
+
   it('fences: the lease ends at once and no write commits until a new term is taken', async () => {
     const s = await store();
     await s.lease.take('normal', FAR);

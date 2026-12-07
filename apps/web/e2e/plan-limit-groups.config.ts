@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The limits of a plan that keeps them by model group on its card (#1589), in all three engines, on prepared browser
    executables and a Vite server of this checkout; Chromium leaves the pictures for Design in its output folder. Workers
@@ -15,6 +16,7 @@ export default defineConfig({
   testMatch: 'plan-limit-groups.spec.ts',
   outputDir: 'results/plan-limit-groups',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',
   timeout: 0,

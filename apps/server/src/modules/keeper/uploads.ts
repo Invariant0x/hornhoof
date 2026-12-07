@@ -60,6 +60,20 @@ export type PeerUploads = { put(peer: Peer, id: string, body: Readable, length: 
 export type FailedUpload = { machine: string; why: UploadFail; since: string };
 
 
+/* The chunks as they come, counted, until more than max came: then the upload is refused as larger than it may be. */
+function capped(max: number, count: { size: number; tooLarge: boolean }): (chunks: AsyncIterable<Buffer>) => AsyncGenerator<Buffer> {
+  return async function* (chunks: AsyncIterable<Buffer>) {
+    for await (const chunk of chunks) {
+      count.size += chunk.length;
+      if (count.size > max) {
+        count.tooLarge = true;
+        throw new Error('the upload is larger than it may be');
+      }
+      yield chunk;
+    }
+  };
+}
+
 /* Takes what a machine held when it stopped holding the company's data: only from a machine the app says owes it, one
    at a time, up to the size the app allows and only whole, into a folder only the keeper and the updater read. Nothing
    of it is read here: the updater loads it, as data alone, into a database of its own, and the leader's merge reads
@@ -141,55 +155,54 @@ export class UploadTaker {
     if (!allowed) return { status: 403 };
     this.forget(all);
     const place = join(this.dir(), `${allowed.networkId}-${id}`);
-    /* Loaded already: the app says so to the machine within the minute. */
-    if (existsSync(`${place}.done`)) return { status: 201 };
-    /* Its load failed on this build: refused before a byte is read. */
-    const failed = this.failedHere(place);
-    if (failed) {
-      if (!this.said.has(place)) this.opts.log(`The upload of machine ${allowed.machine} is not taken again, as its load failed on this build: ${failed.line}`);
-      this.said.add(place);
-      return { status: 422, why: failed.why };
-    }
+    const settled = this.settled(allowed, place);
+    if (settled) return settled;
     if (length === null) return { status: 400 };
     if (length > allowed.max) return { status: 413 };
     /* One at a time, until the updater took the load's request away. */
     if (this.taking || existsSync(join(this.opts.controlDir, LOAD_FILE))) return { status: 409 };
     /* Taken before the first byte is read, so a second machine never writes beside the first. */
     this.taking = true;
+    return this.take(allowed, id, place, body, length);
+  }
+
+  /* Loaded already: the app says so to the machine within the minute. Its load failed on this build: refused before a
+     byte is read. Neither: null. */
+  private settled(allowed: UploadAllowed, place: string): UploadAnswer | null {
+    if (existsSync(`${place}.done`)) return { status: 201 };
+    const failed = this.failedHere(place);
+    if (!failed) return null;
+    if (!this.said.has(place)) this.opts.log(`The upload of machine ${allowed.machine} is not taken again, as its load failed on this build: ${failed.line}`);
+    this.said.add(place);
+    return { status: 422, why: failed.why };
+  }
+
+  /* The upload written whole beside where it goes, then moved there, and the updater asked to load it. */
+  private async take(allowed: UploadAllowed, id: string, place: string, body: Readable, length: number): Promise<UploadAnswer> {
     const file = `${place}${PACKED}`;
     const part = `${file}.part`;
-    let size = 0;
-    let tooLarge = false;
+    const count = { size: 0, tooLarge: false };
     try {
       mkdirSync(this.dir(), { recursive: true, mode: 0o700 });
       rmSync(`${place}${FAILED}`, { force: true });
       rmSync(`${place}${TAKEN}`, { force: true });
-      await pipeline(
-        body,
-        async function* (chunks: AsyncIterable<Buffer>) {
-          for await (const chunk of chunks) {
-            size += chunk.length;
-            if (size > allowed.max) {
-              tooLarge = true;
-              throw new Error('the upload is larger than it may be');
-            }
-            yield chunk;
-          }
-        },
-        createWriteStream(part, { mode: 0o600 }),
-      );
+      await pipeline(body, capped(allowed.max, count), createWriteStream(part, { mode: 0o600 }));
       /* A peer that left in the middle ends the stream as one that sent everything does. */
-      if (size !== length) throw new Error('the upload was cut');
+      if (count.size !== length) throw new Error('the upload was cut');
       renameSync(part, file);
       writePrivately(`${place}${TAKEN}`, this.opts.build);
-      const database = `hornhoof_upload_${allowed.networkId.slice(0, 16).toLowerCase()}_${stampOf(this.opts.now?.() ?? new Date())}`;
-      writePrivately(join(this.opts.controlDir, LOAD_FILE), JSON.stringify({ id, machine: allowed.machine, file, database, unpackMax: allowed.unpackMax }));
+      this.askLoad(allowed, id, file);
       return { status: 201 };
     } catch {
       rmSync(part, { force: true });
-      return { status: tooLarge ? 413 : 400 };
+      return { status: count.tooLarge ? 413 : 400 };
     } finally {
       this.taking = false;
     }
+  }
+
+  private askLoad(allowed: UploadAllowed, id: string, file: string): void {
+    const database = `hornhoof_upload_${allowed.networkId.slice(0, 16).toLowerCase()}_${stampOf(this.opts.now?.() ?? new Date())}`;
+    writePrivately(join(this.opts.controlDir, LOAD_FILE), JSON.stringify({ id, machine: allowed.machine, file, database, unpackMax: allowed.unpackMax }));
   }
 }

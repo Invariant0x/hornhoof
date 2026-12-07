@@ -211,8 +211,7 @@ export class Leaving {
   /* The same upload is offered until the leader's view says it has it: a leader that took it and could not load it
      says so until another build of it takes it again, and one that loaded it answers so and takes nothing twice. */
   private async offer(id: string): Promise<void> {
-    const last = this.offered?.id === id ? this.offered : null;
-    if (last && this.clock() - last.at < (last.status === 201 || last.status === 422 ? (this.opts.againMs ?? RETRY_UPLOAD_MS) : (this.opts.retryMs ?? UPLOAD_AGAIN_MS))) return;
+    if (this.offeredLately(id)) return;
     const file = join(this.uploads(), `${id}${PACKED}`);
     let status: number | null = null;
     try {
@@ -221,13 +220,26 @@ export class Leaving {
       /* The leader took it before and could not load it on the build it runs: it stays here, for a build that can. */
       const why = status === 422 ? await this.refusedWhy(id, answer.body) : null;
       answer.body?.destroy();
-      if (status === 201) this.sayOnce(`taken ${id}`, 'The company server took what this machine held.');
-      else if (why) this.sayOnce(`unloaded ${id} ${why}`, `The company server could not load what this machine held: ${UNLOADED[why]}. The upload stays here, and is offered again until a build of the company server loads it.`);
-      else this.sayOnce(`refused ${id} ${status}`, `The company server did not take what this machine holds yet (${status}). It is offered again each minute.`);
+      this.sayAnswer(id, status, why);
     } catch (err) {
       this.sayOnce(`put ${id}`, `Could not send what this machine holds to the company server: ${reasonOf(err)}. It is sent again each minute.`);
     }
     this.offered = { id, at: this.clock(), status };
+  }
+
+  /* Offered a moment ago: again a minute after a leader that was busy or out of reach, and only much later after one
+     that took it, or could not load it. */
+  private offeredLately(id: string): boolean {
+    const last = this.offered?.id === id ? this.offered : null;
+    if (!last) return false;
+    const waitMs = last.status === 201 || last.status === 422 ? (this.opts.againMs ?? RETRY_UPLOAD_MS) : (this.opts.retryMs ?? UPLOAD_AGAIN_MS);
+    return this.clock() - last.at < waitMs;
+  }
+
+  private sayAnswer(id: string, status: number, why: UploadFail | null): void {
+    if (status === 201) this.sayOnce(`taken ${id}`, 'The company server took what this machine held.');
+    else if (why) this.sayOnce(`unloaded ${id} ${why}`, `The company server could not load what this machine held: ${UNLOADED[why]}. The upload stays here, and is offered again until a build of the company server loads it.`);
+    else this.sayOnce(`refused ${id} ${status}`, `The company server did not take what this machine holds yet (${status}). It is offered again each minute.`);
   }
 
   /* Why the leader could not load the upload, kept when it was for its schema. */

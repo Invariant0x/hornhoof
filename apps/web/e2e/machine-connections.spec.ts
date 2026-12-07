@@ -63,8 +63,8 @@ async function openCard(page: Page, language: 'en' | 'ru', theme: 'light' | 'dar
 }
 
 const TEXT = {
-  en: { heading: 'Connection to the server', summary: '5 drops in the last 24 hours, 40 s on average. Most often: the network cut the connection.', health: 'Offline now', away: 'Still offline', saw: /The machine saw: ENOTFOUND, 4 tries to connect/, details: 'Show technical details', more: 'Show all 6', fewer: 'Show fewer', none: 'No drops so far.' },
-  ru: { heading: 'Связь с сервером', summary: 'За сутки 5 обрывов, в среднем 40 с. Чаще всего: сеть оборвала соединение.', health: 'Сейчас нет связи', away: 'Связи пока нет', saw: /Машина видела: ENOTFOUND, попыток подключиться: 4/, details: 'Показать технические подробности', more: 'Показать все: 6', fewer: 'Показать меньше', none: 'Обрывов пока не было.' },
+  en: { heading: 'Connection', summary: '5 drops in the last 24 hours, 40 s on average. Most often: the network cut the connection.', health: 'Offline now', away: 'Still offline', saw: /The machine saw: ENOTFOUND, 4 tries to connect/, details: 'Show technical details', more: 'Show all 6', fewer: 'Show fewer', none: 'No drops so far.' },
+  ru: { heading: 'Связь', summary: 'За сутки 5 обрывов, в среднем 40 с. Чаще всего: сеть оборвала соединение.', health: 'Сейчас нет связи', away: 'Связи пока нет', saw: /Машина видела: ENOTFOUND, попыток подключиться: 4/, details: 'Показать технические подробности', more: 'Показать все: 6', fewer: 'Показать меньше', none: 'Обрывов пока не было.' },
 };
 
 for (const language of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [1440, 375]) {
@@ -79,7 +79,7 @@ for (const language of ['en', 'ru'] as const) for (const theme of ['light', 'dar
 
     await expect(card.getByRole('heading', { name: text.heading })).toBeVisible();
     await expect(card.getByText(text.summary)).toBeVisible();
-    await expect(card.locator('.mc-sum .status')).toHaveText(text.health);
+    await expect(card.locator('.cb-title .status')).toHaveText(text.health);
     await expect(card.getByText(text.away)).toBeVisible();
     /* What the machine itself saw waits behind its button (#1027). */
     await expect(card.getByText(text.saw)).toHaveCount(0);
@@ -92,7 +92,7 @@ for (const language of ['en', 'ru'] as const) for (const theme of ['light', 'dar
     for (const line of await page.locator('.mc-drops > li').all()) {
       expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
-    await page.locator('.blk-link').scrollIntoViewIfNeeded();
+    await page.locator('.cb-blocks > .cb-block').scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`card-${language}-${theme}-${width}.png`) });
 
     const more = card.getByRole('button', { name: text.more });
@@ -101,7 +101,7 @@ for (const language of ['en', 'ru'] as const) for (const theme of ['light', 'dar
     await page.keyboard.press('Enter');
     await expect(page.locator('.mc-drops > li')).toHaveCount(6);
     await expect(card.getByRole('button', { name: text.fewer })).toHaveAttribute('aria-expanded', 'true');
-    await page.locator('.blk-link').screenshot({ path: info.outputPath(`history-${language}-${theme}-${width}.png`) });
+    await page.locator('.cb-blocks > .cb-block').screenshot({ path: info.outputPath(`history-${language}-${theme}-${width}.png`) });
     expect(errors).toEqual([]);
   });
 }
@@ -111,12 +111,12 @@ for (const language of ['en', 'ru'] as const) {
     const card = await openCard(page, language, 'light', 1440, { status: 200, json: { summary: { drops: 0, averageMs: null, cause: null }, events: [] } });
     await expect(card.getByText(TEXT[language].none)).toBeVisible();
     await expect(page.locator('.mc-drops')).toHaveCount(0);
-    await page.locator('.blk-link').screenshot({ path: info.outputPath(`empty-${language}-light-1440.png`) });
+    await page.locator('.cb-blocks > .cb-block').screenshot({ path: info.outputPath(`empty-${language}-light-1440.png`) });
   });
 
   test(`a history that cannot be read ${language}`, async ({ page }, info) => {
     const card = await openCard(page, language, 'dark', 375, { status: 500, json: { error: { code: 'internal', message: 'Something failed.' } } });
-    await expect(card.locator('.blk-link').getByRole('alert')).toBeVisible();
-    await page.locator('.blk-link').screenshot({ path: info.outputPath(`failed-${language}-dark-375.png`) });
+    await expect(card.locator('.cb-blocks > .cb-block').getByRole('alert')).toBeVisible();
+    await page.locator('.cb-blocks > .cb-block').screenshot({ path: info.outputPath(`failed-${language}-dark-375.png`) });
   });
 }

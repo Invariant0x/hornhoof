@@ -5,7 +5,7 @@ import type { ApprovalChannel, ApprovalMode, ApprovalRule as ChannelRule } from 
 import type { ExternalWait, TaskWaitFact, WaitSourceKind } from '@hornhoof/protocol/waits';
 import type { SigninStep } from '@hornhoof/protocol/signin';
 import type { Notification } from '@hornhoof/protocol';
-import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey } from '@hornhoof/protocol';
+import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey, TurnThrottle } from '@hornhoof/protocol';
 import type { RoleEffort } from '@hornhoof/protocol/efforts';
 import type { RiskClass, WorkKind } from '@hornhoof/protocol/pipeline-report';
 import type { ProgramRetry, TurnAlarm, TurnProgram, TurnRetry, WorkLine } from '@hornhoof/protocol/map';
@@ -338,7 +338,8 @@ export type OrchestratorState = {
   machineDrain?: MachineDrain | null;
   /* Its machine is short of free memory for its program to start; its turns wait and go on by themselves after. */
   memoryWait?: boolean;
-  subscriptionWait?: { label: string; running: number; limit: number } | null;
+  /* machine: the turn waits for the machine's ceiling, over all its plans and departments (#2309). */
+  subscriptionWait?: { label: string; running: number; limit: number; machine?: true } | null;
   reason: 'no_subscription' | 'waiting_machine' | 'needs_login' | 'needs_setup' | 'node_outdated' | 'machine_offline' | null;
   browserError?: string | null;
   busy: boolean;
@@ -957,6 +958,9 @@ export type MachineView = {
   plans: { id: string; provider: ProviderId; status: PlanStatus; online: boolean }[];
   /* What its nodes said last about how busy it is; none while no node of it is connected. */
   load: NodeLoad | null;
+  /* The turns of all its plans and departments, its built-in node's API keys' with them, and its ceiling of turns at once
+     (#2309); none while it said nothing of its processors. Older servers omit it. */
+  turns?: MachineTurns | null;
   /* The copies of company databases it holds, inside Docker's volumes: none while unmeasured. Older servers omit it. */
   replicas?: MachineReplicas | null;
   /* The employees' working folders of each of its nodes, by the plan the node serves (none for the machine's own node), the
@@ -968,6 +972,8 @@ export type MachineView = {
   lendsTests: boolean;
   /* The departments it works for, of those this person has. Older servers omit it. */
   departments?: string[];
+  /* Those of them ticked that count for nothing now, as the machine's owner does not have them. Older servers omit it. */
+  departmentsIdle?: string[];
   running: Running;
   /* Older servers omit program snapshots. */
   programs?: ProgramInfo[] | null;
@@ -1101,7 +1107,9 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
    what the disk they lie on has free, null before its keeper said. */
 export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
 
-export type BuiltinView = { online: boolean; load: NodeLoad | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
+/* How many turns of all plans and departments run on a machine, and how many it runs at once (#2309). */
+export type MachineTurns = { running: number; ceiling: number; throttle?: TurnThrottle | null };
+export type BuiltinView = { online: boolean; load: NodeLoad | null; turns?: MachineTurns | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
 
 export type JobView = {
   id: string;

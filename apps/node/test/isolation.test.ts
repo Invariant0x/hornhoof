@@ -1,8 +1,8 @@
-import { fsyncSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { fsyncSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { agentUser, ensurePasswd, FIRST_UID, loginUser, prepareFolder, secureNode, userFor, type FolderOps } from '../src/isolation.js';
+import { agentUser, chownTree, ensurePasswd, FIRST_UID, loginUser, prepareFolder, secureNode, takesEntry, userFor, type FolderOps } from '../src/isolation.js';
 import { builtinAdapters } from '../src/providers/index.js';
 import { claudeAdapter } from '../src/providers/claude.js';
 import { codexAdapter } from '../src/providers/codex.js';
@@ -44,6 +44,47 @@ function fakeOps(owners: Record<string, number> = {}, missing: string[] = []) {
   };
   return { ops, calls };
 }
+
+describe('a folder handed to a new owner', () => {
+  it("hands over its folders, its own files and links, and never a file another name shares, as the node's stored dependencies two worktrees take", () => {
+    const root = mkdtempSync(join(tmpdir(), 'hh-chown-'));
+    const stored = join(root, 'cache', 'payload', 'node_modules', 'pkg', 'index.js');
+    mkdirSync(join(stored, '..'), { recursive: true });
+    writeFileSync(stored, 'module.exports = 1;\n', { mode: 0o444 });
+    const agent = join(root, 'agents', 'a');
+    for (const tree of ['wt-1', 'wt-2']) {
+      mkdirSync(join(agent, tree, 'node_modules', 'pkg'), { recursive: true });
+      linkSync(stored, join(agent, tree, 'node_modules', 'pkg', 'index.js'));
+    }
+    writeFileSync(join(agent, 'wt-1', 'own.ts'), 'export {};\n');
+    symlinkSync('own.ts', join(agent, 'wt-1', 'alias.ts'));
+    const before = statSync(stored);
+    const handed: string[] = [];
+    chownTree(agent, 20001, 20001, path => void handed.push(relative(agent, path) || '.'));
+    expect(handed.sort()).toEqual(['.', 'wt-1', 'wt-1/alias.ts', 'wt-1/node_modules', 'wt-1/node_modules/pkg', 'wt-1/own.ts', 'wt-2', 'wt-2/node_modules', 'wt-2/node_modules/pkg']);
+    /* The stored file, which both worktrees' names are of, stays the node's, read-only. */
+    const after = statSync(stored);
+    expect([after.uid, after.gid, after.mode & 0o777, after.nlink]).toEqual([before.uid, before.gid, 0o444, 3]);
+  });
+
+  it('hands root every file of a tree the node takes for itself, one of two names too, which its former owner could change else', () => {
+    const tree = mkdtempSync(join(tmpdir(), 'hh-chown-'));
+    writeFileSync(join(tree, 'cli.js'), 'run();\n');
+    linkSync(join(tree, 'cli.js'), join(tree, 'other-name.js'));
+    const handed: string[] = [];
+    chownTree(tree, 0, 0, path => void handed.push(relative(tree, path) || '.'));
+    expect(handed.sort()).toEqual(['.', 'cli.js', 'other-name.js']);
+  });
+
+  it("hands root a file of two names only where it was the tree's owner's, never another user's the owner gave a name in it", () => {
+    const file = (uid: number, nlink: number) => ({ isDirectory: () => false, nlink, uid });
+    expect(takesEntry(file(1000, 2), 0, 1000)).toBe(true);
+    expect(takesEntry(file(1001, 2), 0, 1000)).toBe(false);
+    expect(takesEntry(file(1001, 1), 0, 1000)).toBe(true);
+    expect(takesEntry(file(1000, 2), 20001, 1000)).toBe(false);
+    expect(takesEntry({ isDirectory: () => true, nlink: 3, uid: 1001 }, 0, 1000)).toBe(true);
+  });
+});
 
 describe('userFor', () => {
   it('gives each subscription its own user from 20000, the same one after a restart', () => {

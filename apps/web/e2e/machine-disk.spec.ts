@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import type { Language, Messages } from '../src/i18n';
 import type { MachineLowCard, MachineView, SubView } from '../src/types';
 import { ME, serveApi, serveOwnerKey } from './api';
+import { openCardTab } from './machine-card-tabs';
 
 /* A machine's disk on its card, Hornhoof's share of it by part, and the card of a machine short of disk space in the
    tracker's Failures (#1750): every word stays whole inside its frame and the page never scrolls sideways, at the width
@@ -78,14 +79,16 @@ async function open(page: Page, look: Look, path: string): Promise<Messages> {
   return t;
 }
 
-/* The machine's card opened on Machines, and its part Disk by part. */
+/* The machine's card opened on Machines, and the block Disk by part of its Resources tab. */
 async function diskPart(page: Page, t: Messages): Promise<{ card: Locator; part: Locator }> {
   await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.machines, exact: true }).click();
   await page.getByRole('button', { name: t.tables.openCard(HOST), exact: true }).click();
   const card = page.getByRole('article', { name: HOST });
-  const part = card.locator('section.part', { has: page.getByRole('heading', { name: t.machines.diskParts.title, exact: true }) });
-  /* Every part but the working copies, which stand node by node, and the copies of company databases. */
-  await expect(part.locator('.disk-parts li')).toHaveCount(Object.keys(DISK.parts).length - 1 + MACHINE.folders!.length + 1);
+  await openCardTab(card, t, 'resources');
+  const part = card.getByRole('region', { name: t.machines.diskParts.title, exact: true });
+  /* Every part but the working copies, which stand node by node, and the copies of company databases; then all Hornhoof
+     takes and everything else. */
+  await expect(part.locator('.cb-rows > dt')).toHaveCount(Object.keys(DISK.parts).length - 1 + MACHINE.folders!.length + 1 + 2);
   await expect(part.locator('.disk-copies li')).toHaveCount((DISK as { copies?: unknown[] }).copies?.length ?? 0);
   await page.evaluate(() => document.fonts.ready);
   return { card, part };
@@ -105,7 +108,7 @@ async function lowCard(page: Page, t: Messages): Promise<Locator> {
 const cutIn = (frame: Locator) => frame.evaluate(root => {
   const edge = root.getBoundingClientRect();
   const found: string[] = [];
-  for (const el of root.querySelectorAll<HTMLElement>('h3, h5, p, li, span, bdi, b, small')) {
+  for (const el of root.querySelectorAll<HTMLElement>('h3, h4, h5, dt, dd, p, li, span, bdi, b, small')) {
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
     const what = `"${(el.textContent ?? '').trim().slice(0, 60)}"`;
@@ -115,17 +118,16 @@ const cutIn = (frame: Locator) => frame.evaluate(root => {
   return found;
 });
 /* The sizes of the parts and copies that run to a second line, read once. */
-const wrappedSizes = (part: Locator) => part.locator('.dp-v, .dc-v').evaluateAll(els => els
+const wrappedSizes = (part: Locator) => part.locator('.cb-part > bdi, .dc-v').evaluateAll(els => els
   .filter(el => el.getBoundingClientRect().height >= parseFloat(getComputedStyle(el).fontSize) * 2)
   .map(el => el.textContent));
 /* The sizes of the parts as the rows stand, in gigabytes. */
-const sizesInOrder = (part: Locator) => part.locator('.dp-v').evaluateAll(els => els.map(el => Number((el.textContent ?? '').replace(/[^\d.,]/g, '').replace(',', '.'))));
+const sizesInOrder = (part: Locator) => part.locator('.cb-part > bdi').evaluateAll(els => els.map(el => Number((el.textContent ?? '').replace(/[^\d.,]/g, '').replace(',', '.'))));
 const copySizesInOrder = (part: Locator) => part.locator('.dc-v').evaluateAll(els => els.map(el => Number((el.textContent ?? '').replace(/[^\d.,]/g, '').replace(',', '.'))));
-/* How far Docker's own disk stands below the line before it, beyond the gap the other lines keep. */
+/* How far Docker's own disk stands below the rows above it, beyond the gap the rows keep between themselves. */
 const dockerApart = (part: Locator) => part.locator('.dp-docker').evaluate(el => {
-  const before = el.previousElementSibling!;
-  const gap = (a: Element, b: Element) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
-  return gap(before, el) - gap(before.previousElementSibling!, before);
+  const rows = el.previousElementSibling!;
+  return el.getBoundingClientRect().top - rows.getBoundingClientRect().bottom - parseFloat(getComputedStyle(rows).rowGap);
 });
 const scrollsSideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 
@@ -142,7 +144,7 @@ for (const look of FITS) {
     const t = await open(page, look, '/');
     const { card, part } = await diskPart(page, t);
     expect(await cutIn(part)).toEqual([]);
-    expect(await cutIn(card.locator('.card-h'))).toEqual([]);
+    expect(await cutIn(card.locator('.cv-head'))).toEqual([]);
     const placed = await part.evaluate((el, frame) => {
       const [a, b] = [el.getBoundingClientRect(), frame!.getBoundingClientRect()];
       return Math.max(0, b.left - a.left, a.right - b.right);

@@ -108,7 +108,9 @@ describe('reading a part that waits for a machine check slot', () => {
     expect(snapshot()).toMatchObject({ capacity: 1, holders: [{ request: { id: other.id } }], queue: [] });
   });
 
-  it.each([false, true])('sends a quiet running part to Operations once through the program alarm inbox, with a missed live alert=%s', async missed => {
+  it.each([
+    { missed: false, headOff: false }, { missed: true, headOff: false }, { missed: false, headOff: true },
+  ])('sends a quiet running part once through the program alarm inbox to the head of who started it, else to Operations: %j', async ({ missed, headOff }) => {
     const s = await stand();
     const { db } = s.c;
     const companyId = s.c.task.companyId;
@@ -116,10 +118,12 @@ describe('reading a part that waits for a machine check slot', () => {
     const [ops] = await db.insert(departments).values({ companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
     const [operator] = await db.insert(agents).values({ companyId, kind: 'head', name: 'Operations', roleKey: 'OPS-HEAD', departmentId: ops!.id, subscriptionId: s.turn.job.subscriptionId, model: '' }).returning();
     const partId = s.parts[1]!.id;
+    if (headOff) await db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, s.c.head.id));
+    const told = headOff ? operator!.id : s.c.head.id;
     const frame = parseNodeMessage(JSON.stringify({ type: 'tests.silent', partId, n: 1 }));
     expect(frame).not.toBeNull();
     const report = (id = s.id) => handleNodeMessage(ctx, id, frame!);
-    const notices = async () => (await db.select({ data: agentEvents.data }).from(agentEvents).where(eq(agentEvents.agentId, operator!.id))).map(row => row.data);
+    const notices = async () => (await db.select({ data: agentEvents.data }).from(agentEvents).where(eq(agentEvents.agentId, told))).map(row => row.data).filter(data => 'silentJob' in (data as object));
     await report();
     expect(await notices()).toEqual([]);
     await handleNodeMessage(ctx, s.id, { type: 'tests.started', partId });
@@ -130,13 +134,17 @@ describe('reading a part that waits for a machine check slot', () => {
     const done = { type: 'tests.done' as const, partId, ok: false, exitCode: null, error: 'silent' as const, commit: null, log: 'Stopped after silence.' };
     await handleNodeMessage(ctx, s.id, done);
     await handleNodeMessage(ctx, s.id, done);
-    expect(await notices()).toEqual([expect.objectContaining({ text: expect.stringContaining('Test run 2, part 1'), notification: expect.objectContaining({ source: 'program_alarm' }) })]);
+    expect(await notices()).toEqual([expect.objectContaining({ text: expect.stringMatching(/Test run 2, part 1 on test-server, running since \d{4}-\d\d-\d\d \d\d:\d\d UTC, has given no output/), notification: expect.objectContaining({ source: 'program_alarm' }) })]);
+    const others = (await db.select({ agentId: agentEvents.agentId, data: agentEvents.data }).from(agentEvents)).filter(row => 'silentJob' in (row.data as object) && row.agentId !== told);
+    expect(others).toEqual([]);
   });
 
   it('keeps an uncapped running part live for update drain past the old time limit', async () => {
     const s = await stand();
     const { db, app } = s.c;
     const old = new Date(Date.now() - 3 * 60 * 60_000);
+    /* Its node says it runs them, as a drain waits only for parts a node counts (#2287): their own signs decide. */
+    vi.mocked(app.ctx.hub.loadOf).mockImplementation(() => ({ ...idle({ cpus: 1, load: 0, tests: s.parts.length }), at: Date.now() }));
     await db.update(testParts).set({ startedAt: old, queuedAt: old });
     expect(await hasLiveDrainWork(app.ctx, s.id, Date.now())).toBe(false);
     await db.update(testRuns).set({ timeoutMs: 0 }).where(eq(testRuns.id, s.parts[1]!.runId));

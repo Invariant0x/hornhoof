@@ -221,6 +221,7 @@ it('lets a finger take a line of the company map and a bend on it as easily as a
 it("sets the percent sign of a share on the Machines pool and on a meter in the text font at the size and weight of its figure", () => {
   expect(decl('.pool-facts .pct', 'font-family')).toBe('var(--f-body)');
   expect(decl('.g-f .pct', 'font-family')).toBe('var(--f-body)');
+  expect(decl('.pl-value .pct', 'font-family')).toBe('var(--f-body)');
   /* The sign has no figures to line up; the figures beside it keep their line's font and its tabular figures. */
   expect(decl('.pool-facts .pct', 'font-variant-numeric')).toBeUndefined();
   expect(decl('.g-f .pct', 'font-variant-numeric')).toBeUndefined();

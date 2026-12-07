@@ -101,10 +101,10 @@ const tall = async (locator: Locator) => Math.round((await box(locator)).height)
 
 
 async function insideCard(card: Locator) {
-  const blocks = await box(card.locator('.blocks'));
-  for (const blk of await card.locator('.blocks > .blk').all()) {
-    const own = await box(blk);
-    expect(own.x + own.width).toBeLessThanOrEqual(blocks.x + blocks.width + 1);
+  const frame = await box(card);
+  for (const block of await card.locator('.cb-block').all()) {
+    const own = await box(block);
+    expect(own.x + own.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
   }
 }
 
@@ -186,33 +186,30 @@ for (const { lang, skin, width } of LOOKS) {
     await row('WXYZ').locator('button.rowbtn').click();
     const card = page.getByRole('article', { name: /WXYZ/ });
     await expect(card).toBeVisible();
-    await expect(card.locator('.card-h').getByRole('img', { name: t.subs.kindHint.api_key, exact: true })).toBeVisible();
-    const part = card.locator('.blk-facts .part').filter({ has: page.locator('.part-h', { hasText: new RegExp(`^${t.subs.tokens.title}$`) }) });
-    const gauges = part.locator('.gauge');
-    await expect(gauges).toHaveCount(4);
+    await expect(card.locator('.cv-head').getByRole('img', { name: t.subs.kindHint.api_key, exact: true })).toBeVisible();
+    await card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.usage}`) }).click();
+    const tokens = card.getByRole('region', { name: t.subs.tokens.title, exact: true });
+    const periodRows = tokens.locator('.cb-rows > dd');
+    await expect(periodRows).toHaveCount(4);
+    await expect(tokens.locator('.cb-rows > dt')).toHaveText((['today', 'week', 'month', 'all'] as const).map(period => t.subs.tokens[period]));
     const own = OWN_DAY(ROUTER);
-    await expect(gauges.nth(0)).toContainText(t.subs.tokens.today);
-    await expect(gauges.nth(0)).toContainText(n(own.today.total));
-    for (const [i, period] of (['week', 'month', 'all'] as const).entries()) {
-      await expect(gauges.nth(i + 1)).toContainText(t.subs.tokens[period]);
-      await expect(gauges.nth(i + 1)).toContainText(n(own[period].total));
-    }
+    for (const [i, period] of (['today', 'week', 'month', 'all'] as const).entries()) await expect(periodRows.nth(i).locator('b > [aria-hidden]')).toHaveText(n(own[period].total));
     for (const [term, count] of [[t.subs.tokens.input, own.today.input], [t.subs.tokens.output, own.today.output], [t.subs.tokens.cache, own.today.cacheRead + own.today.cacheWrite]] as const)
-      await expect(gauges.nth(0)).toContainText(`${term} ${n(count)}`);
-    /* Each tile says its whole count in its name and tooltip; the short one stands on screen. */
+      await expect(periodRows.nth(0)).toContainText(`${term} ${n(count)}`);
+    /* Each row says its whole count in its tooltip and to a screen reader; the short one stands on screen. */
     const whole = (count: number) => t.subs.tokens.full(new Intl.NumberFormat(lang).format(count), count);
-    await expect(gauges.nth(2)).toHaveAccessibleName(`${t.subs.tokens.month}: ${whole(own.month.total)}`);
-    await expect(gauges.nth(2)).toHaveAttribute('title', whole(own.month.total));
+    await expect(periodRows.nth(2).locator('b')).toHaveAttribute('title', whole(own.month.total));
+    await expect(periodRows.nth(2).locator('b > .sr')).toHaveText(whole(own.month.total));
     /* Its 30 days by model: the name it is listed by, else its id, else the default model, each with its whole count. */
-    const models = part.locator('.models li');
-    await expect(part.locator('.models')).toContainText(t.subs.tokens.byModel);
-    await expect(models.locator('.mname')).toHaveText(['Llama 4 Maverick', 'qwen/qwen3-coder-480b-a35b-instruct', t.subs.tokens.defaultModel]);
-    await expect(models.first()).toContainText(new Intl.NumberFormat(lang).format(19_687_500));
-    await expect(models.first()).toContainText(new Intl.NumberFormat(lang, { style: 'percent' }).format(0.75));
-    const bar = await box(models.first().locator('.bar i'));
-    expect(bar.width / (await box(models.first().locator('.bar'))).width).toBeCloseTo(0.75, 2);
+    const byModel = card.getByRole('region', { name: t.subs.tokens.byModel, exact: true });
+    await expect(byModel.locator('.cb-rows > dt')).toHaveText(['Llama 4 Maverick', 'qwen/qwen3-coder-480b-a35b-instruct', t.subs.tokens.defaultModel]);
+    const first = byModel.locator('.cb-rows > dd').first();
+    await expect(first).toContainText(new Intl.NumberFormat(lang).format(19_687_500));
+    await expect(first).toContainText(new Intl.NumberFormat(lang, { style: 'percent' }).format(0.75));
+    const bar = await box(first.locator('.cb-bar > i'));
+    expect(bar.width / (await box(first.locator('.cb-bar'))).width).toBeCloseTo(0.75, 2);
     /* Each figure stands on one line, a billion as well as a thousand. */
-    for (const figure of await part.locator('.g-f b').all()) expect((await box(figure)).height).toBeLessThan(36);
+    for (const figure of await card.locator('.tk-sum > b, .tk-model > bdi').all()) expect((await box(figure)).height).toBeLessThan(36);
     await insideCard(card);
     expect(await fits(page)).toBe(true);
     await card.scrollIntoViewIfNeeded();
@@ -334,14 +331,16 @@ for (const { lang, skin, width, dir } of OWNER_LOOKS) {
 
     await rowButton.click();
     const card = page.getByRole('article', { name: /MKT1/ });
+    await card.getByRole('tab', { name: new RegExp(`^${t.tables.settings}`) }).click();
+    const account = card.getByRole('region', { name: t.cards.account, exact: true });
     const name = subName(t, MARKETING_KEY);
     const remove = card.getByRole('button', { name: t.subs.removeLabel(name), exact: true });
     await expect(card.getByRole('button', { name: t.subs.editApiLabel(name), exact: true })).toBeVisible();
     await expect(remove).toBeVisible();
     expect(await fits(page)).toBe(true);
-    /* A working plan's actions stand in the foot of its card since #1444. */
-    expect.soft(await offences(card, { danger: [t.subs.remove], groups: '.plan-card-actions .form-foot' })).toEqual([]);
-    measured.push({ browser: browserName, look, screen: 'subscriptions card', sizes: await sizes(card, { side: '.blk-side', actions: '.plan-card-actions .form-foot', action: '.plan-card-actions .form-foot > button' }) });
+    /* A working plan's actions stand in the titles of its blocks (#2249). */
+    expect.soft(await offences(card, { danger: [t.subs.remove], groups: '.cb-acts', target: width === 375 ? 44 : 32 })).toEqual([]);
+    measured.push({ browser: browserName, look, screen: 'subscriptions card', sizes: await sizes(card, { block: '.cb-block', actions: '.cb-head .cb-acts', action: '.cb-head .cb-acts > button' }) });
     await wholePage(page, info.outputPath(`subs-card-${look}-${browserName}.png`));
 
     /* The keyboard reaches Remove and shows where it is. */
@@ -350,7 +349,7 @@ for (const { lang, skin, width, dir } of OWNER_LOOKS) {
     await page.keyboard.press('Tab');
     await expect(remove).toBeFocused();
     expect(await focusRing(page)).toBe('ring');
-    await around(page, card.locator('.plan-card-actions .form-foot'), info.outputPath(`subs-focus-${look}-${browserName}.png`));
+    await around(page, account.locator('.cb-head'), info.outputPath(`subs-focus-${look}-${browserName}.png`));
 
     await page.getByRole('button', { name: t.subs.connectApi, exact: true }).click();
     const form = page.getByRole('form', { name: t.subs.connectApi });

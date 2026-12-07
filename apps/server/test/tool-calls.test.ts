@@ -15,7 +15,7 @@ import { agents, companies, jobs, notebookNotes, people, subscriptions, toolCall
 import { only } from '../src/db/selections.js';
 import { listed, outsideSources } from '../src/db/sources.js';
 import { READ_ONLY_MESSAGE } from '../src/errors.js';
-import { ALREADY_RAN, ANSWER_MAX, currentInvocation, guardTools, ID_TAKEN, INVOCATION, MAY_HAVE_RUN, PENDING, STARTS_FIRST, TOO_LARGE } from '../src/modules/tools/calls.js';
+import { ALREADY_RAN, ANSWER_MAX, currentInvocation, guardTools, ID_TAKEN, INVOCATION, MAY_HAVE_RUN, PENDING, READ_BROKE_OFF, STARTS_FIRST, TOO_LARGE } from '../src/modules/tools/calls.js';
 import { listen, setLease, setUpCompany, testApp } from './helpers.js';
 import { prepareSharedDatabase } from './helpers-db.js';
 
@@ -254,6 +254,19 @@ describe('a guarded tool', () => {
     expect(await plain(other)).toEqual(say(MAY_HAVE_RUN, true));
     expect(await plain(other)).toEqual(say('Noted.'));
     expect(tries).toBe(2);
+  });
+
+  it.each([
+    ['failures', READ_BROKE_OFF],
+    ['tasks', READ_BROKE_OFF],
+    ['database', MAY_HAVE_RUN],
+    ['api', MAY_HAVE_RUN],
+  ])('tells a broken-off %s call whether anything may have changed', async (name, told) => {
+    const c = await standing();
+    const broke = guarded(c.ctx, c.job.id, name, async () => {
+      throw new NotConfirmed(new Error('the connection ended'));
+    });
+    expect(await broke(randomUUID())).toEqual(say(told, true));
   });
 
   it('answers a refused lease in its own words, and leaves any other failure as it was', async () => {
