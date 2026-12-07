@@ -18,7 +18,11 @@ import { cleanups, liveTerminal } from './terminal-host-live-helpers.js';
    that answers each call and keeps the token it came with. The host runs on the fake clock, which moves only as the test
    moves it. A program stays up between turns while someone has its terminal open, and only then connects between them. */
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0)) await cleanup();
+  try {
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 /* A node its owner started with MCP_TIMEOUT hands the program that limit, and its launch then names none: these tests are
    of the node's own limit, whatever the machine that runs them was started with. */
@@ -372,7 +376,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     vi.spyOn(tmux, 'launch').mockResolvedValue();
     vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
       const raw = panel
-        ? `\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[90m${panelStatus}\x1b[39m\n\n  \x1b[90mesc to close\x1b[39m`
+        ? `\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[90m${panelStatus}\x1b[39m\n  extra-mcp  \x1b[90mconnected (1 tool)\x1b[39m\n\n  \x1b[90mesc to close\x1b[39m`
         : working ? busyBase : promptScreen(input);
       return styled ? raw : raw.replace(/\x1b\[[0-9;]*m/g, '');
     });
@@ -438,8 +442,9 @@ describe("a program's connection to Hornhoof's tools", () => {
     void running.then(() => { settled = true; }, () => { settled = true; });
     cleanups.push(async () => {
       stop.abort();
+      vi.spyOn(tmux, 'alive').mockResolvedValue(false);
       up.answer();
-      await connecting?.catch(() => {});
+      if (connecting) await onClock(connecting.catch(() => {}), { held: () => transit > 0 || up.waiting() > 0 });
       await onClock(running, clocked);
       await host.stop();
       vi.useRealTimers();
@@ -456,9 +461,8 @@ describe("a program's connection to Hornhoof's tools", () => {
     expect(abortListeners).toBeLessThanOrEqual(4);
 
     up.answer();
-    await vi.advanceTimersByTimeAsync(200);
-    await vi.advanceTimersByTimeAsync(1000);
-    await connecting!;
+    await until(() => panelStatus === 'connected');
+    await onClock(connecting!);
     const result = await onClock(running, clocked);
     expect(result).toMatchObject({ ok: true, sessionId: mainId, result: 'MCP ready.' });
     expect(submitted).toEqual(['Deliver after slow MCP init']);
@@ -533,14 +537,19 @@ describe("a program's connection to Hornhoof's tools", () => {
         }
       }
     });
+    const stop = new AbortController();
+    let running: Promise<unknown> | null = null;
     cleanups.push(async () => {
+      stop.abort();
+      vi.spyOn(tmux, 'alive').mockResolvedValue(false);
+      if (running) await onClock(Promise.allSettled([running]), { held: () => transit > 0 });
       await host.stop();
       vi.useRealTimers();
       rmSync(home, { recursive: true, force: true });
     });
-    const running = host.run({
+    running = host.run({
       key: 'agy-mcp-card', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
-      input: { jobId: 'job-agy-mcp-card', prompt: 'Deliver after the card', workDir, sessionId: mainId, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 60_000 },
+      input: { jobId: 'job-agy-mcp-card', prompt: 'Deliver after the card', workDir, sessionId: mainId, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 60_000, signal: stop.signal },
     });
     const result = await onClock(running, { held: () => transit > 0 });
     expect(result).toMatchObject({ ok: true, sessionId: mainId, result: 'Resumed.' });
@@ -590,15 +599,21 @@ describe("a program's connection to Hornhoof's tools", () => {
       tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' }, pollMs: 50,
     });
     await host.start();
+    const stop = new AbortController();
+    const inFlight: Promise<unknown>[] = [];
     cleanups.push(async () => {
+      stop.abort();
+      vi.spyOn(tmux, 'alive').mockResolvedValue(false);
+      if (inFlight.length) await onClock(Promise.allSettled(inFlight));
       await host.stop();
       vi.useRealTimers();
       rmSync(home, { recursive: true, force: true });
     });
     const running = host.run({
       key: 'agy-mcp-stuck', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
-      input: { jobId: 'job-agy-stuck', prompt: 'Should not submit', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 25_000 },
+      input: { jobId: 'job-agy-stuck', prompt: 'Should not submit', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 25_000, signal: stop.signal },
     });
+    inFlight.push(running);
     await untilOnClock(() => panel);
     for (let second = 0; second < 20; second++) await vi.advanceTimersByTimeAsync(1000);
     expect(panel).toBe(true);
@@ -610,10 +625,134 @@ describe("a program's connection to Hornhoof's tools", () => {
     panelState = 'disconnected';
     const failedPanel = host.run({
       key: 'agy-mcp-disconnected', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
-      input: { jobId: 'job-agy-disconnected', prompt: 'Should fail in 15 s', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 0 },
+      input: { jobId: 'job-agy-disconnected', prompt: 'Should fail in 15 s', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 0, signal: stop.signal },
     });
+    inFlight.push(failedPanel);
     await untilOnClock(() => panel);
     for (let second = 0; second < 16; second++) await vi.advanceTimersByTimeAsync(1000);
     expect(await onClock(failedPanel)).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools', text: expect.stringContaining('15 s') } });
+  });
+
+  it("waits out typing quiet on an empty prompt before dismissing a startup banner and opening Antigravity's MCP panel", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    const home = mkdtempSync(join(tmpdir(), 'hh-agy-mcp-typing-'));
+    const workDir = join(home, 'work');
+    mkdirSync(workDir, { recursive: true });
+    const idleBase = readFileSync(new URL('./fixtures/agy-tui/screen-idle.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const modeHint = '\x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m';
+    const withBanner = (base: string, showBanner: boolean) =>
+      showBanner
+        ? base.replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, '\n  \x1b[90m│\x1b[39m \x1b[1mIntroducing Gemini 4 Neon\x1b[0m\n  \x1b[90m│\x1b[39m \x1b[90mesc to dismiss\x1b[39m\n')
+        : base;
+    let bannerUp = true;
+    let panel = false;
+    let input = '';
+    let transit = 0;
+    const submitted: string[] = [];
+    const escapes: { panel: boolean; at: number }[] = [];
+    const mainId = 'agy-mcp-typing';
+    const stop = new AbortController();
+    const tmux = new Tmux({ env: { HOME: home } });
+    vi.spyOn(tmux, 'run').mockResolvedValue('120 40');
+    vi.spyOn(tmux, 'scratch').mockReturnValue(home);
+    vi.spyOn(tmux, 'alive').mockResolvedValue(true);
+    vi.spyOn(tmux, 'stop').mockResolvedValue();
+    vi.spyOn(tmux, 'stopAll').mockResolvedValue();
+    vi.spyOn(tmux, 'exitSnapshot').mockResolvedValue(null);
+    vi.spyOn(tmux, 'launch').mockResolvedValue();
+    let onScreen = () => {};
+    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
+      onScreen();
+      const shown = input === '/mcp' ? '/mcp\x1b[90m (add, remove, list)\x1b[39m' : input || modeHint;
+      const raw = panel
+        ? '\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[90mconnected (2 tools)\x1b[39m\n\n  \x1b[90mesc to close\x1b[39m'
+        : withBanner(idleBase, bannerUp).replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m ${shown}\n`);
+      return styled ? raw : raw.replace(/\x1b\[[0-9;]*m/g, '');
+    });
+    vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => {
+      input += text;
+    });
+    const host = new TerminalHost({
+      tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' }, pollMs: 50,
+    });
+    await host.start();
+    vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...pressed) => {
+      if (pressed[0] === '-l') {
+        input += pressed.slice(1).join('');
+        return;
+      }
+      for (const key of pressed) {
+        if (key === 'Escape') {
+          escapes.push({ panel, at: Date.now() });
+          if (panel) panel = false;
+          else bannerUp = false;
+          continue;
+        }
+        if (key !== 'Enter' || !input) continue;
+        const line = input;
+        input = '';
+        if (line === '/mcp') {
+          panel = true;
+          host['bridge']['heardList']('agy-mcp-typing', host['agent']('agy-mcp-typing').startedAt);
+          continue;
+        }
+        submitted.push(line);
+        transit++;
+        try {
+          await host['hook']('agy-mcp-typing', 'invocation', { conversationId: mainId, invocationNum: 0, lastUserInput: line });
+          const file = agyTranscript(home, mainId)!;
+          mkdirSync(dirname(file), { recursive: true });
+          appendFileSync(file, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: submitted.length, status: 'DONE', content: 'Banner waited out.' }) + '\n');
+          await host['hook']('agy-mcp-typing', 'stop', { conversationId: mainId, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
+        } finally {
+          transit--;
+        }
+      }
+    });
+    let running: Promise<unknown> | null = null;
+    cleanups.push(async () => {
+      stop.abort();
+      vi.spyOn(tmux, 'alive').mockResolvedValue(false);
+      if (running) await onClock(Promise.allSettled([running]), { held: () => transit > 0 });
+      await host.stop();
+      vi.useRealTimers();
+      rmSync(home, { recursive: true, force: true });
+    });
+    /* A person typed and cleared their character right before launch, and also on a live pane before /mcp listed tools. */
+    const typedAt = Date.now();
+    const agent = host['agent']('agy-mcp-typing');
+    agent.typedAt = typedAt;
+    running = host.run({
+      key: 'agy-mcp-typing', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+      input: { jobId: 'job-agy-typing-1', prompt: 'Deliver after quiet', workDir, sessionId: null, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 60_000, signal: stop.signal },
+    });
+    for (let second = 0; second < 14; second++) await vi.advanceTimersByTimeAsync(1000);
+    expect(escapes).toEqual([]);
+    expect(panel).toBe(false);
+    const first = await onClock(running, { held: () => transit > 0 });
+    expect(first).toMatchObject({ ok: true, sessionId: mainId, result: 'Banner waited out.' });
+    expect(escapes[0]!.panel).toBe(false);
+    expect(escapes[0]!.at - typedAt).toBeGreaterThanOrEqual(15_000);
+    expect(submitted).toEqual(['Deliver after quiet']);
+
+    /* Live session (goesOn === true) with an unprosed card and recent keystroke in dismissAgyBanners when toolsMs === typingQuietMs. */
+    bannerUp = true;
+    escapes.length = 0;
+    host['bridge']['listedAt'].delete('agy-mcp-typing');
+    const liveTypedAt = Date.now() + 20;
+    let bumped = false;
+    onScreen = () => {
+      if (bumped) return;
+      bumped = true;
+      agent.typedAt = liveTypedAt;
+    };
+    const second = host.run({
+      key: 'agy-mcp-typing', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+      input: { jobId: 'job-agy-typing-2', prompt: 'Deliver on live pane', workDir, sessionId: mainId, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 60_000, signal: stop.signal },
+    });
+    running = second;
+    expect(await onClock(second, { held: () => transit > 0 })).toMatchObject({ ok: true, sessionId: mainId, result: 'Banner waited out.' });
+    expect(escapes[0]!.at - liveTypedAt).toBeGreaterThanOrEqual(15_000);
+    expect(submitted).toEqual(['Deliver after quiet', 'Deliver on live pane']);
   });
 });

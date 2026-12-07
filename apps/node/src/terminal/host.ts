@@ -218,8 +218,8 @@ type Agent = {
   agyStartScreen: string | null;
   agyIdlePolls: number;
   agyBanner?: { text: string; at: number; presses: number };
-  /* A card's words that stayed after its Escapes: a reply printed them, and they are the conversation's, not a banner. */
-  agyProse?: string;
+  /* Cards whose words stayed after their Escapes: a reply printed them, and they are the conversation's, not banners. */
+  agyProse?: Set<string>;
   /* Diagnostics visible before this invocation cannot classify its failure. */
   agyCursor: RecordingCursor | null;
   /* agy refused its sign-in token (401), the program starts anew with the saved sign-in, and no turn has ended since: a second
@@ -392,7 +392,7 @@ const needsTools = ({ program, input }: TermJob): boolean => program.kind === 'a
 /* A startup card above agy's input, unless it is words that stayed after their Escapes: those are the conversation's. */
 const agyBannerOf = (a: Agent, screen: string): string | null => {
   const banner = agyBanner(screen);
-  return banner === a.agyProse ? null : banner;
+  return banner && a.agyProse?.has(banner) ? null : banner;
 };
 /* agy waits at its prompt with nothing typed and no card over it, on the screen as it is now rather than in the lines above it. */
 const agyWaits = (a: Agent, screen: string): boolean => READY.antigravity(screen) && inputOf('antigravity', screen) === '' && !agyBannerOf(a, screen);
@@ -403,7 +403,7 @@ const mcpTyped = (screen: string): boolean => inputOf('antigravity', screen) ===
 /* agy's MCP panel is open and still connecting or initializing a server in its active view. */
 function mcpPanelSlice(screen: string): string {
   const plain = stripEscapes(screen).trimEnd();
-  const header = [...plain.matchAll(/^.*\bmcp\b.*$/gim)].at(-1);
+  const header = [...plain.matchAll(/^.*\bManage MCP servers\b.*$/gim)].at(-1) ?? [...plain.matchAll(/^.*\bmcp\b.*$/gim)].at(-1);
   return header ? plain.slice(header.index!) : plain.split('\n').slice(-12).join('\n');
 }
 const mcpInitializing = (screen: string): boolean => !READY.antigravity(screen) && /\b(?:initializing|connecting)\b/i.test(mcpPanelSlice(screen));
@@ -417,9 +417,19 @@ const PANEL_STOPPED: Record<PanelStep, (seconds: number) => Failure> = {
   listed: seconds => failure('tools', `Antigravity CLI did not list Hornhoof's tools within ${seconds} s of opening its MCP panel.`),
   back: seconds => failure('unknown', `Antigravity CLI did not show its empty prompt again within ${seconds} s of closing its MCP panel.`, true),
 };
+const watchAbort = (signal: AbortSignal, resolve: (v: false) => void): (() => void) => {
+  const onAbort = () => resolve(false);
+  signal.addEventListener('abort', onAbort, { once: true });
+  return () => signal.removeEventListener('abort', onAbort);
+};
 /* Resolves false once the turn is stopped, and never for a turn nobody can stop. */
-const stopped = (signal?: AbortSignal): Promise<false> =>
-  new Promise(resolve => (signal?.aborted ? resolve(false) : signal?.addEventListener('abort', () => resolve(false), { once: true })));
+const stopped = (signal?: AbortSignal): { promise: Promise<false>; release(): void } => {
+  if (!signal) return { promise: new Promise<false>(() => {}), release: () => {} };
+  if (signal.aborted) return { promise: Promise.resolve(false as const), release: () => {} };
+  let release = () => {};
+  const promise = new Promise<false>(resolve => { release = watchAbort(signal, resolve); });
+  return { promise, release };
+};
 
 /* Runs agents in their tmux sessions on this node and shows those sessions to the people watching. */
 export class TerminalHost {
@@ -937,11 +947,15 @@ export class TerminalHost {
     let deadline = start + listMs;
     const listed = this.bridge.listed(key, Math.max(listMs, startMs), a.startedAt);
     const aborted = stopped(signal);
-    for (;;) {
-      if (this.bridge.listedSince(key, a.startedAt)) return null;
-      deadline = await this.nextPanelDeadline(a, start, deadline, listMs, startMs);
-      if (signal?.aborted || Date.now() >= deadline || !(await this.opts.tmux.alive(a.name))) return Math.round((deadline - start) / 1000);
-      await Promise.race([listed, aborted, sleep(this.pollMs)]);
+    try {
+      for (;;) {
+        if (this.bridge.listedSince(key, a.startedAt)) return null;
+        deadline = await this.nextPanelDeadline(a, start, deadline, listMs, startMs);
+        if (signal?.aborted || Date.now() >= deadline || !(await this.opts.tmux.alive(a.name))) return Math.round((deadline - start) / 1000);
+        await Promise.race([listed, aborted.promise, sleep(this.pollMs)]);
+      }
+    } finally {
+      aborted.release();
     }
   }
 
@@ -2111,14 +2125,18 @@ export class TerminalHost {
     return READY[kind](screen) || (await this.codexWaits(a, kind));
   }
 
+  private bannerEnd(a: Agent, start: number): number {
+    return Math.min(start + this.readyMs, Math.max(start + this.toolsMs, (a.typedAt ?? -Infinity) + this.typingQuietMs + this.toolsMs));
+  }
+
   private async dismissAgyBanners(a: Agent, signal?: AbortSignal): Promise<void> {
-    for (const end = Date.now() + this.toolsMs; !signal?.aborted && Date.now() < end && (await this.opts.tmux.alive(a.name)); await sleep(this.pollMs)) {
+    for (const start = Date.now(); !signal?.aborted && Date.now() < this.bannerEnd(a, start) && (await this.opts.tmux.alive(a.name)); await sleep(this.pollMs)) {
       if (!(await this.agyBannerUp(a))) return;
     }
   }
 
   private async agyBannerUp(a: Agent): Promise<boolean> {
-    if (this.bannerKeysWait(a)) return false;
+    if (this.bannerBusy(a)) return false;
     return this.inputLane(a, async () => {
       const screen = await this.opts.tmux.screen(a.name, 0, true);
       const banner = READY.antigravity(screen) && inputOf('antigravity', screen) === '' ? agyBannerOf(a, screen) : null;
@@ -2126,14 +2144,19 @@ export class TerminalHost {
         a.agyBanner = undefined;
         return false;
       }
-      /* Someone may have started typing while the screen was read. */
-      return !this.bannerKeysWait(a) && this.pressBannerEscape(a, banner);
+      return this.nextBannerStep(a, banner);
     });
   }
 
-  /* No Escape goes to a card while a turn runs, other than one the program starts anew for, or while someone types. */
-  private bannerKeysWait(a: Agent): boolean {
-    return (a.busy && !a.restarting) || this.stillTyping(a);
+  private nextBannerStep(a: Agent, banner: string): Promise<boolean> | boolean {
+    if (this.bannerBusy(a)) return false;
+    /* Someone may be typing, or may have started while the screen was read: wait without pressing Escape. */
+    return this.stillTyping(a) ? true : this.pressBannerEscape(a, banner);
+  }
+
+  /* No Escape goes to a card while a turn runs, other than one the program starts anew for. */
+  private bannerBusy(a: Agent): boolean {
+    return a.busy && !a.restarting;
   }
 
   /* Whether the card still waits for its Escape. One whose words stayed after BANNER_PRESSES of them is the reply's own
@@ -2144,7 +2167,7 @@ export class TerminalHost {
     if (last && now - last.at < BANNER_WAIT_MS) return true;
     if (last && last.presses >= BANNER_PRESSES) {
       a.agyBanner = undefined;
-      a.agyProse = text;
+      (a.agyProse ??= new Set()).add(text);
       return false;
     }
     a.agyBanner = { text, at: now, presses: (last?.presses ?? 0) + 1 };
@@ -3208,6 +3231,8 @@ export class TerminalHost {
     if (job.program.kind === 'claude') await writeClaudeTools(job.input.workDir, this.bridge.agent(job.key).mcpUrl, this.fs);
     a.started = deferred();
     a.instance = randomUUID();
+    a.agyBanner = undefined;
+    a.agyProse = undefined;
     a.oldLogs = null;
     a.tail = this.tailFor(a);
     const scratch = this.opts.tmux.scratch();

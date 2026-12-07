@@ -88,7 +88,7 @@ afterEach(async () => {
 /* An Antigravity pane whose screen can end in a card above its input, as its startup cards and the words of a reply do. Escape
    takes a card off, unless pane.sticky says its words are the reply's own, which stay. A turn ends as it is delivered, and
    the screen it leaves is the one of a finished reply. onScreen runs as each screen is read. */
-function cardPane() {
+function cardPane(opts: { typingQuietMs?: number } = {}) {
   vi.useFakeTimers();
   const home = mkdtempSync(join(tmpdir(), 'hh-agy-card-'));
   folders.push(home);
@@ -100,7 +100,7 @@ function cardPane() {
   const tmux = standInTmux(home);
   const host = new TerminalHost({
     tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
-    pollMs: 50, lookMs: 50, readyMs: 5000, toolsMs: 2000, typingQuietMs: 500,
+    pollMs: 50, lookMs: 50, readyMs: 5000, toolsMs: 2000, typingQuietMs: opts.typingQuietMs ?? 500,
   });
   stops.push(() => host.stop());
   const pane = {
@@ -761,9 +761,9 @@ describe('Antigravity subagent conversations', () => {
     });
     running = run;
     /* The card gets its Escapes, a second apart, before the reply's words count as the conversation's. */
-    for (let i = 0; i < 200 && delivered.length === 0; i++) await vi.advanceTimersByTimeAsync(50);
+    const settled = await untilSettled(run);
     expect(delivered).toEqual(['Resume queued work']);
-    expect(await untilSettled(run)).toMatchObject({ ok: true, result: 'Delivered.' });
+    expect(settled).toMatchObject({ ok: true, result: 'Delivered.' });
     expect(c.agent.calls.size).toBe(0);
   });
 
@@ -927,8 +927,33 @@ describe('Antigravity subagent conversations', () => {
     expect(pane.pastedOver.at(-1)).toBe('');
   });
 
+  it('remembers every reply card of a launch and clears them again when restart resumes the session', async () => {
+    const { host, agentKey, pane, mainId, turn } = cardPane({ typingQuietMs: 1500 });
+    await turn('First assignment', null);
+    const cardA = 'Tip · esc to dismiss';
+    const cardB = 'Heads up\nesc to dismiss';
+    Object.assign(pane, { card: cardA, sticky: true });
+    await turn('Second assignment', mainId);
+    expect(pane.escapes).toHaveLength(3);
+    Object.assign(pane, { card: cardB, sticky: true });
+    await turn('Third assignment', mainId);
+    expect(pane.escapes).toHaveLength(6);
+    /* Returning to an earlier reply card in the same launch spends no more Escapes. */
+    Object.assign(pane, { card: cardA, sticky: true });
+    await turn('Fourth assignment', mainId);
+    expect(pane.escapes).toHaveLength(6);
+
+    /* When resumeSession launches a fresh process in the session, a startup banner of those words is dismissed after typing quiet. */
+    const agent = host['agent'](agentKey);
+    Object.assign(pane, { card: cardA, sticky: false });
+    agent.typedAt = Date.now();
+    await untilSettled(host['resumeSession'](agent, agent.launch!.job, agent.launch!.spec, 'resumed-job'));
+    expect(pane.escapes).toHaveLength(7);
+    expect(pane.card).toBe('');
+  });
+
   it('presses no Escape on a startup card while someone starts typing as its screen is read, and presses it once they are quiet', async () => {
-    const { host, agentKey, pane, turn } = cardPane();
+    const { host, agentKey, pane, turn } = cardPane({ typingQuietMs: 1500 });
     pane.card = 'Introducing Gemini 4 Neon\nesc to dismiss';
     /* No one typed when the node checked, and someone does as the screen it reads in its input lane comes back. */
     const lane = host['inputLane'].bind(host);
@@ -950,7 +975,7 @@ describe('Antigravity subagent conversations', () => {
     expect(await turn('First assignment', null)).toMatchObject({ ok: true, result: 'Turn 1 complete.' });
     expect(person.typedAt).not.toBeNull();
     expect(pane.escapes.length).toBeGreaterThan(0);
-    for (const press of pane.escapes) expect(press.at - person.typedAt!).toBeGreaterThanOrEqual(500);
+    for (const press of pane.escapes) expect(press.at - person.typedAt!).toBeGreaterThanOrEqual(1500);
     expect(pane.pastedOver).toEqual(['']);
   });
 
