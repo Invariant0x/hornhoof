@@ -19,11 +19,12 @@ import type { CopyOrder } from '../src/modules/keeper/copy.js';
 import { confirmedSchema, PEERS_FILE, TICKET_FILE, viewIn, type KeeperView } from '../src/modules/keeper/worker.js';
 import type { WorkerView } from '../src/modules/network/join.js';
 import { WIPE_FILE, WIPED_FILE } from '../src/modules/keeper/uploads.js';
-import type { WorkerConfig } from '../src/modules/keeper/worker-config.js';
+import { workerConfig, type WorkerConfig } from '../src/modules/keeper/worker-config.js';
 import type { VisitSettings } from '../src/modules/link/visit-client.js';
 import { certFacts, issueCertificate } from '../src/modules/network/authority.js';
 import { refreshBuild } from '../src/modules/network/follow.js';
 import { renewedMessage } from '../src/modules/network/renewal.js';
+import { computerTold } from '../src/modules/network/server-machine.js';
 import { setupCode } from '../src/modules/setup/code.js';
 import { authorityOf } from '../src/modules/network/store.js';
 import { as, SETUP, TEST_SECRET, testApp } from './helpers.js';
@@ -377,6 +378,56 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
       expect(refused, JSON.stringify(said)).toBeGreaterThanOrEqual(0);
     }
     expect(w.lines.filter(line => line.includes('Could not report'))).toEqual([]);
+  });
+
+  /* #2162: the keeper says which computer it runs on, as install.sh wrote it, so the server shows a server install and
+     the machine joined from the same computer as one. A leader that refuses the word hears the rest of each report
+     all the same, and a keeper that was told none says none. */
+  it('reports the computer it runs on, and goes on reporting without it to a leader that refuses it (#2162)', async () => {
+    const host = hostIdOf('twin-0001-key');
+    let older = false;
+    const seen: boolean[] = [];
+    const c = await company({}, {}, {}, ({ method, url, via, body }) => {
+      if (via === 'keeper' || method !== 'POST' || url !== '/api/network/report') return null;
+      const told = 'hostId' in (body as object);
+      if (older) seen.push(told);
+      return older && told ? 400 : null;
+    });
+    const w = await worker(c, {}, { hostId: host });
+    await until(() => computerTold(c.app.ctx, w.machine) === host);
+    older = true;
+    const before = (await c.rowOf(w.machine)).reportAt!;
+    vi.setSystemTime(Date.now() + 1);
+    await until(() => seen.filter(told => !told).length >= 2);
+    /* Each report without it has a refused one before it; the leader forgets what a report without it does not say. */
+    let refused = 0;
+    for (const told of [...seen]) {
+      refused += told ? 1 : -1;
+      expect(refused, JSON.stringify(seen)).toBeGreaterThanOrEqual(0);
+    }
+    expect((await c.rowOf(w.machine)).reportAt!.getTime()).toBeGreaterThan(before.getTime());
+    expect(computerTold(c.app.ctx, w.machine)).toBeNull();
+    expect(w.lines.filter(line => line.includes('Could not report'))).toEqual([]);
+  });
+
+  it('says no computer it was not told of (#2162)', async () => {
+    const said: boolean[] = [];
+    const c = await company({}, {}, {}, ({ method, url, via, body }) => {
+      if (via !== 'keeper' && method === 'POST' && url === '/api/network/report') said.push('hostId' in (body as object));
+      return null;
+    });
+    const w = await worker(c);
+    await until(async () => (await c.rowOf(w.machine)).reportAt !== null && said.length > 0);
+    expect(said.every(told => !told)).toBe(true);
+    expect(computerTold(c.app.ctx, w.machine)).toBeNull();
+  });
+
+  it('takes the computer it runs on from HORNHOOF_HOST_ID, and nothing that is not such a hash (#2162)', () => {
+    const env = { HORNHOOF_MACHINE_ID: hostIdOf(MAC.machineId), HORNHOOF_JOIN_SERVER: 'http://127.0.0.1:1' };
+    expect(workerConfig({ ...env, HORNHOOF_HOST_ID: HOST_ID }).hostId).toBe(HOST_ID);
+    expect(workerConfig(env)).not.toHaveProperty('hostId');
+    expect(workerConfig({ ...env, HORNHOOF_HOST_ID: '' })).not.toHaveProperty('hostId');
+    expect(workerConfig({ ...env, HORNHOOF_HOST_ID: 'twin-box' })).not.toHaveProperty('hostId');
   });
 
   it("refuses the network routes to whoever comes to the worker's web port", async () => {

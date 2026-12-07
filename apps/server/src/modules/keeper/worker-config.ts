@@ -27,6 +27,10 @@ export type WorkerConfig = {
   survivorMs: number;
   /* The folder of the file store's volume; left out, this machine holds none of the company's files. */
   filesDir?: string;
+  /* The computer the keeper runs on, as the hash install.sh wrote into HORNHOOF_HOST_ID, which a join from that computer
+     names it by: its reports say it, so the server shows a server install and the machine joined from the same computer
+     as one (#2162). Left out where the installer wrote none. */
+  hostId?: string;
 };
 
 /* HORNHOOF_SURVIVOR_S, which a stand sets to wait less: a whole number of seconds from 10 to an hour. */
@@ -34,6 +38,9 @@ function survivorMsOf(value: string | undefined): number {
   const seconds = /^\d{2,4}$/.test(value ?? '') ? Number(value) : 0;
   return seconds >= 10 && seconds <= 3600 ? seconds * 1000 : SURVIVOR_MS;
 }
+
+const HOST_ID = /^[0-9a-f]{64}$/;
+const hostOf = (env: NodeJS.ProcessEnv): { hostId?: string } => (HOST_ID.test(env.HORNHOOF_HOST_ID ?? '') ? { hostId: env.HORNHOOF_HOST_ID! } : {});
 
 export const RUN_AGAIN = 'Run the join command from Hornhoof on this machine again.';
 const NO_PIN = `HORNHOOF_OWNER_KEY is not a key, so this machine pins no owner. ${RUN_AGAIN}`;
@@ -67,5 +74,6 @@ export function workerConfig(env: NodeJS.ProcessEnv, log: (line: string) => void
     hostOs: hostOsOf(env.HORNHOOF_HOST_OS),
     survivorMs: survivorMsOf(env.HORNHOOF_SURVIVOR_S),
     ...(env.FILES_DIR ? { filesDir: env.FILES_DIR } : {}),
+    ...hostOf(env),
   };
 }

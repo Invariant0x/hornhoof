@@ -21,6 +21,7 @@ import { tellOfServices } from '../nodes/service-signal.js';
 import { makeCrl } from './authority.js';
 import { followOf, installs, releaseHeld } from './follow.js';
 import { NETWORK_ID } from './ids.js';
+import { toldComputer } from './server-machine.js';
 import { ServiceTroubles } from './service-trouble.js';
 import { countOnline, dataMachines, lockLiveMachine, notAMachine, redeemTicket, signedRenewal, viewFor, visitorKeyOf, workerLink, workerView } from './join.js';
 import { authorityOf, certify, findThisMachine, makeAuthorityOnce, networkMachine, peerSecret, revokedSerials, thisMachine } from './store.js';
@@ -59,6 +60,10 @@ const ReportBody = z.object({
   /* The system of the computer, as its installer wrote it down; left out when not known, and the row keeps what its
      node's join said. */
   os: z.enum(['linux', 'darwin']).optional(),
+  /* The computer the machine runs on, as the hash install.sh wrote into HORNHOOF_HOST_ID: the server keeps it in memory
+     only, to show a server install and the machine joined from its computer as one (#2162). Every build since v0.44.0
+     parses this body without strict(), so one of them drops the word and keeps the report. */
+  hostId: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   /* The public half of the age key its keeper made, and the bundles it holds: its newest sixteen at most. */
   ageKey: z.string().regex(/^age1[02-9ac-hj-np-z]{58}$/).optional(),
   heldBackups: z.array(z.uuid()).max(REPORT_MAX).optional(),
@@ -266,11 +271,12 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
      alone, which has none else: a computer someone joined said its name then. */
   app.post('/api/network/report', async (req, reply) => {
     const who = await requireKeeper(req);
-    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, ...told } = ReportBody.parse(req.body ?? {});
+    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, hostId, ...told } = ReportBody.parse(req.body ?? {});
     /* A keeper that just started has not timed its disk yet: the row keeps the last it said. */
     const said = { ...told, ...(fsyncP99Ms == null ? {} : { fsyncP99Ms }) };
     const machine = await machineOf(who);
     if (!machine) return reply.code(204).send();
+    toldComputer(ctx, machine.id, hostId);
     const installed = await db.transaction(async tx => {
       const [row] = await tx.select().from(machines).where(eq(machines.id, machine.id)).for('update');
       const now = new Date(ctx.clock());

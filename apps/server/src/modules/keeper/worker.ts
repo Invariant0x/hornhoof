@@ -192,6 +192,10 @@ const Build = z.object({ version: z.string(), tag: z.string(), digest: z.string(
 const Follow = z.object({ build: Build.nullable().catch(null).default(null), go: z.object({ commit: z.string(), until: z.string(), leftMs: z.number().min(0) }).nullable().catch(null).default(null) });
 /* What one view confirms of the leader's schema: the count of its migrations and the digest of its build, both of it
    or nothing (#2277). */
+/* The computer the keeper runs on goes with the words only a newer leader takes, so a leader of a build before that
+   refused it would still hear the rest (#2162). */
+const withHost = <T extends object>(words: T, hostId: string | undefined): T | (T & { hostId: string }) => (hostId ? { ...words, hostId } : words);
+
 function schemaIn(answer: unknown): { migrations: number; digest: string } | null {
   const build = Follow.safeParse(answer).data?.build;
   const migrations = viewIn(answer)?.copy?.migrations;
@@ -860,7 +864,7 @@ export class WorkerKeeper {
       /* And what the server order is scored on: the day's round trip of its hellos to the leader, and its way to the
          internet. With them goes what its updater says of its services. */
       const rtt = this.sessions.linkRttMs();
-      const network = withServices({ ...this.measures.network(), ...(rtt === null ? {} : { linkRttMs: rtt }) }, this.opts.config.controlDir);
+      const network = withHost(withServices({ ...this.measures.network(), ...(rtt === null ? {} : { linkRttMs: rtt }) }, this.opts.config.controlDir), this.opts.config.hostId);
       const backups = { ...(this.ageRecipient ? { ageKey: this.ageRecipient } : {}), heldBackups: this.holder.store().reported(), ...(this.becoming?.failure() ? { copy: setup } : {}), ...await this.opts.extraReport?.(), ...(wiped ? { wiped } : {}) };
       /* A leader an update took back to a build before refuses words it does not know: the report goes again at once
          without the newest of them, the measures, and then without any, so what an older leader does take is not lost

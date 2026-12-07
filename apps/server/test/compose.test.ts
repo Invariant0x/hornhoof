@@ -91,7 +91,7 @@ describe('front, keeper and migrate', () => {
   it('gives the keeper the peer port, the database, the control folder and nothing of Docker', () => {
     expect(keeper!.ports).toEqual(['${HORNHOOF_PEER_PORT:-8180}:7070']);
     expect(Object.keys(keeper!.environment!)).toEqual([
-      'DATABASE_URL', 'HORNHOOF_SECRET', 'ACME_DIRECTORY', 'RELAY_URL', 'HORNHOOF_MACHINE_ID', 'HORNHOOF_PORT', 'HORNHOOF_PEER_PORT',
+      'DATABASE_URL', 'HORNHOOF_SECRET', 'ACME_DIRECTORY', 'RELAY_URL', 'HORNHOOF_MACHINE_ID', 'HORNHOOF_HOST_ID', 'HORNHOOF_PORT', 'HORNHOOF_PEER_PORT',
       'HORNHOOF_ROLE', 'HORNHOOF_JOIN_SERVER', 'HORNHOOF_JOIN_TICKET', 'HORNHOOF_ADDRESSES', 'HORNHOOF_HOSTNAME', 'HORNHOOF_OWNER_KEY', 'HORNHOOF_HOST_OS',
       'HORNHOOF_NODE_KEY', 'HORNHOOF_SURVIVOR_S', 'HORNHOOF_LINK_PROBE', 'FILES_DIR',
     ]);
@@ -276,6 +276,12 @@ describe("the link's certificate", () => {
 describe('the computer the server runs on', () => {
   it('is known to the app by the hash install.sh writes, not by the key a machine joins with', () => {
     expect(compose.services.app!.environment!.HORNHOOF_HOST_ID).toBe('${HORNHOOF_HOST_ID:-}');
+  });
+
+  /* #2162: a keeper that keeps a copy reports it, so Machines shows the install and the machine joined from the same
+     computer as one. */
+  it('is known to the keeper by the same hash (#2162)', () => {
+    expect(compose.services.keeper!.environment!.HORNHOOF_HOST_ID).toBe('${HORNHOOF_HOST_ID:-}');
   });
 });
 

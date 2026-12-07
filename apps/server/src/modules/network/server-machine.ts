@@ -52,18 +52,20 @@ export function provenSameHost(config: HostConfig, serverNetworkId: string | nul
   return serverNetworkId === config.machineId && config.hostId === host;
 }
 
-/* What the keeper of each machine said of the computer it runs on: the hash install.sh wrote into HORNHOOF_HOST_ID, the
-   one a join from that computer names it by. The server that leads keeps it while it runs, and hears it again with the
-   next report after it starts (#2162). */
+/* What the keeper of each machine said in its last report of the computer it runs on: the hash install.sh wrote into
+   HORNHOOF_HOST_ID, the one a join from that computer names it by. The server that leads keeps it while it runs and hears
+   it again with the next report after it starts; a report without it, as a keeper of a build before sends, forgets it
+   (#2162). */
 const computers = new WeakMap<object, Map<string, string>>();
 
-export function heardComputer(server: object, machineId: string, hostId: string): void {
-  const heard = computers.get(server) ?? new Map<string, string>();
-  heard.set(machineId, hostId);
-  computers.set(server, heard);
+export function toldComputer(server: object, machineId: string, hostId: string | undefined): void {
+  const told = computers.get(server) ?? new Map<string, string>();
+  if (hostId) told.set(machineId, hostId);
+  else told.delete(machineId);
+  computers.set(server, told);
 }
 
-export const computerOf = (server: object, machineId: string): string | null => computers.get(server)?.get(machineId) ?? null;
+export const computerTold = (server: object, machineId: string): string | null => computers.get(server)?.get(machineId) ?? null;
 
 type Listed = { id: string; machineKey: string; ownerId: string };
 
