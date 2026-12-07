@@ -52,6 +52,10 @@ const STREAM_IDLE_MS = 30_000;
    long copy's bytes go ahead of their answers. Half a minute is three hellos and two pings without a byte of answer on a
    link that works, and as long as one of its streams may stand still; a copy at 20 KB/s brings bytes every second. */
 const SILENT_MS = STREAM_IDLE_MS;
+/* Each connection of a session is judged by what came on it. On the relay both go through one tunnel, and a session's
+   answers can wait there behind a whole window of its bulk connection's bytes: at the 20 KB/s of a slow link that is
+   3.5 min. While its bulk connection brings bytes, a session is kept that long and half a minute more. */
+const BEHIND_BULK_MS = Math.ceil(PEER_WINDOW / 20_000) * 1000 + SILENT_MS;
 /* How often a session is looked at for bytes that came on it. */
 const LISTEN_MS = 1000;
 const HELLO_BYTES = 64 * 1024;
@@ -96,7 +100,6 @@ type Session = {
   endpoint?: Endpoint;
   bulk: Session | null;
   openingBulk: Promise<ClientHttp2Session | null> | null;
-  closedBulkBytes: number;
   gently?: boolean;
   why?: string;
 };
@@ -116,11 +119,27 @@ export function heldSession(h2: ClientHttp2Session, path: LinkPath, hello: Hello
     endpoint,
     bulk: null,
     openingBulk: null,
-    closedBulkBytes: 0,
   };
 }
 
-const totalBytes = (session: Session): number => session.read() + session.closedBulkBytes + (session.bulk?.read() ?? 0);
+/* How long nothing came on a connection, as of now: bytes that came since the last look keep it. */
+function silence(session: Session, now: number): number {
+  const bytes = session.read();
+  if (bytes !== session.bytes) Object.assign(session, { bytes, heard: now });
+  return now - session.heard;
+}
+
+/* A body that fails before its stream is open keeps its error for that stream, with nobody else to hear it; asked, it
+   is let go of and its error, if any, given. */
+function earlyError(body?: Readable): () => Error | undefined {
+  let failed: Error | undefined;
+  const keep = (err: Error) => void (failed ??= err);
+  body?.on('error', keep);
+  return () => {
+    body?.off('error', keep);
+    return failed;
+  };
+}
 
 function readyBulk(session: Session): ClientHttp2Session | null {
   if (!session.endpoint) return session.h2;
@@ -346,7 +365,15 @@ export class PeerSessions {
      the keeper takes only what came whole. */
   stream(method: 'GET' | 'PUT', path: string, body?: Readable, length?: number): Promise<{ status: number; length: number | null; body: Readable }> {
     const idleMs = this.opts.streamIdleMs ?? STREAM_IDLE_MS;
-    return this.withBulk(this.leading(), NO_LEADER, h2 => openStreamOn(h2, method, path, idleMs, body, length), () => body?.destroy());
+    /* The bulk connection may still have to be opened, and the body may fail meanwhile. */
+    const early = earlyError(body);
+    const open = (h2: ClientHttp2Session) => {
+      const failed = early();
+      if (!failed) return openStreamOn(h2, method, path, idleMs, body, length);
+      body?.destroy();
+      return Promise.reject(failed);
+    };
+    return this.withBulk(this.leading(), NO_LEADER, open, () => body?.destroy());
   }
 
   close(): Promise<void> {
@@ -364,7 +391,7 @@ export class PeerSessions {
     }
     const ready = readyBulk(session);
     if (ready) return use(ready);
-    session.openingBulk ??= this.openBulk(kept, session).finally(() => {
+    session.openingBulk ??= this.openBulk(kept, session).catch(() => null).finally(() => {
       session.openingBulk = null;
     });
     return session.openingBulk.then(h2 => {
@@ -384,7 +411,6 @@ export class PeerSessions {
     }
     owner.bulk = bulk;
     bulk.h2.once('close', () => {
-      owner.closedBulkBytes += bulk.read();
       if (owner.bulk === bulk) owner.bulk = null;
     });
     return bulk.h2;
@@ -555,7 +581,7 @@ export class PeerSessions {
     return [
       setInterval(() => this.hello(session, kept), this.opts.helloMs ?? HELLO_MS).unref(),
       setInterval(() => this.ping(session), this.opts.pingMs ?? PING_MS).unref(),
-      setInterval(() => this.listen(session), Math.min(LISTEN_MS, silentMs)).unref(),
+      setInterval(() => this.listen(kept, session), Math.min(LISTEN_MS, silentMs)).unref(),
     ];
   }
 
@@ -594,13 +620,28 @@ export class PeerSessions {
   }
 
   /* Bytes that came on the session since the last look keep it. Nothing for silentMs ends it: a machine that went away
-     without a word sends none, and the session would else stay for as long as TCP waits. */
-  private listen(session: Session): void {
+     without a word sends none, and the session would else stay for as long as TCP waits. While its bulk connection still
+     brings bytes, its own answers may wait behind them, and it is kept for BEHIND_BULK_MS. */
+  private listen(kept: Kept, session: Session): void {
     if (session.h2.destroyed) return;
-    const bytes = totalBytes(session);
     const now = Date.now();
     const silentMs = this.opts.silentMs ?? SILENT_MS;
-    if (bytes !== session.bytes) Object.assign(session, { bytes, heard: now });
-    else if (now - session.heard >= silentMs) this.cut(session, `nothing came on it for ${secondsToATenth(silentMs)} s`);
+    const bulkQuiet = this.listenBulk(kept, session, now, silentMs);
+    const quiet = silence(session, now);
+    if (quiet < silentMs) return;
+    if (bulkQuiet >= silentMs) this.cut(session, `nothing came on it for ${secondsToATenth(silentMs)} s`);
+    else if (quiet >= BEHIND_BULK_MS) this.cut(session, `nothing came on it for ${secondsToATenth(BEHIND_BULK_MS)} s, while its bulk connection still brought bytes`);
+  }
+
+  /* How long nothing came on the session's bulk connection. One silent for silentMs is let go of alone, its streams with
+     it, and the next database or bundle stream opens another. */
+  private listenBulk(kept: Kept, session: Session, now: number, silentMs: number): number {
+    const bulk = session.bulk;
+    if (!bulk || bulk.h2.destroyed) return Infinity;
+    const quiet = silence(bulk, now);
+    if (quiet < silentMs) return quiet;
+    bulk.h2.destroy();
+    this.opts.log(`The bulk connection of the ${session.path} session to data machine ${kept.target.machine} ended: nothing came on it for ${secondsToATenth(silentMs)} s.`);
+    return quiet;
   }
 }
