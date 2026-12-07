@@ -93,3 +93,9 @@ export function budgetUse(disk: DiskReport | null | undefined, companyId: string
   const { usedBytes, reservedBytes } = machine.budget;
   return { usedBytes, reservedBytes, sharedBytes, unattributedBytes: Math.max(0, usedBytes - sharedBytes - own), byCompany };
 }
+
+/* What a machine's shared budget holds as a field of its card, where its nodes say it; nothing where they do not. */
+export function diskUseOf(load: { disk?: DiskReport | null | undefined } | null | undefined, companyId: string, nodes: readonly (DiskReport | null | undefined)[]): { diskUse?: BudgetUse } {
+  const use = budgetUse(load?.disk, companyId, nodes);
+  return use ? { diskUse: use } : {};
+}

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:
 import { hostname, uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type ProviderId, type ServerMessage, type TaskStates } from '@hornhoof/protocol';
+import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type PhoneServerMessage, type ProviderId, type ServerMessage, type TaskStates } from '@hornhoof/protocol';
 import { SIGNIN_ERRORS, type SigninStep } from '@hornhoof/protocol/signin';
 import { agentFs, ownFs, type AgentFs } from './agent-fs.js';
 import { bootFacts } from './boot.js';
@@ -20,7 +20,7 @@ import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities
 import { machineLoad, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
 import { agentBusy } from './disk/agent-folders.js';
-import { startDiskCare } from './disk/care.js';
+import { isDiskWord, startDiskCare, takeDiskWord } from './disk/care.js';
 import { CallRoom } from './call-room.js';
 import { removalWatch } from './removal.js';
 import { clearOutbox, endId, helloIds, isEnd, Outbox, sendPending, type Entry } from './outbox.js';
@@ -552,12 +552,11 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       for (const waiter of tasksWaiters.splice(0)) waiter(m.tasks);
       return;
     }
-    /* The machine's owner chose a disk budget, or asked for a new look at the disk (#2374); the next load says the result. */
-    if (m.type === 'disk.budget') return void diskCare.setBudget({ limitBytes: m.limitBytes, hostReserveBytes: m.hostReserveBytes }).catch((err: unknown) => log(`The disk budget could not be kept: ${err instanceof Error ? err.message : String(err)}`));
-    if (m.type === 'disk.measure') return void diskCare.pass();
+    /* The machine's owner chose a disk budget, or asked for a new look at the disk (#2374). */
+    if (isDiskWord(m)) return void takeDiskWord(diskCare, m, log);
     if (m.type === 'jobs.check') return emit(heldJobs(m.jobIds, holds()));
     if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, log: life.tail() });
-    if (m.type === 'phone.probe' || m.type === 'phone.list' || m.type === 'phone.baseline' || m.type === 'phone.open' || m.type === 'phone.action' || m.type === 'phone.renew' || m.type === 'phone.revoke') return phones.handle(m);
+    if (isPhoneMessage(m)) return phones.handle(m);
     if (m.type === 'job.cancel') return stops.callOff(m.jobId);
     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check -- job.run is handled right after the switch
     switch (m.type) {
@@ -875,6 +874,10 @@ const machineOnly: ProviderAdapter = {
 };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/* The messages of the company's phones, which the phone executor answers. */
+const PHONE_MESSAGES: ReadonlySet<string> = new Set<PhoneServerMessage['type']>(['phone.probe', 'phone.list', 'phone.baseline', 'phone.open', 'phone.action', 'phone.renew', 'phone.revoke']);
+const isPhoneMessage = (m: ProgramServerMessage): m is Extract<ProgramServerMessage, { type: PhoneServerMessage['type'] }> => PHONE_MESSAGES.has(m.type);
 
 /* Replayed status messages describe the current installation, never an earlier queued phase. */
 function withPrograms(message: NodeMessage, programs: ProgramUpdates): NodeMessage {

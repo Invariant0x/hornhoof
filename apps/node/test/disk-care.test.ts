@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Admission, TaskStates } from '@hornhoof/protocol';
+import { DISK_BUDGETS, type Admission, type TaskStates } from '@hornhoof/protocol';
+import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
 import { setCheckClient, withCheckSlot } from '../src/check-queue.js';
-import { CHECK_DISK_RESERVE_BYTES, diskReason, startDiskCare } from '../src/disk/care.js';
+import { CHECK_DISK_RESERVE_BYTES, diskReason, isDiskWord, startDiskCare, takeDiskWord, type DiskWord } from '../src/disk/care.js';
 import { HOST_DISK_FILE } from '../src/disk/host.js';
-import { DiskLedger } from '../src/disk/ledger.js';
+import { DiskLedger, type BudgetChange } from '../src/disk/ledger.js';
 
 const GB = 1_000_000_000;
 const folders: string[] = [];
@@ -278,6 +279,30 @@ describe("the owner's choice of a machine's disk budget (#2374)", () => {
     const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
     await disk.setBudget({ hostReserveBytes: 9_007_199_254_740_991 });
     expect(disk.report()?.machine).toMatchObject({ hostReserveBytes: 250 * GB, admission: { turn: { status: 'allowed' }, heavy: { status: 'allowed' } } });
+  });
+
+  it("takes the owner's word from Hornhoof: a budget with the fields given, a new look now, and says when a budget was not kept", async () => {
+    const asked: (BudgetChange | 'look')[] = [];
+    const lines: string[] = [];
+    const fake = {
+      setBudget: (change: BudgetChange) => {
+        asked.push(change);
+        return change.limitBytes === DISK_BUDGETS[1] ? Promise.reject(new Error('the book is locked')) : Promise.resolve();
+      },
+      pass: () => {
+        asked.push('look');
+        return Promise.resolve();
+      },
+    };
+    const words: DiskWord[] = [{ type: 'disk.budget', limitBytes: DISK_BUDGETS[0] }, { type: 'disk.measure' }, { type: 'disk.budget', limitBytes: DISK_BUDGETS[1], hostReserveBytes: null }];
+    for (const word of words) {
+      expect(isDiskWord(word)).toBe(true);
+      await takeDiskWord(fake, word, line => lines.push(line));
+    }
+    expect(asked).toEqual([{ limitBytes: DISK_BUDGETS[0] }, 'look', { limitBytes: DISK_BUDGETS[1], hostReserveBytes: null }]);
+    expect(lines).toEqual(['The disk budget could not be kept: the book is locked']);
+    const other: ProgramServerMessage = { type: 'jobs.check', jobIds: ['00000000-0000-4000-8000-000000002374'] };
+    expect(isDiskWord(other)).toBe(false);
   });
 
   it('says since when new turns wait, the same while they do', async () => {

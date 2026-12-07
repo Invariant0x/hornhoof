@@ -39,7 +39,7 @@ import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, typ
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
 import { silenceOnCards } from './machine-silent.js';
-import { budgetUse, machineFolders } from './machine-disk.js';
+import { diskUseOf, machineFolders } from './machine-disk.js';
 import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
 import { nodesNotBack, type NotBack } from './not-back.js';
 import { machineProgramNodes, machineProgramState, machineProgramRoutes, programsFor } from './programs.js';
@@ -119,6 +119,27 @@ const budgetWord = ({ limitBytes, hostReserveBytes }: z.infer<typeof DiskBudgetB
 
 /* What the company's own nodes on a machine say of their disks. */
 const disksOf = (hub: NodeHub, nodes: readonly { id: string }[]) => nodes.map(node => hub.loadOf(nodeIdentity(node.id))?.disk);
+
+type Person = Awaited<ReturnType<typeof requirePerson>>;
+type MachineRow = typeof machines.$inferSelect;
+
+/* The nodes on a machine of the person's company that are on the line now, its computer's built-in node with them where
+   the server runs on it: each keeps the machine's disk book, so any of them carries the owner's word (#2374). */
+async function diskNodes({ db, config, hub }: Ctx, me: Person, machine: MachineRow, budget: boolean): Promise<NodeIdentity[]> {
+  assertDecidesDisk(me, machine);
+  const server = await builtinMachine(db, config.hostId, me.companyId, config.machineId);
+  assertSetsBudget(budget, me, machine, server);
+  const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === machine.id).map(n => nodeIdentity(n.id));
+  const own = server?.id === machine.id ? [ownBuiltin(config)] : [];
+  return [...served, ...own].filter(node => hub.isOnline(node));
+}
+
+/* Tells the machine's nodes on the line, and answers 202, or 409 while none of them is. */
+async function tellDisk(ctx: Ctx, me: Person, machine: MachineRow, reply: FastifyReply, message: ServerMessage) {
+  const told = (await diskNodes(ctx, me, machine, message.type === 'disk.budget')).filter(node => ctx.hub.send(node, message));
+  if (!told.length) throw new ApiError(409, 'conflict', 'No node of this machine is on the line now, so its disk cannot be changed or measured. Try again once it is.', 'machine_offline');
+  return reply.code(202).send({ told: told.length });
+}
 
 /* The machine's nodes that did not come back from an update; nothing on a machine with none. */
 function notBackOn(away: NotBack[], machineId: string) {
@@ -339,8 +360,6 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.get('/api/machines', async req => {
     const me = await requirePerson(req, db);
-    /* What the machine's shared disk budget holds as this person's company sees it, where its nodes say it (#2374). */
-    const withUse = (use: ReturnType<typeof budgetUse>) => (use ? { diskUse: use } : {});
     const live = and(eq(machines.companyId, me.companyId), isNull(machines.revokedAt), shownMachine(config));
     const rows = await db
       .select({ ...STORE_COLUMNS, reportAt: machines.reportAt, hostname: machines.hostname, os: machines.os, arch: machines.arch, kind: machines.kind, lendsTests: machines.lendsTests, ownerId: people.id, ownerName: people.name, machineKey: machines.machineKey, webPort: machines.webPort, path: machines.path, keepsBackups: machines.keepsBackups, heldBackups: machines.heldBackups, role: machines.role, uploadState: machines.uploadState })
@@ -442,7 +461,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
               online: hub.isOnline(own),
               load: builtinLoad,
               turns: turnsOn(own, machineOfServer(config)),
-              ...withUse(budgetUse(builtinLoad?.disk, me.companyId, [])),
+              ...diskUseOf(builtinLoad, me.companyId, []),
               ...copyNamesOf(builtinLoad?.disk?.copies),
               replicas: { count: 0, bytes: 0, companies: [] },
               running: running(a => a.builtin && onOwn(a.builtinMachine), p => p.builtin && onOwn(p.builtinMachine)),
@@ -472,7 +491,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           serverInstall: isServerInstall(m.machineKey),
           ...state,
           turns: turnsOn({ kind: 'node' }, m.id),
-          ...withUse(budgetUse(state.load?.disk, me.companyId, disksOf(hub, on(m.id)))),
+          ...diskUseOf(state.load, me.companyId, disksOf(hub, on(m.id))),
           ...copyNamesOf(state.load?.disk?.copies),
           ...programs,
           programsOnline: programs.online,
@@ -525,29 +544,12 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     return machine;
   }
 
-  /* The nodes on a machine of the person's company that are on the line now, its computer's built-in node with them where
-     the server runs on it: each keeps the machine's disk book, so any of them carries the owner's word (#2374). */
-  async function diskNodes(me: Awaited<ReturnType<typeof requirePerson>>, id: string, budget: boolean): Promise<NodeIdentity[]> {
-    const machine = await ownMachine(me, id);
-    assertDecidesDisk(me, machine);
-    const server = await builtinMachine(db, config.hostId, me.companyId, config.machineId);
-    assertSetsBudget(budget, me, machine, server);
-    const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === id).map(n => nodeIdentity(n.id));
-    const own = server?.id === id ? [ownBuiltin(config)] : [];
-    return [...served, ...own].filter(node => hub.isOnline(node));
-  }
-  /* Tells the machine's nodes on the line, and answers 202, or 409 while none of them is. */
-  const tellDisk = async (me: Awaited<ReturnType<typeof requirePerson>>, id: string, reply: FastifyReply, message: ServerMessage) => {
-    const told = (await diskNodes(me, id, message.type === 'disk.budget')).filter(node => hub.send(node, message));
-    if (!told.length) throw new ApiError(409, 'conflict', 'No node of this machine is on the line now, so its disk cannot be changed or measured. Try again once it is.', 'machine_offline');
-    return reply.code(202).send({ told: told.length });
-  };
-
   /* The budget of Hornhoof's share of the machine's disk and the reserve its computer's own disk keeps (#2374). */
   app.patch('/api/machines/:id/disk-budget', async (req, reply) => {
     const me = await requirePerson(req, db);
     const { id } = IdParams.parse(req.params);
-    return tellDisk(me, id, reply, budgetWord(DiskBudgetBody.parse(req.body)));
+    const word = budgetWord(DiskBudgetBody.parse(req.body));
+    return tellDisk(ctx, me, await ownMachine(me, id), reply, word);
   });
 
   /* A new look at the machine's disk now, with the computer's own, as its owner or the CEO asks: the next word of its nodes
@@ -555,7 +557,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.post('/api/machines/:id/disk-measure', async (req, reply) => {
     const me = await requirePerson(req, db);
     const { id } = IdParams.parse(req.params);
-    return tellDisk(me, id, reply, { type: 'disk.measure' });
+    return tellDisk(ctx, me, await ownMachine(me, id), reply, { type: 'disk.measure' });
   });
 
   app.post('/api/machines/:id/disconnect', async (req, reply) => {

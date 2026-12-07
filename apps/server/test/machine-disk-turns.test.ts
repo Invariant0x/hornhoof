@@ -3,6 +3,8 @@ import { and, eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { agents } from '../src/db/schema.js';
 import { enqueueTurn, pumpWaiting } from '../src/modules/conversation/queue.js';
+import { handleNodeMessage } from '../src/modules/nodes/messages.js';
+import { BUILTIN } from './builtin.js';
 import { failureCompany } from './failure-company.js';
 
 /* #2367: on 3 December the Mac's own disk ran full while Docker's had hundreds of GB free, and Docker fell over. A machine
@@ -34,7 +36,8 @@ const disk = (turn: Admission): DiskReport => ({
   },
 });
 /* What the server's own node says of a machine of 16 cores and 64 GiB, which runs many turns at once. */
-const said = (turn: Admission): NodeLoad & { at: number } => ({ cpus: 16, load: 0, tests: 0, jobs: 0, memFree: 64 * GIB, memTotal: 64 * GIB, disk: disk(turn), at: Date.now() });
+const loadOf = (turn: Admission): NodeLoad => ({ cpus: 16, load: 0, tests: 0, jobs: 0, memFree: 64 * GIB, memTotal: 64 * GIB, disk: disk(turn) });
+const said = (turn: Admission): NodeLoad & { at: number } => ({ ...loadOf(turn), at: Date.now() });
 
 async function onMachine() {
   const c = await failureCompany();
@@ -67,6 +70,20 @@ describe("new turns on a computer whose own disk is under its reserve (#2374)", 
     c.say(allowed);
     await pumpWaiting(c.ctx);
     expect(await Promise.all(waiting.map(c.status))).toEqual(['running', 'running', 'running']);
+  });
+
+  it("start on their own once the node's load says the computer has room again, with no other word", async () => {
+    const c = await onMachine();
+    const report = async (turn: Admission) => {
+      c.say(turn);
+      await handleNodeMessage(c.ctx, BUILTIN, { type: 'load', ...loadOf(turn) });
+    };
+    await report(stopped);
+    const waiting = await c.turn(c.agent.id);
+    await report(stopped);
+    expect(await c.status(waiting), 'the disk still holds it').toBe('queued');
+    await report(allowed);
+    expect(await c.status(waiting), 'the ceiling the disk gives back starts it').toBe('running');
   });
 
   it('starts turns as before where the measure of the computer only warns', async () => {

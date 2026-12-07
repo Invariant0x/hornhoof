@@ -44,6 +44,13 @@ export async function reuseCheckLease<T>(id: string, agentId: string | undefined
   finally { context.active = false; entry.children.delete(pending); }
 }
 
+/* A slot of the machine's queue for a check that is not light, with its room kept in the machine's disk budget from before
+   it queues; the room goes back when it gets no slot, and else when the check ends (#2374). */
+async function slotWithRoom(queue: CheckClient, options: SlotOptions): Promise<{ lease: CheckLease; giveBack: () => void }> {
+  const giveBack = options.weight === 'light' || !reserveDisk ? () => {} : await reserveDisk(options.signal);
+  try { return { lease: await queue.acquire(options), giveBack }; } catch (err) { giveBack(); throw err; }
+}
+
 /* The callback covers checkout, dependency preparation, services, execution and cleanup.
    Use its signal for child processes: it includes both the caller's deadline and loss of the lease. */
 export async function withCheckSlot<T>(run: (signal: AbortSignal) => Promise<T>, options: SlotOptions = {}): Promise<T> {
@@ -51,9 +58,7 @@ export async function withCheckSlot<T>(run: (signal: AbortSignal) => Promise<T>,
   const parent = leased.getStore();
   if (parent?.active) return reuseCheckLease(parent.lease.id, options.agentId ?? leases.get(parent.lease.id)?.agentId, options.signal ?? parent.lease.signal, run);
   if (!client) throw new Error('Machine check queue is not connected.');
-  const giveBack = options.weight === 'light' || !reserveDisk ? () => {} : await reserveDisk(options.signal);
-  let lease: CheckLease;
-  try { lease = await client.acquire(options); } catch (err) { giveBack(); throw err; }
+  const { lease, giveBack } = await slotWithRoom(client, options);
   const context = { lease, active: true };
   const entry = { lease, agentId: options.agentId, active: true, children: new Set<Promise<unknown>>() };
   leases.set(lease.id, entry);

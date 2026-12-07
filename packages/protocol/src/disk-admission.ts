@@ -161,7 +161,19 @@ export function admitWrite(input: AdmitInput): Admission {
    companies or installations link to as shared and in none of them, those of no company apart, the rest by company and
    kind, the biggest first. */
 export function physicalUse(objects: DiskObject[]): PhysicalUse {
-  const found = new Map<string, { bytes: number; kind: string; owners: Set<string | null> }>();
+  const use: PhysicalUse = { usedBytes: 0, sharedBytes: 0, unattributedBytes: 0, byCompany: [] };
+  const byCompany = new Map<string, CompanyPart>();
+  for (const object of byInode(objects).values()) countObject(use, byCompany, object);
+  use.byCompany = [...byCompany.values()].sort(biggestFirst);
+  return use;
+}
+
+type Found = { bytes: number; kind: string; owners: Set<string | null> };
+type CompanyPart = PhysicalUse['byCompany'][number];
+
+/* Each physical object once, by its device and inode: the most bytes any link to it says, and every company that links. */
+function byInode(objects: DiskObject[]): Map<string, Found> {
+  const found = new Map<string, Found>();
   for (const o of objects) {
     const key = `${o.dev}:${o.ino}`;
     const entry = found.get(key) ?? { bytes: 0, kind: o.kind, owners: new Set<string | null>() };
@@ -169,23 +181,24 @@ export function physicalUse(objects: DiskObject[]): PhysicalUse {
     entry.owners.add(o.companyId);
     found.set(key, entry);
   }
-  const use: PhysicalUse = { usedBytes: 0, sharedBytes: 0, unattributedBytes: 0, byCompany: [] };
-  const byCompany = new Map<string, { companyId: string; kind: string; bytes: number }>();
-  for (const { bytes, kind, owners } of found.values()) {
-    use.usedBytes += bytes;
-    const [owner] = owners;
-    if (owners.size > 1) use.sharedBytes += bytes;
-    else if (owner === null || owner === undefined) use.unattributedBytes += bytes;
-    else {
-      const key = `${owner}\0${kind}`;
-      const sum = byCompany.get(key) ?? { companyId: owner, kind, bytes: 0 };
-      sum.bytes += bytes;
-      byCompany.set(key, sum);
-    }
-  }
-  use.byCompany = [...byCompany.values()].sort((a, b) => b.bytes - a.bytes || a.companyId.localeCompare(b.companyId) || a.kind.localeCompare(b.kind));
-  return use;
+  return found;
 }
+
+/* One object in the use: shared when several link to it, apart when no company does, else its company's of its kind. */
+function countObject(use: PhysicalUse, byCompany: Map<string, CompanyPart>, { bytes, kind, owners }: Found): void {
+  use.usedBytes += bytes;
+  const [owner] = owners;
+  if (owners.size > 1) use.sharedBytes += bytes;
+  else if (owner === null || owner === undefined) use.unattributedBytes += bytes;
+  else {
+    const key = `${owner}\0${kind}`;
+    const sum = byCompany.get(key) ?? { companyId: owner, kind, bytes: 0 };
+    sum.bytes += bytes;
+    byCompany.set(key, sum);
+  }
+}
+
+const biggestFirst = (a: CompanyPart, b: CompanyPart): number => b.bytes - a.bytes || a.companyId.localeCompare(b.companyId) || a.kind.localeCompare(b.kind);
 
 const DECIMAL_GB = 1_000_000_000;
 /* Bytes in decimal GB to a tenth: what is free or used rounded down, what is needed rounded up, never overstating room. */
@@ -199,22 +212,35 @@ const resumeBytes = (reason: AdmitReason) => ('usedAtMostBytes' in reason.resume
 /* What a machine's owner and Operations read of a reason, in English: what is short, the figure and the threshold with
    their units, and what lets the work start again. The screens say the same in each language from the reason's fields. */
 export function admissionWords(reason: AdmitReason): string {
-  const actual = reason.actualBytes ?? 0;
-  const resume = resumeBytes(reason);
-  switch (reason.code) {
-    case 'budget_exhausted': {
-      const bigger = reason.thresholdBytes < DISK_BUDGETS[1] ? `, or choose the ${gbDown(DISK_BUDGETS[1])} budget` : '';
-      return `Hornhoof's disk budget on this machine is spent: ${gbDown(actual)} used or let in, of a budget of ${gbDown(reason.thresholdBytes)}. Builds, full checks and new working copies wait until at most ${gbDown(resume)} is used: clean up${bigger}.`;
-    }
-    case 'host_reserve':
-      return `The computer's own disk is short: ${gbDown(actual)} free after this write, and Hornhoof keeps ${gbUp(reason.thresholdBytes)} free there. No new turn, check or build starts until ${gbUp(resume)} is free on the computer; what runs goes on.`;
-    case 'vm_threshold':
-      return `Docker's disk is short: ${gbDown(actual)} free after this write, and checks and builds need ${gbUp(reason.thresholdBytes)} free there. They wait until ${gbUp(resume)} is free; turns go on.`;
-    case 'measure_unavailable': {
-      const kept = reason.scope === 'host' ? `its reserve of ${gbUp(reason.thresholdBytes)}` : `the ${gbUp(reason.thresholdBytes)} checks need`;
-      return `${opening(AREA[reason.scope as DiskScope])} could not be measured: ${sentence(reason.why ?? 'no measure came')} Work goes on, but Hornhoof cannot keep ${kept} there until it can measure it.`;
-    }
-    case 'measure_expired':
-      return `The last measure of ${AREA[reason.scope as DiskScope]} is too old to count: ${gbDown(actual)} free at ${reason.measuredAt ?? 'an unknown time'}. Work goes on until a new measure comes.`;
-  }
+  return WORDS[reason.code](reason, reason.actualBytes ?? 0, resumeBytes(reason));
 }
+
+/* The words of each reason, from its figure and what lets the work in again. */
+type Words = (reason: AdmitReason, actual: number, resume: number) => string;
+
+function budgetWords(reason: AdmitReason, actual: number, resume: number): string {
+  const bigger = reason.thresholdBytes < DISK_BUDGETS[1] ? `, or choose the ${gbDown(DISK_BUDGETS[1])} budget` : '';
+  return `Hornhoof's disk budget on this machine is spent: ${gbDown(actual)} used or let in, of a budget of ${gbDown(reason.thresholdBytes)}. Builds, full checks and new working copies wait until at most ${gbDown(resume)} is used: clean up${bigger}.`;
+}
+
+const reserveWords: Words = (reason, actual, resume) =>
+  `The computer's own disk is short: ${gbDown(actual)} free after this write, and Hornhoof keeps ${gbUp(reason.thresholdBytes)} free there. No new turn, check or build starts until ${gbUp(resume)} is free on the computer; what runs goes on.`;
+
+const vmWords: Words = (reason, actual, resume) =>
+  `Docker's disk is short: ${gbDown(actual)} free after this write, and checks and builds need ${gbUp(reason.thresholdBytes)} free there. They wait until ${gbUp(resume)} is free; turns go on.`;
+
+function unmeasuredWords(reason: AdmitReason): string {
+  const kept = reason.scope === 'host' ? `its reserve of ${gbUp(reason.thresholdBytes)}` : `the ${gbUp(reason.thresholdBytes)} checks need`;
+  return `${opening(AREA[reason.scope as DiskScope])} could not be measured: ${sentence(reason.why ?? 'no measure came')} Work goes on, but Hornhoof cannot keep ${kept} there until it can measure it.`;
+}
+
+const expiredWords: Words = (reason, actual) =>
+  `The last measure of ${AREA[reason.scope as DiskScope]} is too old to count: ${gbDown(actual)} free at ${reason.measuredAt ?? 'an unknown time'}. Work goes on until a new measure comes.`;
+
+const WORDS: Record<AdmitReason['code'], Words> = {
+  budget_exhausted: budgetWords,
+  host_reserve: reserveWords,
+  vm_threshold: vmWords,
+  measure_unavailable: unmeasuredWords,
+  measure_expired: expiredWords,
+};

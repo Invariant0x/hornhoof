@@ -31,20 +31,25 @@ function saidDisk(hub: NodeHub, ids: string[]): DiskReport | undefined {
   return online ? load?.disk : undefined;
 }
 
-/* Why the machine's disk holds new turns back, while it does. */
-const turnsHeldBy = (disk: DiskReport | undefined): AdmitReason[] => {
-  const turn = disk?.machine?.admission.turn;
-  return turn?.status === 'stopped' ? turn.reasons.filter(reason => reason.effect === 'stop') : [];
+/* Why the machine's disk holds new turns back, while it does; nothing while they may start. */
+const turnsHeldBy = (disk: DiskReport): Pick<MachineLow, 'turnsHeld'> => {
+  const turn = disk.machine?.admission.turn;
+  const held = turn?.status === 'stopped' ? turn.reasons.filter(reason => reason.effect === 'stop') : [];
+  return held.length ? { turnsHeld: held } : {};
 };
+
+/* Since when the card is up: since the disk went low, else since the computer's own disk holds new turns back. */
+const cardSince = (disk: DiskReport, held: boolean): string | null | undefined => disk.low?.since ?? (held ? disk.machine?.heldSince : null);
 
 /* The card of a machine whose disk is low, or whose computer's own disk holds new turns back, the names still to come;
    none while it has room. */
 function lowCard(machine: Machine, disk: DiskReport | undefined): Omit<MachineLow, 'names'>[] {
+  if (!disk) return [];
   const held = turnsHeldBy(disk);
-  const since = disk?.low?.since ?? (held.length ? disk?.machine?.heldSince : null);
-  if (!disk || !since) return [];
+  const since = cardSince(disk, Boolean(held.turnsHeld));
+  if (!since) return [];
   const owner = machine.ownerId && machine.ownerName !== null ? { id: machine.ownerId, name: machine.ownerName } : null;
-  return [{ id: machine.id, hostname: machine.hostname, owner, since, disk, ...(held.length ? { turnsHeld: held } : {}) }];
+  return [{ id: machine.id, hostname: machine.hostname, owner, since, disk, ...held }];
 }
 
 /* The names of the employees among the folders a disk keeps work in. */
