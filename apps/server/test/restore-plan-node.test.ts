@@ -124,6 +124,58 @@ describe('the owner installs a lost node of a personal plan again on one machine
     expect(await keyOpens(c.app, c.working.key)).toBe(c.working.nodeId);
   });
 
+  /* A command for the plan given before the press, made for no machine, takes only a plan with no node that has a key: the
+     press ends the plan's last key, so that command ends with it rather than coming alive on any computer it is run on. */
+  it('ends an earlier command for the plan that names no machine, so it takes the plan nowhere after the press', async () => {
+    const c = await lostOnBeta();
+    const gamma = { machineId: 'mac-2403-gamma', hostname: 'gamma-box', os: 'linux', arch: 'x86_64' };
+    const connect = (await c.app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['claude'] }, ...as(c.ceo) })).json();
+    const only = connect.subscriptions[0].id as string;
+    const add = (await c.app.inject({ method: 'POST', url: `/api/machines/${c.beta.machine.id}/plans`, payload: { subscription: only }, ...as(c.ceo) })).json();
+    expect((await join(c.app, add.command, BETA)).statusCode).toBe(200);
+    const onGamma = async () => {
+      const res = await join(c.app, connect.command, gamma);
+      return [res.statusCode, res.json().error?.reason];
+    };
+    /* While the plan's node on beta has a key, the command from before takes nothing. */
+    expect(await onGamma()).toEqual([410, 'code_used']);
+    expect((await c.restore(as(c.ceo), c.beta.machine.id, only)).statusCode).toBe(201);
+    expect(await onGamma()).toEqual([410, 'code_used']);
+    expect(await c.db.select({ id: nodes.id }).from(nodes).where(eq(nodes.subscriptionId, only))).toHaveLength(1);
+  });
+
+  /* Each half of the pair is the caller's own on its own: a node of another person's plan on the owner's machine, and a node
+     of one's own plan on another person's machine, keep their keys, as do a plan that was removed and a machine that was. */
+  it('refuses a node whose machine or plan is not the caller\'s own, a plan that is no personal one or was removed and a removed machine, and keeps their keys', async () => {
+    const c = await lostOnBeta();
+    const oleg = await invitePerson(c.app, c.ceo, { name: 'Oleg', email: 'oleg@example.com', access: { whole: true } });
+    const olegs = (await c.app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['claude'] }, ...as(oleg) })).json().subscriptions[0].id as string;
+    const key = 'synthetic-node-key-2403';
+    const [onCeos] = await c.db.insert(nodes).values({ companyId: c.companyId, machineId: c.beta.machine.id, subscriptionId: olegs, keyHash: hashToken(key) }).returning();
+    const codes = (await c.codes()).length;
+    const refusals = [
+      /* The machine is the CEO's, the plan Oleg's: neither of them may end that node's key. */
+      [await c.restore(as(c.ceo), c.beta.machine.id, olegs), 403, 'not_owner'],
+      [await c.restore(as(oleg), c.beta.machine.id, olegs), 403, 'not_owner'],
+    ] as const;
+    for (const [res, status, reason] of refusals) expect([res.statusCode, res.json().error.reason]).toEqual([status, reason]);
+    expect(await c.row(onCeos!.id)).toEqual(onCeos);
+    expect(await keyOpens(c.app, key)).toBe(onCeos!.id);
+    expect((await c.codes()).length).toBe(codes);
+
+    for (const change of [{ removedAt: new Date() }, { kind: 'api_key' as const }]) {
+      await c.db.update(subscriptions).set(change).where(eq(subscriptions.id, c.planId));
+      const refused = await c.restore();
+      expect([refused.statusCode, refused.json().error.reason]).toEqual([404, 'subscription_unknown']);
+      await c.db.update(subscriptions).set({ removedAt: null, kind: 'personal' }).where(eq(subscriptions.id, c.planId));
+    }
+    await c.db.update(machines).set({ revokedAt: new Date() }).where(eq(machines.id, c.beta.machine.id));
+    const removedMachine = await c.restore();
+    expect([removedMachine.statusCode, removedMachine.json().error.reason]).toEqual([404, 'machine_unknown']);
+    expect(await keyOpens(c.app, c.lost.key)).toBe(c.lost.nodeId);
+    expect((await c.codes()).length).toBe(codes);
+  });
+
   it('gives a new command at each press and ends the one before, after an expired command and after an install that never connected', async () => {
     const c = await lostOnBeta();
     const first = (await c.restore()).json();
