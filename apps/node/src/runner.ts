@@ -95,6 +95,9 @@ type JobRepo = NonNullable<NonNullable<JobRun['workspace']>['repo']>;
 
 const failed = (output: string, error: JobError): RunResult => ({ ok: false, sessionId: null, result: '', output, error, limits: null });
 
+/* A failed turn whose words never went in, which Hornhoof may send again; a stopped one is not sent again. */
+const notSentOf = (res: RunResult): { notSent?: true } => (res.notSent && !res.ok && res.error !== 'cancelled' ? { notSent: true } : {});
+
 /* Both dispatched and typed turns use the same redaction and tail boundary. */
 export function jobDone(jobId: string, res: RunResult, secrets: string[]): JobDone {
   const program = res.programOutput;
@@ -107,7 +110,7 @@ export function jobDone(jobId: string, res: RunResult, secrets: string[]): JobDo
     result: mask(res.result), tail: lastBytes(output), error: res.error, tokens: res.tokens ?? null,
     ...(res.wordsWaiting ? { wordsWaiting: true } : {}),
     ...(res.unstarted && res.error !== 'cancelled' ? { unstarted: true as const } : {}),
-    ...(res.notSent && !res.ok && res.error !== 'cancelled' ? { notSent: true as const } : {}),
+    ...notSentOf(res),
     ...(res.failure ? { failure: { ...res.failure, text: mask(res.failure.text).slice(0, 2000) } } : {}),
     ...(program ? { exit: { code: program.code, signal: signalName(program.signal) } } : {}),
   };

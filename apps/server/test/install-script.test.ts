@@ -643,7 +643,8 @@ describe('install.sh', () => {
     expect(r.calls.some(c => c.startsWith('docker pull') || c.startsWith('docker compose pull'))).toBe(false);
     expect(r.calls).toContain('docker compose up -d --no-build app node');
     expect(r.calls).not.toContain('docker compose up -d --no-build');
-    expect(r.calls.find(c => c.startsWith('docker run -d --name hornhoof-claude-1c07dac4'))).toMatch(new RegExp(` ghcr\\.io/invariant0x/hornhoof-node@sha256:${'d'.repeat(64)}$`));
+    /* The plan node goes on with its turn: the updater replaces it once the server names it free (#2426). */
+    expect(r.calls.some(c => c.includes('hornhoof-claude-1c07dac4') && (c.startsWith('docker run -d') || c.includes('prepare-stop')))).toBe(false);
   });
 
   /* The first update of a server from before runs through the updater it has, which downloads nothing and names the
@@ -674,6 +675,7 @@ describe('install.sh', () => {
         HORNHOOF_VERSION: '0.4.1',
         STUB_TUNNEL_SETTINGS: '{"url":"https://acme.hornhoof.test","name":"acme","key":"secret","tunnel":{"serverAddr":"hornhoof.test"}}',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081 hornhoof-glm-33333333=https://acme.hornhoof.test hornhoof-codex-9f1e2d3c=https://other.hornhoof.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-glm-33333333 id-of-hornhoof-codex-9f1e2d3c',
       },
     });
     expect(r.code).toBe(0);
@@ -695,6 +697,7 @@ describe('install.sh', () => {
         /* A name the company's machines use to tell each other who leads: no node ever joined through it. */
         STUB_TUNNEL_SETTINGS: '{"url":"https://x9k2.hornhoof.test","name":"x9k2","key":"secret","tunnel":{"serverAddr":"hornhoof.test"},"mode":"http","hidden":true}',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081 hornhoof-glm-33333333=https://x9k2.hornhoof.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-glm-33333333',
       },
     });
     expect(r.code).toBe(0);
@@ -714,6 +717,7 @@ describe('install.sh', () => {
         HORNHOOF_VERSION: '0.4.1',
         STUB_TUNNEL_SETTINGS: '{"url":"https://a b.test; rm -rf /","tunnel":{}}',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4',
       },
     });
     expect(r.code).toBe(0);
@@ -730,6 +734,7 @@ describe('install.sh', () => {
         HORNHOOF_SERVER_DIR: dir,
         HORNHOOF_VERSION: '0.4.1',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081 hornhoof-kimi-22222222=https://hh.acme.test hornhoof-codex-9f1e2d3c=https://other.example.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-kimi-22222222 id-of-hornhoof-codex-9f1e2d3c',
       },
     });
     expect(r.code).toBe(0);
@@ -753,6 +758,7 @@ describe('install.sh', () => {
         HORNHOOF_SERVER_DIR: dir,
         HORNHOOF_VERSION: '0.4.1',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=https://hh.acme.test hornhoof-kimi-22222222=https://hh.acme.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-kimi-22222222',
         STUB_EXTRA_HOSTS: 'hornhoof-claude-1c07dac4=host.docker.internal:host-gateway',
       },
     });
@@ -774,6 +780,7 @@ describe('install.sh', () => {
         HORNHOOF_SERVER_DIR: dir,
         HORNHOOF_VERSION: '0.4.1',
         STUB_CONTAINERS: `${node}=https://hh.acme.test`,
+        HORNHOOF_NODES_ONLY: `id-of-${node}`,
         STUB_EXTRA_HOSTS: `${node}=host.docker.internal:host-gateway`,
         STUB_EXTRA_HOSTS_UNREAD: node,
       },

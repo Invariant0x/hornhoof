@@ -136,6 +136,11 @@ async function backToQueue(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage,
   return true;
 }
 
+/* The companies whose turns ended hear what works now. */
+async function publishEnded(ctx: Ctx, finished: readonly { companyId: string }[]): Promise<void> {
+  for (const { companyId } of finished) await publishWorking(ctx, companyId);
+}
+
 /* What the turn used, as its program told its node: once, when the turn ends, and no data when it told none. */
 async function keepTokens(ctx: Ctx, msg: Extract<NodeMessage, { type: 'job.done' }>, finished: { companyId: string; agentId: string | null; subscriptionId: string }[], now: Date): Promise<void> {
   const [job] = finished;
@@ -468,7 +473,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
         return;
       }
       const finished = await jobEnded(ctx, id, msg, now);
-      for (const { companyId } of finished) await publishWorking(ctx, companyId);
+      await publishEnded(ctx, finished);
       /* The login ran out on this machine, or its program asks for its first setup: the machine waits for that before the
          next turn could go out and fail too. */
       const waits = waitOf(msg);

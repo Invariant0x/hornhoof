@@ -209,7 +209,7 @@ describe('a turn cut off by a node restart', () => {
      release's doing, not the node's: the turn runs again, and its one retry stays for the node (#2426). */
   it('runs again a retry an update cut, without counting it as its retry, and says so in the log (#2426)', async () => {
     const c = await company();
-    const first = await c.brunoAtWork();
+    await c.brunoAtWork();
     const retry = await nextRun(await c.restart(boot('2026-11-03T00:11:00.000Z')));
     const updated = await c.restart(boot('2026-11-03T00:20:00.000Z', 'c0ffee000002'), '0.5.1');
     await until(async () => (await c.jobOf(retry.jobId)).status === 'failed');
