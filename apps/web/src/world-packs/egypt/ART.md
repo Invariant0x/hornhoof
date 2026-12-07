@@ -98,6 +98,7 @@ Delivered by the ground and plant artists; the terrain and plant layers load the
 * Ground materials: `plain` (golden building sand with wind ripples), `dune`, `bank` (sandy silt bank), `fertile` (green strip and its meadows), `ridge` (rock), `quarry` (limestone), `oasis_grove` (grass under palms), and two liquids, `river` and `oasis_water`, each as surface, `_bed` and `_ripples`.
 * Transitions: `plain_bank`, `bank_fertile`, `plain_dune`, `plain_ridge`, `river_bank`.
 * Roads: `trail` (0.4 tile), `dirt` (0.8), `brick` (1), `stone` (1), `avenue` (2).
+* Bridge: the map's one bridge, six pictures of one water tile each through `art-index.json` (contract section 9, Bridge): `bridge/u_start.png`, `u_span.png`, `u_end.png` and the same for `v`. A palm-log deck on limestone piers with reed railings, low at both banks; delivered whole on 24.11.2026.
 * Decals: grass tufts, pebbles, cracks, tracks, sherds, shore bushes.
 * Plants (29): date palms (4 adult, 1 young), doum palms (2), acacias (2), sycamores (2), tamarisks (2), bushes (4), papyrus clumps (3), reeds (3), dry grass tufts (4), desert thorns (2).
 
