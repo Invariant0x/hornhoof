@@ -1008,6 +1008,9 @@ export type MachineView = {
   diskUse?: DiskUseView | null;
   /* Its part in holding the company's data, for those who see the whole company. Older servers omit it. */
   data?: DataView | null;
+  /* On a server install: the machine joined from the same computer, as the server proved it, which the list shows as one
+     with it (#2162). Older servers omit it. */
+  sameComputer?: string | null;
 };
 
 /* Why a machine holds no copy of the company's data. */

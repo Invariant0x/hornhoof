@@ -26,6 +26,13 @@ const MACHINES: MachineView[] = [
   machine('m1', 'node-a', true, [{ id: 's-claude', provider: 'claude', status: 'ready', online: true }, { id: 's-codex', provider: 'codex', status: 'ready', online: false }]),
   machine('m2', 'node-b', false, [{ id: 's-claude', provider: 'claude', status: 'ready', online: false }]),
 ];
+/* #2162: twin-box keeps a copy of the company's data in a server install, which is on the line, and runs Claude's node
+   in the core of the machine it joined as, which is not: one computer, which the server proved, so one row. */
+const TWIN: MachineView[] = [
+  ...MACHINES,
+  { ...machine('d1', 'twin-box', true, []), serverInstall: true, sameComputer: 'm3' },
+  machine('m3', 'twin-box', false, [{ id: 's-claude', provider: 'claude', status: 'ready', online: false }]),
+];
 const PLAN_BASE: Omit<SubView, 'id' | 'provider' | 'label' | 'status' | 'online' | 'machines'> = {
   kind: 'personal', last4: null, tier: null, owner: { id: 'p1', name: 'Ivan' }, place: { kind: 'company', id: null, name: 'Whole company' }, limits: null, limitsUpdatedAt: null,
   budget: null, isOrchestrator: false, accounts: [], accountsDiffer: false, signedInOnce: true, leaseMachine: null, agents: [],
@@ -39,7 +46,7 @@ const PLANS: SubView[] = [
   { ...PLAN_BASE, id: 's-codex', provider: 'codex', label: 'Codex', status: 'ready', online: false, machines: [{ ...NODE_A, status: 'ready', online: false }] },
 ];
 
-async function openScreen(page: Page, language: ShippedLanguage, skin: BuiltinSkinId, width: number, tab: 'machines' | 'subscriptions') {
+async function openScreen(page: Page, language: ShippedLanguage, skin: BuiltinSkinId, width: number, tab: 'machines' | 'subscriptions', machines = MACHINES) {
   await page.setViewportSize({ width, height: 1000 });
   await page.clock.install({ time: NOW });
   await serveApi(page);
@@ -49,7 +56,7 @@ async function openScreen(page: Page, language: ShippedLanguage, skin: BuiltinSk
   }, { language, skin });
   const org: Org = { company: ME.company, orchestrator: null, agents: { total: 0, working: 0 }, people: [], departments: [] };
   await page.route('**/api/org', route => route.fulfill({ json: org }));
-  await page.route('**/api/machines', route => route.fulfill({ json: { machines: MACHINES, builtin: null, priority: false, move: null, canMove: false, copies: null } }));
+  await page.route('**/api/machines', route => route.fulfill({ json: { machines, builtin: null, priority: false, move: null, canMove: false, copies: null } }));
   await page.route('**/api/subscriptions', route => route.fulfill({ json: { subscriptions: PLANS } }));
   await page.route('**/api/nodes/commands', route => route.fulfill({ json: { commands: [] } }));
   await page.route('**/api/machines/access', route => route.fulfill({ json: { views: [] } }));
@@ -98,6 +105,23 @@ for (const language of ['en', 'ru'] as const) for (const skin of ['light', 'cybe
       expect(await noSideScroll(page)).toBe(true);
       await card.screenshot({ path: shot(info, `machines-${hostname}-${name}`) });
     }
+  });
+
+  test(`Machines shows a server install and the machine of its computer as one row (#2162) ${look}`, async ({ page }, info) => {
+    const t = WORDS[language];
+    await openScreen(page, language, skin, width, 'machines', TWIN);
+    await expect(page.getByRole('button', { name: t.tables.openCard('twin-box'), exact: true })).toHaveCount(1);
+    const card = page.getByRole('article', { name: 'twin-box', exact: true });
+    if (!(await card.isVisible())) await page.getByRole('button', { name: t.tables.openCard('twin-box'), exact: true }).click();
+    const settings = await openCardTab(card, t, 'settings');
+    const roles = settings.getByText(t.machines.bothRoles, { exact: true });
+    await roles.scrollIntoViewIfNeeded();
+    const box = (await roles.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(await noSideScroll(page)).toBe(true);
+    await card.screenshot({ path: shot(info, `machines-twin-settings-${name}`) });
+    expect(await statesIn(await openCardTab(card, t, 'plans'), page)).toEqual([t.subs.states.not_connected]);
+    expect(await noSideScroll(page)).toBe(true);
   });
 
   test(`Subscriptions says each machine and the plan's node on it apart ${look}`, async ({ page }, info) => {

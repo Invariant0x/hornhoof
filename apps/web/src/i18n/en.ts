@@ -1408,6 +1408,9 @@ export const en = {
     restorePlanAsk: (name: string, host: string) => `Install ${name} again on ${host}? The node's old key stops working at once, and the node keeps its id. Then run the command on ${host}.`,
     runOn: (host: string) => `Run this in a terminal on ${host}. It starts the plan there and opens its sign-in link. The plan keeps running on its other machines too.`,
     openHere: 'Open here',
+    /* One computer with a server install that keeps a copy and the core of the machine it joined as (#2162). */
+    roles: 'Roles',
+    bothRoles: "Keeps a copy of the company's data and runs its nodes",
     access: 'Computer access',
     computerConsent: 'Connecting this machine lets the orchestrator run commands with full permissions. You can close access from the machine card.',
     computer: {

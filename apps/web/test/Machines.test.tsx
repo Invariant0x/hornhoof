@@ -1304,6 +1304,69 @@ describe('Machines', () => {
     await vi.waitFor(() => expect(within(again).getByText(switching)).toHaveAttribute('role', 'alert'));
   });
 
+  /* #2162: one computer keeps a copy of the company's data in a server install of its own and runs the company's nodes in
+     the core of the machine it joined as: two records. Once the server proves them one computer, the list shows one
+     machine with both roles, and each action goes to the record it is for: the order and the copy to the server
+     install, the machine itself and its plans to the joined machine. */
+  const twin = (install: object = {}, joined: object = {}) => [
+    { ...MACHINES[1]!, id: 'd1', hostname: 'twin-box', serverInstall: true, online: false, sameComputer: 'w1', data: held({ number: 2, copy: { line: 'stopped', why: 'gave_up', attempts: 4, since: '2026-11-24T19:30:00.000Z' } }), ...install },
+    { ...MACHINES[0]!, id: 'w1', hostname: 'twin-box', ...joined },
+    { ...MACHINES[1]!, id: 'm9', hostname: 'other-box' },
+  ];
+  const cardNames = () => screen.getAllByRole('button', { name: /^(Open the card of |Открыть карточку )/ }).map(button => button.getAttribute('aria-label')!.replace(/^(Open the card of |Открыть карточку )/, ''));
+
+  it.each([
+    ['en', 'Roles', "Keeps a copy of the company's data and runs its nodes"],
+    ['ru', 'Роли', 'Хранит копию данных компании и запускает ее ноды'],
+  ] as const)('shows a server install and the machine of the same computer as one in %s, and sends each action to its record (#2162)', async (language, label, roles) => {
+    const words = { en, ru }[language].machines;
+    const { calls } = shown(language, twin(), { 'PUT /api/machines/d1/priority': [204], 'POST /api/machines/d1/copy/retry': [204], 'POST /api/machines/w1/disconnect': [204] });
+    await shownTable();
+    expect(cardNames().sort()).toEqual(['other-box', 'twin-box']);
+    /* The pool counts the computer once too. */
+    expect(fact(screen.getByRole('region', { name: words.pool, busy: false }), words.poolOnline)).toBe(words.of(1, 2));
+    const user = userEvent.setup();
+    const both = await openSettings('twin-box');
+    expect(fact(both, label)).toBe(roles);
+    /* The order and the copy are the server install's. */
+    await user.click(within(both).getByRole('radio', { name: words.priority.manual }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'PUT').map(c => c.path)).toEqual(['/api/machines/d1/priority']));
+    await user.click(within(both).getByRole('button', { name: words.copy.retryCopy }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toContain('/api/machines/d1/copy/retry'));
+    /* The machine and its plans are the joined machine's. */
+    await user.click(within(both).getByRole('button', { name: words.disconnectLabel('twin-box') }));
+    await user.click(within(both).getByRole('button', { name: words.yesDisconnect }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toContain('/api/machines/w1/disconnect'));
+    const sent = calls.filter(c => c.method !== 'GET').map(c => c.path);
+    expect(sent.filter(path => path.startsWith('/api/machines/w1/'))).toEqual(['/api/machines/w1/disconnect']);
+    expect(sent.filter(path => path.startsWith('/api/machines/d1/'))).toEqual(['/api/machines/d1/priority', '/api/machines/d1/copy/retry']);
+  });
+
+  /* #2162: the computer is online while either record is, and the plans of the joined machine say, as in #2161, that
+     their node there is not connected while only the server install is heard from. */
+  it.each([
+    ['en', "The plan's node is not connected"],
+    ['ru', 'Нода плана не на связи'],
+  ] as const)('says in %s that the nodes of a computer whose server install alone is online are not connected (#2162)', async (language, nodeOff) => {
+    const away = { online: false, lastSeenAt: '2026-11-24T19:00:00.000Z', plans: MACHINES[0]!.plans.map(plan => ({ ...plan, online: false })) };
+    shown(language, twin({ online: true }, away));
+    await shownTable();
+    const states = [...within(inTab(card('twin-box'), 'plans')).getByRole('tabpanel').querySelectorAll('.cb-rows .status')].map(state => state.textContent);
+    expect(states).toEqual([nodeOff, nodeOff]);
+    expect(fact(screen.getByRole('region', { name: { en, ru }[language].machines.pool, busy: false }), { en, ru }[language].machines.poolOnline)).toBe({ en, ru }[language].machines.of(1, 2));
+  });
+
+  /* #2162: without the server's proof, or with a proof that names a machine not on the list, the records stay two rows. */
+  it('keeps a server install and a machine of one name apart until the server proves them one computer (#2162)', async () => {
+    const view = shown('en', twin({ sameComputer: undefined })).view;
+    await shownTable();
+    expect(cardNames().filter(name => name === 'twin-box')).toHaveLength(2);
+    view.unmount();
+    shown('en', twin({ sameComputer: 'gone' }));
+    await shownTable();
+    expect(cardNames().filter(name => name === 'twin-box')).toHaveLength(2);
+  });
+
   it("keeps the company's install connected", async () => {
     lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[1]!, serverInstall: true }, MACHINES[0]!], builtin: null }] });
     render(<Machines me={ME} />);

@@ -683,6 +683,7 @@ function machineFacts(t: Messages, row: MachineRow): Row[] {
   const rows: (Row | false)[] = [
     Boolean(m) && ['owner', t.machines.owner, m!.owner.name],
     Boolean(m) && ['system', t.machines.system, `${SYSTEMS[m!.os] ?? m!.os}, ${m!.arch}`],
+    row.both && ['roles', t.machines.roles, t.machines.bothRoles],
     Boolean(row.openAt) && ['open', t.machines.openHere, <bdi dir="ltr">{`localhost:${row.openAt}`}</bdi>],
     Boolean(row.otherBuild) && ['build', t.machines.build, <span className="cb-warn">{t.machines.buildNote(...builds(t, row.otherBuild!))}</span>],
   ];
@@ -771,7 +772,7 @@ function PriorityChoice({ row, data, last, refresh }: { row: MachineRow; data: D
     setBusy(true);
     setFailure(null);
     try {
-      await api.put(`/api/machines/${row.id}/priority`, { pin });
+      await api.put(`/api/machines/${row.dataId}/priority`, { pin });
       await refresh();
     } catch (err) {
       setFailure(err);
@@ -868,7 +869,7 @@ type ShownMove = { row: MachineRow; data: DataView; target: MoveView | null; off
    the server while that may be asked and the question is not already open. */
 function moveButton(t: Messages, { row, target, offered, canMove, question, sending }: ShownMove): ReactNode {
   const words = t.machines.move;
-  if (target?.state === 'preparing' && canMove) return <button className="act" type="button" disabled={sending.busy} onClick={() => void sending.send(() => api.del(`/api/machines/${row.id}/move`))}>{words.stop}</button>;
+  if (target?.state === 'preparing' && canMove) return <button className="act" type="button" disabled={sending.busy} onClick={() => void sending.send(() => api.del(`/api/machines/${row.dataId}/move`))}>{words.stop}</button>;
   return offered && !question.asking ? <button ref={question.hereButton} className="act" type="button" onClick={() => question.setAsking(true)}>{words.here}</button> : undefined;
 }
 
@@ -881,7 +882,7 @@ function MoveAsk({ row, question, sending }: ShownMove) {
     <div className="ask">
       <span className="entry-main">{ask}</span>
       <div className="entry-actions" role="group" aria-label={ask}>
-        <button ref={question.yesButton} className="btn" type="button" disabled={sending.busy} onClick={() => void sending.send(() => api.post(`/api/machines/${row.id}/move`))}>{words.yes}</button>
+        <button ref={question.yesButton} className="btn" type="button" disabled={sending.busy} onClick={() => void sending.send(() => api.post(`/api/machines/${row.dataId}/move`))}>{words.yes}</button>
         <button className="btn ghost" type="button" disabled={sending.busy} onClick={() => { sending.forget(); question.goBack(); }}>{words.cancel}</button>
       </div>
     </div>
@@ -914,7 +915,7 @@ function useMove(row: MachineRow, data: DataView | null, moving: Moving, refresh
   const question = useMoveQuestion();
   const sending = useSending(() => question.setAsking(false), refresh);
   if (!data) return { action: undefined, body: null };
-  const target = moving.move?.machine === row.id ? moving.move : null;
+  const target = moving.move?.machine === row.dataId ? moving.move : null;
   const move = { row, data, target, offered: mayOffer(data, moving, target), canMove: moving.canMove, question, sending };
   return { action: moveButton(t, move), body: <MoveWords {...move} /> };
 }
@@ -928,7 +929,7 @@ function RetryCopy({ row, refresh }: { row: MachineRow; refresh: () => Promise<v
     setBusy(true);
     setFailure(null);
     try {
-      await api.post(`/api/machines/${row.id}/copy/retry`);
+      await api.post(`/api/machines/${row.dataId}/copy/retry`);
       await refresh();
     } catch (err) {
       setFailure(err);
@@ -951,7 +952,7 @@ type PriorityKind = 'server' | 'unfit' | 'placed' | 'asked' | null;
 function priorityKind(row: MachineRow, order: Order): PriorityKind {
   if (!order.shown) return row.source && row.server ? 'server' : null;
   if (placeOf(row) === 1) return 'server';
-  return row.data ? placedKind(row.data, order.moving.move?.machine === row.id) : null;
+  return row.data ? placedKind(row.data, order.moving.move?.machine === row.dataId) : null;
 }
 
 function placedKind(data: DataView, asked: boolean): PriorityKind {

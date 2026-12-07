@@ -52,6 +52,36 @@ export function provenSameHost(config: HostConfig, serverNetworkId: string | nul
   return serverNetworkId === config.machineId && config.hostId === host;
 }
 
+/* What the keeper of each machine said of the computer it runs on: the hash install.sh wrote into HORNHOOF_HOST_ID, the
+   one a join from that computer names it by. The server that leads keeps it while it runs, and hears it again with the
+   next report after it starts (#2162). */
+const computers = new WeakMap<object, Map<string, string>>();
+
+export function heardComputer(server: object, machineId: string, hostId: string): void {
+  const heard = computers.get(server) ?? new Map<string, string>();
+  heard.set(machineId, hostId);
+  computers.set(server, heard);
+}
+
+export const computerOf = (server: object, machineId: string): string | null => computers.get(server)?.get(machineId) ?? null;
+
+type Listed = { id: string; machineKey: string; ownerId: string };
+
+/* The machine joined from the computer of each server install, by the install's id: its keeper named the computer, the
+   joined machine's key hashes to it, and one person owns both. Rows of one company come in, so none pairs across
+   companies; an install whose keeper said nothing, or a computer no listed machine joined from, pairs with none. The
+   records stay as they are: a server install that keeps a copy and a core of the machine it joined as are two places in
+   the network, which the list shows as one machine. */
+export function sameComputers(listed: Listed[], heard: (machineId: string) => string | null): Map<string, string> {
+  const pairs = new Map<string, string>();
+  for (const install of listed) {
+    const host = isServerInstall(install.machineKey) ? heard(install.id) : null;
+    const joined = host ? listed.find(m => !isServerInstall(m.machineKey) && m.ownerId === install.ownerId && hostIdOf(m.machineKey) === host) : undefined;
+    if (joined) pairs.set(install.id, joined.id);
+  }
+  return pairs;
+}
+
 /* Retires any other live unjoined server-install rows and their certificates when a new server identity is established. */
 export async function retireOtherServerRows(tx: Db, keepId: string): Promise<void> {
   const now = new Date();

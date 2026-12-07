@@ -12,6 +12,11 @@ export type MachineRow = Omit<MachineView, 'owner' | 'lendsTests'> & {
   refusedBy: string[];
   /* The computer access of the machine the card stands for: the server's own on the server's card. */
   access: ComputerAccessView | null;
+  /* The record the server order and the copy of the data are asked of: the server install's on a card that shows it
+     with the machine of its computer (#2162), the card's own otherwise. */
+  dataId: string;
+  /* The card shows a server install and the machine joined from its computer together. */
+  both: boolean;
 };
 
 /* The turns of the built-in node against its machine's ceiling; none from an older server or one that said nothing. */
@@ -61,7 +66,7 @@ function machineNotes(machine: MachineView, builtin: BuiltinView | null) {
 
 function joinedMachineRow(machine: MachineView, builtin: BuiltinView | null, keys: MachineView['plans']): MachineRow {
   return {
-    ...machine, source: machine, server: Boolean(builtin),
+    ...machine, source: machine, server: Boolean(builtin), dataId: machine.id, both: false,
     openAt: builtin?.webPort ?? machine.core?.webPort ?? null,
     refusedBy: builtin?.refusedBy ?? [],
     access: builtin?.access ?? machine.access ?? null,
@@ -72,12 +77,43 @@ function joinedMachineRow(machine: MachineView, builtin: BuiltinView | null, key
   };
 }
 
+/* The later of two times a record was last heard from; none while either is online now. */
+const later = (a: string | null, b: string | null): string | null => (a === null || b === null ? null : a > b ? a : b);
+
+/* A server install the server proved on the computer of a machine on the list, by that machine's id (#2162). */
+function installsByMachine(machines: MachineView[]): Map<string, MachineView> {
+  const listed = new Set(machines.map(m => m.id));
+  return new Map(machines.flatMap(m => (m.serverInstall && m.sameComputer && listed.has(m.sameComputer) ? [[m.sameComputer, m] as const] : [])));
+}
+
+/* The card of a machine and the server install on its computer: the machine's, with the install's part in the company's
+   data and the copies of its databases, online while either is. Its plans, nodes, departments and files stay the
+   machine's. */
+function withInstall(row: MachineRow, install: MachineView): MachineRow {
+  const online = row.online || install.online;
+  return {
+    ...row, data: install.data ?? null, replicas: install.replicas ?? row.replicas ?? null, dataId: install.id, both: true,
+    online, lastSeenAt: online ? null : later(row.lastSeenAt, install.lastSeenAt),
+  };
+}
+
+/* The records the list shows as machines: a server install shown with the machine of its computer is not one of its own. */
+function apartFromInstalls(machines: MachineView[], installs: Map<string, MachineView>): MachineView[] {
+  const folded = new Set([...installs.values()].map(m => m.id));
+  return machines.filter(m => !folded.has(m.id));
+}
+
 export function machineRows(machines: MachineView[], builtin: BuiltinView | null, subs: SubView[], builtinName: string): MachineRow[] {
   const host = builtin?.machine?.id;
   const keys = subs.filter(s => s.kind === 'api_key').map(s => ({ id: s.id, provider: s.provider, status: s.status === 'needs_login' ? 'needs_login' as const : 'ready' as const, online: s.online }));
-  const rows = machines.map(m => joinedMachineRow(m, m.id === host ? builtin : null, keys));
+  const installs = installsByMachine(machines);
+  const rows = apartFromInstalls(machines, installs).map(m => {
+    const row = joinedMachineRow(m, m.id === host ? builtin : null, keys);
+    const install = installs.get(m.id);
+    return install ? withInstall(row, install) : row;
+  });
   if (!builtin || machines.some(m => m.id === host)) return rows;
-  return [...rows, { id: 'builtin', hostname: builtinName, source: null, server: true, openAt: builtin.webPort ?? null, refusedBy: builtin.refusedBy ?? [], access: builtin.access ?? null, owner: null, lendsTests: null, os: 'linux', arch: '', online: builtin.online, lastSeenAt: null, plans: keys, load: builtin.load, turns: turnsOf(builtin), ...(builtin.copyNames ? { copyNames: builtin.copyNames } : {}), ...machineDiskFields(builtin, null), replicas: builtin.replicas, running: builtin.running, programs: builtin.programs, browserError: builtin.browserError || null, checkError: builtin.checkError || null, drain: builtin.drain ?? null, fileStore: builtin.fileStore ?? null, silentSince: builtin.silentSince }];
+  return [...rows, { id: 'builtin', dataId: 'builtin', both: false, hostname: builtinName, source: null, server: true, openAt: builtin.webPort ?? null, refusedBy: builtin.refusedBy ?? [], access: builtin.access ?? null, owner: null, lendsTests: null, os: 'linux', arch: '', online: builtin.online, lastSeenAt: null, plans: keys, load: builtin.load, turns: turnsOf(builtin), ...(builtin.copyNames ? { copyNames: builtin.copyNames } : {}), ...machineDiskFields(builtin, null), replicas: builtin.replicas, running: builtin.running, programs: builtin.programs, browserError: builtin.browserError || null, checkError: builtin.checkError || null, drain: builtin.drain ?? null, fileStore: builtin.fileStore ?? null, silentSince: builtin.silentSince }];
 }
 
 function poolLoads(machines: MachineView[], host: MachineView | null, builtin: BuiltinView | null, apart: BuiltinView | null): NodeLoad[] {
@@ -89,8 +125,11 @@ function poolOnline(machines: MachineView[], host: MachineView | null, builtin: 
 }
 
 /* The built-in node on a machine that joined runs on that machine's computer, which the pool counts once and the list
-   shows as one card: online while either is, with what either says it has and what runs on either. */
-export function machinePool(machines: MachineView[], builtin: BuiltinView | null): { loads: NodeLoad[]; online: number; all: number } {
+   shows as one card: online while either is, with what either says it has and what runs on either. So does a server
+   install on the computer of a machine (#2162), whose own nodes say what the computer has. */
+export function machinePool(listed: MachineView[], builtin: BuiltinView | null): { loads: NodeLoad[]; online: number; all: number } {
+  const installs = installsByMachine(listed);
+  const machines = apartFromInstalls(listed, installs).map(m => (installs.get(m.id)?.online && !m.online ? { ...m, online: true } : m));
   const host = builtin?.machine ? (machines.find(m => m.id === builtin.machine!.id) ?? null) : null;
   const apart = host ? null : builtin;
   return { loads: poolLoads(machines, host, builtin, apart), online: poolOnline(machines, host, builtin, apart), all: machines.length + (apart ? 1 : 0) };
