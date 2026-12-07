@@ -31,6 +31,8 @@ describe('which commands are light checks', () => {
     ['vitest', 'run', 'src/a.test.ts', '--exclude', 'src/slow.test.ts'],
     ['npx', 'vitest', 'run', '--project', 'node', '--maxWorkers', '2', 'test/a.test.ts'],
     ['pytest', '-k', 'not slow', 'tests/test_a.py'],
+    /* What an option leaves out ends at the next option: the files after that are the runner's own. */
+    ['pytest', '--ignore', 'tests/test_slow.py', '-q', 'tests/test_a.py'],
     ['prettier', '--check', 'a.ts'],
     ['black', '.'],
     /* crapper reads coverage a test run already wrote, or a saved report: it runs no test itself then. */
