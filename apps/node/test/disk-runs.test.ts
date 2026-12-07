@@ -152,3 +152,75 @@ describe('the folder of runs, emptied while no check runs', () => {
     expect(lines.some(line => line.includes(mounted))).toBe(true);
   });
 });
+
+describe("what is left of another user's folder after that user's removal", () => {
+  it('is the folder itself, which only the node may take from a folder of its own, and a file of theirs goes too', async () => {
+    const repo = join(runs, 'part-1', 'repo'), log = join(runs, 'part-1', 'log');
+    file(join(repo, 'file'));
+    file(log);
+    const emptying: Remover = async path => {
+      rmSync(join(path, 'file'));
+      return false;
+    };
+    await clean(owned([repo, log]), { remove: emptying });
+    expect(existsSync(join(runs, 'part-1'))).toBe(false);
+    expect(lines).toEqual([]);
+  });
+
+  it('is a link where its owner swapped the folder for one: the link goes, never what it points to', async () => {
+    const repo = join(runs, 'part-1', 'repo');
+    file(join(repo, 'file'));
+    const swapping: Remover = async path => {
+      rmSync(path, { recursive: true });
+      symlinkSync(outside, path);
+      return false;
+    };
+    await clean(owned([repo]), { remove: swapping });
+    expect(existsSync(join(runs, 'part-1'))).toBe(false);
+    expect(existsSync(join(outside, 'kept'))).toBe(true);
+  });
+
+  it('is what its owner could not remove, which stays, and the node says so', async () => {
+    const repo = join(runs, 'part-1', 'repo');
+    file(join(repo, 'file'));
+    await clean(owned([repo]), { remove: async () => false });
+    expect(existsSync(join(repo, 'file'))).toBe(true);
+    expect(lines).toEqual([`Of the folder of runs, ${repo} stays: not all of it could be removed`]);
+  });
+});
+
+describe('the processes of the machine, as the node reads them', () => {
+  it('take no account of one that ended between the listing and its read, and keep what other users own while one cannot be read', async () => {
+    const repo = join(runs, 'part-1', 'repo');
+    file(join(repo, 'file'));
+    mkdirSync(join(proc, '79'));
+    await clean(owned([repo]));
+    expect(existsSync(join(runs, 'part-1'))).toBe(false);
+    file(join(repo, 'file'));
+    mkdirSync(join(proc, '80', 'status'), { recursive: true });
+    await clean(owned([repo]));
+    expect(existsSync(join(repo, 'file'))).toBe(true);
+    expect(lines).toEqual([`Of the folder of runs, ${repo} stays: the processes of the machine cannot be read`]);
+  });
+});
+
+describe('a folder of runs the node cannot take as its own', () => {
+  it('is not walked when others may write in it, and says why', async () => {
+    file(join(runs, 'part-1', 'one'));
+    chmodSync(runs, 0o777);
+    await clean();
+    expect(existsSync(join(runs, 'part-1', 'one'))).toBe(true);
+    expect(lines).toEqual([`Of the folder of runs, ${runs} stays: others may write in it`]);
+  });
+
+  it('stays with the reason when it cannot be looked at', async () => {
+    file(join(runs, 'part-1', 'one'));
+    const denied = async (path: string): Promise<Stats> => {
+      if (path === runs) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return lstat(path);
+    };
+    await clean(denied);
+    expect(existsSync(join(runs, 'part-1', 'one'))).toBe(true);
+    expect(lines).toEqual([`Of the folder of runs, ${runs} stays: permission denied`]);
+  });
+});

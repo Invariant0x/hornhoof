@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, type Stats } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir, uptime } from 'node:os';
 import { join } from 'node:path';
@@ -1317,13 +1318,34 @@ describe('runNode', () => {
     await server.wait(() => server.received.some(m => m.type === 'load' && Array.isArray(m.live) && m.live.length === 0));
   });
 
-  it('removes the folder older nodes ran their parts in as it comes up', async () => {
+  it('removes the folder older nodes ran their parts in as it comes up, and connects without waiting for that to end', async () => {
     const server = await fakeServer();
-    const dir = nodeDir(server.url);
-    mkdirSync(join(dir, 'tests', 'part-0'), { recursive: true });
-    const node = await runNode({ dir, adapter, log: () => {} });
+    const dir = nodeDir(server.url), proc = mkdtempSync(join(tmpdir(), 'hh-proc-'));
+    const clone = join(dir, 'tests', 'part-0', 'repo');
+    mkdirSync(clone, { recursive: true });
+    /* The clone is the user of checks', as the node is told when it looks at it, and its removal as that user ends only when
+       the test lets it. */
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return path === clone ? Object.assign(Object.create(seen) as Stats, { uid: 4242, gid: 4242 }) : seen;
+    };
+    let end!: () => void;
+    const ended = new Promise<void>(resolve => { end = resolve; });
+    const asked: string[] = [];
+    const remove = async (path: string) => {
+      asked.push(path);
+      await ended;
+      rmSync(path, { recursive: true, force: true });
+      return true;
+    };
+    const node = await runNode({ dir, adapter, log: () => {}, oldRuns: { look, remove, proc } });
     onTestFinished(() => node.stop());
-    expect(existsSync(join(dir, 'tests'))).toBe(false);
+    await eventually(() => asked.length > 0);
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+    expect(asked).toEqual([clone]);
+    expect(existsSync(clone)).toBe(true);
+    end();
+    await eventually(() => !existsSync(join(dir, 'tests')));
     expect(existsSync(join(dir, 'work', 'file'))).toBe(true);
   });
 
