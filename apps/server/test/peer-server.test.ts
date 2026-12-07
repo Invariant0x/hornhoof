@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, randomUUID, webcrypto } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +34,7 @@ import {
   OncePerMinute,
   PEER_PATHS,
   PEER_WINDOW,
+  PeerLimiter,
   PeerServer,
   refusalOf,
   routeOf,
@@ -243,6 +244,11 @@ function closeOf(emitter: NodeJS.EventEmitter): Promise<void> {
   return new Promise(resolve => emitter.once('close', () => resolve()));
 }
 
+/* Whether it happens within so many milliseconds: a check that fails says so, where a wait for it would hang. */
+function within(ms: number, happens: Promise<unknown>): Promise<boolean> {
+  return Promise.race([happens.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), ms))]);
+}
+
 function watched(server: Http2SecureServer): { refused: () => number; secure: () => number; sessions: () => number } {
   const count = { refused: 0, secure: 0, sessions: 0 };
   server.on('tlsClientError', () => void (count.refused += 1));
@@ -330,7 +336,7 @@ describe('cutOnceAnswered', () => {
     expect(s.closed).toEqual([http2.constants.NGHTTP2_NO_ERROR]);
   });
 
-  it('cuts a stream whose answer never leaves after a while, so a peer that reads nothing holds no stream open', async () => {
+  it('resets a stream whose answer never leaves after a while, so a peer that reads nothing holds no stream open', async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     const s = streamOf(() => false);
@@ -338,10 +344,82 @@ describe('cutOnceAnswered', () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(s.closed).toEqual([]);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(s.closed).toEqual([http2.constants.NGHTTP2_NO_ERROR]);
+    /* Not NO_ERROR, whose reset Node holds back until the answer has left, which it never does (#2416). */
+    expect(s.closed).toEqual([http2.constants.NGHTTP2_CANCEL]);
     /* And it is looked at no more. */
     await vi.advanceTimersByTimeAsync(10_000);
     expect(s.closed).toHaveLength(1);
+  });
+});
+
+describe('PeerLimiter', () => {
+  const MACHINE = 'bbbbbbbb-0000-4000-8000-00000000000b';
+  /* A stream as far as the limiter looks at it. gone: the stream is destroyed, as Node does once its reset is out. */
+  class LimitedStream extends EventEmitter {
+    destroyed = false;
+    closed = false;
+    headersSent = false;
+    readableLength = 0;
+    writableLength = 0;
+    readonly answered: number[] = [];
+    push(): boolean {
+      return true;
+    }
+    read(): null {
+      return null;
+    }
+    unpipe(): void {}
+    respond(headers: http2.OutgoingHttpHeaders): void {
+      this.headersSent = true;
+      this.answered.push(Number(headers[':status']));
+    }
+    close(): void {
+      this.closed = true;
+    }
+    gone(): void {
+      this.closed = true;
+      this.destroyed = true;
+      this.emit('close');
+    }
+  }
+  const limiterOf = (limits: ConstructorParameters<typeof PeerLimiter>[0]) => new PeerLimiter(limits, new Map(), () => new Date(), () => {});
+  const sessionOf = () => Object.assign(new EventEmitter(), { destroyed: false }) as unknown as http2.Http2Session;
+  const tracked = (limiter: PeerLimiter, session: http2.Http2Session) => {
+    const stream = new LimitedStream();
+    limiter.trackStream(session, stream as unknown as http2.ServerHttp2Stream, MACHINE);
+    return stream;
+  };
+
+  it('counts a stream it closed until the stream is gone: its place on the session and what it holds unread (#2416)', () => {
+    const limiter = limiterOf({ maxStreamsPerSession: 1, maxUnreadBytesPerMachine: 100 });
+    const session = sessionOf();
+    const stream = tracked(limiter, session);
+    stream.readableLength = 60;
+    /* Closed, and its reset not out yet: a peer may still send on it until it is. */
+    stream.closed = true;
+    expect(limiter.unreadBytes(MACHINE)).toBe(60);
+    expect(limiter.checkNewStream(session, MACHINE)).toBe('streams');
+    stream.gone();
+    expect(limiter.unreadBytes(MACHINE)).toBe(0);
+    expect(limiter.checkNewStream(session, MACHINE)).toBeNull();
+  });
+
+  it('keeps counting the streams of a machine that come after a shed stream, however late the shed one ends (#2416)', () => {
+    const limiter = limiterOf({ maxUnreadBytesPerMachine: 100 });
+    const session = sessionOf();
+    const shed = tracked(limiter, session);
+    const other = tracked(limiter, session);
+    shed.readableLength = 80;
+    other.readableLength = 30;
+    other.push();
+    expect(shed.answered, 'the stream holding the most goes').toEqual([429]);
+    /* The peer resets its other stream, and opens a new one before the shed stream has ended. */
+    other.gone();
+    const next = tracked(limiter, session);
+    shed.gone();
+    next.readableLength = 150;
+    next.push();
+    expect(next.answered, 'the new stream is counted, and goes over the cap').toEqual([429]);
   });
 });
 
@@ -1523,6 +1601,43 @@ describe('PeerServer', () => {
     const answer = await headersOf(clientOf(stand, door.port, stand.worker).request(HELLO));
     expect(answer).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'sessions' });
     expect(tunnels.filter(tunnel => tunnel.closed)).toEqual([]);
+  });
+
+  it('resets a hello whose peer opens no window for its answer, so the stream holds nothing the peer sends after (#2416)', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const served: http2.ServerHttp2Stream[] = [];
+    door.tls.on('stream', s => void served.push(s));
+    /* A peer that lets nothing the server sends leave: the answer's headers come, its body never does. */
+    const session = clientOf(stand, door.port, stand.worker, { settings: { initialWindowSize: 0 } });
+    const hello = session.request(HELLO, { endStream: false });
+    expect(await statusOf(hello)).toBe(200);
+    expect(await within(10_000, closeOf(hello)), 'the stream is reset, not left waiting for an answer that never leaves').toBe(true);
+    expect(hello.rstCode).toBe(http2.constants.NGHTTP2_CANCEL);
+    await until(() => served.every(stream => stream.destroyed));
+  });
+
+  it('ends a session that brings nothing for a while, as one whose machine went away without a word, so it holds no place of that machine for good (#2416)', async () => {
+    const stand = await standUp({ limits: { maxSessionsPerMachine: 2, silentSessionMs: 400 } });
+    const door = await stand.open('peer');
+    /* One session pings, as every machine's does; the other went silent with its link. */
+    const live = clientOf(stand, door.port, stand.worker);
+    const pinging = setInterval(() => live.ping(ignore), 100);
+    onTestFinished(() => clearInterval(pinging));
+    const silent = clientOf(stand, door.port, stand.worker);
+    /* Each reads its answer whole, as a machine does: a Node client that leaves one unread does not see its session end. */
+    const hello = (session: ClientHttp2Session) => {
+      const stream = session.request(HELLO);
+      stream.resume();
+      return headersOf(stream);
+    };
+    expect(await hello(live)).toMatchObject({ ':status': 200 });
+    expect(await hello(silent)).toMatchObject({ ':status': 200 });
+    expect(await hello(clientOf(stand, door.port, stand.worker))).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'sessions' });
+    expect(await within(5_000, closeOf(silent)), 'the silent session is ended').toBe(true);
+    expect(live.closed || live.destroyed, 'the session that pings stays').toBe(false);
+    expect(await hello(live)).toMatchObject({ ':status': 200 });
+    expect(await hello(clientOf(stand, door.port, stand.worker))).toMatchObject({ ':status': 200 });
   });
 
   it('sheds the stream with the most unread data when a machine goes over its cap, and keeps a newer live WebSocket whose message is in flight (#2416)', async () => {

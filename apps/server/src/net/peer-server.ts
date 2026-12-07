@@ -44,6 +44,7 @@ export type PeerLimits = {
   maxStreamsPerSession?: number;
   maxUnreadBytesPerMachine?: number;
   episodeQuietMs?: number;
+  silentSessionMs?: number;
 };
 
 export type Peer = { machine: string; role: MachineRole; serial: string; until: Date; address: string };
@@ -102,6 +103,12 @@ const ANSWER_LEAVES_LOOKS = 500;
 const MINUTE_MS = 60_000;
 const EPISODE_QUIET_MS = 5 * MINUTE_MS;
 const OVER_LIMIT_SESSION_MS = 250;
+/* A machine pings each session it keeps every 15 seconds, and brings bytes on it while its link holds. A session that
+   brings nothing for this long lost its machine on the way, as a link that went away without a word, through a sleep or a
+   lost address, leaves its session here with nothing to send on it, which Node would keep for good, and with it a place
+   of that machine's. It is longer than any silence a machine keeps a session through: its bulk session waits up to four
+   minutes behind a window of data on the slowest link (#2416). */
+const SILENT_SESSION_MS = 5 * MINUTE_MS;
 const RAW_STREAM_SLACK = 16;
 const LIMIT_HEADER = 'x-hornhoof-limit';
 const ANY_ADDRESS = '0.0.0.0';
@@ -200,6 +207,12 @@ function isGone(stream: ServerHttp2Stream): boolean {
   return stream.destroyed || stream.closed;
 }
 
+/* A stream holds its place and what it buffers until it is destroyed: a closed one whose reset is not out yet still takes
+   what its peer sends. */
+function counts(stream: ServerHttp2Stream): boolean {
+  return !stream.destroyed;
+}
+
 function cannotAnswer(stream: ServerHttp2Stream): boolean {
   return isGone(stream) || stream.headersSent;
 }
@@ -257,7 +270,7 @@ function duplexBuffer(far: Duplex | undefined): number {
 }
 
 function entryUnread(entry: TrackedStream): number {
-  if (isGone(entry.stream)) return 0;
+  if (!counts(entry.stream)) return 0;
   const streamBytes = entry.stream.readableLength + entry.stream.writableLength;
   return streamBytes + duplexBuffer(entry.body) + duplexBuffer(entry.far) + readableBuffer(entry.source);
 }
@@ -295,10 +308,13 @@ function pipeToBody(stream: ServerHttp2Stream, tracked: TrackedStream): PassThro
 
 /* A stream that was answered is closed with whatever the peer still sends, once the answer has left: a reset sent ahead
    of an answer still waiting to be written takes the answer with it, and the peer would see its stream end unanswered.
-   An answer that has not left after a while is one its peer does not read, and the stream is closed without it. */
+   An answer that has not left after a while is one its peer does not read, and the stream is reset without it, as a
+   cancel: Node holds a NO_ERROR reset back until the answer has left, which it never does, and the stream would stay open
+   to what the peer sends (#2416). */
 export function cutOnceAnswered(stream: ServerHttp2Stream, looks = 0): void {
   if (stream.readableEnded || isGone(stream)) return;
-  if (stream.state.localClose || looks > ANSWER_LEAVES_LOOKS) return void stream.close(http2.constants.NGHTTP2_NO_ERROR);
+  if (stream.state.localClose) return void stream.close(http2.constants.NGHTTP2_NO_ERROR);
+  if (looks > ANSWER_LEAVES_LOOKS) return void stream.close(http2.constants.NGHTTP2_CANCEL);
   if (looks === 0) setImmediate(() => cutOnceAnswered(stream, 1));
   else setTimeout(() => cutOnceAnswered(stream, looks + 1), ANSWER_LEAVES_MS).unref();
 }
@@ -353,11 +369,12 @@ function closeServer(server: Http2SecureServer): Promise<void> {
   return new Promise(resolve => server.close(() => resolve()));
 }
 
-class PeerLimiter {
+export class PeerLimiter {
   readonly maxSessions: number;
   readonly maxStreams: number;
   readonly maxUnread: number;
   private readonly quietMs: number;
+  readonly silentMs: number;
   private readonly sessionStreams = new Map<Http2Session, Set<ServerHttp2Stream>>();
   private readonly machineStreams = new Map<string, Set<TrackedStream>>();
   private readonly overLimit = new Map<Http2Session, Peer>();
@@ -374,6 +391,7 @@ class PeerLimiter {
     this.maxStreams = limits?.maxStreamsPerSession ?? MAX_STREAMS_PER_SESSION;
     this.maxUnread = limits?.maxUnreadBytesPerMachine ?? MAX_UNREAD_BYTES_PER_MACHINE;
     this.quietMs = limits?.episodeQuietMs ?? EPISODE_QUIET_MS;
+    this.silentMs = limits?.silentSessionMs ?? SILENT_SESSION_MS;
   }
 
   /* A session counts until it is gone: one its client closed with GOAWAY keeps its streams and its socket until they end. */
@@ -450,7 +468,7 @@ class PeerLimiter {
   private shedOne(machine: string, set: Set<TrackedStream>, entry: TrackedStream): void {
     if (entryUnread(entry) <= 0) return;
     set.delete(entry);
-    if (set.size === 0) this.machineStreams.delete(machine);
+    this.forgetIfEmpty(machine, set);
     this.note(machine, 'unread');
     shedTrackedStream(entry);
   }
@@ -481,14 +499,20 @@ class PeerLimiter {
       this.sessionStreams.set(session, set);
       session.once('close', () => this.sessionStreams.delete(session));
     }
-    for (const stream of set) if (isGone(stream)) set.delete(stream);
+    for (const stream of set) if (!counts(stream)) set.delete(stream);
     return set;
   }
 
+  /* A shed stream ends later than it leaves its set, and by then its machine may have a new set: only the set that is
+     the machine's now goes, so no stream of the new one is left uncounted (#2416). */
   private untrack(entry: TrackedStream, onSession: Set<ServerHttp2Stream>, onMachine: Set<TrackedStream>): void {
     onSession.delete(entry.stream);
     onMachine.delete(entry);
-    if (onMachine.size === 0) this.machineStreams.delete(entry.machine);
+    this.forgetIfEmpty(entry.machine, onMachine);
+  }
+
+  private forgetIfEmpty(machine: string, set: Set<TrackedStream>): void {
+    if (set.size === 0 && this.machineStreams.get(machine) === set) this.machineStreams.delete(machine);
   }
 
   private hasFullSession(machine: string): boolean {
@@ -672,6 +696,10 @@ export class PeerServer {
     session.setLocalWindowSize(PEER_WINDOW);
     this.sessions.set(session, peer);
     session.once('close', () => this.sessions.delete(session));
+    /* Node brings a ping to the session's clock only when something listens for pings, and a machine's pings are what
+       keep a session that carries nothing else. */
+    session.on('ping', ignore);
+    session.setTimeout(this.limiter.silentMs, () => session.destroy());
   }
 
   private refuse(session: ServerHttp2Session, address: string, reason: string): void {
