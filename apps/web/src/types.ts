@@ -1024,11 +1024,12 @@ export type CopyLine =
   | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | null; since?: string; attempts?: number };
 
 /* A machine's place in the order of who holds the company's data, why it holds no copy, how its copy does, when it
-   stopped holding the data, and, for the machine the server last moved from, until when it ran the server, once its
-   copy is up to date again. Older servers omit that last one. upload: why the company server could not load what the
-   machine gave back, and since when, while it takes it no more on the build it runs. */
+   stopped holding the data, for the machine the server last moved from, until when it ran the server, once its copy is
+   up to date again, and whether its whole copy cannot take the server by itself over a path too slow or late. Older
+   servers omit those last two. upload: why the company server could not load what the machine gave back, and since
+   when, while it takes it no more on the build it runs. */
 export type DataView = {
-  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null;
+  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null; slowPath?: boolean;
   upload?: { why: UploadFail; since: string };
 };
 /* Why the company server could not load what a machine gave back. */
@@ -1056,7 +1057,7 @@ export type Switched = { id: string; kind: 'planned' | 'takeover' | 'ceo'; reaso
 
 /* Who holds the company: the machine that leads, those that keep a copy, the one commits wait for marked, and since
    when only the leader holds the changes. */
-export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean }[]; onlySince: string | null };
+export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean; slowPath?: boolean }[]; onlySince: string | null };
 
 /* What runs on a machine now: the employees whose program is there, busy while a turn of theirs runs, and the parts of
    runs it takes, of tests or of other work. */

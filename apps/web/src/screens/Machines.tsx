@@ -960,9 +960,15 @@ function copyLines(t: Messages, language: Language, row: MachineRow, order: Orde
   if (!order.shown || !data) return [];
   return [
     data.copy && placeOf(row) !== 1 ? copyText(t, language, data.copy) : null,
+    data.slowPath ? t.machines.copy.noTakeoverSlow : null,
     data.leftAt ? t.machines.copy.left(new Date(data.leftAt).toLocaleDateString(language)) : null,
-    data.upload ? t.machines.copy.unloaded(t.machines.unloadedWhy[data.upload.why] ?? t.machines.unloadedWhy.other, clock(language, data.upload.since) ?? '') : null,
+    data.upload ? unloadedLine(t, language, data.upload) : null,
   ].filter((line): line is string => line !== null);
+}
+
+/* Why the company server could not load what the machine gave back, and since when. */
+function unloadedLine(t: Messages, language: Language, upload: NonNullable<DataView['upload']>): string {
+  return t.machines.copy.unloaded(t.machines.unloadedWhy[upload.why] ?? t.machines.unloadedWhy.other, clock(language, upload.since) ?? '');
 }
 
 /* The machine's place in the server order in a row: its number and why it has it, or a dash and why it has none; the
@@ -1031,17 +1037,18 @@ function ServerBlock(props: ServerProps) {
 }
 
 /* Who holds the company, under the tab's intro: the leader, the machines that keep a copy and the one that takes over,
-   and since when only the leader holds the changes. */
+   none over a path too slow for that, and since when only the leader holds the changes. */
 function CopiesLine({ copies }: { copies: CopiesView }) {
   const t = useT();
   const { language } = useLanguage();
   const c = t.machines.copy;
   const names = copies.copies.map(copy => copy.hostname);
-  const next = copies.copies.find(copy => copy.sync)?.hostname ?? names[0];
-  if (next === undefined) return null;
+  if (names.length === 0) return null;
+  const next = (copies.copies.find(copy => copy.sync) ?? copies.copies.find(copy => !copy.slowPath))?.hostname;
+  const all = new Intl.ListFormat(language, { type: 'conjunction' }).format(names);
   const since = clock(language, copies.onlySince);
   return <>
-    <p className="muted">{names.length === 1 ? c.one(copies.leader, next) : c.many(copies.leader, new Intl.ListFormat(language, { type: 'conjunction' }).format(names), next)}</p>
+    <p className="muted">{next === undefined ? c.noneByItself(copies.leader, all) : names.length === 1 ? c.one(copies.leader, next) : c.many(copies.leader, all, next)}</p>
     {since && <p className="muted">{c.onlySince(copies.leader, since)}</p>}
   </>;
 }

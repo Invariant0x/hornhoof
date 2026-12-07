@@ -11,7 +11,7 @@ const ON_C: SyncRecord = { state: 'on', copy: C_ID, epoch: 7, generation: GENERA
 
 /* A copy that holds every table, answers, keeps pace and is where the leader was a moment ago. */
 const copy = (over: Partial<CopySample> = {}): CopySample => ({
-  machine: 'c', networkId: C_ID, number: 2, name: 'copy_c0c0c0c0c0c0c0c0_1', finished: true, keptPaceMs: PACE_FOR_MS, replyAgeMs: 200, confirmed: '0/3000000', syncState: 'sync', ...over,
+  machine: 'c', networkId: C_ID, number: 2, name: 'copy_c0c0c0c0c0c0c0c0_1', finished: true, keptPaceMs: PACE_FOR_MS, replyAgeMs: 200, confirmed: '0/3000000', syncState: 'sync', weak: false, ...over,
 });
 const C = copy();
 const D = copy({ machine: 'd', networkId: D_ID, number: 3, name: 'copy_d0d0d0d0d0d0d0d0_1' });
@@ -134,6 +134,35 @@ describe('the next step of the sync controller', () => {
     }
     /* A target that is not among the copies changes nothing. */
     expect(said({ ...moving, target: 'e0e0e0e0'.repeat(8), record: ON_C }, { w: '0/1' }).action).toEqual(NONE);
+  });
+
+  it('waits for a copy over a path measured weak only while no copy over a strong path keeps pace, unless the server is to move there', () => {
+    const weak = copy({ weak: true });
+    /* With no other copy, a confirmed change lies on the leader alone unless commits wait for this one. */
+    expect(said({ others: [weak], record: OFF })).toEqual({ action: { do: 'set', name: C.name }, flag: 'relay_off', renew: true });
+    expect(said({ others: [weak], setting: C.name, record: ON_C }, { w: '0/3000000' })).toEqual({ action: NONE, flag: 'copy', renew: true });
+    /* A higher number over a strong path is named instead, and keeps the place. */
+    expect(said({ others: [weak, D], listed: 2, record: OFF }).action).toEqual({ do: 'set', name: D.name });
+    expect(said({ others: [weak, D], listed: 2, setting: D.name, record: { ...ON_C, copy: D_ID } }, { w: '0/1' }).action).toEqual(NONE);
+    /* A weak one named is let go once a copy over a strong path kept pace, and only then. */
+    expect(said({ others: [weak, { ...D, keptPaceMs: PACE_FOR_MS - 1 }], listed: 2, setting: C.name, record: ON_C }, { w: '0/3000000' }).action).toEqual(NONE);
+    expect(said({ others: [weak, D], listed: 2, setting: C.name, record: ON_C }, { w: '0/3000000' })).toEqual({ action: POST_OFF, flag: 'copy', renew: true });
+    expect(said({ others: [weak, D], listed: 2, setting: C.name, record: OFF }, { w: '0/3000000' })).toEqual({ action: CLEAR, flag: 'relay_off', renew: true });
+    /* A silent one is let go as any copy is. */
+    expect(said({ others: [{ ...weak, replyAgeMs: SILENT_REPLY_MS + 1 }], setting: C.name, record: ON_C }, { w: '0/3000000' }).action).toEqual(POST_OFF);
+    /* Of two weak ones, the lower number; a strong one named is never let go for a weak one with a lower number. */
+    const weakD = { ...D, weak: true };
+    expect(said({ others: [weakD, weak], listed: 2, record: OFF }).action).toEqual({ do: 'set', name: C.name });
+    expect(said({ others: [weak, { ...D, number: 3 }], listed: 2, setting: D.name, record: { ...ON_C, copy: D_ID } }, { w: '0/1' }).action).toEqual(NONE);
+    /* Not even while a burst of writes leaves it behind for a moment, so commits do not move to the weak path with
+       every burst. */
+    expect(said({ others: [weak, { ...D, keptPaceMs: 0 }], listed: 2, setting: D.name, record: { ...ON_C, copy: D_ID } }, { w: '0/1' }).action).toEqual(NONE);
+    /* A weak one named still gives the place to a lower-numbered weak one that kept pace. */
+    expect(said({ others: [weak, weakD], listed: 2, setting: weakD.name, record: { ...ON_C, copy: D_ID } }, { w: '0/1' }).action).toEqual(POST_OFF);
+    expect(said({ others: [C], record: OFF }).action).toEqual({ do: 'set', name: C.name });
+    /* A move the CEO asked for names its target whatever its path, and keeps it. */
+    expect(said({ others: [weak], record: OFF, target: C_ID }).action).toEqual({ do: 'set', name: C.name });
+    expect(said({ others: [weak], setting: C.name, record: ON_C, target: C_ID }, { w: '0/3000000', checkpointed: true }).action).toEqual(NONE);
   });
 
   it("names the move's target over a lower number", () => {
