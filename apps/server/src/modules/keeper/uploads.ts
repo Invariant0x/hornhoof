@@ -29,6 +29,7 @@ const FAILS = new Map<string, UploadFail>([
   ['The upload holds a file that is no table of the company.', 'content'],
   ['The upload holds a table twice.', 'content'],
   ['The upload holds what is no file.', 'content'],
+  ['The upload holds a table this server has none of.', 'schema'],
   ['A file of the upload names a column its table has none of.', 'schema'],
   ['A table of the upload could not be loaded.', 'rows'],
   ['The database for the upload could not be made.', 'server'],
