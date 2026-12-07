@@ -59,6 +59,11 @@ const waitFor = (ms: number, signal?: AbortSignal) =>
 const stopWords = (admission: Admission): string =>
   admission.reasons.filter(r => r.effect === 'stop').map(admissionWords).join(' ');
 
+/* Whether a room refused at once is refused for Docker's disk, among what else, which a look that removes what test runs
+   left can mend. */
+const lookMends = (got: { waits: boolean; admission: Admission }): boolean =>
+  !got.waits && got.admission.reasons.some(r => r.effect === 'stop' && r.code === 'vm_threshold');
+
 /* A stopped heavy check waits only when active reservations caused the stop and releasing them would let its 2 GB fit. */
 const waitsForReserved = (input: AdmitInput, admission: Admission): boolean =>
   admission.status === 'stopped' &&
@@ -313,17 +318,25 @@ class MachineBook {
 
   /* Keeps a heavy check's room in the machine's budget, which every installation's nodes see, from before it queues until
      it ends, waiting while another check's reservation holds the room and refusing right away when 2 GB would not fit even
-     with nothing reserved; what admission holds back otherwise, the check's own refusal says, so nothing is kept then, nor
-     before the node knows its disk, nor where the book cannot be read. */
-  async reserve(report: () => DiskReport | null, signal?: AbortSignal): Promise<() => void> {
-    for (let told = false; ; told = true) {
+     with nothing reserved; where Docker's disk is what is short, only once lookAgain removed what test runs left and read it
+     again (#2083). What admission holds back otherwise, the check's own refusal says, so nothing is kept then, nor before
+     the node knows its disk, nor where the book cannot be read. */
+  async reserve(report: () => DiskReport | null, signal?: AbortSignal, lookAgain?: () => Promise<void>): Promise<() => void> {
+    let told = false, look = lookAgain;
+    for (;;) {
       signal?.throwIfAborted();
       const got = await this.askRoom(report());
       if (!got) return keepNothing;
       if (got.id) return this.keepRoom(got.id);
+      if (look && lookMends(got)) {
+        await look();
+        look = undefined;
+        continue;
+      }
       const why = stopWords(got.admission);
       if (!got.waits) throw new Error(why);
       if (!told) this.log(`A heavy check waits for room in the machine's disk budget: ${why}`);
+      told = true;
       await waitFor(this.retryMs, signal);
     }
   }
@@ -440,7 +453,14 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     if (live && Math.min(live.free, live.total) >= diskResume(previous.threshold)) await pass();
     else await settle();
   });
-  const reserve = (signal?: AbortSignal, light = false): Promise<() => void> => book.reserve(() => seenBy(activeKeeper, light), signal);
+  /* Before the room of a check is refused for Docker's disk, a quick look removes what test runs left and reads the disk
+     again, and the book takes what it found, so the room is judged on that and not on the last full pass (#2083). */
+  const lookAgain = async (): Promise<void> => {
+    await settle();
+    await book.look(activeKeeper.report);
+    book.hold();
+  };
+  const reserve = (signal?: AbortSignal, light = false): Promise<() => void> => book.reserve(() => seenBy(activeKeeper, light), signal, lookAgain);
   setDiskReserve(reserve);
   const first = setTimeout(() => void pass(), firstMs);
   const timer = setInterval(() => void pass(), everyMs);

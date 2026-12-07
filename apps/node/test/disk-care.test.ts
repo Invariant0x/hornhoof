@@ -374,6 +374,40 @@ describe("a node's disk care", () => {
     await expect(checks.acquire({ light: true })).rejects.toThrow('it has 2 of the 3.3 GB free that types, style and test checks wait for');
   });
 
+  it.runIf(process.platform === 'linux')("looks again before the room a light check of types keeps in the machine's budget is refused, so what test runs left goes first and the check goes on with its room (#2083 inside #2374)", async () => {
+    const dir = node(), tmp = join(dir, 'os-tmp');
+    mkdirSync(tmp);
+    granting();
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 20 * GB });
+    /* Docker's disk has 4.5 GB free: over the 3.3 GB a light check waits for, not with the 2 GB its room in the budget takes;
+       a test run left 10 GB of it, which appears after the last pass. */
+    let appeared = false, stale = '';
+    let clock = Date.now();
+    const disk = care(dir, () => (4.5 + (appeared && !existsSync(stale) ? 10 : 0)) * GB, { shared, node: 'node-a', now: () => clock, proc: processes(dir) });
+    await disk.pass();
+    stale = leftover(tmp, 'hh-test-db-AbCd12', OLD);
+    appeared = true;
+    clock += 60_000;
+    const kept = await withCheckSlot(async () => (await new DiskLedger({ dir: shared }).read()).entries.map(e => e.bytes), { label: 'tsc', light: true });
+    expect(existsSync(stale), 'the leftover of a test run goes before the room is refused').toBe(false);
+    expect(kept, 'the light check keeps its room in the budget while it runs').toEqual([CHECK_DISK_RESERVE_BYTES]);
+  });
+
+  it('refuses the room of a light check with the free space and the level it waits for, once a look freed nothing (#2083 inside #2374)', async () => {
+    const dir = node();
+    mkdirSync(join(dir, 'os-tmp'));
+    granting();
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 20 * GB });
+    const disk = care(dir, () => 4.5 * GB, { shared, node: 'node-a', settleMs: 0 });
+    await disk.pass();
+    await expect(withCheckSlot(async () => {}, { label: 'tsc', light: true })).rejects.toThrow(/Docker's disk is short: 2\.5 GB free after this write/);
+    expect((await new DiskLedger({ dir: shared }).read()).entries, 'a refused check keeps no room').toEqual([]);
+  });
+
   it('looks again at most once in the time it is given, so many refused checks do not read the disk each time', async () => {
     const dir = node();
     const checks = granting();
