@@ -107,6 +107,25 @@ describe("each machine's built-in node", () => {
     expect(await jobOf(c.db, jobId)).toMatchObject({ error: 'agent_failed', failure: { kind: 'tools' } });
   });
 
+  /* The seam of #2426 both ways. A node from before notSent ends such a turn as it always did: it fails, and goes out no
+     more. A server from before it reads job.done as this one reads any field it does not know: it drops the field, as the
+     message is no strict object, and ends the turn as before. */
+  it('fails a turn without tools as before for a node that does not say its words never went in (#2426)', async () => {
+    const c = await live();
+    const { jobId } = await c.turn();
+    c.builtin.send({ type: 'job.done', jobId, ok: false, sessionId: null, result: '', tail: '', error: 'agent_failed', failure: { kind: 'tools', text: 'No tools in time.', retryable: false } });
+    await until(async () => (await jobOf(c.db, jobId)).status === 'failed');
+    expect(await jobOf(c.db, jobId)).toMatchObject({ error: 'agent_failed', failure: { kind: 'tools' } });
+  });
+
+  it("ends a turn as before when its end carries a field the server does not know, as notSent is to a server from before it (#2426)", async () => {
+    const c = await live();
+    const { jobId } = await c.turn();
+    c.builtin.send({ type: 'job.done', jobId, ok: false, sessionId: null, result: '', tail: '', error: 'agent_failed', fieldFromALaterNode: true } as never);
+    await until(async () => (await jobOf(c.db, jobId)).status === 'failed');
+    expect(await jobOf(c.db, jobId)).toMatchObject({ error: 'agent_failed' });
+  });
+
   it('keeps a turn across a planned switch', async () => {
     /* This server leads on machine B now. The turn went out on machine A, which led before and whose built-in node
        still runs it. */
