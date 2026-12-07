@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk } from '@hornhoof/protocol';
+import { HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type AdmitInput, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk } from '@hornhoof/protocol';
 import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { setDiskRecheck, setDiskReserve, suspendCheckSlots } from '../check-queue.js';
 import type { JobUser } from '../isolation.js';
@@ -36,12 +36,26 @@ const RENEW_MS = 10 * 60_000;
 
 const waitFor = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
+    signal?.throwIfAborted();
+    const onAbort = () => {
       clearTimeout(timer);
-      reject(signal.reason as Error);
-    }, { once: true });
+      reject(signal!.reason as Error);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
+
+const stopWords = (admission: Admission): string =>
+  admission.reasons.filter(r => r.effect === 'stop').map(admissionWords).join(' ');
+
+/* A stopped heavy check waits only when active reservations caused the stop and releasing them would let its 2 GB fit. */
+const waitsForReserved = (input: AdmitInput, admission: Admission): boolean =>
+  admission.status === 'stopped' &&
+  input.budget.reservedBytes > 0 &&
+  admitWrite({ ...input, budget: { ...input.budget, reservedBytes: 0 } }).status !== 'stopped';
 
 const gbFree = (bytes: number) => `${Math.floor((bytes / DISK_GB) * 10) / 10} GB`;
 const gbNeed = (bytes: number) => `${Math.ceil((bytes / DISK_GB) * 10) / 10} GB`;
@@ -54,7 +68,7 @@ export function diskReason(report: DiskReport | null): string | null {
 
 /* The reserve the computer's own disk keeps: the owner's, never more than half the disk, so no word in the shared book holds
    every installation on the computer back for good (#2374); else a twentieth of the disk, at least 15 GB. */
-function reserveOf(book: PassBook, host: DiskMeasure): number {
+function reserveOf(book: Pick<PassBook, 'hostReserveBytes'>, host: DiskMeasure): number {
   if (book.hostReserveBytes === null) return host.totalBytes ? hostReserve(host.totalBytes) : HOST_RESERVE_MIN_BYTES;
   return host.totalBytes ? Math.min(book.hostReserveBytes, Math.floor(host.totalBytes / 2)) : book.hostReserveBytes;
 }
@@ -208,15 +222,18 @@ class MachineBook {
   }
 
   /* Keeps a heavy check's room in the machine's budget, which every installation's nodes see, from before it queues until
-     it ends, waiting while it does not fit; what admission holds back otherwise, the check's own refusal says, so nothing
-     is kept then, nor before the node knows its disk, nor where the book cannot be read. */
+     it ends, waiting while another check's reservation holds the room and refusing right away when 2 GB would not fit even
+     with nothing reserved; what admission holds back otherwise, the check's own refusal says, so nothing is kept then, nor
+     before the node knows its disk, nor where the book cannot be read. */
   async reserve(report: () => DiskReport | null, signal?: AbortSignal): Promise<() => void> {
     for (let told = false; ; told = true) {
       signal?.throwIfAborted();
       const got = await this.askRoom(report());
       if (!got) return keepNothing;
       if (got.id) return this.keepRoom(got.id);
-      if (!told) this.log(`A heavy check waits for room in the machine's disk budget: ${got.admission.reasons.filter(r => r.effect === 'stop').map(admissionWords).join(' ')}`);
+      const why = stopWords(got.admission);
+      if (!got.waits) throw new Error(why);
+      if (!told) this.log(`A heavy check waits for room in the machine's disk budget: ${why}`);
       await waitFor(this.retryMs, signal);
     }
   }
@@ -238,21 +255,32 @@ class MachineBook {
     suspendCheckSlots(BUDGET_HOLD, null);
   }
 
+  private heldNow(): boolean {
+    const held = holds(this.machine);
+    return Boolean(held.every || held.heavy);
+  }
+
   /* What the book gives a heavy check now: nothing to keep while the node does not know its disk yet or the machine holds
      checks back otherwise, or where the book cannot be read. */
-  private async askRoom(report: DiskReport | null): Promise<{ id: string | null; admission: Admission } | null> {
+  private async askRoom(report: DiskReport | null): Promise<{ id: string | null; admission: Admission; waits: boolean } | null> {
     const now = this.machine;
-    const held = holds(now);
-    if (!report || !now || held.every || held.heavy || diskReason(report)) return null;
+    if (!report || !now || this.heldNow() || diskReason(report)) return null;
     const request = { bytes: CHECK_DISK_RESERVE_BYTES, weight: 'heavy' as const };
-    return this.ledger
-      .allocate({ installation: this.node, companyId: null, kind: 'checkTemp', ...request }, book =>
-        admitWrite({ budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host: now.measures.host, dockerVm: now.measures.dockerVm, hostReserveBytes: now.hostReserveBytes, vmThresholdBytes: report.threshold, request, held: book.held, now: new Date() }),
-      )
+    let waits = false;
+    const allocated = await this.ledger
+      .allocate({ installation: this.node, companyId: null, kind: 'checkTemp', ...request }, book => {
+        const at = new Date();
+        const host = readHostDisk(this.shared, at);
+        const input: AdmitInput = { budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host, dockerVm: now.measures.dockerVm, hostReserveBytes: reserveOf(book, host), vmThresholdBytes: report.threshold, request, held: book.held, now: at };
+        const admission = admitWrite(input);
+        waits = waitsForReserved(input, admission);
+        return admission;
+      })
       .catch((err: unknown) => {
         this.log(`The machine's disk book could not keep room for a heavy check, which goes on without: ${errorText(err)}`);
         return null;
       });
+    return allocated ? { ...allocated, waits } : null;
   }
 
   /* The room the book kept, under a lease renewed while the check runs and given back when it ends. */
