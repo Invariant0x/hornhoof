@@ -1,7 +1,8 @@
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import type { ClientHttp2Session } from 'node:http2';
 import { Readable, type Duplex } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import tls from 'node:tls';
@@ -13,8 +14,8 @@ import type { MachineKey } from '../src/modules/keeper/machine-keys.js';
 import { issueCertificate, makeAuthority, makeCrl, type Authority } from '../src/modules/network/authority.js';
 import { LeaderDoor } from '../src/net/leader-door.js';
 import { PeerDoor } from '../src/net/peer-door.js';
-import { PeerServer, type Peer, type PeerSwitches } from '../src/net/peer-server.js';
-import { highestLead, PeerSessions, type DialTarget, type Hello, type PeerSessionsOptions } from '../src/net/peer-sessions.js';
+import { PEER_WINDOW, PeerServer, type Peer, type PeerSwitches } from '../src/net/peer-server.js';
+import { heldSession, highestLead, PeerSessions, type DialTarget, type Hello, type PeerSessionsOptions } from '../src/net/peer-sessions.js';
 import { until } from './helpers.js';
 
 const COMPANY = '0f0f0f0f-0000-4000-8000-00000000000a';
@@ -535,6 +536,184 @@ describe("a worker's sessions to the company's data machines", () => {
     expect(sessions.leader()).toBeNull();
     await until(() => stand.sockets().every(socket => socket.destroyed));
   });
+
+  it('opens a four-megabyte receive window so a database copy burst arrives without waiting on a round trip', async () => {
+    const burstBytes = 2 * MiB;
+    const dbSockets: net.Socket[] = [];
+    const dbServer = net.createServer({ noDelay: true }, socket => {
+      socket.on('error', () => undefined);
+      dbSockets.push(socket);
+    });
+    await new Promise<void>(resolve => dbServer.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => {
+      for (const s of dbSockets) s.destroy();
+      dbServer.close();
+    });
+    const dbPort = (dbServer.address() as AddressInfo).port;
+    const stand = await standUp({ db: { host: '127.0.0.1', port: dbPort }, dialer: 'data' });
+
+    /* Hold client-to-server return frames (WINDOW_UPDATE) while the leader's DB sends a 2 MiB burst. */
+    let holdClient = false;
+    const heldClient: Array<{ dst: net.Socket; chunk: Buffer }> = [];
+    const proxy = net.createServer({ noDelay: true }, client => {
+      const upstream = net.connect({ host: '127.0.0.1', port: stand.peerPort, noDelay: true });
+      client.on('error', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+      upstream.pipe(client);
+      client.on('data', (chunk: Buffer) => {
+        if (holdClient) heldClient.push({ dst: upstream, chunk: Buffer.from(chunk) });
+        else upstream.write(chunk);
+      });
+      client.once('end', () => upstream.end());
+      onTestFinished(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+    });
+    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => void proxy.close());
+    const relayPort = (proxy.address() as AddressInfo).port;
+
+    const sessions = stand.sessionsWith({ pingMs: 60_000, helloMs: 60_000 });
+    sessions.use([stand.target({ addresses: [], peerPort: null, relayPort })]);
+    await until(() => sessions.leader()?.path === 'relay');
+
+    const copyStream = await sessions.connectDb();
+    await until(() => dbSockets.length === 1);
+    let received = 0;
+    copyStream.on('data', (chunk: Buffer) => {
+      received += chunk.length;
+    });
+
+    holdClient = true;
+    dbSockets[0]!.write(Buffer.alloc(burstBytes, 0x61));
+
+    await until(() => received === burstBytes || [...stand.peers['sessions'].keys()].some(s => s.state.remoteWindowSize === 0));
+    expect(received).toBe(burstBytes);
+
+    holdClient = false;
+    for (const item of heldClient.splice(0)) if (!item.dst.destroyed) item.dst.write(item.chunk);
+    copyStream.destroy();
+  });
+
+  it('carries database and bundle streams on a separate connection from control calls, and drops both on revocation', async () => {
+    const [BUNDLE] = ['0f0f0f0f-0000-4000-8000-0000000000b1'];
+    /* The leader's database takes what comes and keeps count of it. */
+    const got: Buffer[] = [];
+    const dbSockets: net.Socket[] = [];
+    const db = net.createServer(socket => {
+      socket.on('error', () => undefined);
+      socket.on('data', (chunk: Buffer) => got.push(chunk));
+      dbSockets.push(socket);
+    });
+    await new Promise<void>(resolve => db.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => {
+      for (const socket of dbSockets) socket.destroy();
+      db.close();
+    });
+    const stand = await standUp({
+      db: { host: '127.0.0.1', port: (db.address() as AddressInfo).port },
+      dialer: 'data',
+      backups: {
+        get: () => ({ status: 200, length: 4, stream: () => Readable.from([Buffer.from('done')]) }),
+        put: async () => 201,
+      },
+      switches: {
+        handle: async (_peer, _method, _path, body) => ({ status: 200, body: { got: body ?? null } }),
+      },
+    });
+
+    /* The relay: the second connection's bytes towards the data machine can be held back, all of them kept in order. */
+    let holdBulk = false;
+    const held: Buffer[] = [];
+    const links: Array<{ client: net.Socket; upstream: net.Socket }> = [];
+    const proxy = net.createServer({ noDelay: true }, client => {
+      const index = links.length;
+      const upstream = net.connect({ host: '127.0.0.1', port: stand.peerPort, noDelay: true });
+      links.push({ client, upstream });
+      client.on('error', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+      client.once('close', () => upstream.destroy());
+      upstream.once('close', () => client.destroy());
+      client.on('data', (chunk: Buffer) => {
+        if (index === 1 && holdBulk) held.push(Buffer.from(chunk));
+        else upstream.write(chunk);
+      });
+      upstream.pipe(client);
+      onTestFinished(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+    });
+    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => void proxy.close());
+    const relayPort = (proxy.address() as AddressInfo).port;
+
+    const sessions = stand.sessionsWith();
+    sessions.use([stand.target({ addresses: [], peerPort: null, relayPort })]);
+    await until(() => sessions.leader()?.path === 'relay');
+    expect(links).toHaveLength(1);
+
+    const dbStream = await sessions.connectDb();
+    expect(links).toHaveLength(2);
+    const bundle = await sessions.stream('GET', `/peer/backups/${BUNDLE}`);
+    expect(await buffer(bundle.body)).toEqual(Buffer.from('done'));
+    /* Both bulk streams share the second connection rather than opening a third. */
+    expect(links).toHaveLength(2);
+
+    /* A copy fills the bulk connection: the relay holds what it sends until a whole window of it is on its way, and
+       the bulk may send no more until the data machine says it took some. */
+    holdBulk = true;
+    const copy = randomBytes(PEER_WINDOW + MiB);
+    dbStream.write(copy);
+    const heldBytes = () => held.reduce((sum, chunk) => sum + chunk.length, 0);
+    await until(() => heldBytes() > PEER_WINDOW);
+    const bulk = (sessions['kept'][0]!.session!.bulk!).h2;
+    expect(bulk.state.remoteWindowSize).toBe(0);
+    expect(got).toEqual([]);
+
+    /* Short control calls still go straight through on the control connection. */
+    expect(await sessions.ask(SERVER_NETWORK_ID, 'POST', '/peer/switch/offer', { fast: true })).toEqual({
+      status: 200,
+      body: { got: { fast: true } },
+    });
+    const appStream = await sessions.connectApp();
+    const appChunks: Buffer[] = [];
+    appStream.on('data', (chunk: Buffer) => appChunks.push(chunk));
+    appStream.write(Buffer.from('GET /api/ping HTTP/1.1\r\nHost: app\r\nConnection: close\r\n\r\n'));
+    await until(() => Buffer.concat(appChunks).toString().includes('/api/ping'));
+
+    /* Let go, the copy arrives whole and in order. */
+    holdBulk = false;
+    for (const chunk of held.splice(0)) links[1]!.upstream.write(chunk);
+    await until(() => got.reduce((sum, chunk) => sum + chunk.length, 0) === copy.length);
+    expect(Buffer.concat(got).equals(copy)).toBe(true);
+
+    /* Revoking the peer's certificate sweeps both the control and bulk connections. */
+    expect(stand.peers['sessions'].size).toBe(2);
+    stand.state.revoked.add(stand.worker.serial);
+    stand.peers.refresh();
+    await until(() => stand.peers['sessions'].size === 0 && links.every(link => link.client.destroyed && link.upstream.destroyed) && sessions.leader() === null);
+    dbStream.destroy();
+  });
+
+  it('keeps the error of a body that fails while the bulk connection is being opened, for whoever sent it', async () => {
+    const BUNDLE = '0f0f0f0f-0000-4000-8000-0000000000b2';
+    const stand = await standUp({ backups: { get: () => ({ status: 404 }), put: async (_peer, _id, body) => (await buffer(body), 201) } });
+    const sessions = stand.sessionsWith();
+    sessions.use([stand.target()]);
+    await until(() => sessions.leader() !== null);
+    /* A file that is gone by the time it is read: its error comes before the bulk connection is there to carry it. */
+    const body = new Readable({ read() {} });
+    const sent = sessions.stream('PUT', `/peer/backups/${BUNDLE}`, body, 4);
+    body.destroy(new Error('The file is gone.'));
+    await expect(sent).rejects.toThrow('The file is gone.');
+    expect(body.destroyed).toBe(true);
+    /* The bulk connection it opened carries the next one. */
+    const next = await sessions.stream('PUT', `/peer/backups/${BUNDLE}`, Readable.from([Buffer.from('done')]), 4);
+    expect(next.status).toBe(201);
+    next.body.destroy();
+  });
 });
 
 describe("the door to the leader's app", () => {
@@ -614,5 +793,123 @@ describe("the door to the leader's app", () => {
     const error = await ask(port, { path: '/api/health' }).then(() => null, (err: NodeJS.ErrnoException) => err.code ?? 'closed');
     expect(error).not.toBeNull();
     await expect(sessions.connectApp()).rejects.toThrow('No leader of the company is in reach.');
+  });
+});
+
+/* A worker's session to a data machine, with the companion connection its copies and bundles go on, on recorded links
+   and the controlled clock. Each connection is judged by what came on it: a bulk connection that went silent is let go
+   of alone, and a session whose own answers wait behind its bulk connection's bytes is kept that much longer. */
+describe('the bulk connection beside a session', () => {
+  const MACHINE = SERVER_ID;
+  const HELLO: Hello = { machine: MACHINE, role: 'data', lead: true, commit: 'c0ffee', seen: '127.0.0.1', term: { number: 7, machine: MACHINE, split: false }, sync: null, moving: null };
+
+  /* A connection as the session sees it: requests are never answered, pings are sent, and the bytes that came are what
+     the test says came. Ending it ends its streams. */
+  function link() {
+    const streams: EventEmitter[] = [];
+    const h2 = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      closed: false,
+      bytes: 0,
+      request: () => {
+        const stream: EventEmitter & { end(): void; close(): void } = Object.assign(new EventEmitter(), { end: () => undefined, close: () => void stream.emit('close') });
+        streams.push(stream);
+        return stream;
+      },
+      ping: () => true,
+      destroy: () => {
+        if (h2.destroyed) return;
+        h2.destroyed = true;
+        for (const stream of streams) stream.emit('close');
+        h2.emit('close');
+      },
+      close: () => h2.destroy(),
+    });
+    return h2;
+  }
+
+  function relaySession() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const said: string[] = [];
+    const sessions = new PeerSessions({ held: () => null, key: { publicPem: '', privatePem: '' }, revoked: () => new Set(), own: () => [], log: line => said.push(line) });
+    onTestFinished(() => sessions.close());
+    /* No path is dialed: the session is the recorded one the test keeps. */
+    const target: DialTarget = { machine: MACHINE, networkId: SERVER_NETWORK_ID, addresses: [], peerPort: null, relayPort: null };
+    const control = link();
+    const bulks: Array<ReturnType<typeof link>> = [];
+    /* Every bulk connection dialed is a recorded link too. */
+    sessions['open'] = () => {
+      const bulk = link();
+      bulks.push(bulk);
+      return Promise.resolve(heldSession(bulk as unknown as ClientHttp2Session, 'relay', HELLO, () => bulk.bytes, { host: '127.0.0.1', port: 4100 }));
+    };
+    sessions.use([target]);
+    sessions['keep'](sessions['kept'][0]!, heldSession(control as unknown as ClientHttp2Session, 'relay', HELLO, () => control.bytes, { host: '127.0.0.1', port: 4100 }));
+    /* For as many seconds as given, bytes come each second on the links named. */
+    const seconds = async (count: number, ...on: Array<{ bytes: number }>) => {
+      for (let second = 0; second < count; second++) {
+        for (const one of on) one.bytes += 1000;
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+    };
+    return { sessions, control, bulks, said, seconds };
+  }
+
+  it('lets go of a bulk connection on which nothing came for 30 s, though its session goes on, and opens another', async () => {
+    const s = relaySession();
+    const copy = s.sessions.connectDb();
+    const failed = copy.then(() => 'opened', (err: Error) => err.message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.bulks).toHaveLength(1);
+    /* The session's own pings and hellos keep being answered; the bulk connection brings nothing. */
+    await s.seconds(29, s.control);
+    s.control.bytes += 1000;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(s.bulks[0]!.destroyed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(s.bulks[0]!.destroyed).toBe(true);
+    expect(await failed).toBe('No session to that machine.');
+    expect(s.control.destroyed).toBe(false);
+    expect(s.sessions.leader()).toMatchObject({ machine: MACHINE, path: 'relay' });
+    expect(s.said).toEqual([`The bulk connection of the relay session to data machine ${MACHINE} ended: nothing came on it for 30 s.`]);
+    /* The next copy dials a bulk connection of its own. */
+    void s.sessions.connectDb().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.bulks).toHaveLength(2);
+  });
+
+  it('keeps a session whose own answers wait behind its bulk bytes for 4 min, and then ends it with its bulk', async () => {
+    const s = relaySession();
+    void s.sessions.connectDb().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    const bulk = s.bulks[0]!;
+    /* A copy brings its bytes on the bulk connection; nothing comes on the session's own, as on a relay where its
+       answers wait behind a whole window of the copy, or on one whose own connection is gone without a word. */
+    await s.seconds(239, bulk);
+    bulk.bytes += 1000;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(s.control.destroyed).toBe(false);
+    expect(s.said).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(s.control.destroyed).toBe(true);
+    expect(bulk.destroyed).toBe(true);
+    expect(s.sessions.leader()).toBeNull();
+    expect(s.said).toEqual([`The relay session to data machine ${MACHINE} ended: nothing came on it for 240 s, while its bulk connection still brought bytes.`]);
+  });
+
+  it('ends a session at 30 s when its bulk connection is silent too', async () => {
+    const s = relaySession();
+    void s.sessions.connectDb().catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(s.control.destroyed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(s.control.destroyed).toBe(true);
+    expect(s.bulks[0]!.destroyed).toBe(true);
+    expect(s.said).toEqual([
+      `The bulk connection of the relay session to data machine ${MACHINE} ended: nothing came on it for 30 s.`,
+      `The relay session to data machine ${MACHINE} ended: nothing came on it for 30 s.`,
+    ]);
   });
 });

@@ -454,6 +454,37 @@ describe('peerHeaders', () => {
 });
 
 describe('PeerServer', () => {
+  it('closes a stream it answered short, by 404, a refusal or hello, without reading what the peer still sends on it', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const session = clientOf(stand, door.port, stand.worker);
+    const asked: [string, http2.OutgoingHttpHeaders, number][] = [
+      ['a path nobody serves', { ':method': 'GET', ':path': '/' }, 404],
+      ["the database, which a worker may not reach", { ':method': 'CONNECT', ':authority': DB_AUTHORITY }, 403],
+      ['hello', HELLO, 200],
+    ];
+    for (const [what, headers, answered] of asked) {
+      const stream = session.request(headers, { endStream: false });
+      stream.on('error', ignore);
+      stream.write(Buffer.alloc(32 * 1024, 0x61));
+      expect(await statusOf(stream), what).toBe(answered);
+      /* The answer is read whole, as a peer reads it; only what the peer itself sends stays unread. */
+      stream.resume();
+      await closeOf(stream);
+      expect(stream.rstCode, what).toBe(http2.constants.NGHTTP2_NO_ERROR);
+    }
+    /* A switch's short answer, to a data machine that sends on after asking. */
+    const switching = await standUp({ switches: { handle: async () => ({ status: 200, body: { ok: true } }) } });
+    const at = await switching.open('peer');
+    const state = clientOf(switching, at.port, switching.data).request({ ':method': 'GET', ':path': `/peer/switch/state?switch=${INVOCATION}` }, { endStream: false });
+    state.on('error', ignore);
+    state.write(Buffer.alloc(32 * 1024, 0x61));
+    expect(await statusOf(state)).toBe(200);
+    state.resume();
+    await closeOf(state);
+    expect(state.rstCode).toBe(http2.constants.NGHTTP2_NO_ERROR);
+  });
+
   it('refuses at the handshake every client without a valid certificate', async () => {
     const stand = await standUp();
     const other = await makeAuthority(OTHER_COMPANY);
@@ -1272,6 +1303,65 @@ describe('PeerServer', () => {
     await closed;
     await gaveUp;
     expect(await connectFails(door.port)).toBe(true);
+  });
+
+  it('opens a four-megabyte receive window on both the session and each stream, and disables Nagle', async () => {
+    const burstBytes = 2 * 1024 * 1024;
+    let received = 0;
+    const stand = await standUp({
+      uploads: {
+        put: async (_peer, _id, body) => {
+          for await (const chunk of body) received += (chunk as Buffer).length;
+          return { status: 201 };
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    expect((door.tls as { noDelay?: boolean }).noDelay).toBe(true);
+
+    /* A relay hop whose return path holds back WINDOW_UPDATE frames once the upload body starts flowing. */
+    let holdReturn = false;
+    const heldReturn: Buffer[] = [];
+    let releaseReturn = (): void => {};
+    const proxy = net.createServer({ noDelay: true }, client => {
+      const upstream = net.connect({ host: '127.0.0.1', port: door.port, noDelay: true });
+      client.on('error', ignore);
+      upstream.on('error', ignore);
+      client.pipe(upstream);
+      upstream.on('data', (chunk: Buffer) => {
+        if (holdReturn) heldReturn.push(Buffer.from(chunk));
+        else client.write(chunk);
+      });
+      upstream.once('end', () => client.end());
+      releaseReturn = () => {
+        holdReturn = false;
+        for (const chunk of heldReturn.splice(0)) if (!client.destroyed) client.write(chunk);
+      };
+      onTestFinished(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+    });
+    const relay = await listening(proxy);
+
+    const session = clientOf(stand, relay.target.port, stand.data);
+    expect(await statusOf(session.request(HELLO))).toBe(200);
+    await until(() => (session.state.remoteWindowSize ?? 0) >= 4 * 1024 * 1024 || (session.remoteSettings.initialWindowSize ?? 0) === 65_535);
+    expect(session.remoteSettings.initialWindowSize).toBe(4 * 1024 * 1024);
+
+    holdReturn = true;
+    const upload = session.request({
+      ':method': 'PUT',
+      ':path': `${PEER_PATHS.upload}${randomUUID()}`,
+      'content-length': burstBytes,
+    });
+    upload.on('error', ignore);
+    upload.end(Buffer.alloc(burstBytes, 0x62));
+
+    await until(() => received === burstBytes || session.state.remoteWindowSize === 0);
+    expect(received).toBe(burstBytes);
+    releaseReturn();
+    expect(await statusOf(upload)).toBe(201);
   });
 });
 
