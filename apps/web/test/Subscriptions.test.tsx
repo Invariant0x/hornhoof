@@ -100,7 +100,7 @@ describe('Subscriptions', () => {
      the line, and stands once in its row. */
   it.each([
     ['en', "The plan's node is not connected", 'Online', 'Offline', 'Last contact', ['Machine', 'Subscription']],
-    ['ru', 'Узел плана не на связи', 'В сети', 'Не в сети', 'Последняя связь', ['Машина', 'Подписка']],
+    ['ru', 'Нода плана не на связи', 'В сети', 'Не в сети', 'Последняя связь', ['Машина', 'Подписка']],
   ])('tells in %s a node that is not connected on a machine on the line from a machine that is not (#2161)', async (language, nodeOff, online, offline, contact, [machine, plan_]) => {
     localStorage.setItem('hh-lang', language);
     const machines = [

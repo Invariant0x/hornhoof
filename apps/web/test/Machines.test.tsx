@@ -327,7 +327,7 @@ describe('Machines', () => {
      whose node is; on a machine that is not on the line its plans say Offline, as the machine does. */
   it.each([
     ['en', "The plan's node is not connected", 'Online', 'Offline'],
-    ['ru', 'Узел плана не на связи', 'В сети', 'Не в сети'],
+    ['ru', 'Нода плана не на связи', 'В сети', 'Не в сети'],
   ])("tells in %s a plan's node that is not connected from a machine that is offline (#2161)", async (language, nodeOff, online, offline) => {
     localStorage.setItem('hh-lang', language);
     const here = { ...MACHINES[0]!, plans: [MACHINES[0]!.plans[0]!, { id: 's-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false }] };
