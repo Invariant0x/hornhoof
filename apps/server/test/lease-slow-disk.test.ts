@@ -268,6 +268,7 @@ describe('the lease on a disk that commits slowly', () => {
     await after(taken.until - Date.now() - 1);
     expect(first.ended(), 'a renewal is waited for while its lease stands').toBe(false);
     await after(1);
+    expect(first.ended(), 'a renewal is given up once its lease ends').toBe(true);
     await first.work;
     expect(pg.statements.filter(text => RENEW.test(text))).toHaveLength(1);
     expect(holder.standing()?.term.number, 'the lease is kept past its time').toBe(7);
