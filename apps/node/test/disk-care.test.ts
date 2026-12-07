@@ -1,5 +1,5 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckQueueRequest, TaskStates } from '@hornhoof/protocol';
@@ -285,7 +285,22 @@ describe("a node's disk care", () => {
 
   /* The temporary folder of the machine, as the tests of this repository leave it after a run that was killed. */
   const OLD = 5 * 60 * 60_000;
-  const start = () => readFileSync('/proc/self/stat', 'utf8').split(') ')[1]!.split(' ')[19]!;
+  /* The machine's processes as the care reads them: this one, a test runner, and whichever hold the folders named, and nothing
+     else, so what runs on the machine that runs the test, and what of it cannot be read, never decides what it says. */
+  const STARTED = '4242';
+  function processes(dir: string, held: string[] = []): string {
+    const proc = join(dir, 'proc');
+    const fake = (pid: number, cmdline: string) => {
+      mkdirSync(join(proc, String(pid), 'fd'), { recursive: true });
+      writeFileSync(join(proc, String(pid), 'cmdline'), `${cmdline}\0`);
+      writeFileSync(join(proc, String(pid), 'environ'), '');
+      writeFileSync(join(proc, String(pid), 'stat'), `${pid} (node) S 1 1 1 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 ${STARTED} 0 0`);
+    };
+    fake(process.pid, 'node\0vitest\0run');
+    if (held.length) fake(process.pid + 1, 'node');
+    held.forEach((folder, i) => symlinkSync(folder, join(proc, String(process.pid + 1), 'fd', String(i))));
+    return proc;
+  }
   function leftover(tmp: string, name: string, ageMs: number, owner?: string): string {
     const made = join(tmp, name);
     mkdirSync(made, { recursive: true });
@@ -296,20 +311,20 @@ describe("a node's disk care", () => {
     return made;
   }
 
-  it.runIf(existsSync('/proc/self/stat'))('removes the leftovers of test runs that nothing holds before it refuses a check, keeps what lives, and decides again', async () => {
+  it.runIf(process.platform === 'linux')('removes the leftovers of test runs that nothing holds before it refuses a check, keeps what lives, and decides again', async () => {
     const dir = node(), tmp = join(dir, 'os-tmp');
     mkdirSync(tmp);
     const checks = granting();
     let appeared = false, stale = '';
     const free = () => (2 + (appeared && !existsSync(stale) ? 10 : 0)) * GB;
     let clock = Date.now();
-    const disk = care(dir, free, { now: () => clock });
+    const disk = care(dir, free, { now: () => clock, proc: processes(dir) });
     await disk.pass();
     expect(checks.refused(true)).toMatch(/it has 2 of the 3\.3 GB free/);
-    const dead = spawnSync(process.execPath, ['-e', '']).pid!;
+    const dead = 4_000_000;
     stale = leftover(tmp, 'hh-test-db-AbCd12', OLD);
     const gone = leftover(tmp, 'hh-installs-ZzZz99', 60_000, `${dead} 1`);
-    const live = leftover(tmp, 'hh-test-initdb-LiVe12', OLD, `${process.pid} ${start()}`);
+    const live = leftover(tmp, 'hh-test-initdb-LiVe12', OLD, `${process.pid} ${STARTED}`);
     const young = leftover(tmp, 'hh-test-db-YoUnG1', 60_000);
     const other = leftover(tmp, 'keep-me-AbCd12', OLD);
     const target = join(dir, 'precious');
@@ -324,6 +339,19 @@ describe("a node's disk care", () => {
     expect(Object.keys(disk.report()!.parts).sort()).toEqual(['checkTemp', 'recordings', 'workingCopies']);
     expect(disk.report()!.cleaned[0]).toMatchObject({ part: 'checkTemp' });
     expect(disk.report()!.cleaned[0]!.bytes).toBeGreaterThanOrEqual(2 * 1024 * 1024);
+  });
+
+  it.runIf(process.platform === 'linux')('reads the processes where it is told to, and keeps what one of them has open, so the check is refused as it was', async () => {
+    const dir = node(), tmp = join(dir, 'os-tmp');
+    mkdirSync(tmp);
+    const checks = granting();
+    const held = leftover(tmp, 'hh-test-db-HeLd12', OLD);
+    let clock = Date.now();
+    const disk = care(dir, () => (2 + (existsSync(held) ? 0 : 10)) * GB, { now: () => clock, proc: processes(dir, [held]) });
+    await disk.pass();
+    clock += 60_000;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/it has 2 of the 3\.3 GB free/);
+    expect(existsSync(held)).toBe(true);
   });
 
   it('refuses with the level and the space it has when cleaning freed nothing', async () => {
