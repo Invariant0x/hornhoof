@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import type { OperatorServerMessage } from '@hornhoof/protocol/program-operator';
-import { agents, jobs, machines, nodes, programOperatorCases } from '../src/db/schema.js';
+import { agentEvents, agents, jobs, machines, nodes, programOperatorCases, subscriptions } from '../src/db/schema.js';
+import { GONE_ALONG } from '../src/modules/conversation/constants.js';
 import { acceptOperatorEvidence } from '../src/modules/program-operator/evidence.js';
 import { releaseRecoveryHold } from '../src/modules/program-operator/release.js';
 import { receiveOperatorReply } from '../src/modules/program-operator/rpc.js';
@@ -47,11 +48,11 @@ async function heldOnOneNode() {
   return { ...c, incident: incident!, callers, snapshot, asked };
 }
 
-function answerOf(frame: OperatorServerMessage, program: { jobId: string; instance: string; snapshot: string }): Parameters<typeof receiveOperatorReply>[2] | null {
-  const { jobId, instance, snapshot } = program;
-  if (frame.type === 'program.view_get') return { type: 'program.view', agentKey: frame.agentKey, request: frame.request, result: 'ok', reason: null, jobId, instance, snapshot, state: 'idle', tool: null, question: null, input: 'empty', undelivered: false, cols: 80, rows: 24, cells: '> ' };
+function answerOf(frame: OperatorServerMessage, program: { jobId: string | null; instance: string; snapshot: string; input?: 'empty' | 'words' }): Parameters<typeof receiveOperatorReply>[2] | null {
+  const { jobId, instance, snapshot, input = 'empty' } = program;
+  if (frame.type === 'program.view_get') return { type: 'program.view', agentKey: frame.agentKey, request: frame.request, result: 'ok', reason: null, jobId, instance, snapshot, state: 'idle', tool: null, question: null, input, undelivered: false, cols: 80, rows: 24, cells: '> ' };
   if (frame.type === 'program.input_send') return { type: 'program.input_result', agentKey: frame.agentKey, action: frame.action, result: 'applied', reason: null, jobId, instance, question: null, text: null, auditReason: frame.auditReason };
-  if (frame.type === 'program.recovery_state_get') return { type: 'program.recovery_state', agentKey: frame.agentKey, jobId: frame.jobId, instance: frame.instance, request: frame.request, program: 'here', current: instance, generation: 1, input: 'empty', wait: null, runningTool: false, retrying: false, busy: false };
+  if (frame.type === 'program.recovery_state_get') return { type: 'program.recovery_state', agentKey: frame.agentKey, jobId: frame.jobId, instance: frame.instance, request: frame.request, program: 'here', current: instance, generation: 1, input, wait: null, runningTool: false, retrying: false, busy: false };
   return null;
 }
 
@@ -81,4 +82,70 @@ it('leaves the rights as they were: a developer and the head of Development neit
     await expect(sendProgramInput(c.ctx, caller, { employee: c.agent.id, snapshot: c.snapshot, keys: ['C-u'], reason: 'Clear it.' })).rejects.toMatchObject({ status: 403 });
   }
   expect(c.asked()).toEqual([]);
+});
+
+it('sees and clears a live program on a newly placed personal plan before any turn runs there, matching recovery_state', async () => {
+  const c = await heldOnOneNode();
+  const [nextSub] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'claude', kind: 'personal', label: 'Next', ownerPersonId: c.sub.ownerPersonId, status: 'ready' }).returning();
+  const [machine] = await c.db.insert(machines).values({ companyId: c.companyId, personId: c.sub.ownerPersonId, machineKey: randomUUID(), hostname: 'Next' }).returning();
+  const [nextNode] = await c.db.insert(nodes).values({ companyId: c.companyId, machineId: machine!.id, subscriptionId: nextSub!.id, keyHash: randomUUID(), status: 'ready', version: '0.6.1' }).returning();
+  await c.db.update(agents).set({ subscriptionId: nextSub!.id, nodeId: nextNode!.id }).where(eq(agents.id, c.agent.id));
+  /* Queued words on the new plan wait behind the recovery hold without reaching a node yet. */
+  const queuedAt = new Date(c.job.createdAt.getTime() + 12_000);
+  const [waiting] = await c.db.insert(jobs).values({ companyId: c.companyId, agentId: c.agent.id, subscriptionId: nextSub!.id, nodeId: null, kind: 'conversation', prompt: 'Held on next plan.', timeoutMs: 1000, status: 'queued', createdAt: queuedAt }).returning();
+  let line: 'words' | 'empty' = 'words';
+  c.sent.mockImplementation((node, frame) => {
+    const reply = answerOf(frame as OperatorServerMessage, { jobId: null, instance: c.fact.instance, snapshot: c.snapshot, input: line });
+    if (reply) queueMicrotask(() => receiveOperatorReply(c.ctx, node, reply));
+    return true;
+  });
+  c.sent.mockClear();
+
+  expect(await releaseRecoveryHold(c.ctx, c.callers.rob, { case: c.incident.id, reason: 'Try before clearing.' })).toMatchObject({ result: 'refused', reason: 'input_not_proven' });
+  expect(await readProgramView(c.ctx, c.callers.rob, { employee: c.agent.id })).toMatchObject({ employee: c.agent.id, snapshot: c.snapshot, input: 'words' });
+  expect(await sendProgramInput(c.ctx, c.callers.rob, { employee: c.agent.id, snapshot: c.snapshot, keys: ['C-u'], reason: 'Clear the leftover words.' })).toMatchObject({ result: 'applied' });
+  line = 'empty';
+  expect(await releaseRecoveryHold(c.ctx, c.callers.rob, { case: c.incident.id, reason: 'Cleared now.' })).toMatchObject({ result: 'released' });
+  expect(c.asked()).toEqual([
+    [nextNode!.id, 'program.recovery_state_get'],
+    [nextNode!.id, 'program.view_get'],
+    [nextNode!.id, 'program.input_send'],
+    [nextNode!.id, 'program.recovery_state_get'],
+  ]);
+  const logged = await c.db.select().from(agentEvents).where(eq(agentEvents.jobId, waiting!.id));
+  expect(logged.some(e => Boolean((e.data as { operatorAction?: unknown }).operatorAction))).toBe(true);
+});
+
+it('reaches a turn still running on the previous plan after agents.subscriptionId changed', async () => {
+  const c = await heldOnOneNode();
+  await c.db.update(jobs).set({ status: 'running', finishedAt: null, error: null, failure: null }).where(eq(jobs.id, c.job.id));
+  const [nextSub] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'claude', kind: 'personal', label: 'Moved', ownerPersonId: c.sub.ownerPersonId, status: 'ready' }).returning();
+  await c.db.update(agents).set({ subscriptionId: nextSub!.id, nodeId: null }).where(eq(agents.id, c.agent.id));
+  expect(await readProgramView(c.ctx, c.callers.orchestrator, { employee: c.agent.id })).toMatchObject({ employee: c.agent.id, snapshot: c.snapshot });
+  expect(await sendProgramInput(c.ctx, c.callers.orchestrator, { employee: c.agent.id, snapshot: c.snapshot, keys: ['Escape'], reason: 'Dismiss panel on running turn.' })).toMatchObject({ result: 'applied' });
+  expect(c.asked()).toEqual([[c.identity.nodeId, 'program.view_get'], [c.identity.nodeId, 'program.input_send']]);
+});
+
+it('keeps a secondary built-in machine for an API-key program past a newer gone-along turn with builtinMachine null', async () => {
+  const c = await heldOnOneNode();
+  const machine = 'b'.repeat(32);
+  const [key] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'claude', kind: 'api_key', label: 'Key', ownerPersonId: c.sub.ownerPersonId, status: 'ready' }).returning();
+  await c.db.update(agents).set({ subscriptionId: key!.id, nodeId: null, builtinMachine: machine }).where(eq(agents.id, c.agent.id));
+  const startedAt = new Date(c.job.createdAt.getTime() + 1_000);
+  await c.db.update(jobs).set({ subscriptionId: key!.id, nodeId: null, builtinMachine: machine, status: 'done', error: null, failure: null, startedAt, finishedAt: startedAt }).where(eq(jobs.id, c.job.id));
+  const goneAt = new Date(c.job.createdAt.getTime() + 15_000);
+  await c.db.insert(jobs).values({ companyId: c.companyId, agentId: c.agent.id, subscriptionId: key!.id, nodeId: null, builtinMachine: null, kind: 'conversation', prompt: 'Coalesced message.', timeoutMs: 1000, status: 'done', result: GONE_ALONG, createdAt: goneAt, startedAt: goneAt, finishedAt: goneAt });
+  c.sent.mockImplementation((node, frame) => {
+    const reply = answerOf(frame as OperatorServerMessage, { jobId: null, instance: c.fact.instance, snapshot: c.snapshot });
+    if (reply) queueMicrotask(() => receiveOperatorReply(c.ctx, node, reply));
+    return true;
+  });
+  c.sent.mockClear();
+
+  expect(await readProgramView(c.ctx, c.callers.orchestrator, { employee: c.agent.id })).toMatchObject({ employee: c.agent.id, snapshot: c.snapshot });
+  expect(await sendProgramInput(c.ctx, c.callers.orchestrator, { employee: c.agent.id, snapshot: c.snapshot, keys: ['C-u'], reason: 'Clear idle API-key prompt.' })).toMatchObject({ result: 'applied' });
+  expect(c.asked()).toEqual([[machine, 'program.view_get'], [machine, 'program.input_send']]);
+  /* Idle input without reply.jobId journals against the turn that actually ran, not the gone-along row. */
+  const logged = await c.db.select().from(agentEvents).where(eq(agentEvents.jobId, c.job.id));
+  expect(logged.some(e => Boolean((e.data as { operatorAction?: unknown }).operatorAction))).toBe(true);
 });

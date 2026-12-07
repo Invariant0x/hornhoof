@@ -1,19 +1,23 @@
 import type { OperatorError, OperatorRecoveryState } from '@hornhoof/protocol/program-operator';
-import { and, desc, eq, isNotNull, isNull, or, type SQL } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, ne, or, type SQL } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, jobs, nodes, programOperatorCases, subscriptions } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
+import { GONE_ALONG } from '../conversation/constants.js';
 import { liveNode } from '../nodes/nodes.js';
 import { requestRecoveryState } from './rpc.js';
 
 type Case = typeof programOperatorCases.$inferSelect;
 
-/* What reached a node: a turn that started there, one that runs, or one that went out to a node named and waits there. A
-   message that waits in the employee's queue on no node yet is none, however new: the turn it waits behind has the program. */
-export const reachedNode = or(isNotNull(jobs.startedAt), eq(jobs.status, 'running'), and(eq(jobs.status, 'queued'), or(isNotNull(jobs.nodeId), isNotNull(jobs.builtinMachine))));
+const programRan = and(isNotNull(jobs.startedAt), or(isNull(jobs.result), ne(jobs.result, GONE_ALONG)));
 
 /* A turn that is going on now: it runs, or it went out to a node named and waits there. */
-const goingOn = or(eq(jobs.status, 'running'), and(eq(jobs.status, 'queued'), isNotNull(jobs.nodeId)));
+export const goingOn = or(eq(jobs.status, 'running'), and(eq(jobs.status, 'queued'), or(isNotNull(jobs.nodeId), isNotNull(jobs.builtinMachine))));
+
+/* What reached a node: a turn that started there (not one that went out inside an earlier turn), one that runs, or one that
+   went out to a node named and waits there. A message that waits in the employee's queue on no node yet is none, however new:
+   the turn it waits behind has the program. */
+export const reachedNode = or(programRan, goingOn);
 
 const noProgramState = (row: Case): OperatorRecoveryState => ({
   type: 'program.recovery_state',
