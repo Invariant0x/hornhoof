@@ -26,10 +26,30 @@ async function bobsMachine(env: Record<string, string> = {}) {
   const code = (connected.command as string).split('--join ')[1];
   const joined = (await app.inject({ method: 'POST', url: '/api/nodes/join', payload: { code, machineId: 'linux-0001-abcd', hostname: 'worker-1', os: 'linux', arch: 'x86_64' } })).json();
   const node = await connectNode(url, joined.nodes[0].key as string);
-  node.send({ type: 'hello', version: '0.47.0', loggedIn: true, running: [], load: { type: 'load', cpus: 8, load: 1, memFree: 8e9, memTotal: 16e9, tests: 0, jobs: 0 } });
+  node.send({ type: 'hello', version: '0.47.0', loggedIn: true, running: [], load: { cpus: 8, load: 1, memFree: 8e9, memTotal: 16e9, tests: 0, jobs: 0 } });
   const me = (await app.inject({ url: '/api/me', ...as(bob) })).json();
   const [row] = await db.select({ id: nodes.id }).from(nodes);
   return { app, db, ceo, bob, node, machine: joined.machine.id as string, bobId: (me.person?.id ?? me.id) as string, label: row!.id.slice(0, 8) };
+}
+
+/* Bob's machine worker-2 with his Claude and Codex plans, each with its node connected. */
+async function twoNodes() {
+  const { app, db } = await testApp({ NODE_PING_MS });
+  onTestFinished(() => app.close());
+  const url = await listen(app);
+  const ceo = await setUpCompany(app);
+  const bob = await invitePerson(app, ceo, { name: 'Bob', email: 'bob@example.com', access: { whole: true } });
+  const connected = (await app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['claude', 'codex'] }, ...as(bob) })).json();
+  const code = (connected.command as string).split('--join ')[1];
+  const joined = (await app.inject({ method: 'POST', url: '/api/nodes/join', payload: { code, machineId: 'linux-0002-abcd', hostname: 'worker-2', os: 'linux', arch: 'x86_64' } })).json();
+  const plug = async (key: string) => {
+    const node = await connectNode(url, key);
+    node.send({ type: 'hello', version: '0.47.0', loggedIn: true, running: [], load: { cpus: 8, load: 1, memFree: 8e9, memTotal: 16e9, tests: 0, jobs: 0 } });
+    return node;
+  };
+  const keys = (joined.nodes as { key: string }[]).map(node => node.key);
+  const rows = await db.select({ id: nodes.id }).from(nodes);
+  return { app, bob, machine: joined.machine.id as string, nodes: [await plug(keys[0]!), await plug(keys[1]!)], labels: rows.map(row => row.id.slice(0, 8)) };
 }
 
 /* The node plans: one cache would go, a test folder stays as in use. */
@@ -105,6 +125,38 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     const refused = await app.inject({ ...preview(machine), ...as(bob) });
     expect(refused.statusCode).toBe(403);
     expect((await app.inject({ ...run(machine, AT), ...as(bob) })).statusCode).toBe(403);
+  });
+
+  it('puts the plans and the results of every node of the machine together, and shows a node that could not as all of it staying', async () => {
+    const { app, bob, machine, nodes: [one, two], labels } = await twoNodes();
+    const planned = app.inject({ ...preview(machine), ...as(bob) });
+    await Promise.all([plans(one!), plans(two!)]);
+    const { plan } = (await planned).json();
+    expect(plan.expectedBytes).toBe(2 * 4096);
+    expect(plan.take.map((item: { id: string }) => item.id).sort()).toEqual(labels.map(label => `${label}/cache/dependencies/aa`).sort());
+
+    const cleaned = app.inject({ ...run(machine, plan.at), ...as(bob) });
+    const [, refused] = await Promise.all([cleans(one!), nextOf(two!, 'disk.cleanup.run')]);
+    two!.send({ type: 'disk.cleanup.done', requestId: refused.requestId, error: 'the disk could not be read' });
+    const { result } = (await cleaned).json();
+    expect(result).toMatchObject({ state: 'partial', expectedBytes: 4096, actualBytes: 4096 });
+    expect(result.released).toHaveLength(1);
+    const silent = result.skips.filter((skip: { reason: string }) => skip.reason === 'unreadable');
+    expect(silent).toHaveLength(1);
+    expect(silent[0].id).toMatch(/^[0-9a-f-]{8}\/\*$/);
+  });
+
+  it('says the plan is stale when the node made another since', async () => {
+    const { app, bob, node, machine } = await bobsMachine();
+    const planned = app.inject({ ...preview(machine), ...as(bob) });
+    await plans(node);
+    const { plan } = (await planned).json();
+    const cleaned = app.inject({ ...run(machine, plan.at), ...as(bob) });
+    const asked = await nextOf(node, 'disk.cleanup.run');
+    node.send({ type: 'disk.cleanup.done', requestId: asked.requestId, error: 'stale_plan' });
+    const stale = await cleaned;
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.message).toContain('not the last plan');
   });
 
   it('says so while no node of the machine is on the line, or none can plan', async () => {

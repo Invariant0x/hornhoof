@@ -10,6 +10,7 @@ const IDLE_DISK = ['-c3'];
 const LOWEST_CPU = ['-n', '19'];
 
 export type Command = { program: string; args: string[] };
+type Found = { path: string | undefined; ionice: string | null; nice: string | null };
 
 /* Where a program is on a PATH, or null. */
 function onPath(name: string, path: string | undefined): string | null {
@@ -29,7 +30,7 @@ type Options = { path?: () => string | undefined; log?: (line: string) => void }
 
 export class LowPriority {
   private told = false;
-  private found: { path: string | undefined; ionice: string | null; nice: string | null } | null = null;
+  private found: Found | null = null;
 
   constructor(private options: Options = {}) {}
 
@@ -47,17 +48,20 @@ export class LowPriority {
     return command;
   }
 
-  private tools(): { ionice: string | null; nice: string | null } {
+  /* ionice and nice where the PATH has them, looked for again when the PATH changes. */
+  private tools(): Found {
     const path = (this.options.path ?? (() => process.env.PATH))();
-    const found = this.found && this.found.path === path ? this.found : { path, ionice: onPath('ionice', path), nice: onPath('nice', path) };
-    this.found = found;
-    const { ionice, nice } = found;
-    if (!(ionice && nice) && !this.told) {
-      this.told = true;
-      const missing = [ionice ? null : 'ionice', nice ? null : 'nice'].filter(Boolean).join(' and ');
-      this.options.log?.(`The disk's care runs du, rm and dedupe without ${missing}, which this machine does not have: at the same priority as everything else.`);
-    }
-    return { ionice, nice };
+    if (!this.found || this.found.path !== path) this.found = { path, ionice: onPath('ionice', path), nice: onPath('nice', path) };
+    this.tellMissing(this.found);
+    return this.found;
+  }
+
+  /* Says once what of the two the machine does not have. */
+  private tellMissing({ ionice, nice }: Found): void {
+    if ((ionice && nice) || this.told) return;
+    this.told = true;
+    const missing = [ionice ? null : 'ionice', nice ? null : 'nice'].filter(Boolean).join(' and ');
+    this.options.log?.(`The disk's care runs du, rm and dedupe without ${missing}, which this machine does not have: at the same priority as everything else.`);
   }
 }
 

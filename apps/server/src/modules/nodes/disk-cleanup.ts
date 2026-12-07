@@ -84,31 +84,38 @@ export function takePreview(machineId: string, personId: string, previewAt: stri
 
 const STATES: CleanupResultWire['state'][] = ['complete', 'partial', 'interrupted'];
 
-export type MachineResult = Omit<CleanupResultWire, 'state'> & { state: CleanupResultWire['state'] };
+export type MachineResult = CleanupResultWire;
+type Done = { node: NodeIdentity; result: CleanupResultWire };
 
-/* Has each node of the plan, that is on the line, carry out its own in the areas named, and puts their results together:
-   null when none did; stale when every node that answered had another plan by then. */
-export async function cleanMachine(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: readonly string[]): Promise<MachineResult | 'stale_plan' | null> {
+/* Asks each node of the plan that is on the line to carry out its own in the areas named, and waits for them. */
+function askToClean(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas']) {
   const asking = preview.nodes.filter(({ node }) => online.some(live => keyOf(live) === keyOf(node)));
-  const answers = await Promise.all(
-    asking.map(async ({ node, planAt }) => ({
-      node,
-      answer: await ask(ctx, node, 'disk.cleanup.done', requestId => ({ type: 'disk.cleanup.run', requestId, planAt, areas: areas as Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas'] }), CLEAN_WAIT_MS),
-    })),
-  );
-  const done = answers.flatMap(({ node, answer }) => (answer?.result ? [{ node, result: answer.result }] : []));
-  if (!done.length) return answers.some(({ answer }) => answer?.error === 'stale_plan') ? 'stale_plan' : null;
+  return Promise.all(asking.map(async ({ node, planAt }) => ({ node, answer: await ask(ctx, node, 'disk.cleanup.done', requestId => ({ type: 'disk.cleanup.run', requestId, planAt, areas }), CLEAN_WAIT_MS) })));
+}
+
+/* What the nodes did, as one: the worst of their states, partial too while a node of the plan did nothing; the sums of
+   their bytes; what went and what stayed, a node that did nothing as all of it; the disk before the first and after the last. */
+function together(preview: Preview, done: Done[]): MachineResult {
+  const idle = preview.nodes.filter(({ node }) => !done.some(one => keyOf(one.node) === keyOf(node))).map(({ node }) => node);
+  const states = [...done.map(({ result }) => result.state), ...(idle.length ? ['partial' as const] : [])];
   const first = done[0]!.result, last = done.at(-1)!.result;
-  const unfinished = preview.nodes.length > done.length;
-  const worst = Math.max(...done.map(({ result }) => STATES.indexOf(result.state)), unfinished ? 1 : 0);
   return {
-    state: STATES[worst]!,
+    state: STATES[Math.max(...states.map(state => STATES.indexOf(state)))]!,
     scope: first.scope,
     expectedBytes: done.reduce((sum, { result }) => sum + result.expectedBytes, 0),
     actualBytes: done.reduce((sum, { result }) => sum + result.actualBytes, 0),
     released: done.flatMap(({ node, result }) => named(node, result.released)),
-    skips: [...done.flatMap(({ node, result }) => named(node, result.skips)), ...preview.nodes.filter(({ node }) => !done.some(one => keyOf(one.node) === keyOf(node))).map(({ node }) => silent(node))],
+    skips: [...done.flatMap(({ node, result }) => named(node, result.skips)), ...idle.map(silent)],
     before: first.before,
     after: last.after,
   };
+}
+
+/* Has the nodes of the plan carry it out and puts their results together: null when none did, stale when every node that
+   answered had another plan by then. */
+export async function cleanMachine(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas']): Promise<MachineResult | 'stale_plan' | null> {
+  const answers = await askToClean(ctx, preview, online, areas);
+  const done = answers.flatMap(({ node, answer }) => (answer?.result ? [{ node, result: answer.result }] : []));
+  if (done.length) return together(preview, done);
+  return answers.some(({ answer }) => answer?.error === 'stale_plan') ? 'stale_plan' : null;
 }

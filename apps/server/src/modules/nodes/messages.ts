@@ -344,12 +344,14 @@ async function privateIncoming(ctx: Pick<Ctx, 'db'>, msg: NodeMessage): Promise<
   return msg;
 }
 
+/* A plan or a result of a cleaning of the node's disk that its machine's owner asked for (#2393), or a message the server
+   keeps for later. */
+const answeredOrParked = async (ctx: Ctx, id: NodeIdentity, msg: NodeMessage): Promise<boolean> => diskCleanupArrived(id, msg) || (await parkUnknown(ctx, id, msg));
+
 export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMessage, now = new Date(), transport?: NodeTransport): Promise<void> {
   if (!(await hasCurrentKey(ctx, id))) return;
   msg = await privateIncoming(ctx, msg);
-  /* A plan or a result of a cleaning of the node's disk that its machine's owner asked for (#2393). */
-  if (diskCleanupArrived(id, msg)) return;
-  if (await parkUnknown(ctx, id, msg)) return;
+  if (await answeredOrParked(ctx, id, msg)) return;
   await routeCheckMessage(ctx, id, msg, jobsOf(id, ctx));
   await wordMessage(ctx, id, msg, now);
   if (msg.type === 'author_check.done') return recordAuthorCheck(ctx, id, msg);

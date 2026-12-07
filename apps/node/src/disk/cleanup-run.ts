@@ -198,10 +198,15 @@ async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place;
   const real = place && plainPath(entry.path) ? await placeOf(place, entry.path) : null;
   if (!place || !real) return 'no_right';
   if (real === 'gone') return real;
+  return (await objectAt(real, place)) ?? { place, real, steady: await steady(dirname(real)) };
+}
+
+/* Whether the object itself keeps the cleaning out: gone when it is not there, no_right when it is a link that leads out of
+   its area or nowhere; null when it may be looked at. */
+async function objectAt(real: string, place: Place): Promise<'gone' | 'no_right' | null> {
   const st = await lstat(real).catch((err: unknown) => (code(err) === 'ENOENT' ? null : 'unread'));
   if (!st) return 'gone';
-  if (st !== 'unread' && st.isSymbolicLink() && !(await leadsWithin(real, place))) return 'no_right';
-  return { place, real, steady: await steady(dirname(real)) };
+  return st !== 'unread' && st.isSymbolicLink() && !(await leadsWithin(real, place)) ? 'no_right' : null;
 }
 
 /* Whether a link leads to a place inside its area. */

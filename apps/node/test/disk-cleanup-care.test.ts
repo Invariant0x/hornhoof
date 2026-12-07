@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CleanupPlanWire, CleanupResultWire, type NodeMessage } from '@hornhoof/protocol';
-import { startDiskCare, takeCleanupWord, type CleanupWord } from '../src/disk/care.js';
+import { startDiskCare, takeNodeDiskWord, type CleanupWord } from '../src/disk/care.js';
 import { NodeCleanup, SEEN_FILE } from '../src/disk/cleanup-care.js';
 import { CLEANUP_FOLDER, type CleanupLive } from '../src/disk/cleanup-run.js';
 import { eventually } from '../../../test-support/eventually.mjs';
@@ -221,27 +221,30 @@ describe("the node's disk care with its cleaning", () => {
   it("shows the owner the plan first, and carries out that plan alone, in the areas the owner may clean", async () => {
     const dir = folder();
     fill(join(dir, 'tests', 'part-1', 'out.log'), daysBefore(Date.now(), 3), 32 * KIB);
+    fill(join(dir, '.hh-recordings', 'socket-a', 'cast.log'), daysBefore(Date.now(), 20), 8 * KIB);
     const care = careOf(dir), said: NodeMessage[] = [];
     const say = (m: NodeMessage) => void said.push(m);
     const word = async (m: CleanupWord) => {
-      await takeCleanupWord(care, m, say);
+      await takeNodeDiskWord(care, m, () => {}, say);
       return said.at(-1)!;
     };
     const planned = await word({ type: 'disk.cleanup.plan', requestId: REQUEST });
-    expect(planned).toMatchObject({ type: 'disk.cleanup.planned', requestId: REQUEST, plan: { take: [{ id: 'tests/part-1', area: 'tests', kind: 'temporaryCopy' }] } });
+    expect(planned).toMatchObject({ type: 'disk.cleanup.planned', requestId: REQUEST, plan: { take: [{ id: 'tests/part-1', area: 'tests', kind: 'temporaryCopy' }, { id: 'recordings/socket-a', area: 'recordings', kind: 'log' }] } });
     const plan = (planned as Extract<NodeMessage, { type: 'disk.cleanup.planned' }>).plan!;
     expect(plan.expectedBytes).toBeGreaterThanOrEqual(32 * KIB);
     expect(CleanupPlanWire.safeParse(plan).success).toBe(true);
 
     expect(await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: new Date(0).toISOString(), areas: ['tests'] })).toEqual({ type: 'disk.cleanup.done', requestId: REQUEST, error: 'stale_plan' });
     const refused = await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: plan.at, areas: ['cache'] });
-    expect(refused).toMatchObject({ result: { released: [], skips: [{ id: 'tests/part-1', reason: 'no_right' }] } });
+    const kept = (refused as Extract<NodeMessage, { type: 'disk.cleanup.done' }>).result!;
+    expect(kept.released).toEqual([]);
+    expect(reasons(kept.skips)).toEqual({ 'tests/part-1': 'no_right', 'recordings/socket-a': 'no_right' });
     expect(existsSync(join(dir, 'tests', 'part-1'))).toBe(true);
 
-    const done = await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: plan.at, areas: ['tests'] });
+    const done = await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: plan.at, areas: ['tests', 'recordings'] });
     const result = (done as Extract<NodeMessage, { type: 'disk.cleanup.done' }>).result!;
     expect(CleanupResultWire.safeParse(result).success).toBe(true);
-    expect(result.released.map(r => r.id)).toEqual(['tests/part-1']);
+    expect(result.released.map(r => r.id), 'the biggest first').toEqual(['tests/part-1', 'recordings/socket-a']);
     expect(result.actualBytes).toBeGreaterThanOrEqual(32 * KIB);
     expect(existsSync(join(dir, 'tests', 'part-1'))).toBe(false);
   });

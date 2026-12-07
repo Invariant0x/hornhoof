@@ -134,14 +134,11 @@ export class DiskLedger {
      another runs. Either way the turn is written as taken, so a node that stops in its walk goes to the back. */
   claimPass(node: string, { everyMs, force }: { everyMs: number; force: boolean }): Promise<PassClaim> {
     return this.locked(state => {
-      const now = this.now().getTime(), at = new Date(now).toISOString();
-      const passes = Object.fromEntries(Object.entries(state.passes).filter(([, seen]) => now - Date.parse(seen.seen) < FORGET_MS));
-      passes[node] = { seen: at, walked: passes[node]?.walked ?? null };
+      const now = this.now().getTime(), passes = cameNow(state.passes, node, now);
       const lease = state.pass && Date.parse(state.pass.until) > now ? state.pass : null;
-      const read = (result: PassClaim) => ({ next: { ...state, passes }, result });
-      if (force && lease && lease.node !== node && !lease.done) return read('busy');
-      if (!force && (lease || stalestOf(passes, now, everyMs) !== node)) return read('read');
-      const until = new Date(now + everyMs - passSlack(everyMs)).toISOString();
+      const waits = force ? othersWalk(lease, node) && 'busy' : notMyTurn(lease, passes, node, now, everyMs) && 'read';
+      if (waits) return { next: { ...state, passes }, result: waits };
+      const at = new Date(now).toISOString(), until = new Date(now + everyMs - passSlack(everyMs)).toISOString();
       return { next: { ...state, passes: { ...passes, [node]: { seen: at, walked: at } }, pass: { node, until, done: false } }, result: 'walk' as const };
     });
   }
@@ -280,9 +277,24 @@ export class DiskLedger {
   }
 }
 
+type Walks = LedgerState['passes'];
+type Lease = LedgerState['pass'];
+
+/* The nodes that came for their turn within a day, with this one as it comes now. */
+function cameNow(passes: Walks, node: string, now: number): Walks {
+  const kept: Walks = Object.fromEntries(Object.entries(passes).filter(([, seen]) => now - Date.parse(seen.seen) < FORGET_MS));
+  return { ...kept, [node]: { seen: new Date(now).toISOString(), walked: kept[node]?.walked ?? null } };
+}
+
+/* Whether the walk of another node runs under its lease now. */
+const othersWalk = (lease: Lease, node: string): boolean => lease !== null && lease.node !== node && !lease.done;
+
+/* Whether a lease stands, or another node's turn comes first. */
+const notMyTurn = (lease: Lease, passes: Walks, node: string, now: number, everyMs: number): boolean => lease !== null || stalestOf(passes, now, everyMs) !== node;
+
 /* Of the nodes that came for their turn within an interval and a half, the one whose last turn is the oldest; one that never
    took any first, and of two alike the first by name. */
-function stalestOf(passes: Record<string, { seen: string; walked: string | null }>, now: number, everyMs: number): string | undefined {
+function stalestOf(passes: Walks, now: number, everyMs: number): string | undefined {
   const order = (walked: string | null) => (walked === null ? -Infinity : Date.parse(walked));
   return Object.entries(passes)
     .filter(([, seen]) => now - Date.parse(seen.seen) <= aliveFor(everyMs))

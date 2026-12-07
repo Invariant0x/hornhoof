@@ -368,18 +368,6 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   });
   const activeKeeper = keeper;
   let running: Promise<void> | null = null;
-  /* Whether this node walks its folders now, once the machine's book gives it the turn, or what a glance at its disk finds
-     while another node walks. A node that has not walked since it started, or whose glance finds it short, walks out of
-     turn, once no other walk runs. */
-  const turn = async (force: boolean): Promise<DiskReport | 'walk'> => {
-    if (!force && activeKeeper.report) {
-      if ((await book.claim(false)) === 'walk') return 'walk';
-      const glanced = await activeKeeper.glance();
-      if (glanced && !glanced.low) return glanced;
-    }
-    await book.claim(true);
-    return 'walk';
-  };
   const walk = async (): Promise<DiskReport | null> => {
     try {
       if (fetchTasks) {
@@ -394,8 +382,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   };
   const look = (force: boolean): Promise<void> =>
     (running ??= (async () => {
-      const now = await turn(force);
-      const report = now === 'walk' ? await walk() : now;
+      const report = await turnOf(force, activeKeeper, book, walk);
       await book.look(report);
       return report;
     })()
@@ -442,11 +429,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     planCleanup: (): Promise<CleanupPlan> => cleaning.plan(),
     /* Carries out the plan the owner looked at, made at planAt, in the areas the owner may clean, and looks at the disk
        again; a plan that is not the last one made is stale, and nothing goes. */
-    async cleanNow(planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> {
-      const result = await cleaning.clean(planAt, areas);
-      if (result !== 'stale_plan') void pass();
-      return result;
-    },
+    cleanNow: (planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> => cleaning.clean(planAt, areas, () => void pass()),
     /* The company's open tasks as a turn names them. */
     noteTasks(next: TaskStates | undefined): void {
       saveTasks(next);
@@ -467,6 +450,19 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
 }
 
 export type DiskCare = ReturnType<typeof startDiskCare>;
+
+/* The look of this node at its disk now: a walk of its folders once the machine's book gives it the turn, or a glance while
+   another node walks. A node that has not walked since it started, or whose glance finds it short, walks out of turn, once no
+   other walk runs. */
+async function turnOf(force: boolean, keeper: DiskKeeper, book: MachineBook, walk: () => Promise<DiskReport | null>): Promise<DiskReport | null> {
+  if (!force && keeper.report) {
+    if ((await book.claim(false)) === 'walk') return walk();
+    const glanced = await keeper.glance();
+    if (glanced && !glanced.low) return glanced;
+  }
+  await book.claim(true);
+  return walk();
+}
 
 /* The cleaning of the node's own folders (#2393), one at a time: what a cleaning a stop cut off left aside goes first, as
    the node starts and before each cleaning after; then the care's walk takes what is due, or the owner's word what the plan
@@ -492,18 +488,22 @@ function nodeCleaning(dir: string, owner: Options['owner'], checking: () => bool
         await cleanup.pass();
       }).catch((err: unknown) => log(`The disk's cleaning failed this time: ${errorText(err)}`)),
     plan: (): Promise<CleanupPlan> => oneAtATime(() => cleanup.plan()).then(planned => planned.plan),
-    clean: (planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> =>
+    /* After a cleaning that took something, the disk is looked at again. */
+    clean: (planAt: string, areas: readonly string[], after: () => void): Promise<CleanupResult | 'stale_plan'> =>
       oneAtATime(async () => {
         const planned: NodePlan | null = cleanup.planned;
         if (planned?.plan.at !== planAt) return 'stale_plan' as const;
         await finish();
-        return cleanup.clean(planned, area => areas.includes(area));
+        const result = await cleanup.clean(planned, area => areas.includes(area));
+        if (result.released.length) after();
+        return result;
       }),
   };
 }
 
-/* The biggest objects of a list, as many as a word carries. */
-const biggest = <T extends { bytes?: number }>(list: T[]): T[] => [...list].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, CLEANUP_LIST_MAX);
+/* The biggest objects of a list, as many as a word carries; one whose size is not known counts as none. */
+const sizeOf = ({ bytes }: { bytes?: number }) => bytes ?? 0;
+const biggest = <T extends { bytes?: number }>(list: T[]): T[] => [...list].sort((a, b) => sizeOf(b) - sizeOf(a)).slice(0, CLEANUP_LIST_MAX);
 const skipsWire = (skips: Skip[]) => biggest(skips).map(({ id, reason, bytes }) => ({ id, reason, ...(bytes === undefined ? {} : { bytes }) }));
 const planWire = (plan: CleanupPlan): CleanupPlanWire => ({
   at: plan.at,
@@ -527,6 +527,13 @@ export async function takeCleanupWord(care: Pick<DiskCare, 'planCleanup' | 'clea
   }
   const answer = await care.cleanNow(m.planAt, m.areas).then(result => (result === 'stale_plan' ? { error: result } : { result: resultWire(result) }), failed);
   say({ type: 'disk.cleanup.done', requestId: m.requestId, ...answer });
+}
+
+/* Every word of the machine's owner on its disk: the budget, a new look, and a cleaning (#2374, #2393). */
+export type NodeDiskWord = DiskWord | CleanupWord;
+export const isNodeDiskWord = (m: ProgramServerMessage): m is NodeDiskWord => isDiskWord(m) || isCleanupWord(m);
+export function takeNodeDiskWord(care: Pick<DiskCare, 'setBudget' | 'pass' | 'planCleanup' | 'cleanNow'>, m: NodeDiskWord, log: (line: string) => void, say: (m: NodeMessage) => void): Promise<void> {
+  return isCleanupWord(m) ? takeCleanupWord(care, m, say) : takeDiskWord(care, m, log);
 }
 
 /* The word of the machine's owner to its nodes (#2374): a disk budget to keep, or a new look at the disk now. */

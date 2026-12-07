@@ -26,7 +26,7 @@ const stale = () => new ApiError(409, 'conflict', 'This is not the last plan of 
 
 /* The areas of a node's folders the person may have cleaned, as the right stands when the cleaning is asked for: each node
    checks again, before each object, that its area is among them. The right to clean a machine is all of its areas. */
-const areasNow = (): string[] => [...DISK_CLEANUP_AREAS];
+const areasNow = () => [...DISK_CLEANUP_AREAS];
 
 /* A cleaning of a machine's disk at its owner's word (#2393): first the plan, the objects that would go and the bytes that
    would come back, then the cleaning of that plan, with what went, the bytes that came back and what stayed and why. */
