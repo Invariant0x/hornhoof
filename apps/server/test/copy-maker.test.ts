@@ -496,6 +496,37 @@ describe('the maker of a copy', () => {
     expect(s.run.filter(line => /DROP DATABASE|ALTER DATABASE/.test(line))).toEqual([]);
   });
 
+  /* A leader of a build before, as one a switch or an update hands the lead to, says of that merge only that it is merged. */
+  it('keeps the old database under the name it heard when a leader of a build before then says only that it is merged', async () => {
+    const { s, maker } = await ledAndRemade();
+    s.saving.done = false;
+    await maker.tick({ ...ORDER, old: 'waiting', keepOld: STAMP });
+    expect(s.kept().swap).toBe(null);
+    s.saving.done = true;
+    const merged: CopyOrder = { ...ORDER, old: 'merged' };
+    for (let ticks = 0; ticks < 8; ticks++) {
+      await maker.tick(merged);
+      s.later(2000);
+    }
+    expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
+    expect([...s.databases.keys()].sort()).toEqual(['hornhoof', `hornhoof_old_${STAMP}`]);
+    expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
+  });
+
+  it('keeps the old database once the leader says it stays while its swap goes on, though the swap began as one that drops it', async () => {
+    const { s, maker } = await ledAndRemade();
+    await maker.tick({ ...ORDER, old: 'merged' });
+    expect(s.kept().swap).toBe('off');
+    const kept: CopyOrder = { ...ORDER, old: 'waiting', keepOld: STAMP };
+    for (let ticks = 0; ticks < 8; ticks++) {
+      await maker.tick(kept);
+      s.later(2000);
+    }
+    expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
+    expect([...s.databases.keys()].filter(name => name.startsWith('hornhoof_old_'))).toHaveLength(1);
+    expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
+  });
+
   it('removes the working copies of merges an app that led left on the machine, once, and no other database', async () => {
     const s = stand();
     const left = `hornhoof_merge_${'0a'.repeat(16)}`;

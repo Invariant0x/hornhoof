@@ -783,11 +783,13 @@ export class CopyMaker {
   }
 
   /* The old database makes way once the leader merged it: it goes then, unless the leader said to keep it, under the
-     name it gave. A database that led makes way only once its bundle is recorded too. */
+     name it gave. A name once heard stays its name, though a leader of a build before says only that it is merged. A
+     database that led makes way only once its bundle is recorded too. */
   private startSwap(order: CopyOrder | null, led: number | undefined): void {
     if (!mergedThere(order) || (led !== undefined && !this.saved())) return;
     const now = new Date(this.now());
-    this.keep({ swap: 'off', stamp: order!.keepOld ?? stampOf(now), stays: order!.keepOld !== undefined, swapAt: now.toISOString() });
+    const keepOld = order!.keepOld ?? this.kept.keepOld ?? undefined;
+    this.keep({ swap: 'off', stamp: keepOld ?? stampOf(now), stays: keepOld !== undefined, swapAt: now.toISOString() });
   }
 
   /* The leader said the old database stays on this machine: that is written down as soon as it is heard, also while the
@@ -1005,9 +1007,10 @@ export class CopyMaker {
     this.keep({ swap: null, stamp: null, stays: false, keepOld: null, swapAt: null, old: null, database: FIRST_DB, phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0 });
   }
 
-  /* The old database goes, once the new copy took its place, unless it is one that stays. */
+  /* The old database goes, once the new copy took its place, unless it is one that stays, as the leader may say only
+     while its swap goes on. */
   private async dropOld(old: string): Promise<void> {
-    if (this.kept.stays) {
+    if (this.kept.stays || this.kept.keepOld !== null) {
       /* No connection of this keeper's stands in the way of whoever removes it later. */
       await this.close();
       this.opts.log(`This machine's old database of the company stays here as ${old}: the company server merged it after bringing it up to its own schema, and nothing removes it without a person.`);
