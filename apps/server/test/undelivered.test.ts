@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { NotConfirmed, noteDatabaseFailure } from '../src/db/confirm.js';
+import { ApiError } from '../src/errors.js';
+import { brokeOff, messageKey } from '../src/modules/conversation/pending-messages.js';
 import { messageNotDelivered, taskNamed, undeliveredLine } from '../src/modules/conversation/undelivered.js';
 
 const BRUNO = '3e101124-2c20-4550-ae9a-2ecf1fe5b834';
@@ -40,5 +43,35 @@ describe('the refusal of a message that did not reach its employee', () => {
     const error = messageNotDelivered('plan_at_limit');
     expect(error).toMatchObject({ status: 409, reason: 'agent_not_ready', details: { undelivered: 'plan_at_limit' } });
     expect(error.message).toBe('The message did not reach the employee. Check its window and try again.');
+  });
+});
+
+describe('when a database write broke off and may be retried idempotently', () => {
+  it('recognizes unconfirmed commits, lost leases, transient Postgres codes and database socket breaks', () => {
+    const dbReset = Object.assign(new Error('socket reset'), { code: 'ECONNRESET' });
+    try {
+      noteDatabaseFailure(dbReset);
+    } catch {
+      /* noteDatabaseFailure marks and rethrows. */
+    }
+    for (const err of [
+      new NotConfirmed(new Error('warning')),
+      Object.assign(new Error('no lease'), { code: 'HHF01' }),
+      Object.assign(new Error('timeout'), { code: '25P04' }),
+      Object.assign(new Error('conflict'), { code: '40001' }),
+      Object.assign(new Error('connect'), { cause: Object.assign(new Error('down'), { code: '08006' }) }),
+      dbReset,
+    ]) {
+      expect(brokeOff(err)).toBe(true);
+    }
+    expect(brokeOff(Object.assign(new Error('outside socket'), { code: 'ECONNRESET' }))).toBe(false);
+    expect(brokeOff(new ApiError(409, 'conflict', 'Paused.', 'task_paused'))).toBe(false);
+  });
+
+  it('gives the same key to the same turn, recipient, normalized task and words', () => {
+    const first = messageKey('turn-1', BRUNO, '#12', 'Ship it.');
+    expect(messageKey('turn-1', BRUNO, 12, 'Ship it.')).toBe(first);
+    expect(messageKey('turn-1', BRUNO, undefined, 'Ship it.')).not.toBe(first);
+    expect(messageKey('turn-2', BRUNO, 12, 'Ship it.')).not.toBe(first);
   });
 });

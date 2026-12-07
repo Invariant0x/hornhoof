@@ -8,7 +8,7 @@ import { holdsWork, agentOnNode, liveSubscription, nodeOfAgent, conversationOf, 
 import { onAgent, onSubscription } from './line.js';
 import { holdsTurnForRoom, lockTurnLimit, machineCap, type MachineCap } from './subscription-room.js';
 import { TURN_TIMEOUT_MS, INBOX_PROMPT, GONE_ALONG } from './constants.js';
-import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
+import { hideCredentials, hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { idOnly, only } from '../../db/selections.js';
 import { combineReport, reportDelay } from './report-notices.js';
 import { isProgramOwnPrompt, UNHEARD_MS } from '@hornhoof/protocol';
@@ -18,7 +18,7 @@ import type { Ctx } from '../../app.js';
 import { forgetPrivateTurn } from '../tools/private-turns.js';
 import { loggable } from '../../errors.js';
 import { hashToken, newToken } from '../../crypto/tokens.js';
-import { agentEvents, agents, jobs, tasks } from '../../db/schema.js';
+import { agentEvents, agentInbox, agents, jobs, tasks } from '../../db/schema.js';
 import type { TurnRefusal } from '../terminals/relay.js';
 import { actingCeo, alsoKept, deliverLockedInput, inputKept, turnStarted, typedWentIn, withInputLock } from './decision-context.js';
 import { builtinOf, nodeIdentity, ownBuiltin, ownMachine, sameNode, type NodeIdentity } from '../nodes/hub.js';
@@ -156,12 +156,25 @@ const programStart = and(eq(jobs.prompt, ''), isNull(jobs.taskId), isNull(jobs.c
 /* Whether the person is the CEO or the CEO delegate now, whose words count as the CEO's. */
 const actsForCeo = async (ctx: Ctx, personId: string | null | undefined): Promise<boolean> => Boolean(personId && (await actingCeo(ctx.db, personId)));
 
+async function hasAgentLetter(ctx: Ctx, t: Turn, jobId: string): Promise<boolean> {
+  if (t.message?.from !== 'agent' || !t.message.by) return false;
+  const [found] = await ctx.db.select(idOnly(agentInbox)).from(agentInbox).where(and(
+    eq(agentInbox.agentId, t.agentId), eq(agentInbox.jobId, jobId), eq(agentInbox.senderAgentId, t.message.by), eq(agentInbox.text, hideCredentials(t.message.text)),
+  )).limit(1);
+  return Boolean(found);
+}
+
 /* Keeps what no person wrote in the employee's inbox, with the turn it went into or waits for, and tells its screens. */
 export async function keepLetter(ctx: Ctx, t: Turn, jobId: string, status: InboxStatus): Promise<string | null> {
-  if (!isMail(t)) return null;
+  if (!isMail(t) || (await hasAgentLetter(ctx, t, jobId))) return null;
   const id = await keepMail(ctx.db, t, jobId, status);
   await inboxChanged(ctx, t.agentId);
   return id;
+}
+
+/* Finishes keeping the inbox copy of a turn whose message event already committed before an unconfirmed response. */
+export async function ensureTurnLetter(ctx: Ctx, t: Turn, jobId: string): Promise<void> {
+  if (isMail(t)) await keepLetter(ctx, t, jobId, (await runsNow(ctx, jobId)) ? 'read' : 'unread');
 }
 
 /* The turns a switched-off employee still takes: no task's and not the one for its inbox. */
@@ -195,8 +208,8 @@ async function inboxTurn(ctx: Ctx, t: Pick<Turn, 'companyId' | 'agentId'>): Prom
    into no running turn. */
 async function intoInbox(ctx: Ctx, t: Turn & { message: TurnMessage }): Promise<string> {
   const wake = await inboxTurn(ctx, t);
-  await keepLetter(ctx, t, wake, 'unread');
   await showMessage(ctx, t, wake, async () => undefined);
+  await keepLetter(ctx, t, wake, 'unread');
   return wake;
 }
 
@@ -209,6 +222,12 @@ async function inboxTurnDue(ctx: Ctx, agent: { id: string; companyId: string; sw
   if (open) return false;
   await inboxTurn(ctx, { companyId: agent.companyId, agentId: agent.id });
   return true;
+}
+
+async function dropUnkeptTurn(ctx: Ctx, jobId: string): Promise<void> {
+  await ctx.db.delete(jobs).where(and(
+    eq(jobs.id, jobId), eq(jobs.status, 'queued'), sql`not exists (select 1 from agent_events e where e.job_id = ${jobs.id})`,
+  )).catch(() => undefined);
 }
 
 async function insertFreshTurn(ctx: Ctx, t: Turn): Promise<string> {
@@ -233,7 +252,12 @@ async function insertFreshTurn(ctx: Ctx, t: Turn): Promise<string> {
       decisionInputPending: !!t.repeated || shownOf(t) !== null,
     })
     .returning({ id: jobs.id });
-  await showMessage(ctx, t, job!.id, tx => inputKept(tx, job!.id));
+  try {
+    await showMessage(ctx, t, job!.id, tx => inputKept(tx, job!.id));
+  } catch (err) {
+    await dropUnkeptTurn(ctx, job!.id);
+    throw err;
+  }
   return job!.id;
 }
 
