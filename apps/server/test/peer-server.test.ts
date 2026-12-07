@@ -29,8 +29,11 @@ import {
   APP_AUTHORITY,
   cutOnceAnswered,
   DB_AUTHORITY,
+  MAX_SESSIONS_PER_MACHINE,
+  MAX_UNREAD_BYTES_PER_MACHINE,
   OncePerMinute,
   PEER_PATHS,
+  PEER_WINDOW,
   PeerServer,
   refusalOf,
   routeOf,
@@ -214,6 +217,15 @@ function statusOf(stream: ClientHttp2Stream): Promise<number | null> {
   return new Promise(resolve => {
     stream.on('error', ignore);
     stream.once('response', headers => resolve(Number(headers[':status'])));
+    stream.once('close', () => resolve(null));
+  });
+}
+
+/* The headers the server answered with, or null when the stream ended without an answer. */
+function headersOf(stream: ClientHttp2Stream): Promise<http2.IncomingHttpHeaders | null> {
+  return new Promise(resolve => {
+    stream.on('error', ignore);
+    stream.once('response', headers => resolve(headers));
     stream.once('close', () => resolve(null));
   });
 }
@@ -1426,7 +1438,7 @@ describe('PeerServer', () => {
     liveWs.terminate();
   });
 
-  it('caps unread stream data per machine at 32 MiB when a hostile certified client opens many streams and never reads', async () => {
+  it('caps unread stream data per machine at its cap when a hostile certified client opens many streams and never reads', async () => {
     const heldBodies: Readable[] = [];
     const stand = await standUp({
       uploads: {
@@ -1451,46 +1463,38 @@ describe('PeerServer', () => {
     liveWs.on('error', ignore);
     await once(liveWs, 'open');
 
-    /* Hostile peer blasts 3 MiB into 14 streams across two sessions (42 MiB > 32 MiB) without reading. */
+    /* Hostile peer blasts 3 MiB into more streams across two sessions than the cap holds, without reading. */
     const chunk = Buffer.alloc(3 * 1024 * 1024, 0x63);
     const floodStreams: ClientHttp2Stream[] = [];
-    for (let i = 0; i < 14; i++) {
+    const floodAnswers: Promise<http2.IncomingHttpHeaders | null>[] = [];
+    for (let i = 0; i < Math.ceil(MAX_UNREAD_BYTES_PER_MACHINE / chunk.length) + 2; i++) {
       const target = i % 2 === 0 ? sessionA : sessionB;
       const s = target.request({
         ':method': 'PUT',
         ':path': `${PEER_PATHS.upload}${randomUUID()}`,
         'content-length': 4 * 1024 * 1024,
       });
-      s.on('error', ignore);
+      floodAnswers.push(headersOf(s));
       s.write(chunk);
       floodStreams.push(s);
     }
 
-    /* Wait for frames to arrive on the server, then verify unread bytes stay <= 32 MiB and excess streams are refused/shed. */
+    /* Wait for frames to arrive on the server, then verify unread bytes stay within the cap and excess streams are refused/shed. */
     const totalUnread = () =>
       served.reduce((sum, s) => sum + (s.destroyed || s.closed ? 0 : s.readableLength + s.writableLength), 0) +
-      heldBodies.reduce((sum, b) => sum + (b.destroyed ? 0 : b.readableLength), 0);
+      heldBodies.reduce((sum, b) => sum + (b.destroyed ? 0 : b.readableLength + (b as PassThrough).writableLength), 0);
     await until(
       () =>
         floodStreams.some(s => s.closed || s.destroyed) ||
-        totalUnread() > 32 * 1024 * 1024,
+        totalUnread() > MAX_UNREAD_BYTES_PER_MACHINE,
     );
-    expect(totalUnread()).toBeLessThanOrEqual(32 * 1024 * 1024);
+    expect(totalUnread()).toBeLessThanOrEqual(MAX_UNREAD_BYTES_PER_MACHINE);
 
-    /* Opening a new stream while at the 32 MiB unread cap is refused cleanly with 429. */
-    const extra = sessionA.request({
-      ':method': 'PUT',
-      ':path': `${PEER_PATHS.upload}${randomUUID()}`,
-      'content-length': 4 * 1024 * 1024,
-    });
-    extra.on('error', ignore);
-    extra.write(chunk);
-    const extraStatus = await statusOf(extra);
-    expect(totalUnread()).toBeLessThanOrEqual(32 * 1024 * 1024);
-    expect(
-      extraStatus === 429 || floodStreams.some(s => s.closed || s.destroyed),
-      'excess unread streams must be refused with 429 or shed',
-    ).toBe(true);
+    /* The stream that held the most is shed, answered 429 for unread data. */
+    const shed = floodStreams.findIndex(s => s.closed || s.destroyed);
+    expect(shed).toBeGreaterThanOrEqual(0);
+    expect(await floodAnswers[shed]).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'unread' });
+    expect(totalUnread()).toBeLessThanOrEqual(MAX_UNREAD_BYTES_PER_MACHINE);
 
     /* Neither the live WebSocket on the same machine nor another machine's traffic is dropped. */
     liveWs.send('check');
@@ -1498,6 +1502,101 @@ describe('PeerServer', () => {
     expect(String(wsMsg)).toBe(`${WORKER_ID}: check`);
     expect(await statusOf(otherSession.request(HELLO))).toBe(200);
     liveWs.terminate();
+  });
+
+  it('counts a session its client closed with GOAWAY while a stream of it is still open, so the next one is still refused (#2416)', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const onServer: http2.ServerHttp2Session[] = [];
+    door.tls.on('session', session => void onServer.push(session));
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_MACHINE }, () => clientOf(stand, door.port, stand.worker));
+    const tunnels = await Promise.all(
+      sessions.map(async session => {
+        const tunnel = session.request(CONNECT_APP);
+        expect(await statusOf(tunnel)).toBe(200);
+        return tunnel;
+      }),
+    );
+    /* Each client says GOAWAY and stays: its tunnel is still open, so the server's session is closed but not gone. */
+    for (const session of sessions) session.close();
+    await until(() => onServer.filter(session => session.closed && !session.destroyed).length === MAX_SESSIONS_PER_MACHINE);
+    const answer = await headersOf(clientOf(stand, door.port, stand.worker).request(HELLO));
+    expect(answer).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'sessions' });
+    expect(tunnels.filter(tunnel => tunnel.closed)).toEqual([]);
+  });
+
+  it('sheds the stream with the most unread data when a machine goes over its cap, and keeps a newer live WebSocket whose message is in flight (#2416)', async () => {
+    const cap = PEER_WINDOW / 2;
+    const heldBodies: Readable[] = [];
+    const stand = await standUp({
+      limits: { maxUnreadBytesPerMachine: cap },
+      uploads: {
+        put: (_peer, _id, body) => {
+          heldBodies.push(body);
+          return new Promise(() => {});
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    const served: http2.ServerHttp2Stream[] = [];
+    door.tls.on('stream', s => void served.push(s));
+    const unread = () =>
+      served.reduce((sum, s) => sum + (s.destroyed || s.closed ? 0 : s.readableLength + s.writableLength), 0) +
+      heldBodies.reduce((sum, b) => sum + (b.destroyed ? 0 : b.readableLength + (b as PassThrough).writableLength), 0);
+
+    /* An upload whose taker stalls holds all of the cap but 64 KiB. */
+    const held = cap - 64 * 1024;
+    const big = clientOf(stand, door.port, stand.worker).request({ ':method': 'PUT', ':path': `${PEER_PATHS.upload}${randomUUID()}`, 'content-length': cap });
+    const bigAnswer = headersOf(big);
+    big.write(Buffer.alloc(held, 0x62));
+    await until(() => unread() >= held - 64 * 1024);
+
+    /* A newer WebSocket of the same machine says 256 KiB: while that is on its way, the machine is over its cap. */
+    const tunnel = clientOf(stand, door.port, stand.worker).request(CONNECT_APP);
+    expect(await statusOf(tunnel)).toBe(200);
+    const ws = new WebSocket('ws://app.hornhoof.test/socket', { createConnection: (() => tunnel) as never });
+    ws.on('error', ignore);
+    await once(ws, 'open');
+    const said = 'w'.repeat(256 * 1024);
+    const echoed = once(ws, 'message');
+    ws.send(said);
+
+    await until(() => big.closed || tunnel.closed);
+    expect(tunnel.closed, 'the live WebSocket with the small buffer stays').toBe(false);
+    expect(await bigAnswer).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'unread' });
+    const [echo] = (await echoed) as [Buffer];
+    expect(String(echo)).toBe(`${WORKER_ID}: ${said}`);
+    ws.terminate();
+  });
+
+  it('keeps nine transfers of a machine that all stall at once, the most its bulk session was measured to hold, each with most of its window unread (#2416)', async () => {
+    const MEASURED_BULK_PEAK = 9;
+    const heldBodies: Readable[] = [];
+    const stand = await standUp({
+      uploads: {
+        put: (_peer, _id, body) => {
+          heldBodies.push(body);
+          return new Promise(() => {});
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    const served: http2.ServerHttp2Stream[] = [];
+    door.tls.on('stream', s => void served.push(s));
+    const unread = () =>
+      served.reduce((sum, s) => sum + (s.destroyed || s.closed ? 0 : s.readableLength + s.writableLength), 0) +
+      heldBodies.reduce((sum, b) => sum + (b.destroyed ? 0 : b.readableLength + (b as PassThrough).writableLength), 0);
+    const sessions = [clientOf(stand, door.port, stand.worker), clientOf(stand, door.port, stand.worker)];
+    const each = PEER_WINDOW - 64 * 1024;
+    const transfers = Array.from({ length: MEASURED_BULK_PEAK }, (_, i) => {
+      const stream = sessions[i % sessions.length]!.request({ ':method': 'PUT', ':path': `${PEER_PATHS.upload}${randomUUID()}`, 'content-length': PEER_WINDOW });
+      stream.on('error', ignore);
+      stream.write(Buffer.alloc(each, 0x74));
+      return stream;
+    });
+    await until(() => unread() >= MEASURED_BULK_PEAK * (each - 64 * 1024) || transfers.some(stream => stream.closed));
+    expect(transfers.filter(stream => stream.closed), 'no stalled transfer is shed').toEqual([]);
+    expect(stand.server.limitEpisodes()).toEqual([]);
   });
 
   it('serves concurrent app, WebSocket, database replication, backup and file transfers under normal load without hitting any limit', async () => {

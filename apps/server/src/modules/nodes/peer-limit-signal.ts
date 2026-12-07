@@ -9,6 +9,7 @@ import {
   MAX_STREAMS_PER_SESSION,
   MAX_UNREAD_BYTES_PER_MACHINE,
   PEER_LIMIT_KINDS,
+  PEER_LIMIT_REFUSED_MAX,
   type PeerLimitKind,
 } from '../../net/peer-server.js';
 import { onAgent } from '../conversation/line.js';
@@ -30,10 +31,18 @@ export const PeerLimitReport = z.object({
   machine: z.uuid(),
   since: z.iso.datetime(),
   kinds: z.array(z.enum(PEER_LIMIT_KINDS)).min(1).max(PEER_LIMIT_KINDS.length),
-  refused: z.number().int().min(1).max(1_000_000_000),
+  refused: z.number().int().min(1).max(PEER_LIMIT_REFUSED_MAX),
 });
 export type PeerLimitReport = z.infer<typeof PeerLimitReport>;
-export const PeerLimitEpisodes = z.array(PeerLimitReport).max(64);
+const EPISODES_MAX = 64;
+/* Each episode on its own: one a report cannot carry, as from a build that counts no ceiling, leaves the others to be
+   heard, and at most so many are. */
+export const PeerLimitEpisodes = z
+  .array(z.unknown())
+  .transform(items => items.flatMap(item => {
+    const episode = PeerLimitReport.safeParse(item);
+    return episode.success ? [episode.data] : [];
+  }).slice(0, EPISODES_MAX));
 
 const KIND_WORDS: Record<PeerLimitKind, string> = {
   sessions: `concurrent HTTP/2 sessions (${MAX_SESSIONS_PER_MACHINE} per machine)`,

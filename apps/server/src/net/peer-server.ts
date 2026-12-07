@@ -22,7 +22,15 @@ export const DB_AUTHORITY = 'db:5432';
 export const PEER_WINDOW = 4 * 1024 * 1024;
 export const MAX_SESSIONS_PER_MACHINE = 16;
 export const MAX_STREAMS_PER_SESSION = 64;
-export const MAX_UNREAD_BYTES_PER_MACHINE = 8 * PEER_WINDOW;
+/* What one machine may leave unread on the leading data server, both ways: data it sent that nothing has read yet, and
+   what waits to leave for it, on its streams and on its sessions' sockets. Measured (#2416), a machine's transfers that
+   bring data in run one at a time in each of three or four loops, so all of them stalled at once hold about 16 MiB; on a
+   slow relay, the queue of what leaves for the machine adds up to a connection window on each session. Sixteen windows
+   leave room for both with a margin. */
+export const MAX_UNREAD_BYTES_PER_MACHINE = 16 * PEER_WINDOW;
+/* The most refused requests a limit episode reports: a machine held at a limit for days still reports a number every
+   build reads. */
+export const PEER_LIMIT_REFUSED_MAX = 1_000_000_000;
 export const PEER_LIMIT_KINDS = ['sessions', 'streams', 'unread'] as const;
 export type PeerLimitKind = (typeof PEER_LIMIT_KINDS)[number];
 export type PeerLimitEpisode = {
@@ -251,7 +259,7 @@ function duplexBuffer(far: Duplex | undefined): number {
 function entryUnread(entry: TrackedStream): number {
   if (isGone(entry.stream)) return 0;
   const streamBytes = entry.stream.readableLength + entry.stream.writableLength;
-  return streamBytes + readableBuffer(entry.body) + duplexBuffer(entry.far) + readableBuffer(entry.source);
+  return streamBytes + duplexBuffer(entry.body) + duplexBuffer(entry.far) + readableBuffer(entry.source);
 }
 
 function destroyTrackedSides(entry: TrackedStream): void {
@@ -270,10 +278,10 @@ function shedTrackedStream(entry: TrackedStream): void {
   if (!isGone(entry.stream)) entry.stream.close(http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
 }
 
-function orderedUnread(set: Set<TrackedStream>, trigger?: TrackedStream): TrackedStream[] {
-  const newestFirst = [...set].reverse();
-  if (!trigger || !set.has(trigger)) return newestFirst;
-  return [trigger, ...newestFirst.filter(entry => entry !== trigger)];
+/* The streams of a machine with the most unread first: what holds the most goes first, and a live stream with a small
+   buffer, as a WebSocket or a database connection with its next message on its way, stays while anything holds more. */
+function orderedUnread(set: Set<TrackedStream>): TrackedStream[] {
+  return [...set].map(entry => ({ entry, unread: entryUnread(entry) })).sort((a, b) => b.unread - a.unread).map(({ entry }) => entry);
 }
 
 function pipeToBody(stream: ServerHttp2Stream, tracked: TrackedStream): PassThrough {
@@ -368,10 +376,11 @@ class PeerLimiter {
     this.quietMs = limits?.episodeQuietMs ?? EPISODE_QUIET_MS;
   }
 
+  /* A session counts until it is gone: one its client closed with GOAWAY keeps its streams and its socket until they end. */
   sessionsFor(machine: string): number {
     let count = 0;
     for (const [session, peer] of this.sessions) {
-      if (peer.machine === machine && !session.destroyed && !session.closed) count++;
+      if (peer.machine === machine && !session.destroyed) count++;
     }
     return count;
   }
@@ -413,7 +422,7 @@ class PeerLimiter {
     const origPush = stream.push.bind(stream);
     stream.push = ((chunk: unknown, encoding?: BufferEncoding) => {
       const ok = origPush(chunk, encoding);
-      if (chunk !== null) this.enforceUnread(machine, entry);
+      if (chunk !== null) this.enforceUnread(machine);
       return ok;
     }) as typeof stream.push;
     stream.once('close', () => this.untrack(entry, onSession, onMachine));
@@ -429,10 +438,10 @@ class PeerLimiter {
     return sum;
   }
 
-  enforceUnread(machine: string, trigger?: TrackedStream): void {
+  enforceUnread(machine: string): void {
     const set = this.machineStreams.get(machine);
     if (!set || this.unreadBytes(machine) <= this.maxUnread) return;
-    for (const entry of orderedUnread(set, trigger)) {
+    for (const entry of orderedUnread(set)) {
       if (this.unreadBytes(machine) <= this.maxUnread) break;
       this.shedOne(machine, set, entry);
     }
@@ -461,7 +470,7 @@ class PeerLimiter {
       machine,
       since: ep.since,
       kinds: [...ep.kinds],
-      refused: ep.refused,
+      refused: Math.min(ep.refused, PEER_LIMIT_REFUSED_MAX),
     }));
   }
 

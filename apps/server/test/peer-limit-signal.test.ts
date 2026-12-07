@@ -178,6 +178,23 @@ describe('peer HTTP/2 limit reports and Operations signals (#2416)', () => {
     expect(detail).toContain('машина без имени');
   });
 
+  it('wakes Operations for each valid episode of a report though another episode in it is out of range (#2416)', async () => {
+    const s = await standWithOperations();
+    const since = '2026-12-07T10:00:00.000Z';
+    /* A machine held at its limit for long has refused more than any report may carry; it must not silence the others. */
+    const res = await s.reportAsLeader({
+      commit: 'lead-1',
+      peerLimits: [
+        { machine: s.unsafeRow.id, since, kinds: ['streams'], refused: Number.MAX_SAFE_INTEGER },
+        { machine: s.peerRow.id, since, kinds: ['sessions'], refused: 3 },
+      ],
+    });
+    expect(res.statusCode).toBe(204);
+    const turns = await s.db.select().from(jobs).where(eq(jobs.agentId, s.fixer.id)).orderBy(asc(jobs.createdAt));
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.prompt).toContain(`on machine ${s.peerRow.id}.`);
+  });
+
   it('falls back without peerLimits during a rolling update when an older app answers 400', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'hh-id-2416-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
