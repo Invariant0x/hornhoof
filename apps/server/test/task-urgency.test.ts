@@ -887,8 +887,24 @@ describe('work for someone in a team that takes only urgent work', () => {
         expect(await reason(updateTask(c.ctx, who, urgentTop.id, { urgent: false }))).toBe('urgent_not_allowed');
         expect(await reason(updateTask(c.ctx, who, urgentTop.id, { urgent: false, body: 'Calm.' }))).toBe('urgent_not_allowed');
       }
+      await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.head.id));
+      expect(await reason(updateTask(c.ctx, c.head.id, top.id, { urgent: true }))).toBe('urgent_not_allowed');
+      expect(await reason(setUrgent(c.ctx, { agentId: c.head.id }, urgentTop.id, false))).toBe('urgent_not_allowed');
       expect((await c.read(top.id)).urgent).toBe(false);
       expect((await c.read(urgentTop.id)).urgent).toBe(true);
+    });
+
+    it('wakes a new urgent-only executor assigned with urgent, and wakes nobody when only urgent and tracker priority change', async () => {
+      const c = await only();
+      const silent = await c.root({ assigneeAgentId: c.bruno.id, executor: true, resultKind: 'code', paths: ['apps/**'] });
+      const silentMoved = await updateTask(c.ctx, c.head.id, silent.id, { urgent: true }, { priority: 'urgent' });
+      expect(silentMoved.task).toMatchObject({ urgent: true, priority: 'urgent', assigneeAgentId: c.bruno.id });
+      expect(silentMoved.wakes).toEqual([]);
+
+      const handed = await c.root({ assigneeAgentId: c.bruno.id, executor: true, resultKind: 'code', paths: ['apps/**'] });
+      const handedMoved = await updateTask(c.ctx, c.head.id, handed.id, { urgent: true, executor: c.robin.id });
+      expect(handedMoved.task).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id });
+      expect(handedMoved.wakes).toMatchObject([{ agentId: c.robin.id, taskId: handed.id, why: 'assigned' }]);
     });
 
     it('documents urgent in create_task, update_task and hh-lead-tasks', async () => {
