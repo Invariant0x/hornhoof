@@ -269,15 +269,17 @@ export async function deliveredAgentReceipt(ctx: Pick<Ctx, 'db'>, companyId: str
   return before?.jobId ?? null;
 }
 
+function receiptBefore(ctx: Ctx, companyId: string, agentId: string, message: TurnMessage): Promise<string | null> {
+  return message.from === 'agent'
+    ? deliveredAgentReceipt(ctx, companyId, agentId, message.chatReceipt!)
+    : deliveredMessage(ctx.db, companyId, agentId, message.chatReceipt!);
+}
+
 /* The turn an employee's words went into before, from the same turn of the same sender, on the same task or on none: the
    input lock holds the recipient's words in line, so a repeat comes after them. Words whose turn never went out, failed or
    dropped as stale before it started, did not reach the recipient, and go again. */
 async function sentBefore(ctx: Ctx, { agentId, companyId }: Pick<TaskMessage, 'agentId' | 'companyId'>, message: TurnMessage, taskId: string | null): Promise<string | null> {
-  if (message.chatReceipt) {
-    return message.from === 'agent'
-      ? deliveredAgentReceipt(ctx, companyId, agentId, message.chatReceipt)
-      : deliveredMessage(ctx.db, companyId, agentId, message.chatReceipt);
-  }
+  if (message.chatReceipt) return receiptBefore(ctx, companyId, agentId, message);
   if (!message.by || !message.byTurn) return null;
   const [sender] = await ctx.db.select(only(jobs, 'startedAt')).from(jobs).where(eq(jobs.id, message.byTurn));
   if (!sender?.startedAt) return null;
@@ -400,18 +402,19 @@ async function boundTurnOf(ctx: Ctx, task: Task, agentId: string, turn: MessageT
 async function queueBoundMessage(ctx: Ctx, input: TaskMessage & { task: number | string }, turn: MessageTurn, retrying = false): Promise<QueuedMessage> {
   const task = await taskByRef(ctx, input.companyId, input.task);
   if (!task) throw refuse(404, 'task_unknown', `There is no task ${input.task} you can message.`);
+  const before = await sentBefore(ctx, input, turn.message, task.id);
+  if (before && retrying) {
+    const bound = await boundTurnOf(ctx, task, input.agentId, turn);
+    await ensureTurnLetter(ctx, bound, before);
+    return resumeBoundWait(ctx, task, input, before);
+  }
   const party = (id: string) => ctx.db.select({ id: agents.id, kind: agents.kind, departmentId: agents.departmentId }).from(agents).where(eq(agents.id, id));
   const [sender] = input.actor.agentId ? await party(input.actor.agentId) : [];
   const [recipient] = await party(input.agentId);
   requireMessageTask(task, recipient, sender);
-  const before = await sentBefore(ctx, input, turn.message, task.id);
-  if (before && !retrying) return { id: before, repeated: true };
-  const bound = await boundTurnOf(ctx, task, input.agentId, turn);
-  if (before) {
-    await ensureTurnLetter(ctx, bound, before);
-    return resumeBoundWait(ctx, task, input, before);
-  }
+  if (before) return { id: before, repeated: true };
   /* A word about a closed task, such as that it is done, goes as a message naming it: no work is left on it to wake. */
+  const bound = await boundTurnOf(ctx, task, input.agentId, turn);
   const id = await insertOrDeliverTurn(ctx, bound);
   return resumeBoundWait(ctx, task, input, id);
 }

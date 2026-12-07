@@ -287,21 +287,28 @@ export async function sendOrQueueEmployeeMessage(ctx: Ctx, msg: OutgoingEmployee
   }
 }
 
+const PendingEventData = z.object({ pendingMessage: PendingMessageShape });
+
+function parsePendingRow({ data }: { data: unknown }): PendingMessage[] {
+  const parsed = PendingEventData.safeParse(data);
+  return parsed.success ? [parsed.data.pendingMessage] : [];
+}
+
+function emptyOnBrokeOff(error: unknown): PendingMessage[] {
+  if (brokeOff(error)) return [];
+  throw error;
+}
+
+async function queryPendingEvents(ctx: Ctx): Promise<PendingMessage[]> {
+  const rows = await ctx.db
+    .select({ data: agentEvents.data })
+    .from(agentEvents)
+    .where(and(eq(agentEvents.kind, 'tool_result'), sql`${agentEvents.data}->'pendingMessage' is not null`));
+  return rows.flatMap(parsePendingRow);
+}
+
 async function readPendingEvents(ctx: Ctx): Promise<PendingMessage[]> {
-  try {
-    const rows = await ctx.db
-      .select({ data: agentEvents.data })
-      .from(agentEvents)
-      .where(and(eq(agentEvents.kind, 'tool_result'), sql`${agentEvents.data}->'pendingMessage' is not null`));
-    return rows.flatMap(({ data }) => {
-      const candidate = typeof data === 'object' && data !== null ? (data as { pendingMessage?: unknown }).pendingMessage : undefined;
-      const parsed = PendingMessageShape.safeParse(candidate);
-      return parsed.success ? [parsed.data] : [];
-    });
-  } catch (error) {
-    if (brokeOff(error)) return [];
-    throw error;
-  }
+  return queryPendingEvents(ctx).catch((error: unknown) => emptyOnBrokeOff(error));
 }
 
 async function collectPending(ctx: Ctx): Promise<PendingMessage[]> {
@@ -334,14 +341,6 @@ async function settleDelivered(ctx: Ctx, item: PendingMessage): Promise<boolean>
   await clearPendingEvent(ctx, item);
   forgetPending(ctx, item.key);
   return true;
-}
-
-async function settleAlreadyCommitted(ctx: Ctx, item: PendingMessage): Promise<boolean> {
-  if (!(await recipientGoneRefusal(ctx, item))) {
-    const back = givingBack(ctx, item.companyId, item.senderId, item.recipientId);
-    await sendItem(ctx, item, back, true);
-  }
-  return settleDelivered(ctx, item);
 }
 
 async function expirePending(ctx: Ctx, item: PendingMessage): Promise<false> {
@@ -378,7 +377,7 @@ async function attemptPending(ctx: Ctx, item: PendingMessage, now: Date): Promis
     forgetPending(ctx, item.key);
     return false;
   }
-  if (await deliveredAgentReceipt(ctx, item.companyId, item.recipientId, item.key)) return settleAlreadyCommitted(ctx, item);
+  if (await deliveredAgentReceipt(ctx, item.companyId, item.recipientId, item.key)) return settleDelivered(ctx, item);
   if (now.getTime() >= item.deadlineAt) return expirePending(ctx, item);
   const gone = await recipientGoneRefusal(ctx, item);
   if (gone) return failWithRecipientGone(ctx, item, gone);
@@ -387,13 +386,14 @@ async function attemptPending(ctx: Ctx, item: PendingMessage, now: Date): Promis
   return settleDelivered(ctx, item);
 }
 
+async function settleRefusedPending(ctx: Ctx, item: PendingMessage, message: string): Promise<void> {
+  await deletePendingEvent(ctx, item);
+  await tellSenderUndelivered(ctx, item, message);
+  forgetPending(ctx, item.key);
+}
+
 async function handlePendingError(ctx: Ctx, item: PendingMessage, error: unknown): Promise<void> {
-  if (error instanceof ApiError) {
-    await deletePendingEvent(ctx, item);
-    await tellSenderUndelivered(ctx, item, error.message);
-    forgetPending(ctx, item.key);
-    return;
-  }
+  if (error instanceof ApiError) return settleRefusedPending(ctx, item, error.message);
   if (brokeOff(error)) {
     await keepPendingEvent(ctx, item).catch(() => undefined);
     return;

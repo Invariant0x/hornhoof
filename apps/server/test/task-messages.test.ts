@@ -349,9 +349,13 @@ describe('task messages reach their recipient', () => {
       expect(queued.content[0]!.text).toContain('Bruno');
       expect(await undeliveredBy(c, c.head.id)).toEqual([]);
       await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(now), toolTokenHash: null }).where(eq(jobs.id, head.job.id));
+      /* A sweep while the database still ends writes keeps the message waiting without losing it. */
+      now += 30_000;
+      await minuteRound(c.ctx, new Date(now), () => () => {});
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in')).toEqual([]);
       await c.db.execute(sql`DROP TRIGGER broke_off ON jobs`);
       await c.db.execute(sql`DROP FUNCTION broke_off()`);
-      now += 60_000;
+      now += 30_000;
       /* A fresh context object carries none of the previous process's in-memory map: agent_events holds the queued send. */
       await deliverPendingMessages({ ...c.ctx }, new Date(now));
       expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Did the build pass?']);
@@ -381,16 +385,23 @@ describe('task messages reach their recipient', () => {
       expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Check the lease.']);
       expect((await c.db.select().from(tasks).where(eq(tasks.id, task.id)))[0]!.externalWait).toBeNull();
 
-      /* A second message queued during another lease loss tells the sender when the recipient is switched off before delivery. */
+      /* A later message tells the sender when the task is paused or the recipient is switched off before delivery. */
+      await setLease(c.db, { until: '-infinity' });
+      expect((await send(head.client, c.agent.id, 'Paused meanwhile.', task.number)).isError).toBeFalsy();
+      await setLease(c.db, { until: 'infinity' });
+      await c.db.update(tasks).set({ paused: { at: new Date(now).toISOString(), by: { agentId: c.head.id }, root: task.id, reason: 'Hold.' } }).where(eq(tasks.id, task.id));
+      await minuteRound(c.ctx, new Date(now + 30_000), () => () => {});
       await setLease(c.db, { until: '-infinity' });
       expect((await send(head.client, c.agent.id, 'One more note.')).isError).toBeFalsy();
       await setLease(c.db, { until: 'infinity' });
       await c.db.update(agents).set({ switchedOffAt: new Date(now) }).where(eq(agents.id, c.agent.id));
       await minuteRound(c.ctx, new Date(now + 60_000), () => () => {});
-      expect(await undeliveredBy(c, c.head.id)).toEqual([
-        expect.objectContaining({ jobId: head.job.id, data: expect.objectContaining({ undelivered: { reason: 'switched_off', recipient: c.agent.id, task: null } }) }),
+      expect((await undeliveredBy(c, c.head.id)).map(u => (u.data as { undelivered: { reason: string } }).undelivered.reason)).toEqual([
+        'task_paused',
+        'switched_off',
       ]);
       expect((await inboxView(c.db, c.head.id, { status: 'all' })).letters.map(l => l.text)).toEqual([
+        expect.stringContaining(`#${task.number} is paused`),
         expect.stringContaining('Bruno is switched off'),
       ]);
     });

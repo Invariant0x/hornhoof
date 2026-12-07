@@ -230,6 +230,15 @@ async function dropUnkeptTurn(ctx: Ctx, jobId: string): Promise<void> {
   )).catch(() => undefined);
 }
 
+async function keepFreshMessage(ctx: Ctx, t: Turn, jobId: string): Promise<void> {
+  try {
+    await showMessage(ctx, t, jobId, tx => inputKept(tx, jobId));
+  } catch (err) {
+    await dropUnkeptTurn(ctx, jobId);
+    throw err;
+  }
+}
+
 async function insertFreshTurn(ctx: Ctx, t: Turn): Promise<string> {
   const sub = await liveSubscription(ctx, t.agentId);
   if (!sub) throw new NoSubscription();
@@ -252,12 +261,7 @@ async function insertFreshTurn(ctx: Ctx, t: Turn): Promise<string> {
       decisionInputPending: !!t.repeated || shownOf(t) !== null,
     })
     .returning({ id: jobs.id });
-  try {
-    await showMessage(ctx, t, job!.id, tx => inputKept(tx, job!.id));
-  } catch (err) {
-    await dropUnkeptTurn(ctx, job!.id);
-    throw err;
-  }
+  await keepFreshMessage(ctx, t, job!.id);
   return job!.id;
 }
 
