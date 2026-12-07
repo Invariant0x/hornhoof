@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { CleanupPlanWire, CleanupResultWire, type NodeMessage } from '@hornhoof/protocol';
-import type { CheckClient } from '../src/check-client.js';
+import type { CheckClient, CheckHold } from '../src/check-client.js';
 import { setCheckClient } from '../src/check-queue.js';
 import { startDiskCare, takeNodeDiskWord, type CleanupWord } from '../src/disk/care.js';
 import { NodeCleanup, SEEN_FILE } from '../src/disk/cleanup-care.js';
@@ -292,10 +292,10 @@ describe("the node's disk care with its cleaning", () => {
 
     let checkingNow = true;
     const calls = new Set<string>(['call-1']);
-    let refused: { all: string | null; heavy: string | null } = { all: null, heavy: null };
+    let held: readonly CheckHold[] = [];
     setCheckClient({
-      refuse: (all: string | null, heavy: string | null) => {
-        refused = { all, heavy };
+      hold: (holds: readonly CheckHold[]) => {
+        held = holds;
       },
       isOnline: () => false,
       waiting: () => false,
@@ -333,6 +333,6 @@ describe("the node's disk care with its cleaning", () => {
     await care.cleanNow(planned.at, ['cache', 'tests', 'mirrors']);
     expect(care.report()?.low).not.toBeNull();
     care.stop();
-    expect(refused).toEqual({ all: null, heavy: null });
+    expect(held).toEqual([]);
   });
 });
