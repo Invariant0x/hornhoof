@@ -601,6 +601,7 @@ describe('Machines', () => {
     await user.click(within(mac).getByRole('button', { name: 'Install again' }));
     expect(calls.find(c => c.method === 'POST')).toEqual({ method: 'POST', path: '/api/machines/m1/plans/s-codex/restore', body: undefined });
     expect(await screen.findByText(commandCode(withKey(COMMAND)))).toBeInTheDocument();
+    expect(within(mac).queryByRole('button', { name: 'Install Codex again on dev-laptop' })).not.toBeInTheDocument();
     expect(screen.getByText(/^Run this in a terminal on dev-laptop\./)).toBeInTheDocument();
   });
 
@@ -614,6 +615,29 @@ describe('Machines', () => {
     const mac = inTab(card('dev-laptop'), 'plans');
     await user.click(within(mac).getByRole('button', { name: 'Установить Codex заново на dev-laptop' }));
     expect(within(mac).getByText('Установить Codex заново на dev-laptop? Старый ключ ноды сразу перестанет работать, а нода сохранит свой ID. Затем выполните команду на dev-laptop.')).toBeInTheDocument();
+  });
+
+  it("offers Install again on an offline machine of the owner even when the plan row was online, and never for an API key, another owner's plan or an unknown plan (#2403)", async () => {
+    const mariasPlan = { ...SUBS[1]!, id: 's-marias-codex', label: 'Maria Codex', owner: { id: 'p2', name: 'Maria' } };
+    const offlineOwn = {
+      ...MACHINES[0]!,
+      online: false,
+      plans: [
+        { id: 's-claude', provider: 'claude' as const, status: 'ready' as const, online: true },
+        { id: 's-key', provider: 'anthropic_api' as const, status: 'ready' as const, online: false },
+        { id: 's-marias-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false },
+        { id: 's-gone', provider: 'kimi' as const, status: 'needs_login' as const, online: false },
+      ],
+    };
+    mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: [...SUBS, mariasPlan] }],
+      'GET /api/machines': [200, { machines: [offlineOwn, ...MACHINES.slice(1)], builtin: BUILTIN }],
+    });
+    render(<Machines me={ME} />);
+    const mac = inTab(await openCard('dev-laptop'), 'plans');
+    expect(within(mac).getAllByRole('button', { name: /Install .* again on dev-laptop/ })).toEqual([
+      within(mac).getByRole('button', { name: 'Install Claude again on dev-laptop' }),
+    ]);
   });
 
   it('keeps machine and add-plan commands visible across tab switches and reloads with expiry, Copy and Cancel, and removes them on join, expiry or Cancel', async () => {
