@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { agentFallbacks, agents, jobs, machines, nodes, subscriptions, tasks } from '../src/db/schema.js';
 import { startCalls } from '../src/modules/calls/calls.js';
 import { placedProgram } from '../src/modules/conversation/placement.js';
-import { enqueueTurn } from '../src/modules/conversation/queue.js';
+import { enqueueTurn, startProgram } from '../src/modules/conversation/queue.js';
 import { agentState } from '../src/modules/conversation/state.js';
 import { nodeIdentity, type NodeIdentity } from '../src/modules/nodes/hub.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
@@ -161,6 +161,45 @@ describe('a Codex turn goes only to a machine whose account runs its model (#214
     const state = await agentState(c.ctx, stella.id);
     expect(state.queued).toBe(0);
     expect(state).not.toHaveProperty('modelWait');
+  });
+
+  it('keeps the turn of an agent with work on its own node for that node while its account has told nothing since the server started, or an empty list', async () => {
+    const c = await codexTeam();
+    /* The plan's list from before the server started again; since then only beta told its account's list. */
+    await c.db.update(subscriptions).set({ models: [PLAIN, STRONG] }).where(eq(subscriptions.id, c.plan.id));
+    const stella = await c.hire('Stella', STRONG);
+    await c.db.update(agents).set({ nodeId: c.alpha.id }).where(eq(agents.id, stella.id));
+    await c.db.insert(tasks).values({ companyId: c.companyId, departmentId: c.dev.id, assigneeAgentId: stella.id, executorAgentId: stella.id, number: 2146, title: 'Work in progress', status: 'working' });
+    c.away(c.alpha);
+    await c.says(c.beta, [PLAIN, STRONG]);
+    const waiting = await c.turn(stella.id);
+    expect(c.sentTo(waiting)).toEqual([]);
+    expect((await c.db.select().from(agents).where(eq(agents.id, stella.id)))[0]!.nodeId).toBe(c.alpha.id);
+    c.back();
+    await c.says(c.alpha, [PLAIN, STRONG]);
+    expect(c.sentTo(waiting)).toEqual([{ node: c.alpha.id, model: STRONG.id }]);
+    await c.finish(waiting);
+    /* Its account says an empty list, as one whose list cannot be read does: the agent's work stays where its folder is. */
+    await c.says(c.alpha, []);
+    const next = await c.turn(stella.id);
+    expect(c.sentTo(next)).toEqual([{ node: c.alpha.id, model: STRONG.id }]);
+  });
+
+  it('says no model wait for the empty start of a window while the only node that runs the model is full, and says it once a turn of the agent waits', async () => {
+    const c = await codexTeam();
+    await c.says(c.beta, [PLAIN, STRONG]);
+    await c.says(c.alpha, [PLAIN]);
+    await c.limit(1);
+    const [bea, stella] = [await c.hire('Bea', STRONG), await c.hire('Stella', STRONG)];
+    expect(c.sentTo(await c.turn(bea.id))).toEqual([{ node: c.beta.id, model: STRONG.id }]);
+    /* Someone opens Stella's window: beta starts her program with an empty turn, which waits for beta's one place. */
+    expect(await placedProgram(c.ctx, stella.id)).toMatchObject({ node: nodeIdentity(c.beta.id) });
+    await startProgram(c.ctx, nodeIdentity(c.beta.id), stella.id);
+    const opened = await agentState(c.ctx, stella.id);
+    expect(opened.queued).toBe(1);
+    expect(opened).not.toHaveProperty('modelWait');
+    await c.turn(stella.id);
+    expect(await agentState(c.ctx, stella.id)).toMatchObject({ queued: 2, modelWait: { model: STRONG.id, machines: 1 } });
   });
 
   it('runs a Claude plan at its limit on its Codex fallback where the model picked there runs, and keeps its own plan, model and effort and the turns that run', async () => {

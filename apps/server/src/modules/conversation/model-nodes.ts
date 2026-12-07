@@ -22,6 +22,10 @@ export const modelName = (plan: ModelPlan, model: string): string => modelNameOf
 
 const said = (list: ModelOption[] | null | undefined): boolean => Boolean(list?.length);
 
+/* Whether a node's account told the models it runs: one that told none since the server started, or an empty list, is
+   unknown. */
+export const knowsModels = (ctx: Pick<Ctx, 'hub'>, nodeId: string): boolean => said(ctx.hub.modelsOf(nodeIdentity(nodeId)));
+
 /* Which nodes of a plan run the model, by the list each node's account reported. One that reported none, or an empty
    list, is unknown: it takes the model only while no node of the plan has reported a list, as before nodes told theirs.
    The Default runs on every node (#2146). */

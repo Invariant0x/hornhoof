@@ -12,7 +12,7 @@ import { ABOUT_AS_FREE, freedom } from '../testruns/pick.js';
 import { nodesOnHold } from '../program-operator/start-holds.js';
 import { heldMachines, installingMachines, nextToInstall, nextToInstallHolds } from '../network/follow.js';
 import { agentMachines } from '../departments/machines.js';
-import { runsModel, turnModel, type ModelPlan } from './model-nodes.js';
+import { knowsModels, runsModel, turnModel, type ModelPlan } from './model-nodes.js';
 export const conversationOf = (agentId: string) => and(eq(jobs.agentId, agentId), eq(jobs.kind, 'conversation'));
 
 export async function liveSubscription(ctx: { db: Pick<Ctx['db'], 'select'> }, agentId: string) {
@@ -171,10 +171,19 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: PlacedPlan, r
   return pick ? { node: nodeIdentity(pick.id), machineId: pick.machineId, nodeId: pick.id, builtinMachine: null, moves: pick.id !== agent.nodeId } : null;
 }
 
-/* The plan's nodes whose accounts run the agent's model, oldest first (#2146). */
+/* The agent's own node of the plan while its account has not told the models it runs. */
+const unknownOwn = (ctx: Ctx, agent: PlacedAgent, all: NodeRow[]): NodeRow | undefined => all.find(n => n.id === agent.nodeId && !knowsModels(ctx, n.id));
+
+/* The plan's nodes whose accounts run the agent's model, oldest first (#2146). The agent's own node stays one of them while
+   its account has not told its models and the agent has work in progress there: its folder may hold work not pushed, so
+   its turn waits for that node, as before nodes told their models, and does not go without it to one that told. */
 async function modelNodes(ctx: Ctx, agent: PlacedAgent, sub: PlacedPlan): Promise<NodeRow[]> {
   const all = await planNodes(ctx.db, [sub.id]);
-  return sub.provider ? all.filter(runsModel(ctx, all, turnModel({ provider: sub.provider, models: sub.models ?? null }, agent.model))) : all;
+  if (!sub.provider) return all;
+  const runs = runsModel(ctx, all, turnModel({ provider: sub.provider, models: sub.models ?? null }, agent.model));
+  const own = unknownOwn(ctx, agent, all);
+  const kept = own && !runs(own) && (await holdsWork(ctx, agent.id)) ? own.id : null;
+  return all.filter(n => runs(n) || n.id === kept);
 }
 
 /* A next-to-install machine can still take a leader's work under the existing hold rules. */
