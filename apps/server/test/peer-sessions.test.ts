@@ -535,6 +535,143 @@ describe("a worker's sessions to the company's data machines", () => {
     expect(sessions.leader()).toBeNull();
     await until(() => stand.sockets().every(socket => socket.destroyed));
   });
+
+  it('opens a four-megabyte receive window so a database copy burst arrives without waiting on a round trip', async () => {
+    const burstBytes = 2 * MiB;
+    const dbSockets: net.Socket[] = [];
+    const dbServer = net.createServer({ noDelay: true }, socket => {
+      socket.on('error', () => undefined);
+      dbSockets.push(socket);
+    });
+    await new Promise<void>(resolve => dbServer.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => {
+      for (const s of dbSockets) s.destroy();
+      dbServer.close();
+    });
+    const dbPort = (dbServer.address() as AddressInfo).port;
+    const stand = await standUp({ db: { host: '127.0.0.1', port: dbPort }, dialer: 'data' });
+
+    /* Hold client-to-server return frames (WINDOW_UPDATE) while the leader's DB sends a 2 MiB burst. */
+    let holdClient = false;
+    const heldClient: Array<{ dst: net.Socket; chunk: Buffer }> = [];
+    const proxy = net.createServer({ noDelay: true }, client => {
+      const upstream = net.connect({ host: '127.0.0.1', port: stand.peerPort, noDelay: true });
+      client.on('error', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+      upstream.pipe(client);
+      client.on('data', (chunk: Buffer) => {
+        if (holdClient) heldClient.push({ dst: upstream, chunk: Buffer.from(chunk) });
+        else upstream.write(chunk);
+      });
+      client.once('end', () => upstream.end());
+      onTestFinished(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+    });
+    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => void proxy.close());
+    const relayPort = (proxy.address() as AddressInfo).port;
+
+    const sessions = stand.sessionsWith({ pingMs: 60_000, helloMs: 60_000 });
+    sessions.use([stand.target({ addresses: [], peerPort: null, relayPort })]);
+    await until(() => sessions.leader()?.path === 'relay');
+
+    const copyStream = await sessions.connectDb();
+    await until(() => dbSockets.length === 1);
+    let received = 0;
+    copyStream.on('data', (chunk: Buffer) => {
+      received += chunk.length;
+    });
+
+    holdClient = true;
+    dbSockets[0]!.write(Buffer.alloc(burstBytes, 0x61));
+
+    await until(() => received === burstBytes || [...stand.peers['sessions'].keys()].some(s => s.state.remoteWindowSize === 0));
+    expect(received).toBe(burstBytes);
+
+    holdClient = false;
+    for (const item of heldClient.splice(0)) if (!item.dst.destroyed) item.dst.write(item.chunk);
+    copyStream.destroy();
+  });
+
+  it('carries database and bundle streams on a separate connection from control calls, and drops both on revocation', async () => {
+    const [BUNDLE] = ['0f0f0f0f-0000-4000-8000-0000000000b1'];
+    const dbServer = await tcpEcho('db:');
+    const stand = await standUp({
+      db: dbServer,
+      dialer: 'data',
+      backups: {
+        get: () => ({ status: 200, length: 4, stream: () => Readable.from([Buffer.from('done')]) }),
+        put: async () => 201,
+      },
+      switches: {
+        handle: async (_peer, _method, _path, body) => ({ status: 200, body: { got: body ?? null } }),
+      },
+    });
+
+    let holdBulk = false;
+    const links: Array<{ client: net.Socket; upstream: net.Socket }> = [];
+    const proxy = net.createServer({ noDelay: true }, client => {
+      const index = links.length;
+      const upstream = net.connect({ host: '127.0.0.1', port: stand.peerPort, noDelay: true });
+      links.push({ client, upstream });
+      client.on('error', () => upstream.destroy());
+      upstream.on('error', () => client.destroy());
+      client.once('close', () => upstream.destroy());
+      upstream.once('close', () => client.destroy());
+      client.on('data', (chunk: Buffer) => {
+        if (index !== 1 || !holdBulk) upstream.write(chunk);
+      });
+      upstream.on('data', (chunk: Buffer) => {
+        if (index !== 1 || !holdBulk) client.write(chunk);
+      });
+      onTestFinished(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+    });
+    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => void proxy.close());
+    const relayPort = (proxy.address() as AddressInfo).port;
+
+    const sessions = stand.sessionsWith();
+    sessions.use([stand.target({ addresses: [], peerPort: null, relayPort })]);
+    await until(() => sessions.leader()?.path === 'relay');
+    expect(links).toHaveLength(1);
+
+    const dbStream = await sessions.connectDb();
+    expect(links).toHaveLength(2);
+    const bundle = await sessions.stream('GET', `/peer/backups/${BUNDLE}`);
+    expect(await buffer(bundle.body)).toEqual(Buffer.from('done'));
+    /* Both bulk streams share the second connection rather than opening a third. */
+    expect(links).toHaveLength(2);
+
+    /* Wedge the bulk connection in both directions as under a saturated copy/upload. */
+    holdBulk = true;
+    while (dbStream.write(Buffer.alloc(64 * 1024, 0x78))) {
+      /* Fill the bulk stream's local buffer until backpressure engages. */
+    }
+    expect(dbStream.writableNeedDrain).toBe(true);
+
+    /* Short control calls still go straight through on the control connection. */
+    expect(await sessions.ask(SERVER_NETWORK_ID, 'POST', '/peer/switch/offer', { fast: true })).toEqual({
+      status: 200,
+      body: { got: { fast: true } },
+    });
+    const appStream = await sessions.connectApp();
+    const appChunks: Buffer[] = [];
+    appStream.on('data', (chunk: Buffer) => appChunks.push(chunk));
+    appStream.write(Buffer.from('GET /api/ping HTTP/1.1\r\nHost: app\r\nConnection: close\r\n\r\n'));
+    await until(() => Buffer.concat(appChunks).toString().includes('/api/ping'));
+
+    /* Revoking the peer's certificate sweeps both the control and bulk connections. */
+    expect(stand.peers['sessions'].size).toBe(2);
+    stand.state.revoked.add(stand.worker.serial);
+    stand.peers.refresh();
+    await until(() => stand.peers['sessions'].size === 0 && links.every(link => link.client.destroyed && link.upstream.destroyed) && sessions.leader() === null);
+    dbStream.destroy();
+  });
 });
 
 describe("the door to the leader's app", () => {
