@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { CopyError, CopyState } from '../../db/schema.js';
 import { DB_DOOR_PORT } from '../../net/db-door.js';
+import { KEEP_STAMP_SQL, MACHINE_SOURCE_SQL } from '../merge/source.js';
 import type { AppliedLed, SavingWait } from './led.js';
 import type { Sql } from './lease-store.js';
 import { reasonOf, writePrivately } from './machine-keys.js';
@@ -113,6 +114,16 @@ export type CopyOrder = {
 };
 /* Whether the leader merged the old database, as its word says. */
 const mergedThere = (order: CopyOrder | null): boolean => order !== null && (order.keepOld !== undefined || order.old === 'merged' || order.old === 'done');
+/* The leader's own record of the merge of this machine's old database, as a copy that follows it holds it: how far it is,
+   and the name of the moment it was merged under when it was merged from a working copy, as the leader says it. */
+const MERGE_OF = `SELECT g.status, CASE WHEN g.counts ->> 'upgraded' = 'true' THEN ${KEEP_STAMP_SQL} END AS keep
+  FROM net.merges g JOIN public.machines m ON g.source = ${MACHINE_SOURCE_SQL} WHERE lower(m.network_id) = lower($1)`;
+const KEEP_STAMP = /^[0-9]{8}t[0-9]{6}$/;
+export type MergeRecord = { status: string; keep: string | null };
+/* That record, read on a database that follows the leader, of the machine of this network id; none while it has none. */
+export async function mergeRecord(sql: Sql, networkId: string): Promise<MergeRecord | undefined> {
+  return (await sql.query<MergeRecord>(MERGE_OF, [networkId])).rows[0];
+}
 
 type Closable = Sql & { close(): Promise<void> };
 const SchemaAttempt = z.object({ attempt: z.number().int().min(1), since: z.iso.datetime() });
@@ -775,7 +786,36 @@ export class CopyMaker {
     }
     const { led } = this.kept.old;
     this.said = { state: 'ready', progress: null, error: null, at, name: this.name(), old: { attempt: this.kept.old.attempt, ...(led === undefined ? {} : { led }) } };
-    this.startSwap(order, led);
+    if (await this.mergeHeld(sql, order)) this.startSwap(order, led);
+  }
+
+  /* Whether the copy, which follows the leader, holds that the merge of the old database ended, as the leader says it
+     did. A leader of a build before says only that it is merged, also of one it merged from a working copy, which stays:
+     the leader's own record of that merge, which the copy holds too, says so and under which name, and that is written
+     down as if the leader had said it. Until the copy holds that the merge ended, no swap starts. */
+  private async mergeHeld(sql: Sql, order: CopyOrder | null): Promise<boolean> {
+    if (!mergedThere(order) || order!.keepOld !== undefined || this.kept.keepOld !== null) return true;
+    const merge = await mergeRecord(sql, this.opts.networkId);
+    if (merge?.keep) {
+      if (!KEEP_STAMP.test(merge.keep)) return false;
+      this.keep({ keepOld: merge.keep });
+      return true;
+    }
+    return merge?.status === 'merged' || merge?.status === 'done';
+  }
+
+  /* The name the leader's record of the merge, as the new copy holds it, gives the old database to stay under, or null.
+     Read on a connection of its own, as the wipe asks while the copy goes on. */
+  private async keepHeld(): Promise<string | null> {
+    if (!(await this.exists(NEXT_DB))) return null;
+    const sql = this.opts.db(NEXT_DB);
+    try {
+      if (!(await this.one<{ there: boolean }>(sql, "SELECT to_regclass('net.merges') IS NOT NULL AS there"))?.there) return null;
+      const keep = (await mergeRecord(sql, this.opts.networkId))?.keep;
+      return keep && KEEP_STAMP.test(keep) ? keep : null;
+    } finally {
+      await sql.close().catch(() => undefined);
+    }
   }
 
   private saved(): boolean {
@@ -799,11 +839,13 @@ export class CopyMaker {
   }
 
   /* The old databases of the company this machine keeps: those under a name of a moment, and the one the leader said
-     stays while it still goes by the name of the copy it was. */
+     stays while it still goes by the name of the copy it was, or that its record of the merge, as the new copy holds it,
+     says stays. */
   async keptDatabases(): Promise<string[]> {
     const { rows } = await this.opts.admin.query<{ name: string }>("SELECT datname AS name FROM pg_database WHERE datname ~ '^hornhoof_old_[0-9]{8}t[0-9]{6}$' ORDER BY datname");
     const names = rows.map(row => row.name);
-    const { old, keepOld } = this.kept;
+    const { old } = this.kept;
+    const keepOld = this.kept.keepOld ?? (old ? await this.keepHeld() : null);
     if (old && keepOld && !names.includes(`hornhoof_old_${keepOld}`) && (await this.exists(FIRST_DB))) names.unshift(FIRST_DB);
     return names;
   }
