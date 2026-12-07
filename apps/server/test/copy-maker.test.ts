@@ -549,6 +549,10 @@ describe('the maker of a copy', () => {
     s.leader.merge = null;
     await maker.tick(merged);
     expect(s.kept()).toMatchObject({ swap: null, old: { attempt: 1 } });
+    /* A record of a merge from a working copy whose name is not one of a moment says nothing yet: the database goes nowhere. */
+    s.leader.merge = { status: 'merged', keep: 'not a moment' };
+    await maker.tick(merged);
+    expect(s.kept()).toMatchObject({ swap: null, old: { attempt: 1 }, keepOld: null });
     s.leader.merge = { status: 'merged', keep: null };
     await maker.tick(merged);
     expect(s.kept().swap).toBe('off');

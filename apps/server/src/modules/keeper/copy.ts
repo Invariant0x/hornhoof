@@ -124,6 +124,12 @@ export type MergeRecord = { status: string; keep: string | null };
 export async function mergeRecord(sql: Sql, networkId: string): Promise<MergeRecord | undefined> {
   return (await sql.query<MergeRecord>(MERGE_OF, [networkId])).rows[0];
 }
+/* Whether the merge that record tells of ended, and the name the old database stays under when it was merged from a
+   working copy. One merged so whose name is not one of a moment has not ended yet: its database goes nowhere. */
+function mergeEnd(merge: MergeRecord | undefined): { ended: boolean; keep: string | null } {
+  if (merge?.keep) return KEEP_STAMP.test(merge.keep) ? { ended: true, keep: merge.keep } : { ended: false, keep: null };
+  return { ended: merge?.status === 'merged' || merge?.status === 'done', keep: null };
+}
 
 type Closable = Sql & { close(): Promise<void> };
 const SchemaAttempt = z.object({ attempt: z.number().int().min(1), since: z.iso.datetime() });
@@ -786,22 +792,18 @@ export class CopyMaker {
     }
     const { led } = this.kept.old;
     this.said = { state: 'ready', progress: null, error: null, at, name: this.name(), old: { attempt: this.kept.old.attempt, ...(led === undefined ? {} : { led }) } };
-    if (await this.mergeHeld(sql, order)) this.startSwap(order, led);
+    await this.startSwap(sql, order, led);
   }
 
   /* Whether the copy, which follows the leader, holds that the merge of the old database ended, as the leader says it
      did. A leader of a build before says only that it is merged, also of one it merged from a working copy, which stays:
      the leader's own record of that merge, which the copy holds too, says so and under which name, and that is written
      down as if the leader had said it. Until the copy holds that the merge ended, no swap starts. */
-  private async mergeHeld(sql: Sql, order: CopyOrder | null): Promise<boolean> {
-    if (!mergedThere(order) || order!.keepOld !== undefined || this.kept.keepOld !== null) return true;
-    const merge = await mergeRecord(sql, this.opts.networkId);
-    if (merge?.keep) {
-      if (!KEEP_STAMP.test(merge.keep)) return false;
-      this.keep({ keepOld: merge.keep });
-      return true;
-    }
-    return merge?.status === 'merged' || merge?.status === 'done';
+  private async mergeHeld(sql: Sql, order: CopyOrder): Promise<boolean> {
+    if (order.keepOld !== undefined || this.kept.keepOld !== null) return true;
+    const { ended, keep } = mergeEnd(await mergeRecord(sql, this.opts.networkId));
+    if (keep) this.keep({ keepOld: keep });
+    return ended;
   }
 
   /* The name the leader's record of the merge, as the new copy holds it, gives the old database to stay under, or null.
@@ -811,8 +813,7 @@ export class CopyMaker {
     const sql = this.opts.db(NEXT_DB);
     try {
       if (!(await this.one<{ there: boolean }>(sql, "SELECT to_regclass('net.merges') IS NOT NULL AS there"))?.there) return null;
-      const keep = (await mergeRecord(sql, this.opts.networkId))?.keep;
-      return keep && KEEP_STAMP.test(keep) ? keep : null;
+      return mergeEnd(await mergeRecord(sql, this.opts.networkId)).keep;
     } finally {
       await sql.close().catch(() => undefined);
     }
@@ -825,8 +826,8 @@ export class CopyMaker {
   /* The old database makes way once the leader merged it: it goes then, unless the leader said to keep it, under the
      name it gave. A name once heard stays its name, though a leader of a build before says only that it is merged. A
      database that led makes way only once its bundle is recorded too. */
-  private startSwap(order: CopyOrder | null, led: number | undefined): void {
-    if (!mergedThere(order) || (led !== undefined && !this.saved())) return;
+  private async startSwap(sql: Sql, order: CopyOrder | null, led: number | undefined): Promise<void> {
+    if (!mergedThere(order) || (led !== undefined && !this.saved()) || !(await this.mergeHeld(sql, order!))) return;
     const now = new Date(this.now());
     const keepOld = order!.keepOld ?? this.kept.keepOld ?? undefined;
     this.keep({ swap: 'off', stamp: keepOld ?? stampOf(now), stays: keepOld !== undefined, swapAt: now.toISOString() });
