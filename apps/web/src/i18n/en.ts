@@ -1174,6 +1174,13 @@ export const en = {
     /* #2309: the turns of all plans and departments that run on the machine, against how many it runs at once. */
     turns: 'Turns',
     turnsOf: (running: number, ceiling: number) => `${running} of ${ceiling}, the machine's ceiling`,
+    turnsLowered: (running: string, ceiling: string, base: string, reason: string) => `${running} of ${ceiling}, lowered from ${base} (${reason})`,
+    turnReasonIo: (pct: string) => `disk IO wait ${pct}%`,
+    turnReasonIoSome: (pct: string) => `partial disk IO wait ${pct}%`,
+    turnReasonTemp: (celsius: string, limit: string) => `hot disk, ${celsius} °C at ${limit} °C limit`,
+    turnReasonTempPlain: (celsius: string) => `hot disk, ${celsius} °C`,
+    turnReasonBoth: (first: string, second: string) => `${first}; ${second}`,
+    turnsLoweredNote: 'The machine lowered its turn ceiling while its disk is busy or hot. Running turns go on, and new turns wait in line.',
     machineHas: (gb: string) => `the machine has ${gb} GB`,
     /* What the node can use is less than its machine has: Docker on a Mac gets only the share its owner gave it. */
     smallerMac: 'Docker on this Mac is set smaller than the Mac, so Hornhoof uses only part of it.',
@@ -1219,6 +1226,10 @@ export const en = {
     planRunsOnline: 'The plan is added once the command has run on this machine and the machine is connected.',
     moveRunsOnline: 'Runs once this machine is connected. The request waits for a day.',
     addPlanTo: (name: string, host: string) => `Add ${name} to ${host}`,
+    /* A plan's node on the person's own machine whose install was lost is installed there again under the same id (#2403). */
+    restorePlan: 'Install again',
+    restorePlanLabel: (name: string, host: string) => `Install ${name} again on ${host}`,
+    restorePlanAsk: (name: string, host: string) => `Install ${name} again on ${host}? The node's old key stops working at once, and the node keeps its id. Then run the command on ${host}.`,
     runOn: (host: string) => `Run this in a terminal on ${host}. It starts the plan there and opens its sign-in link. The plan keeps running on its other machines too.`,
     openHere: 'Open here',
     access: 'Computer access',
@@ -1614,6 +1625,12 @@ export const en = {
     /* limit is the formatted ceiling, ceiling its number, which the word for turns agrees with. */
     machineTurnsWait: (running: string, limit: string, ceiling: number) => `Waiting for room: the machine's ceiling is reached (${running} of ${limit} ${plural('en', ceiling, { one: 'turn', other: 'turns' })} of all its plans and departments)`,
     memoryWait: 'The machine reported a shortage of memory. Turns wait and go on by themselves once it reports none, and what already runs there goes on.',
+    /* The turn waits for a machine of its plan whose account runs its model (#2146): machines is the formatted count of
+       those, count its number, which the word agrees with. */
+    modelWait: (model: string, machines: string, count: number) =>
+      count === 0
+        ? `Waiting for a machine that runs ${model}: no machine of the plan runs it now. The turn goes out by itself once one does.`
+        : `Waiting for a machine that runs ${model}: ${machines} ${plural('en', count, { one: 'machine of the plan runs it', other: 'machines of the plan run it' })}. The turn goes out by itself.`,
     /* The notes at the foot of an agent's window, each led by a word in a frame that says what kind of note it is. */
     notes: {
       label: 'Notes',
@@ -3277,6 +3294,8 @@ export const en = {
     signin_unsupported: 'The machine is online, but its node cannot sign in from Hornhoof yet. Update the nodes on that machine, then try again.',
     orchestrator_only: 'Only the orchestrator writes this.',
     already_on_machine: 'This plan runs on this machine already. Reload the page.',
+    node_unknown: 'This plan has no node on this machine. Add the plan to it instead.',
+    node_connected: 'This node is connected, so there is nothing to install again. Reload the page.',
     already_connected: 'This plan runs on a machine already. To run it on another one too, use Add my plan on that machine under Machines.',
     other_machine: 'This command is for another of your machines. Run it on the machine it was made for.',
     not_company_level: 'The orchestrator can only run on a subscription that serves the whole company.',

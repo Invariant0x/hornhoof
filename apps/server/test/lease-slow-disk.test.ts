@@ -91,7 +91,7 @@ describe('the lease on a disk that commits slowly', () => {
     expect(pg.statements.filter(text => RENEW.test(text))).toHaveLength(1);
   });
 
-  it('waits for a renewal on a slow disk as long as the next tick still comes in time and its lease stands, and gives it up just then', async () => {
+  it('waits for a renewal on a slow disk as long as its lease stands, and gives it up just then', async () => {
     const pg = await slowPostgres({ hold: what => RENEW.test(what), row: rowFor });
     const [sql, background] = [session(pg.url, SLOW_P99), session(pg.url, SLOW_P99)];
     closing(pg, sql, background);
@@ -218,6 +218,35 @@ describe('the lease on a disk that commits slowly', () => {
     expect(pg.statements.filter(text => RENEW.test(text))).toEqual([]);
   });
 
+  it('waits for a renewal until its lease ends and sends no other meanwhile, and with another machine that could lead the lease then ends at its time, fenced once', async () => {
+    const pg = await slowPostgres({ hold: what => RENEW.test(what), row: rowFor });
+    const [sql, background] = [session(pg.url, null), session(pg.url, null)];
+    closing(pg, sql, background);
+    const lines: string[] = [];
+    const holder = new LeaseHolder({ lease: leaseStore(sql, { machineId: 'machine-a', backgroundSql: background }), updaterBusy: () => false, log: line => lines.push(line) });
+    await holder.tick();
+    const taken = holder.standing()!;
+    const fences = (): number => pg.statements.filter(text => /SET until = '-infinity'/.test(text)).length;
+    const fencedAtTake = fences();
+
+    await after(A_TICK);
+    const tick = watched(holder.tick());
+    expect((await heldBefore(pg, tick.work))?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(taken.until - Date.now() - 1);
+    expect(tick.ended(), 'a renewal is waited for while its lease stands, longer than the disk would give it').toBe(false);
+    expect(holder.standing()?.term.number).toBe(7);
+    await after(1);
+    expect(tick.ended(), 'a renewal is given up once its lease ends').toBe(true);
+    expect(holder.standing(), 'a renewal whose outcome is unknown renews nothing').toBeNull();
+    expect(renewLines(lines)).toEqual([expect.stringMatching(/timeout/i)]);
+    expect(pg.statements.filter(text => RENEW.test(text)), 'no other UPDATE goes while the first waits').toHaveLength(1);
+
+    await after(A_TICK);
+    await holder.tick();
+    expect(fences(), 'the lease is fenced once, at the tick after it ended').toBe(fencedAtTake + 1);
+    expect(lines).toContain('The lease ended (no renewal for 10 s): the sessions of the app and the agents were ended, and Hornhoof only reads here until it takes a new term.');
+  });
+
   it('keeps the term of a database that stands still for longer than a lease while no other machine can lead, and renews it once the database answers', async () => {
     const still = { now: true };
     const pg = await slowPostgres({ hold: what => still.now && RENEW.test(what), row: rowFor });
@@ -229,15 +258,28 @@ describe('the lease on a disk that commits slowly', () => {
       noRival: () => 'no other machine could lead',
     });
     await holder.tick();
+    const taken = holder.standing()!;
     const fences = (): number => pg.statements.filter(text => /SET until = '-infinity'/.test(text)).length;
     const fencedAtTake = fences();
-    /* Three leases in which the database answers no renewal, each given up by the keeper's own time limit. */
+    /* The first renewal goes while the lease stands: it is waited for until the lease ends, and no other goes meanwhile. */
+    await after(A_TICK);
+    const first = watched(holder.tick());
+    expect((await heldBefore(pg, first.work))?.what ?? 'nothing: the work ended first').toMatch(RENEW);
+    await after(taken.until - Date.now() - 1);
+    expect(first.ended(), 'a renewal is waited for while its lease stands').toBe(false);
+    await after(1);
+    expect(first.ended(), 'a renewal is given up once its lease ends').toBe(true);
+    await first.work;
+    expect(pg.statements.filter(text => RENEW.test(text))).toHaveLength(1);
+    expect(holder.standing()?.term.number, 'the lease is kept past its time').toBe(7);
+    /* Two more leases in which the database answers no renewal, each kept one given up by the keeper's own time for the disk. */
     const from = Date.now();
-    while (Date.now() - from < 3 * LEASE_MS) {
+    while (Date.now() - from < 2 * LEASE_MS) {
       await after(A_TICK);
       const tick = watched(holder.tick());
       expect((await heldBefore(pg, tick.work))?.what ?? 'nothing: the work ended first').toMatch(RENEW);
       await after(FAST);
+      expect(tick.ended(), 'a renewal of a lease kept past its time is given up after the disk\'s time').toBe(true);
       await tick.work;
       expect([Date.now() - from, holder.standing()?.term.number]).toEqual([Date.now() - from, 7]);
     }

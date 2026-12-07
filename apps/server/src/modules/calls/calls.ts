@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { modelsFor, OUTSIDE_MATERIAL, repoFolder, type Workspace } from '@hornhoof/protocol';
+import { OUTSIDE_MATERIAL, repoFolder, type Workspace } from '@hornhoof/protocol';
 import type { EchelonOneShot, EchelonStage, EchelonsSnapshot } from '@hornhoof/protocol/echelons';
 import { and, asc, eq, inArray, isNotNull, notExists, TransactionRollbackError } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -11,7 +11,8 @@ import { repoAt } from '../departments/repository.js';
 import { dispatchJob } from '../jobs/dispatch.js';
 import { KEY_NOT_HELD, mayHoldKey } from '../nodes/builtin.js';
 import { identityOf, nodeIdentity, ownBuiltin } from '../nodes/hub.js';
-import { planNodes } from '../nodes/nodes.js';
+import { planNodes, type NodeRow } from '../nodes/nodes.js';
+import { modelName, runsModel, turnModel, type ModelPlan } from '../conversation/model-nodes.js';
 import { CLOSED, refuse, type Task, type Wake } from '../tasks/state.js';
 import { note, published } from '../tasks/events.js';
 import { keepWakes, wakeQueued } from '../tasks/outbox.js';
@@ -44,11 +45,24 @@ async function placeOf(ctx: Ctx, job: ToolJob): Promise<Place> {
   const { sub } = row;
   const at = (nodeId: string | null, builtinMachine: string | null): Place => ({ subscriptionId: sub.id, nodeId, builtinMachine });
   if (sub.kind === 'api_key') return at(null, await keyMachine(ctx, sub, row.job.builtinMachine));
-  const online = (await planNodes(ctx.db, [sub.id])).filter(n => n.status === 'ready' && ctx.hub.isOnline(nodeIdentity(n.id)));
+  const { online, none } = await callNodes(ctx, sub, job.agentId);
   const node = online.find(n => n.id === row.job.nodeId) ?? online[0];
-  if (!node) throw refuse(409, 'machine_offline', NO_MACHINE);
+  if (!node) throw refuse(409, 'machine_offline', none);
   return at(node.id, null);
 }
+
+/* The online nodes of the plan whose accounts run the caller's model, as its turns go, and what a caller is told when there
+   is none (#2146). Calls count in no turn limit. */
+async function callNodes(ctx: Ctx, sub: ModelPlan & { id: string }, agentId: string): Promise<{ online: NodeRow[]; none: string }> {
+  const all = await planNodes(ctx.db, [sub.id]);
+  const [caller] = await ctx.db.select({ model: agents.model }).from(agents).where(eq(agents.id, agentId));
+  const model = turnModel(sub, caller?.model);
+  const runs = runsModel(ctx, all, model);
+  const online = all.filter(n => n.status === 'ready' && ctx.hub.isOnline(nodeIdentity(n.id)) && runs(n));
+  return { online, none: model && all.some(n => !runs(n)) ? noMachineFor(modelName(sub, model)) : NO_MACHINE };
+}
+
+export const noMachineFor = (model: string) => `No machine of your plan that runs ${model} is online to run one-shot calls. Start one of them, or do the work in your own turn.`;
 
 /* The machine an API key's calls run on, the one of the caller's turn: online, and one that may hold the key. */
 async function keyMachine(ctx: Ctx, sub: { kind: 'api_key' | 'personal'; companyId: string }, machine: string | null): Promise<string | null> {
@@ -134,7 +148,7 @@ const cut = (text: string, max = SHOWN_CHARS) => (text.length > max ? `${text.sl
 /* The caller's model, when its plan runs it; else the program's own default. */
 async function modelOf(ctx: Ctx, agentId: string, subscriptionId: string): Promise<string | null> {
   const [row] = await ctx.db.select({ model: agents.model, provider: subscriptions.provider, models: subscriptions.models }).from(agents).innerJoin(subscriptions, eq(subscriptions.id, subscriptionId)).where(eq(agents.id, agentId));
-  return row?.model && modelsFor(row.provider, row.models).some(m => m.id === row.model) ? row.model : null;
+  return row ? turnModel(row, row.model) : null;
 }
 
 type Sending = { call: Call; job: Job; place: Pick<Place, 'subscriptionId' | 'nodeId' | 'builtinMachine'>; repo: Repo | null; read?: boolean };

@@ -24,6 +24,7 @@ import { openTaskNumbers } from '../tasks/open-numbers.js';
 import { addressed } from './prompt.js';
 import { effortOfTurn } from './turn-effort.js';
 import { scratchGone } from './scratch-gone.js';
+import { turnModel } from './model-nodes.js';
 import { repositoryScope } from '../testruns/describe.js';
 import { cancelUnsentDelivery } from '../program-operator/deliveries.js';
 import type { OperatorDelivery } from '@hornhoof/protocol/program-operator';
@@ -88,9 +89,10 @@ export async function sendTurn(ctx: Ctx, { agent, sub, due, mail }: ReadyTurn, q
   const along = going.flatMap(j => (!j.inboxWake ? [j] : mail.length ? [{ ...j, prompt: mailSummary(mail) }] : []));
 
   const instructions = await instructionsOf(ctx, agent);
-  /* The program's flag only for a model this subscription can run; anything else runs on its Default. */
+  /* The program's flag only for a model this subscription can run; anything else runs on its Default. The turn went to a
+     node whose account runs it (#2146). */
   const models = modelsFor(sub.provider, sub.models);
-  const model = agent.model && models.some(m => m.id === agent.model) ? agent.model : null;
+  const model = turnModel(sub, agent.model);
   /* How hard it thinks goes on in the same session; the program starts again at the new level. */
   const effort = effortOfTurn(ctx, agent, effortsOf(models, model));
   /* The hash covers the model too, so a new model starts a fresh session like new instructions do. */
