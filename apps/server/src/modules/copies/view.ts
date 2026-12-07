@@ -3,7 +3,7 @@ import type { Ctx } from '../../app.js';
 import { machines, publicLinks } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
 import type { SavingWait } from '../keeper/led.js';
-import { freshState } from '../keeper/state.js';
+import { freshState, type UploadFail } from '../keeper/state.js';
 import { queryOf } from '../merge/leader.js';
 import { findThisMachine } from '../network/store.js';
 import { gaveUpOf, savingOf } from './measured.js';
@@ -29,9 +29,11 @@ export type CopyLine =
    as the ranking stored it. pin: the place the CEO gave it by hand, or 'none' when he keeps it from the server. unfit:
    why it cannot take the server. copy: how its copy does; none for the leader. leftAt: when it stopped holding the
    data. led: until when it ran the server, for the machine the server last moved from, once its copy is up to date
-   again. */
+   again. upload: why the company server could not load what the machine gave back, and since when, while it takes it
+   no more on the build it runs. */
 export type DataView = {
   number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led: { until: string } | null;
+  upload?: { why: UploadFail; since: string };
 };
 
 /* Who holds the company: the leader's name, the machines that keep a copy, three while one is handed over, the one
@@ -105,16 +107,32 @@ async function viewsOf(ctx: Ctx, { rows, lines }: Read, now: Date): Promise<Map<
   const [link] = await db.select(only(publicLinks, 'name')).from(publicLinks).limit(1);
   const fit = { link: Boolean(link) };
   const byId = new Map((await candidates(db, now, { shares: false })).map(candidate => [candidate.id, candidate]));
-  const old = await oldLeader(ctx);
-  return new Map(
-    rows.map(row => {
-      const candidate = byId.get(row.id);
-      /* A machine with a place needs no reason; any other says the first thing that keeps it from holding a copy, one
-         that holds the data too, so no card shows a dash with nothing said of it. */
-      const reason = row.serverOrder === null && candidate ? unfit(candidate, fit) : null;
-      return [row.id, { number: row.serverOrder, why: row.serverWhy, pin: pinOf(row.serverPin), unfit: reason, copy: lines.get(row.id) ?? null, leftAt: row.dataLeftAt?.toISOString() ?? null, led: ledOf(row, lines.get(row.id) ?? null, old) }];
-    }),
-  );
+  const parts: ViewParts = { fit, byId, lines, old: await oldLeader(ctx), unloaded: unloadedOf(ctx, now) };
+  return new Map(rows.map(row => [row.id, viewOf(row, parts)]));
+}
+
+type ViewParts = {
+  fit: { link: boolean };
+  byId: Map<string, Awaited<ReturnType<typeof candidates>>[number]>;
+  lines: Read['lines'];
+  old: OldLeader;
+  unloaded: Map<string, { why: UploadFail; since: string }>;
+};
+
+/* The uploads the keeper that leads could not load, as it says it, by the machine's network id: a keeper that stopped
+   speaking says nothing. */
+function unloadedOf(ctx: Ctx, now: Date): ViewParts['unloaded'] {
+  return new Map((freshState(ctx.config.controlDir, now.getTime())?.uploads ?? []).map(one => [one.machine, { why: one.why, since: one.since }]));
+}
+
+/* A machine with a place needs no reason; any other says the first thing that keeps it from holding a copy, one that
+   holds the data too, so no card shows a dash with nothing said of it. */
+function viewOf(row: Row, parts: ViewParts): DataView {
+  const candidate = parts.byId.get(row.id);
+  const reason = row.serverOrder === null && candidate ? unfit(candidate, parts.fit) : null;
+  const upload = row.networkId ? parts.unloaded.get(row.networkId) : undefined;
+  const line = parts.lines.get(row.id) ?? null;
+  return { number: row.serverOrder, why: row.serverWhy, pin: pinOf(row.serverPin), unfit: reason, copy: line, leftAt: row.dataLeftAt?.toISOString() ?? null, led: ledOf(row, line, parts.old), ...(upload ? { upload } : {}) };
 }
 
 type OldLeader = { machine: string; at: Date; until: Date } | null;

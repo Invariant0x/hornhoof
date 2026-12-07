@@ -29,6 +29,12 @@ const lists = (extra: Parameters<typeof mockApi>[0] = {}) => mockApi({
 
 afterEach(() => localStorage.clear());
 
+/* Opens a tab of a card by its name. */
+const openTab = (card: HTMLElement, name: string) => {
+  fireEvent.click(within(card).getByRole('tab', { name: new RegExp(`^${name}( \\d+)?(, |$)`) }));
+  return card;
+};
+
 /* A plan's own row, once it came: while the plans load, the table holds rows of its own. */
 const planRow = (last4: string) => waitFor(() => {
   const found = screen.getAllByRole('row').find(r => r.textContent!.includes(last4));
@@ -53,8 +59,8 @@ describe('Subscriptions & API', () => {
     expect(rows().map(r => within(r).queryByRole('img', { name: key }) !== null)).toEqual([true, true]);
   });
 
-  it.each([['en', 'Tokens, 30 days', 'Tokens', 'Today', '7\u00a0days', '30\u00a0days', 'All time', 'Input', 'turn told no tokens'], ['ru', 'Токены, 30 дней', 'Токены', 'Сегодня', '7\u00a0дней', '30\u00a0дней', 'Всего', 'Ввод', 'ход без данных']])(
-    'shows in %s what each used in 30 days, and in the open card today, 7 and 30 days and all along', async (language, column, title, today, week, month, all, input, noData) => {
+  it.each([['en', 'Tokens, 30 days', 'Usage', 'Tokens', 'Today', '7\u00a0days', '30\u00a0days', 'All time', 'Input', 'turn told no tokens'], ['ru', 'Токены, 30 дней', 'Расход', 'Токены', 'Сегодня', '7\u00a0дней', '30\u00a0дней', 'Всего', 'Ввод', 'ход без данных']])(
+    'shows in %s what each used in 30 days, and in the Usage tab today, 7 and 30 days and all along', async (language, column, usage, title, today, week, month, all, input, noData) => {
       localStorage.setItem('hh-lang', language);
       const calls = lists();
       render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
@@ -63,17 +69,20 @@ describe('Subscriptions & API', () => {
       const row = screen.getAllByRole('row').find(r => r.textContent!.includes('WXYZ'))!;
       expect(row.textContent).toContain(n(language, 4000));
       fireEvent.click(within(row).getByRole('button', { name: /^(Open the card of |Открыть карточку )/ }));
-      const card = await screen.findByRole('article', { name: /WXYZ/ });
-      const part = [...card.querySelectorAll('.blk-facts .part')].find(p => p.querySelector('.part-h')?.textContent === title)!;
-      expect(part).toBeDefined();
+      const card = openTab(await screen.findByRole('article', { name: /WXYZ/ }), usage);
       await waitFor(() => expect(calls.some(c => c.path.startsWith('/api/subscriptions/s-router/tokens?zone='))).toBe(true));
-      const gauges = [...part.querySelectorAll('.gauge')].map(g => g.textContent);
-      expect(gauges).toHaveLength(4);
+      const part = await waitFor(() => {
+        const found = within(card).getByRole('region', { name: title });
+        expect(found.querySelector('.tk-sum')).not.toBeNull();
+        return found;
+      });
+      const periodRows = [...part.querySelectorAll('.cb-rows > dt')].map(dt => `${dt.textContent}${dt.nextElementSibling!.textContent}`);
+      expect(periodRows).toHaveLength(4);
       for (const [i, [label, total]] of ([[today, 1000], [week, 2000], [month, 4000], [all, 10_000]] as const).entries()) {
-        expect(gauges[i]).toContain(label);
-        expect(gauges[i]).toContain(n(language, total));
+        expect(periodRows[i]).toContain(label);
+        expect(periodRows[i]).toContain(n(language, total));
       }
-      expect(gauges[0]).toContain(`${input}\u00a0${n(language, 500)}`);
+      expect(periodRows[0]).toContain(`${input}\u00a0${n(language, 500)}`);
       expect(part.textContent).toContain(noData);
     },
   );
@@ -146,7 +155,7 @@ describe('Subscriptions & API', () => {
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
     const row = await planRow('WXYZ');
     fireEvent.click(within(row).getByRole('button', { name: /^(Open the card of |Открыть карточку )/ }));
-    const card = await screen.findByRole('article', { name: /WXYZ/ });
+    const card = openTab(await screen.findByRole('article', { name: /WXYZ/ }), 'Settings');
     await user.click(within(card).getByRole('button', { name: /^Edit / }));
     const form = within(card).getByRole('form', { name: /^Edit / });
     expect(within(form).queryByLabelText('API key')).toBeNull();
@@ -169,7 +178,7 @@ describe('Subscriptions & API', () => {
     const card = async (last4: string) => {
       const row = await planRow(last4);
       fireEvent.click(within(row).getByRole('button', { name: /^(Open the card of |Открыть карточку )/ }));
-      return screen.findByRole('article', { name: new RegExp(last4) });
+      return openTab(await screen.findByRole('article', { name: new RegExp(last4) }), 'Settings');
     };
 
     it('connects an API key only in that department, and changes and removes the one that serves it', async () => {

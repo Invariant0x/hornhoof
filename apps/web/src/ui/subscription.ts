@@ -1,7 +1,9 @@
-import { currentLimits, limitsStale, modelGroup, type LimitGroup, type ProviderId } from '@hornhoof/protocol';
+import { limitsStale, limitState, type LimitGroup, type PlanLimit } from '@hornhoof/protocol';
 import type { Language, Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
-import type { Limits, PlanStatus, SubView } from '../types';
+import type { SubView } from '../types';
+import { resetDurationAt } from './reset';
+import { keepUnits } from './units';
 
 /* A compatible API goes by the name it was given, as the address it answers at names no product. */
 const keyName = (s: SubView) => s.provider === 'custom_api' ? s.label : PROVIDER_NAMES[s.provider];
@@ -14,8 +16,6 @@ export const shortName = (t: Messages, s: SubView) => s.kind === 'api_key'
 export const MAIN_WINDOWS = ['five_hour', 'seven_day'];
 /* Plans that sign in once in a terminal on one machine; Hornhoof then passes the sign-in to the owner's others. */
 export const TERMINAL_SIGNIN = new Set(['claude', 'codex']);
-const until = (w: Limits['windows'][number]) => w.resetsAt ? Date.parse(w.resetsAt) : Infinity;
-const snapshotAt = (s: Pick<SubView, 'limitsUpdatedAt'>, now: number) => s.limitsUpdatedAt === undefined ? new Date(now) : s.limitsUpdatedAt;
 
 /* When a window's share is the last one read rather than the current one, the time it was read: the reading is old, or
    the window started over since. Null while the share is current, or where the reading has no time. */
@@ -23,33 +23,6 @@ export function readBefore(s: Pick<SubView, 'limitsUpdatedAt'>, resetsAt: string
   const at = s.limitsUpdatedAt;
   return at && (limitsStale(at, now) || (resetsAt !== null && Date.parse(resetsAt) <= now)) ? at : null;
 }
-
-const fullestWindow = (windows: Limits['windows']) => [...windows].sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1))[0];
-
-type LimitState = { reached: boolean; resetsAt: string | null };
-
-/* Rejection lasts until every blocking window resets. Unknown shares can block too. */
-function partState(part: Pick<Limits, 'status' | 'windows'> | null): LimitState {
-  const windows = part?.windows ?? [];
-  const open = windows.filter(w => w.utilization === null || w.utilization >= 1).sort((a, b) => until(b) - until(a));
-  const top = open[0] ?? fullestWindow(windows);
-  return { reached: part?.status === 'rejected', resetsAt: top?.resetsAt ?? null };
-}
-
-/* A plan that keeps its limits by model group is at its limit only while every group is, until the first of them starts
-   over; a group at its limit holds only the turns on its own models. */
-export function limitState(limits: Limits | null, now: number, updatedAt?: string | Date | null): LimitState {
-  const current = updatedAt === undefined ? limits : currentLimits(limits, updatedAt, now);
-  const groups = current?.groups ?? [];
-  if (!groups.length) return partState(current);
-  const each = groups.map(partState);
-  if (!each.every(g => g.reached)) return { reached: false, resetsAt: null };
-  const first = each.map(g => g.resetsAt).sort((a, b) => (a ? Date.parse(a) : Infinity) - (b ? Date.parse(b) : Infinity))[0];
-  return { reached: true, resetsAt: first ?? null };
-}
-
-/* Whether these limits of the plan, as a whole or of one group, stop it now: only a reading still current can. */
-export const limitStateNow = (s: Pick<SubView, 'limitsUpdatedAt'>, limits: Limits | null, now: number) => limitState(limits, now, snapshotAt(s, now));
 
 /* Online or offline, else what only a person can do for it: connect a machine, sign in, or run its first setup. A limit
    the plan reached is no state of its own: its limit columns show it, and its card says until when its agents wait. */
@@ -59,41 +32,9 @@ export function stateOf(s: SubView) {
   return s.status;
 }
 
-/* Each plan provider's own model family, matched against the group names and descriptions reported for the plan. */
-const PROVIDER_OWN_MODELS: Partial<Record<ProviderId, string>> = {
-  antigravity: 'gemini',
-  claude: 'claude',
-  codex: 'gpt codex',
-  kimi: 'kimi',
-  glm: 'glm',
-};
-
-function countByGroup(groups: readonly LimitGroup[], agents: SubView['agents']): Map<LimitGroup, number> {
-  const counts = new Map<LimitGroup, number>();
-  for (const agent of agents ?? []) {
-    const group = modelGroup(groups, agent.model);
-    if (group) counts.set(group, (counts.get(group) ?? 0) + 1);
-  }
-  return counts;
-}
-
-/* The group most of the company's employees on this plan use, breaking ties by the provider's group order. */
-function mostUsedGroup(groups: readonly LimitGroup[], agents: SubView['agents']): LimitGroup | null {
-  const counts = countByGroup(groups, agents);
-  return groups.filter(group => counts.has(group)).sort((a, b) => counts.get(b)! - counts.get(a)!)[0] ?? null;
-}
-
-/* The plan's main model group: the group of the plan provider's own models (Gemini for Antigravity). If a plan has no
-   provider-own group, fall back to the group most of the company's employees on that plan use, then to the first group
-   the provider reported. */
-export function mainLimitGroup(sub: Pick<SubView, 'provider' | 'agents'>, groups: readonly LimitGroup[] | undefined): LimitGroup | null {
-  if (!groups?.length) return null;
-  return modelGroup(groups, PROVIDER_OWN_MODELS[sub.provider]) ?? mostUsedGroup(groups, sub.agents) ?? groups[0]!;
-}
-
-export function windowUsage(s: SubView, name: string): number | null {
+export function windowUsage(s: SubView, name: string, now: number): number | null {
   if (s.kind === 'api_key') return null;
-  const windows = mainLimitGroup(s, s.limits?.groups)?.windows ?? s.limits?.windows;
+  const windows = limitState(s, now).group?.windows ?? s.limits?.windows;
   return windows?.find(w => w.name === name)?.utilization ?? null;
 }
 
@@ -105,13 +46,23 @@ export function clock(language: Language, iso: string | null): string | null {
   return new Intl.DateTimeFormat(language, parts).format(at);
 }
 
-/* The plan on one of its machines: online or offline, else what only a person can do for it there, or until when its
-   limit holds it. */
-export function planStateOnMachine(t: Messages, language: Language, on: { online: boolean; status: PlanStatus }, limits: Limits | null, now: number, updatedAt?: string | Date | null): string {
-  if (!on.online) return t.subs.onMachine.offline;
-  if (on.status !== 'ready') return t.subs.onMachine[on.status];
-  const limit = limitState(limits, now, updatedAt);
-  return limit.reached ? t.cards.limitUntil(clock(language, limit.resetsAt)) : t.subs.onMachine.online;
+/* Words about a plan's limit, under the name of the model group they are about where the plan keeps its limits by group. */
+const ofGroup = (t: Messages, group: LimitGroup | null, words: string): string => (group ? t.subs.groupShare(group.name, words) : words);
+
+/* Words about a plan's limit, with the exact time it ends for their tooltip. */
+export type LimitWords = { words: string; title?: string };
+
+/* A reset in the one form every screen says it, how long until it, its exact time in the tooltip of those words (#2339);
+   the words alone where no time ahead is known. */
+export function untilReset(t: Messages, language: Language, resetsAt: string | null, now: number, say: (left: string | null) => string): LimitWords {
+  const left = resetDurationAt(t, resetsAt, now);
+  return left ? { words: say(keepUnits(left)), title: clock(language, resetsAt)! } : { words: say(null) };
+}
+
+/* Until when a limit holds the employees, under the name of the model group it is about. */
+export function holdingWords(t: Messages, language: Language, limit: PlanLimit, now: number): LimitWords {
+  const reached = t.cards.limitUntil(null);
+  return untilReset(t, language, limit.resetsAt, now, left => ofGroup(t, limit.group, left ? t.subs.usedAndReset(reached, t.subs.resetsIn(left)) : reached));
 }
 
 const MINUTE = 60_000;

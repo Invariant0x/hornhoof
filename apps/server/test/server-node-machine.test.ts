@@ -29,6 +29,7 @@ import { VIA } from '../src/modules/network/via.js';
 import { placesOf } from '../src/modules/testruns/runs.js';
 import { appOn, as, connectNode, invitePerson, listen, prepareApp, setUpCompany, testApp, until } from './helpers.js';
 import { openTestDb, timed } from './helpers-db.js';
+import { overPeerLink } from './builtin.js';
 
 await prepareApp();
 
@@ -167,7 +168,8 @@ describe('one computer with both a server install and a node row (#2023)', () =>
 
     /* Connect both the plan node and the replica built-in node on rack-alpha, reporting disk and running counts. */
     const planSocket = await connectNode(url, joined.nodes[0]!.key);
-    const replicaBuiltin = await connectNode(url, builtinToken(ALPHA_HOST_ID));
+    /* Its built-in node reaches the new leader over its own machine's peer link. */
+    const replicaBuiltin = await connectNode(url, builtinToken(ALPHA_HOST_ID), { headers: overPeerLink(cert.machine) });
     onTestFinished(() => {
       planSocket.close();
       replicaBuiltin.close();

@@ -210,13 +210,20 @@ async function openProductMap(
   await page.route('**/api/org', route => route.fulfill({ json: { ...org, company: { ...ME.company, theme: opts.theme } } }));
   await page.route('**/api/world/state', route => route.fulfill({ json: worldState }));
   await page.route('**/api/version', route => route.fulfill({ json: VERSION }));
+  /* Two decisions of the viewer's own, which the Tasks tab counts: the navigation counts what is assigned to the one who
+     looks, not every open request of the company. */
+  const proposal = (id: string) => ({
+    id, kind: 'staff', agent: { id: 'agent-1', name: 'Orchestrator' }, brief: 'Hire a backend engineer.', department: null,
+    at: '2026-11-22T09:00:00.000Z', ownerPersonId: ME.person.id, canAnswer: true,
+    items: [{ role: 'DEV-BE', name: 'Backend engineer', product: null, model: '', subscription: 's-claude', skills: [] }],
+  });
   await page.route('**/api/requests', route =>
     route.fulfill({
       json: {
         requests: [],
-        proposals: [],
+        proposals: [proposal('prop-1'), proposal('prop-2')],
         machineAccess: [],
-        counts: { byPerson: {}, byAgent: {}, total: 2 },
+        counts: { byPerson: { [ME.person.id]: 2 }, byAgent: {}, total: 2 },
       },
     }),
   );
@@ -527,19 +534,21 @@ test.describe('Stage 8 themed map chrome, 6 entity side cards, and on-map Depart
     await expect(page.getByTestId('world-card-level')).not.toContainText('Lv ');
     await expect(page.getByTestId('world-agent-quick-chat')).toHaveCount(0);
 
-    /* 3. Granary / Well -> Subscription card with remaining limit bar matching displayed %, reset time & localized levels. */
+    /* 3. Granary / Well -> Subscription card with the used limit's bar matching its displayed %, reset time & localized levels. */
     const pickedSub = await page.evaluate(() => (window as unknown as { __WORLD_PRODUCT__: DebugHandle }).__WORLD_PRODUCT__.selectBuildingByKind('supply', 0));
     expect(pickedSub).not.toBeNull();
     await expect(card).toHaveAttribute('data-card-kind', 'subscription');
     const remText = (await page.getByTestId('world-sub-remaining').textContent()) ?? '';
     expect(remText).toContain('%');
+    /* The one measure of the list and the plan's card: how much is used. */
+    expect(remText).toContain('использовано');
     const expectedPct = parseInt(remText, 10);
     const fillRatio = await page.getByTestId('world-sub-bar').evaluate(el => {
       const track = el.getBoundingClientRect().width;
       const fill = el.querySelector('i')!.getBoundingClientRect().width;
       return track > 0 ? Math.round((fill / track) * 100) : 0;
     });
-    expectClose(fillRatio, expectedPct, 2, 'subscription remaining bar fill matches remaining %');
+    expectClose(fillRatio, expectedPct, 2, 'subscription bar fill matches the used %');
     await expect(card).toContainText('ур. ');
     await expect(card).not.toContainText('Lv ');
     await expect(page.getByTestId('world-sub-reset')).toBeVisible();

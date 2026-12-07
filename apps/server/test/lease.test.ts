@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LeaseKind } from '../src/db/net.js';
-import { lateTickMs, leaseValid, nextLeaseStep, queryTimeoutMs, type Clocks, type Held, type LeaseStep } from '../src/modules/keeper/lease.js';
+import { lateTickMs, leaseValid, nextLeaseStep, queryTimeoutMs, waitedUntil, type Clocks, type Held, type LeaseStep } from '../src/modules/keeper/lease.js';
 
 const t0: Clocks = { wall: 1e12, mono: 5e3 };
 
@@ -180,5 +180,44 @@ describe('the limits a slow disk gets', () => {
     expect(nextLeaseStep({ now: at(9500), last: at(400), held: normalLease, maintenance: false, lateMs })).toEqual({ do: 'renew', kind: 'normal', endSessions: false, sent: at(9500) });
     expect(nextLeaseStep({ now: at(10000), last: at(1000), held: normalLease, maintenance: false, lateMs })).toEqual(fence('no renewal for 10 s'));
     expect(nextLeaseStep({ now: at(-1500, 2000), last: at(1000), held: normalLease, maintenance: false, lateMs })).toEqual(fence('the clock went back 2.5 s'));
+  });
+});
+
+/* A lease its database cannot renew, kept by the holder past its time: the time alone ends it no more, all else does. */
+describe('a lease kept past its time', () => {
+  const kept = (over: { now: Clocks; proof?: Clocks | null; ended?: string; last?: Clocks; lateMs?: number }): LeaseStep =>
+    nextLeaseStep({ last: at(over.now.wall - t0.wall - 1000), held: normalLease, maintenance: false, kept: true, ...over });
+
+  it('is renewed on a proof still within a lease, as one within its time is, and still ends on all but its time', () => {
+    expect(kept({ now: at(60_000) })).toEqual({ do: 'renew', kind: 'normal', endSessions: false, sent: at(60_000) });
+    expect(kept({ now: at(60_000), proof: at(55_000) })).toEqual({ do: 'renew', kind: 'normal', endSessions: false, sent: at(55_000) });
+    expect(kept({ now: at(60_000), proof: at(49_000) })).toEqual({ do: 'none' });
+    expect(kept({ now: at(60_000), proof: null })).toEqual({ do: 'none' });
+    /* A late tick, a clock set back and a sign that it must end it as ever. */
+    expect(kept({ now: at(60_000), last: at(53_000) })).toEqual(fence('a tick came 7 s after the one before'));
+    expect(kept({ now: at(60_000), last: at(62_000) })).toEqual(fence('the clock went back 2 s'));
+    expect(kept({ now: at(60_000), ended: 'another machine answers at the link' })).toEqual(fence('another machine answers at the link'));
+  });
+});
+
+describe('where a tick counts its lateness from after a wait on the database', () => {
+  const rows: [name: string, answeredWall: number, answeredMono: number, until: number][] = [
+    ['the answer', 3000, 3000, 3000],
+    ['no further than the time given', 6000, 6000, 4000],
+    ['only what the monotonic clock passed too: a clock set forward', 3000, 200, 200],
+    ['only what the wall clock passed too', 200, 3000, 200],
+    ['nothing for a clock set back', -2500, 200, 0],
+  ];
+
+  it.each(rows)('%s', (_name, answeredWall, answeredMono, until) => {
+    expect(waitedUntil(t0, t0, at(answeredWall, answeredMono), 4000)).toEqual(at(until));
+  });
+
+  it('from the tick, not from when its statement was asked: a stall before it went out still shows', () => {
+    expect(waitedUntil(t0, at(5000), at(6000), 4000)).toEqual(at(1000));
+  });
+
+  it('nothing for a wait that is no number', () => {
+    expect(waitedUntil(t0, t0, at(3000, 3000), Number.NaN)).toEqual(t0);
   });
 });

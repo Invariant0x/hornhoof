@@ -19,7 +19,7 @@ function view() {
   const ctx = {
     config: { streamPingMs: PING_MS },
     bus: { onAccessChange: (_company: string, then: () => void) => { told.push(then); return () => {}; } },
-    terminals: { remove: () => true },
+    terminals: { remove: () => true, end: (to: WebSocket, [code, reason]: Close) => to.close(code, reason) },
     hub: { send: vi.fn() },
   } as unknown as Ctx;
   const why = vi.fn(() => new Promise<Close | null>(done => { looks.push(done); }));

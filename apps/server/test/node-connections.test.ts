@@ -11,7 +11,7 @@ import { only } from '../src/db/selections.js';
 import { minuteRound } from '../src/modules/agents/timers.js';
 import { dropOldConnections, nodeConnected, nodeDisconnected } from '../src/modules/nodes/connections.js';
 import { NodeHub, type NodeIdentity } from '../src/modules/nodes/hub.js';
-import { BUILTIN } from './builtin.js';
+import { BUILTIN, overPeerLink } from './builtin.js';
 import { appOn, as, connectNode, createTestDb, invitePerson, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 
 const NODE_KEY = 'builtin-node-key-0123456789abcdef';
@@ -257,10 +257,11 @@ describe('the history of a node connection', () => {
   /* #1060: parts of runs went on the built-in node of test-server, and its drops were nowhere to be read. */
   it('writes the built-in node of a machine on that machine, with no node of its own, and how it ended', async () => {
     const lines: string[] = [];
-    const { db, url, machineId } = await liveCompany({}, { level: 'info', stream: { write: (line: string) => void lines.push(line) } });
+    const { db, url, machineId } = await liveCompany({ TUNNEL_HOST: 'localhost' }, { level: 'info', stream: { write: (line: string) => void lines.push(line) } });
     const [acme] = await db.select().from(companies);
     await db.update(machines).set({ networkId: MACHINE }).where(eq(machines.id, machineId));
-    const node = await connectNode(url, builtinKey(MACHINE));
+    const overItsLink = { headers: overPeerLink(machineId) };
+    const node = await connectNode(url, builtinKey(MACHINE), overItsLink);
     await storedAre(db, 1);
     expect((await stored(db))[0]).toMatchObject({ companyId: acme!.id, machineId, nodeId: null, disconnectedAt: null, cause: null });
     node.ws.close(1000);
@@ -270,7 +271,7 @@ describe('the history of a node connection', () => {
     expect(parsed.find(l => l.msg === 'A node connected.')).toMatchObject({ machine: 'dev-mac', node: 'builtin', offlineMs: null });
     expect(parsed.find(l => l.msg === 'A node lost its connection.')).toMatchObject({ machine: 'dev-mac', node: 'builtin', cause: 'node_closed', code: 1000 });
     /* Back, it says how long it was away, and what it said of the drop goes with that drop. */
-    const back = await connectNode(url, builtinKey(MACHINE));
+    const back = await connectNode(url, builtinKey(MACHINE), overItsLink);
     await storedAre(db, 2);
     back.send(REPORT);
     await until(async () => (await stored(db))[0]!.report !== null);
@@ -279,8 +280,8 @@ describe('the history of a node connection', () => {
     expect(JSON.parse(lines.filter(l => l.includes('A node connected.'))[1]!)).toMatchObject({ machine: 'dev-mac', node: 'builtin', offlineMs: expect.any(Number) });
   });
 
-  it('keeps the built-in node of a machine that is not one of a company in the log only', async () => {
-    const { db, url } = await liveCompany();
+  it('keeps the built-in node of a server that is not one of the machines of a company in the log only', async () => {
+    const { db, url } = await liveCompany({ HORNHOOF_MACHINE_ID: MACHINE });
     const node = await connectNode(url, builtinKey(MACHINE));
     node.ws.close(1000);
     await node.closed;

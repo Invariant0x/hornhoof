@@ -72,7 +72,7 @@ export class MachineIdentity {
   private readonly stopping = new AbortController();
 
   constructor(private readonly opts: IdentityOptions) {
-    this.measures = opts.measures ?? new Measures({ dir: opts.dir, sampleMs: opts.sampleMs, internet: opts.internet });
+    this.measures = opts.measures ?? new Measures({ dir: opts.dir, sampleMs: opts.sampleMs, internet: opts.internet, log: opts.log });
   }
 
   /* The fsync p99 of this machine's disk the lease goes by: of every sample, those taken while the machine dumped its
@@ -88,15 +88,15 @@ export class MachineIdentity {
     this.reportTimer.unref();
   }
 
-  /* Waits for a report on its way, so nothing of this still asks the app once it has stopped. */
+  /* Waits for a report on its way and for a measure's write into the folder, so nothing of this still asks the app or
+     writes there once it has stopped. */
   async stop(): Promise<void> {
     this.stopped = true;
     this.stopping.abort();
     clearTimeout(this.keyTimer);
     clearInterval(this.reportTimer);
     this.certificates?.stop();
-    this.measures.stop();
-    await this.reporting;
+    await Promise.all([this.measures.stop(), this.reporting]);
   }
 
   /* One report at a time: an app that is slow to answer never collects a pile of them. */

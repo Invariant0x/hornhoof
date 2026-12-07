@@ -1,4 +1,4 @@
-import { act, configure, fireEvent, getConfig, screen } from '@testing-library/react';
+import { act, configure, fireEvent, getConfig, screen, within } from '@testing-library/react';
 import rawUserEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { mockApi, SUBS } from './api-mock';
@@ -20,6 +20,19 @@ export const openAll = async () => {
   await waitFor(() => screen.getByRole('table'));
   openCards();
 };
+
+/* A card's tab by its name, with its count or its mark too: Employees, Usage, Machines, Settings (#2223). Opens it and
+   gives the card back. */
+export const planTab = (card: HTMLElement, name: string) => {
+  fireEvent.click(within(card).getByRole('tab', { name: new RegExp(`^${name}( \\d+)?(, |$)`) }));
+  return card;
+};
+/* Opens that tab on every open card, for a screen whose buttons stand in it. */
+export const allTabs = (name: string) => {
+  for (const card of screen.getAllByRole('article')) planTab(card, name);
+};
+/* The value beside a label in a block's rows. */
+export const fact = (block: HTMLElement, label: string) => within(block).getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
 
 /* All waits and screen refreshes use the test clock; cleanup runs before it is restored. */
 const asyncWrapper = getConfig().asyncWrapper;

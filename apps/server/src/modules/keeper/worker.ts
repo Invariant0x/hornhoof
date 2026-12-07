@@ -15,7 +15,7 @@ import type { BundleStore } from '../backups/store.js';
 import { certFacts } from '../network/authority.js';
 import { joinMessage } from '../network/join-proof.js';
 import type { DataMachine, WorkerLink } from '../network/join.js';
-import type { CopyOrder, CopyReport } from './copy.js';
+import { UPLOAD_WHYS, type CopyOrder, type CopyReport } from './copy.js';
 import { renewedMessage, renewMessage } from '../network/renewal.js';
 import { ownAddresses } from './addresses.js';
 import { ageKey } from './age-key.js';
@@ -148,6 +148,8 @@ const Data = z.object({
 const Copy = z.object({
   slot: z.enum(['ok', 'lost', 'missing']).nullable(), leaderSize: z.number().nullable(), migrations: z.number().nullable(),
   old: z.enum(['waiting', 'merged', 'done']).nullable().default(null), upload: z.enum(['waiting', 'received', 'wipe']).nullable().default(null),
+  /* Why the machine owes what it holds; a server of the build before says nothing of it. */
+  uploadWhy: z.enum(UPLOAD_WHYS).optional().catch(undefined),
   lastAttempt: z.number().int().min(1).nullable().default(null),
   /* The leader whose word this is, the slot it made for this machine to join, and how far it applied this machine's log;
      a server of the build before names none of them. */
@@ -256,6 +258,8 @@ export class WorkerKeeper {
   private becoming: Becoming | null = null;
   private stepping = false;
   private ageTimer: NodeJS.Timeout | null = null;
+  /* The backup key being taken, which is written into the folder. */
+  private takingAgeKey: Promise<void> = Promise.resolve();
   private ageSaid = false;
   /* The ticket that let this machine in and whose owner's key is not kept yet. */
   private owed: string | null = null;
@@ -263,7 +267,7 @@ export class WorkerKeeper {
   private readonly stopping = new AbortController();
 
   constructor(private readonly opts: WorkerKeeperOptions) {
-    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir });
+    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir, log: opts.log });
     this.following = new Following({ dir: opts.config.dir, controlDir: opts.config.controlDir, commit: opts.config.commit, now: opts.now, log: opts.log });
     this.carrier = new ComputerCarrier({
       dir: opts.config.dir,
@@ -341,7 +345,7 @@ export class WorkerKeeper {
     this.carrier.start();
     this.holder.start();
     this.files?.start();
-    void this.takeAgeKey();
+    this.takingAgeKey = this.takeAgeKey();
     this.every(this.opts.lookEveryMs ?? LOOK_EVERY_MS, () => this.look());
     this.every(this.opts.viewEveryMs ?? VIEW_EVERY_MS, () => void this.readView());
     this.every(this.opts.reportEveryMs ?? REPORT_EVERY_MS, () => this.reportUnlessBusy());
@@ -374,8 +378,7 @@ export class WorkerKeeper {
     for (const timer of this.timers.splice(0)) clearInterval(timer);
     if (this.ageTimer) clearTimeout(this.ageTimer);
     this.certificates?.stop();
-    this.measures.stop();
-    await Promise.all([this.reporting, this.holder.stop(), this.files?.stop(), this.carrier.stop(), this.tunnel?.stop(), this.sessions?.close(), this.door.stop(), this.front ? closeWithin(this.front, STOP_GRACE_MS) : null]);
+    await Promise.all([this.measures.stop(), this.takingAgeKey, this.reporting, this.holder.stop(), this.files?.stop(), this.carrier.stop(), this.tunnel?.stop(), this.sessions?.close(), this.door.stop(), this.front ? closeWithin(this.front, STOP_GRACE_MS) : null]);
   }
 
   /* The machine's own key for backups, which the company seals to once this machine holds its data. A folder that
@@ -387,7 +390,7 @@ export class WorkerKeeper {
     } catch (err) {
       if (!this.ageSaid) this.opts.log(`The keeper cannot keep this machine's key for backups in ${this.opts.config.dir}: ${reasonOf(err)}. It tries again each minute.`);
       this.ageSaid = true;
-      this.ageTimer = setTimeout(() => void this.takeAgeKey(), this.opts.backupKeyRetryMs ?? BACKUP_KEY_RETRY_MS);
+      this.ageTimer = setTimeout(() => { this.takingAgeKey = this.takeAgeKey(); }, this.opts.backupKeyRetryMs ?? BACKUP_KEY_RETRY_MS);
       this.ageTimer.unref();
     }
   }
@@ -557,20 +560,37 @@ export class WorkerKeeper {
   private look(): void {
     if (this.stopped) return;
     const now = this.clock();
-    const leads = this.leader();
-    const has = Boolean(leads);
-    if (leads) this.lastLed = { leader: leads.machine, sync: leads.hello.sync ?? null };
-    /* A machine that was disconnected, or that waits for the leader's update, lost no leader: nothing moves then. */
-    const quiet = this.disconnected || this.opts.updating?.() === true;
-    this.lostAt = leads || !this.lastLed || quiet ? null : (this.lostAt ?? Date.now());
-    this.noLeaderSince = has || this.opts.updating?.() ? null : (this.noLeaderSince ?? now);
+    const has = this.noteLeader(now);
     this.setDoor(has);
     this.aimFront();
-    /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. */
-    if (has && !this.hadLeader) void this.doorWork.then(() => this.readView()).then(() => this.report());
+    if (has && !this.hadLeader) this.leaderFound();
     this.hadLeader = has;
     if (this.renewDue(now)) void this.renew();
     if (this.owed) this.settle(this.owed);
+  }
+
+  /* Which machine leads, as the sessions say: who led last, since when none is in reach, and whether one is. */
+  private noteLeader(now: number): boolean {
+    const leads = this.leader();
+    const has = Boolean(leads);
+    if (leads) this.lastLed = { leader: leads.machine, sync: leads.hello.sync ?? null };
+    this.lostAt = this.lostSince(has);
+    this.noLeaderSince = has || this.opts.updating?.() ? null : (this.noLeaderSince ?? now);
+    return has;
+  }
+
+  /* Since when the leader that led last is lost, by the wall clock. A machine that was disconnected, or that waits for
+     the leader's update, lost no leader: nothing moves then. */
+  private lostSince(has: boolean): number | null {
+    const quiet = this.disconnected || this.opts.updating?.() === true;
+    return has || !this.lastLed || quiet ? null : (this.lostAt ?? Date.now());
+  }
+
+  /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. It is
+     said, too, so a line from before it came, that no machine of the company answered, does not stand alone. */
+  private leaderFound(): void {
+    this.opts.log(`The company's server is in reach ${this.sessions.state().path === 'relay' ? 'through hornhoof.org' : 'directly'}.`);
+    void this.doorWork.then(() => this.readView()).then(() => this.report());
   }
 
   /* The front door leads to the leader; on a machine with an app of its own, to that app once no leader was in reach

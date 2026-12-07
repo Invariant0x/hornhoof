@@ -348,3 +348,97 @@ describe('a mirror no call used for a week', () => {
     expect(readFileSync(join(left, 'config'), 'utf8')).toContain(fresh.url);
   });
 });
+
+/* #2332: a call that only reads the code and the diff of its branch. */
+describe('a reading call', () => {
+  /* A repository with folders, and a branch that changes one of them. */
+  function foldered() {
+    const root = folder('foldered');
+    const bare = join(root, 'shop.git'), seed = join(root, 'seed');
+    git(root, 'init', '-q', '--bare', '-b', 'main', bare);
+    git(root, 'clone', '-q', bare, seed);
+    git(seed, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    const put = (path: string, content: string) => {
+      mkdirSync(join(seed, path, '..'), { recursive: true });
+      writeFileSync(join(seed, path), content);
+    };
+    put('README.md', 'shop\n');
+    put('web/app.ts', 'x'.repeat(200_000));
+    put('docs/guide.md', 'y'.repeat(200_000));
+    put('api/server.ts', 'export const port = 1;\n');
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-q', '-m', 'start');
+    git(seed, 'push', '-q', 'origin', 'HEAD:main');
+    const base = git(seed, 'rev-parse', 'HEAD');
+    git(seed, 'checkout', '-q', '-b', 'task-7');
+    put('api/server.ts', 'export const port = 2;\n');
+    put('api/routes/new.ts', 'export {};\n');
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-q', '-m', 'change');
+    git(seed, 'push', '-q', 'origin', 'task-7');
+    const head = git(seed, 'rev-parse', 'HEAD');
+    /* A branch that changes a folder whose name reads as a pattern, and one with no history in common with main. */
+    git(seed, 'checkout', '-q', '-b', 'task-8', 'main');
+    put('web/[slug]/page.ts', 'export {};\n');
+    git(seed, 'add', '.');
+    git(seed, 'commit', '-q', '-m', 'slug');
+    git(seed, 'push', '-q', 'origin', 'task-8');
+    git(seed, 'checkout', '-q', '--orphan', 'task-9');
+    git(seed, 'rm', '-q', '-r', '--cached', '.');
+    for (const path of ['web/app.ts', 'docs/guide.md', 'api/server.ts', 'web/[slug]/page.ts']) rmSync(join(seed, path), { force: true });
+    put('notes/a.md', 'a\n');
+    git(seed, 'add', 'README.md', 'notes');
+    git(seed, 'commit', '-q', '-m', 'apart');
+    git(seed, 'push', '-q', 'origin', 'task-9');
+    return { url: `file://${bare}`, base, head };
+  }
+
+  const files = (path: string): string[] =>
+    readdirSync(path, { withFileTypes: true }).flatMap(entry => (entry.name === '.git' ? [] : entry.isDirectory() ? files(join(path, entry.name)).map(name => `${entry.name}/${name}`) : [entry.name])).sort();
+  const bytes = (path: string): number =>
+    readdirSync(path, { withFileTypes: true }).reduce((sum, entry) => sum + (entry.name === 'objects' ? 0 : entry.isDirectory() ? bytes(join(path, entry.name)) : statSync(join(path, entry.name)).size), 0);
+
+  it('has only the folders its branch changed, reads the diff and every revision through git, and goes after its answer', async () => {
+    const host = foldered(), { dir, quiet } = node(), { adapter } = program();
+    const looked: { files: string[]; diff: string; other: string; base: string; bytes: number }[] = [];
+    const reading: ProviderAdapter = {
+      ...adapter,
+      oneCall: async input => {
+        const clone = join(input.workDir, 'shop');
+        const base = git(clone, 'merge-base', 'origin/main', 'HEAD');
+        looked.push({ files: files(clone), diff: git(clone, 'diff', '--name-only', `${base}..HEAD`), other: git(clone, 'show', 'HEAD:web/app.ts').slice(0, 3), base, bytes: bytes(clone) });
+        return { ok: true, sessionId: null, result: 'done', output: '', error: null, limits: null };
+      },
+    };
+    const job = (id: string, read: boolean) => call(id, host.url, { workspace: { key: id, repo: { url: host.url, branch: 'task-7', token: '' }, ...(read ? { read: true } : {}) } });
+    expect(await runJob(reading, job('call-1', true), dir, quiet)).toMatchObject({ ok: true });
+    expect(await runJob(reading, job('call-2', false), dir, quiet)).toMatchObject({ ok: true });
+    const [light, whole] = looked;
+    expect(light).toMatchObject({ files: ['README.md', 'api/routes/new.ts', 'api/server.ts'], diff: 'api/routes/new.ts\napi/server.ts', other: 'xxx', base: host.base });
+    expect(whole!.files).toEqual(['README.md', 'api/routes/new.ts', 'api/server.ts', 'docs/guide.md', 'web/app.ts']);
+    expect(light!.bytes).toBeLessThan(whole!.bytes - 300_000);
+    expect(readdirSync(join(dir, 'work', 'calls'))).toEqual([]);
+  });
+
+  it('narrows to a folder whose name reads as a pattern, holds every file where what its branch changed cannot be told, and prepares no browser', async () => {
+    const host = foldered(), { dir, quiet } = node(), { adapter } = program();
+    const looked: string[][] = [];
+    let browsers = 0;
+    const reading: ProviderAdapter = {
+      ...adapter,
+      oneCall: async input => {
+        looked.push(files(join(input.workDir, 'shop')));
+        return { ok: true, sessionId: null, result: 'done', output: '', error: null, limits: null };
+      },
+    };
+    const options = { ...quiet, prepareRepoBrowser: async () => void (browsers += 1) };
+    const job = (id: string, branch: string, read = true) => call(id, host.url, { workspace: { key: id, repo: { url: host.url, branch, token: '' }, ...(read ? { read: true } : {}) } });
+    expect(await runJob(reading, job('call-1', 'task-8'), dir, options)).toMatchObject({ ok: true });
+    expect(await runJob(reading, job('call-2', 'task-9'), dir, options)).toMatchObject({ ok: true });
+    expect(looked).toEqual([['README.md', 'web/[slug]/page.ts', 'web/app.ts'], ['README.md', 'notes/a.md']]);
+    expect(browsers).toBe(0);
+    /* A call that may run the repository's tests gets its browser, as before. */
+    expect(await runJob(reading, job('call-3', 'task-7', false), dir, options)).toMatchObject({ ok: true });
+    expect(browsers).toBe(1);
+  });
+});

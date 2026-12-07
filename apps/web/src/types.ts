@@ -338,7 +338,8 @@ export type OrchestratorState = {
   machineDrain?: MachineDrain | null;
   /* Its machine is short of free memory for its program to start; its turns wait and go on by themselves after. */
   memoryWait?: boolean;
-  subscriptionWait?: { label: string; running: number; limit: number } | null;
+  /* machine: the turn waits for the machine's ceiling, over all its plans and departments (#2309). */
+  subscriptionWait?: { label: string; running: number; limit: number; machine?: true } | null;
   reason: 'no_subscription' | 'waiting_machine' | 'needs_login' | 'needs_setup' | 'node_outdated' | 'machine_offline' | null;
   browserError?: string | null;
   busy: boolean;
@@ -957,6 +958,9 @@ export type MachineView = {
   plans: { id: string; provider: ProviderId; status: PlanStatus; online: boolean }[];
   /* What its nodes said last about how busy it is; none while no node of it is connected. */
   load: NodeLoad | null;
+  /* The turns of all its plans and departments, its built-in node's API keys' with them, and its ceiling of turns at once
+     (#2309); none while it said nothing of its processors. Older servers omit it. */
+  turns?: MachineTurns | null;
   /* The copies of company databases it holds, inside Docker's volumes: none while unmeasured. Older servers omit it. */
   replicas?: MachineReplicas | null;
   /* The employees' working folders of each of its nodes, by the plan the node serves (none for the machine's own node), the
@@ -968,6 +972,8 @@ export type MachineView = {
   lendsTests: boolean;
   /* The departments it works for, of those this person has. Older servers omit it. */
   departments?: string[];
+  /* Those of them ticked that count for nothing now, as the machine's owner does not have them. Older servers omit it. */
+  departmentsIdle?: string[];
   running: Running;
   /* Older servers omit program snapshots. */
   programs?: ProgramInfo[] | null;
@@ -1017,10 +1023,14 @@ export type CopyLine =
 
 /* A machine's place in the order of who holds the company's data, why it holds no copy, how its copy does, when it
    stopped holding the data, and, for the machine the server last moved from, until when it ran the server, once its
-   copy is up to date again. Older servers omit that last one. */
+   copy is up to date again. Older servers omit that last one. upload: why the company server could not load what the
+   machine gave back, and since when, while it takes it no more on the build it runs. */
 export type DataView = {
   number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null;
+  upload?: { why: UploadFail; since: string };
 };
+/* Why the company server could not load what a machine gave back. */
+export type UploadFail = 'schema' | 'rows' | 'content' | 'server' | 'other';
 
 /* The question a machine that keeps a copy puts to the CEO when the machine that led stopped answering and the copies
    may lack changes. leader.heard: when it was last heard. copies: each copy that is up, with how far its changes
@@ -1097,7 +1107,9 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
    what the disk they lie on has free, null before its keeper said. */
 export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
 
-export type BuiltinView = { online: boolean; load: NodeLoad | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
+/* How many turns of all plans and departments run on a machine, and how many it runs at once (#2309). */
+export type MachineTurns = { running: number; ceiling: number };
+export type BuiltinView = { online: boolean; load: NodeLoad | null; turns?: MachineTurns | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
 
 export type JobView = {
   id: string;
