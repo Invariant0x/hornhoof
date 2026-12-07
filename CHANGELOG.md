@@ -5,6 +5,13 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.46.4] - 2026-12-07
+
+### Fixed
+
+- Type, style and named test file checks on a node wait only for a few GB of free disk, not the 20 GB of builds and browser suites, and leftover test folders that no running process holds are removed before a check is refused.
+- A refused check names the free space it waits for and the space there is now, both in GB.
+
 ## [0.46.3] - 2026-12-07
 
 ### Added
