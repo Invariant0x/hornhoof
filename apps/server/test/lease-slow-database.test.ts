@@ -20,7 +20,6 @@ const STEP_MS = 100;
 /* How the disk treats a statement sent ms after the test began: when it commits, counted from its send, and whether its
    answer is lost on the way back. */
 type Disk = (ms: number) => { commitMs: number; lost?: boolean };
-const quick: Disk = () => ({ commitMs: QUICK_MS });
 
 type Sent = { what: 'take' | 'renew' | 'fence'; ms: number };
 
