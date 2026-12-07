@@ -5,8 +5,9 @@ import http from 'node:http';
 import http2 from 'node:http2';
 import net, { type AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { rowsOf } from '../src/db/result-rows.js';
 import { certificates, machines } from '../src/db/schema.js';
 import type { TunnelSettings } from '../src/modules/link/tunnel.js';
 import { CERT_FILE } from '../src/modules/keeper/certificate.js';
@@ -518,7 +519,10 @@ describe('the keeper of a machine that keeps a copy', () => {
     await until(() => existsSync(request));
     await until(() => readKeeperState(f.config.controlDir)?.mode === 'off');
     await until(() => heldIn(f.config.dir).role === 'worker');
-    const { id } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
+    const { id, ...schema } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
+    /* Asked at the leader's schema: its count of migrations, of no build this leader, built by hand, names (#2277). */
+    const [leader] = rowsOf<{ n: number }>(await c.db.execute(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`));
+    expect(schema).toEqual({ migrations: leader!.n, digest: null });
     /* The updater's part. */
     const uploads = join(f.config.controlDir, UPLOADS_DIR);
     mkdirSync(uploads, { recursive: true });

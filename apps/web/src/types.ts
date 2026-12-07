@@ -5,7 +5,7 @@ import type { ApprovalChannel, ApprovalMode, ApprovalRule as ChannelRule } from 
 import type { ExternalWait, TaskWaitFact, WaitSourceKind } from '@hornhoof/protocol/waits';
 import type { SigninStep } from '@hornhoof/protocol/signin';
 import type { Notification } from '@hornhoof/protocol';
-import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey } from '@hornhoof/protocol';
+import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey, TurnThrottle } from '@hornhoof/protocol';
 import type { RoleEffort } from '@hornhoof/protocol/efforts';
 import type { RiskClass, WorkKind } from '@hornhoof/protocol/pipeline-report';
 import type { ProgramRetry, TurnAlarm, TurnProgram, TurnRetry, WorkLine } from '@hornhoof/protocol/map';
@@ -1108,7 +1108,7 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
 export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
 
 /* How many turns of all plans and departments run on a machine, and how many it runs at once (#2309). */
-export type MachineTurns = { running: number; ceiling: number };
+export type MachineTurns = { running: number; ceiling: number; throttle?: TurnThrottle | null };
 export type BuiltinView = { online: boolean; load: NodeLoad | null; turns?: MachineTurns | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; silentSince?: string | null };
 
 export type JobView = {

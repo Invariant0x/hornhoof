@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agents, approvalPolicies, departments, tasks, turns } from '../src/db/schema.js';
+import { agents, approvalPolicies, departments, tasks, turnReleases, turns } from '../src/db/schema.js';
 import { answer, ask, createTask, loadTask, report, submit, verdict } from '../src/modules/tasks/engine.js';
 import { recordRelease } from '../src/modules/tasks/releases.js';
 import type { CompareResult, TreeReader } from '../src/modules/testruns/compare.js';
@@ -227,20 +227,24 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     /* Accepting the superseded first merge is refused; accepting the latest merge succeeds. */
     await expect(report(chained.ctx, chained.head.id, chained.task.id, {
       done: true, summary: 'Stale merge.', acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED },
-    })).rejects.toMatchObject({ status: 409 });
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(MERGED_2) as unknown });
     const done = await report(chained.ctx, chained.head.id, chained.task.id, {
       done: true, summary: 'Latest merge.', acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED_2 },
     });
     expect(done.task.status).toBe('done');
   });
 
-  it('refuses ready submissions from anyone other than the executor or head', async () => {
+  it('refuses ready submissions from anyone other than an available executor or head', async () => {
     const f = await readyTakeInFixture();
     for (const caller of [f.reviewer.id, f.tester.id, f.security.id]) {
       await expect(submit(f.ctx, caller, f.task.id, {
         summary: 'Not mine.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD },
-      })).rejects.toMatchObject({ status: 403 });
+      })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('is not waiting for your work') as unknown });
     }
+    await f.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, f.author.id));
+    await expect(submit(f.ctx, f.author.id, f.task.id, {
+      summary: 'Switched off executor.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD },
+    })).rejects.toMatchObject({ status: 403 });
     expect((await f.detail(f.task.id)).echelons).toEqual(f.initialReady);
   });
 
@@ -250,7 +254,7 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     f.edges[`${HEAD}..${MERGED}`] = { paths: FROM_TURN, commits: [{ sha: TURN_OLD, parents: [BASE] }, { sha: MERGED, parents: [HEAD, TURN_OLD] }] };
     await expect(submit(f.ctx, f.author.id, f.task.id, {
       summary: 'Old turn commit.', evidence: 'Checks.', review: { baseCommit: TURN_OLD },
-    })).rejects.toMatchObject({ status: 409 });
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`merges the current head of ${f.lineBranch}`) as unknown });
 
     /* Main moved to EXTRA (hotfix), while turn-N is at TURN_HEAD which MERGED does not hold. */
     f.heads.main = EXTRA;
@@ -276,7 +280,15 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     await submit(f.ctx, f.author.id, f.task.id, {
       summary: 'Main before turn branch exists.', evidence: 'tsc && eslint exit 0', review: { baseCommit: EXTRA },
     });
-    expect((await f.detail(f.task.id)).echelons).toMatchObject({ phase: 'ready', candidateId: f.initialReady.candidateId });
+    const readyOnMain = (await f.detail(f.task.id)).echelons;
+    expect(readyOnMain).toMatchObject({ phase: 'ready', candidateId: f.initialReady.candidateId });
+
+    f.heads[f.lineBranch] = MERGED;
+    const acceptedMainTakeIn = await report(f.ctx, f.head.id, f.task.id, {
+      done: true, summary: 'Created turn branch at main take-in.',
+      acceptance: { candidateId: readyOnMain.candidateId!, revision: readyOnMain.revision, integrationCommit: MERGED },
+    });
+    expect(acceptedMainTakeIn.task).toMatchObject({ status: 'done', turnId: f.turnId });
   });
 
   it.each([
@@ -291,7 +303,7 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     f.edges[`${TURN_HEAD}..${MERGED}`] = { paths: OWN, commits: [{ sha: HEAD, parents: [BASE] }, ...tailCommits] };
     await expect(submit(f.ctx, f.author.id, f.task.id, {
       summary: 'Smuggled commit.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD },
-    })).rejects.toMatchObject({ status: 409 });
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('single two-parent merge') as unknown });
     expect((await f.detail(f.task.id)).echelons).toEqual(f.initialReady);
   });
 
@@ -409,7 +421,162 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     unread.edges[`${HEAD}..${MERGED}`] = { ...unread.edges[`${HEAD}..${MERGED}`]!, paths: CAPPED };
     unread.ctx.readTree = serveTrees(cleanTrees, sha => sha === MERGED ? { complete: false, reason: 'incomplete-tree' } : null);
     await expect(submit(unread.ctx, unread.author.id, unread.task.id, { summary: 'Unread tree.', evidence: 'Checks.', review: { baseCommit: TURN_HEAD } }))
-      .rejects.toMatchObject({ status: 409 });
+      .rejects.toMatchObject({ status: 409, message: expect.stringContaining(MERGED) as unknown });
+  });
+
+  it('refuses accepting a turn-bound ready take-in on another turn, into main or via a patch, and names the merge commit when the turn closes mid-acceptance', async () => {
+    /* H1: a readyTakeIn recorded for turn-N cannot be accepted on turn-(N+1), even if turn-(N+1) holds the merge. */
+    const nextTurn = await readyTakeInFixture();
+    await submit(nextTurn.ctx, nextTurn.author.id, nextTurn.task.id, {
+      summary: 'Took turn-N in.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD },
+    });
+    const [closedTurn] = await nextTurn.db.update(turns).set({ status: 'closed', version: 'v0.1.0', commit: TURN_HEAD, closedAt: new Date() })
+      .where(eq(turns.id, nextTurn.turnId!)).returning();
+    const [openedTurn] = await nextTurn.db.insert(turns).values({
+      companyId: nextTurn.task.companyId, departmentId: nextTurn.task.departmentId!,
+      number: closedTurn!.number + 1, goal: 'Next turn.', status: 'open', openedAt: new Date(),
+    }).returning();
+    const nextBranch = `turn-${openedTurn!.number}`;
+    nextTurn.heads[nextBranch] = MERGED_2;
+    nextTurn.edges[`${MERGED}..${MERGED_2}`] = { paths: [], commits: [{ sha: MERGED_2, parents: [TURN_LATER, MERGED] }] };
+    const readyNext = (await nextTurn.detail(nextTurn.task.id)).echelons;
+    await expect(report(nextTurn.ctx, nextTurn.head.id, nextTurn.task.id, {
+      done: true, summary: 'Wrong turn.', acceptance: { candidateId: readyNext.candidateId!, revision: readyNext.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`merged ${nextTurn.lineBranch}, not ${nextBranch}`) as unknown });
+
+    /* intoPatch cannot bypass a standing readyTakeIn recorded for turn-N. */
+    const patched = await readyTakeInFixture();
+    await submit(patched.ctx, patched.author.id, patched.task.id, {
+      summary: 'Took turn in.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD },
+    });
+    const [priorTurn] = await patched.db.insert(turns).values({
+      companyId: patched.task.companyId, departmentId: patched.task.departmentId!,
+      number: 99, goal: 'Released turn.', status: 'closed', version: 'v0.1.0', commit: BASE, openedAt: new Date(), closedAt: new Date(),
+    }).returning();
+    await patched.db.insert(turnReleases).values({
+      companyId: patched.task.companyId, turnId: priorTurn!.id, commit: EXTRA, baseCommitSha: BASE,
+      ciState: 'green', ciChecks: 4, covered: true, uncovered: [],
+      tasks: [{ taskId: patched.task.id, number: patched.task.number, commit: HEAD, verdicts: [] }],
+    });
+    patched.heads.main = EXTRA;
+    patched.edges[`${HEAD}..${EXTRA}`] = { paths: [], commits: [{ sha: EXTRA, parents: [BASE, HEAD] }] };
+    patched.edges[`${EXTRA}..${EXTRA}`] = { paths: [], commits: [] };
+    const readyPatched = (await patched.detail(patched.task.id)).echelons;
+    await expect(report(patched.ctx, patched.head.id, patched.task.id, {
+      done: true, summary: 'Bypass via patch.', acceptance: { candidateId: readyPatched.candidateId!, revision: readyPatched.revision, integrationCommit: EXTRA },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(MERGED) as unknown });
+
+    /* intoMain refuses a readyTakeIn recorded for turn-N. */
+    const movedToMain = await readyTakeInFixture();
+    await submit(movedToMain.ctx, movedToMain.author.id, movedToMain.task.id, {
+      summary: 'Took turn in.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD },
+    });
+    const [subdept] = await movedToMain.db.insert(departments).values({
+      companyId: movedToMain.task.companyId, parentId: movedToMain.task.departmentId!,
+      roleCode: 'DEV', repoUrl: 'https://github.com/acme/app.git',
+    }).returning();
+    await movedToMain.db.update(tasks).set({ productId: subdept!.id, turnId: null }).where(eq(tasks.id, movedToMain.task.id));
+    movedToMain.heads.main = MERGED;
+    const readyMain = (await movedToMain.detail(movedToMain.task.id)).echelons;
+    await expect(report(movedToMain.ctx, movedToMain.head.id, movedToMain.task.id, {
+      done: true, summary: 'Into main with turn take-in.', acceptance: { candidateId: readyMain.candidateId!, revision: readyMain.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`merged ${movedToMain.lineBranch}, not main`) as unknown });
+
+    /* requireStillBrought passes integration.commit (MERGED, not HEAD) to requireSameTurn when the turn closes mid-acceptance. */
+    const raced = await readyTakeInFixture();
+    await submit(raced.ctx, raced.author.id, raced.task.id, {
+      summary: 'Took turn in.', evidence: 'tsc && eslint exit 0', review: { baseCommit: TURN_HEAD },
+    });
+    const readyRaced = (await raced.detail(raced.task.id)).echelons;
+    /* Before fast-forwarding turn-N (still at TURN_HEAD) or when turn-N moved ahead to TURN_LATER, acceptance refuses with the exact step. */
+    await expect(report(raced.ctx, raced.head.id, raced.task.id, {
+      done: true, summary: 'Not yet fast-forwarded.', acceptance: { candidateId: readyRaced.candidateId!, revision: readyRaced.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`fast-forward ${raced.lineBranch} to ${MERGED} first`) as unknown });
+
+    raced.heads[raced.lineBranch] = TURN_LATER;
+    await expect(report(raced.ctx, raced.head.id, raced.task.id, {
+      done: true, summary: 'Turn moved ahead again.', acceptance: { candidateId: readyRaced.candidateId!, revision: readyRaced.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`${MERGED} does not hold ${TURN_LATER}`) as unknown });
+
+    const savedInclusion = raced.edges[`${HEAD}..${MERGED}`]!;
+    delete raced.edges[`${HEAD}..${MERGED}`];
+    await expect(report(raced.ctx, raced.head.id, raced.task.id, {
+      done: true, summary: 'Unreadable candidate inclusion.', acceptance: { candidateId: readyRaced.candidateId!, revision: readyRaced.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`${MERGED} does not hold the candidate ${HEAD}`) as unknown });
+    raced.edges[`${HEAD}..${MERGED}`] = savedInclusion;
+
+    raced.heads[raced.lineBranch] = MERGED;
+    const baseReadCommit = raced.ctx.readCommit!;
+    let rotated = false;
+    raced.ctx.readCommit = async (repo, want, timeout) => {
+      const res = await baseReadCommit(repo, want, timeout);
+      if (!rotated && 'branch' in want && want.branch === raced.lineBranch) {
+        rotated = true;
+        const [closed] = await raced.db.update(turns).set({ status: 'closed', version: 'v0.1.0', commit: TURN_HEAD, closedAt: new Date() })
+          .where(eq(turns.id, raced.turnId!)).returning();
+        await raced.db.insert(turns).values({
+          companyId: raced.task.companyId, departmentId: raced.task.departmentId!,
+          number: closed!.number + 1, goal: 'Next turn.', status: 'open', openedAt: new Date(),
+        });
+      }
+      return res;
+    };
+    await expect(report(raced.ctx, raced.head.id, raced.task.id, {
+      done: true, summary: 'Turn closed mid-report.', acceptance: { candidateId: readyRaced.candidateId!, revision: readyRaced.revision, integrationCommit: MERGED },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`fast-forward turn-2 to ${MERGED}`) as unknown });
+  });
+
+  it('leaves a ready take-in merge uncovered in release_turn when its first parent is not the candidate or a checker is switched off', async () => {
+    const f = await readyTakeInFixture({ riskClass: 'security' });
+    const other = (await f.create({ paths: FROM_TURN })).task;
+    f.heads[`task-${other.number}`] = TURN_HEAD;
+    f.edges[`${BASE}..${TURN_HEAD}`] = { paths: FROM_TURN, commits: [{ sha: TURN_OLD, parents: [BASE] }, { sha: TURN_HEAD, parents: [TURN_OLD] }] };
+    await submit(f.ctx, f.author.id, other.id, { summary: 'Rates.', evidence: 'Checks pass.', review: { baseCommit: BASE } });
+    await verdict(f.ctx, f.reviewer.id, other.id, { pass: true, comment: 'OK.', reviewedCommit: TURN_HEAD });
+    const otherAtTests = (await f.detail(other.id)).echelons;
+    await report(f.ctx, f.tester.id, other.id, verified(otherAtTests));
+    const otherReady = (await f.detail(other.id)).echelons;
+    await report(f.ctx, f.head.id, other.id, {
+      done: true, summary: 'Accepted into turn.',
+      acceptance: { candidateId: otherReady.candidateId!, revision: otherReady.revision, integrationCommit: TURN_HEAD },
+    });
+
+    await submit(f.ctx, f.head.id, f.task.id, {
+      summary: `Took ${f.lineBranch} (${TURN_HEAD}) into ${f.branchName}.`,
+      evidence: 'tsc --noEmit && eslint: exit 0',
+      review: { baseCommit: TURN_HEAD },
+    });
+    const ready = (await f.detail(f.task.id)).echelons;
+    f.heads[f.lineBranch] = MERGED;
+    await report(f.ctx, f.head.id, f.task.id, {
+      done: true, summary: `Fast-forwarded ${f.lineBranch} to ${MERGED}.`,
+      acceptance: { candidateId: ready.candidateId!, revision: ready.revision, integrationCommit: MERGED },
+    });
+
+    await f.db.insert(approvalPolicies).values({ companyId: f.task.companyId, departmentId: f.task.departmentId!, channel: 'commit', mode: 'every' });
+    await f.db.update(departments).set({ autonomousRelease: true }).where(eq(departments.id, f.task.departmentId!));
+    f.ctx.readCi = async () => ({ state: 'green', checks: 4 });
+    const releaseTask = (await createTask(f.ctx, { agentId: f.head.id }, {
+      title: 'Release turn', brief: 'Release.', body: 'Release.',
+      departmentId: f.task.departmentId!, assigneeAgentId: f.head.id, executor: false, resultKind: 'coordination', small: true, riskClass: 'none',
+    })).task;
+
+    /* Wrong first parent on the takeInMerges commit: every parent commit is covered, yet validTakeInStep rejects MERGED. */
+    f.edges[`${BASE}..${MERGED}`] = {
+      paths: [...OWN, ...FROM_TURN],
+      commits: [{ sha: HEAD, parents: [BASE] }, { sha: TURN_OLD, parents: [BASE] }, { sha: TURN_HEAD, parents: [TURN_OLD] }, { sha: MERGED, parents: [TURN_HEAD, HEAD] }],
+    };
+    await expect(recordRelease(f.ctx, f.head.id, f.task.companyId, { task: releaseTask.number, commit: MERGED }))
+      .rejects.toMatchObject({ status: 403, message: expect.stringContaining(MERGED) as unknown });
+
+    /* Valid parents, but a checker of the task is switched off (checkersLive === false): resultReadyMerges leaves MERGED uncovered. */
+    f.edges[`${BASE}..${MERGED}`] = {
+      paths: [...OWN, ...FROM_TURN],
+      commits: [{ sha: HEAD, parents: [BASE] }, { sha: TURN_OLD, parents: [BASE] }, { sha: TURN_HEAD, parents: [TURN_OLD] }, { sha: MERGED, parents: [HEAD, TURN_HEAD] }],
+    };
+    await f.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, f.security.id));
+    await expect(recordRelease(f.ctx, f.head.id, f.task.companyId, { task: releaseTask.number, commit: MERGED }))
+      .rejects.toMatchObject({ status: 403, message: expect.stringMatching(new RegExp(`#${f.task.number}[\\s\\S]*${MERGED}`)) as unknown });
   });
 });
 

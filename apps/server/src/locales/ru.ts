@@ -60,8 +60,11 @@ export const ru: ServerWords = {
 
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
+    diskPressure: machine => `${machine}: потолок ходов снижен из-за нагрузки на диск`,
     serviceTrouble: (machine, service) => `${machine}: служба ${service} не работает`,
     mergeHoldsPrune: merge => `Слияние (${merge}) не дает очищать историю базы`,
+    journalGrown: 'История базы слишком выросла, пока слияния не дают ее очищать',
+    oldDatabaseKept: machine => `${machine}: после слияния там остается старая база компании`,
     silentMachine: machine => `${machine}: нет отчета`,
     nodeNotBack: machine => `${machine}: узел не вернулся после обновления`,
     nodeBehind: (machine, version) => `${machine}: узел еще на ${version}, и его никто не обновляет`,
