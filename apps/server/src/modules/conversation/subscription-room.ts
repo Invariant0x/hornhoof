@@ -74,11 +74,10 @@ function ceilingOf(
   load: SaidLoad | null,
   now?: number,
 ): { ceiling: number; throttle: TurnThrottle | null } | null {
+  /* A computer that said nothing just now keeps its episode: a node that dropped under the load and came back goes on with
+     the same since, ceiling and calm hold, and Operations is not told of it again. */
+  if (!load) return null;
   const states = statesOf(hub);
-  if (!load) {
-    states.delete(computer);
-    return null;
-  }
   const base = machineTurnCeiling(hostResources(load));
   const step = stepTurnThrottle(base, load, states.get(computer) ?? null, now ?? load.at);
   if (step.state) states.set(computer, step.state);

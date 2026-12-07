@@ -330,6 +330,33 @@ describe("a machine's turns at its ceiling", () => {
       '2 из 1, снижен с 26 (давление IO 54%; диск горячий, 81,4 °C при пороге 83,5 °C)',
       'Машина снизила потолок ходов из-за нагрузки или нагрева диска. Идущие ходы продолжаются, новые ждут очереди.',
     ],
+    [
+      'en',
+      'Resources',
+      'Now',
+      'Turns',
+      { baseCeiling: 26, since: '2026-11-20T12:00:00.000Z', ioFullPct: 54, ioSomePct: 68, tempCelsius: null, tempLimitCelsius: null },
+      '2 of 1, lowered from 26 (disk IO wait 54%)',
+      'The machine lowered its turn ceiling while its disk is busy or hot. Running turns go on, and new turns wait in line.',
+    ],
+    [
+      'en',
+      'Resources',
+      'Now',
+      'Turns',
+      { baseCeiling: 9, since: '2026-11-20T12:00:00.000Z', ioFullPct: 10, ioSomePct: 65, tempCelsius: null, tempLimitCelsius: null },
+      '2 of 1, lowered from 9 (partial disk IO wait 65%)',
+      'The machine lowered its turn ceiling while its disk is busy or hot. Running turns go on, and new turns wait in line.',
+    ],
+    [
+      'ru',
+      'Ресурсы',
+      'Сейчас',
+      'Ходы',
+      { baseCeiling: 9, since: '2026-11-20T12:00:00.000Z', ioFullPct: 10, ioSomePct: 65, tempCelsius: null, tempLimitCelsius: null },
+      '2 из 1, снижен с 9 (частичное давление IO 65%)',
+      'Машина снизила потолок ходов из-за нагрузки или нагрева диска. Идущие ходы продолжаются, новые ждут очереди.',
+    ],
   ] as const)('shows a lowered ceiling with its IO or temperature reason and warning in %s', async (language, tab, title, label, throttle, expected, note) => {
     const ceiling = throttle.ioFullPct !== null ? 1 : 3;
     show(language, { ...LAPTOP, turns: { running: 2, ceiling, throttle } } as MachineView);

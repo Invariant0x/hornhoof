@@ -1,4 +1,4 @@
-import type { TurnThrottle } from '@hornhoof/protocol';
+import { ioDrivingFigure, type TurnThrottle } from '@hornhoof/protocol';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, machines } from '../../db/schema.js';
@@ -13,7 +13,8 @@ import { isBuiltinHost } from './nodes.js';
    once per throttling episode (#2395). */
 
 const lastPublished = new WeakMap<object, Map<string, string>>();
-const alertedOps = new WeakMap<object, Map<string, Set<string>>>();
+/* Per company, the since of the last episode Operations heard of on each computer. */
+const alertedOps = new WeakMap<object, Map<string, Map<string, string>>>();
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
@@ -27,10 +28,12 @@ type Target = {
 type Responder = typeof agents.$inferSelect | null;
 type MachineRow = { id: string; hostname: string; networkId: string | null; machineKey: string };
 
-function ioWords({ ioFullPct, ioSomePct }: TurnThrottle): string | null {
-  if (ioFullPct === null) return null;
-  const some = ioSomePct === null ? '' : ` (some ${ioSomePct}%)`;
-  return `disk IO pressure full avg60 ${ioFullPct}%${some}`;
+function ioWords(throttle: TurnThrottle): string | null {
+  const driving = ioDrivingFigure(throttle);
+  if (!driving) return null;
+  const other = driving.line === 'full' ? throttle.ioSomePct : throttle.ioFullPct;
+  const otherLine = driving.line === 'full' ? 'some' : 'full';
+  return `disk IO pressure ${driving.line} avg60 ${driving.pct}%${other === null ? '' : ` (${otherLine} ${other}%)`}`;
 }
 
 function tempWords({ tempCelsius, tempLimitCelsius }: TurnThrottle): string | null {
@@ -96,7 +99,7 @@ function publishThrottleChange(ctx: Ctx, companyId: string, targets: Target[]): 
   }
 }
 
-function companySpellSet(ctx: Ctx, companyId: string): Set<string> {
+function companySpells(ctx: Ctx, companyId: string): Map<string, string> {
   let byCompany = alertedOps.get(ctx);
   if (!byCompany) {
     byCompany = new Map();
@@ -104,19 +107,17 @@ function companySpellSet(ctx: Ctx, companyId: string): Set<string> {
   }
   let sent = byCompany.get(companyId);
   if (!sent) {
-    sent = new Set();
+    sent = new Map();
     byCompany.set(companyId, sent);
   }
   return sent;
 }
 
-function dueEpisodes(ctx: Ctx, companyId: string, targets: Target[]): { due: Target[]; sent: Set<string> } {
-  const sent = companySpellSet(ctx, companyId);
-  const activeSpells = new Set(targets.map(t => `${t.key}@${t.throttle.since}`));
-  for (const existing of [...sent]) {
-    if (!activeSpells.has(existing)) sent.delete(existing);
-  }
-  return { due: targets.filter(t => !sent.has(`${t.key}@${t.throttle.since}`)), sent };
+/* An episode is due once: a computer that went quiet and came back in the same episode keeps its since and is not due again,
+   and one entry per computer is all that is kept. */
+function dueEpisodes(ctx: Ctx, companyId: string, targets: Target[]): { due: Target[]; sent: Map<string, string> } {
+  const sent = companySpells(ctx, companyId);
+  return { due: targets.filter(t => sent.get(t.key) !== t.throttle.since), sent };
 }
 
 export async function tellOfDiskPressure(
@@ -144,7 +145,7 @@ export async function tellOfDiskPressure(
         },
       }),
     );
-    sent.add(`${target.key}@${target.throttle.since}`);
+    sent.set(target.key, target.throttle.since);
     await pump(ctx, ops.id);
   }
 }

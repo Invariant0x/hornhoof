@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { NodeLoad, TurnThrottle } from '@hornhoof/protocol';
+import { ioDrivingFigure, type NodeLoad, type TurnThrottle } from '@hornhoof/protocol';
 import { ApiFailure, api } from '../api';
 import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
@@ -193,8 +193,15 @@ function nowRows(t: Messages, language: Language, load: NodeLoad): Row[] {
 const figure = (language: Language, value: number) =>
   new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(value);
 
+/* The IO figure named is the one that crossed its threshold: some.avg60 where it, not full, lowered the ceiling. */
+function ioReason(t: Messages, language: Language, throttle: TurnThrottle): string | null {
+  const driving = ioDrivingFigure(throttle);
+  if (!driving) return null;
+  return (driving.line === 'some' ? t.machines.turnReasonIoSome : t.machines.turnReasonIo)(figure(language, driving.pct));
+}
+
 function throttleReason(t: Messages, language: Language, throttle: TurnThrottle): string {
-  const io = throttle.ioFullPct !== null ? t.machines.turnReasonIo(figure(language, throttle.ioFullPct)) : null;
+  const io = ioReason(t, language, throttle);
   const temp =
     throttle.tempCelsius === null
       ? null

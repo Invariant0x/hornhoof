@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DISK_PRESSURE_HOLD_MS,
+  ioDrivingFigure,
   parseNodeMessage,
   stepTurnThrottle,
   type DiskTemp,
@@ -138,21 +139,21 @@ describe('disk IO pressure and temperature turn ceiling', () => {
     expect(s2.ceiling).toBe(1);
     expect(s2.throttle?.since).toBe(since);
 
-    /* T0 + 40 s: pressure eases to 35 % (target 5), held at 1 until 60 s pass; at +100 s steps up to 5. */
+    /* T0 + 40 s: pressure eases to 35 % (target 5) but still crosses its threshold, so the ceiling stays at 1, past 60 s too. */
     const s3 = stepTurnThrottle(9, { ioPressure: io(35, 40), diskTemp: temp(70) }, s2.state, T0 + 40_000);
     expect(s3.ceiling).toBe(1);
     const s4 = stepTurnThrottle(9, { ioPressure: io(35, 40), diskTemp: temp(70) }, s3.state, T0 + 40_000 + DISK_PRESSURE_HOLD_MS);
-    expect(s4.ceiling).toBe(5);
+    expect(s4.ceiling).toBe(1);
     expect(s4.throttle?.since).toBe(since);
 
     /* Deadband: full 16 % (<= 20 % warn, but > 12 % clear) keeps the episode and ceiling held, resetting calm timer. */
     const s5 = stepTurnThrottle(9, { ioPressure: io(16, 20), diskTemp: temp(74.5) }, s4.state, T0 + 120_000);
-    expect(s5.ceiling).toBe(5);
+    expect(s5.ceiling).toBe(1);
     expect(s5.state?.clearSince).toBeNull();
 
     /* Calm: full <= 12 % (and avg10 <= 12 %, some <= 35 %) and temp <= 73.5 C starts the 60 s hold, then restores 9. */
     const s6 = stepTurnThrottle(9, { ioPressure: io(8, 15, 6), diskTemp: temp(71) }, s5.state, T0 + 140_000);
-    expect(s6.ceiling).toBe(5);
+    expect(s6.ceiling).toBe(1);
     expect(s6.throttle?.since).toBe(since);
 
     const s7 = stepTurnThrottle(
@@ -161,7 +162,7 @@ describe('disk IO pressure and temperature turn ceiling', () => {
       s6.state,
       T0 + 140_000 + DISK_PRESSURE_HOLD_MS - 1,
     );
-    expect(s7.ceiling).toBe(5);
+    expect(s7.ceiling).toBe(1);
 
     const s8 = stepTurnThrottle(
       9,
@@ -170,5 +171,25 @@ describe('disk IO pressure and temperature turn ceiling', () => {
       T0 + 140_000 + DISK_PRESSURE_HOLD_MS,
     );
     expect(s8).toEqual({ ceiling: 9, throttle: null, state: null });
+  });
+  it('keeps the lowest ceiling while pressure stays between its threshold and its peak, so let-in turns cannot make it flap', () => {
+    /* Base 33: full 56 % drops it to 1; full 30 % for two minutes (target 22) keeps 1; it rises only after 60 s of calm. */
+    let step = stepTurnThrottle(33, { ioPressure: io(56, 66) }, null, T0);
+    expect(step.ceiling).toBe(1);
+    for (let at = 20_000; at <= 140_000; at += 20_000) {
+      step = stepTurnThrottle(33, { ioPressure: io(30, 45) }, step.state, T0 + at);
+      expect(step.ceiling, `+${at / 1000} s at full 30 %`).toBe(1);
+    }
+    step = stepTurnThrottle(33, { ioPressure: io(8, 15, 6) }, step.state, T0 + 160_000);
+    expect(step.ceiling).toBe(1);
+    step = stepTurnThrottle(33, { ioPressure: io(8, 15, 6) }, step.state, T0 + 160_000 + DISK_PRESSURE_HOLD_MS);
+    expect(step).toEqual({ ceiling: 33, throttle: null, state: null });
+  });
+
+  it('names the IO line that crossed its threshold: some where only some lowered the ceiling, full otherwise', () => {
+    expect(ioDrivingFigure({ ioFullPct: 10, ioSomePct: 65 })).toEqual({ line: 'some', pct: 65 });
+    expect(ioDrivingFigure({ ioFullPct: 54, ioSomePct: 68 })).toEqual({ line: 'full', pct: 54 });
+    expect(ioDrivingFigure({ ioFullPct: 30, ioSomePct: null })).toEqual({ line: 'full', pct: 30 });
+    expect(ioDrivingFigure({ ioFullPct: null, ioSomePct: null })).toBeNull();
   });
 });

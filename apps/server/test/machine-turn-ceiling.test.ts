@@ -387,4 +387,57 @@ describe("a machine's ceiling of turns at once", () => {
     expect(allTurns).toHaveLength(3);
     expect(allTurns.some(t => t.prompt.includes('machine alpha-box'))).toBe(true);
   });
+  it('keeps one disk-pressure episode, its signal and its calm hold across a node that drops and comes back', async () => {
+    let now = Date.parse('2026-11-20T16:00:00.000Z');
+    const c = await atMachine(null);
+    c.ctx.clock = () => now;
+    vi.spyOn(c.ctx.hub, 'isOnline').mockReturnValue(true);
+    const [ops] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [fixer] = await c.db
+      .insert(agents)
+      .values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: c.sub.id })
+      .returning();
+    const opsTurns = () => c.db.select().from(jobs).where(and(eq(jobs.agentId, fixer!.id), eq(jobs.kind, 'conversation')));
+    const pressure = (full60: number, some60: number): Partial<NodeLoad> => ({
+      ioPressure: { state: 'measured', some: { avg10: some60, avg60: some60 }, full: { avg10: full60, avg60: full60 } },
+      diskTemp: { state: 'unavailable' },
+    });
+    /* Each word is said at the fake clock's now; null is a node that dropped and says nothing. */
+    const say = (extra: Partial<NodeLoad> | null) => vi.mocked(c.ctx.hub.loadOf).mockReturnValue(extra && { ...machine(8, 16), ...extra, at: now });
+    const turns = async () => (await c.app.inject({ url: '/api/machines', ...c.as(c.ceo) })).json().builtin.turns;
+
+    /* Some 65 % with full 10 % lowers 9 to 5, and Operations hears once, of the some figure that crossed its threshold. */
+    say(pressure(10, 65));
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+    expect((await opsTurns())[0]!.prompt).toContain('disk IO pressure some avg60 65% (full 10%)');
+    expect((await turns()).ceiling).toBe(5);
+
+    /* The node drops under the load and comes back still loaded: the same episode, no second signal. */
+    now += 20_000;
+    say(null);
+    await tellOfMachinesLow(c.ctx);
+    now += 20_000;
+    say(pressure(52, 66));
+    await tellOfMachinesLow(c.ctx);
+    expect(await opsTurns()).toHaveLength(1);
+    expect((await turns()).ceiling).toBe(1);
+
+    /* Calm for 30 s, a drop, calm again: the hold counts from the first calm report and restores 9 only at 60 s. */
+    now += 20_000;
+    say(pressure(4, 8));
+    expect((await turns()).ceiling).toBe(1);
+    now += 30_000;
+    say(null);
+    await tellOfMachinesLow(c.ctx);
+    now += 20_000;
+    say(pressure(4, 8));
+    expect((await turns()).ceiling, '50 s of calm').toBe(1);
+    now += 10_000;
+    say(pressure(4, 8));
+    const restored = await turns();
+    expect(restored.ceiling, '60 s of calm').toBe(9);
+    expect(restored.throttle).toBeUndefined();
+    expect(await opsTurns()).toHaveLength(1);
+  });
 });

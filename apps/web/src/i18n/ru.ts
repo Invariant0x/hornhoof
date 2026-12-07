@@ -1178,6 +1178,7 @@ export const ru: Messages = {
     turnsOf: (running, ceiling) => `${running} из ${ceiling}, потолок машины`,
     turnsLowered: (running, ceiling, base, reason) => `${running} из ${ceiling}, снижен с ${base} (${reason})`,
     turnReasonIo: pct => `давление IO ${pct}%`,
+    turnReasonIoSome: pct => `частичное давление IO ${pct}%`,
     turnReasonTemp: (celsius, limit) => `диск горячий, ${celsius} °C при пороге ${limit} °C`,
     turnReasonTempPlain: celsius => `диск горячий, ${celsius} °C`,
     turnReasonBoth: (first, second) => `${first}; ${second}`,

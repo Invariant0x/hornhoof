@@ -1176,6 +1176,7 @@ export const en = {
     turnsOf: (running: number, ceiling: number) => `${running} of ${ceiling}, the machine's ceiling`,
     turnsLowered: (running: string, ceiling: string, base: string, reason: string) => `${running} of ${ceiling}, lowered from ${base} (${reason})`,
     turnReasonIo: (pct: string) => `disk IO wait ${pct}%`,
+    turnReasonIoSome: (pct: string) => `partial disk IO wait ${pct}%`,
     turnReasonTemp: (celsius: string, limit: string) => `hot disk, ${celsius} °C at ${limit} °C limit`,
     turnReasonTempPlain: (celsius: string) => `hot disk, ${celsius} °C`,
     turnReasonBoth: (first: string, second: string) => `${first}; ${second}`,

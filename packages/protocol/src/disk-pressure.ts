@@ -51,7 +51,6 @@ export const DISK_PRESSURE_HOLD_MS = 60_000;
 export type PressureState = {
   since: string;
   ceiling: number;
-  risingSince: number | null;
   clearSince: number | null;
   ioFullPct: number | null;
   ioSomePct: number | null;
@@ -75,6 +74,15 @@ type MeasuredTemp = Extract<DiskTemp, { state: 'measured' }>;
 
 const ramp = (value: number, warn: number, high: number): number =>
   value <= warn ? 0 : Math.min(1, (value - warn) / (high - warn));
+
+/* The IO figure a reduction names: the avg60 of the line (full or some) that stands further along its own threshold, full on
+   a tie, so the card and Operations never give a figure below every threshold as the reason. */
+export function ioDrivingFigure(throttle: Pick<TurnThrottle, 'ioFullPct' | 'ioSomePct'>): { line: 'full' | 'some'; pct: number } | null {
+  if (throttle.ioFullPct === null) return null;
+  const some = throttle.ioSomePct;
+  if (some !== null && some / IO_SOME_WARN_PCT > throttle.ioFullPct / IO_FULL_WARN_PCT) return { line: 'some', pct: some };
+  return { line: 'full', pct: throttle.ioFullPct };
+}
 
 export function diskTempLimits(temp: Pick<MeasuredTemp, 'maxCelsius' | 'critCelsius'>): { warn: number; high: number; clear: number } {
   const high = temp.maxCelsius ?? (temp.critCelsius !== null ? temp.critCelsius - DISK_TEMP_CRIT_MARGIN_C : DISK_TEMP_DEFAULT_HIGH_C);
@@ -122,16 +130,12 @@ function activeReasons(input: PressureInput, prev: PressureState | null, sIo: nu
   return { ioFullPct: prev.ioFullPct, ioSomePct: prev.ioSomePct, tempCelsius: prev.tempCelsius, tempLimitCelsius: prev.tempLimitCelsius };
 }
 
+/* Worse load drops the ceiling at once; lighter load that still crosses a threshold keeps the lowest ceiling of the episode.
+   It rises only in stepSettling, after 60 s of calm, so queued turns let in early cannot bring the pressure straight back. */
 function stepActive(base: number, raw: number, prev: PressureState | null, reasons: ReturnType<typeof activeReasons>, nowMs: number): PressureStep {
   const since = prev?.since ?? new Date(nowMs).toISOString();
-  if (!prev || raw <= prev.ceiling) {
-    const state: PressureState = { since, ceiling: raw, risingSince: null, clearSince: null, ...reasons };
-    return { ceiling: raw, throttle: { baseCeiling: base, since, ...reasons }, state };
-  }
-  const risingSince = prev.risingSince ?? nowMs;
-  const settled = nowMs - risingSince >= DISK_PRESSURE_HOLD_MS;
-  const ceiling = settled ? raw : prev.ceiling;
-  const state: PressureState = { since, ceiling, risingSince: settled ? null : risingSince, clearSince: null, ...reasons };
+  const ceiling = prev ? Math.min(prev.ceiling, raw) : raw;
+  const state: PressureState = { since, ceiling, clearSince: null, ...reasons };
   return { ceiling, throttle: { baseCeiling: base, since, ...reasons }, state };
 }
 
@@ -139,12 +143,12 @@ function stepSettling(base: number, input: PressureInput, prev: PressureState, r
   const ceiling = Math.max(1, Math.min(prev.ceiling, base - 1));
   const calm = isIoCalm(input.ioPressure) && isTempCalm(input.diskTemp);
   if (!calm) {
-    const state: PressureState = { ...prev, ceiling, risingSince: null, clearSince: null, ...reasons };
+    const state: PressureState = { ...prev, ceiling, clearSince: null, ...reasons };
     return { ceiling, throttle: { baseCeiling: base, since: prev.since, ...reasons }, state };
   }
   const clearSince = prev.clearSince ?? nowMs;
   if (nowMs - clearSince >= DISK_PRESSURE_HOLD_MS) return { ceiling: base, throttle: null, state: null };
-  const state: PressureState = { ...prev, ceiling, risingSince: null, clearSince, ...reasons };
+  const state: PressureState = { ...prev, ceiling, clearSince, ...reasons };
   return { ceiling, throttle: { baseCeiling: base, since: prev.since, ...reasons }, state };
 }
 
