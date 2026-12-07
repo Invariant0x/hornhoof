@@ -40,6 +40,7 @@ import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, typ
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
 import { silenceOnCards } from './machine-silent.js';
+import { diskCleanupRoutes } from './disk-cleanup-routes.js';
 import { diskUseOf, machineFolders } from './machine-disk.js';
 import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
 import { nodesNotBack, type NotBack } from './not-back.js';
@@ -561,6 +562,9 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const { id } = IdParams.parse(req.params);
     return tellDisk(ctx, me, await ownMachine(me, id), reply, { type: 'disk.measure' });
   });
+
+  /* A cleaning of the machine's disk, its plan first, with the right that sets its budget (#2393). */
+  diskCleanupRoutes(app, ctx, { machine: ownMachine, nodes: (me, machine) => diskNodes(ctx, me, machine, true) });
 
   app.post('/api/machines/:id/disconnect', async (req, reply) => {
     const me = await requirePerson(req, db);

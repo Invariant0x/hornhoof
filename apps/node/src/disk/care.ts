@@ -372,7 +372,8 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
      while another node walks. A node that has not walked since it started, or whose glance finds it short, walks out of
      turn, once no other walk runs. */
   const turn = async (force: boolean): Promise<DiskReport | 'walk'> => {
-    if (!force && activeKeeper.report && (await book.claim(false)) === 'read') {
+    if (!force && activeKeeper.report) {
+      if ((await book.claim(false)) === 'walk') return 'walk';
       const glanced = await activeKeeper.glance();
       if (glanced && !glanced.low) return glanced;
     }

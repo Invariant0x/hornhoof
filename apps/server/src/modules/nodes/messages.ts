@@ -34,6 +34,7 @@ import { harnessGreeted, harnessSynced } from '../testruns/harness.js';
 import { partDone, partStarted, pumpTests, testsHello } from '../testruns/runs.js';
 import { alertSilentPart } from '../testruns/part-silence.js';
 import { nodeIdentity, ownMachine, sameNode, type NodeIdentity, type NodeTransport } from './hub.js';
+import { diskCleanupArrived } from './disk-cleanup.js';
 import { connectionSettled, connectionStep } from '../subscriptions/connecting.js';
 import { deliver, pushCredentials, signedIn, storeEnvelopes } from '../subscriptions/credentials.js';
 import { hasCurrentKey, liveNode, settlePlans } from './nodes.js';
@@ -346,6 +347,8 @@ async function privateIncoming(ctx: Pick<Ctx, 'db'>, msg: NodeMessage): Promise<
 export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMessage, now = new Date(), transport?: NodeTransport): Promise<void> {
   if (!(await hasCurrentKey(ctx, id))) return;
   msg = await privateIncoming(ctx, msg);
+  /* A plan or a result of a cleaning of the node's disk that its machine's owner asked for (#2393). */
+  if (diskCleanupArrived(id, msg)) return;
   if (await parkUnknown(ctx, id, msg)) return;
   await routeCheckMessage(ctx, id, msg, jobsOf(id, ctx));
   await wordMessage(ctx, id, msg, now);
