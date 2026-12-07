@@ -155,12 +155,25 @@ describe('disk IO pressure and temperature turn ceiling', () => {
     const s6 = stepTurnThrottle(9, { ioPressure: io(8, 15, 6), diskTemp: temp(71) }, s5.state, T0 + 140_000);
     expect(s6.ceiling).toBe(1);
     expect(s6.throttle?.since).toBe(since);
+    expect(s6.state?.clearSince).toBe(T0 + 140_000);
+
+    /* Any non-calm reading during the hold (full.avg10 > 12 % or some.avg60 > 35 %) clears clearSince so calm must restart. */
+    const burstAvg10 = stepTurnThrottle(9, { ioPressure: io(8, 15, 13), diskTemp: temp(71) }, s6.state, T0 + 170_000);
+    expect(burstAvg10.ceiling).toBe(1);
+    expect(burstAvg10.state?.clearSince).toBeNull();
+    const calmAgain = stepTurnThrottle(9, { ioPressure: io(8, 15, 6), diskTemp: temp(71) }, burstAvg10.state, T0 + 180_000);
+    const burstSome60 = stepTurnThrottle(9, { ioPressure: io(8, 36, 6), diskTemp: temp(71) }, calmAgain.state, T0 + 190_000);
+    expect(burstSome60.ceiling).toBe(1);
+    expect(burstSome60.state?.clearSince).toBeNull();
+
+    const s6b = stepTurnThrottle(9, { ioPressure: io(8, 15, 6), diskTemp: temp(71) }, burstSome60.state, T0 + 200_000);
+    expect(s6b.ceiling).toBe(1);
 
     const s7 = stepTurnThrottle(
       9,
       { ioPressure: io(8, 15, 6), diskTemp: temp(71) },
-      s6.state,
-      T0 + 140_000 + DISK_PRESSURE_HOLD_MS - 1,
+      s6b.state,
+      T0 + 200_000 + DISK_PRESSURE_HOLD_MS - 1,
     );
     expect(s7.ceiling).toBe(1);
 
@@ -168,7 +181,7 @@ describe('disk IO pressure and temperature turn ceiling', () => {
       9,
       { ioPressure: io(8, 15, 6), diskTemp: temp(71) },
       s7.state,
-      T0 + 140_000 + DISK_PRESSURE_HOLD_MS,
+      T0 + 200_000 + DISK_PRESSURE_HOLD_MS,
     );
     expect(s8).toEqual({ ceiling: 9, throttle: null, state: null });
   });
@@ -188,6 +201,7 @@ describe('disk IO pressure and temperature turn ceiling', () => {
 
   it('names the IO line that crossed its threshold: some where only some lowered the ceiling, full otherwise', () => {
     expect(ioDrivingFigure({ ioFullPct: 10, ioSomePct: 65 })).toEqual({ line: 'some', pct: 65 });
+    expect(ioDrivingFigure({ ioFullPct: 20, ioSomePct: 50 })).toEqual({ line: 'full', pct: 20 });
     expect(ioDrivingFigure({ ioFullPct: 54, ioSomePct: 68 })).toEqual({ line: 'full', pct: 54 });
     expect(ioDrivingFigure({ ioFullPct: 30, ioSomePct: null })).toEqual({ line: 'full', pct: 30 });
     expect(ioDrivingFigure({ ioFullPct: null, ioSomePct: null })).toBeNull();
