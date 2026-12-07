@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The terminal a person runs the installer in: tty -s says that HORNHOOF_TTY is one, as the other stubs answer for the
+# computer. A test of a run without a terminal leaves this stub out, so the computer's own tty looks at HORNHOOF_TTY.
+# It writes nothing to the log, whose "tty" lines are what a sign-in read from the terminal.
+exit 0

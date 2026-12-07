@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { JobUser } from './isolation.js';
 import { checkQueueOffline, currentCheckLease, reuseCheckLease, suspendCheckSlots, withCheckSlot } from './check-queue.js';
 import { assertCheckGroup, checkGroupMembers, checkGroupProcess, cleanCheckGroup, signalCheckGroup, type CheckGroup } from './check-group.js';
+import { lightCheck } from './check-weight.js';
 import { trackCheckProcess } from './check-processes.js';
 import { refusalText, type AgentCommandVerdict, type CommandInput } from './command-guard.js';
 import type { WarmPiece } from './warm-services.js';
@@ -151,7 +152,7 @@ async function admitCommand(key: string, input: Command, weight: 'light' | 'heav
   const run = input.wait ? held(res, input.group!, user?.uid ?? process.getuid!(), key, input) : (slotSignal: AbortSignal) => runCommand(key, input, slotSignal, res);
   const lease = input.lease ?? await enclosingLease(key, callerPid);
   if (lease) return reuseCheckLease(lease, key, signal, run);
-  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), weight, signal, onPosition: position => { send(res, { type: 'queued', position }); } });
+  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), light: lightCheck(input.command), weight, signal, onPosition: position => { send(res, { type: 'queued', position }); } });
 }
 
 function assertCommandUser(): void {

@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLEANUP_LIST_MAX, HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type AdmitInput, type CleanupPlanWire, type CleanupResultWire, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk, type NodeMessage } from '@hornhoof/protocol';
 import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
@@ -13,24 +14,31 @@ import type { CleanupLive, CleanupResult } from './cleanup-run.js';
 import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
 import { readHostDisk, sharedDiskDir } from './host.js';
-import { DiskKeeper, type Disk } from './keeper.js';
+import { DiskKeeper, type Disk, type LightRoom } from './keeper.js';
 import { DiskLedger, type Admissions, type BudgetChange, type PassBook } from './ledger.js';
+import { testLeftovers } from './leftovers.js';
 import { lowPriority } from './low-priority.js';
 import { recordings } from './recordings.js';
-import { DISK_GB, diskRequired, diskResume, diskSettings } from './state.js';
+import { DISK_GB, diskResume, diskSettings } from './state.js';
 import { storeDir } from './store.js';
 
 /* How often a node looks after its disk, and how long after it starts it first does. */
 export const DISK_PASS_MS = 10 * 60_000;
 const FIRST_PASS_MS = 60_000;
-/* The key new checks are held back by while the disk is short, beside the process groups that clean up after a check. */
+/* The keys new checks are held back by, beside the process groups that clean up after a check: DISK_HOLD holds builds, browser
+   runs and the like while Docker's disk is under its threshold; FLOOR_HOLD, below, holds every check while it is under what a
+   light check needs (#2083). */
 const DISK_HOLD = 0;
 /* The keys every check is held back by while the computer's own disk is under its reserve, and heavy ones alone by while
    the machine's budget is spent (#2374). Docker's own disk keeps its hold above, as before. */
 const HOST_HOLD = -1;
 const BUDGET_HOLD = -2;
+/* Every check while Docker's disk is under what a light check needs (#2083), apart from the keys above. */
+const FLOOR_HOLD = -3;
 const WEIGHTS: DiskWeight[] = ['turn', 'light', 'heavy'];
 const RELOOK_MS = 30_000;
+/* A check that meets a refusal asks the care to look again, but not oftener than this, so a crowd of them reads the disk once. */
+export const SETTLE_MS = 30_000;
 /* What a heavy check keeps of the machine's budget from before it queues until it ends: checks, builds and dependencies
    that write more than they say before they start, so one size for all (#2374). */
 export const CHECK_DISK_RESERVE_BYTES = 2_000_000_000;
@@ -55,19 +63,25 @@ const waitFor = (ms: number, signal?: AbortSignal) =>
 const stopWords = (admission: Admission): string =>
   admission.reasons.filter(r => r.effect === 'stop').map(admissionWords).join(' ');
 
+/* Whether a room refused at once is refused for Docker's disk, among what else, which a look that removes what test runs
+   left can mend. */
+const lookMends = (got: { waits: boolean; admission: Admission }): boolean =>
+  !got.waits && got.admission.reasons.some(r => r.effect === 'stop' && r.code === 'vm_threshold');
+
 /* A stopped heavy check waits only when active reservations caused the stop and releasing them would let its 2 GB fit. */
 const waitsForReserved = (input: AdmitInput, admission: Admission): boolean =>
   admission.status === 'stopped' &&
   input.budget.reservedBytes > 0 &&
   admitWrite({ ...input, budget: { ...input.budget, reservedBytes: 0 } }).status !== 'stopped';
 
-const gbFree = (bytes: number) => `${Math.floor((bytes / DISK_GB) * 10) / 10} GB`;
-const gbNeed = (bytes: number) => `${Math.ceil((bytes / DISK_GB) * 10) / 10} GB`;
+/* Bytes as decimal GB with one decimal, without the unit, which the words that use them say once: what is free rounded down,
+   what is needed rounded up. */
+const tenths = (bytes: number, round: (n: number) => number) => `${round((bytes / DISK_GB) * 10) / 10}`;
 
-/* Why the node takes no new checks or builds now, or null while it has room. */
-export function diskReason(report: DiskReport | null): string | null {
-  if (!report?.low) return null;
-  return `This machine is short of disk space: ${gbFree(report.free)} free, and it needs ${gbNeed(diskRequired(report))} for checks and builds. It takes none until it has room again; turns go on.`;
+/* What a refusal says: the room the machine has and the level the work waits for, which is a tenth above its threshold from
+   the moment it is low, in one unit said once, and what goes on. Null while it has room. */
+function lack(room: Pick<DiskReport, 'free' | 'threshold' | 'low'> | null, how: string, work: string, after: string): string | null {
+  return room?.low ? `This machine is ${how}: it has ${tenths(room.free, Math.floor)} of the ${tenths(diskResume(room.threshold), Math.ceil)} GB free that ${work} wait for. ${after}` : null;
 }
 
 /* The reserve the computer's own disk keeps: the owner's, never more than half the disk, so no word in the shared book holds
@@ -98,6 +112,17 @@ function holds(machine: MachineDisk | undefined): { every: string | null; heavy:
   return { every, heavy: words(machine.admission.heavy, new Set(light.reasons.filter(r => r.effect === 'stop').map(r => r.code))) };
 }
 
+/* Why the node takes no new heavy work now, or null while it has room. Light checks go on unless the room is below what they
+   need too, which lightHeld says. */
+export const diskReason = (report: DiskReport | null, lightHeld = false) =>
+  lack(report, 'short of disk space', 'builds and browser runs', lightHeld
+    ? 'It takes none until it has room again, and types, style and test checks wait for room too; turns go on.'
+    : 'It takes none until it has room again; types, style and test checks and turns go on.');
+
+/* Why the node takes no new check at all now, or null while it has room for a light one. */
+export const floorReason = (room: LightRoom | null) =>
+  lack(room, 'nearly out of disk space', 'types, style and test checks', 'It takes no check until it has room again; turns go on.');
+
 type Options = {
   dir: string;
   /* The machine's shared volume hornhoof-disk, where its book and the updater's measure of the computer are; null where
@@ -124,13 +149,42 @@ type Options = {
   runningCalls?: () => ReadonlySet<string>;
   everyMs?: number;
   firstMs?: number;
-  /* The machine's clock, which every node on it shares: the turns to walk the disk count by it. */
+  /* The machine's clock, which every node on it shares: the turns to walk the disk count by it, and so does how long after a
+     look a refused check may ask for another. */
   now?: () => Date;
   /* How often a walk out of turn asks again while the walk of another node runs. */
   passWaitMs?: number;
   /* What the node's cleaning sees of the machine, beyond what the node knows itself: for a test. */
   cleanupLive?: CleanupLive;
+  /* The machine's temporary folder, where the test helpers leave what a killed run did not remove. */
+  tmp?: string;
+  /* Where the machine's processes are read, which hold the folders in it: /proc. */
+  proc?: string;
+  /* How long after a look a refused check may ask for another. */
+  settleMs?: number;
 };
+
+/* The folders of the users that run checks here, and of the node itself, are the ones it takes from the temporary folder. */
+function leftovers(tmp: string | undefined, user: JobUser | null, checking: () => boolean, proc: string | undefined) {
+  const owners = [process.getuid?.(), user?.uid].filter((uid): uid is number => uid !== undefined);
+  return testLeftovers({ tmp: tmp ?? tmpdir(), owners, checking, proc });
+}
+
+/* The node's disk as a check sees it: a light one of types, style or named test files needs only its own few GB of it free
+   (#2083), and the machine's admission holds it to that, as to all else it says (#2374). */
+function seenBy(keeper: DiskKeeper, light: boolean): DiskReport | null {
+  const report = keeper.report, room = keeper.light;
+  return light && report && room ? { ...report, threshold: room.threshold, low: room.low } : report;
+}
+
+/* Holds new work back by what the node's disk says: heavy work while Docker's disk is under its threshold, every check
+   while it is under what a light one needs (#2083), and what the machine's book says (#2374). */
+function holdBy(keeper: DiskKeeper, book: MachineBook, report: DiskReport | null): void {
+  const floor = floorReason(keeper.light);
+  suspendCheckSlots(DISK_HOLD, diskReason(report, floor !== null), 'heavy');
+  suspendCheckSlots(FLOOR_HOLD, floor);
+  book.hold();
+}
 
 const readTasks = (file: string): TaskStates | null => {
   try {
@@ -187,6 +241,8 @@ class MachineBook {
   /* When this node last measured its folders out of turn: no more than once an interval. */
   private measuredOutOfTurn = -Infinity;
   private lookedAt = 0;
+  /* The report last said, with the node's report and the machine's disk it was made of. */
+  private told: { report: DiskReport; machine: MachineDisk | undefined; said: DiskReport } | null = null;
   /* The leases of the room heavy checks keep, renewed while they run. */
   private readonly renewing = new Set<NodeJS.Timeout>();
 
@@ -273,7 +329,7 @@ class MachineBook {
     if (this.signal?.aborted) return;
     const held = holds(this.machine);
     suspendCheckSlots(HOST_HOLD, held.every);
-    suspendCheckSlots(BUDGET_HOLD, held.heavy, 'heavy');
+    suspendCheckSlots(BUDGET_HOLD, held.heavy, 'budget');
   }
 
   /* A check asked while the machine holds it back: the computer's measure and the book are read again, without the walk of
@@ -289,17 +345,25 @@ class MachineBook {
 
   /* Keeps a heavy check's room in the machine's budget, which every installation's nodes see, from before it queues until
      it ends, waiting while another check's reservation holds the room and refusing right away when 2 GB would not fit even
-     with nothing reserved; what admission holds back otherwise, the check's own refusal says, so nothing is kept then, nor
-     before the node knows its disk, nor where the book cannot be read. */
-  async reserve(report: () => DiskReport | null, signal?: AbortSignal): Promise<() => void> {
-    for (let told = false; ; told = true) {
+     with nothing reserved; where Docker's disk is what is short, only once lookAgain removed what test runs left and read it
+     again (#2083). What admission holds back otherwise, the check's own refusal says, so nothing is kept then, nor before
+     the node knows its disk, nor where the book cannot be read. */
+  async reserve(report: () => DiskReport | null, signal?: AbortSignal, lookAgain?: () => Promise<void>): Promise<() => void> {
+    let told = false, look = lookAgain;
+    for (;;) {
       signal?.throwIfAborted();
       const got = await this.askRoom(report());
       if (!got) return keepNothing;
       if (got.id) return this.keepRoom(got.id);
+      if (look && lookMends(got)) {
+        await look();
+        look = undefined;
+        continue;
+      }
       const why = stopWords(got.admission);
       if (!got.waits) throw new Error(why);
       if (!told) this.log(`A heavy check waits for room in the machine's disk budget: ${why}`);
+      told = true;
       await waitFor(this.retryMs, signal);
     }
   }
@@ -309,9 +373,12 @@ class MachineBook {
     return this.ledger.setBudget(change);
   }
 
-  /* The node's report with the machine's disk, once a pass looked at it. */
+  /* The node's report with the machine's disk, once a pass looked at it: the same report until a pass or a look changes
+     either. */
   said(report: DiskReport | null): DiskReport | undefined {
-    return report ? { ...report, ...(this.machine ? { machine: this.machine } : {}) } : undefined;
+    if (!report) return undefined;
+    if (this.told?.report !== report || this.told.machine !== this.machine) this.told = { report, machine: this.machine, said: { ...report, ...(this.machine ? { machine: this.machine } : {}) } };
+    return this.told.said;
   }
 
   stop(): void {
@@ -406,22 +473,26 @@ async function walkNodeDisk(
   }
 }
 
-async function applyLookReport(book: MachineBook, report: DiskReport | null, signal: AbortSignal): Promise<void> {
+async function applyLookReport(keeper: DiskKeeper, book: MachineBook, report: DiskReport | null, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   await book.look(report);
   if (signal.aborted) return;
-  suspendCheckSlots(DISK_HOLD, diskReason(report));
-  book.hold();
+  holdBy(keeper, book, report);
 }
 
 function logLookFailure(err: unknown, signal: AbortSignal, log: (line: string) => void): void {
   if (!signal.aborted) log(`The disk's care failed this time: ${errorText(err)}`);
 }
 
+/* The looks of a node at its disk, one at a time: a walk, in its turn or out of it, and a quick look, which a refused check
+   asks for and which a look of any kind ends for a while (#2083). Whoever asks while one is under way gets that one; a walk
+   waits for a quick look under way, and a walk out of turn waits for a walk in turn. */
 class LookQueue {
   private running: Promise<void> | null = null;
   private runningForced = false;
+  private runningQuick = false;
   private forcedPending: Promise<void> | null = null;
+  private endedAt = -Infinity;
 
   constructor(
     private readonly keeper: DiskKeeper,
@@ -429,13 +500,31 @@ class LookQueue {
     private readonly walk: () => Promise<DiskReport | null>,
     private readonly signal: AbortSignal,
     private readonly log: (line: string) => void,
+    private readonly settled: { now: () => number; ms: number },
   ) {}
 
   look(force: boolean): Promise<void> {
     if (this.signal.aborted) return Promise.resolve();
+    if (this.running && this.runningQuick) return this.running.then(() => this.look(force));
     if (!this.running) return this.start(force);
     if (!force || this.runningForced) return this.running;
     return this.queueForced(this.running);
+  }
+
+  /* A quick look: what the test helpers left goes and the disk is read again, the parts as the last walk measured them. It
+     cleans nothing a walk would wait its turn for, so it takes no turn of the machine's walks. */
+  settle(): Promise<void> {
+    if (this.signal.aborted) return Promise.resolve();
+    if (this.running) return this.running;
+    if (this.settled.now() - this.endedAt < this.settled.ms) return Promise.resolve();
+    this.runningQuick = true;
+    const job = Promise.resolve()
+      .then(() => this.keeper.pass(true))
+      .then(report => { if (!this.signal.aborted) holdBy(this.keeper, this.book, report); })
+      .catch((err: unknown) => logLookFailure(err, this.signal, this.log))
+      .finally(() => this.clear(job));
+    this.running = job;
+    return job;
   }
 
   private queueForced(after: Promise<void>): Promise<void> {
@@ -448,7 +537,7 @@ class LookQueue {
   private start(force: boolean): Promise<void> {
     this.runningForced = force;
     const job = turnOf(force, this.keeper, this.book, this.walk)
-      .then(report => applyLookReport(this.book, report, this.signal))
+      .then(report => applyLookReport(this.keeper, this.book, report, this.signal))
       .catch((err: unknown) => logLookFailure(err, this.signal, this.log))
       .finally(() => this.clear(job));
     this.running = job;
@@ -459,15 +548,34 @@ class LookQueue {
     if (this.running === job) {
       this.running = null;
       this.runningForced = false;
+      this.runningQuick = false;
+      this.endedAt = this.settled.now();
     }
   }
 }
 
+/* The machine's clock in milliseconds, for how long after a look a refused check may ask for another. */
+const millisOf = (now: (() => Date) | undefined) => () => (now?.() ?? new Date()).getTime();
+
+/* Before the room of a check is refused for Docker's disk, a quick look removes what test runs left and reads the disk again,
+   and the book takes what it found, so the room is judged on that and not on the last walk (#2083). */
+function lookingAgain(settle: () => Promise<void>, book: MachineBook, keeper: DiskKeeper, signal: AbortSignal): () => Promise<void> {
+  return async () => {
+    await settle();
+    if (signal.aborted) return;
+    await book.look(keeper.report);
+    book.hold();
+  };
+}
+
+/* A check that meets a refusal asks the care to look again. Where the disk already has its room back, as a tenth above the
+   threshold, a walk out of turn lifts the hold; where not, a quick look removes what the test helpers left and reads it once
+   more (#2083). */
 async function recheckHeldDisk(
   keeper: DiskKeeper,
   book: MachineBook,
   disk: Options['disk'],
-  pass: () => Promise<void>,
+  looks: { pass: () => Promise<void>; settle: () => Promise<void> },
   signal: AbortSignal,
 ): Promise<void> {
   if (signal.aborted) return;
@@ -475,13 +583,17 @@ async function recheckHeldDisk(
   await book.relook(previous);
   if (!previous?.low || signal.aborted) return;
   const live = await Promise.resolve().then(() => disk()).catch(() => null);
-  if (!signal.aborted && live && Math.min(live.free, live.total) >= diskResume(previous.threshold)) await pass();
+  if (signal.aborted) return;
+  if (live && Math.min(live.free, live.total) >= diskResume(previous.threshold)) await looks.pass();
+  else await looks.settle();
 }
 
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
-   still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
-   in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
-export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, cleanupLive, ...rest }: Options) {
+   still short after cleaning, new heavy work waits, and every check once not even a light one has room, with the reason, and
+   turns go on. A check that meets a refusal first asks for a quick look: what the test helpers left in the temporary folder
+   goes if nothing holds it, the disk is read again, and the check is refused only if it is still short. The open tasks a turn
+   named stay in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
+export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, cleanupLive, tmp, proc, settleMs = SETTLE_MS, ...rest }: Options) {
   lowPriority.logTo(log);
   const life = new AbortController();
   const book = new MachineBook({ dir, env, log, everyMs, signal: life.signal, ...rest });
@@ -495,7 +607,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     disk,
     settings: diskSettings(env),
     cleaners: [
-      checkTemp(dir, checking),
+      checkTemp(dir, checking, leftovers(tmp, owner.user, checking, proc)),
       workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: storedTasks.get, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
       recordings(dir),
     ],
@@ -505,13 +617,16 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   });
   const activeKeeper = keeper;
   const walk = () => walkNodeDisk(fetchTasks, storedTasks.save, cleaning, book, activeKeeper);
-  const looks = new LookQueue(activeKeeper, book, walk, life.signal, log);
+  const looks = new LookQueue(activeKeeper, book, walk, life.signal, log, { now: millisOf(rest.now), ms: settleMs });
   /* A look at the owner's word, as the disk runs short, or when asked: out of turn. */
   const pass = () => looks.look(true);
   /* The look of each interval: in this node's turn, or a glance while another walks. */
   const tick = () => looks.look(false);
-  setDiskRecheck(() => recheckHeldDisk(activeKeeper, book, disk, pass, life.signal));
-  const reserve = (signal?: AbortSignal): Promise<() => void> => book.reserve(() => activeKeeper.report, signal);
+  /* A quick look, which a refused check asks for (#2083). */
+  const settle = () => looks.settle();
+  setDiskRecheck(() => recheckHeldDisk(activeKeeper, book, disk, { pass, settle }, life.signal));
+  const lookAgain = lookingAgain(settle, book, activeKeeper, life.signal);
+  const reserve = (signal?: AbortSignal, light = false): Promise<() => void> => book.reserve(() => seenBy(activeKeeper, light), signal, lookAgain);
   setDiskReserve(reserve);
   const first = setTimeout(() => void tick(), firstMs);
   const timer = setInterval(() => void tick(), everyMs);
@@ -521,6 +636,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     pass,
     tick,
     reserve,
+    settle,
     report: (): DiskReport | undefined => book.said(activeKeeper.report),
     tasks: storedTasks.get,
     /* The budget and the reserve the machine's owner chose, kept in the machine's book for every installation, and a
@@ -552,6 +668,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
       setDiskReserve(null);
       book.stop();
       suspendCheckSlots(DISK_HOLD, null);
+      suspendCheckSlots(FLOOR_HOLD, null);
     },
   };
 }
