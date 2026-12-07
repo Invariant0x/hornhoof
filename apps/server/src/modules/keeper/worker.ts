@@ -760,9 +760,12 @@ export class WorkerKeeper {
       /* Whose view it is: the leader it was asked of, which has to lead still once it answers. */
       const asked = this.leaderMachine();
       const res = await this.askLeader('GET', '/api/network/peers');
-      if (res?.ok) this.takeView(res.json(), asked);
-      else if (res && !this.disconnected) throw new Error(`the company server answered ${res.status}`);
+      if (res?.ok) return this.takeView(res.json(), asked);
+      /* A view not read confirms nothing: the leader may be starting again on another build. */
+      this.confirmed = null;
+      if (res && !this.disconnected) throw new Error(`the company server answered ${res.status}`);
     } catch (err) {
+      this.confirmed = null;
       if (!this.stopped) this.sayHourly('view', `Could not read the network's state from the company server: ${reasonOf(err)}`);
     }
   }

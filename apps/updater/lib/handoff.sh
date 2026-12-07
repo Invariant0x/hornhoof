@@ -525,8 +525,10 @@ $tables
 $table
 "*) ;;
       *)
+        # A table this server has none of is a refusal at its schema: nothing of the upload counts as loaded.
         say "The upload holds a table this server has none of: $table."
-        continue
+        UPLOAD_WHY='The upload holds a table this server has none of.'
+        return 1
         ;;
     esac
     load_table "$loading" "$path" "$table" "$columns" || return 1

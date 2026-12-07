@@ -545,6 +545,12 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     await until(() => w.keeper.leaderSchema() !== null);
     const [counted] = rowsOf<{ n: number }>(await c.db.execute(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`));
     expect(w.keeper.leaderSchema()).toEqual({ migrations: counted!.n, digest: 'sha256:app' });
+    /* A view the leader in reach does not give, as while it starts again on another build, leaves nothing confirmed. */
+    const reader = w.keeper as unknown as { askLeader: () => Promise<unknown>; readView: () => Promise<void> };
+    const refused = vi.spyOn(reader, 'askLeader').mockResolvedValue({ ok: false, status: 503 });
+    await reader.readView();
+    expect(w.keeper.leaderSchema()).toBeNull();
+    refused.mockRestore();
     /* With the leader gone, what it confirmed is no word of the company server's any more. */
     await c.stop();
     await until(() => w.status().leader === null);

@@ -407,6 +407,8 @@ describe('the updater and what a machine held when it stopped holding the data',
       },
       { name: 'more than it may unpack to', files: { 'public.tasks.csv': `id,title\n${'1,x\n'.repeat(4000)}` }, over: { unpackMax: 4096 }, line: 'The upload unpacks to more than it may.', noDatabase: true },
       { name: 'no packed file', files: {}, more: () => [], line: 'The upload cannot be read.', noDatabase: true },
+      /* A table this server has none of is a refusal at its schema: nothing of the upload counts as loaded (head's rule, 01.12). */
+      { name: 'a table this server has none of', files: { 'public.tasks.csv': TASKS, 'public.gone.csv': 'id\n1\n' }, line: 'The upload holds a table this server has none of.' },
       { name: 'a column the table has none of', files: { 'public.tasks.csv': 'id,nope\n1,2\n' }, line: 'A file of the upload names a column its table has none of.' },
       { name: 'a column that is no name', files: { 'public.tasks.csv': 'id,"title) FROM PROGRAM \'id\'; --"\n1,2\n' }, line: 'A file of the upload names a column its table has none of.' },
       { name: 'a file with no header', files: { 'public.tasks.csv': '' }, line: 'A file of the upload names a column its table has none of.' },
@@ -434,16 +436,8 @@ describe('the updater and what a machine held when it stopped holding the data',
       expect(has(s, 'load.json'), one.name).toBe(false);
     }
 
-    /* A file of a table this server has none of is said and left out, and the rest is loaded. */
-    const s = stand();
-    const id = randomUUID();
-    load(s, id, packed(s, id, { 'public.tasks.csv': TASKS, 'public.gone.csv': 'id\n1\n' }));
-    const r = await runOnce(s, null);
-    expect(r.out).toContain('The upload holds a table this server has none of: public.gone.');
-    expect(copies(r.calls)).toHaveLength(1);
-    expect(listed(s, 'uploads')).toEqual([`${NID}-${id}.done`]);
-
     /* A database a stop left half loaded goes first. */
+    const id = randomUUID();
     const left = stand();
     writeFileSync(join(left.dir, 'db-hornhoof_uploading_00aa00aa00aa00aa_20261110t000000'), '0');
     load(left, id, packed(left, id, { 'public.tasks.csv': TASKS }));

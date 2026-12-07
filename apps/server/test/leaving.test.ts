@@ -201,6 +201,21 @@ describe('the keeper of a machine that stops holding the data', () => {
     expect(s.state.puts).toHaveLength(1);
   });
 
+  /* Another server took the lead, or its view names no build: what was packed at the schema a leader confirmed is no word
+     of the one that leads now. */
+  it('offers no upload made at a confirmed schema while the leader in reach confirms none, and offers it once that leader confirms the same', async () => {
+    const s = stand();
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    const id = s.updater(true, `179 ${SCHEMA.digest}\n`);
+    for (const unconfirmed of [NAMELESS, null]) await s.leaving.step('waiting', undefined, unconfirmed);
+    expect(s.state.puts).toEqual([]);
+    expect(s.asked()).toBeNull();
+    expect(s.uploads()).toEqual([`${id}.done`, `${id}.tar.gz`]);
+    expect(s.lines).toContain("The company server in reach has not confirmed its schema: this machine offers what it packed once it does.");
+    await s.leaving.step('waiting', undefined, SCHEMA);
+    expect(s.state.puts.map(put => put.id)).toEqual([id]);
+  });
+
   it("packs again, at the leader's schema, an upload an updater of before made, once the leader could not load it for its schema", async () => {
     const refused = () => ({ status: 422, body: Readable.from([JSON.stringify({ why: 'schema' })]) });
     const s = stand();

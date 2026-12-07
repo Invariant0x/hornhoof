@@ -146,8 +146,22 @@ export class Leaving {
     const names = this.names();
     const made = madeIn(names);
     if (made === undefined) return this.askOnce(names, schema);
+    /* One made at a schema a leader confirmed goes only to a leader that confirms its own: the word of a leader before, or
+       of a view that names no build, is none of the one that leads now (head's rule, 01.12). */
+    if (this.madeAt(made) && !schema?.digest) {
+      return this.sayOnce('unconfirmed', 'The company server in reach has not confirmed its schema: this machine offers what it packed once it does.');
+    }
     if (!this.madeElsewhere(made, schema)) return this.offer(made);
     this.ask(names, schema);
+  }
+
+  /* The schema the updater says it made the upload at: none for an updater of before, null when its answer is not read. */
+  private madeAt(id: string): string | null {
+    try {
+      return readFileSync(join(this.uploads(), `${id}.done`), 'utf8').trim();
+    } catch {
+      return null;
+    }
   }
 
   /* With no upload made, the updater is asked for one, unless it works on one. One it could not make is asked for again
@@ -177,12 +191,8 @@ export class Leaving {
   /* Whether the upload was made at a schema the leader has no more, by what the updater's answer says of it. */
   private madeElsewhere(id: string, schema: LeaderSchema | null): boolean {
     if (!schema?.digest) return false;
-    let said: string;
-    try {
-      said = readFileSync(join(this.uploads(), `${id}.done`), 'utf8').trim();
-    } catch {
-      return false;
-    }
+    const said = this.madeAt(id);
+    if (said === null) return false;
     if (said !== '') return said !== schemaWord(schema);
     return this.unloaded.has(id) && this.remakeOnce(schemaWord(schema));
   }
