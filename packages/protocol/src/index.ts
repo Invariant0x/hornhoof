@@ -411,6 +411,9 @@ const Load = z.object({
   disk: DiskReport.optional().catch(undefined),
   ioPressure: IoPressure.optional().catch(undefined),
   diskTemp: DiskTemp.optional().catch(undefined),
+  /* The machine's hottest disk, in degrees Celsius, against the limit the disk names itself, and whether it is too hot to
+     take new work: from that limit on, until it cooled a few degrees below it. None where no disk names both. */
+  diskHeat: z.object({ celsius: z.number().min(-100).max(300), limit: z.number().min(0).max(300), hot: z.boolean() }).optional().catch(undefined),
 });
 export type NodeLoad = z.infer<typeof Load>;
 export const LOAD_MS = 20_000;

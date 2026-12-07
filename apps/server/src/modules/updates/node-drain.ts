@@ -1,4 +1,4 @@
-import { states } from './drain-state.js';
+import { RESTART_LEASE_MS, states } from './drain-state.js';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MachineDrain, type NodeWait } from '@hornhoof/protocol';
@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { nodes } from '../../db/schema.js';
 import { loggable } from '../../errors.js';
+import { sendWaitingCalls } from '../calls/calls.js';
 import { pumpWaiting } from '../conversation/queue.js';
 import { identityOfKey, keyOf, ownBuiltin, sameNode, type NodeIdentity } from '../nodes/hub.js';
 import { pumpTests } from '../testruns/runs.js';
@@ -23,7 +24,6 @@ type Waiting = Extract<MachineDrain, { state: 'waiting' }>;
 type Found = { work: Awaited<ReturnType<typeof drainWork>>; live: boolean };
 /* An installer that disappeared must not hold a node forever. Restarting gets longer for image/container startup. */
 const REQUEST_LEASE_MS = 2 * 60_000;
-const RESTART_LEASE_MS = 10 * 60_000;
 /* How often the server looks at the nodes that wait. */
 const ROUND_MS = 1000;
 /* How long a node waits for its update before the orchestrator hears of it, once. */
@@ -198,7 +198,7 @@ class NodeDrains {
   }
 
   private wake(): void {
-    void Promise.all([pumpWaiting(this.ctx), pumpTests(this.ctx)]).catch(err => this.ctx.log.error({ error: loggable(err) }, 'Could not resume work after a node stopped waiting for an update.'));
+    void Promise.all([pumpWaiting(this.ctx), pumpTests(this.ctx), sendWaitingCalls(this.ctx)]).catch(err => this.ctx.log.error({ error: loggable(err) }, 'Could not resume work after a node stopped waiting for an update.'));
   }
 }
 

@@ -1,7 +1,7 @@
 import { recordAuthorCheck } from '../tasks/author-check.js';
 import { failOpenJobs, completionValue } from './job-failures.js';
 import { jobsOf } from './jobs.js';
-import { lastBytes, ToolPrivacy, type Limits, type NodeMessage } from '@hornhoof/protocol';
+import { lastBytes, ToolPrivacy, type Boot, type Limits, type NodeMessage } from '@hornhoof/protocol';
 import { hideCredentials } from '@hornhoof/protocol/redaction';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -13,6 +13,7 @@ import { tokenRow } from '../subscriptions/tokens.js';
 import { said } from '../conversation/live.js';
 import { keepLeftInput } from '../conversation/left-input.js';
 import { unheard } from '../conversation/unheard.js';
+import { sendWaitingCalls } from '../calls/calls.js';
 import { clearNodeWords, holdForWords, pump, pumpWaiting, startProgram, wordsSettled } from '../conversation/queue.js';
 import { ceilingRoseOnLoad } from '../conversation/subscription-room.js';
 import { budgetUntil, limitUntil, refusedLimits } from '../conversation/limits.js';
@@ -160,14 +161,16 @@ const statusOf = (msg: { loggedIn: boolean; setupNeeded?: boolean }): NodeStatus
 const waitOf = (msg: Extract<NodeMessage, { type: 'job.done' }>): NodeStatus | null =>
   msg.error === 'not_logged_in' || msg.failure?.kind === 'auth' ? 'needs_login' : msg.failure?.kind === 'setup' ? 'needs_setup' : null;
 
-/* What a node's hello changes in its row: what it runs, whether it is signed in, and what it says of itself when it says it. */
-const helloRow = (msg: Hello, now: Date) => ({
+/* What a node's hello changes in its row: what it runs, whether it is signed in, and what it says of itself when it says it,
+   with since when it runs in a container other than the one it said before. */
+const helloRow = (msg: Hello, now: Date, before: Boot | null) => ({
   version: msg.version,
   lastSeenAt: now,
   status: statusOf(msg),
   ...(msg.publicKey ? { publicKey: msg.publicKey } : {}),
   ...(msg.account !== undefined ? { account: msg.account } : {}),
   ...(msg.boot ? { boot: msg.boot } : {}),
+  ...(msg.boot && before && msg.boot.container !== before.container ? { containerSince: now } : {}),
 });
 
 /* Why the built-in node's turns are gone. A personal node's comes from its row, once the hello is known to be its own. */
@@ -374,7 +377,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
         /* A node set up again has a new key: what was sealed to its old one is of no use, and gets sealed to the new one. */
         if (msg.publicKey && row.node.publicKey && msg.publicKey !== row.node.publicKey) await db.delete(planCredentials).where(eq(planCredentials.nodeId, id.nodeId));
         cut = nodeCut(ctx, id.nodeId, row, msg, now);
-        await db.update(nodes).set(helloRow(msg, now)).where(and(eq(nodes.id, id.nodeId), liveNode));
+        await db.update(nodes).set(helloRow(msg, now, row.node.boot)).where(and(eq(nodes.id, id.nodeId), liveNode));
         await noteWorkFolder(ctx, id.nodeId, msg.workError);
         const plan = row.node.subscriptionId;
         if (plan && msg.models) await db.update(subscriptions).set({ models: await noteNodeModels(ctx, plan, id, msg.models) }).where(eq(subscriptions.id, plan));
@@ -392,6 +395,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       /* The plan's sign-in sealed to this node, or a word to a node that holds it to seal it for this one. */
       if (id.kind === 'node') await pushCredentials(ctx, id.nodeId, msg.loggedIn);
       await pumpWaiting(ctx);
+      await sendWaitingCalls(ctx);
       return;
     }
     case 'status':

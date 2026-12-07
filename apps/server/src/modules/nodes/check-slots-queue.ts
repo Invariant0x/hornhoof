@@ -46,19 +46,22 @@ export class CheckCoordinator {
     this.refresh();
   }
 
+  /* What the node holds is what counts, older than a report's way here: a lease or a place it does not hold any more is
+     freed, so no slot is held and no place stands ahead of others for nobody (#2295). A grant it holds is told again, as
+     one that did not reach it, around a restart, leaves it waiting for a slot the server counts as held. */
   private reconcile(node: string, member: Member, { linkId, sequence, receivedAt, ids }: Report): void {
     const last = member.lastReport;
     if (last && last.linkId === linkId && last.sequence >= sequence) return;
     member.lastReport = { linkId, sequence };
     const held = new Set(ids);
     const cutoff = receivedAt - LOAD_MS;
-    for (const entry of this.entries.values()) {
-      if (entry.node !== node) continue;
-      if (entry.startedAt === null) continue;
-      if (entry.startedAt >= cutoff) continue;
-      if (held.has(entry.request.id)) continue;
-      this.releaseEntry(entry);
-    }
+    for (const entry of this.entries.values()) if (entry.node === node) this.settle(entry, held, cutoff);
+  }
+
+  private settle(entry: Entry, held: ReadonlySet<string>, cutoff: number): void {
+    if (entry.stop.signal.aborted || (entry.startedAt ?? entry.queuedAt) >= cutoff) return;
+    if (!held.has(entry.request.id)) this.releaseEntry(entry);
+    else if (entry.state === 'running' && !entry.retired) this.tell(entry);
   }
 
   acquire(node: string, request: Acquire, cores = 0): void {

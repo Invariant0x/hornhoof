@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { companies, jobs, machines, oneShotCalls, people, subscriptions } from '../src/db/schema.js';
 import { callEnded } from '../src/modules/calls/calls.js';
 import { dispatchJob } from '../src/modules/jobs/dispatch.js';
 import { pickBuiltin } from '../src/modules/nodes/builtin.js';
+import { nodeHeld } from '../src/modules/updates/drain.js';
+import { requestNodeDrain } from '../src/modules/updates/node-drain.js';
 import { setUpCompany, TEST_API_KEY, testApp } from './helpers.js';
 import { company as withTasks } from './test-runs-company.js';
 
@@ -55,8 +60,8 @@ describe('the built-in node an API key goes to', () => {
 /* The same rule wherever a key's job comes from: a one-shot call of a turn that runs on such a machine, the judge of calls
    that ran there, and any job sent to it (#2231). The company's plan is an API key; Anna's desk is another machine, whose
    built-in node is online. */
-async function desk() {
-  const c = await withTasks();
+async function desk(env: NodeJS.ProcessEnv = {}) {
+  const c = await withTasks(env);
   const [acme] = await c.db.select().from(companies);
   const [sub] = await c.db.select().from(subscriptions).where(eq(subscriptions.kind, 'api_key'));
   const [anna] = await c.db.insert(people).values({ companyId: acme!.id, name: 'Anna', email: 'anna@example.com', status: 'active', scopeKind: 'company' }).returning();
@@ -114,5 +119,20 @@ describe('an API key on its way to a machine whose owner came to see less', () =
     expect(c.runs).toHaveLength(1);
     const [judge] = await c.db.select({ job: jobs }).from(oneShotCalls).innerJoin(jobs, eq(jobs.id, oneShotCalls.jobId)).where(eq(oneShotCalls.judge, true));
     expect(judge!.job).toMatchObject({ status: 'failed', tail: expect.stringMatching(/may not hold the plan's API key/) });
+  });
+
+  it('does not keep that judge waiting while the machine waits for an update either, as no update mends it (#2295)', async () => {
+    const c = await desk({ HORNHOOF_CONTROL_DIR: mkdtempSync(join(tmpdir(), 'hh-key-holder-')) });
+    const call = await c.onDesk();
+    await call('start_calls', { brief: 'Review the change.', verdict: true, judge: 'Keep what is real.' });
+    const [ran] = c.runs;
+    await c.sees('listed');
+    await requestNodeDrain(c.app.ctx, { kind: 'builtin', machine: DESK });
+    expect(nodeHeld(c.app.ctx, { kind: 'builtin', machine: DESK })).toBe(true);
+    await c.db.update(jobs).set({ status: 'done', result: 'Fine.\nVERDICT: {"pass": true, "reason": "nothing found"}', finishedAt: new Date() }).where(eq(jobs.id, ran!.jobId));
+    await callEnded(c.app.ctx, ran!.jobId);
+    expect(c.runs).toHaveLength(1);
+    const [judge] = await c.db.select({ job: jobs }).from(oneShotCalls).innerJoin(jobs, eq(jobs.id, oneShotCalls.jobId)).where(eq(oneShotCalls.judge, true));
+    expect(judge!.job).toMatchObject({ status: 'failed', waitsForMachine: null, tail: expect.stringMatching(/may not hold the plan's API key/) });
   });
 });

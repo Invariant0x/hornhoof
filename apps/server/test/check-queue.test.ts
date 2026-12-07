@@ -281,11 +281,37 @@ describe('running check leases reported by a live node', () => {
     expect(holders()).toEqual([a]);
   });
 
+  /* #2295: a grant that did not reach the node, as around a restart, left the slot held while the node still waited for it. */
+  it('tells the node again of a grant it holds, as it may wait for it still', async () => {
+    const { load, sent } = await setup();
+    const grants = () => sent.filter(reply => reply.id === a && reply.state === 'running').length;
+    expect(grants()).toBe(1);
+    vi.setSystemTime(1001 + LOAD_MS);
+    load('one', 1, [a]);
+    expect(grants()).toBe(2);
+    /* A grant newer than the report is not told again. */
+    load('one', 2, [a], 999);
+    expect(grants()).toBe(2);
+  });
+
+  it('frees a place in the queue its node no longer holds, so none waits behind it', async () => {
+    const { queue, load, sent } = await setup();
+    const waiting = () => queue.inspect('two')!.queue.map(entry => entry.request.id);
+    vi.setSystemTime(1001 + LOAD_MS);
+    load('two', 1, [b]);
+    await tick();
+    expect(waiting()).toEqual([b]);
+    load('two', 2, []);
+    await tick();
+    expect(waiting()).toEqual([]);
+    expect(sent).toContainEqual({ type: 'check.state', id: b, state: 'ended', position: 0 });
+  });
+
   it('keeps a reported lease, a lease of another node, and a lease when the old node omits the list', async () => {
     const { queue, machine, load, holders } = await setup();
     vi.setSystemTime(1001 + LOAD_MS);
     load('one', 1, [a]);
-    load('two', 1, []);
+    load('two', 1, [b]);
     queue.node('one', 'host', machine);
     await tick();
     expect(holders()).toEqual([a]);
