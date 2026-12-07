@@ -7,6 +7,7 @@ import { LANGUAGES, LanguageProvider } from '../src/i18n';
 import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
 import { Machines } from '../src/screens/Machines';
+import { machineRows } from '../src/screens/machine-rows';
 import type { BuiltinView, ComputerAccessView, Me } from '../src/types';
 import { accessView, fixedAt, MACHINES, ME, mockApi, SUBS, withKey } from './api-mock';
 import { decl } from './css';
@@ -1354,6 +1355,17 @@ describe('Machines', () => {
     const states = [...within(inTab(card('twin-box'), 'plans')).getByRole('tabpanel').querySelectorAll('.cb-rows .status')].map(state => state.textContent);
     expect(states).toEqual([nodeOff, nodeOff]);
     expect(fact(screen.getByRole('region', { name: { en, ru }[language].machines.pool, busy: false }), { en, ru }[language].machines.poolOnline)).toBe({ en, ru }[language].machines.of(1, 2));
+  });
+
+  /* #2162: a computer with both records off the line was last heard from when the later of them was. */
+  it('takes the later last contact of the two records of one computer (#2162)', () => {
+    const at = (install: string | null, joined: string | null) =>
+      machineRows(twin({ online: false, lastSeenAt: install }, { online: false, lastSeenAt: joined }), null, [], 'Server').find(row => row.hostname === 'twin-box')!.lastSeenAt;
+    expect(at('2026-11-24T19:10:00.000Z', '2026-11-24T19:00:00.000Z')).toBe('2026-11-24T19:10:00.000Z');
+    expect(at('2026-11-24T18:00:00.000Z', '2026-11-24T19:00:00.000Z')).toBe('2026-11-24T19:00:00.000Z');
+    expect(at(null, '2026-11-24T19:00:00.000Z')).toBe('2026-11-24T19:00:00.000Z');
+    expect(at('2026-11-24T19:10:00.000Z', null)).toBe('2026-11-24T19:10:00.000Z');
+    expect(machineRows(twin({ online: true }, { online: false, lastSeenAt: '2026-11-24T19:00:00.000Z' }), null, [], 'Server').find(row => row.hostname === 'twin-box')).toMatchObject({ online: true, lastSeenAt: null });
   });
 
   /* #2162: without the server's proof, or with a proof that names a machine not on the list, the records stay two rows. */

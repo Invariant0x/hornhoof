@@ -452,7 +452,6 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     const unserved = me.scopeKind === 'company' ? await departmentsWithoutMachine(db, me.companyId, await keeping()) : [];
     /* A server install and the machine joined from its computer, which the list shows as one machine (#2162). */
     const paired = sameComputers(rows, machineId => computerTold(ctx, machineId));
-    const pairedWith = (machineId: string) => (paired.has(machineId) ? { sameComputer: paired.get(machineId)! } : {});
     const copyNamesOf = (copies: { agent: string }[] | undefined) => {
       const entries = (copies ?? []).flatMap(c => (knownCopyAgents.has(c.agent) ? [[c.agent, knownCopyAgents.get(c.agent)!] as const] : []));
       return entries.length ? { copyNames: Object.fromEntries(entries) } : {};
@@ -494,7 +493,8 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           owner: { id: m.ownerId, name: m.ownerName },
           /* The machine the company was installed on, while the server runs on another: no computer someone joined. */
           serverInstall: isServerInstall(m.machineKey),
-          ...pairedWith(m.id),
+          /* Left out of the answer where it names none. */
+          sameComputer: paired.get(m.id),
           ...state,
           turns: turnsOn({ kind: 'node' }, m.id),
           ...diskUseOf(state.load, me.companyId, disksOf(hub, on(m.id))),

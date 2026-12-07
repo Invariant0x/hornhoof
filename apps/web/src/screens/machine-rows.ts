@@ -77,8 +77,8 @@ function joinedMachineRow(machine: MachineView, builtin: BuiltinView | null, key
   };
 }
 
-/* The later of two times a record was last heard from; none while either is online now. */
-const later = (a: string | null, b: string | null): string | null => (a === null || b === null ? null : a > b ? a : b);
+/* The later of two times a record was last heard from, the one there is where the other has none. */
+const later = (a: string | null, b: string | null): string | null => (a === null ? b : b === null || a > b ? a : b);
 
 /* A server install the server proved on the computer of a machine on the list, by that machine's id (#2162). */
 function installsByMachine(machines: MachineView[]): Map<string, MachineView> {
@@ -103,15 +103,17 @@ function apartFromInstalls(machines: MachineView[], installs: Map<string, Machin
   return machines.filter(m => !folded.has(m.id));
 }
 
+/* The card of a machine on the list, with the server install on its computer when there is one. */
+function listedRow(machine: MachineView, builtin: BuiltinView | null, keys: MachineView['plans'], install: MachineView | undefined): MachineRow {
+  const row = joinedMachineRow(machine, builtin, keys);
+  return install ? withInstall(row, install) : row;
+}
+
 export function machineRows(machines: MachineView[], builtin: BuiltinView | null, subs: SubView[], builtinName: string): MachineRow[] {
   const host = builtin?.machine?.id;
   const keys = subs.filter(s => s.kind === 'api_key').map(s => ({ id: s.id, provider: s.provider, status: s.status === 'needs_login' ? 'needs_login' as const : 'ready' as const, online: s.online }));
   const installs = installsByMachine(machines);
-  const rows = apartFromInstalls(machines, installs).map(m => {
-    const row = joinedMachineRow(m, m.id === host ? builtin : null, keys);
-    const install = installs.get(m.id);
-    return install ? withInstall(row, install) : row;
-  });
+  const rows = apartFromInstalls(machines, installs).map(m => listedRow(m, m.id === host ? builtin : null, keys, installs.get(m.id)));
   if (!builtin || machines.some(m => m.id === host)) return rows;
   return [...rows, { id: 'builtin', dataId: 'builtin', both: false, hostname: builtinName, source: null, server: true, openAt: builtin.webPort ?? null, refusedBy: builtin.refusedBy ?? [], access: builtin.access ?? null, owner: null, lendsTests: null, os: 'linux', arch: '', online: builtin.online, lastSeenAt: null, plans: keys, load: builtin.load, turns: turnsOf(builtin), ...(builtin.copyNames ? { copyNames: builtin.copyNames } : {}), ...machineDiskFields(builtin, null), replicas: builtin.replicas, running: builtin.running, programs: builtin.programs, browserError: builtin.browserError || null, checkError: builtin.checkError || null, drain: builtin.drain ?? null, fileStore: builtin.fileStore ?? null, silentSince: builtin.silentSince }];
 }

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { companies, machines, nodes, people } from '../src/db/schema.js';
 import { computerTold, sameComputers } from '../src/modules/network/server-machine.js';
@@ -14,10 +14,12 @@ import { as, setUpCompany, testApp } from './helpers.js';
 const TWIN_KEY = 'twin-0001-key-00000000000000000';
 const OTHER_KEY = 'other-0002-key-0000000000000000';
 const INSTALL_KEY = `server:${'5a'.repeat(16)}`;
+/* The server that leads runs on another computer, under an id of its own: its own server row is the one it hides. */
+const LEADER_ID = 'c3'.repeat(16);
 const keeperOf = (machine: string) => ({ remoteAddress: '127.0.0.1', headers: { [VIA]: machine, 'x-hornhoof-keeper': '1' } });
 
 async function oneCompany() {
-  const { app, db } = await testApp();
+  const { app, db } = await testApp({ HORNHOOF_MACHINE_ID: LEADER_ID });
   const ceo = await setUpCompany(app);
   const [company] = await db.select().from(companies);
   const [owner] = await db.select().from(people);
@@ -50,7 +52,8 @@ describe('a server install and the machine joined from its computer (#2162)', ()
   it("names the machine joined from the computer the install's keeper reports, and keeps both records as they are", async () => {
     const c = await twoRecords();
     const nodeBefore = await c.db.insert(nodes).values({ companyId: c.company.id, machineId: c.joined.id, status: 'ready', version: '0.46.4' }).returning();
-    const rowsBefore = await c.db.select().from(machines);
+    const twins = () => c.db.select().from(machines).where(inArray(machines.id, [c.install.id, c.joined.id]));
+    const rowsBefore = await twins();
     /* A keeper of a build before reports nothing of its computer: two machines, neither names the other. */
     await c.report(c.install.id, { uptimeS: 5 });
     expect(await c.pairOf(c.install.id)).toBeNull();
@@ -64,7 +67,7 @@ describe('a server install and the machine joined from its computer (#2162)', ()
     expect(await c.pairOf(c.install.id)).toBe(c.joined.id);
     /* The records keep their keys, roles, places in the network, owners and nodes; the database holds no word of it. */
     const keep = (rows: (typeof machines.$inferSelect)[]) => rows.map(r => [r.id, r.machineKey, r.role, r.networkId, r.personId, r.companyId, r.revokedAt]).sort();
-    expect(keep(await c.db.select().from(machines))).toEqual(keep(rowsBefore));
+    expect(keep(await twins())).toEqual(keep(rowsBefore));
     expect(await c.db.select().from(nodes).where(eq(nodes.machineId, c.joined.id))).toEqual(nodeBefore);
     /* Taken back to a build before, the keeper says nothing of it again, and the two are two again. */
     await c.report(c.install.id, { uptimeS: 20 });
@@ -109,10 +112,11 @@ describe('a server install and the machine joined from its computer (#2162)', ()
     const c = await twoRecords();
     const [other] = await c.db.insert(companies).values({ name: 'Other', singleton: false }).returning();
     const [stranger] = await c.db.insert(people).values({ companyId: other!.id, name: 'Stranger', email: 'x@other.test', scopeKind: 'company', status: 'active' }).returning();
-    await c.db.insert(machines).values({ companyId: other!.id, personId: stranger!.id, machineKey: OTHER_KEY, hostname: 'twin-box', os: 'linux', arch: 'x86_64', kind: 'computer', networkId: hostIdOf(OTHER_KEY), role: 'worker' });
+    const [theirs] = await c.db.insert(machines).values({ companyId: other!.id, personId: stranger!.id, machineKey: OTHER_KEY, hostname: 'twin-box', os: 'linux', arch: 'x86_64', kind: 'computer', networkId: hostIdOf(OTHER_KEY), role: 'worker' }).returning();
     await c.report(c.install.id, { hostId: hostIdOf(OTHER_KEY) });
     const listed = await c.listed();
-    expect(listed.map(m => m.id).sort()).toEqual([c.install.id, c.joined.id].sort());
+    expect(listed.map(m => m.id)).toEqual(expect.arrayContaining([c.install.id, c.joined.id]));
+    expect(listed.map(m => m.id)).not.toContain(theirs!.id);
     expect(listed.find(m => m.id === c.install.id)).not.toHaveProperty('sameComputer');
   });
 
