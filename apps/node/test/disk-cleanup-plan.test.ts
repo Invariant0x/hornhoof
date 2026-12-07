@@ -97,17 +97,19 @@ describe('the plan of a cleaning: what may go, and what it is expected to free',
     expect(result.skips.map(s => s.reason)).toEqual(['restore_point']);
   });
 
-  it('takes each kind once it is older than its own term', () => {
+  it('takes each kind once its term is up, including at the exact boundary', () => {
     const at = (days: number) => NOW - days * DAY;
     const cache = object({ kind: 'cache', changedAt: at(8) });
+    const exactCache = object({ kind: 'cache', changedAt: at(7) });
+    const justUnderCache = object({ kind: 'cache', changedAt: at(7) + 1 });
     const freshCache = object({ kind: 'cache', changedAt: at(6) });
     const copy = object({ kind: 'temporaryCopy', changedAt: at(2) });
     const log = object({ kind: 'log', changedAt: at(8) });
     const oldLog = object({ kind: 'log', changedAt: at(15) });
     const artifact = object({ kind: 'artifact', changedAt: at(6) });
-    const result = plan([cache, freshCache, copy, log, oldLog, artifact]);
-    expect(result.take.map(t => t.id)).toEqual([cache.id, copy.id, oldLog.id]);
-    expect(reasons(result)).toEqual({ [freshCache.id]: 'not_due', [log.id]: 'not_due', [artifact.id]: 'not_due' });
+    const result = plan([cache, exactCache, justUnderCache, freshCache, copy, log, oldLog, artifact]);
+    expect(result.take.map(t => t.id)).toEqual([cache.id, exactCache.id, copy.id, oldLog.id]);
+    expect(reasons(result)).toEqual({ [justUnderCache.id]: 'not_due', [freshCache.id]: 'not_due', [log.id]: 'not_due', [artifact.id]: 'not_due' });
   });
 
   it("rotates an owner's backups: the newest stay whatever their age, older ones go once past their term", () => {
