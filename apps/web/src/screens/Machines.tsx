@@ -27,6 +27,7 @@ import { ProgramVersions } from '../ui/ProgramVersions';
 import { TickBox } from '../ui/TickBox';
 import { DrainLine, DrainMark } from '../ui/MachineDrain';
 import { diskGigabytes, DiskParts, gigabytes, LowDisk, type FolderRow } from '../ui/MachineDisk';
+import { diskAdmissionTrouble, hasMachineDiskReport, MachineDiskResources } from '../ui/MachineDiskResources';
 import { LimitSummary } from '../ui/PlanLimits';
 import { RouteUnavailable, unavailableFailure, type CardRoute } from './RouteUnavailable';
 import { addablePlans, machinePool, machineRows, type MachineRow } from './machine-rows';
@@ -51,10 +52,11 @@ const folderRows = (t: Messages, row: MachineRow, subs: SubView[]): FolderRow[] 
     return { plan: sub ? [subName(t, sub), sub.tier].filter(Boolean).join(' ') : provider ? PROVIDER_NAMES[provider] : null, bytes };
   });
 
-/* The machine's disk by part, while it is on the line and its nodes say it. */
+/* The machine's disk by part, while it is on the line and its nodes say it, for a node with no machine-wide report: where
+   that report comes, its section below holds the one figure of Hornhoof's use (#2375). */
 function MachineDisk({ row, subs }: { row: MachineRow; subs: SubView[] }) {
   const t = useT();
-  const disk = row.online ? row.load?.disk : undefined;
+  const disk = row.online && !hasMachineDiskReport(row) ? row.load?.disk : undefined;
   return disk ? <DiskParts disk={disk} replicas={row.replicas ?? null} folders={folderRows(t, row, subs)} copyNames={row.copyNames} /> : null;
 }
 
@@ -258,7 +260,7 @@ function resourceWarnings(t: Messages, language: Language, row: MachineRow, load
 
 /* The Resources tab: what the machine reads of itself now, with its turns against its ceiling, beside its disk by part;
    while it is offline, or has not said, the empty block. What is wrong stands under the readings. */
-function ResourcesPanel({ row, subs }: { row: MachineRow; subs: SubView[] }) {
+function ResourcesPanel({ row, subs, me, refresh }: { row: MachineRow; subs: SubView[]; me: Me; refresh: () => Promise<void> }) {
   const t = useT();
   const { language } = useLanguage();
   const load = row.online ? row.load : null;
@@ -267,11 +269,15 @@ function ResourcesPanel({ row, subs }: { row: MachineRow; subs: SubView[] }) {
   if (!load) return <>
     <EmptyBlock title={t.cards.notKnown} hint={row.online ? undefined : t.cards.notKnownHint} />
     {(warnings.length > 0 || builtin) && <Blocks><Block wide title={t.cards.now}>{builtin}{warnings}</Block></Blocks>}
+    <MachineDiskResources row={row} me={me} refresh={refresh} />
   </>;
-  return <Blocks>
-    <Block title={t.cards.now}><Rows rows={[...nowRows(t, language, load), ...turnRows(t, language, row)]} />{builtin}{warnings}</Block>
-    <MachineDisk row={row} subs={subs} />
-  </Blocks>;
+  return <>
+    <Blocks>
+      <Block title={t.cards.now}><Rows rows={[...nowRows(t, language, load), ...turnRows(t, language, row)]} />{builtin}{warnings}</Block>
+      <MachineDisk row={row} subs={subs} />
+    </Blocks>
+    <MachineDiskResources row={row} me={me} refresh={refresh} />
+  </>;
 }
 
 /* The Employees tab: those whose program runs on the machine and the parts of runs it takes, also while it is offline, as
@@ -1056,12 +1062,13 @@ function CopiesLine({ copies }: { copies: CopiesView }) {
 /* What is wrong with the machine's nodes themselves: one not back from an update, their browser, or their checks. */
 const nodeTrouble = (row: MachineRow) => Boolean(row.notBack || row.browserError || row.checkError);
 
+const diskTrouble = (row: MachineRow) => Boolean((row.online && row.load?.disk?.low) || diskAdmissionTrouble(row));
+
 /* Whether Resources has something to say: a low disk, a node's trouble, short memory or a node the network refused. */
 const turnOrMemoryTrouble = (row: MachineRow): boolean => Boolean(onlineThrottle(row) || row.load?.memoryShort);
 
 function resourceTrouble(row: MachineRow): boolean {
-  const disk = row.online ? row.load?.disk : undefined;
-  return Boolean(disk?.low || nodeTrouble(row) || turnOrMemoryTrouble(row) || row.refusedBy.length > 0);
+  return Boolean(diskTrouble(row) || nodeTrouble(row) || turnOrMemoryTrouble(row) || row.refusedBy.length > 0);
 }
 
 /* Where a card's problems are said in words, so the tab that holds them carries a mark as the head carries a badge: the
@@ -1114,7 +1121,7 @@ function MachineDetails({ row, subs, me, now, order, controls }: DetailsProps) {
   const open = tabs.some(tab => tab.key === wanted) ? wanted : 'people';
   const panels: Record<MachineTab, () => ReactNode> = {
     people: () => <EmployeesPanel row={row} me={me} />,
-    resources: () => <ResourcesPanel row={row} subs={subs} />,
+    resources: () => <ResourcesPanel row={row} subs={subs} me={me} refresh={controls.refresh} />,
     plans: () => <PlansPanel row={row} subs={subs} addable={addable} busy={busy} personId={me.person.id} controls={controls} />,
     settings: () => (
       <Blocks>
