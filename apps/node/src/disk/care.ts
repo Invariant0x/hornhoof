@@ -68,15 +68,17 @@ type Options = {
   firstMs?: number;
   /* The machine's temporary folder, where the test helpers leave what a killed run did not remove. */
   tmp?: string;
+  /* Where the machine's processes are read, which hold the folders in it: /proc. */
+  proc?: string;
   /* The time, and how long after a pass a refused check may ask for another. */
   now?: () => number;
   settleMs?: number;
 };
 
 /* The folders of the users that run checks here, and of the node itself, are the ones it takes from the temporary folder. */
-function leftovers(tmp: string | undefined, user: JobUser | null, checking: () => boolean) {
+function leftovers(tmp: string | undefined, user: JobUser | null, checking: () => boolean, proc: string | undefined) {
   const owners = [process.getuid?.(), user?.uid].filter((uid): uid is number => uid !== undefined);
-  return testLeftovers({ tmp: tmp ?? tmpdir(), owners, checking });
+  return testLeftovers({ tmp: tmp ?? tmpdir(), owners, checking, proc });
 }
 
 /* The passes of a care, one at a time: a full pass, which a node makes every ten minutes, and a quick look, which a refused
@@ -138,7 +140,7 @@ function idleFolders(turns: AgentTurns, env: NodeJS.ProcessEnv, busy: Options['b
    turns go on. A check that meets a refusal first asks for a quick look: what the test helpers left in the temporary folder
    goes if nothing holds it, the disk is read again, and the check is refused only if it is still short. The open tasks a turn
    named stay in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
-export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, tmp, now, settleMs }: Options) {
+export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, tmp, proc, now, settleMs }: Options) {
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -159,7 +161,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     disk,
     settings: diskSettings(env),
     cleaners: [
-      checkTemp(dir, checking, leftovers(tmp, owner.user, checking)),
+      checkTemp(dir, checking, leftovers(tmp, owner.user, checking, proc)),
       workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
       recordings(dir),
     ],
