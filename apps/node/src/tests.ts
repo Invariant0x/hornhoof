@@ -11,7 +11,7 @@ import { redact } from './redact.js';
 import { chown as fsChown, copyFile as fsCopyFile, mkdir as fsMkdir, mkdtemp as fsMkdtemp, readFile as fsReadFile, rmdir as fsRmdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
 import type { AgentFs } from './agent-fs.js';
 import { privateCacheRoot, pruneCache, readReady, restoreCache, type CacheContext, type CacheEntry } from './test-cache.js';
-import { EnvironmentFailure, MANIFEST, buildSharedTestInvocation, buildTestInvocation, sharedVitestCommand, harnessPlatform, harnessVersion, openEnvironment, prepareDependencies, prepareEnvironment, preparationInputDigest, readTestEnvironment, safeCheckoutPath, setupEnv, type BuilderSetup, type PreparationBuilder, type PreparationContext, type PreparedDependencies, type SharedMember } from './test-environment.js';
+import { EnvironmentFailure, TestPartUser, MANIFEST, buildSharedTestInvocation, buildTestInvocation, sharedVitestCommand, harnessPlatform, harnessVersion, openEnvironment, prepareDependencies, prepareEnvironment, preparationInputDigest, readTestEnvironment, safeCheckoutPath, setupEnv, type BuilderSetup, type PreparationBuilder, type PreparationContext, type PreparedDependencies, type SharedMember } from './test-environment.js';
 import { harnessShare, type HarnessRemote } from './test-harness.js';
 import { checkoutCommit } from './test-mirror.js';
 import { machineLoad } from './load.js';
@@ -19,6 +19,8 @@ import { namedWorkers, partShare, vitestWorkers } from './vitest-workers.js';
 import { collectKept, parseFailedTests, parseFileReport, parseMutationReport, readJobFile, REPORT_BYTES, restoreKept, type FailedTest } from './test-report.js';
 import { gitEnv } from './workspace.js';
 import { currentCheckLease } from './check-queue.js';
+import { removeAs } from './disk/leftovers.js';
+import { removeRuns, type RunsOptions } from './disk/runs.js';
 import { deadlineSignal, deadlineTimer } from './test-context.js';
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
@@ -241,14 +243,41 @@ function remove(path: string): void {
 const partsFolder = (dir: string) => join(dir, 'runs');
 
 /* Nothing runs yet when a node starts, and older nodes ran their parts in tests/. A part or a harness sync sent again gets a new
-   id and a part's log never lived in its folder, so what a restart left is of no use, and the next product's builder could read it. */
-export function removeOldParts(dir: string, log: (line: string) => void): void {
+   id and a part's log never lived in its folder, so what a restart left is of no use, and the next product's builder could read it.
+   A program of the user of checks may have outlived the node, so what that user owns goes with its rights alone, once no
+   program of theirs runs (#2420); what stays, and why, the log says. It never fails, as the parts wait for it. */
+export async function removeOldParts(dir: string, log: (line: string) => void, options: RunsOptions = {}): Promise<void> {
+  const stays: string[] = [];
   try {
-    remove(join(dir, 'tests'));
-    remove(partsFolder(dir));
+    for (const folder of [join(dir, 'tests'), partsFolder(dir)]) stays.push(...await removeRuns(folder, { remove: removeAs, ...options }));
   } catch (err) {
-    log(`The old folder of test runs could not be removed: ${err instanceof Error ? err.message : String(err)}`);
+    stays.push(err instanceof Error ? err.message : String(err));
   }
+  if (stays.length) log(`The old folder of test runs could not be removed: ${stays.join('; ')}`);
+}
+
+/* The user of checks takes a part, a harness sync and an author check one at a time, and the first once what a restart left
+   in their folders has gone: the node connects and its agents take turns meanwhile, however long that takes. */
+export class PartsAfterStart extends TestPartUser {
+  constructor(private readonly removal: Promise<void>) {
+    super();
+  }
+
+  override async run<T>(signal: AbortSignal | undefined, run: () => Promise<T>, waiting: (position: number) => void): Promise<T> {
+    await untilStopped(this.removal, signal);
+    return super.run(signal, run, waiting);
+  }
+}
+
+/* A wait that a stop ends at once, with the stop's reason. */
+function untilStopped(wait: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return wait;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    void wait.then(() => { signal.removeEventListener('abort', stop); resolve(); });
+  });
 }
 
 const within = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
