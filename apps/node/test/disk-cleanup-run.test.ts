@@ -367,13 +367,30 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     symlinkSync(join(outside, 'precious.bin'), join(a, 'link.bin'));
     const entries = [entry('a', 'through/precious.bin'), entry('a', '../outside'), entry('a', `${CLEANUP_FOLDER}/x`), entry('a', 'link.bin')];
     const plan = await planned(areas, entries);
-    expect(reasons(plan.skips)).toEqual({ 'a/through/precious.bin': 'no_right', 'a/../outside': 'no_right', [`a/${CLEANUP_FOLDER}/x`]: 'no_right', 'a/link.bin': 'not_due' });
+    /* A link that leads out of the area stays with its reason, as the object it is (#2393). */
+    expect(reasons(plan.skips)).toEqual({ 'a/through/precious.bin': 'no_right', 'a/../outside': 'no_right', [`a/${CLEANUP_FOLDER}/x`]: 'no_right', 'a/link.bin': 'no_right' });
     expect(plan.take.map(t => t.id)).toEqual([]);
-    const linkObject = (await lookAt(areas, [entry('a', 'link.bin')], quiet))[0]!;
-    expect(linkObject.blocks).toHaveLength(1);
-    await run(planCleanup([{ ...linkObject, changedAt: 0 }], { now: Date.now(), areas: new Set(['a']) }), areas, entries);
-    expect(existsSync(join(a, 'link.bin'))).toBe(false);
+    const forced: CleanupPlan = { at: new Date().toISOString(), expectedBytes: 0, take: [{ id: 'a/link.bin', area: 'a', kind: 'cache', owner: 'company-a', bytes: 0, fingerprint: '' }], skips: [] };
+    await run(forced, areas, entries);
+    expect(lstatSync(join(a, 'link.bin')).isSymbolicLink()).toBe(true);
     expect(readFileSync(join(outside, 'precious.bin')).length).toBe(8 * KIB);
+  });
+
+  it('leaves a cache that is a link out of its area where it is, at the plan and at the cleaning, and what it points to (#2393)', async () => {
+    const { top, areas, a } = machine();
+    const outside = join(top, 'outside');
+    fill(join(outside, 'keep.bin'), 8 * KIB);
+    mkdirSync(join(a, 'cache'));
+    symlinkSync(outside, join(a, 'cache', 'dependencies'));
+    symlinkSync(join(top, 'nowhere'), join(a, 'cache', 'dangling'));
+    const entries = [entry('a', 'cache/dependencies'), entry('a', 'cache/dangling')];
+    const plan = await planned(areas, entries);
+    expect(reasons(plan.skips)).toEqual({ 'a/cache/dependencies': 'no_right', 'a/cache/dangling': 'no_right' });
+    const old: CleanupPlan = { at: new Date().toISOString(), expectedBytes: 0, take: entries.map(e => ({ id: `a/${e.path}`, area: 'a', kind: 'cache', owner: 'company-a', bytes: 0, fingerprint: '' })), skips: [] };
+    const result = await run(old, areas, entries);
+    expect(reasons(result.skips)).toEqual({ 'a/cache/dependencies': 'no_right', 'a/cache/dangling': 'no_right' });
+    expect(lstatSync(join(a, 'cache', 'dependencies')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outside, 'keep.bin')).length).toBe(8 * KIB);
   });
 
   it('keeps an object a job works in, and one whose files belong to another user', async () => {

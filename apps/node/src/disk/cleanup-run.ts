@@ -191,18 +191,23 @@ async function steady(real: string): Promise<boolean> {
 }
 
 /* Where an entry's object is: its area and real path, and whether no one but the node can change the folders on its way;
-   no_right where its path leads out of its area, or gone. */
+   no_right where its path leads out of its area, or the object is a link that does, or leads nowhere (#2393), or gone. */
 async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place; real: string; steady: boolean } | 'no_right' | 'gone'> {
   const place = look.areas.get(entry.area);
   const real = place && plainPath(entry.path) ? await placeOf(place, entry.path) : null;
   if (!place || !real) return 'no_right';
   if (real === 'gone') return real;
-  const there = await lstat(real).then(
-    () => true,
-    (err: unknown) => code(err) !== 'ENOENT',
-  );
-  return there ? { place, real, steady: await steady(dirname(real)) } : 'gone';
+  const st = await lstat(real).catch((err: unknown) => (code(err) === 'ENOENT' ? null : 'unread'));
+  if (!st) return 'gone';
+  if (st !== 'unread' && st.isSymbolicLink() && !(await leadsWithin(real, place))) return 'no_right';
+  return { place, real, steady: await steady(dirname(real)) };
 }
+
+/* Whether a link leads to a place inside its area. */
+const leadsWithin = async (link: string, place: Place): Promise<boolean> => {
+  const target = await realpath(link).catch(() => null);
+  return target !== null && within(target, place.real);
+};
 
 /* Whether an object holds another area, or lies in one nested deeper than its own or in the same folder by another path. */
 function inOtherArea(real: string, own: Place, look: Look): boolean {
