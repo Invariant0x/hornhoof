@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { MAX_RUN_FILES, RUN_FILE_BYTES, TEST_LOG_BYTES, type ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { clearShared, partFiles, partFolders, putOutputs, removeOldParts, runTests, type PartFiles } from '../src/tests.js';
+import type { Remover } from '../src/disk/leftovers.js';
+import { clearShared, partFiles, partFolders, PartsAfterStart, putOutputs, removeOldParts, runTests, type PartFiles } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 import { listenIn } from '../../../test-support/ports.mjs';
 
@@ -368,7 +370,7 @@ describe('a part pinned to one commit', () => {
 });
 
 describe('the folders a restart left parts in', () => {
-  it('go with what parts left there, read-only folders too, and nothing else goes', () => {
+  it('go with what parts left there, read-only folders too, and nothing else goes', async () => {
     const dir = nodeDir();
     const left = join(dir, 'tests', 'part-0', 'repo');
     mkdirSync(left, { recursive: true });
@@ -376,36 +378,109 @@ describe('the folders a restart left parts in', () => {
     chmodSync(left, 0o555);
     mkdirSync(join(dir, 'cache', 'dependencies'), { recursive: true });
     const lines: string[] = [];
-    removeOldParts(dir, line => lines.push(line));
+    await removeOldParts(dir, line => lines.push(line));
     expect(readdirSync(dir)).toEqual(['cache']);
     expect(readdirSync(join(dir, 'cache'))).toEqual(['dependencies']);
     expect(lines).toEqual([]);
   });
 
-  it('take a part and a harness sync a restart stopped, as neither comes back to its folder', () => {
+  it('take a part and a harness sync a restart stopped, as neither comes back to its folder', async () => {
     const dir = nodeDir();
     const part = join(dir, 'runs', 'part-1', 'builders', 'unit-1');
     mkdirSync(part, { recursive: true });
     chmodSync(part, 0o555);
     mkdirSync(join(dir, 'runs', 'harness-request-1', 'repo'), { recursive: true });
     const lines: string[] = [];
-    removeOldParts(dir, line => lines.push(line));
+    await removeOldParts(dir, line => lines.push(line));
     expect(readdirSync(dir)).toEqual([]);
     expect(lines).toEqual([]);
   });
 
-  it('is no trouble on a node that never had it', () => {
+  it('is no trouble on a node that never had it', async () => {
     const lines: string[] = [];
-    removeOldParts(nodeDir(), line => lines.push(line));
+    await removeOldParts(nodeDir(), line => lines.push(line));
     expect(lines).toEqual([]);
   });
 
-  it('is said, not thrown, when it cannot go', () => {
+  it('is said, not thrown, when it cannot go', async () => {
     const file = join(nodeDir(), 'file');
     writeFileSync(file, '');
     const lines: string[] = [];
-    removeOldParts(file, line => lines.push(line));
+    await removeOldParts(file, line => lines.push(line));
     expect(lines).toEqual([expect.stringMatching(/^The old folder of test runs could not be removed: .+/)]);
+  });
+
+  it("take what the user of checks left with that user's rights alone, and keep it while a program of theirs runs, saying why", async () => {
+    const dir = nodeDir(), proc = nodeDir();
+    const repo = join(dir, 'runs', 'part-1', 'repo');
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(join(repo, 'file'), 'left\n');
+    mkdirSync(join(proc, '77'));
+    writeFileSync(join(proc, '77', 'status'), 'Name:\tvitest\nState:\tS (sleeping)\nUid:\t4242\t4242\t4242\t4242\n');
+    /* A test runs as one user: the clone is the user of checks' as the node is told when it looks at it. */
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return path === repo ? Object.assign(Object.create(seen) as Stats, { uid: 4242, gid: 4242 }) : seen;
+    };
+    const removals: string[] = [];
+    const remove: Remover = async (path, as) => {
+      removals.push(`${path} as ${as.uid}`);
+      rmSync(path, { recursive: true, force: true });
+      return true;
+    };
+    const lines: string[] = [];
+    await removeOldParts(dir, line => lines.push(line), { proc, look, remove });
+    expect(existsSync(join(repo, 'file'))).toBe(true);
+    expect(removals).toEqual([]);
+    expect(lines).toEqual([`The old folder of test runs could not be removed: ${repo} stays: a program of user 4242 still runs`]);
+    rmSync(join(proc, '77'), { recursive: true });
+    await removeOldParts(dir, line => lines.push(line), { proc, look, remove });
+    expect(removals).toEqual([`${repo} as 4242`]);
+    expect(readdirSync(dir)).toEqual([]);
+    expect(lines).toHaveLength(1);
+  });
+
+  it("open what the user of checks made read-only, as Go makes its cache of modules, and take it with that user's rights", async () => {
+    const dir = nodeDir(), proc = nodeDir();
+    const runs = join(dir, 'runs'), part = join(runs, 'part-1'), mod = join(part, 'home', 'go', 'pkg', 'mod');
+    mkdirSync(join(mod, 'm@v1'), { recursive: true });
+    writeFileSync(join(mod, 'm@v1', 'go.mod'), 'module m\n');
+    chmodSync(join(mod, 'm@v1'), 0o555);
+    chmodSync(mod, 0o555);
+    onTestFinished(() => { if (existsSync(part)) execFileSync('chmod', ['-R', 'u+rwX', part]); });
+    /* A test runs as one user, the owner of the home: the node is told it runs as another, whose folders of runs and of the
+       part are those it finds, so the home goes with the rights of the user of checks, which are the test's own. */
+    const node = { uid: 4242, gid: 4242 };
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return [runs, part].includes(path) ? Object.assign(Object.create(seen) as Stats, node) : seen;
+    };
+    const lines: string[] = [];
+    await removeOldParts(dir, line => lines.push(line), { node, proc, look });
+    expect(lines).toEqual([]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('let the node go on at once, while its first part, harness sync or author check waits until they have gone', async () => {
+    let gone!: () => void;
+    const removal = new Promise<void>(resolve => { gone = resolve; });
+    const parts = new PartsAfterStart(removal);
+    const ran: string[] = [];
+    const part = parts.run(undefined, async () => { ran.push('part'); return 'done'; }, () => {});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(ran).toEqual([]);
+    gone();
+    await expect(part).resolves.toBe('done');
+    expect(ran).toEqual(['part']);
+  });
+
+  it('end the wait of a part that is stopped meanwhile at once, and it never runs', async () => {
+    const parts = new PartsAfterStart(new Promise<void>(() => {}));
+    const stop = new AbortController(), ran: string[] = [];
+    const part = parts.run(stop.signal, async () => { ran.push('part'); }, () => {});
+    stop.abort(new Error('called off'));
+    await expect(part).rejects.toThrow('called off');
+    expect(ran).toEqual([]);
   });
 });
 
@@ -420,6 +495,28 @@ describe('a part of other work on a node', () => {
     expect(done).toMatchObject({ ok: false, exitCode: null, error: 'clone_failed', commit: null });
     expect(done.log).toContain('Name the branch to clone.');
     expect(done.log).not.toContain('ran-the-command');
+  });
+
+  it("goes at its end with the rights of the user who worked in it, whose folders the node never walks itself (#2420)", async () => {
+    const dir = nodeDir(), proc = nodeDir();
+    const me = { uid: process.getuid!(), gid: process.getgid!() };
+    const root = join(dir, 'runs', 'part-1');
+    /* A test runs as one user: the folders its part works in are another user's, as the node is told when it looks. A program
+       of that user that slipped past the stop could swap a folder in them for a link while the node walked them. */
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return dirname(path) === root ? Object.assign(Object.create(seen) as Stats, { uid: 4242, gid: 4242 }) : seen;
+    };
+    const removals: string[] = [];
+    const remove: Remover = async (path, as) => {
+      removals.push(`${relative(root, path)} as ${as.uid}`);
+      rmSync(path, { recursive: true, force: true });
+      return true;
+    };
+    const done = await runTests(work({ command: 'mkdir -p "$HOME/deep/er" && touch "$HOME/deep/er/made"' }), { dir, user: me, hidden: [], proc, runs: { look, remove } });
+    expect(done).toMatchObject({ ok: true });
+    expect(removals.sort()).toEqual(['home as 4242', 'out as 4242', 'tmp as 4242', 'work as 4242']);
+    expect(readdirSync(join(dir, 'runs'))).toEqual([]);
   });
 
   it('runs in runs/<part> of the data folder, beside a clone too, with its folders there', async () => {
