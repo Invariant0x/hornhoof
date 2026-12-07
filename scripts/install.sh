@@ -874,10 +874,30 @@ sign_in_help() {
   say "$RULE"
 }
 
+# Whether TTY is a terminal a person types in, which docker exec -it needs for the program's own sign-in: a run under
+# systemd-run and the like has /dev/null there (#2421). A computer without the tty command signs in as before.
+terminal_here() {
+  command -v tty > /dev/null 2>&1 || return 0
+  { tty -s < "$TTY"; } > /dev/null 2>&1
+}
+
+# no_terminal_sign_in <name> <provider>: the one line that says how to sign in on a node where no terminal runs this command.
+no_terminal_sign_in() {
+  if signs_in_hornhoof "$2"; then
+    say "The sign-in on $1 did not start, because this command runs without a terminal. Sign in once in Hornhoof under Subscriptions, or run the install command again in a terminal, without --join."
+  else
+    say "The sign-in or first setup on $1 did not start, because this command runs without a terminal. Run the install command again in a terminal, without --join."
+  fi
+}
+
 login_node() {
   local name=$1 provider watcher
   provider=${name#hornhoof-}
   provider=${provider%-*}
+  if ! terminal_here; then
+    no_terminal_sign_in "$name" "$provider"
+    return 0
+  fi
   sign_in_help "$name" "$provider"
   "${DOCKER[@]}" exec "$name" rm -f /data/login-url > /dev/null 2>&1 || true
   watch_link "$name" &
