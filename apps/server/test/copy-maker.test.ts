@@ -20,7 +20,7 @@ type Sub = { enabled: boolean; slot: string | null; rels: string[]; oid?: number
 /* handed: its time as the leader ended in a handover. passfile: the file the replica role's password is read from is there. */
 /* leftovers: the origins of tables whose first copy was broken off, which Postgres keeps until that table's copy is
    through, and which no worker uses now. */
-type Database = { tables: boolean; led: boolean; handed: boolean; passfile: boolean; migrations: number; size: number; pulse: string | null; subs: Map<string, Sub>; leftovers: string[] };
+type Database = { tables: boolean; led: boolean; handed: boolean; passfile: boolean; migrations: number; size: number; pulse: string | null; subs: Map<string, Sub>; leftovers: string[]; mark?: string | null };
 
 /* The copy's own database server, as far as the maker asks it: each statement it knows changes what a test set up, and
    every statement is kept, with the database it ran on. */
@@ -135,6 +135,16 @@ function cluster() {
         sub.rels.forEach((_, table) => leader.slots.delete(syncSlot(sub, table)));
       }
       db!.subs.delete(nameIn(text));
+      return [];
+    }
+    if (text.includes('shobj_description')) {
+      const target = databases.get(String(params[0]));
+      return target ? [{ mark: target.mark ?? null }] : [];
+    }
+    if (text.startsWith('COMMENT ON DATABASE')) {
+      const target = databases.get(nameIn(text));
+      if (!target) throw new Error(`database "${nameIn(text)}" does not exist`);
+      target.mark = /IS '([^']*)'/.exec(text)?.[1] ?? null;
       return [];
     }
     if (text.includes('FROM pg_database WHERE datname')) return databases.has(String(params[0])) ? [{ there: 1 }] : [];
@@ -275,8 +285,9 @@ describe('the maker of a copy', () => {
     await maker.tick(null);
     s.loaded();
     await until(s, maker, 'sync');
-    const statements = s.run.filter(line => !/: SELECT (to_regclass|EXISTS|count|at|1 AS)/.test(line) && !line.includes('FROM pg_subscription'));
+    const statements = s.run.filter(line => !/: SELECT (to_regclass|EXISTS|count|at|1 AS|pg_catalog\.shobj_description)/.test(line) && !line.includes('FROM pg_subscription'));
     expect(statements).toEqual([
+      `postgres: COMMENT ON DATABASE "hornhoof" IS '${NAME}'`,
       'hornhoof: DO $replica$',
       "hornhoof: ALTER SYSTEM SET wal_receiver_status_interval = '1s'",
       'hornhoof: SELECT pg_reload_conf()',
@@ -1325,10 +1336,10 @@ describe('the maker of a copy', () => {
     s.loaded();
     await until(s, maker, 'sync');
     expect(s.leader.slots.size).toBeGreaterThan(0);
-    /* The slots of what was made go with it, and no attempt is counted given up. */
+    /* The slots of what was made go with it, and no attempt is counted given up; parked.attempts is at least 1 for rollback. */
     await maker.tick({ ...ORDER, migrations: s.leader.migrations, weak });
     for (let n = 0; n < 4; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations, weak });
-    expect(s.kept()).toMatchObject({ attempt: 2, phase: 'parked', given: 0, parked: { why: weak, attempts: 0 } });
+    expect(s.kept()).toMatchObject({ attempt: 2, phase: 'parked', given: 0, parked: { why: weak, attempts: 1 } });
     expect([...s.leader.slots]).toEqual([]);
     expect(maker.report()).toMatchObject({ state: 'stopped', error: 'apply', gaveUp: { why: weak } });
     expect(s.request()).toBeNull();
@@ -1370,5 +1381,97 @@ describe('the maker of a copy', () => {
     expect(s.kept()).toMatchObject({ attempt: 1, phase: 'ready', given: 0, cuts: 0, parked: null });
     expect(maker.report()).toMatchObject({ state: 'ready', name: NAME });
     expect(maker.report()?.gaveUp).toBeUndefined();
+  });
+
+  it('parks on an unparsable state file without resetting it or touching the database, even when manual retry is asked', async () => {
+    for (const bad of ['{"attempt":2,"broken"', JSON.stringify({ attempt: 2, database: 'hornhoof', phase: 'parked', parked: { since: '2026-11-11T12:00:00.000Z', attempts: -1 } })]) {
+      const s = stand();
+      /* An older unmerged database sits in hornhoof when the state file cannot be parsed. */
+      Object.assign(s.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:55:00.000Z' });
+      writeFileSync(join(s.dir, COPY_STATE), bad);
+      const maker = s.maker();
+      expect(maker.mode()).toBe('off');
+      expect(maker.report()).toEqual({ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null });
+      expect(s.state.lines).toHaveLength(1);
+      expect(s.state.lines[0]).toContain('copy state file could not be read');
+      expect(s.state.lines[0]).not.toContain('"broken"');
+
+      /* Ticks under weak paths, lost slots and manual retry re-read the file, never reset it, and drop nothing. */
+      await maker.tick({ ...ORDER, weak: 'slow' });
+      await maker.tick({ ...ORDER, slot: 'lost' });
+      await maker.tick({ ...ORDER, retry: true });
+      expect(readFileSync(join(s.dir, COPY_STATE), 'utf8')).toBe(bad);
+      expect(maker.mode()).toBe('off');
+      expect(maker.report()).toEqual({ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null });
+      expect(s.state.lines).toHaveLength(2);
+      expect(s.request()).toBeNull();
+      expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+      expect(s.databases.get('hornhoof')).toMatchObject({ tables: true, pulse: '2026-11-11T11:55:00.000Z' });
+
+      /* Once the state file is readable again, manual retry resumes from it without dropping the old database. */
+      writeFileSync(
+        join(s.dir, COPY_STATE),
+        JSON.stringify({ attempt: 3, database: 'hornhoof_next', phase: 'parked', old: { attempt: 1, migrations: 108 }, given: 4, parked: { since: '2026-11-11T12:00:00.000Z', attempts: 4, why: 'failed' } }),
+      );
+      await maker.tick({ ...ORDER, retry: true });
+      expect(s.kept()).toMatchObject({ attempt: 3, database: 'hornhoof_next', phase: 'schema', parked: null, old: { attempt: 1 } });
+      expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+    }
+  });
+
+  it('accepts parked.attempts = 0 from an earlier state file without dropping the old database, and writes at least 1 for rollback', async () => {
+    const s = stand();
+    Object.assign(s.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:50:00.000Z' });
+    s.add('hornhoof_next');
+    writeFileSync(
+      join(s.dir, COPY_STATE),
+      JSON.stringify({ attempt: 2, database: 'hornhoof_next', phase: 'parked', old: { attempt: 1, migrations: 108 }, given: 0, parked: { since: '2026-11-11T11:59:00.000Z', attempts: 0, why: 'slow' } }),
+    );
+    const maker = s.maker();
+    await maker.tick({ ...ORDER, weak: 'slow', leader: 'a0'.repeat(32) });
+    expect(maker.report()).toMatchObject({ state: 'stopped', error: 'apply', old: { attempt: 1 }, gaveUp: { why: 'slow' } });
+    expect(s.kept()).toMatchObject({ phase: 'parked', old: { attempt: 1 }, parked: { why: 'slow', attempts: 1 } });
+    /* An older 0.44 schema requiring min(1) on parked.attempts parses what keep() wrote. */
+    expect((s.kept().parked as { attempts: number }).attempts).toBeGreaterThanOrEqual(1);
+    expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+    expect(s.databases.get('hornhoof')).toMatchObject({ tables: true, pulse: '2026-11-11T11:50:00.000Z' });
+  });
+
+  it('renames an unmarked or differently marked FIRST_DB to hornhoof_old_<stamp> instead of dropping it', async () => {
+    /* Direct drop() on an unmarked FIRST_DB preserves it under hornhoof_old_<stamp>. */
+    const s = stand();
+    const oldDb = s.databases.get('hornhoof')!;
+    Object.assign(oldDb, { tables: true, pulse: '2026-11-11T11:45:00.000Z' });
+    oldDb.subs.set('copy_99bb2233aabbccdd_3', { enabled: true, slot: 'copy_99bb2233aabbccdd_3', rels: ['r'] });
+    writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ attempt: 5, database: 'hornhoof', phase: 'drop', given: 1 }));
+    const maker = s.maker();
+    await maker.tick(ORDER);
+    expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+    expect(s.databases.get('hornhoof_old_20261111t120000')).toMatchObject({ tables: true, pulse: '2026-11-11T11:45:00.000Z' });
+    expect(s.databases.get('hornhoof_old_20261111t120000')!.subs.get('copy_99bb2233aabbccdd_3')).toMatchObject({ enabled: false, slot: null });
+    expect(s.databases.get('hornhoof')).toMatchObject({ tables: false, mark: 'copy_99bb2233aabbccdd_5' });
+    expect(s.kept()).toMatchObject({ attempt: 5, phase: 'schema' });
+
+    /* Starting fresh over a pre-existing unmarked FIRST_DB moves it to hornhoof_old_<stamp> instead of subscribing into or dropping it. */
+    const wiped = stand();
+    Object.assign(wiped.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:40:00.000Z', mark: 'copy_99bb2233aabbccdd_2' });
+    const freshMaker = wiped.maker();
+    await freshMaker.tick({ ...ORDER, slot: 'missing', lastAttempt: 2, weak: 'slow' });
+    await freshMaker.tick({ ...ORDER, slot: 'missing', lastAttempt: 2, weak: 'slow' });
+    expect(wiped.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+    expect(wiped.databases.get('hornhoof_old_20261111t120000')).toMatchObject({ tables: true, pulse: '2026-11-11T11:40:00.000Z' });
+    expect(wiped.databases.get('hornhoof')).toMatchObject({ tables: false, mark: 'copy_99bb2233aabbccdd_4' });
+
+    /* Starting fresh on a strong path over an unmarked populated FIRST_DB never stamps a mark on it, so giveUp -> drop() renames it. */
+    const strong = stand();
+    Object.assign(strong.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:35:00.000Z' });
+    const strongMaker = strong.maker();
+    await until(strong, strongMaker, 'sync', { ...ORDER, slot: 'missing', lastAttempt: 1 });
+    expect(strong.databases.get('hornhoof')!.mark).toBeUndefined();
+    await strongMaker.tick({ ...ORDER, slot: 'lost' });
+    await strongMaker.tick({ ...ORDER });
+    expect(strong.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+    expect(strong.databases.get('hornhoof_old_20261111t120000')).toMatchObject({ tables: true, pulse: '2026-11-11T11:35:00.000Z' });
+    expect(strong.databases.get('hornhoof')).toMatchObject({ tables: false, mark: 'copy_99bb2233aabbccdd_3' });
   });
 });

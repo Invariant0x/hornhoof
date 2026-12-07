@@ -193,6 +193,14 @@ export function copyName(networkId: string, attempt: number): string {
 /* A moment as the name of a database holds it: YYYYMMDDtHHMMSS, in UTC. */
 export const stampOf = (at: Date): string => at.toISOString().replace(/[-:]/g, '').replace('T', 't').slice(0, 15);
 
+const unparsedReport = (): CopyReport => ({ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null });
+const isMissingFile = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+const readFailureWhy = (err: unknown): string => (err instanceof SyntaxError ? 'invalid JSON' : reasonOf(err));
+const schemaIssuesWhy = (issues: z.core.$ZodIssue[]): string =>
+  issues.map(issue => `${issue.path.join('.') || 'state'}: ${issue.message}`).join('; ');
+const rollbackSafe = (kept: Kept): Kept =>
+  kept.parked ? { ...kept, parked: { ...kept.parked, attempts: Math.max(1, kept.parked.attempts) } } : kept;
+
 /* Makes this machine's copy of the company's database and keeps it: the leader's schema, loaded by the updater, then a
    subscription to the leader's publication, which copies every row and follows every change from then on. A copy that
    broke is made again in a database beside the old one, which goes on being read until the new one holds everything
@@ -203,6 +211,8 @@ export class CopyMaker {
   private kept: Kept;
   /* Nothing is written down of a copy yet: the first attempt's number waits for the leader's word. */
   private fresh = false;
+  /* The state file on disk could not be read or parsed: nothing is reset or dropped while it stays so. */
+  private unparsed = false;
   private open: { database: string; sql: Closable } | null = null;
   /* The connection to the copy that is still read while the next one is made beside it. */
   private beside: Closable | null = null;
@@ -218,8 +228,8 @@ export class CopyMaker {
   private through: { oid: number; ready: number } | null = null;
 
   constructor(private readonly opts: CopyMakerOptions) {
-    this.kept = this.read();
-    this.said = this.making(null);
+    this.kept = this.readInitial();
+    this.said = this.unparsed ? unparsedReport() : this.making(null);
   }
 
   /* Null before the first attempt has its number: nothing is said of a copy until then, so the row keeps the name of
@@ -233,7 +243,7 @@ export class CopyMaker {
      that, and nothing while the two databases change places. A copy that is parked takes nothing more, so what it
      holds only grows older: its app reads nothing until the copy is asked for again. */
   mode(): 'off' | 'read' {
-    if (this.kept.parked) return 'off';
+    if (this.unparsed || this.kept.parked) return 'off';
     if (this.kept.swap) return ['off', 'disable', 'rename'].includes(this.kept.swap) ? 'off' : 'read';
     return this.kept.phase === 'ready' || this.kept.old !== null ? 'read' : 'off';
   }
@@ -254,12 +264,12 @@ export class CopyMaker {
 
   /* The machine this copy was made on or last joined, by its network id; none before a view named one. */
   leader(): string | null {
-    return this.kept.leader;
+    return this.unparsed ? null : this.kept.leader;
   }
 
   /* The count of migrations the copy's schema was made with; null before it has one. */
   migrations(): number | null {
-    return this.kept.migrations;
+    return this.unparsed ? null : this.kept.migrations;
   }
 
   /* One step. A step that fails is said once an outage, and the next tick tries it again. */
@@ -267,15 +277,7 @@ export class CopyMaker {
     if (this.busy) return;
     this.busy = true;
     try {
-      /* A machine that kept a copy before and was wiped starts above the attempt its row still names, so no slot,
-         connection or merge of the old copy shares its name with the new one. Until the leader says which that was,
-         nothing is asked. */
-      if (this.fresh) {
-        if (!order) return;
-        this.keep({ attempt: (order.lastAttempt ?? 0) + 1 });
-        this.fresh = false;
-        this.said = this.making(null);
-      }
+      if (this.retryUnparsed(order) || this.startFresh(order)) return;
       this.heard(order);
       /* While this machine waits for the leader's update, the copy stays as it is: nothing of it is made, made again,
          swapped or started, and a subscription that stands still counts toward nothing. What the leader's views said
@@ -307,19 +309,75 @@ export class CopyMaker {
     return copyName(this.opts.networkId, attempt);
   }
 
-  private read(): Kept {
+  /* A machine that kept a copy before and was wiped starts above the attempt its row still names, so no slot,
+     connection or merge of the old copy shares its name with the new one. Until the leader says which that was,
+     nothing is asked. */
+  private startFresh(order: CopyOrder | null): boolean {
+    if (!this.fresh) return false;
+    if (!order) return true;
+    this.keep({ attempt: (order.lastAttempt ?? 0) + 1 });
+    this.fresh = false;
+    this.said = this.making(null);
+    return false;
+  }
+
+  private readInitial(): Kept {
+    return this.parseStateFile(true) ?? Kept.parse({ attempt: 1, database: FIRST_DB, phase: 'parked' });
+  }
+
+  private parseStateFile(allowMissing: boolean): Kept | null {
+    let raw: string;
     try {
-      const parsed = Kept.safeParse(JSON.parse(readFileSync(join(this.opts.dir, COPY_STATE), 'utf8')));
-      if (parsed.success) return parsed.data;
-    } catch {
-      /* None yet. */
+      raw = readFileSync(join(this.opts.dir, COPY_STATE), 'utf8');
+    } catch (err) {
+      if (allowMissing && isMissingFile(err)) {
+        this.fresh = true;
+        return Kept.parse({ attempt: 1, database: FIRST_DB, phase: 'schema' });
+      }
+      this.parkUnparsed(readFailureWhy(err));
+      return null;
     }
-    this.fresh = true;
-    return Kept.parse({ attempt: 1, database: FIRST_DB, phase: 'schema' });
+    return this.parseKeptJson(raw);
+  }
+
+  private parseKeptJson(raw: string): Kept | null {
+    try {
+      const parsed = Kept.safeParse(JSON.parse(raw));
+      if (parsed.success) return parsed.data;
+      this.parkUnparsed(schemaIssuesWhy(parsed.error.issues));
+    } catch (err) {
+      this.parkUnparsed(readFailureWhy(err));
+    }
+    return null;
+  }
+
+  private parkUnparsed(why: string): void {
+    this.fresh = false;
+    this.unparsed = true;
+    this.opts.log(`This machine's copy state file could not be read (${why}), so the copy stays parked and its database is left untouched.`);
+  }
+
+  private reloadOnRetry(order: CopyOrder): boolean {
+    const loaded = this.parseStateFile(false);
+    if (!loaded) {
+      this.lastOrder = order;
+      return false;
+    }
+    this.unparsed = false;
+    this.kept = loaded;
+    this.said = loaded.parked ? this.parkedReport() : this.making(null);
+    return true;
+  }
+
+  private retryUnparsed(order: CopyOrder | null): boolean {
+    if (!this.unparsed) return false;
+    if (order?.retry && order !== this.lastOrder && this.reloadOnRetry(order)) return false;
+    this.said = unparsedReport();
+    return true;
   }
 
   private keep(next: Partial<Kept>): void {
-    const kept = { ...this.kept, ...next };
+    const kept = rollbackSafe({ ...this.kept, ...next });
     writePrivately(join(this.opts.dir, COPY_STATE), JSON.stringify(kept));
     this.kept = kept;
   }
@@ -517,23 +575,33 @@ export class CopyMaker {
   private async schema(sql: Sql): Promise<void> {
     this.said = this.making(0);
     const tables = await this.one<{ there: boolean }>(sql, `SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public') AS there`);
-    if (tables?.there) {
-      const counted = await this.one<{ n: number }>(sql, `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`).catch(() => undefined);
-      return this.keep({ phase: 'grant', migrations: counted?.n ?? null, notBefore: null, schema: null });
-    }
+    if (tables?.there) return this.claimLoadedSchema(sql);
     const { controlDir } = this.opts;
     const failed = join(controlDir, SCHEMA_DIR, `${this.kept.attempt}.failed`);
     const first = this.firstSchema();
-    if (existsSync(failed)) {
-      this.opts.log(`Could not load the company's schema for a copy: ${readFileSync(failed, 'utf8').trim() || 'no reason was given'}`);
-      return this.keep({ attempt: this.kept.attempt + 1, notBefore: new Date(this.now() + RETRY_MS).toISOString(), schema: first });
-    }
+    if (existsSync(failed)) return this.noteSchemaFailed(failed, first);
     if (this.kept.notBefore && this.now() < Date.parse(this.kept.notBefore)) return;
     const request = join(controlDir, SCHEMA_FILE);
     this.rememberSchema(first);
     if (existsSync(request)) return;
     const { port } = this.publisher();
     writePrivately(request, JSON.stringify({ attempt: this.kept.attempt, database: this.kept.database, port, password: this.opts.password }));
+  }
+
+  private async claimLoadedSchema(sql: Sql): Promise<void> {
+    if (this.kept.database === FIRST_DB && existsSync(join(this.opts.controlDir, SCHEMA_DIR, `${this.kept.attempt}.done`))) {
+      await this.markDatabase(FIRST_DB);
+    }
+    const counted = await this.one<{ n: number }>(sql, `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`).catch(() => undefined);
+    this.keep({ phase: 'grant', migrations: counted?.n ?? null, notBefore: null, schema: null });
+  }
+
+  private async noteSchemaFailed(failed: string, first: SchemaAttempt): Promise<void> {
+    this.opts.log(`Could not load the company's schema for a copy: ${readFileSync(failed, 'utf8').trim() || 'no reason was given'}`);
+    if (this.kept.database === FIRST_DB && (await this.databaseMark(FIRST_DB)) === this.name()) {
+      await this.markDatabase(FIRST_DB, this.name(this.kept.attempt + 1));
+    }
+    this.keep({ attempt: this.kept.attempt + 1, notBefore: new Date(this.now() + RETRY_MS).toISOString(), schema: first });
   }
 
   private publisher(): { host: string; port: number } {
@@ -815,7 +883,7 @@ export class CopyMaker {
         ? "The path from the company server to this machine is measured too slow for a copy of the company's database, so none is made over it. What was made is dropped, with its slots on the company server."
         : "The path from the company server to this machine answers too late for a copy of the company's database, so none is made over it. What was made is dropped, with its slots on the company server.",
     );
-    this.keep({ attempt: this.kept.attempt + 1, phase: 'drop', notBefore: null, seen: false, missing: 0, cuts: 0, best: null, parked: { since: new Date(this.now()).toISOString(), attempts: this.kept.given, why } });
+    this.keep({ attempt: this.kept.attempt + 1, phase: 'drop', notBefore: null, seen: false, missing: 0, cuts: 0, best: null, parked: { since: new Date(this.now()).toISOString(), attempts: Math.max(1, this.kept.given), why } });
     this.disabledSince = null;
     this.said = this.parkedReport();
   }
@@ -893,8 +961,53 @@ export class CopyMaker {
     this.keep({ phase: 'drop' });
   }
 
+  private async databaseMark(database: string): Promise<string | null> {
+    const row = await this.one<{ mark: string | null }>(
+      this.opts.admin,
+      `SELECT pg_catalog.shobj_description(oid, 'pg_database') AS mark FROM pg_database WHERE datname = $1`,
+      [database],
+    );
+    return row?.mark ?? null;
+  }
+
+  private async markDatabase(database: string, mark = this.name()): Promise<void> {
+    await this.opts.admin.query(`COMMENT ON DATABASE ${ident(database)} IS ${literal(mark)}`);
+  }
+
+  private async createMarkedDb(database: string): Promise<void> {
+    await this.opts.admin.query(`CREATE DATABASE ${ident(database)}`);
+    await this.markDatabase(database);
+  }
+
+  private async oldSlotName(): Promise<string> {
+    const base = `hornhoof_old_${stampOf(new Date(this.now()))}`;
+    return (await this.exists(base)) ? `${base}_${this.kept.attempt}` : base;
+  }
+
+  private async preserveFirstDb(sql: Sql): Promise<void> {
+    await this.release(sql, false);
+    await this.close();
+    const old = await this.oldSlotName();
+    await this.opts.admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [FIRST_DB]);
+    await this.opts.admin.query(`ALTER DATABASE ${ident(FIRST_DB)} RENAME TO ${ident(old)}`);
+    this.opts.log(`The database ${FIRST_DB} carries no mark of this copy's attempt, so it is kept as ${old} instead of being dropped.`);
+  }
+
+  private async mayDropDb(database: string): Promise<boolean> {
+    if (database !== FIRST_DB) return true;
+    if (this.kept.attempt <= 1) return false;
+    return (await this.databaseMark(FIRST_DB)) === this.name(this.kept.attempt - 1);
+  }
+
+  private async clearDroppedDb(database: string, sql: Sql): Promise<void> {
+    if (!(await this.mayDropDb(database))) return this.preserveFirstDb(sql);
+    await this.release(sql, true);
+    await this.close();
+    await this.opts.admin.query(`DROP DATABASE ${ident(database)} WITH (FORCE)`);
+  }
+
   /* The database of an attempt that was given up goes, with its subscriptions, and is made anew and empty. Never one
-     that once led the company. */
+     that once led the company, and for FIRST_DB only when it carries the mark of this keeper's attempt. */
   private async drop(): Promise<void> {
     const { database } = this.kept;
     this.said = this.kept.parked ? this.parkedReport() : this.making(0, this.said.at);
@@ -904,11 +1017,9 @@ export class CopyMaker {
         this.said = this.stopped('led');
         return;
       }
-      await this.release(sql, true);
-      await this.close();
-      await this.opts.admin.query(`DROP DATABASE ${ident(database)} WITH (FORCE)`);
+      await this.clearDroppedDb(database, sql);
     }
-    await this.opts.admin.query(`CREATE DATABASE ${ident(database)}`);
+    await this.createMarkedDb(database);
     this.keep({ phase: this.kept.parked ? 'parked' : 'schema', migrations: null });
   }
 
