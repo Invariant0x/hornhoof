@@ -22,6 +22,8 @@ import { CommitSha } from './test-commit.js';
 import { FileOutcome, KeptFiles, RepositoryScope, RuntimeCapability, ProductCommitSha, TestExecution, TestEnvironmentReceipt, TestsDescribed } from './test-environment.js';
 import { HarnessSynced } from './harness.js';
 import { DiskReport } from './disk-report.js';
+import { DiskTemp, IoPressure } from './disk-pressure.js';
+export * from './disk-pressure.js';
 export { HarnessClaim, HarnessDone, HarnessFailed, HarnessSynced, HarnessUnit } from './harness.js';
 export * from './phones.js';
 import { PhoneProbe, PhoneList, PhoneBaseline, PhoneOpen, PhoneAction, PhoneRenew, PhoneRevoke, PhoneReply, PhoneFrame } from './phones.js';
@@ -405,6 +407,11 @@ const Load = z.object({
   hostMemory: z.number().int().min(0).optional(),
   memoryShort: z.boolean().optional(),
   disk: DiskReport.optional().catch(undefined),
+  ioPressure: IoPressure.optional().catch(undefined),
+  diskTemp: DiskTemp.optional().catch(undefined),
+  /* The machine's hottest disk, in degrees Celsius, against the limit the disk names itself, and whether it is too hot to
+     take new work: from that limit on, until it cooled a few degrees below it. None where no disk names both. */
+  diskHeat: z.object({ celsius: z.number().min(-100).max(300), limit: z.number().min(0).max(300), hot: z.boolean() }).optional().catch(undefined),
 });
 export type NodeLoad = z.infer<typeof Load>;
 export const LOAD_MS = 20_000;

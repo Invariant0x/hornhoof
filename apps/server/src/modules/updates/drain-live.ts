@@ -5,7 +5,7 @@ import type { Ctx } from '../../app.js';
 import { agentEvents, jobs, nodeConnections, nodes, tasks, testParts, testRuns } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
 import { jobCheckLastEnd, jobCheckQueued } from '../nodes/check-slots.js';
-import type { NodeIdentity } from '../nodes/hub.js';
+import type { NodeIdentity, SaidLoad } from '../nodes/hub.js';
 import { programThere } from '../nodes/program-room.js';
 import { agentProgramState, signInTurn } from '../tasks/program-state.js';
 import { SILENT_TURN_MS } from '../tasks/silent.js';
@@ -151,13 +151,23 @@ const SAID_MS = 2 * LOAD_MS;
    job, as the jobs a node counts are those Hornhoof sent it, not a turn a person typed into the terminal; and while it
    counts any job, as a turn whose program is not up yet, cloning or installing first, is counted before it is named.
    A part, or a turn it neither names nor counts, holds no update back, as one a node lost on its way while the database
-   still holds it (#2287). Without a recent report, all of it, for its own signs to decide. */
+   still holds it (#2287). Work it took since that report holds, as the node counts it only in its next one: a one-shot call
+   that started a second after a report of none is not lost to the update (#2295). Without a recent report, all of it, for
+   its own signs to decide. */
 function saidRunning(ctx: Ctx, node: NodeIdentity, work: { runningJobs: RunningJob[]; runningParts: RunningPart[] }, now: number): typeof work {
   const load = ctx.hub.loadOf(node);
   if (!load || now - load.at > SAID_MS) return work;
-  const said = (job: RunningJob): boolean => load.jobs > 0 || (job.kind === 'conversation' && job.agentId !== null && programThere(ctx, node, job.agentId, now) !== false);
-  return { runningJobs: work.runningJobs.filter(said), runningParts: load.tests > 0 ? work.runningParts : [] };
+  return { runningJobs: work.runningJobs.filter(job => jobSaid(ctx, node, load, job, now)), runningParts: work.runningParts.filter(part => partSaid(load, part)) };
 }
+
+/* A job the node's report holds: it counted any job, it took this one since, or the job is a turn whose program it names. */
+function jobSaid(ctx: Ctx, node: NodeIdentity, load: SaidLoad, job: RunningJob, now: number): boolean {
+  if (load.jobs > 0 || jobTakenAt(job) >= load.at) return true;
+  return job.kind === 'conversation' && job.agentId !== null && programThere(ctx, node, job.agentId, now) !== false;
+}
+
+/* A part the node's report holds: it counted any part, or it took this one since. */
+const partSaid = (load: SaidLoad, part: RunningPart): boolean => load.tests > 0 || (part.startedAt ?? part.queuedAt).getTime() >= load.at;
 
 /* Whether running work on this node still holds a planned update back: a node silent past SILENT_TURN_MS, or one whose
    newest running work it took more than RECENT_WORK_MS ago without any genuinely live turn or test part, updates without

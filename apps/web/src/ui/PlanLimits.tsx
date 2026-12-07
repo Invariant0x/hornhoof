@@ -53,7 +53,7 @@ function GaugeUnder({ sub, used, at, waits, now }: { sub: SubView; used: number 
 function LimitGauge({ sub, name, limits, now }: { sub: SubView; name: string; limits: Limits | null; now: number }) {
   const t = useT();
   const { w, used, at } = windowUse(limits, name);
-  const waits = waitsOn(sub, name, limits, now);
+  const waits = saysStop(sub, name, limits, now);
   const figure = used === null ? <NoShare limits={limits} named={Boolean(w)} /> : <bdi dir="ltr"><Share>{`${percent(used)}%`}</Share></bdi>;
   const under = w && <GaugeUnder sub={sub} used={used} at={at} waits={waits} now={now} />;
   return <Gauge label={<WindowName name={name} />} figure={figure} unit={used === null ? undefined : t.cards.used} empty={used === null} used={used} mark={endMark(used, waits)} sub={under} />;
@@ -77,9 +77,6 @@ function shownNames(limits: Limits | null): string[] {
   return [...MAIN_WINDOWS, ...others].filter(name => !untold(limits, name));
 }
 
-/* Whether the plan or its group is at its limit with no full window, so no bar of these limits says so. */
-const unshown = (reached: boolean, limits: Limits | null) => reached && !limits?.windows.some(w => (w.utilization ?? 0) >= 1);
-
 /* Whether these limits of the plan, as a whole or of one group, stop it now, as the plan's one limit state says. */
 const partState = (sub: SubView, limits: Limits | null, now: number) => limitState({ limits, limitsUpdatedAt: sub.limitsUpdatedAt }, now);
 
@@ -89,21 +86,21 @@ function refusal(t: Messages, sub: SubView, limits: Limits | null, now: number):
   return state.reached ? t.subs.limitReached(resetDurationAt(t, state.resetsAt, now)) : null;
 }
 
-/* The refusal in words where no bar of these limits shows it. */
-function RefusalNote({ words, limits }: { words: string | null; limits: Limits | null }) {
-  return words && unshown(true, limits) ? <p className="part-note limit-held">{words}</p> : null;
+/* The refusal in words where no window of these limits shows it. */
+function RefusalNote({ words }: { words: string | null }) {
+  return words ? <p className="part-note limit-held">{words}</p> : null;
 }
 
 /* The words over the gauges: none where one of them says the refusal itself. */
 const unsaid = (words: string | null, sub: SubView, limits: Limits | null, now: number) =>
-  shownNames(limits).some(name => waitsOn(sub, name, limits, now)) ? null : words;
+  shownNames(limits).some(name => saysStop(sub, name, limits, now)) ? null : words;
 
 /* The gauges of the plan's limits as a whole, or of one group of its models. */
 function Gauges({ sub, limits, now }: { sub: SubView; limits: Limits | null; now: number }) {
   const t = useT();
   const refused = refusal(t, sub, limits, now);
   const names = shownNames(limits);
-  return <><RefusalNote words={unsaid(refused, sub, limits, now)} limits={limits} />{names.length > 0 && <div className="gauges" role="group" aria-label={refused ?? t.subs.limits}>{names.map(name => <LimitGauge key={name} sub={sub} name={name} limits={limits} now={now} />)}</div>}</>;
+  return <><RefusalNote words={unsaid(refused, sub, limits, now)} />{names.length > 0 && <div className="gauges" role="group" aria-label={refused ?? t.subs.limits}>{names.map(name => <LimitGauge key={name} sub={sub} name={name} limits={limits} now={now} />)}</div>}</>;
 }
 
 /* A group's limits read as the plan's own: its windows, its state, and whether it names every window it has. */
@@ -260,13 +257,9 @@ export function LimitSummary({ sub, now, ready }: { sub: SubView; now: number; r
   );
 }
 
-/* Whether the plan waits on this window with no full window to show it (#2347), so the window says the refusal itself. */
-const waitsOn = (sub: SubView, name: string, limits: Limits | null, now: number) =>
-  unshown(partState(sub, limits, now).reached, limits) && saysStop(sub, name, limits, now);
-
-/* How a window's cell in the list says a refusal that no full window shows (#2347): until when. stops: the plan waits on
-   this window, which says so in place of its reset, its bar pink, as on the plan's card. under: it waits on none of the
-   list's windows and none of them lacks a share the plan may have, so the last with a share says it under its own. */
+/* How a window's cell in the list says a refusal (#2347, #2351): until when. stops: the plan waits on this window,
+   which says so in place of its reset, its bar pink, as on the plan's card. under: it waits on none of the list's
+   windows and none of them lacks a share the plan may have, so the last with a share says it under its own. */
 type Held = { at: string | null; stops: boolean; under: boolean };
 
 /* Whether the plan does not have this window, as a complete reading without it says: its cell says so, and nothing else. */
@@ -276,7 +269,7 @@ const notOnPlan = (limits: Limits | null, name: string) => Boolean(limits?.compl
    a window the plan may have, else under the last share. */
 function heldIn(sub: SubView, name: string, limits: Limits | null, now: number): Held | null {
   const state = partState(sub, limits, now);
-  if (!unshown(state.reached, limits)) return null;
+  if (!state.reached) return null;
   const waiting = shownNames(limits).filter(n => MAIN_WINDOWS.includes(n) && saysStop(sub, n, limits, now));
   if (waiting.length) return waiting.includes(name) ? { at: windowUse(limits, name).at, stops: true, under: false } : null;
   const blank = MAIN_WINDOWS.filter(n => windowUse(limits, n).used === null && !notOnPlan(limits, n));

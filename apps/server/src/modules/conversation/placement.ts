@@ -12,6 +12,7 @@ import { ABOUT_AS_FREE, freedom } from '../testruns/pick.js';
 import { nodesOnHold } from '../program-operator/start-holds.js';
 import { heldMachines, installingMachines, nextToInstall, nextToInstallHolds } from '../network/follow.js';
 import { agentMachines } from '../departments/machines.js';
+import { knowsModels, runsModel, turnModel, type ModelPlan } from './model-nodes.js';
 export const conversationOf = (agentId: string) => and(eq(jobs.agentId, agentId), eq(jobs.kind, 'conversation'));
 
 export async function liveSubscription(ctx: { db: Pick<Ctx['db'], 'select'> }, agentId: string) {
@@ -87,7 +88,7 @@ export async function placedProgram(ctx: Ctx, agentId: string): Promise<ProgramN
 
 /* The machine of its plan the agent's next turn would go to, which it keeps from now on. */
 export async function nextTurnNode(ctx: Ctx, agentId: string, sub: Parameters<typeof placement>[2]): Promise<NodeIdentity | null> {
-  const [agent] = await ctx.db.select({ id: agents.id, kind: agents.kind, nodeId: agents.nodeId, builtinMachine: agents.builtinMachine, roleKey: agents.roleKey }).from(agents).where(eq(agents.id, agentId));
+  const [agent] = await ctx.db.select({ id: agents.id, kind: agents.kind, nodeId: agents.nodeId, builtinMachine: agents.builtinMachine, roleKey: agents.roleKey, model: agents.model }).from(agents).where(eq(agents.id, agentId));
   const place = agent ? await placement(ctx, agent, sub) : null;
   if (place?.moves) await ctx.db.update(agents).set({ nodeId: place.nodeId, builtinMachine: place.builtinMachine }).where(eq(agents.id, agentId));
   return place?.node ?? null;
@@ -98,7 +99,7 @@ export async function nextTurnNode(ctx: Ctx, agentId: string, sub: Parameters<ty
 export async function goesElsewhere(ctx: Ctx, agentId: string, from: NodeIdentity): Promise<boolean> {
   const sub = await liveSubscription(ctx, agentId);
   if (!sub) return false;
-  const [agent] = await ctx.db.select({ id: agents.id, kind: agents.kind, nodeId: agents.nodeId, builtinMachine: agents.builtinMachine, roleKey: agents.roleKey }).from(agents).where(eq(agents.id, agentId));
+  const [agent] = await ctx.db.select({ id: agents.id, kind: agents.kind, nodeId: agents.nodeId, builtinMachine: agents.builtinMachine, roleKey: agents.roleKey, model: agents.model }).from(agents).where(eq(agents.id, agentId));
   const place = agent ? await placement(ctx, agent, sub, lookRoom(ctx, agent)) : null;
   return place !== null && !sameNode(place.node, from);
 }
@@ -122,7 +123,11 @@ export const takesTurns = (ctx: Ctx, n: NodeRow): boolean => n.status === 'ready
 /* builtinMachine: the machine of the built-in node, for an API key's turn. moves: the agent's program is not there yet. */
 export type Placement = { node: NodeIdentity; machineId: string; nodeId: string | null; builtinMachine: string | null; moves: boolean };
 
-export type PlacedAgent = { id: string; kind: AgentKind; nodeId: string | null; builtinMachine: string | null; roleKey: string | null };
+/* model: the one it is given, '' for its program's Default; left out, its turn goes to any node of its plan. */
+export type PlacedAgent = { id: string; kind: AgentKind; nodeId: string | null; builtinMachine: string | null; roleKey: string | null; model?: string };
+
+/* A plan as placement reads it. Its program and models say which of its nodes run the agent's model; left out, all do. */
+export type PlacedPlan = { id: string; kind: 'personal' | 'api_key' } & Partial<ModelPlan>;
 
 /* The ones the company waits for while a node waits for an update: a limit holds their turns, see nodeHeldFrom. An
    assistant's own agent works for its owner alone, so it waits as a worker does. */
@@ -140,8 +145,9 @@ export const lookRoom = (ctx: Ctx, agent: PlacedAgent) => (node: NodeIdentity) =
    from one elsewhere too, unless the agent has work in progress there; a key, only to one whose owner sees the whole
    company. A turn that would start a new program goes to no
    machine whose kernel killed a process for want of memory since its node's report before; roomy: whether a node has room, which the agent's state also asks as if every
-   node had. */
-export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string; kind: 'personal' | 'api_key' }, roomy = (node: NodeIdentity) => roomFor(ctx, node, agent.id), accepts?: (node: NodeIdentity, machineId: string) => boolean): Promise<Placement | null> {
+   node had. A plan's turn goes only to a node whose account runs the agent's model, from its own node too, and waits
+   for one while none of those can take it: the model is never changed for a node (#2146). */
+export async function placement(ctx: Ctx, agent: PlacedAgent, sub: PlacedPlan, roomy = (node: NodeIdentity) => roomFor(ctx, node, agent.id), accepts?: (node: NodeIdentity, machineId: string) => boolean): Promise<Placement | null> {
   if (sub.kind === 'api_key') {
     const ours = (await agentMachines(ctx.db, agent.id, { keys: true })).flatMap(m => (m.networkId ? [m.networkId] : []));
     const prefer = ours.length ? { machines: ours, stays: agent.builtinMachine !== null && (await holdsWork(ctx, agent.id)) } : undefined;
@@ -150,7 +156,7 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string;
     const node = builtinOf(machine);
     return !nodeHeldFrom(ctx, node, agent.roleKey, isLeader(agent)) && roomy(node) ? { node, machineId: machine, nodeId: null, builtinMachine: machine, moves: agent.nodeId !== null || agent.builtinMachine !== machine } : null;
   }
-  const all = await planNodes(ctx.db, [sub.id]);
+  const all = await modelNodes(ctx, agent, sub);
   /* A node that cannot write its work folder takes no turn until Operations or the node itself lifts its hold. */
   const onHold = await nodesOnHold(ctx, all.map(n => n.id));
   const candidates = all.filter(n => !onHold.has(n.id) && (!accepts || accepts(nodeIdentity(n.id), n.machineId)));
@@ -163,6 +169,21 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: { id: string;
   const pick = (own && (ours.has(own.machineId) || theirs.length === 0) ? own : null)
     ?? (await waitsForOwnNode(ctx, agent, all) ? (own ?? null) : (await freest(ctx, theirs)) ?? (await freest(ctx, able)) ?? (await heldNodeFor(ctx, agent, open, roomy)));
   return pick ? { node: nodeIdentity(pick.id), machineId: pick.machineId, nodeId: pick.id, builtinMachine: null, moves: pick.id !== agent.nodeId } : null;
+}
+
+/* The agent's own node of the plan while its account has not told the models it runs. */
+const unknownOwn = (ctx: Ctx, agent: PlacedAgent, all: NodeRow[]): NodeRow | undefined => all.find(n => n.id === agent.nodeId && !knowsModels(ctx, n.id));
+
+/* The plan's nodes whose accounts run the agent's model, oldest first (#2146). The agent's own node stays one of them while
+   its account has not told its models and the agent has work in progress there: its folder may hold work not pushed, so
+   its turn waits for that node, as before nodes told their models, and does not go without it to one that told. */
+async function modelNodes(ctx: Ctx, agent: PlacedAgent, sub: PlacedPlan): Promise<NodeRow[]> {
+  const all = await planNodes(ctx.db, [sub.id]);
+  if (!sub.provider) return all;
+  const runs = runsModel(ctx, all, turnModel({ provider: sub.provider, models: sub.models ?? null }, agent.model));
+  const own = unknownOwn(ctx, agent, all);
+  const kept = own && !runs(own) && (await holdsWork(ctx, agent.id)) ? own.id : null;
+  return all.filter(n => runs(n) || n.id === kept);
 }
 
 /* A next-to-install machine can still take a leader's work under the existing hold rules. */

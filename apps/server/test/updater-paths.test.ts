@@ -27,7 +27,7 @@ function took(r: { calls: string[]; status: { state: string; log: string } }) {
     promise: r.status.log.includes('Asking the copies to wait for the update.'),
     dump: r.calls.some(c => c.includes('pg_dump')),
     wait: r.status.log.includes('Waiting for its turn to install.'),
-    installer: r.calls.find(c => c.startsWith('installer '))?.split(' ')[1],
+    installer: r.calls.find(c => /^installer (server|worker) /.test(c))?.split(' ')[1],
     overlay: pull.includes('compose.worker.yaml'),
     health: [...new Set(r.calls.filter(c => c.startsWith('curl') && /\/api\/(health|keeper)$/.test(c)).map(c => c.split(' ').at(-1)))],
   };
@@ -41,9 +41,11 @@ describe('the updater by what its machine is now', () => {
   it('picks its path and installer', async () => {
     /* The machine the company was installed on, which leads: it asks the copies, saves the database and runs a server's installer. */
     const server = stand(SERVER_ENV);
-    expect(took(await runOnce(server, ask('p1'), { HORNHOOF_ROLE: 'data', STUB_SERVICES: ALL }))).toEqual({
+    const ledServer = await runOnce(server, ask('p1'), { HORNHOOF_ROLE: 'data', STUB_SERVICES: ALL });
+    expect(took(ledServer)).toEqual({
       state: 'done', promise: true, dump: true, wait: false, installer: 'server', overlay: false, health: ['http://front:8080/api/health'],
     });
+    expect(ledServer.calls).not.toContain('installer told the nodes are free');
 
     /* The same machine once it follows another: a copy waits for its turn and saves nothing, with a server's files, and
        its own keeper says whether the build runs. */
@@ -52,6 +54,7 @@ describe('the updater by what its machine is now', () => {
     const followed = await runOnce(follows, ask('p2'), { HORNHOOF_ROLE: 'data', STUB_SERVICES: ALL, STUB_RUNNING_IMAGES: KEEPER, ...turn(follows, 'p2') });
     expect(took(followed)).toEqual({ state: 'done', promise: false, dump: false, wait: true, installer: 'server', overlay: false, health: [KEEPER_HEALTH] });
     expect(followed.calls.some(c => c.includes('compose.worker.yaml'))).toBe(false);
+    expect(followed.calls).toContain('installer told the nodes are free');
 
     /* A machine that joined and leads now: a leader's steps, with a joined machine's files, and the health of the app. */
     const leads = stand(JOINED_ENV);
@@ -78,7 +81,7 @@ describe('the updater by what its machine is now', () => {
     expect(r.status).toMatchObject({ state: 'rolled_back' });
     expect(r.status.log).toContain('This machine runs the build from before the update again.');
     expect(r.calls.some(c => c.includes('pg_dump') || c.includes('hornhoof_restore') || c.includes('pg_drop_replication_slot'))).toBe(false);
-    expect(r.calls.filter(c => c.startsWith('installer ')).map(c => c.split(' ')[1])).toEqual(['worker', 'worker']);
+    expect(r.calls.filter(c => /^installer (server|worker) /.test(c)).map(c => c.split(' ')[1])).toEqual(['worker', 'worker']);
   });
 
   /* The stub names what is left with no profile on, but for the node. */

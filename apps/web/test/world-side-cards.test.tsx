@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import type { WorldLiveSubscription } from '@hornhoof/protocol/world';
+import { nextSubscriptionResetAt, subscriptionFullness, subscriptionShare, type WorldLiveSubscription } from '@hornhoof/protocol/world';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { WorldSideCards, type WorldSelection } from '../src/screens/WorldSideCards';
@@ -293,7 +293,63 @@ describe("the map's card of a plan", () => {
     expect(reset.textContent).toBe('resets in 1\u00a0day 4\u00a0h');
     expect(reset.querySelector('[title]')).toHaveAttribute('title', clock('en', END)!);
     expect(card.textContent).not.toContain(clock('en', END));
-    expect(within(card).queryByText(/^Limit reached/)).toBeNull();
+    const note = card.querySelector('p[title]')!;
+    expect(note.textContent).toBe('Limit reached, resets in 1\u00a0day 4\u00a0h');
+    expect(note).toHaveClass('limit-held');
+    expect(note).toHaveAttribute('title', clock('en', END)!);
+  });
+
+  it('writes the refusal at 100% in Russian too, and drives the bar width, share and reset from the refusal window rather than an expired fuller window (#2351)', () => {
+    localStorage.setItem('hh-lang', 'ru');
+    onTestFinished(() => { localStorage.removeItem('hh-lang'); });
+    const fullRu = open({ fullness: 0, exhausted: true, share: share(1, true) });
+    const ruNote = fullRu.card.querySelector('p.limit-held')!;
+    expect(ruNote.textContent).toMatch(/^Лимит исчерпан, до сброса /);
+    expect(ruNote).toHaveAttribute('title', clock('ru', END)!);
+    fullRu.unmount();
+
+    localStorage.setItem('hh-lang', 'en');
+    const nowMs = Date.parse(NOW);
+    const plan = {
+      status: 'ready',
+      kind: 'personal',
+      provider: 'antigravity' as const,
+      agents: [{ model: 'claude-opus-5-5' }],
+      limitsUpdatedAt: '2099-11-19T19:58:00.000Z',
+      limits: {
+        status: 'rejected' as const,
+        windows: [
+          { name: 'five_hour', utilization: 0.85, resetsAt: '2099-11-19T19:59:00.000Z' },
+          { name: 'seven_day', utilization: 0.4, resetsAt: END },
+        ],
+        groups: [
+          {
+            name: GROUP,
+            about: 'Models: Claude Opus',
+            status: 'rejected' as const,
+            windows: [
+              { name: 'five_hour', utilization: 0.85, resetsAt: '2099-11-19T19:59:00.000Z' },
+              { name: 'seven_day', utilization: 0.4, resetsAt: END },
+            ],
+          },
+        ],
+      },
+    };
+    const full = subscriptionFullness(plan, nowMs);
+    const { card, used, badge, bar } = open({
+      fullness: full.fullness,
+      exhausted: full.exhausted,
+      active: full.active,
+      resetsAt: nextSubscriptionResetAt(plan, nowMs),
+      share: subscriptionShare(plan, nowMs),
+    });
+    expect(used()).toBe(`${GROUP}: 40% used`);
+    expect(badge()).toBe('40%');
+    expect(bar()!.querySelector('i')!.style.width).toBe('40%');
+    expect(bar()).toHaveClass('bar', 'max');
+    const enNote = card.querySelector('p.limit-held')!;
+    expect(enNote.textContent).toBe('Limit reached, resets in 1\u00a0day 4\u00a0h');
+    expect(screen.getByTestId('world-sub-reset').textContent).toBe('resets in 1\u00a0day 4\u00a0h');
   });
 
   it('keeps the share of a refused group that no window shows full, and says it is at its limit', () => {
