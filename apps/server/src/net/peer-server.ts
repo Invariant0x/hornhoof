@@ -443,6 +443,8 @@ export class PeerServer {
     stream.respond({ ':status': answer.status, 'content-type': 'application/json' });
     this.count(peer, Buffer.byteLength(said));
     stream.end(said);
+    /* Whatever the peer still sends is not read, nor held a whole window long. */
+    cutOnceAnswered(stream);
   }
 
   /* A bundle goes to a machine picked to hold it, with its length said first. A peer that leaves ends the reading. */
@@ -528,10 +530,13 @@ export class PeerServer {
     cutOnceAnswered(stream);
   }
 
+  /* Whatever the peer still sends on a hello is not read: the stream is closed once the answer has left, so a peer that
+     sends on holds no window of unread bytes on this machine. */
   private sayHello(stream: ServerHttp2Stream, peer: Peer): void {
     const said = JSON.stringify({ ...this.opts.hello(peer), seen: peer.address });
     stream.respond({ ':status': 200, 'content-type': 'application/json' });
     this.count(peer, Buffer.byteLength(said));
     stream.end(said);
+    cutOnceAnswered(stream);
   }
 }

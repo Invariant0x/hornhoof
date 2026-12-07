@@ -454,6 +454,40 @@ describe('peerHeaders', () => {
 });
 
 describe('PeerServer', () => {
+  it('closes a stream it answered short, by 404, a refusal or hello, without reading what the peer still sends on it', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const session = clientOf(stand, door.port, stand.worker);
+    /* Whether the stream ended within a while: a stream the server keeps would hold a whole window of unread bytes. */
+    const closedSoon = (stream: ClientHttp2Stream) =>
+      Promise.race([closeOf(stream).then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000).unref())]);
+    const asked: [string, http2.OutgoingHttpHeaders, number][] = [
+      ['a path nobody serves', { ':method': 'GET', ':path': '/' }, 404],
+      ["the database, which a worker may not reach", { ':method': 'CONNECT', ':authority': DB_AUTHORITY }, 403],
+      ['hello', HELLO, 200],
+    ];
+    for (const [what, headers, answered] of asked) {
+      const stream = session.request(headers, { endStream: false });
+      stream.on('error', ignore);
+      stream.write(Buffer.alloc(32 * 1024, 0x61));
+      expect(await statusOf(stream), what).toBe(answered);
+      /* The answer is read whole, as a peer reads it; only what the peer itself sends stays unread. */
+      stream.resume();
+      expect(await closedSoon(stream), what).toBe(true);
+      expect(stream.rstCode, what).toBe(http2.constants.NGHTTP2_NO_ERROR);
+    }
+    /* A switch's short answer, to a data machine that sends on after asking. */
+    const switching = await standUp({ switches: { handle: async () => ({ status: 200, body: { ok: true } }) } });
+    const at = await switching.open('peer');
+    const state = clientOf(switching, at.port, switching.data).request({ ':method': 'GET', ':path': `/peer/switch/state?switch=${INVOCATION}` }, { endStream: false });
+    state.on('error', ignore);
+    state.write(Buffer.alloc(32 * 1024, 0x61));
+    expect(await statusOf(state)).toBe(200);
+    state.resume();
+    expect(await closedSoon(state)).toBe(true);
+    expect(state.rstCode).toBe(http2.constants.NGHTTP2_NO_ERROR);
+  });
+
   it('refuses at the handshake every client without a valid certificate', async () => {
     const stand = await standUp();
     const other = await makeAuthority(OTHER_COMPANY);
