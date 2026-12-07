@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
 import { configureCheckCommands, serveCheckCommand, type CheckCommandGuard } from '../src/check-command-runner.js';
-import { setCheckClient } from '../src/check-queue.js';
+import { setCheckClient, suspendCheckSlots } from '../src/check-queue.js';
 import { classifyAgentCommand, type AgentCommandVerdict } from '../src/command-guard.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 
@@ -50,8 +50,9 @@ function spentBudget() {
     return true;
   });
   client.online(true);
-  client.refuse(null, SPENT);
+  client.hold([{ reason: SPENT, holds: 'budget' }]);
   setCheckClient(client);
+  return client;
 }
 
 it.each([
@@ -77,6 +78,34 @@ it('holds back what waits in the shell unless it names its test files', async ()
   await eventually(() => named.frames.some(frame => frame.type === 'slot'));
   stop.abort();
   expect(await served).toBe(true);
+});
+
+/* Docker's disk short of what builds need but not of the few GB a light check needs (#2083), and the machine's budget spent
+   (#2374), both at once: a run of types is light for the disk and goes on through the first, but keeps room in the budget
+   and waits for the second; one named test file keeps no room and goes through both. */
+it('refuses a run of types and lets one named test file through while the disk is short for builds and the budget is spent at once', async () => {
+  configureCheckCommands({ uid: 20000, gid: 20000 }, said({ 'node vitest.mjs run a.test.ts': { allow: true, kind: 'test_files', coverage: 'recognized' } }));
+  spentBudget();
+  const SHORT = 'This machine is short of disk space: it has 6 of the 22 GB free that builds and browser runs wait for.';
+  suspendCheckSlots(0, SHORT, 'heavy');
+  suspendCheckSlots(-2, SPENT, 'budget');
+  try {
+    const build = shell();
+    expect(await serveCheckCommand(KEY, request(['npm', 'run', 'build'], false), new AbortController().signal, build.res)).toBe(false);
+    expect(build.frames.at(-1), 'a build waits for the disk first').toEqual({ type: 'error', message: SHORT });
+    const types = shell();
+    expect(await serveCheckCommand(KEY, request(['tsc', '--noEmit'], false), new AbortController().signal, types.res)).toBe(false);
+    expect(types.frames.at(-1), 'a run of types is light for the disk and heavy for the budget').toEqual({ type: 'error', message: SPENT });
+    const named = shell(), stop = new AbortController();
+    const served = serveCheckCommand(KEY, request(['node', 'vitest.mjs', 'run', 'a.test.ts'], true), stop.signal, named.res);
+    await eventually(() => named.frames.some(frame => frame.type === 'slot' || frame.type === 'error'));
+    expect(named.frames.find(frame => frame.type === 'slot' || frame.type === 'error')?.type, 'one named test file goes through both').toBe('slot');
+    stop.abort();
+    expect(await served).toBe(true);
+  } finally {
+    suspendCheckSlots(0, null);
+    suspendCheckSlots(-2, null);
+  }
 });
 
 /* The real guard on a synthetic workspace: a test file named beside an install, a build, a program it cannot read or a
