@@ -144,14 +144,23 @@ export class AppMode {
     this.mode = next;
     this.opts.log(`Hornhoof now runs in ${next} mode.`);
     for (const hook of this.atChange) this.pending = this.pending.then(() => this.attempt('change', () => hook(was, next)));
+    this.moved(was, next, rejoin);
+  }
+
+  /* What the move from one mode to another starts and ends: a stay in lead, or the way back after it. */
+  private moved(was: Mode, next: Mode, rejoin: boolean): void {
     if (next === 'lead') {
       this.endWayBack(true);
       this.beginStay();
-    } else if (was === 'lead') {
-      this.endStay();
-      if (next === 'read' && rejoin) this.beginWayBack();
-      else this.gone();
-    } else if (this.wayBack) this.gone();
+    } else if (was === 'lead') this.leftLead(next, rejoin);
+    else if (this.wayBack) this.gone();
+  }
+
+  /* Lead is over: the app waits for it on the way back only for read with its keeper's word that it rejoins. */
+  private leftLead(next: Mode, rejoin: boolean): void {
+    this.endStay();
+    if (next === 'read' && rejoin) this.beginWayBack();
+    else this.gone();
   }
 
   private beginWayBack(): void {
