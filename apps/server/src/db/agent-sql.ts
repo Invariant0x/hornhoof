@@ -73,6 +73,8 @@ export const RECORD_CALL = "SELECT net.assert_lease('2 s', $1, $2, $3::jsonb)";
 /* One role per database, so two Hornhoofs on one Postgres do not share it. */
 const roleOf = (database: string, suffix: string) => `${database.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 63 - suffix.length)}${suffix}`;
 export const readerRole = (database: string) => roleOf(database, '_reader');
+/* The orchestrator's login where the app is fenced. */
+export const orchestratorRole = (database: string) => roleOf(database, '_orchestrator');
 /* The role builds before 0.32.0 gave the orchestrator, with fewer rights than Hornhoof's own. */
 export const formerAgentRole = (database: string) => roleOf(database, '_agent');
 
@@ -134,6 +136,22 @@ ${readVisible(READER_SECRET, name)}
   CREATE POLICY "${name}_agents" ON agents FOR SELECT TO "${name}" USING (kind <> 'assistant');`,
 );
 
+/* Where the app is fenced, the orchestrator signs in as a login of its own. It holds every right of the app's role, which it
+   inherits, and may never become that role (SET FALSE): it is no superuser, so the fence holds its writes whatever its text
+   sets for itself. Made again at each start: no attribute, setting or membership of it stays but these. */
+const orchestratorGrantsFor = (name: string) => `DO $grants$
+DECLARE m record;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${name}') THEN CREATE ROLE "${name}" NOLOGIN; END IF;
+  ALTER ROLE "${name}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT;
+  ALTER ROLE "${name}" RESET ALL;
+  FOR m IN SELECT g.rolname AS granted, b.rolname AS grantor FROM pg_auth_members a
+    JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles b ON b.oid = a.grantor WHERE a.member = '${name}'::regrole LOOP
+    EXECUTE format('REVOKE %I FROM %I GRANTED BY %I', m.granted, '${name}', m.grantor);
+  END LOOP;
+  EXECUTE format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', session_user, '${name}');
+END $grants$`;
+
 const answersOf = (result: pg.QueryResult | pg.QueryResult[]): SqlAnswer[] =>
   (Array.isArray(result) ? result : [result]).map(r => ({ rows: r.rows ?? [], changed: WRITES.has(r.command) ? (r.rowCount ?? 0) : 0 }));
 
@@ -152,15 +170,21 @@ async function beforeCommit(client: pg.ClientBase, answers: SqlAnswer[], call?: 
   await client.query(RECORD_CALL, [call.invocation, call.jobId, JSON.stringify(call.answer(answers))]);
 }
 
-/* The role signs in with a password made fresh at every start and kept only here, over its own small pool. */
-async function poolOfRole(admin: pg.Client, url: string, name: string, grants: string): Promise<pg.Pool> {
+/* The role gets its rights and signs in with a password made fresh at every start and kept only here: the address it signs
+   in at. limit: how many sessions it may hold, -1 for no limit. */
+async function loginOf(admin: pg.Client, url: string, name: string, grants: string, limit: number): Promise<string> {
   const password = randomBytes(24).toString('hex');
   await admin.query(grants);
-  await admin.query(`ALTER ROLE "${name}" WITH LOGIN CONNECTION LIMIT 4 PASSWORD '${password}'`);
+  await admin.query(`ALTER ROLE "${name}" WITH LOGIN CONNECTION LIMIT ${limit} PASSWORD '${password}'`);
   const own = new URL(stripSettings(url));
   own.username = name;
   own.password = password;
-  const pool = new pg.Pool({ connectionString: own.toString(), max: 2, idleTimeoutMillis: 60_000 });
+  return own.toString();
+}
+
+/* Operations' role, over its own small pool. */
+async function poolOfRole(admin: pg.Client, url: string, name: string, grants: string): Promise<pg.Pool> {
+  const pool = new pg.Pool({ connectionString: await loginOf(admin, url, name, grants, 4), max: 2, idleTimeoutMillis: 60_000 });
   pool.on('error', err => console.warn(`Lost an agent's database connection, will open another: ${err.message}`));
   pool.on('connect', client => {
     keepErrors(client);
@@ -188,14 +212,24 @@ async function inOwnTransaction(pool: pg.Pool, text: string, mode: SqlMode, call
   }
 }
 
-/* pools collects each one as it opens, so that the caller can end them when a later step fails. The orchestrator's goes as
-   Hornhoof's own, fenced as the app is. */
+const orchestratorDropped = (err: Error): void => console.warn(`Lost the orchestrator's database connection, will open another: ${err.message}`);
+
+/* The orchestrator's pool goes as the app's, with its name and settings, so the keeper ends its sessions with the app's when
+   the lease goes. Where the app is fenced it signs in as its own login, with no session limit, as Hornhoof's own has none;
+   a single machine's signs in as Hornhoof itself. */
+async function orchestratorPool(admin: pg.Client, url: string, database: string, fenced: boolean): Promise<pg.Pool> {
+  if (!fenced) return openPool(url, orchestratorDropped, APP_NAME, { fenced });
+  const name = orchestratorRole(database);
+  return openPool(await loginOf(admin, url, name, orchestratorGrantsFor(name), -1), orchestratorDropped, APP_NAME, { fenced });
+}
+
+/* pools collects each one as it opens, so that the caller can end them when a later step fails. */
 async function openRoles(admin: pg.Client, url: string, fenced: boolean, pools: pg.Pool[]): Promise<AgentSql> {
   await admin.connect();
   await admin.query(PUBLIC_REVOKES);
   const database = (await admin.query<{ db: string }>('SELECT current_database() AS db')).rows[0]!.db;
   await admin.query(dropFormerRole(formerAgentRole(database))).catch(err => console.warn(`The orchestrator's former database role stays: ${(err as Error).message}`));
-  const write = openPool(url, err => console.warn(`Lost the orchestrator's database connection, will open another: ${err.message}`), APP_NAME, { fenced });
+  const write = await orchestratorPool(admin, url, database, fenced);
   pools.push(write);
   const read = await poolOfRole(admin, url, readerRole(database), readerGrantsFor(readerRole(database)));
   pools.push(read);
@@ -208,7 +242,8 @@ async function openRoles(admin: pg.Client, url: string, fenced: boolean, pools: 
   };
 }
 
-/* Null, with a warning, when the database does not let Hornhoof make the role of Operations. */
+/* Null, with a warning, when the database does not let Hornhoof make the role of Operations, or where the app is fenced the
+   orchestrator's. */
 export async function openAgentSql(url: string, fenced = false): Promise<AgentSql | null> {
   const admin = new pg.Client({ connectionString: url });
   keepErrors(admin);

@@ -228,16 +228,22 @@ type AgentAccess = { close(): Promise<void> };
 /* Where a keeper runs, the agents' database roles get their rights each time the app comes out of off, not when its
    process starts: a machine that keeps a copy starts on an empty database, and its tables and their rights come later,
    and again each time the copy is made anew. Until the first time, holder.agentSqlPending says the roles are on their
-   way. The pools of the time before are closed once the new ones are there. */
+   way. A grant that gave none, or failed, as one of a start that came up in maintenance may, is tried again each time the
+   app enters lead, so the database tool comes back without a restart. The pools of the time before are closed once the
+   new ones are there. */
 export function agentSqlFollowsMode<A extends AgentAccess>(opts: { mode: AppMode; holder: { agentSql?: A | null; agentSqlPending?: boolean }; open: () => Promise<A | null> }): void {
   const { mode, holder, open } = opts;
   holder.agentSql = null;
   holder.agentSqlPending = true;
   mode.onChange(async (from, to) => {
-    if (from !== 'off' || to === 'off') return;
+    if (to === 'off') return;
+    if (from !== 'off' && !(to === 'lead' && !holder.agentSql)) return;
     const before = holder.agentSql;
-    holder.agentSql = await open();
-    holder.agentSqlPending = false;
+    try {
+      holder.agentSql = await open();
+    } finally {
+      holder.agentSqlPending = false;
+    }
     await before?.close().catch(() => undefined);
   });
 }
