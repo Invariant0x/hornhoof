@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { Machines } from '../src/screens/Machines';
+import { machineRows } from '../src/screens/machine-rows';
 import type { BuiltinView, CleanupPlanView, CleanupResultView, DiskAdmissionView, DiskMeasureView, DiskReasonView, MachineDiskView, MachineView, Me } from '../src/types';
+import { diskAdmissionTrouble } from '../src/ui/MachineDiskResources';
 import { MACHINES, ME, mockApi, SUBS } from './api-mock';
 
 const GB = 1_000_000_000;
@@ -932,5 +934,33 @@ describe('MachineDiskResources review repairs (#2375)', () => {
     const newer = { code: 'inode_reserve', scope: 'host', effect: 'stop', actualBytes: 1, thresholdBytes: 2, resume: { measured: true } } as unknown as DiskReasonView;
     const told = await show(baseDisk({ admission: { turn: allowed, light: allowed, heavy: { status: 'stopped', reasons: [newer] } } }));
     expect(told).toContain('inode_reserve');
+
+    /* An unknown reason code matching an Object.prototype key is formatted via otherReason, an unknown effect counts as a stop even while admission statuses are allowed, and a warning status with no reason never shows normal. */
+    const protoAndUnknownEffect = { code: 'toString', scope: 'host', effect: 'pause', actualBytes: 1, thresholdBytes: 2, resume: { measured: true } } as unknown as DiskReasonView;
+    const unknownEffectText = await show(baseDisk({ admission: { turn: allowed, light: allowed, heavy: { status: 'allowed', reasons: [protoAndUnknownEffect] } } }));
+    expect(unknownEffectText).toContain('toString');
+    expect(unknownEffectText).not.toContain('[object');
+
+    mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': [200, { machines: [machineWithDisk(baseDisk({ admission: { turn: allowed, light: allowed, heavy: { status: 'warning', reasons: [] } } }))], builtin: null }] });
+    const warnShown = render(<Machines me={ME} />);
+    const warnCard = await openResourcesCard();
+    const warnStatus = within(warnCard).getByText('Warning').closest('[role="status"]') as HTMLElement;
+    expect(warnStatus).toHaveClass('warning');
+    expect(warnStatus.textContent ?? '').not.toContain('New operations can use disk space.');
+    warnShown.unmount();
+  });
+
+  it('flags diskAdmissionTrouble only for online machines whose admission is held or whose budget is past its limit', () => {
+    const allowed = { status: 'allowed' as const, reasons: [] };
+    const stoppedDisk = baseDisk({ admission: { turn: allowed, light: allowed, heavy: { status: 'stopped', reasons: [] } } });
+    const [offlineRow] = machineRows([machineWithDisk(stoppedDisk, { online: false })], null, SUBS, 'Server');
+    expect(diskAdmissionTrouble(offlineRow!)).toBe(false);
+
+    const overBudgetOnly = baseDisk({
+      budget: { ...baseDisk().budget, limitBytes: gb(10), usedBytes: gb(9), reservedBytes: gb(2) },
+      admission: { turn: allowed, light: allowed, heavy: allowed },
+    });
+    const [budgetRow] = machineRows([machineWithDisk(overBudgetOnly, { online: true })], null, SUBS, 'Server');
+    expect(diskAdmissionTrouble(budgetRow!)).toBe(true);
   });
 });
