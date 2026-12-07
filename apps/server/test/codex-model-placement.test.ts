@@ -246,4 +246,20 @@ describe('a Codex turn goes only to a machine whose account runs its model (#214
     c.away(c.beta);
     await expect(startCalls(c.ctx, caller, { brief: 'Once more.' })).rejects.toThrow('No machine of your plan that runs GPT-6.2 Astra is online');
   });
+
+  it('runs a persisted named model before any node reports after restart, keeps an unreporting node\'s models on the plan, and drops them once every node reported', async () => {
+    const c = await codexTeam();
+    await c.db.update(subscriptions).set({ models: [PLAIN, STRONG] }).where(eq(subscriptions.id, c.plan.id));
+    const stella = await c.hire('Stella', STRONG);
+    /* Neither node has spoken since restart: the persisted named model runs on an online node instead of stalling. */
+    const first = await c.turn(stella.id);
+    expect(c.sentTo(first)).toEqual([{ node: expect.any(String), model: STRONG.id }]);
+    await c.finish(first);
+    /* Alpha reports PLAIN while beta has still reported nothing (null): STRONG stays on the plan's list. */
+    await c.says(c.alpha, [PLAIN]);
+    expect((await c.db.select().from(subscriptions).where(eq(subscriptions.id, c.plan.id)))[0]!.models!.map(m => m.id)).toEqual([PLAIN.id, STRONG.id]);
+    /* Once beta also reports PLAIN, no node is unreported anymore, so stale STRONG leaves the plan's list. */
+    await c.says(c.beta, [PLAIN]);
+    expect((await c.db.select().from(subscriptions).where(eq(subscriptions.id, c.plan.id)))[0]!.models!.map(m => m.id)).toEqual([PLAIN.id]);
+  });
 });
