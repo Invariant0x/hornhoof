@@ -198,6 +198,11 @@ When nothing of `scaffold_front` or `ramp` fits inside the lot in front of the f
 
 `flags/district.png` and `flags/department.png`, anchor passports (anchor at the pole foot). Paint the cloth white or light grey: the engine tints it with the district colour (houses, district buildings) or the department banner colour. A flag appears on a finished building whose picture has a `flagAnchor`.
 
+Two optional grey masks beside a flag, the same size as the flag, 8-bit grey:
+
+* `<flag>_t.png`, the tint mask: 255 where the colour goes (the cloth), 0 on what keeps its own colour (an outline, the pole, a crossbar). With it the engine draws the flag as painted and the cloth over it in the colour; without it the whole flag takes the colour.
+* `<flag>_w.png`, the cloth mask, as for a swaying layer (section 4, layers): 0 where the flag is fastened and on the pole, 255 at the free edge. Without it the flag stands still.
+
 ## 7. People
 
 Folder: `people/<look>/tier_<n>/` for the `male_slim` body, `people/<look>/tier_<n>/<body>/` for the others: `female_slim`, `male_heavy`, `female_full`. The engine gives each resident a body from its agent's id, the same in every session, and uses the `male_slim` sheet where that body's is missing.
