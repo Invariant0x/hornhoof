@@ -26,6 +26,11 @@ describe('which commands are light checks', () => {
     ['pytest', 'tests/test_a.py'],
     ['pytest', 'tests/test_a.py::test_one', 'b_test.py'],
     ['vitest', 'run', 'src/a.spec.tsx', 'src/b.test.mjs'],
+    /* A file it leaves out beside the files it is given, and values of other options as words of their own. */
+    ['pytest', '--ignore=tests/test_slow.py', 'tests/test_a.py'],
+    ['vitest', 'run', 'src/a.test.ts', '--exclude', 'src/slow.test.ts'],
+    ['npx', 'vitest', 'run', '--project', 'node', '--maxWorkers', '2', 'test/a.test.ts'],
+    ['pytest', '-k', 'not slow', 'tests/test_a.py'],
     ['prettier', '--check', 'a.ts'],
     ['black', '.'],
     /* crapper reads coverage a test run already wrote, or a saved report: it runs no test itself then. */
@@ -60,6 +65,20 @@ describe('which commands are light checks', () => {
     ['vitest', 'run', 'disk-care'],
     ['jest'],
     ['pytest', 'tests'],
+    /* A whole suite but the files an option leaves out, after = or as the words that follow it. */
+    ['pytest', '--ignore=tests/test_slow.py'],
+    ['pytest', '--ignore', 'tests/test_slow.py'],
+    ['python', '-m', 'pytest', '--ignore-glob=tests/test_*.py'],
+    ['pytest', '--deselect', 'tests/test_a.py::test_x'],
+    ['pytest', '--deselect=tests/test_a.py::test_x'],
+    ['vitest', 'run', '--exclude', 'src/slow.test.ts'],
+    ['npx', 'vitest', 'run', '--exclude=src/slow.test.ts'],
+    ['jest', '--testPathIgnorePatterns=e2e.test.js'],
+    ['jest', '--testPathIgnorePatterns', 'e2e.test.js', 'unit.test.js'],
+    /* A folder beside a test file runs every test file in it. */
+    ['pytest', 'tests/test_a.py', 'tests/'],
+    ['vitest', 'run', 'a.test.ts', 'src/'],
+    ['vitest', 'run', 'a.test.ts', '.'],
     ['npm', 'ci'],
     ['npm', 'install'],
     ['npm', 'run', 'build'],
@@ -88,8 +107,8 @@ describe('which commands are light checks', () => {
   /* The node judges a command as it takes it, before anything else of it goes on: an agent's words, however they are made,
      cost it no more than reading them once. */
   it('judges words made to make a test file name slow, as long as an agent may send, in a moment', () => {
-    const words = ['_test.py::', '.test.ts::', '/test_a.py::'].map(piece => piece.repeat(Math.floor(100_000 / piece.length) - 1) + '\n');
-    const command = ['vitest', ...Array.from({ length: 8 }, (_, i) => words[i % words.length]!)];
+    const words = ['_test.py::', '.test.ts::', '/test_a.py::', '-ignore', '-exclude-'].map(piece => piece.repeat(Math.floor(100_000 / piece.length) - 1) + '\n');
+    const command = ['vitest', ...Array.from({ length: 10 }, (_, i) => words[i % words.length]!)];
     const started = performance.now();
     lightCheck(command);
     expect(performance.now() - started).toBeLessThan(1_000);
