@@ -68,13 +68,43 @@ type Options = {
 
 const sum = (blocks: Block[]) => blocks.reduce((total, block) => total + block.bytes, 0);
 
+/* What the looks say of each file of the store, by its sha256, where they differ as one taken a moment apart may: the
+   fewest copies any of them counted, and referenced where any of them says so. */
+export function filesOf(stored: Iterable<StoredCopy | undefined>): Map<string, StoredCopy> {
+  const files = new Map<string, StoredCopy>();
+  for (const one of stored) {
+    if (!one) continue;
+    const seen = files.get(one.sha256) ?? one;
+    files.set(one.sha256, { sha256: one.sha256, copies: Math.min(seen.copies, one.copies), referenced: seen.referenced || one.referenced });
+  }
+  return files;
+}
+
 /* The strongest reason an object must stay, or null. */
-function guardOf(object: CleanupObject, areas: ReadonlySet<string>): Guard | null {
+function guardOf(object: CleanupObject, areas: ReadonlySet<string>, files: Map<string, StoredCopy>): Guard | null {
   const guards = new Set<Guard>(object.guards);
   if (object.kind === 'database') guards.add('database');
-  if (object.stored?.referenced) guards.add('referenced');
+  if (object.stored && files.get(object.stored.sha256)?.referenced) guards.add('referenced');
   if (!areas.has(object.area)) guards.add('no_right');
   return GUARDS.find(guard => guards.has(guard)) ?? null;
+}
+
+/* The strongest reason each object must stay, by its id: of an object two looks named, the strongest either gave. */
+function guardsById(objects: CleanupObject[], areas: ReadonlySet<string>, files: Map<string, StoredCopy>): Map<string, SkipReason> {
+  const reasons = new Map<string, SkipReason>();
+  for (const object of objects) {
+    const guard = guardOf(object, areas, files), had = reasons.get(object.id) as Guard | undefined;
+    if (guard && (!had || GUARDS.indexOf(guard) < GUARDS.indexOf(had))) reasons.set(object.id, guard);
+  }
+  return reasons;
+}
+
+/* Each object once, as the first look named it: one named twice would take two places among an owner's newest backups,
+   or count its links of a shared block twice. */
+function once(objects: CleanupObject[]): CleanupObject[] {
+  const byId = new Map<string, CleanupObject>();
+  for (const object of objects) if (!byId.has(object.id)) byId.set(object.id, object);
+  return [...byId.values()];
 }
 
 /* The objects whose term is not over: younger than their kind's term, or among the newest of their owner's in that kind. */
@@ -97,12 +127,12 @@ function notDue(objects: CleanupObject[], now: number, policy: CleanupPolicy): S
 
 /* The copies of the store's files that would leave fewer than the floor on the machines; the first of a file go while
    enough stay. */
-function belowFloor(due: CleanupObject[], minCopies: number): Set<string> {
+function belowFloor(due: CleanupObject[], minCopies: number, files: Map<string, StoredCopy>): Set<string> {
   const taken = new Map<string, number>(), stay = new Set<string>();
   for (const { id, stored } of due) {
     if (!stored) continue;
     const next = (taken.get(stored.sha256) ?? 0) + 1;
-    if (stored.copies - next < minCopies) stay.add(id);
+    if (files.get(stored.sha256)!.copies - next < minCopies) stay.add(id);
     else taken.set(stored.sha256, next);
   }
   return stay;
@@ -144,17 +174,15 @@ function shares(take: CleanupObject[], freed: Set<string>): Planned[] {
 
 /* The plan of a cleaning from what a look found: what goes and the bytes that are expected to come back, counting a block
    shared by hard links once and only when every link of it goes, and what stays with its reason. It takes nothing itself. */
-export function planCleanup(objects: CleanupObject[], { now, areas, policy = CLEANUP_POLICY, minCopies = STORE_MIN_COPIES }: Options): CleanupPlan {
-  const reasons = new Map<string, SkipReason>();
-  for (const object of objects) {
-    const guard = guardOf(object, areas);
-    if (guard) reasons.set(object.id, guard);
-  }
+export function planCleanup(looked: CleanupObject[], { now, areas, policy = CLEANUP_POLICY, minCopies = STORE_MIN_COPIES }: Options): CleanupPlan {
+  const files = filesOf(looked.map(object => object.stored));
+  const reasons = guardsById(looked, areas, files);
+  const objects = once(looked);
   const open = objects.filter(object => !reasons.has(object.id));
   const young = notDue(open, now, policy);
   for (const id of young) reasons.set(id, 'not_due');
   const due = open.filter(object => !young.has(object.id));
-  const floor = belowFloor(due, minCopies);
+  const floor = belowFloor(due, minCopies, files);
   for (const id of floor) reasons.set(id, 'too_few_copies');
   const { take, freed, idle } = going(due.filter(object => !floor.has(object.id)));
   for (const object of idle) reasons.set(object.id, 'links_outside_scope');

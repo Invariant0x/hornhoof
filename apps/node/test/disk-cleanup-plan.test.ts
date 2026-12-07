@@ -148,6 +148,31 @@ describe('the plan of a cleaning: what may go, and what it is expected to free',
     expect(plan([lastTwo], { minCopies: 1 }).take.map(t => t.id)).toEqual([lastTwo.id]);
   });
 
+  it('judges the copies of a file by the fewest any look counted, and keeps all of them where any look says something refers to it', () => {
+    const stored = (sha256: string, copies: number, referenced = false) => ({ sha256, copies, referenced });
+    const many = object({ kind: 'cache', stored: stored('s5', 3) });
+    const fewer = object({ kind: 'cache', stored: stored('s5', 2) });
+    const free = object({ kind: 'cache', stored: stored('s6', 5) });
+    const referred = object({ kind: 'cache', stored: stored('s6', 5, true) });
+    for (const objects of [[many, fewer, free, referred], [fewer, many, referred, free]]) {
+      const result = plan(objects);
+      expect(result.take).toEqual([]);
+      expect(reasons(result)).toEqual({ [many.id]: 'too_few_copies', [fewer.id]: 'too_few_copies', [free.id]: 'referenced', [referred.id]: 'referenced' });
+    }
+  });
+
+  it('counts an object two looks named once: in the rotation, in the blocks it frees, and with the strongest reason either gave', () => {
+    const backup = (days: number) => object({ kind: 'backup', changedAt: NOW - days * DAY });
+    const [b1, b2, b3, b4] = [1, 2, 3, 4].map(backup);
+    expect(plan([b1!, b1!, b2!, b3!, b4!]).take.map(t => t.id)).toEqual([b4!.id]);
+    const half = object({ kind: 'cache', blocks: [shared('half', 16 * KIB, 2)] });
+    const twice = plan([half, half]);
+    expect(twice.expectedBytes).toBe(0);
+    expect(twice.skips).toEqual([{ id: half.id, reason: 'links_outside_scope', bytes: 16 * KIB }]);
+    const held = object({ kind: 'backup', guards: ['in_use'] });
+    expect(plan([held, { ...held, guards: ['restore_point'] }]).skips).toEqual([{ id: held.id, reason: 'restore_point', bytes: 4 * KIB }]);
+  });
+
   it('rotates the backups of the database and of the file store apart: the three newest of each stay', () => {
     const backup = (series: string, days: number) => object({ kind: 'backup', series, changedAt: NOW - days * DAY });
     const db = [1, 2, 3, 4].map(days => backup('database', days));
