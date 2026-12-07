@@ -99,12 +99,14 @@ ask_nodes() {
 replace_nodes() {
   WORK=$(mktemp -d)
   NODES_FREE=1
+  NODES_DRAINED=1
   NODES_ONLY=${1:-}
   if ! install "$(env_value HORNHOOF_VERSION)" "$(env_value HORNHOOF_APP_REF)" "$(env_value HORNHOOF_NODE_REF)" "$(env_value HORNHOOF_UPDATER_REF)"; then
     printf 'Could not replace the nodes: %s\n' "$(tail -n 3 "$WORK/install.log" 2> /dev/null | tr '\n' ' ')"
     NODES_AT=$(($(date +%s) + NODES_RETRY))
   fi
   NODES_FREE=''
+  NODES_DRAINED=''
   NODES_ONLY=''
   ask_nodes DELETE /dev/null "${1:-}" > /dev/null || true
   rm -rf "$WORK"

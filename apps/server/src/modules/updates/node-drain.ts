@@ -30,10 +30,14 @@ const ROUND_MS = 1000;
 /* How long a node waits for its update before the orchestrator hears of it, once. */
 const NOTICE_AFTER_MS = 30 * 60_000;
 
+const bootTouched = (record: Saved, now: number): number => (record.view.state === 'waiting' ? now : record.touched);
+const nodeReconnecting = (ctx: Ctx, node: NodeIdentity, now: number): boolean => !ctx.hub.isOnline(node) && now - ctx.startedAt.getTime() < REQUEST_LEASE_MS;
+
 class NodeDrains {
   private readonly records = new Map<string, Saved>();
   private readonly boots = new Map<string, string>();
   private readonly pending = new Map<string, Promise<void>>();
+  private readonly opening = new Set<string>();
   /* The nodes whose restart ran past what the orchestrator and the heads wait, for which they were woken. */
   private readonly woken = new Set<string>();
   /* The last write of the nodes' records, which the next one follows. */
@@ -51,7 +55,7 @@ class NodeDrains {
     /* A damaged file only forgets the waits: each installer asks again, and the file is written anew. */
     /* A wait a build before saved for the server's built-in node names it by its bare word. */
     /* The lease of each wait counts from now: its updater asked on while this server restarted, and asks again once it answers (#2426). */
-    try { for (const record of z.array(Saved).parse(JSON.parse(raw))) { const key = keyOf(this.nodeOf(record.key)); this.records.set(key, { ...record, key, touched: Date.now() }); } }
+    try { for (const record of z.array(Saved).parse(JSON.parse(raw))) { const key = keyOf(this.nodeOf(record.key)); this.records.set(key, { ...record, key, open: false, touched: bootTouched(record, Date.now()) }); } }
     catch (err) { ctx.log.error({ error: loggable(err) }, `Could not read ${this.path}: no node waits for an update now.`); }
   }
 
@@ -59,11 +63,11 @@ class NodeDrains {
     return identityOfKey(key, ownBuiltin(this.ctx.config));
   }
 
-  /* What holds the node now: none while a wait past its limit waits on, as the node takes turns again then; its restart
-     holds it as any. */
+  /* What holds the node now: none while a wait at its limit dispatches the turns it held back; its drain stands before and
+     after so Operations hears no behind-node alarm while an updater waits (#2426). */
   view(node: NodeIdentity): MachineDrain | null {
     const record = this.records.get(keyOf(node));
-    if (!record || (record.open && record.view.state === 'waiting')) return null;
+    if (!record || (this.opening.has(record.key) && record.view.state === 'waiting')) return null;
     return record.view;
   }
 
@@ -145,7 +149,7 @@ class NodeDrains {
     if (!found) return;
     record.view = this.next(record.view, found, asked, now);
     if (record.view.state === 'restarting') this.sayHung(record, found.work);
-    else this.openAtLimit(record, now);
+    else await this.openAtLimit(record, now);
     const notice = this.noticeDue(record, found.live, now);
     this.save();
     if (notice) await this.tellLong(record, found.work);
@@ -160,13 +164,20 @@ class NodeDrains {
     return live ? { ...view, turnsLeft: work.turnsLeft, partsLeft: work.partsLeft } : { ...view, turnsLeft: 0, partsLeft: 0 };
   }
 
-  /* Once, at the limit of the wait: the node takes the turns it held back again, and the log says why. */
-  private openAtLimit(record: Saved, now: number): void {
-    if (record.open || now - record.heldAt < this.ctx.config.nodeUpdateWaitMs) return;
-    record.open = true;
+  /* At the limit of the wait: dispatch the turns the drain held back, then resume holding new turns for the next window. */
+  private async openAtLimit(record: Saved, now: number): Promise<void> {
+    if (now - record.heldAt < this.ctx.config.nodeUpdateWaitMs) return;
     const since = new Date(record.heldAt).toISOString();
+    record.heldAt = now;
     this.ctx.log.info({ node: record.key, since }, `Node ${record.key} has waited for its update since ${since}: it takes turns again, and updates once nothing live runs on it.`);
-    this.wake();
+    this.opening.add(record.key);
+    try {
+      await Promise.all([pumpWaiting(this.ctx), pumpTests(this.ctx), sendWaitingCalls(this.ctx)]);
+    } catch (err) {
+      this.ctx.log.error({ error: loggable(err) }, 'Could not resume work after a node stopped waiting for an update.');
+    } finally {
+      this.opening.delete(record.key);
+    }
   }
 
   /* Work the database still holds as running on a node that goes to its update showed no sign of life lately: the log says
@@ -189,11 +200,12 @@ class NodeDrains {
       .catch(err => this.ctx.log.error({ error: loggable(err) }, 'Could not tell the orchestrator that a node waits long for its update.'));
   }
 
-  /* The work that holds the node and whether any of it is live, or null when this hold ended meanwhile. */
+  /* The work that holds the node and whether any of it is live, or null when this hold ended meanwhile. Right after the
+     server starts, a disconnected node gets the lease window to reconnect its WebSocket before silent-turn checks apply. */
   private async workOf(record: Saved, node: NodeIdentity, now: number): Promise<Found | null> {
     const work = await drainWork(this.ctx, node);
     if (this.records.get(record.key) !== record) return null;
-    const live = (work.turns.length > 0 || work.parts.length > 0) && (await hasLiveDrainWork(this.ctx, node, now));
+    const live = (work.turns.length > 0 || work.parts.length > 0) && (nodeReconnecting(this.ctx, node, now) || (await hasLiveDrainWork(this.ctx, node, now)));
     return this.records.get(record.key) === record ? { work, live } : null;
   }
 

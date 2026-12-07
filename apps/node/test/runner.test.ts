@@ -463,6 +463,7 @@ describe('jobDone', () => {
   it("tells Hornhoof a failed turn's words never went in, and nothing of the kind for a stopped one (#2426)", () => {
     expect(jobDone('j1', { ...ended(), notSent: true }, [])).toMatchObject({ ok: false, notSent: true });
     expect(jobDone('j1', { ...ended(), error: 'cancelled', notSent: true }, [])).not.toHaveProperty('notSent');
+    expect(jobDone('j1', { ...ended(), ok: true, error: null, notSent: true }, [])).not.toHaveProperty('notSent');
     expect(jobDone('j1', ended(), [])).not.toHaveProperty('notSent');
   });
 });

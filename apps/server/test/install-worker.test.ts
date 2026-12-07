@@ -361,12 +361,23 @@ describe('install.sh on a machine that has the core', () => {
     const r = workerFromUpdater(dir => {
       const server = join(dir, 'server-of-the-company');
       mkdirSync(server);
-      writeFileSync(join(server, '.env'), 'PUBLIC_URL=https://hq.example.test\nHORNHOOF_PORT=8090\n');
+      writeFileSync(join(server, '.env'), `PUBLIC_URL=${SERVER}\nHORNHOOF_PORT=8090\n`);
       return { STUB_NODE_IMAGES: `${NODE}=${APP}-node:before`, STUB_SERVERS: `hornhoof:${server}:8090`, STUB_DATA_COMPANIES: `hornhoof=${COMPANY}` };
     });
     expect(r.code, r.out).toBe(0);
     expect(moved(r.calls)).toEqual([]);
     expect(r.out).toContain('A server of this company runs on this computer');
+  });
+
+  it('moves the plan nodes when a co-located server of the company does not answer for the address the core joined (#2426)', () => {
+    const r = workerFromUpdater(dir => {
+      const server = join(dir, 'server-elsewhere');
+      mkdirSync(server);
+      writeFileSync(join(server, '.env'), 'PUBLIC_URL=http://localhost:8090\nHORNHOOF_PORT=8090\n');
+      return { STUB_NODE_IMAGES: `${NODE}=${APP}-node:before`, STUB_SERVERS: `hornhoof:${server}:8090`, STUB_DATA_COMPANIES: `hornhoof=${COMPANY}` };
+    });
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls.some(call => call.startsWith('docker run -d'))).toBe(true);
   });
 
   it("moves the plan nodes when the server on this computer is another company's (#2426)", () => {

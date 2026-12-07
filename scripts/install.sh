@@ -78,6 +78,10 @@ UPDATER_REF="${HORNHOOF_UPDATER_REF:-}"
 # of each other node. The others go on with what they run. Empty: all of them. An updater from before this also said that
 # the nodes were free for an urgent or a confirmed update of the server; a word that names none of them moves none (#2426).
 NODES_ONLY="${HORNHOOF_NODES_ONLY:-}"
+# On a server-shaped follower (replica.json), the leader already drained the machine before go_at, and catch_up_nodes does not run.
+COPY_NODES="${HORNHOOF_COPY_NODES:-}"
+# From replace_nodes after the server confirmed all behind nodes are free (including servers from before .free).
+DRAINED_NODES="${HORNHOOF_NODES_DRAINED:-}"
 # A security update replaces the nodes now, and what they run stops with them.
 URGENT=''
 # The nodes this run left as they are, since it could not learn when their work ends.
@@ -2015,14 +2019,19 @@ sweep_nodes() {
   done <<< "$urls"
 }
 
-# runs_image <node> <image>: whether the node was started from that image, by the image's id whatever name it went by, so
-# a node another install on this computer moved to the same build is not made again (#2426).
+# runs_image <node> <image>: whether the node runs that image, comparing container Image ID against target Image ID first
+# and falling back to Config.Image only when a container inspect omits Image (#2426).
 runs_image() {
-  local from target
+  local running from target
+  target=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$2" 2> /dev/null || true)
+  running=$("${DOCKER[@]}" inspect --format '{{.Image}}' "$1" 2> /dev/null || true)
+  if [ -n "$running" ] && [ -n "$target" ]; then
+    [ "$running" = "$target" ]
+    return $?
+  fi
   from=$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$1" 2> /dev/null || true)
   [ -n "$from" ] || return 1
   [ "$from" != "$2" ] || return 0
-  target=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$2" 2> /dev/null || true)
   [ -n "$target" ] && [ "$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$from" 2> /dev/null || true)" = "$target" ]
 }
 
@@ -2050,11 +2059,17 @@ prepare_builtin_stop() {
 # updater it starts next. A node that does not run has nothing to wait for. An urgent or a confirmed update of the server
 # leaves them too, so the turns on them go on (#2426); only --urgent, given by hand, stops them now.
 nodes_stay() {
-  node_unchanged "$@" && return 0
   [ -z "$URGENT" ] || return 1
+  node_unchanged "$@" && return 0
+  [ -z "$COPY_NODES" ] && [ -z "$DRAINED_NODES" ] || return 1
   local cid
   cid=$(cd "$SERVER_DIR" && "$@" ps -q node 2> /dev/null) || true
   [ -n "$cid" ] && [ "$("${DOCKER[@]}" inspect --format '{{.State.Running}}' "$cid" 2> /dev/null)" = true ]
+}
+
+updater_sweeps_nodes() {
+  if [ -n "$COPY_NODES" ] || [ -n "$DRAINED_NODES" ]; then return 0; fi
+  case "$NODE_REF" in *@sha256:*) return 1 ;; *) return 0 ;; esac
 }
 
 # Only the nodes the updater named, whatever image the built-in node runs: each is free by itself. The app and what it
@@ -2876,10 +2891,12 @@ start_services() {
   if [ -n "$FROM_UPDATER" ]; then
     if nodes_stay "$@"; then
       start_app "$@" up -d --no-build app
+      if [ -n "$COPY_NODES" ] && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
     else
       # The built-in node does not run, so it has no turn to wait for. Each plan node goes once the server names it.
       prepare_builtin_stop "$@"
       start_app "$@" up -d --no-build app node
+      if updater_sweeps_nodes && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
     fi
     return 0
   fi
@@ -2890,6 +2907,7 @@ start_services() {
   else
     prepare_builtin_stop "$@"
     start_app "$@" up -d --no-build
+    if [ -n "$URGENT" ] && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
   fi
 }
 
@@ -3111,21 +3129,30 @@ needs_node_network() {
   return 0
 }
 
-# server_of_company_here <own project> <company>: whether a server's install of the company runs on this computer, one no
-# machine joined. On a server's computer a join makes no core and the updater beside the server moves the plan nodes, so
-# a core of the company here too leaves them to that one: one install moves them (#2426).
+# server_of_company_here <own project> <company> <servers>: whether one unambiguous server's install of the company runs on
+# this computer and answers for one of the addresses this core joined (#2426).
 server_of_company_here() {
-  local own=$1 company=$2 project folder settings
-  [ -n "$company" ] || return 1
+  local own=$1 company=$2 servers=$3 project folder settings port urls url count=0 matched=0
+  [ -n "$company" ] && [ -n "$servers" ] || return 1
   while IFS='|' read -r project folder _; do
     [ -n "$project" ] && [ "$project" != "$own" ] || continue
     settings=$(install_settings "$project" "$folder")
     case "$(setting_of "$settings" HORNHOOF_ROLE):$(setting_of "$settings" COMPOSE_FILE)" in
       worker:* | *compose.worker.yaml*) continue ;;
     esac
-    same_company "$project" "$settings" "$company" && return 0
+    same_company "$project" "$settings" "$company" || continue
+    count=$((count + 1))
+    port=$(install_port "$settings")
+    urls=$(install_urls "$settings" "$port")
+    while IFS= read -r url; do
+      [ -n "$url" ] || continue
+      if printf '%s\n' "$servers" | grep -Fxq -- "$url"; then
+        matched=1
+        break
+      fi
+    done <<< "$urls"
   done < <(hornhoof_servers)
-  return 1
+  [ "$count" -eq 1 ] && [ "$matched" -eq 1 ]
 }
 
 # The company's nodes on this machine, whichever of its addresses each joined through, go to the node image of the core's
@@ -3136,11 +3163,11 @@ worker_nodes_update() {
   IMAGE="${HORNHOOF_NODE_IMAGE:-$NODE_REF}"
   project=$(server_project)
   company=$(install_company "$project" "$(install_settings "$project" "$SERVER_DIR")")
-  if server_of_company_here "$project" "$company"; then
+  servers=$(core_servers "$env_file")
+  if server_of_company_here "$project" "$company" "$servers"; then
     say "A server of this company runs on this computer, and the updater beside it moves the nodes here when their work ends, so they stay as they are."
     return 0
   fi
-  servers=$(core_servers "$env_file")
   TARGET_COMPANY=$company
   use_company_front "$project"
   if [ -n "$TARGET_PROJECT" ]; then
@@ -3158,7 +3185,7 @@ worker_nodes_update() {
       id=${entry#*:}
       case "$seen" in *" $name "*) continue ;; esac
       seen="$seen$name "
-      if runs_image "$name" "$IMAGE"; then
+      if runs_image "$name" "$IMAGE" && node_healthy "$name"; then
         needs_node_network "$name" "$target_net" || continue
       fi
       provider=${name#hornhoof-}

@@ -867,7 +867,17 @@ describe('install.sh', () => {
   it('stops the built-in node gracefully and replaces it now for an urgent security update', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hh-server-'));
     writeFileSync(join(dir, '.env'), 'HORNHOOF_SECRET=s\nNODE_KEY=k\nPUBLIC_URL=http://localhost:8080\nHORNHOOF_VERSION=0.4.0\n');
-    const urgent = install({ args: ['server', '--urgent'], tty: '', env: { HORNHOOF_DIR: dir, HORNHOOF_VERSION: '0.4.2', STUB_NODE_RUNNING: 'ghcr.io/invariant0x/hornhoof-node:0.4.1' } });
+    const urgent = install({
+      args: ['server', '--urgent'],
+      tty: '',
+      env: {
+        HORNHOOF_DIR: dir,
+        HORNHOOF_VERSION: '0.4.2',
+        STUB_NODE_RUNNING: 'ghcr.io/invariant0x/hornhoof-node:0.4.1',
+        STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8080',
+        STUB_NODE_IMAGES: 'hornhoof-claude-1c07dac4=ghcr.io/invariant0x/hornhoof-node:0.4.1',
+      },
+    });
     expect(urgent.code).toBe(0);
     expect(urgent.calls).toContain('docker compose up -d --no-build');
     const intent = indexOf(urgent.calls, 'docker exec nodecid node /app/apps/node/dist/main.js prepare-stop hornhoof_update');
@@ -875,6 +885,7 @@ describe('install.sh', () => {
     expect(intent).toBeGreaterThanOrEqual(0);
     expect(stopped).toBeGreaterThan(intent);
     expect(urgent.calls.indexOf('docker compose up -d --no-build')).toBeGreaterThan(stopped);
+    expect(urgent.calls.some(c => c.startsWith('docker run -d --name hornhoof-claude-1c07dac4 '))).toBe(true);
   });
 
   describe('run by an updater, with a new node image', () => {
@@ -921,6 +932,13 @@ describe('install.sh', () => {
       expect(r.calls).not.toContain('docker compose up -d --no-build app node');
       expect(replaced(r.calls)).toEqual([]);
       expect(r.env).toContain(`HORNHOOF_NODE_REF=${newNode}`);
+    });
+
+    it('replaces the built-in and plan nodes once replace_nodes confirms a legacy server drained them all (#2426)', () => {
+      const r = fromUpdater({ HORNHOOF_NODES_FREE: '1', HORNHOOF_NODES_DRAINED: '1', STUB_NODE_IMAGES: `${personal}=${oldNode}` });
+      expect(r.code).toBe(0);
+      expect(r.calls).toContain('docker compose up -d --no-build app node');
+      expect(r.calls.some(c => c.startsWith(`docker run -d --name ${personal} `))).toBe(true);
     });
 
     it('starts a built-in node that does not run, which has no work to wait for', () => {

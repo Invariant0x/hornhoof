@@ -144,6 +144,44 @@ describe("a program's connection to Hornhoof's tools", () => {
     expect(c.submitted).toEqual([]);
   });
 
+  it('holds a Codex assignment past toolsMs while Hornhoof answers initialize slowly, and says the words never went in when Codex never lists its tools (#2426)', async () => {
+    const up = await hornhoof('initialize');
+    const operatorFrames: unknown[] = [];
+    const key = '22222222-2222-4222-8222-222222222222';
+    const jobId = '33333333-3333-4333-8333-333333333333';
+    const opDir = mkdtempSync(join(tmpdir(), 'hh-op-2426-'));
+    cleanups.push(async () => rmSync(opDir, { recursive: true, force: true }));
+    const c = await liveTerminal('codex', 'queued', {
+      key,
+      jobId,
+      prompt: '',
+      connects: true,
+      host: { hornhoof: up.url, toolsMs: 500 },
+      operator: { dir: opDir, send: frame => { operatorFrames.push(frame); return true; }, connected: () => true },
+      operatorDelivery: { id: '11111111-1111-4111-8111-111111111111', ordinal: 1 },
+    });
+    const turn = c.run('HANG', jobId, { timeoutMs: 2500 });
+    const urls = c.host['bridge'].agent(key);
+    const stop = new AbortController();
+    const connecting = fetch(urls.mcpAddress, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${urls.secret}`, connection: 'close' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      signal: stop.signal,
+    }).catch(() => null);
+    await until(() => up.waiting() === 1);
+    for (let step = 0; step < 10; step++) await vi.advanceTimersByTimeAsync(100);
+    expect(c.submitted).toEqual([]);
+    for (let step = 0; step < 20; step++) await vi.advanceTimersByTimeAsync(100);
+    expect(await c.on(turn)).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools' }, notSent: true });
+    expect(c.submitted).toEqual([]);
+    expect(operatorFrames.filter(f => (f as { type?: string }).type === 'program.delivery')).toEqual([]);
+    expect(c.host['agent'](key).retainedAssignments ?? []).toEqual([]);
+    stop.abort();
+    up.answer();
+    await connecting;
+  });
+
   it('keeps the assignment when the HTTP request succeeds but listing the tools fails', async () => {
     const up = await hornhoof(null, true);
     const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url }, connects: true, timeoutMs: 1500 });
@@ -245,9 +283,7 @@ describe("a program's connection to Hornhoof's tools", () => {
 
   it('lets the first program of an agent connect between two turns once the next turn opens, rather than fail its tools for good', async () => {
     const up = await hornhoof();
-    const c = await liveTerminal('codex', 'queued', { host: { hornhoof: up.url, toolsMs: 1000 }, connects: true, watched: true });
-    c.finish();
-    await c.on(c.running);
+    const c = await liveTerminal('codex', 'queued', { prompt: '', host: { hornhoof: up.url, toolsMs: 1000 }, connects: true, watched: true });
     /* The program connects only now, as one does whose turn was called off as it started, and the node knows no answer. */
     const late = calling(c, 1, 'initialize');
     await c.pass(50);
@@ -255,6 +291,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     const next = c.run('NEXT', 'job-next');
     expect(await c.on(late)).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
     expect(up.heard).toEqual([{ method: 'initialize', auth: 'Bearer tok-turn' }]);
+    expect(await call(c, 2, 'tools/list')).toEqual({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'task' }] } });
     await c.until(() => c.sent.some(m => m.type === 'job.program' && m.jobId === 'job-next' && m.state === 'thinking'));
     c.finish();
     expect(await c.on(next)).toMatchObject({ ok: true });
@@ -262,9 +299,7 @@ describe("a program's connection to Hornhoof's tools", () => {
 
   it('starts a program that was turned away as it connected again in its session, and says so, as it has no tools until then', async () => {
     const up = await hornhoof();
-    const c = await liveTerminal('codex', 'queued', { host: { hornhoof: up.url, toolsMs: 100 }, connects: true, watched: true });
-    c.finish();
-    await c.on(c.running);
+    const c = await liveTerminal('codex', 'queued', { prompt: '', host: { hornhoof: up.url, toolsMs: 100 }, connects: true, watched: true });
     /* The program connects only now, long after its turn, no turn opens while it waits, and the node knows no answer. */
     expect(await call(c, 1, 'initialize')).toMatchObject({ id: 1, error: { code: -32001 } });
     expect(c.log).toHaveBeenCalledWith("Hornhoof's tools refused initialize of agent receipt: no Hornhoof turn is running.");

@@ -11,6 +11,7 @@ import { idOnly } from '../src/db/selections.js';
 import { enqueueTurn, orchestratorOf } from '../src/modules/conversation/queue.js';
 import { createTask } from '../src/modules/tasks/engine.js';
 import { wakeAll } from '../src/modules/tasks/wake.js';
+import { tellOfNodesBehind } from '../src/modules/nodes/behind-signal.js';
 import { nodeDrain } from '../src/modules/updates/node-drain.js';
 import { connectNode, listen, setUpCompany, TEST_SECRET, testApp, until, type FakeNode } from './helpers.js';
 
@@ -197,5 +198,24 @@ describe("a node's wait for its update", () => {
     expect(await p.notices()).toEqual([]);
     expect(await p.jobOf(p.long.jobId)).toMatchObject({ status: 'done', error: null });
     expect(await p.db.select().from(jobs).where(eq(jobs.retryOf, p.long.jobId))).toEqual([]);
+  });
+
+  it('keeps live turns through a 15-minute server outage before the node reconnects, and raises no behind-node alert past the 45-minute limit (#2426)', async () => {
+    const p = await onePlan({ HORNHOOF_VERSION: '0.7.1' });
+    const [company] = await p.db.select().from(companies);
+    const [ops] = await p.db.insert(departments).values({ companyId: company!.id, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [rob] = await p.db.insert(agents).values({ companyId: company!.id, departmentId: ops!.id, subscriptionId: p.bruno.subscriptionId, nodeId: p.nodeId, kind: 'worker', model: '', roleKey: 'OPS-SRE', name: 'Rob' }).returning();
+
+    expect(await p.ask()).toMatchObject({ ready: false, drain: { state: 'waiting', turnsLeft: 1 } });
+    await p.later(LIMIT);
+    await tellOfNodesBehind(p.ctx);
+    expect(await p.db.select().from(jobs).where(eq(jobs.agentId, rob!.id))).toEqual([]);
+
+    /* Simulate a 15-minute server outage: the server restarts at T+15m while the node's WebSocket has not reconnected yet. */
+    p.ctx.hub['sockets']?.clear?.();
+    vi.setSystemTime(Date.now() + 15 * MINUTE);
+    (p.ctx as { startedAt: Date }).startedAt = new Date();
+    expect(p.ctx.hub.isOnline(p.id)).toBe(false);
+    expect(await p.ask()).toMatchObject({ ready: false, drain: { state: 'waiting' } });
   });
 });
