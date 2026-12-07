@@ -424,6 +424,17 @@ describe('a look at processes that hold much or do not answer', () => {
     expect(removed).toHaveLength(4);
   });
 
+  it('counts towards what one pass may look at only the entries named as the helpers name theirs, not what else a user puts there', async () => {
+    processes({ pid: 10 });
+    for (let i = 0; i < 60; i++) mkdirSync(join(tmp, `keep-me-Oth${String(i).padStart(3, '0')}`));
+    for (let i = 0; i < 6; i++) folder(`hh-test-db-Own${String(i).padStart(3, '0')}`, HOUR);
+    const measured: string[] = [];
+    const leftovers = testLeftovers({ tmp, owners: [uid], checking: () => false, proc, now: () => clock, most: 6,
+      measure: async path => { measured.push(path); return 1; } });
+    expect(await leftovers.size()).toBe(6);
+    expect(measured.map(path => path.slice(tmp.length + 1)).sort()).toEqual(Array.from({ length: 6 }, (_, i) => `hh-test-db-Own${String(i).padStart(3, '0')}`));
+  });
+
   it('kills a removal its owner stopped once its time is over, and counts it as failed', async () => {
     const started = Date.now();
     expect(await runAs('sh', ['-c', 'kill -STOP $$; exit 0'], { uid, gid: process.getgid?.() ?? 0 }, 300)).toBe(false);
