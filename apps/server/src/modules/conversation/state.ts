@@ -13,7 +13,7 @@ import { nodeIdentity, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
 import { planNodes, type NodeRow } from '../nodes/nodes.js';
 import { agentProgramState } from '../tasks/program-state.js';
 import { type TurnAlarm, type TurnProgram } from '../tasks/silent.js';
-import { subscriptionWait, type SubscriptionWait } from './subscription-room.js';
+import { modelWait, subscriptionWait, type ModelWait, type SubscriptionWait } from './subscription-room.js';
 import { agentFailureState, type FailureState } from '../tasks/failure-records.js';
 export type PlanHold = { reason: 'limit' | 'budget'; since: string; until: string };
 
@@ -24,6 +24,8 @@ export type AgentState = FailureState & {
      report before, so they wait and go on by themselves with a report that finds no new kill. */
   memoryWait: boolean;
   subscriptionWait: SubscriptionWait | null;
+  /* Its turns wait for a machine of its plan whose account runs its model; there only while they do (#2146). */
+  modelWait?: ModelWait;
   /* Its plan is at its limit until then: its turns wait in line, and people may still write to it. */
   limitUntil: string | null;
   /* Its plan used the share set for tasks until then: its turns wait, people's own messages still go. */
@@ -54,6 +56,9 @@ export const budgetHoldUntil = (agent: { kind: string; model: string }, sub: Pla
 /* What waits past the share set for tasks: every turn but a person's own words on no task. */
 export const pastShare = or(isNotNull(jobs.taskId), isNull(jobs.createdBy))!;
 
+/* A turn of the agent's own: not the empty start a node opens its program with for a window. */
+const realTurn = or(isNotNull(jobs.taskId), isNotNull(jobs.createdBy), ne(jobs.prompt, ''));
+
 /* The oldest turn the plan really holds. Past the share set for tasks only people's own words go; the orchestrator keeps
    coordinating work above that share. */
 export async function planHeld(ctx: Ctx, agent: PlanAgent, sub: Plan | null | undefined): Promise<HeldPlanTurn | null> {
@@ -62,7 +67,7 @@ export async function planHeld(ctx: Ctx, agent: PlanAgent, sub: Plan | null | un
   const spent = budgetHoldUntil(agent, sub);
   const reason = until ? 'limit' : spent ? 'budget' : null;
   if (!reason) return null;
-  const held = reason === 'limit' ? or(isNotNull(jobs.taskId), isNotNull(jobs.createdBy), ne(jobs.prompt, '')) : pastShare;
+  const held = reason === 'limit' ? realTurn : pastShare;
   const [job] = await ctx.db.select().from(jobs).where(and(conversationOf(agent.id), eq(jobs.status, 'queued'), held)).orderBy(asc(jobs.createdAt)).limit(1);
   return job ? { reason, since: job.createdAt.toISOString(), until: until ?? spent!, job } : null;
 }
@@ -121,6 +126,15 @@ export async function planState(ctx: Ctx, agent: PlanAgent | undefined, sub: Awa
    next turn would go to, where the window starts it. */
 export const shownNode = async (ctx: Ctx, agentId: string, place: Placement | null): Promise<NodeIdentity | null> => (await programNode(ctx, agentId))?.node ?? place?.node ?? null;
 
+/* Why its turns wait for its model, while a turn of its own waits and it runs none (#2146): an empty start that opens its
+   program for a window is no turn that waits. */
+async function modelNote(ctx: Ctx, running: boolean, agent: Parameters<typeof modelWait>[1] | undefined, sub: Parameters<typeof modelWait>[2] | null): Promise<{ modelWait?: ModelWait }> {
+  if (running || !agent || !sub) return {};
+  const [waiting] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(conversationOf(agent.id), eq(jobs.status, 'queued'), realTurn)).limit(1);
+  const wait = waiting ? await modelWait(ctx, agent, sub) : null;
+  return wait ? { modelWait: wait } : {};
+}
+
 /* Whether the agent can answer now and, if not, why; what it is doing and how many turns wait. */
 export async function agentState(ctx: Ctx, agentId: string): Promise<AgentState> {
   const [running] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(conversationOf(agentId), eq(jobs.status, 'running'))).limit(1);
@@ -137,6 +151,7 @@ export async function agentState(ctx: Ctx, agentId: string): Promise<AgentState>
     machineDrain: place || reason !== null ? null : await drainInTheWay(ctx, agent, sub, shown),
     memoryWait: !running && !place && reason === null && Boolean(sub && agent && (await placement(ctx, agent, sub, () => true))),
     subscriptionWait: !running && Number(waiting?.n ?? 0) > 0 && sub && agent && place ? await subscriptionWait(ctx, agent, sub) : null,
+    ...await modelNote(ctx, Boolean(running), agent, sub),
     ...await planState(ctx, agent, sub),
     reason,
     browserError,
