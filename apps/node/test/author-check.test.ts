@@ -109,6 +109,21 @@ describe("an author check's folder once the check has ended", () => {
     }
   };
 
+  it("goes whole once its user's programs have ended, what that user owns with their rights, and the log says nothing", async () => {
+    let root = '';
+    const look = theirs(() => [join(root, 'home'), join(root, 'repo')]);
+    const scored = await inAuthorFolder(runs, user, { proc: quiet, runs: { proc: quiet, look, remove }, log: line => lines.push(line) }, folder => {
+      root = folder;
+      leftIn(folder);
+      return Promise.resolve('scored');
+    });
+
+    expect(scored).toBe('scored');
+    expect(readdirSync(runs)).toEqual([]);
+    expect(removals.map(removal => removal.path).sort()).toEqual([join(root, 'home'), join(root, 'repo')]);
+    expect(lines).toEqual([]);
+  });
+
   it("keeps the folder while a program of its user outlived the stop, and the node's log says why", async () => {
     let root = '';
     const look = theirs(() => [join(root, 'home'), join(root, 'repo')]);

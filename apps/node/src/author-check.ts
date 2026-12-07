@@ -102,7 +102,7 @@ export async function inAuthorFolder<T>(runs: string, user: JobUser, options: Au
     return await work(root);
   } finally {
     await stopTestUser(user, options.proc);
-    const stays = await removeOne(root, { remove: removeOwned, proc: options.proc, ...options.runs }).catch((error: unknown) => [`${root} stays: ${error instanceof Error ? error.message : String(error)}`]);
+    const stays = await removeOne(root, { remove: removeOwned, proc: options.proc, ...options.runs });
     if (stays.length) options.log?.(`The author check's folder could not be removed: ${stays.join('; ')}`);
   }
 }

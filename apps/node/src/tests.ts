@@ -8,7 +8,7 @@ import { browserEnv, ensureRepoBrowser, playwrightVersionIn } from './browser.js
 import { ensurePasswd, FIRST_UID, prepareFolder, userFor, type JobUser } from './isolation.js';
 import { stripEscapes } from './providers/process.js';
 import { redact } from './redact.js';
-import { chown as fsChown, copyFile as fsCopyFile, lstat, mkdir as fsMkdir, mkdtemp as fsMkdtemp, readdir, readFile as fsReadFile, rmdir as fsRmdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
+import { chown as fsChown, copyFile as fsCopyFile, mkdir as fsMkdir, mkdtemp as fsMkdtemp, readFile as fsReadFile, rmdir as fsRmdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
 import type { AgentFs } from './agent-fs.js';
 import { privateCacheRoot, pruneCache, readReady, restoreCache, type CacheContext, type CacheEntry } from './test-cache.js';
 import { EnvironmentFailure, TestPartUser, MANIFEST, buildSharedTestInvocation, buildTestInvocation, sharedVitestCommand, harnessPlatform, harnessVersion, openEnvironment, prepareDependencies, prepareEnvironment, preparationInputDigest, readTestEnvironment, safeCheckoutPath, setupEnv, type BuilderSetup, type PreparationBuilder, type PreparationContext, type PreparedDependencies, type SharedMember } from './test-environment.js';
@@ -193,7 +193,7 @@ const SHARED = ['/tmp', '/var/tmp', '/dev/shm'];
    went through it (#2428). A link of theirs goes, never what it points to, and what others own stays. The node only looks,
    never following a link, and walks no folder that is no longer the one it looked at. What stays, and why. */
 export async function clearShared(user: JobUser, places: readonly string[], options: RunsOptions = {}): Promise<string[]> {
-  const look = options.look ?? lstat, found: string[] = [];
+  const look = options.look ?? lookNow, found: string[] = [];
   for (const place of places) await leftBy(user.uid, place, look, found);
   if (!found.length) return [];
   const why = await stillRunning(user.uid, options.proc ?? '/proc');
@@ -218,9 +218,21 @@ async function removeLeft(found: string[], user: JobUser, remove: Remover, look:
   return stays;
 }
 
+/* What a path is, never following a link, read at once as the node always read the shared folders. */
+const lookNow = (path: string): Promise<Stats> => new Promise(resolve => resolve(lstatSync(path)));
+
+/* The names in a folder, none where it cannot be read. */
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
 /* What a user owns in a folder, and in the folders of others in it every user may write to. */
 async function leftBy(uid: number, folder: string, look: (path: string) => Promise<Stats>, found: string[]): Promise<void> {
-  for (const name of await readdir(folder).catch(() => [] as string[])) {
+  for (const name of namesIn(folder)) {
     const path = join(folder, name), seen = await look(path).catch(() => null);
     if (seen?.uid === uid) found.push(path);
     else if (seen && openToAll(seen) && await stillFolder(path, seen)) await leftBy(uid, path, look, found);
@@ -231,7 +243,7 @@ const openToAll = (seen: Stats) => seen.isDirectory() && (seen.mode & 0o002) !==
 
 /* The folder the node looked at is still there under its name, not swapped for a link or another folder since. */
 async function stillFolder(path: string, seen: Stats): Promise<boolean> {
-  const again = await lstat(path).catch(() => null);
+  const again = await lookNow(path).catch(() => null);
   return Boolean(again?.isDirectory() && again.dev === seen.dev && again.ino === seen.ino);
 }
 

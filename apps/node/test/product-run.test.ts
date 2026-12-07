@@ -192,9 +192,13 @@ it.each([false, true])('sweeps builder shared state after preparation failure=%s
   const shared = join('/tmp', `hh399-builder-${randomUUID()}`); sharedState.builderFiles.add(shared);
   try {
     const f = await fixture(manifest => { manifest.dependencies.install = [command(`require('fs').writeFileSync(${JSON.stringify(shared)}, 'undeclared builder state');${fail ? 'process.exit(9)' : "require('fs').mkdirSync('node_modules');require('fs').writeFileSync('node_modules/ready','dep')"}`)]; });
-    const result = await runTests(f.msg, { dir: f.dir, proc: join(f.root, 'proc'), user: { uid: sharedState.jobUid, gid: sharedState.jobUid }, hidden: [], prepareRepoBrowser: async () => {} });
+    /* What the builder left goes with the builder's rights (#2428); only taking them, which a test cannot, is doubled. */
+    const removedAs: { path: string; uid: number }[] = [];
+    const remove = async (path: string, as: { uid: number }) => { removedAs.push({ path, uid: as.uid }); await rm(path, { recursive: true, force: true }); return true; };
+    const result = await runTests(f.msg, { dir: f.dir, proc: join(f.root, 'proc'), user: { uid: sharedState.jobUid, gid: sharedState.jobUid }, hidden: [], prepareRepoBrowser: async () => {}, runs: { remove } });
     expect(result.ok).toBe(!fail);
     await expect(readFile(shared)).rejects.toThrow();
+    expect(removedAs).toContainEqual({ path: shared, uid: sharedState.builderUid });
   } finally { sharedState.builderFiles.delete(shared); await rm(shared, { force: true }); }
 });
 
