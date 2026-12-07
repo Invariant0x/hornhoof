@@ -1,6 +1,6 @@
 import type { Stats } from 'node:fs';
 import { chmod, lstat, readdir, readFile, realpath, rmdir, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { removeAs, runAs, type Remover, type Rights } from './leftovers.js';
 
 /* The node's folder of runs holds a folder of its own for each part, harness and author check, and in it the folders the
@@ -184,6 +184,21 @@ export async function emptyRuns(runs: string, checking: () => boolean, options: 
   const walk: Walk = { node, proc: options.proc ?? '/proc', remove: options.remove, look, checking, dev: found.seen.dev, stays: [] };
   await openUp(runs, found.seen);
   await emptyFolder(runs, found.real, walk);
+  return walk.stays;
+}
+
+/* Takes one path away from a folder of the node's own that nobody else may write in, whoever owns it: a folder of the node by
+   its walk, what another user owns with that user's rights alone, once no program of theirs runs. A part's folder goes so once
+   its part has ended: the stop of its user's programs looks for them once, and one that slipped past would swap a folder
+   for a link while the node's own removal went through it (#2420). What stays, and why. */
+export async function removeOne(path: string, options: RunsOptions = {}): Promise<string[]> {
+  const look = options.look ?? lstat, node = options.node ?? own(), folder = dirname(path);
+  const found = await runsFolder(folder, look);
+  if (typeof found === 'string') return [`${path} stays: ${found}`];
+  if (!found) return [];
+  if (!closed(found.seen, node)) return [`${path} stays: others may write in ${folder}`];
+  const walk: Walk = { node, proc: options.proc ?? '/proc', remove: options.remove, look, checking: () => false, dev: found.seen.dev, stays: [] };
+  await removeEntry(path, join(found.real, basename(path)), walk);
   return walk.stays;
 }
 

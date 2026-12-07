@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { MAX_RUN_FILES, RUN_FILE_BYTES, TEST_LOG_BYTES, type ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Remover } from '../src/disk/leftovers.js';
@@ -495,6 +495,28 @@ describe('a part of other work on a node', () => {
     expect(done).toMatchObject({ ok: false, exitCode: null, error: 'clone_failed', commit: null });
     expect(done.log).toContain('Name the branch to clone.');
     expect(done.log).not.toContain('ran-the-command');
+  });
+
+  it("goes at its end with the rights of the user who worked in it, whose folders the node never walks itself (#2420)", async () => {
+    const dir = nodeDir(), proc = nodeDir();
+    const me = { uid: process.getuid!(), gid: process.getgid!() };
+    const root = join(dir, 'runs', 'part-1');
+    /* A test runs as one user: the folders its part works in are another user's, as the node is told when it looks. A program
+       of that user that slipped past the stop could swap a folder in them for a link while the node walked them. */
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return dirname(path) === root ? Object.assign(Object.create(seen) as Stats, { uid: 4242, gid: 4242 }) : seen;
+    };
+    const removals: string[] = [];
+    const remove: Remover = async (path, as) => {
+      removals.push(`${relative(root, path)} as ${as.uid}`);
+      rmSync(path, { recursive: true, force: true });
+      return true;
+    };
+    const done = await runTests(work({ command: 'mkdir -p "$HOME/deep/er" && touch "$HOME/deep/er/made"' }), { dir, user: me, hidden: [], proc, runs: { look, remove } });
+    expect(done).toMatchObject({ ok: true });
+    expect(removals.sort()).toEqual(['home as 4242', 'out as 4242', 'tmp as 4242', 'work as 4242']);
+    expect(readdirSync(join(dir, 'runs'))).toEqual([]);
   });
 
   it('runs in runs/<part> of the data folder, beside a clone too, with its folders there', async () => {

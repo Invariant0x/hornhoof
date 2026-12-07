@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkTemp } from '../src/disk/clean.js';
 import { removeAs, type Remover, type Rights } from '../src/disk/leftovers.js';
-import { removeOwned } from '../src/disk/runs.js';
+import { removeOne, removeOwned } from '../src/disk/runs.js';
 
 /* The node empties its folder of runs while no check runs. The parts' own folders in it belong to the user of checks, whose
    program may outlive its part, so what is in them goes with that user's rights and never with the node's (#2420). A test
@@ -152,6 +152,36 @@ describe('the folder of runs, emptied while no check runs', () => {
     expect(existsSync(join(mounted, 'one'))).toBe(true);
     expect(lines.some(line => line.includes(open))).toBe(true);
     expect(lines.some(line => line.includes(mounted))).toBe(true);
+  });
+});
+
+describe('one folder taken away at the end of its part, whoever owns it (#2420)', () => {
+  it("goes with its owner's rights when another user owns it, as a builder's folder does, and the node takes only what is left of it", async () => {
+    const unit = join(runs, 'part-1', 'builders', 'unit-1');
+    file(join(unit, 'file'));
+    expect(await removeOne(unit, { node: me, proc, look: owned([unit]), remove })).toEqual([]);
+    expect(removals).toEqual([{ path: unit, as: { uid: CHECKS, gid: CHECKS }, whole: true }]);
+    expect(existsSync(unit)).toBe(false);
+  });
+
+  it("walks a folder of the node's own, and what another user owns in it goes with that user's rights alone", async () => {
+    const part = join(runs, 'part-1'), home = join(part, 'home');
+    file(join(home, 'file'));
+    file(join(part, 'log'));
+    expect(await removeOne(part, { node: me, proc, look: owned([home]), remove })).toEqual([]);
+    expect(removals).toEqual([{ path: home, as: { uid: CHECKS, gid: CHECKS }, whole: true }]);
+    expect(existsSync(part)).toBe(false);
+  });
+
+  it('stays, saying why, while a program of its owner still runs, and where others may write in the folder it is in', async () => {
+    const builders = join(runs, 'part-1', 'builders'), unit = join(builders, 'unit-1');
+    file(join(unit, 'file'));
+    running(77, CHECKS);
+    expect(await removeOne(unit, { node: me, proc, look: owned([unit]), remove })).toEqual([`${unit} stays: a program of user ${CHECKS} still runs`]);
+    chmodSync(builders, 0o777);
+    expect(await removeOne(unit, { node: me, proc, look: owned([unit]), remove })).toEqual([`${unit} stays: others may write in ${builders}`]);
+    expect(removals).toEqual([]);
+    expect(existsSync(join(unit, 'file'))).toBe(true);
   });
 });
 

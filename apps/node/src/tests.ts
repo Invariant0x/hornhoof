@@ -19,7 +19,7 @@ import { namedWorkers, partShare, vitestWorkers } from './vitest-workers.js';
 import { collectKept, parseFailedTests, parseFileReport, parseMutationReport, readJobFile, REPORT_BYTES, restoreKept, type FailedTest } from './test-report.js';
 import { gitEnv } from './workspace.js';
 import { currentCheckLease } from './check-queue.js';
-import { removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
+import { removeOne, removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
 import { deadlineSignal, deadlineTimer } from './test-context.js';
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
@@ -52,6 +52,8 @@ type Options = {
   stop?: AbortSignal | undefined;
   activity?: (() => void) | undefined;
   proc?: string;
+  /* How the folder of a part is looked at and another user's removed once the part has ended; tests pass fakes. */
+  runs?: RunsOptions;
   cpus?: number;
   /* The machine's load average over the last minute and the memory a new program can get, in bytes, when a part starts. */
   load?: number;
@@ -240,6 +242,15 @@ function remove(path: string): void {
    called test, tests, spec or the like, so under such a folder they find no source in a part and still exit 0: none on the
    way here may have such a name. quality/test_part_paths.py checks the tools against this path in the image. */
 const partsFolder = (dir: string) => join(dir, 'runs');
+
+/* The folder a part, a build or a sync worked in, once it has ended and its user's programs were stopped. What that user owns
+   goes with their rights alone, never by the node's walk through it, as one of their programs may have slipped past the stop
+   (#2420); what stays, and why, is told. A part that ran as the node itself leaves nothing another user could swap. */
+async function removeWorked(root: string, user: JobUser | null, options: Pick<Options, 'proc' | 'runs'>, tell: (line: string) => void): Promise<void> {
+  if (!user) return remove(root);
+  const stays = await removeOne(root, { remove: removeOwned, proc: options.proc, ...options.runs });
+  if (stays.length) tell(`The run's folder could not be removed: ${stays.join('; ')}`);
+}
 
 /* Nothing runs yet when a node starts, and older nodes ran their parts in tests/. A part or a harness sync sent again gets a new
    id and a part's log never lived in its folder, so what a restart left is of no use, and the next product's builder could read it.
@@ -631,7 +642,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
       out.line(`The output folder could not be read: ${err instanceof Error ? err.message : String(err)}`);
     }
     try {
-      remove(root);
+      await removeWorked(root, user, options, line => out.line(line));
     } catch (err) {
       out.line(`The run's folder could not be removed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -878,13 +889,13 @@ async function productBuilder(state: PreparationState, inputs: InputDigest[], de
     if (dependencies) await restoreCache(dependencies, root, context, { link: setup.link, owner: user });
     ensurePasswd(user, partsFolder(state.options.dir));
     const env = { ...state.base, ...setupEnv(setup, root, state.base.PATH), HOME: join(root, '.home'), TMPDIR: join(root, '.tmp'), CI: 'true' };
-    return { root, user, env, run: (command, extra = {}) => productCommand(state, root, user, command, { ...env, ...extra }), quiesce, close: () => closeBuilder(user, root, state.options.proc) };
-  } catch (error) { await closeBuilder(user, root, state.options.proc); throw error; }
+    return { root, user, env, run: (command, extra = {}) => productCommand(state, root, user, command, { ...env, ...extra }), quiesce, close: () => closeBuilder(user, root, state) };
+  } catch (error) { await closeBuilder(user, root, state); throw error; }
 }
-async function closeBuilder(user: JobUser, root: string, proc = '/proc'): Promise<void> {
-  await stopTestUser(user, proc);
+async function closeBuilder(user: JobUser, root: string, state: PreparationState): Promise<void> {
+  await stopTestUser(user, state.options.proc);
   if (user.uid >= FIRST_UID) clearShared(user.uid, SHARED);
-  remove(root);
+  await removeWorked(root, user, state.options, line => state.out.line(line));
 }
 /* A unit that failed tells what the build said last. */
 const BUILD_TAIL = 4000;
@@ -1099,7 +1110,7 @@ function failedProductSignal(state: ProductState | undefined, options: Options):
 async function leaveNothing(state: PreparationState): Promise<void> {
   await stopTestUser(state.user, state.options.proc);
   if (state.user.uid >= FIRST_UID) clearShared(state.user.uid, SHARED);
-  remove(state.root);
+  await removeWorked(state.root, state.user, state.options, line => state.out.line(line));
 }
 async function cleanupProduct(state: ProductState | undefined, out: Output): Promise<TestError | null> {
   if (!state) return null;
