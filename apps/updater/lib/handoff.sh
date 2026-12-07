@@ -516,9 +516,10 @@ db_volume() {
     jq -r '((.services.db.volumes // []) | map(select(.type == "volume" and .target == "/var/lib/postgresql/data")) | .[0].source // empty) as $key | .volumes[$key].name // empty' 2> /dev/null || true
 }
 
-# Whether this machine's database may be wiped: 0 when no database of it ever led the company, or its volume is gone
-# already; 2 when one did; 1 when it could not be asked, which wipes nothing either. A database that led holds what
-# only a merge may bring back, and is never removed here.
+# Whether this machine's database may be wiped: 0 when no database of it ever led the company and none is kept under an
+# old name, or its volume is gone already; 2 when one led; 3 when one is kept under an old name; 1 when it could not be
+# asked, which wipes nothing either. A database that led holds what only a merge may bring back, and one the keeper
+# kept under an old name holds what the leader never merged, for a person to decide on: neither is removed here.
 wipe_check() {
   local volume db names name has led
   volume=$(db_volume)
@@ -532,6 +533,7 @@ wipe_check() {
   names=$(docker exec "$db" psql -U hornhoof -d postgres -tAc "SELECT COALESCE(string_agg(datname, ' '), '') FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'" 2> /dev/null) || return 1
   for name in $names; do
     plain_database "$name" || return 1
+    case "$name" in hornhoof_old_*) return 3 ;; esac
     has=$(docker exec "$db" psql -U hornhoof -d "$name" -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'net_local' AND c.relname = 'state'" 2> /dev/null | tr -d ' ') || return 1
     [ "$has" != 0 ] || continue
     # A term that ended in a planned handover wrote nothing the new leader lacks, and does not count.
@@ -671,6 +673,11 @@ wipe_request() {
         if [ "$checked" = 2 ]; then
           [ "$WIPE_SAID" = led ] || say "This machine's database once led the company, so it is not wiped."
           WIPE_SAID=led
+          return 0
+        fi
+        if [ "$checked" = 3 ]; then
+          [ "$WIPE_SAID" = aside ] || say "This machine keeps a database set aside for a person to decide on, so it is not wiped."
+          WIPE_SAID=aside
           return 0
         fi
         WIPE_WHY='could not ask its database whether it ever led'

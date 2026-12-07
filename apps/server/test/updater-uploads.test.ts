@@ -566,6 +566,19 @@ describe('the updater and what a machine held when it stopped holding the data',
     expect(unasked.calls.some(c => c.includes(' rm -sf ') || c.startsWith('docker volume rm'))).toBe(false);
     expect(stepOf(silent.s)).toBe('check');
 
+    /* A database the keeper kept under an old name holds what the leader never merged, and is a person's to decide on:
+       neither it nor the rest of the machine goes, whatever the suffix of its name. */
+    for (const kept of ['hornhoof_old_20261111t120000', 'hornhoof_old_20261111t120000_5']) {
+      const aside = copyToWipe();
+      writeFileSync(join(aside.s.dir, `db-${kept}`), '0');
+      const left = await runOnce(aside.s, null, COPY);
+      expect(left.calls.some(c => c.includes(' rm -sf ') || c.startsWith('docker volume rm')), kept).toBe(false);
+      expect(stepOf(aside.s)).toBe('check');
+      expect(left.out.split('\n').filter(line => line === 'This machine keeps a database set aside for a person to decide on, so it is not wiped.')).toHaveLength(1);
+      expect([has(aside.s, 'wiped.json'), has(aside.s, 'dumps'), has(aside.s, 'replica.json')]).toEqual([false, true, true]);
+      expect(envOf(aside.s)).toMatchObject({ HORNHOOF_SECRET: SECRETS.HORNHOOF_SECRET, HORNHOOF_ROLE: 'data' });
+    }
+
     /* The settings of a company server name no role: a request there is dropped, and nothing is touched. */
     const server = stand();
     writeFileSync(join(server.control, 'wipe.json'), JSON.stringify({ id: randomUUID() }));
