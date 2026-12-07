@@ -700,6 +700,20 @@ describe('a cleaning on a way only the node may change', () => {
     expect((await finishCleanup(areas, quiet)).released.map(r => r.id)).toEqual(['a/cache']);
   });
 
+  it('says an object that went between its look and its move is gone, and leaves no note of it aside', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'copy', 'x.bin'), 8 * KIB, 3);
+    const entries = [entry('a', 'copy', { kind: 'temporaryCopy' })];
+    const plan = await planned(areas, entries, { ...quiet, unpublished: async () => null });
+    const vanishing: CleanupLive = { ...quiet, unpublished: async path => (rmSync(path, { recursive: true }), null) };
+
+    const result = await run(plan, areas, entries, { live: vanishing });
+
+    expect(reasons(result.skips)).toEqual({ 'a/copy': 'gone' });
+    expect(result.state).toBe('complete');
+    expect(existsSync(join(a, CLEANUP_FOLDER))).toBe(false);
+  });
+
   it('keeps what holds a database, a restore point or the only copy, or lies in one, whatever kind the node names it', async () => {
     const { areas, a } = machine();
     fill(join(a, 'data', 'db', 'main.bin'), 16 * KIB, 90);
