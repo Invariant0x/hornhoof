@@ -319,8 +319,24 @@ describe('Machines', () => {
     lists({ 'GET /api/subscriptions': [200, { subscriptions }], 'GET /api/machines': [200, { machines: away, builtin: BUILTIN }] });
     render(<Machines me={ME} />);
     const row = claudeRow(inTab(await openCard('dev-laptop'), 'plans'));
-    expect(row).toHaveTextContent('Offline');
+    expect(row).toHaveTextContent("The plan's node is not connected");
     expect(row).not.toHaveTextContent('limit reached');
+  });
+
+  /* #2161: on a machine on the line, a plan whose node there is not connected says so in words of its own, beside a plan
+     whose node is; on a machine that is not on the line its plans say Offline, as the machine does. */
+  it.each([
+    ['en', "The plan's node is not connected", 'Online', 'Offline'],
+    ['ru', 'Узел плана не на связи', 'В сети', 'Не в сети'],
+  ])("tells in %s a plan's node that is not connected from a machine that is offline (#2161)", async (language, nodeOff, online, offline) => {
+    localStorage.setItem('hh-lang', language);
+    const here = { ...MACHINES[0]!, plans: [MACHINES[0]!.plans[0]!, { id: 's-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false }] };
+    const away = { ...MACHINES[1]!, plans: [{ id: 's-claude', provider: 'claude' as const, status: 'ready' as const, online: false }] };
+    lists({ 'GET /api/machines': [200, { machines: [here, away], builtin: BUILTIN }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const states = (node: HTMLElement) => [...within(node).getByRole('tabpanel').querySelectorAll('.cb-rows .status')].map(state => state.textContent);
+    expect(states(inTab(await openCard('dev-laptop'), 'plans'))).toEqual([online, nodeOff]);
+    expect(states(inTab(card('build-box'), 'plans'))).toEqual([offline]);
   });
 
   it('holds the pool and the table head while the machines come, both busy, and fills them once they came', async () => {

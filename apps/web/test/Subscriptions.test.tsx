@@ -90,8 +90,62 @@ describe('Subscriptions', () => {
     render(<Subscriptions me={ME} />);
     await openAll();
     expect(rowOf('Antigravity')).toHaveTextContent('node-a is connected to Hornhoof');
-    expect(rowOf('Antigravity')).toHaveTextContent('Offline');
+    expect(rowOf('Antigravity')).toHaveTextContent("The plan's node is not connected");
     expect(rowOf('Antigravity')).not.toHaveTextContent('machine is offline');
+  });
+
+  /* #2161: the machine, the plan's node on it and the last contact each say their own. A machine on the line whose node of
+     the plan is not connected says so in words of its own; a machine that is not on the line says Offline for both, with
+     its last contact when one is known. The plan's state in the list says the node's words while one of its machines is on
+     the line, and stands once in its row. */
+  it.each([
+    ['en', "The plan's node is not connected", 'Online', 'Offline', 'Last contact', ['Machine', 'Subscription']],
+    ['ru', 'Узел плана не на связи', 'В сети', 'Не в сети', 'Последняя связь', ['Машина', 'Подписка']],
+  ])('tells in %s a node that is not connected on a machine on the line from a machine that is not (#2161)', async (language, nodeOff, online, offline, contact, [machine, plan_]) => {
+    localStorage.setItem('hh-lang', language);
+    const machines = [
+      { id: 'm1', hostname: 'node-a', status: 'needs_login' as const, online: false, hostOnline: true, hostLastSeenAt: '2026-11-24T16:12:00Z' },
+      { id: 'm2', hostname: 'node-b', status: 'ready' as const, online: false, hostOnline: false, hostLastSeenAt: '2026-11-24T16:12:00Z' },
+      { id: 'm3', hostname: 'node-c', status: 'ready' as const, online: false, hostOnline: false, hostLastSeenAt: null },
+    ];
+    mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }], 'GET /api/machines': [200, { machines: [] }],
+      'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[1]!, provider: 'antigravity', label: 'Antigravity', status: 'needs_login', online: false, machines }] }] });
+    render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
+    const row = await waitFor(() => screen.getByRole('row', { name: /^Antigravity\b/ }));
+    expect(within(row).getAllByText(nodeOff, { selector: '.status' })).toHaveLength(1);
+    expect(within(row).queryByText(offline, { selector: '.status' })).toBeNull();
+    const dots = [...row.querySelectorAll('.where-list [role="img"]')].map(dot => dot.getAttribute('aria-label'));
+    expect(dots).toEqual([online, offline, offline]);
+    openCards();
+    const card = planTab(rowOf('Antigravity'), language === 'en' ? 'Machines' : 'Машины');
+    const facts = (host: string) => [machine!, plan_!].map(label => fact(within(card).getByRole('region', { name: host }), label));
+    expect(facts('node-a')).toEqual([online, nodeOff]);
+    expect(facts('node-b')).toEqual([offline, offline]);
+    expect(facts('node-c')).toEqual([offline, offline]);
+    const told = (host: string) => within(within(card).getByRole('region', { name: host })).queryByText(contact!, { selector: 'dt' });
+    expect([told('node-a'), told('node-b'), told('node-c')].map(Boolean)).toEqual([false, true, false]);
+  });
+
+  /* #2161: two plans on one machine on the line, one with its node connected and ready, one whose node is not connected;
+     and one plan on two machines, ready on one of them: it stays Online, and its other machine says Offline there. */
+  it('keeps two plans of one machine apart, and a plan ready on one of its two machines Online (#2161)', async () => {
+    const host = { id: 'm1', hostname: 'node-a', hostOnline: true, hostLastSeenAt: '2026-11-24T16:12:00Z' };
+    const claude = { ...SUBS[0]!, agents: [], online: true, status: 'ready' as const, machines: [
+      { ...host, status: 'ready' as const, online: true },
+      { id: 'm2', hostname: 'node-b', status: 'ready' as const, online: false, hostOnline: false, hostLastSeenAt: '2026-11-24T16:12:00Z' },
+    ] };
+    const codex = { ...SUBS[1]!, online: false, status: 'ready' as const, machines: [{ ...host, status: 'ready' as const, online: false }] };
+    mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }], 'GET /api/machines': [200, { machines: [] }], 'GET /api/subscriptions': [200, { subscriptions: [claude, codex] }] });
+    render(<Subscriptions me={ME} />);
+    const states = (name: string) => [...screen.getByRole('row', { name: new RegExp(`^${name}\\b`) }).querySelectorAll('.status')].map(one => one.textContent);
+    await waitFor(() => screen.getByRole('table'));
+    expect(states('Claude')).toEqual(['Online']);
+    expect(states('Codex')).toEqual(["The plan's node is not connected"]);
+    openCards();
+    const facts = (name: string, machine: string) => ['Machine', 'Subscription'].map(label => fact(within(planTab(rowOf(name), 'Machines')).getByRole('region', { name: machine }), label));
+    expect(facts('Claude', 'node-a')).toEqual(['Online', 'Online']);
+    expect(facts('Claude', 'node-b')).toEqual(['Offline', 'Offline']);
+    expect(facts('Codex', 'node-a')).toEqual(['Online', "The plan's node is not connected"]);
   });
 
   it('names the machine that waits for the first setup when that machine is offline', async () => {
