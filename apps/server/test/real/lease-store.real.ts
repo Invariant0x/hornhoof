@@ -318,6 +318,16 @@ describe("the keeper's lease on real Postgres whose answers come late", () => {
     return { way, holder, lines, failed: () => lines.filter(line => line.startsWith('Could not renew')) };
   }
 
+  /* Looks until check() is true, a tenth of a second apart, but no longer than ms by the wall clock: what never comes, as a
+     fence that failed, fails the test with what it waited for, as the suite gives a test no limit of its own. */
+  async function within(ms: number, what: string, check: () => Promise<boolean>): Promise<void> {
+    const by = Date.now() + ms;
+    while (!(await check())) {
+      if (Date.now() >= by) throw new Error(`${what} did not come within ${ms} ms`);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+
   /* When the database ends the lease, by the wall clock: -Infinity once it is fenced. */
   const databaseUntil = async (): Promise<number> =>
     (await real.admin.query<{ ms: number }>(`SELECT (extract(epoch FROM until) * 1000)::float8 AS ms FROM net_local.lease`)).rows[0]!.ms;
@@ -376,8 +386,8 @@ describe("the keeper's lease on real Postgres whose answers come late", () => {
     way.delayMs = 0;
     await holder.tick();
     expect(lines).toContain('The lease ended (no renewal for 10 s): the sessions of the app and the agents were ended, and Hornhoof only reads here until it takes a new term.');
-    await until(async () => (await databaseUntil()) === Number.NEGATIVE_INFINITY);
-    await until(async () => {
+    await within(LEASE_MS, 'the fence of the lease that ended', async () => (await databaseUntil()) === Number.NEGATIVE_INFINITY);
+    await within(2 * LEASE_MS, 'a new term after the fence', async () => {
       await holder.tick();
       return holder.standing() !== null;
     });

@@ -429,6 +429,18 @@ describe('a renewal that waits on a busy database', () => {
     expect(k.lines.filter(line => line.startsWith('Could not renew') || line.startsWith('The lease ended'))).toEqual([]);
   });
 
+  /* The clocks went apart before the renewal was asked: the lease ends first on the one that went further, and the renewal
+     is given no more than that one leaves it. */
+  it.each([
+    ['the monotonic clock went further', 200, 1000],
+    ['the wall clock went further', 1000, 200],
+  ])('gives a renewal no more than its lease has left on either clock, when %s', async (_, wall, mono) => {
+    const k = await leading(null);
+    k.clocks(wall, mono);
+    await k.h.tick();
+    expect(k.asked).toEqual([[mono, LEASE_MS - Math.max(wall, mono)]]);
+  });
+
   it.each([
     ['a quick disk', null],
     ['a slow disk', 2949],
