@@ -32,10 +32,15 @@ async function wholeCopies(ctx: Ctx, companyId: string): Promise<Copy[]> {
   return rows.filter(row => row.id !== own);
 }
 
-const hostsOf = (copies: Copy[]): string => copies.map(copy => copy.hostname).join(', ');
+/* A machine's name is its own text, which its owner sets when joining: only a plain host name goes into words, else
+   the machine goes by its id (#2258). */
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const plainName = (copy: Copy): string | null => (HOST_NAME.test(copy.hostname) ? copy.hostname : null);
+
+const hostsOf = (copies: Copy[], noName: string): string => copies.map(copy => plainName(copy) ?? noName).join(', ');
 
 function wordsOf(copies: Copy[]): string {
-  const named = copies.map(copy => `${copy.hostname} (${copy.id})`).join(', ');
+  const named = copies.map(copy => (plainName(copy) === null ? copy.id : `${copy.hostname} (${copy.id})`)).join(', ');
   return (
     `Hornhoof: no copy of the company's database can surely take the server by itself now. Whole copies are on ${named}, and the connection to each is measured too slow or too late. ` +
     'The server waits on such a copy with every change once it has kept pace, and stops waiting once it stops answering or keeps changes waiting while it takes little; if the server stops then, nothing takes over until a person says so. ' +
@@ -66,7 +71,7 @@ async function signalOperations(ctx: Ctx, companyId: string, copies: Copy[]): Pr
       agentId: responder.id,
       prompt,
       createdBy: null,
-      message: { personId: null, text: prompt, notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.noTakeover(hostsOf(copies))) } },
+      message: { personId: null, text: prompt, notification: { source: 'machine', tasks: [], detail: saying(words => words.notices.noTakeover(hostsOf(copies, words.notices.machineNoName))) } },
     }),
   );
   await pump(ctx, responder.id);
