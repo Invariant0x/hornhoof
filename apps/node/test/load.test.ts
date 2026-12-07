@@ -115,11 +115,11 @@ function sensors(dirs: Record<string, { name: string; temps: [number, number?][]
 describe("the heat of a node's disks", () => {
   it('names the hottest disk against the limit it sets itself, and no other sensor', () => {
     const { read, list } = sensors({
-      hwmon0: { name: 'nvme', temps: [[71_000, 70_000], [60_000, 80_000]] },
+      hwmon0: { name: 'nvme', temps: [[71_360, 70_000], [75_000, 85_000]] },
       hwmon1: { name: 'k10temp', temps: [[95_000, 70_000]] },
       hwmon2: { name: 'drivetemp', temps: [[40_000, 60_000]] },
     });
-    expect(machineLoad({ read, list, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 71, limit: 70, hot: true });
+    expect(machineLoad({ read, list, cpus: 8, load: 1 }).diskHeat).toEqual({ celsius: 71.4, limit: 70, hot: true });
   });
 
   it('stays hot until it cooled 5 degrees below its limit', () => {
@@ -131,7 +131,7 @@ describe("the heat of a node's disks", () => {
   });
 
   it('says nothing of a disk with no limit of its own, nor of a machine with no such sensor', () => {
-    const { read, list } = sensors({ hwmon0: { name: 'nvme', temps: [[90_000]] } });
+    const { read, list } = sensors({ hwmon0: { name: 'nvme', temps: [[90_000], [80_000, 0]] } });
     const named = machineLoad({ read, list, cpus: 8, load: 1 });
     expect(named.cpus).toBe(8);
     expect(named).not.toHaveProperty('diskHeat');
