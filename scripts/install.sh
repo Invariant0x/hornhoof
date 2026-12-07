@@ -357,6 +357,8 @@ machine_id() {
 NODE_SERVER=''
 LOCAL_SERVER=''
 node_server() {
+  LOCAL_SERVER=''
+  TARGET_PROJECT=''
   NODE_SERVER=$(printf '%s' "$SERVER" | sed -E 's#^(https?://)(localhost|127\.0\.0\.1)([:/]|$)#\1host.docker.internal\3#')
   if [ "$NODE_SERVER" != "$SERVER" ]; then LOCAL_SERVER=1; fi
 }
@@ -599,8 +601,11 @@ next_old_node() {
 }
 
 restore_old_node() {
-  local name=$1 old=$2
+  local name=$1 old=$2 address=$3
   "${DOCKER[@]}" rm -f "$name" > /dev/null 2>&1 || true
+  if [ -n "$address" ] && ! set_node_server "$name" "$address"; then
+    say "Could not put back the address of $name."
+  fi
   [ -n "$old" ] || return 0
   "${DOCKER[@]}" rename "$old" "$name" > /dev/null 2>&1 || true
   "${DOCKER[@]}" update --restart=unless-stopped "$name" > /dev/null 2>&1 || true
@@ -641,7 +646,7 @@ start_node() {
     --security-opt no-new-privileges --security-opt apparmor=unconfined --shm-size 2g -v "$name:/data" ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} \
     ${HOST_ENV[@]+"${HOST_ENV[@]}"} "$IMAGE" > /dev/null || started=''
   if [ -z "$started" ] || ! node_healthy "$name"; then
-    restore_old_node "$name" "$old"
+    restore_old_node "$name" "$old" "$PREVIOUS_ADDRESS"
     fail "Could not start $name (docker logs $name shows why). $RETRY"
   fi
   if [ -n "$old" ]; then
@@ -660,6 +665,11 @@ wait_for_node() {
   [ -z "$URGENT" ] || return 0
   [ "$("${DOCKER[@]}" inspect --format '{{.State.Running}}' "$name" 2> /dev/null)" != false ] || return 0
   node_network "$name"
+  if [ "$MODE" = worker ] && [ -z "$LOCAL_SERVER" ]; then
+    case "$(own_server "$name")" in
+      http://host.docker.internal:*) NODE_NET=(-e "HORNHOOF_FRONT_URL=$NODE_SERVER") ;;
+    esac
+  fi
   "${DOCKER[@]}" run --rm --cap-drop ALL --user 0:0 --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$name:/data:ro" \
     ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} "$IMAGE" wait-update || code=$?
   [ "$code" -ne 0 ] || return 0
@@ -678,13 +688,18 @@ wait_for_node() {
 MOVES=''
 move_nodes_when_free() {
   local waits name id provider server reason pending=' ' pids='' pid
+  local use_local=$LOCAL_SERVER
   [ -n "$MOVES" ] || return 0
   waits=$(mktemp -d)
   while read -r name id provider server reason; do
     [ -n "$name" ] || continue
     (
       code=0
-      (SERVER=$server; wait_for_node "$name") > "$waits/$name.said" 2>&1 || code=$?
+      (
+        SERVER=$server
+        if [ -z "$use_local" ]; then node_server; fi
+        wait_for_node "$name"
+      ) > "$waits/$name.said" 2>&1 || code=$?
       # Written whole before it has its name, so the loop below never reads it half written.
       printf '%s\n' "$code" > "$waits/$name.part" && mv -f "$waits/$name.part" "$waits/$name.code"
     ) &
@@ -699,6 +714,7 @@ move_nodes_when_free() {
       read -r name id provider server reason <<< "$(grep "^$name " <<< "$MOVES")"
       SERVER=$server
       if [ "$(cat "$waits/$name.code")" = 0 ]; then
+        if [ -z "$use_local" ]; then node_server; fi
         move_node "$name"
         start_node "$name" "$id" "$provider" '' "$reason"
       else
@@ -727,7 +743,7 @@ remove_node() {
 # server's when its own settings name this server. One whose settings cannot be read may work for another company on
 # this computer, so it is left alone. A script that does not know its server (downloaded on its own) sees every node.
 existing_nodes() {
-  local known=1 own
+  local known=1 own local_aliases=${1:-}
   case "$SERVER" in __HORNHOOF_* | '') known='' ;; esac
   if [ -n "$known" ]; then node_server; fi
   "${DOCKER[@]}" ps -a --filter "label=$LABEL" --format '{{.Names}} {{.Label "hornhoof.subscription"}} {{.Label "hornhoof.server"}}' 2> /dev/null |
@@ -741,7 +757,7 @@ existing_nodes() {
           say "Leaving $name as it is: it does not say which Hornhoof it works for. If it is stopped, start it with docker start $name and run this command again." >&2
           continue
         fi
-        if [ "$own" != "$NODE_SERVER" ]; then continue; fi
+        if [ "$own" != "$NODE_SERVER" ] && ! grep -qxF -e "$own" <<< "$local_aliases"; then continue; fi
       fi
       printf '%s:%s ' "$name" "$id"
     done
@@ -881,6 +897,7 @@ login_node() {
 # none. Every front listens on 8080 inside, which is also what Docker's publish filter reads, so each one is asked.
 front_of_port() {
   local front mapped
+  a_port "$1" || return 0
   for front in $("${DOCKER[@]}" ps -q --filter label=com.docker.compose.service=front 2> /dev/null || true); do
     mapped=$("${DOCKER[@]}" port "$front" 8080/tcp 2> /dev/null || true)
     if grep -q ":$1\$" <<< "$mapped"; then
@@ -888,6 +905,15 @@ front_of_port() {
       return 0
     fi
   done
+}
+
+# front_project <port>: the compose project of the front on this computer that publishes <port>; nothing when none does.
+front_project() {
+  local front
+  front=$(front_of_port "$1")
+  [ -n "$front" ] || return 0
+  # shellcheck disable=SC2016 # the dollars are the template's own
+  "${DOCKER[@]}" inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$front" 2> /dev/null || true
 }
 
 # front_network <port>: the network the front on this computer that publishes <port> shares with its company's nodes;
@@ -900,6 +926,161 @@ front_network() {
   said=$("${DOCKER[@]}" inspect --format '{{index .Config.Labels "com.docker.compose.project"}}{{range $name, $_ := .NetworkSettings.Networks}} {{$name}}{{end}}' "$front" 2> /dev/null || true)
   project=${said%% *}
   case " $said " in *" ${project}_nodes "*) printf '%s_nodes' "$project" ;; esac
+}
+
+own_server() {
+  "${DOCKER[@]}" exec "$1" cat /data/node.json 2> /dev/null | sed -n 's/^ *"server": *"\([^"]*\)".*/\1/p' || true
+}
+
+# Every Hornhoof server or core on this computer, from Docker and from the folders this run sees, as "project|folder".
+known_installs() {
+  local env folder project
+  {
+    hornhoof_servers | awk -F'|' '{ print $1 "|" $2 }'
+    for env in "$SERVER_DIR/.env" "$BASE_DIR/.env" "$BASE_DIR"-*/.env "$(dirname "$BASE_DIR")"/hornhoof-*/.env; do
+      [ -r "$env" ] || continue
+      folder=$(dirname "$env")
+      project=$(value_in "$env" COMPOSE_PROJECT_NAME)
+      [ -n "$project" ] || project=$(basename "$folder" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
+      [ -z "$project" ] || printf '%s|%s\n' "$project" "$folder"
+    done
+  } | awk -F'|' '$1 != "" && !seen[$1]++ && ($2 == "" || !dir[$2]++) { print $1 "|" $2 }'
+}
+
+# Non-secret lines that tell which company an install on this computer belongs to, and which port and role it has.
+# Inside an updater container another install's folder is not mounted, so Docker is asked when .env cannot be read.
+install_settings() {
+  local project=$1 folder=${2:-} cid svc out=''
+  if [ -n "$folder" ] && [ -r "$folder/.env" ]; then
+    grep -E '^(HORNHOOF_(ROLE|PORT|COMPANY|JOIN_SERVER|SERVERS)|PUBLIC_URL|COMPOSE_FILE)=' "$folder/.env" 2> /dev/null || true
+    return 0
+  fi
+  if [ -n "$folder" ]; then
+    cid=$("${DOCKER[@]}" ps --filter label=com.docker.compose.service=updater --format '{{.Label "com.docker.compose.project"}}|{{.ID}}' 2> /dev/null |
+      awk -F'|' -v want="$project" '$1 == want { print $NF; exit }' || true)
+    if [ -n "$cid" ]; then
+      out=$("${DOCKER[@]}" exec "$cid" grep -E '^(HORNHOOF_(ROLE|PORT|COMPANY|JOIN_SERVER|SERVERS)|PUBLIC_URL|COMPOSE_FILE)=' -- "$folder/.env" 2> /dev/null |
+        grep -E '^(HORNHOOF_(ROLE|PORT|COMPANY|JOIN_SERVER|SERVERS)|PUBLIC_URL|COMPOSE_FILE)=[A-Za-z0-9_.:,/-]*$' || true)
+      if [ -n "$out" ]; then
+        printf '%s\n' "$out"
+        return 0
+      fi
+    fi
+  fi
+  for svc in keeper app updater; do
+    cid=$("${DOCKER[@]}" ps -a --filter "label=com.docker.compose.service=$svc" --format '{{.Label "com.docker.compose.project"}}|{{.ID}}' 2> /dev/null |
+      awk -F'|' -v want="$project" '$1 == want { print $NF; exit }' || true)
+    [ -n "$cid" ] || continue
+    # shellcheck disable=SC2016 # the dollars are the template's own
+    "${DOCKER[@]}" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$cid" 2> /dev/null |
+      grep -E '^(HORNHOOF_(ROLE|PORT|COMPANY|JOIN_SERVER|SERVERS)|PUBLIC_URL|COMPOSE_FILE)=' || true
+  done
+}
+
+setting_of() {
+  printf '%s\n' "$1" | grep "^$2=" | tail -1 | cut -d= -f2- || true
+}
+
+install_port() {
+  local port
+  [ -n "$1" ] || return 0
+  if printf '%s\n' "$1" | grep -q '^HORNHOOF_PORT=$'; then return 0; fi
+  port=$(setting_of "$1" HORNHOOF_PORT)
+  port=${port:-$FIRST_PORT}
+  if a_port "$port"; then printf '%s' "$port"; fi
+}
+
+# A standalone data server has no company id in .env. Read just the existing singleton id from its own database.
+install_company() {
+  local project=$1 settings=$2 company db
+  company=$(setting_of "$settings" HORNHOOF_COMPANY)
+  if [ -n "$company" ]; then printf '%s' "$company"; return 0; fi
+  [ "$(setting_of "$settings" HORNHOOF_ROLE)" != worker ] || return 0
+  db=$("${DOCKER[@]}" ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=db 2> /dev/null | head -1 || true)
+  [ -n "$db" ] || return 0
+  company=$("${DOCKER[@]}" exec "$db" psql -X -U hornhoof -d hornhoof -tA -c 'SELECT id FROM public.companies WHERE singleton' 2> /dev/null || true)
+  if [[ "$company" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]; then printf '%s' "$company"; fi
+}
+
+# The addresses an install on this computer answers for, from its settings. A loopback PUBLIC_URL counts only for a
+# standalone server on that same port, never from compose's fallback on a joined replica.
+install_urls() {
+  local settings=$1 port=$2 comp join servers pub compose
+  comp=$(setting_of "$settings" HORNHOOF_COMPANY)
+  join=$(setting_of "$settings" HORNHOOF_JOIN_SERVER)
+  servers=$(setting_of "$settings" HORNHOOF_SERVERS)
+  pub=$(setting_of "$settings" PUBLIC_URL)
+  compose=$(setting_of "$settings" COMPOSE_FILE)
+  {
+    printf '%s\n' "$servers" | tr ',' '\n'
+    printf '%s\n' "$join"
+    case "$pub" in
+      '') ;;
+      http://localhost:* | http://127.0.0.1:* | http://localhost | http://127.0.0.1)
+        if [ -z "$comp$join$compose" ] && [ -n "$port" ] && { [ "$pub" = "http://localhost:$port" ] || [ "$pub" = "http://127.0.0.1:$port" ]; }; then
+          printf '%s\n' "$pub"
+        fi
+        ;;
+      *) printf '%s\n' "$pub" ;;
+    esac
+  } | awk 'NF && !seen[$0]++'
+}
+
+# same_company <project> <settings> <want company>: whether that install belongs to the company this run serves. Only two
+# company ids that agree decide it: an address in another install's settings or tunnel is that install's own word, so an
+# install whose id cannot be read, or a run that knows no id, takes no other install for its company's.
+same_company() {
+  [ -n "${3:-}" ] && [ "$(install_company "$1" "$2")" = "$3" ]
+}
+
+# A front may be used only once its project has been matched to the company or named by this install.
+company_project() {
+  local want_proj=$1 project folder settings
+  [ -n "$want_proj" ] || return 1
+  if [ "$want_proj" = "$TARGET_PROJECT" ]; then return 0; fi
+  while IFS='|' read -r project folder; do
+    [ "$project" = "$want_proj" ] || continue
+    settings=$(install_settings "$project" "$folder")
+    [ -n "$settings" ] || return 1
+    same_company "$project" "$settings" "$TARGET_COMPANY" && return 0
+    return 1
+  done < <(known_installs)
+  return 1
+}
+
+# company_front <want company> [own project]: the project and port of the front this company's nodes on this computer
+# should use. When the company runs both a data install and a worker install on one computer, the data install's front
+# network reaches the app without crossing Docker bridges, so a live data front comes first. Two installs of the same
+# rank leave the choice in doubt, and then no front is chosen, unless one of them is this install itself.
+company_front() {
+  local want_comp=$1 own_proj=${2:-}
+  local project folder settings port role rank routes=''
+  while IFS='|' read -r project folder; do
+    [ -n "$project" ] || continue
+    settings=$(install_settings "$project" "$folder")
+    [ -n "$settings" ] || continue
+    port=$(install_port "$settings")
+    [ -n "$port" ] || continue
+    [ "$(front_project "$port")" = "$project" ] || continue
+    [ "$project" = "$own_proj" ] || same_company "$project" "$settings" "$want_comp" || continue
+    role=$(setting_of "$settings" HORNHOOF_ROLE)
+    if [ "$(front_network "$port")" = "${project}_nodes" ]; then
+      rank=2
+      [ "$role" = worker ] || rank=1
+    else
+      rank=4
+      [ "$role" = worker ] || rank=3
+    fi
+    if [ "$project" = "$own_proj" ]; then
+      routes="$routes$rank|0|$project|$port
+"
+    else
+      routes="$routes$rank|1|$project|$port
+"
+    fi
+  done < <(known_installs)
+  printf '%s' "$routes" | sort -t'|' -k1,1n -k2,2n |
+    awk -F'|' 'NR == 1 { rank = $1; own = $2 == 0; route = $3 "|" $4 } $1 == rank { n++ } END { if (own || n == 1) printf "%s", route }'
 }
 
 # The nodes install.sh starts on the front's network are no services of compose: a down leaves that network while one is
@@ -930,6 +1111,8 @@ nodes_on() {
 # asks whether it is free. A node that goes to the front of this computer joins the network that front shares with its
 # nodes, and reaches it there by its name, so no host firewall rule for its container's address stands between them. It
 # keeps the address it joined through in its settings. Nothing for any other node.
+TARGET_COMPANY=''
+TARGET_PROJECT=''
 NODE_NET=()
 node_network() {
   local port network
@@ -938,14 +1121,47 @@ node_network() {
   case "$NODE_SERVER" in http://host.docker.internal:*) ;; *) return 0 ;; esac
   port=${NODE_SERVER#http://host.docker.internal:}
   network=$(front_network "${port%%/*}")
-  [ -z "$network" ] || NODE_NET=(--network "$network" --label "hornhoof.network=$network" -e HORNHOOF_FRONT_URL=http://front:8080)
+  [ -n "$network" ] || return 0
+  company_project "${network%_nodes}" || return 0
+  NODE_NET=(--network "$network" --label "hornhoof.network=$network" -e HORNHOOF_FRONT_URL=http://front:8080)
 }
 
-# local_front <port>: the nodes started from here on reach the company at this machine's own front door, as a container
-# reaches its host. They keep the company's address on their label, so the next run still finds them by it.
+# Set the local address only after verifying the project that publishes the port. A legacy core-here answer names
+# the port itself when Docker has no Compose front for it.
 local_front() {
+  local port=$1 expected=${2:-} project
+  project=$(front_project "$port")
+  if [ -n "$expected" ]; then
+    [ "$project" = "$expected" ] || return 0
+  elif [ -n "$(front_of_port "$port")" ]; then
+    company_project "$project" || return 0
+  fi
+  TARGET_PROJECT=$project
   NODE_SERVER="http://host.docker.internal:$1"
   LOCAL_SERVER=1
+}
+
+use_company_front() {
+  local route
+  route=$(company_front "$TARGET_COMPANY" "${1:-}")
+  [ -z "$route" ] || local_front "${route#*|}" "${route%%|*}"
+}
+
+# A legacy node may have no server label and keep only a local front address. Only admit aliases of confirmed installs.
+company_aliases() {
+  local own_proj=$1 company=$2 project folder settings port url
+  while IFS='|' read -r project folder; do
+    settings=$(install_settings "$project" "$folder")
+    [ -n "$settings" ] || continue
+    port=$(install_port "$settings")
+    [ "$project" = "$own_proj" ] || same_company "$project" "$settings" "$company" || continue
+    while IFS= read -r url; do
+      [ -z "$url" ] || printf 'server %s\n' "$url"
+    done < <(install_urls "$settings" "$port")
+    if [ -n "$port" ] && [ "$(front_project "$port")" = "$project" ]; then
+      printf 'local http://host.docker.internal:%s\n' "$port"
+    fi
+  done < <(known_installs)
 }
 
 # core_servers <.env>: every address this machine joined the core's company through, one per line. A company has several:
@@ -954,10 +1170,10 @@ core_servers() {
   { value_in "$1" HORNHOOF_SERVERS | tr ',' '\n'; value_in "$1" HORNHOOF_JOIN_SERVER; } | awk 'NF && !seen[$0]++'
 }
 
-# The folder of the core this machine has for the company at SERVER; nothing when it has none.
+# The folder of the worker core this machine has for the company at SERVER; nothing when it has none.
 core_of_server() {
   local env
-  for env in "$BASE_DIR"-*/.env; do
+  for env in "$BASE_DIR"-*/.env "$(dirname "$BASE_DIR")"/hornhoof-*/.env; do
     if [ -r "$env" ] && [ "$(value_in "$env" HORNHOOF_ROLE)" = worker ] && core_servers "$env" | grep -q -x -F -e "$SERVER"; then
       dirname "$env"
       return 0
@@ -965,28 +1181,60 @@ core_of_server() {
   done
 }
 
-# On a machine with the company's core, a node that is started again goes to the core's front.
+# The company at SERVER, as the installs in this user's own folders that name SERVER know it: their HORNHOOF_COMPANY or,
+# for a standalone server, the id in its own database. Nothing when none knows it or two name different companies, and
+# then no install on this computer is taken for the company's.
+company_of_server() {
+  local env folder project settings urls ids=''
+  for env in "$BASE_DIR/.env" "$BASE_DIR"-*/.env "$(dirname "$BASE_DIR")"/hornhoof-*/.env; do
+    [ -r "$env" ] || continue
+    folder=$(dirname "$env")
+    project=$(value_in "$env" COMPOSE_PROJECT_NAME)
+    [ -n "$project" ] || project=$(basename "$folder" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
+    settings=$(install_settings "$project" "$folder")
+    urls=$(install_urls "$settings" "$(install_port "$settings")")
+    printf '%s\n' "$urls" | grep -q -x -F -e "$SERVER" || continue
+    ids="$ids$(install_company "$project" "$settings")
+"
+  done
+  printf '%s' "$ids" | awk 'NF && !seen[$0]++ { id = $0; n++ } END { if (n == 1) printf "%s", id }'
+}
+
+# On a machine with the company's core or server, a node that is started again goes to this company's front here.
 front_of_core() {
-  local core
-  core=$(core_of_server)
-  if [ -n "$core" ]; then local_front "$(port_of "$core/.env")"; fi
+  TARGET_COMPANY=$(company_of_server)
+  [ -z "$TARGET_COMPANY" ] || use_company_front
 }
 
 # move_node <name>: a node from before the machine had the core still names the company's own address. It is only
 # moved when it is restarted anyway, and keeps its key and what it has to say; one that cannot be moved goes on as it was.
 # The node move_node could not point at this computer's own address, which therefore stays off its front's network.
 KEPT_ADDRESS=''
+PREVIOUS_ADDRESS=''
+set_node_server() {
+  printf '%s\n' "$2" |
+    "${DOCKER[@]}" run --rm -i --network none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$1:/data" "$IMAGE" set-server
+}
+
 move_node() {
   local name=$1 own
   KEPT_ADDRESS=''
-  [ -n "$LOCAL_SERVER" ] || return 0
-  own=$("${DOCKER[@]}" exec "$name" cat /data/node.json 2> /dev/null | sed -n 's/^ *"server": *"\([^"]*\)".*/\1/p' || true)
+  PREVIOUS_ADDRESS=''
+  [ -n "$LOCAL_SERVER" ] || [ "$MODE" = worker ] || return 0
+  own=$(own_server "$name")
   if [ -z "$own" ] || [ "$own" = "$NODE_SERVER" ]; then return 0; fi
-  printf '%s\n' "$NODE_SERVER" |
-    "${DOCKER[@]}" run --rm -i --network none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges -v "$name:/data" "$IMAGE" set-server || {
-      KEPT_ADDRESS=$name
-      say "Could not point $name at this machine's own address, so it goes on through $own."
-    }
+  if [ -z "$LOCAL_SERVER" ]; then
+    case "$own" in http://host.docker.internal:*) ;; *) return 0 ;; esac
+  fi
+  keep_hosts "$name"
+  if set_node_server "$name" "$NODE_SERVER"; then
+    PREVIOUS_ADDRESS=$own
+  elif [ -z "$LOCAL_SERVER" ]; then
+    fail "Could not put a reachable address back for $name. $RETRY"
+  else
+    KEPT_ADDRESS=$name
+    say "Could not point $name at this machine's own address, so it goes on through $own."
+  fi
 }
 
 # The settings of the core this computer has for the company the join named; nothing when it has none.
@@ -1096,22 +1344,23 @@ worker_core() {
 # The join used the command up by now, so a core that cannot be set up must not take the joined nodes with it: they
 # start all the same and reach the company at its own address, and the next command sets the core up.
 core_and_front() {
-  local port rc=0
-  port=$(mktemp)
+  local proj rc=0
+  proj=$(mktemp)
   set +e
   (
     set -e
     worker_core
-    port_of "$SERVER_DIR/.env" > "$port"
+    server_project > "$proj"
   )
   rc=$?
   set -e
   if [ "$rc" -eq 0 ]; then
-    local_front "$(cat "$port")"
+    TARGET_COMPANY=$CORE_COMPANY
+    use_company_front "$(cat "$proj")"
   else
     say "The company's core could not be set up on this machine, so what this command connects reaches the company directly for now. To set the core up, get a new command in Hornhoof under Machines and run it here."
   fi
-  rm -f "$port"
+  rm -f "$proj"
 }
 
 node_mode() {
@@ -1125,6 +1374,7 @@ node_mode() {
   ensure_docker
   step 2 'Getting Hornhoof for this computer' 'This downloads the program Hornhoof runs on this computer. There is nothing to do but wait.'
   pull_image
+  TARGET_COMPANY=$(company_of_server)
   node_server
   if [ -n "$code" ]; then
     step 3 'Connecting this computer' 'This connects this computer to Hornhoof and starts a node, which runs the agents here, for each plan. There is nothing to do.'
@@ -1156,6 +1406,7 @@ node_mode() {
       pull_image
     fi
     if [ -n "$CORE_HERE" ]; then
+      TARGET_COMPANY=$(company_of_server)
       local_front "$CORE_HERE"
     elif [ -n "$CORE" ]; then
       core_and_front
@@ -1668,17 +1919,51 @@ public_link() {
 # Whether the updater left this node to be replaced now: named_free builtin, or by a node's plan.
 named_free() { [ -z "$NODES_ONLY" ] || case " $NODES_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
+has_other_company_install() {
+  local want_comp=${1:-} own_proj project folder settings
+  own_proj=$(server_project)
+  while IFS='|' read -r project folder; do
+    [ -n "$project" ] && [ "$project" != "$own_proj" ] && [ "$folder" != "$SERVER_DIR" ] || continue
+    settings=$(install_settings "$project" "$folder")
+    [ -n "$settings" ] || continue
+    same_company "$project" "$settings" "$want_comp" && return 0
+  done < <(known_installs)
+  return 1
+}
+
+reaches_computer_front() {
+  local name=$1 want_comp=${2:-}
+  case "$(own_server "$name")" in http://host.docker.internal:*) return 0 ;; esac
+  # shellcheck disable=SC2016 # the dollars are the template's own
+  if "${DOCKER[@]}" inspect --format '{{range .HostConfig.ExtraHosts}}{{println .}}{{end}}' "$name" 2> /dev/null | grep -q '^host\.docker\.internal[:=]'; then
+    return 0
+  fi
+  # shellcheck disable=SC2016 # the dollars are the template's own
+  if [ -n "$("${DOCKER[@]}" inspect --format '{{index .Config.Labels "hornhoof.network"}}' "$name" 2> /dev/null || true)" ]; then
+    return 0
+  fi
+  has_other_company_install "$want_comp"
+}
+
 # This server's nodes on this machine move to the node image of the same build, with their volumes: the ones that
 # joined through PUBLIC_URL, through the public link or through localhost.
 sweep_nodes() {
-  local public linked port entry name id provider seen=' ' pulled=$PULLED
+  local public linked port company urls aliases local_aliases project target_net entry name id provider seen=' ' pulled=$PULLED
   IMAGE="${HORNHOOF_NODE_IMAGE:-$NODE_REF}"
   public=$(env_value PUBLIC_URL)
   linked=$(cd "$SERVER_DIR" && public_link "$@")
   port=$(port_of "$SERVER_DIR/.env")
-  for SERVER in $public $linked "http://localhost:$port"; do
+  project=$(server_project)
+  target_net=$(front_network "$port")
+  [ "$target_net" = "${project}_nodes" ] || target_net=''
+  company=$(install_company "$project" "$(install_settings "$project" "$SERVER_DIR")")
+  urls=$(printf '%s\n%s\n' "$public" "$linked" | awk 'NF && !seen[$0]++')
+  aliases=$(company_aliases "$project" "$company")
+  local_aliases=$(awk '$1 == "local" { print $2 }' <<< "$aliases")
+  urls=$( { printf '%s\n%s\n' "$urls" "http://localhost:$port"; awk '$1 == "server" { print $2 }' <<< "$aliases"; } | awk 'NF && !seen[$0]++')
+  while IFS= read -r SERVER; do
     sweep_old_nodes
-    for entry in $(existing_nodes); do
+    for entry in $(existing_nodes "$local_aliases"); do
       name=${entry%%:*}
       id=${entry#*:}
       named_free "$id" || continue
@@ -1688,17 +1973,27 @@ sweep_nodes() {
         remove_node "$name"
         continue
       fi
+      if [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" = "$IMAGE" ] && node_healthy "$name"; then
+        needs_node_network "$name" "$target_net" || continue
+      fi
       if [ -z "$pulled" ]; then
         pull_image
         pulled=1
       fi
       provider=${name#hornhoof-}
       provider=${provider%-*}
-      LOCAL_SERVER=''
+      KEPT_ADDRESS=''
+      PREVIOUS_ADDRESS=''
+      TARGET_COMPANY=$company
       node_server
+      if [ -n "$LOCAL_SERVER" ] || reaches_computer_front "$name" "$company"; then
+        local_front "$port" "$project"
+        move_node "$name"
+      fi
       start_node "$name" "$id" "$provider" '' hornhoof_update
     done
-  done
+    local_aliases=''
+  done <<< "$urls"
 }
 
 # Whether the server's built-in node runs now on NODE_REF.
@@ -2550,6 +2845,7 @@ start_services() {
   if [ -n "$FROM_UPDATER" ]; then
     if nodes_stay "$@"; then
       start_app "$@" up -d --no-build app
+      if [ -n "$NODES_FREE" ] && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
     else
       prepare_builtin_stop "$@"
       start_app "$@" up -d --no-build app node
@@ -2775,27 +3071,51 @@ core_services() {
   if [ -n "${names// /}" ]; then printf '%s' "${names% }"; else printf 'keeper front'; fi
 }
 
+needs_node_network() {
+  local name=$1 target_net=${2:-} nets
+  [ -n "$target_net" ] || return 1
+  case "$(own_server "$name")" in http://host.docker.internal:*) ;; *) return 1 ;; esac
+  # shellcheck disable=SC2016 # the dollars are the template's own
+  nets=$("${DOCKER[@]}" inspect --format '{{range $name, $_ := .NetworkSettings.Networks}} {{$name}} {{end}}' "$name" 2> /dev/null || true)
+  case " $nets " in *" $target_net "*) return 1 ;; esac
+  return 0
+}
+
 # The company's nodes on this machine, whichever of its addresses each joined through, go to the node image of the core's
-# build: each only when it runs another, with its work let end first, and each as soon as its own work has ended.
+# build: each only when it runs another or sits off its company's front network, with its work let end first, and each as
+# soon as its own work has ended.
 worker_nodes_update() {
-  local env_file="$SERVER_DIR/.env" entry name id provider seen=' ' front
+  local env_file="$SERVER_DIR/.env" entry name id provider seen=' ' project company servers aliases local_aliases target_net=''
   IMAGE="${HORNHOOF_NODE_IMAGE:-$NODE_REF}"
-  front=$(port_of "$env_file")
-  local_front "$front"
+  project=$(server_project)
+  company=$(install_company "$project" "$(install_settings "$project" "$SERVER_DIR")")
+  servers=$(core_servers "$env_file")
+  TARGET_COMPANY=$company
+  use_company_front "$project"
+  if [ -n "$TARGET_PROJECT" ]; then
+    target_net=$(front_network "${NODE_SERVER##*:}")
+    [ "$target_net" = "${TARGET_PROJECT}_nodes" ] || target_net=''
+  fi
+  aliases=$(company_aliases "$project" "$company")
+  local_aliases=$(awk '$1 == "local" { print $2 }' <<< "$aliases")
+  servers=$( { printf '%s\n' "$servers"; awk '$1 == "server" { print $2 }' <<< "$aliases"; } | awk 'NF && !seen[$0]++')
   while IFS= read -r SERVER; do
     [ -n "$SERVER" ] || continue
     sweep_old_nodes
-    for entry in $(existing_nodes); do
+    for entry in $(existing_nodes "$local_aliases"); do
       name=${entry%%:*}
       id=${entry#*:}
       case "$seen" in *" $name "*) continue ;; esac
       seen="$seen$name "
-      [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" != "$IMAGE" ] || continue
+      if [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" = "$IMAGE" ]; then
+        needs_node_network "$name" "$target_net" || continue
+      fi
       provider=${name#hornhoof-}
       provider=${provider%-*}
       MOVES="$MOVES$name $id $provider $SERVER hornhoof_update"$'\n'
     done
-  done <<< "$(core_servers "$env_file")"
+    local_aliases=''
+  done <<< "$servers"
   move_nodes_when_free
 }
 

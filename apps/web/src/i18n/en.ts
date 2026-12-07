@@ -1174,6 +1174,13 @@ export const en = {
     /* #2309: the turns of all plans and departments that run on the machine, against how many it runs at once. */
     turns: 'Turns',
     turnsOf: (running: number, ceiling: number) => `${running} of ${ceiling}, the machine's ceiling`,
+    turnsLowered: (running: string, ceiling: string, base: string, reason: string) => `${running} of ${ceiling}, lowered from ${base} (${reason})`,
+    turnReasonIo: (pct: string) => `disk IO wait ${pct}%`,
+    turnReasonIoSome: (pct: string) => `partial disk IO wait ${pct}%`,
+    turnReasonTemp: (celsius: string, limit: string) => `hot disk, ${celsius} °C at ${limit} °C limit`,
+    turnReasonTempPlain: (celsius: string) => `hot disk, ${celsius} °C`,
+    turnReasonBoth: (first: string, second: string) => `${first}; ${second}`,
+    turnsLoweredNote: 'The machine lowered its turn ceiling while its disk is busy or hot. Running turns go on, and new turns wait in line.',
     machineHas: (gb: string) => `the machine has ${gb} GB`,
     /* What the node can use is less than its machine has: Docker on a Mac gets only the share its owner gave it. */
     smallerMac: 'Docker on this Mac is set smaller than the Mac, so Hornhoof uses only part of it.',
@@ -1618,6 +1625,12 @@ export const en = {
     /* limit is the formatted ceiling, ceiling its number, which the word for turns agrees with. */
     machineTurnsWait: (running: string, limit: string, ceiling: number) => `Waiting for room: the machine's ceiling is reached (${running} of ${limit} ${plural('en', ceiling, { one: 'turn', other: 'turns' })} of all its plans and departments)`,
     memoryWait: 'The machine reported a shortage of memory. Turns wait and go on by themselves once it reports none, and what already runs there goes on.',
+    /* The turn waits for a machine of its plan whose account runs its model (#2146): machines is the formatted count of
+       those, count its number, which the word agrees with. */
+    modelWait: (model: string, machines: string, count: number) =>
+      count === 0
+        ? `Waiting for a machine that runs ${model}: no machine of the plan runs it now. The turn goes out by itself once one does.`
+        : `Waiting for a machine that runs ${model}: ${machines} ${plural('en', count, { one: 'machine of the plan runs it', other: 'machines of the plan run it' })}. The turn goes out by itself.`,
     /* The notes at the foot of an agent's window, each led by a word in a frame that says what kind of note it is. */
     notes: {
       label: 'Notes',

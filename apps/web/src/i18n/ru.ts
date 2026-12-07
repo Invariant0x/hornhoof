@@ -1176,6 +1176,13 @@ export const ru: Messages = {
     loadOf: (n, cores) => `${n}% из ${cores} ${plural('ru', cores, { one: 'ядра', few: 'ядер', many: 'ядер', other: 'ядра' })}`,
     turns: 'Ходы',
     turnsOf: (running, ceiling) => `${running} из ${ceiling}, потолок машины`,
+    turnsLowered: (running, ceiling, base, reason) => `${running} из ${ceiling}, снижен с ${base} (${reason})`,
+    turnReasonIo: pct => `давление IO ${pct}%`,
+    turnReasonIoSome: pct => `частичное давление IO ${pct}%`,
+    turnReasonTemp: (celsius, limit) => `диск горячий, ${celsius} °C при пороге ${limit} °C`,
+    turnReasonTempPlain: celsius => `диск горячий, ${celsius} °C`,
+    turnReasonBoth: (first, second) => `${first}; ${second}`,
+    turnsLoweredNote: 'Машина снизила потолок ходов из-за нагрузки или нагрева диска. Идущие ходы продолжаются, новые ждут очереди.',
     machineHas: gb => `у машины ${gb} ГБ`,
     smallerMac: 'Docker на этом Mac настроен меньше самого Mac, поэтому Hornhoof использует только часть.',
     smaller: 'Hornhoof на этой машине настроен меньше самой машины, поэтому использует только часть.',
@@ -1610,6 +1617,10 @@ export const ru: Messages = {
     subscriptionWait: (label, running, limit) => `Ждет места на подписке ${label} (${running} из ${limit} в отделе)`,
     machineTurnsWait: (running, limit, ceiling) => `Ждет места: потолок машины занят (${running} из ${limit} ${plural('ru', ceiling, { one: 'хода', few: 'ходов', many: 'ходов', other: 'хода' })} всех подписок и отделов)`,
     memoryWait: 'Машина сообщила о нехватке памяти. Ходы ждут и продолжатся сами, когда она перестанет о ней сообщать, а то, что там уже работает, продолжается.',
+    modelWait: (model, machines, count) =>
+      count === 0
+        ? `Ждет машину с моделью ${model}: сейчас ее не запускает ни одна машина подписки. Ход уйдет сам, когда такая появится.`
+        : `Ждет машину с моделью ${model}: она есть на ${machines} ${plural('ru', count, { one: 'машине', few: 'машинах', many: 'машинах', other: 'машины' })} подписки. Ход уйдет сам.`,
     notes: {
       label: 'Заметки',
       wait: 'Ждет',
