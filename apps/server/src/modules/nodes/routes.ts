@@ -19,12 +19,12 @@ import { linkOf, publicUrl } from '../link/link.js';
 import { buildSoon, type LeaderBuild } from '../network/follow.js';
 import { companyFolder, isServerComputer, issueTicket } from '../network/join.js';
 import { seenAccess } from '../computer/seen.js';
-import { replicasOf } from '../copies/measured.js';
+import { oldDatabasesOf, replicasOf } from '../copies/measured.js';
 import { areaOf } from '../files/area.js';
 import { seats } from '../files/place.js';
 import { askMove, cancelMove, moveView } from '../copies/move.js';
 import { setPriority } from '../copies/priority.js';
-import { askCopyRetry } from '../copies/retry.js';
+import { askCopyRetry, askDropOldDatabase } from '../copies/retry.js';
 import { holding } from '../copies/view.js';
 import { upsertJoinedMachine } from '../network/server-machine.js';
 import { findThisMachine } from '../network/store.js';
@@ -83,6 +83,31 @@ function cardBuiltin(
 const buildLine = (image: string, build: LeaderBuild): string => `build ${build.tag} ${image}@${build.digest} ${image}-node@${build.nodeDigest} ${image}-updater@${build.updaterDigest}\n`;
 
 const IdParams = z.object({ id: z.uuid() });
+const DropOldDatabaseBody = z.object({
+  name: z.string().regex(/^hornhoof_old_[0-9]{8}t[0-9]{6}(?:_[1-9][0-9]{0,8})?$/),
+}).strict();
+
+function isHumanOwnerOrCeo(me: Person, ownerId: string): boolean {
+  return !me.via && !me.assistant && (me.isOwner || ownerId === me.id);
+}
+
+function oldDatabasesCard(ctx: Ctx, me: Person, machine: { id: string; ownerId: string }) {
+  if (!me.isOwner && machine.ownerId !== me.id) return {};
+  const list = oldDatabasesOf(ctx, machine.id);
+  if (!list?.length) return {};
+  return { oldDatabases: list, canDropOldDatabases: isHumanOwnerOrCeo(me, machine.ownerId) };
+}
+
+function assertHumanOwnerOrCeo(me: Person, ownerId: string): void {
+  if (!isHumanOwnerOrCeo(me, ownerId)) {
+    throw new ApiError(
+      403,
+      'forbidden',
+      "Only the machine's owner or the CEO may permanently delete a kept old database, signed in as a person.",
+      'not_owner',
+    );
+  }
+}
 
 /* A machine's disk is looked at again at the word of its owner or the CEO, by themselves or through the orchestrator: not
    another who sees the whole company, and never through a head (#2374). A machine of another company does not exist for
@@ -510,6 +535,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           core: m.networkId ? { webPort: m.webPort, path: m.path } : null,
           needsCore: needsCore(m),
           access: accessOf(m.id),
+          ...oldDatabasesCard(ctx, me, m),
           ...(held ? { data: dataOf(m.id), replicas: machineReplicas(m) } : {}),
           /* Whether it keeps the company's backups, and how many it holds; none of either without the core. */
           keepsBackups: m.networkId ? m.keepsBackups : null,
@@ -585,6 +611,21 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     await ownMachine(me, id);
     await setPriority(ctx, id, pin);
     return reply.code(204).send();
+  });
+
+  /* A human owner's or CEO's confirmed permanent deletion of a kept hornhoof_old_<stamp> database (#2411). */
+  app.post('/api/machines/:id/old-databases/drop', async (req, reply) => {
+    const me = await requirePerson(req, db);
+    const { id } = IdParams.parse(req.params);
+    const [machine] = await db
+      .select()
+      .from(machines)
+      .where(and(eq(machines.id, id), eq(machines.companyId, me.companyId), isNull(machines.revokedAt), shownMachine(config)));
+    if (!machine) throw new ApiError(404, 'not_found', 'This machine does not exist.', 'machine_unknown');
+    assertHumanOwnerOrCeo(me, machine.personId);
+    const { name } = DropOldDatabaseBody.parse(req.body);
+    askDropOldDatabase(ctx, machine.id, name);
+    return reply.code(202).send({ dropping: name });
   });
 
   /* The CEO's request for a new copy on a machine whose keeper gave its copy up. His alone, by himself or through the

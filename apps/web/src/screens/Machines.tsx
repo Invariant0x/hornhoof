@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { ioDrivingFigure, type NodeLoad, type TurnThrottle } from '@hornhoof/protocol';
 import { ApiFailure, api } from '../api';
 import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
-import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineView, Me, MoveView, SubView, TlsView, Unfit } from '../types';
+import type { BuiltinView, CopiesView, DataView, MachineDepartment, MachineView, Me, MoveView, OldDatabaseView, SubView, TlsView, Unfit } from '../types';
 import { Ask } from '../ui/Ask';
 import { Bar, Share } from '../ui/Bar';
 import { Block, Blocks, CardTop, EmptyBlock, Halves, Meter, Rows, Warning, type Row } from '../ui/CardBlocks';
 import { ActiveCommandPanel, CommandBox, CommandLifetime, hideShownCommand, liveCommand, loadMachineCommands, openCommandIds, toActiveCommand, type ActiveCommand } from '../ui/CommandBox';
 import { Edge } from '../ui/Edge';
+import { takeEscape } from '../ui/escape';
+import { Field } from '../ui/Field';
 import { LoadFailure } from '../ui/LoadFailure';
 import { doneOf, Idle, useHeldRows, useLoad, type Load } from '../ui/Loading';
 import { latestAnswers, useStream } from '../live';
@@ -741,6 +744,20 @@ function savingLineText(c: Messages['machines']['copy'], language: Language, cop
   return copy.waiting ? c[SAVING_LINES[copy.waiting]](clock(language, copy.since ?? null)) : c.saving;
 }
 
+const STATIC_STOPPED_KEYS = {
+  disk_full: 'stoppedDiskFull',
+  setup: 'stoppedSetup',
+  path_slow: 'stoppedPathSlow',
+  path_late: 'stoppedPathLate',
+} as const;
+
+function stoppedCopyText(c: Messages['machines']['copy'], language: Language, copy: Extract<NonNullable<DataView['copy']>, { line: 'stopped' }>): string {
+  const since = copy.since ? clock(language, copy.since) : null;
+  if (copy.why === 'gave_up') return c.stoppedGaveUp(copy.attempts ?? 0, since);
+  if (copy.why === 'state') return c.stoppedState(since);
+  return copy.why ? c[STATIC_STOPPED_KEYS[copy.why]] : c.stopped;
+}
+
 function copyText(t: Messages, language: Language, copy: NonNullable<DataView['copy']>): string {
   const c = t.machines.copy;
   switch (copy.line) {
@@ -751,7 +768,7 @@ function copyText(t: Messages, language: Language, copy: NonNullable<DataView['c
     case 'catching_up': return c.catchingUp;
     case 'behind': return c.behind(copy.minutes);
     case 'asleep': return c.asleep(clock(language, copy.since));
-    case 'stopped': return copy.why === 'disk_full' ? c.stoppedDiskFull : copy.why === 'setup' ? c.stoppedSetup : copy.why === 'gave_up' ? c.stoppedGaveUp(copy.attempts ?? 0, copy.since ? clock(language, copy.since) : null) : copy.why === 'path_slow' ? c.stoppedPathSlow : copy.why === 'path_late' ? c.stoppedPathLate : c.stopped;
+    case 'stopped': return stoppedCopyText(c, language, copy);
   }
 }
 
@@ -993,12 +1010,13 @@ const orderLine = (kind: PriorityKind, order: Order) => kind === 'placed' || (ki
 
 type ServerProps = { row: MachineRow; me: Me; order: Order; refresh: () => Promise<void> };
 
-/* How the machine's copy of the data does, with the CEO's button to make it again where its keeper gave it up. */
+/* How the machine's copy of the data does, with the CEO's button to make it again where its keeper gave it up or could not read copy-state.json. */
 function copyValue({ row, me, refresh }: Omit<ServerProps, 'order'>, lines: string[]): ReactNode {
-  const gaveUp = row.data?.copy?.line === 'stopped' && row.data.copy.why === 'gave_up';
+  const copy = row.data?.copy;
+  const canRetry = copy?.line === 'stopped' && (copy.why === 'gave_up' || copy.why === 'state');
   return <>
     <span className="cb-stack">{lines.map(line => <span key={line}>{line}</span>)}</span>
-    {me.person.isOwner && gaveUp && <RetryCopy row={row} refresh={refresh} />}
+    {me.person.isOwner && canRetry && <RetryCopy row={row} refresh={refresh} />}
   </>;
 }
 
@@ -1039,6 +1057,234 @@ function ServerBlock(props: ServerProps) {
       {orderLine(kind, order) && <p className="cb-note">{t.machines.priority.line}</p>}
       {move.body}
     </Block>
+  );
+}
+
+function oldDbSizeText(w: Messages['machines']['oldDatabases'], language: Language, bytes: number): string {
+  if (bytes >= 1_000_000_000) return w.sizeGb(diskGigabytes(language, bytes));
+  const mb = new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(bytes / (1024 * 1024));
+  return w.sizeMb(mb);
+}
+
+function wrappedControlIndex(index: number, count: number, shiftKey: boolean): number | null {
+  if (shiftKey) return index <= 0 ? count - 1 : null;
+  return index < 0 || index === count - 1 ? 0 : null;
+}
+
+function cycleModalFocus(e: ReactKeyboardEvent<HTMLDivElement>, root: HTMLDivElement | null) {
+  if (e.key !== 'Tab' || !root) return;
+  const controls = [...root.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled)')];
+  const next = controls.length ? wrappedControlIndex(controls.indexOf(document.activeElement as HTMLElement), controls.length, e.shiftKey) : null;
+  if (next !== null) {
+    e.preventDefault();
+    controls[next]!.focus();
+  }
+}
+
+function useModalEscape(busy: boolean, onClose: () => void) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!busy && takeEscape(event)) onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [busy, onClose]);
+}
+
+function DropConfirmField({
+  label,
+  problem,
+  value,
+  disabled,
+  inputRef,
+  onChange,
+  onSubmit,
+}: {
+  label: string;
+  problem: string | undefined;
+  value: string;
+  disabled: boolean;
+  inputRef: RefObject<HTMLInputElement | null>;
+  onChange: (next: string) => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <Field label={label} problem={problem}>
+      {props => (
+        <input
+          {...props}
+          ref={inputRef}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          value={value}
+          disabled={disabled}
+          onChange={e => onChange(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              onSubmit();
+            }
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
+function useDropOldDatabaseForm(machineId: string, dbName: string, onClose: () => void, refresh: () => Promise<void>) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState('');
+  const [mismatch, setMismatch] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+
+  const confirmDrop = async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await api.post(`/api/machines/${machineId}/old-databases/drop`, { name: dbName });
+      onClose();
+      await refresh();
+    } catch (err) {
+      setFailure(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = () => {
+    if (busy) return;
+    if (typed.trim() !== dbName) {
+      setMismatch(true);
+      inputRef.current?.focus();
+      return;
+    }
+    void confirmDrop();
+  };
+
+  const change = (next: string) => {
+    setTyped(next);
+    setMismatch(false);
+  };
+
+  return { inputRef, typed, mismatch, busy, failure, submit, change };
+}
+
+function DropOldDatabaseModal({
+  machineId,
+  hostname,
+  target,
+  onClose,
+  refresh,
+}: {
+  machineId: string;
+  hostname: string;
+  target: OldDatabaseView;
+  onClose: () => void;
+  refresh: () => Promise<void>;
+}) {
+  const t = useT();
+  const w = t.machines.oldDatabases;
+  const titleId = useId();
+  const descId = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const form = useDropOldDatabaseForm(machineId, target.name, onClose, refresh);
+
+  /* #29: destructive confirmation focuses Cancel first. */
+  useLayoutEffect(() => {
+    cancelRef.current?.focus();
+  }, [target.name]);
+  useModalEscape(form.busy, onClose);
+
+  return createPortal(
+    <div className="dialog-back" onPointerDown={e => !form.busy && e.target === e.currentTarget && onClose()}>
+      <div
+        ref={boxRef}
+        tabIndex={-1}
+        className="dialog disk-cleanup-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        onKeyDown={e => cycleModalFocus(e, boxRef.current)}
+      >
+        <h2 id={titleId}>{w.askTitle(target.name)}</h2>
+        <p id={descId} className="disk-irreversible">{w.loss(target.name, hostname)}</p>
+        <DropConfirmField
+          label={w.confirmField(target.name)}
+          problem={form.mismatch ? w.mismatch(target.name) : undefined}
+          value={form.typed}
+          disabled={form.busy}
+          inputRef={form.inputRef}
+          onChange={form.change}
+          onSubmit={form.submit}
+        />
+        {form.failure !== null && <p className="alert" role="alert">{errorText(t, form.failure)}</p>}
+        <div className="disk-dialog-acts">
+          <button className="btn danger" type="button" disabled={form.busy} onClick={form.submit}>
+            {form.busy ? w.deleting : w.confirmAction}
+          </button>
+          <button ref={cancelRef} className="btn ghost" type="button" disabled={form.busy} onClick={onClose}>
+            {w.cancel}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/* Kept hornhoof_old_<stamp> databases on this machine (#2411): name, size, when it appeared, why it stayed, and human-only
+   confirmed permanent deletion for non-leading databases. */
+function OldDatabasesBlock({ row, refresh }: { row: MachineRow; refresh: () => Promise<void> }) {
+  const t = useT();
+  const { language } = useLanguage();
+  const w = t.machines.oldDatabases;
+  const list = row.oldDatabases;
+  const [asking, setAsking] = useState<OldDatabaseView | null>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  if (!list?.length) return null;
+  const canDrop = row.canDropOldDatabases === true;
+  const close = () => {
+    setAsking(null);
+    openerRef.current?.focus();
+  };
+  const rows: Row[] = list.map(db => {
+    const when = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(db.createdAt));
+    return [
+      db.name,
+      <bdi>{db.name}</bdi>,
+      <>
+        <span className="cb-stack">
+          <span><bdi>{oldDbSizeText(w, language, db.bytes)}</bdi> · {w.since(when)}</span>
+          <span className="muted">{w.why[db.why]}</span>
+        </span>
+        {canDrop && db.why !== 'led' && (
+          <button
+            className="act danger cb-end"
+            type="button"
+            aria-label={w.deleteLabel(db.name)}
+            onClick={e => {
+              openerRef.current = e.currentTarget;
+              setAsking(db);
+            }}
+          >
+            {w.deleteAction}
+          </button>
+        )}
+      </>,
+    ];
+  });
+  return (
+    <>
+      <Block wide title={w.title}>
+        <p className="cb-note">{w.note}</p>
+        <Rows rows={rows} />
+      </Block>
+      {asking && <DropOldDatabaseModal machineId={row.id} hostname={row.hostname} target={asking} onClose={close} refresh={refresh} />}
+    </>
   );
 }
 
@@ -1131,6 +1377,7 @@ function MachineDetails({ row, subs, me, now, order, controls }: DetailsProps) {
         <CompanyUseBlock row={row} me={me} editable={editable} controls={controls} />
         {m && <MachineDepartments machine={m} editable={editable} controls={controls} />}
         <ServerBlock row={row} me={me} order={order} refresh={controls.refresh} />
+        <OldDatabasesBlock row={row} refresh={controls.refresh} />
       </Blocks>
     ),
     connections: () => m && <Blocks><MachineConnections key={m.id} id={m.id} hostname={m.hostname} online={row.online} /></Blocks>,

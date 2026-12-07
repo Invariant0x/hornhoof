@@ -43,9 +43,10 @@ export function replicasOf(ctx: Ctx, machineId: string, holdsCopy: boolean, comp
   return bytes === 0 ? { count: 0, bytes, companies: [] } : { count: 1, bytes, companies: [{ name: company, bytes }] };
 }
 
-/* A copy its keeper gave up, as it says: since when, after how many attempts in a row, and why: it failed again and
-   again, or the path to it is too slow or too late for a copy. */
-export type GaveUpDetail = { since: string; attempts: number; why: 'failed' | 'slow' | 'late' };
+/* A copy its keeper gave up or parked on an unreadable state file, as it says: since when, after how many attempts in a
+   row, and why: it failed again and again, the path to it is too slow or too late for a copy, or copy-state.json cannot be read. */
+export type GaveUpWhy = 'failed' | 'slow' | 'late' | 'state';
+export type GaveUpDetail = { since: string; attempts: number; why: GaveUpWhy };
 const gaveUpDetails = new WeakMap<Ctx, Map<string, GaveUpDetail>>();
 
 export function noteGaveUp(ctx: Ctx, machineId: string, gaveUp: GaveUpDetail | null): void {
@@ -62,6 +63,26 @@ export function gaveUpOf(ctx: Ctx, machineId: string): GaveUpDetail | undefined 
 /* Every copy given up, by its machine's id. */
 export function gaveUpAll(ctx: Ctx): [string, GaveUpDetail][] {
   return [...(gaveUpDetails.get(ctx) ?? [])];
+}
+
+/* Kept hornhoof_old_<stamp> databases a machine's keeper reported: never dropped automatically (#2410, #2411). */
+export const OLD_DB_WHYS = ['unmarked', 'upgraded', 'led'] as const;
+export type OldDatabaseWhy = (typeof OLD_DB_WHYS)[number];
+export type OldDatabase = { name: string; bytes: number; createdAt: string; why: OldDatabaseWhy };
+const oldDatabases = new WeakMap<Ctx, Map<string, OldDatabase[]>>();
+
+export function noteOldDatabases(ctx: Ctx, machineId: string, list: OldDatabase[] | null): void {
+  if (!list?.length) {
+    oldDatabases.get(ctx)?.delete(machineId);
+    return;
+  }
+  const known = oldDatabases.get(ctx);
+  if (known) known.set(machineId, list);
+  else oldDatabases.set(ctx, new Map([[machineId, list]]));
+}
+
+export function oldDatabasesOf(ctx: Ctx, machineId: string): OldDatabase[] | undefined {
+  return oldDatabases.get(ctx)?.get(machineId);
 }
 
 /* What a former leader's keeper says it waits on while saving what it did, and since when. */

@@ -1066,6 +1066,111 @@ describe('Machines', () => {
     expect(within(late).getByText('Копия: не делается: связь этой машины с сервером компании отвечает слишком поздно для нее')).toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'Try again', 'Copy: parked', 'copy-state.json', 'Nothing was deleted or reset'],
+    ['ru', 'Попробовать снова', 'Копия: на стоянке', 'copy-state.json', 'Ничего не удалено и не сброшено'],
+  ] as const)('shows a separate reason on the machine card when copy-state.json cannot be read and lets the CEO retry it, in %s (#2411)', async (language, retryLabel, parkedPrefix, fileWord, safeWords) => {
+    const iso = '2026-11-24T19:30:00.000Z';
+    const rows = [
+      { ...MACHINES[0]!, id: 's1', hostname: 'state-box', data: held({ number: 2, copy: { line: 'stopped', why: 'state', attempts: 0, since: iso } }) },
+    ];
+    const { calls } = shown(language, rows, { 'POST /api/machines/s1/copy/retry': [204] });
+    const user = userEvent.setup();
+    const panel = await openSettings('state-box');
+    expect(panel).toHaveTextContent(parkedPrefix);
+    expect(panel).toHaveTextContent(fileWord);
+    expect(panel).toHaveTextContent(safeWords);
+    expect(panel.textContent).not.toMatch(/[—ёЁ]/);
+    await user.click(within(panel).getByRole('button', { name: retryLabel }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'POST' && c.path.endsWith('/copy/retry')).map(c => c.path)).toEqual(['/api/machines/s1/copy/retry']));
+  });
+
+  it.each([
+    ['en', 'Kept old databases', 'Delete database...', 'Permanently delete hornhoof_old_20261124t183000?', 'Any unmerged rows in this database will be lost forever.', 'Enter the exact database name: hornhoof_old_20261124t183000.', 'Delete forever', 'Cancel'],
+    ['ru', 'Сохраненные старые базы', 'Удалить базу...', 'Навсегда удалить базу hornhoof_old_20261124t183000?', 'Все неслитые строки в этой базе пропадут навсегда.', 'Введите точное имя базы: hornhoof_old_20261124t183000.', 'Удалить навсегда', 'Отмена'],
+  ] as const)('shows kept hornhoof_old_<stamp> databases to the owner and requires exact-name confirmation naming permanent row loss, in %s (#2411)', async (
+    language, blockTitle, deleteBtn, askTitle, lossWords, mismatchWords, confirmBtn, cancelBtn,
+  ) => {
+    localStorage.setItem('hh-lang', language);
+    const oldDbName = 'hornhoof_old_20261124t183000';
+    const ledDbName = 'hornhoof_old_20261120t090000';
+    const ownerMachine = {
+      ...MACHINES[0]!,
+      id: 'm-old',
+      hostname: 'owner-box',
+      owner: { id: 'p2', name: 'Bob' },
+      canDropOldDatabases: true,
+      oldDatabases: [
+        { name: oldDbName, bytes: 25 * 1024 * 1024, createdAt: '2026-11-24T18:30:00.000Z', why: 'unmarked' as const },
+        { name: ledDbName, bytes: 64 * 1024 * 1024, createdAt: '2026-11-20T09:00:00.000Z', why: 'led' as const },
+      ],
+    };
+    let firstTry = true;
+    const calls = lists({
+      'GET /api/machines': [200, { machines: [ownerMachine], builtin: null, priority: false }],
+      'POST /api/machines/m-old/old-databases/drop': () => {
+        if (firstTry) {
+          firstTry = false;
+          return [409, { error: { code: 'conflict', message: 'Conflict.' } }];
+        }
+        return [202, { dropping: oldDbName }];
+      },
+    });
+    render(
+      <LanguageProvider>
+        <Machines me={{ ...ME, person: { ...ME.person, id: 'p2', name: 'Bob', isOwner: false, scopeKind: 'listed' } }} />
+      </LanguageProvider>,
+    );
+    const user = userEvent.setup();
+    const panel = await openSettings('owner-box');
+    const oldBlock = within(panel).getByRole('region', { name: blockTitle });
+    expect(oldBlock).toHaveTextContent(oldDbName);
+    expect(oldBlock).toHaveTextContent(ledDbName);
+    expect(oldBlock.textContent).not.toMatch(/[—ёЁ]/);
+    /* Only the non-leading old database offers a delete button. */
+    const triggers = within(oldBlock).getAllByRole('button', { name: new RegExp(oldDbName) });
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toHaveTextContent(deleteBtn);
+    expect(within(oldBlock).queryByRole('button', { name: new RegExp(ledDbName) })).not.toBeInTheDocument();
+
+    await user.click(triggers[0]!);
+    const dialog = await screen.findByRole('alertdialog', { name: askTitle });
+    expect(dialog).toHaveTextContent(lossWords);
+    expect(dialog.textContent).not.toMatch(/[—ёЁ]/);
+    /* Destructive confirmation focuses Cancel first (#29), wraps Tab focus, and closes on Escape. */
+    expect(within(dialog).getByRole('button', { name: cancelBtn })).toHaveFocus();
+    await user.tab();
+    expect(within(dialog).getByRole('textbox')).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(within(dialog).getByRole('button', { name: cancelBtn })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+
+    await user.click(triggers[0]!);
+    const reopened = await screen.findByRole('alertdialog', { name: askTitle });
+
+    /* Submitting a wrong or empty database name shows the field error, focuses the input and sends nothing. */
+    const input = within(reopened).getByRole('textbox');
+    await user.type(input, 'hornhoof_old_wrong{Enter}');
+    expect(reopened).toHaveTextContent(mismatchWords);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveFocus();
+    expect(calls.filter(c => c.method === 'POST')).toEqual([]);
+
+    /* Typing the exact database name surfaces an API failure first, then succeeds on retry. */
+    await user.clear(input);
+    await user.type(input, oldDbName);
+    await user.click(within(reopened).getByRole('button', { name: confirmBtn }));
+    expect(await within(reopened).findByRole('alert')).toBeInTheDocument();
+    await user.click(within(reopened).getByRole('button', { name: confirmBtn }));
+    await vi.waitFor(() =>
+      expect(calls.filter(c => c.method === 'POST')).toEqual([
+        { method: 'POST', path: '/api/machines/m-old/old-databases/drop', body: { name: oldDbName } },
+        { method: 'POST', path: '/api/machines/m-old/old-databases/drop', body: { name: oldDbName } },
+      ]),
+    );
+  });
+
   const names = () => screen.getAllByRole('button', { name: /^Open the card of / }).map(button => button.getAttribute('aria-label')!.replace('Open the card of ', ''));
   const four = (over: object[] = []) => [
     { number: 1, why: 'server' }, { number: 2, why: 'always.best_link' }, { number: 3, why: 'mostly.good_link' }, { number: 4, why: 'next' },

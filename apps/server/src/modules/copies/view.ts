@@ -23,8 +23,8 @@ export type CopyLine =
   | { line: 'catching_up' }
   | { line: 'behind'; minutes: number }
   | { line: 'asleep'; since: string | null }
-  /* Its keeper tried again and again and gave the copy up: since when, and after how many attempts in a row. */
-  | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | null; since?: string; attempts?: number };
+  /* Its keeper tried again and again and gave the copy up, or parked it because copy-state.json cannot be read. */
+  | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | 'state' | null; since?: string; attempts?: number };
 
 /* A machine's part in holding the company's data. number, why: its place in the order and the key of the words for it,
    as the ranking stored it. pin: the place the CEO gave it by hand, or 'none' when he keeps it from the server. unfit:
@@ -82,9 +82,11 @@ function savingLine(ctx: Ctx, id: string): CopyLine {
   return detail ? { line: 'saving', waiting: detail.waiting, since: detail.since } : { line: 'saving' };
 }
 
+const STOPPED_WHY = { failed: 'gave_up', slow: 'path_slow', late: 'path_late', state: 'state' } as const;
+
 function stoppedLine(ctx: Ctx, row: Row): CopyLine {
   const gaveUp = gaveUpOf(ctx, row.id);
-  if (gaveUp) return { line: 'stopped', why: gaveUp.why === 'failed' ? 'gave_up' : gaveUp.why === 'slow' ? 'path_slow' : 'path_late', since: gaveUp.since, attempts: gaveUp.attempts };
+  if (gaveUp) return { line: 'stopped', why: STOPPED_WHY[gaveUp.why], since: gaveUp.since, attempts: gaveUp.attempts };
   return { line: 'stopped', why: row.copyError === 'disk_full' || row.copyError === 'setup' ? row.copyError : null };
 }
 

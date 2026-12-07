@@ -47,17 +47,25 @@ export function CopySchemaFailure({ card }: { card: CopySchemaFailureCard }) {
   );
 }
 
-/* A copy of the company's data that its machine's keeper gave up: why, since when, and what the person can do. */
+/* A copy of the company's data that its machine's keeper gave up or parked on an unreadable state file: why, since when, and what the person can do. */
+function copyGaveUpBody(t: ReturnType<typeof useT>, card: CopyGaveUpCard, since: string): [string, string] {
+  if (card.why === 'state') return [t.tasks.copyGaveUpStateSince(since), t.tasks.copyGaveUpStateDo];
+  if (card.why === 'failed') return [t.tasks.copyGaveUpFailed(card.attempts, since), t.tasks.copyGaveUpDo];
+  const pathLine = card.why === 'slow' ? t.tasks.copyGaveUpSlow(since) : t.tasks.copyGaveUpLate(since);
+  return [pathLine, t.tasks.copyGaveUpPathDo];
+}
+
 function CopyGaveUp({ card }: { card: CopyGaveUpCard }) {
   const t = useT();
   const { language } = useLanguage();
-  const title = t.tasks.copyGaveUp(card.hostname);
+  const title = card.why === 'state' ? t.tasks.copyGaveUpState(card.hostname) : t.tasks.copyGaveUp(card.hostname);
   const since = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(card.since));
+  const [whyLine, doLine] = copyGaveUpBody(t, card, since);
   return (
     <section className="machine-away" aria-label={title}>
       <h3>{title}</h3>
-      <p>{card.why === 'failed' ? t.tasks.copyGaveUpFailed(card.attempts, since) : card.why === 'slow' ? t.tasks.copyGaveUpSlow(since) : t.tasks.copyGaveUpLate(since)}</p>
-      <p>{card.why === 'failed' ? t.tasks.copyGaveUpDo : t.tasks.copyGaveUpPathDo}</p>
+      <p>{whyLine}</p>
+      <p>{doLine}</p>
     </section>
   );
 }

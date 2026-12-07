@@ -2,10 +2,10 @@ import { and, inArray, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { Person } from '../../auth/session.js';
 import { machines } from '../../db/schema.js';
-import { gaveUpAll } from './measured.js';
+import { gaveUpAll, type GaveUpWhy } from './measured.js';
 
 /* A copy its keeper gave up, one card for the machine: since when, after how many attempts, and why. */
-export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: 'failed' | 'slow' | 'late' };
+export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: GaveUpWhy };
 
 /* The copies given up that a person sees: the CEO sees every machine's, an owner their own machines'. An agent acting
    for either sees none, as for a copy that cannot load its schema. */

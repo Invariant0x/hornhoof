@@ -14,7 +14,7 @@ import type { MakerView } from '../backups/types.js';
 import { ageKey } from './age-key.js';
 import { BUNDLES_DIR } from './backups.js';
 import { Beats, type Beat } from './beats.js';
-import { CopyMaker, NEXT_DB, type CopyMakerOptions, type CopyReport } from './copy.js';
+import { CopyMaker, NEXT_DB, OLD_DB_NAME_SQL, type CopyMakerOptions, type CopyReport, type KeptOldDatabase } from './copy.js';
 import { KEEPER_PORTS } from './doors.js';
 import type { FollowConfig } from './follow-config.js';
 import { Leaving, type LeaderSchema, type LeavingOptions } from './leave.js';
@@ -390,15 +390,20 @@ export class FollowKeeper {
     await this.copySql.close().catch(() => undefined);
   }
 
-  private async replicaReport(): Promise<{ copy?: CopyReport; replicaBytes?: number }> {
+  private async replicaReport(): Promise<{ copy?: CopyReport; replicaBytes?: number; oldDatabases?: KeptOldDatabase[] }> {
     const copy = this.maker.report();
     if (this.goingNow) return copy ? { copy } : {};
     const measured = await this.copySql.query<{ bytes: number }>(
       `SELECT COALESCE(SUM(pg_database_size(oid)), 0)::float8 AS bytes FROM pg_database
-       WHERE datname IN ($1, $2) OR datname ~ '^hornhoof_old_[0-9]{8}t[0-9]{6}$'`, [COPY_DB, NEXT_DB],
+       WHERE datname IN ($1, $2) OR datname ~ '${OLD_DB_NAME_SQL}'`, [COPY_DB, NEXT_DB],
     ).catch(() => undefined);
     const bytes = measured?.rows[0]?.bytes;
-    return { ...(copy ? { copy } : {}), ...(bytes === undefined ? {} : { replicaBytes: bytes }) };
+    const oldDatabases = await this.maker.oldDatabases().catch(() => undefined);
+    return {
+      ...(copy ? { copy } : {}),
+      ...(bytes === undefined ? {} : { replicaBytes: bytes }),
+      ...(oldDatabases === undefined ? {} : { oldDatabases }),
+    };
   }
 
   private diskFree(): number | null {
@@ -545,7 +550,11 @@ export class FollowKeeper {
        starts a stopped subscription again, takes no step. */
     this.goingNow = this.taker.going();
     if (this.goingNow) return;
-    await this.maker.tick(this.view?.copy ?? null);
+    await this.tickCopy();
+  }
+
+  private async tickCopy(): Promise<void> {
+    await this.maker.tick(this.view?.copy ?? null, this.view?.dropOld);
     /* While the leader updates, an app that reads says so; one with no copy to read stays off. */
     const mode = this.maker.mode();
     this.giveWord(mode === 'read' && this.updating.holds() ? 'maintenance' : mode);

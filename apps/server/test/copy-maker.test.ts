@@ -73,6 +73,15 @@ const RELEASED = {
     kept: releasedKept(z.object({ since: z.string(), attempts: z.number().int().min(0), why: ReleasedWhy.default('failed') })),
     report: releasedReport(z.object({ since: z.iso.datetime(), attempts: z.number().int().min(0).max(999), why: ReleasedWhy.default('failed') })),
   },
+  'v0.46.3-v0.46.4': {
+    kept: releasedKept(z.object({ since: z.string(), attempts: z.number().int().min(0), why: ReleasedWhy.default('failed') })).extend({
+      stays: z.boolean().default(false),
+      keepOld: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
+      updated: z.number().int().nullable().default(null),
+      made: z.array(z.string().regex(/^copy_[0-9a-f]{16}_[0-9]{1,9}$/)).max(8).default([]),
+    }),
+    report: releasedReport(z.object({ since: z.iso.datetime(), attempts: z.number().int().min(0).max(999), why: ReleasedWhy.default('failed') })),
+  },
 };
 
 beforeEach(() => {
@@ -1661,8 +1670,13 @@ describe('the maker of a copy', () => {
       Object.assign(s.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:55:00.000Z' });
       writeFileSync(join(s.dir, COPY_STATE), bad);
       const maker = s.maker();
+      const firstSince = s.state.now.toISOString();
       expect(maker.mode()).toBe('off');
-      expect([maker.report(), maker.leader(), maker.migrations()]).toEqual([{ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null }, null, null]);
+      expect([maker.report(), maker.leader(), maker.migrations()]).toEqual([
+        { state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null, stopped: { why: 'state', since: firstSince } },
+        null,
+        null,
+      ]);
       expect(s.state.lines).toHaveLength(1);
       expect(UNREAD.exec(s.state.lines[0]!)?.[1]).toMatch(why);
 
@@ -1672,10 +1686,15 @@ describe('the maker of a copy', () => {
       await maker.tick({ ...ORDER, slot: 'lost' });
       await maker.tick({ ...ORDER, slot: 'missing', lastAttempt: 1 });
       await maker.tick({ ...ORDER, retry: true });
+      expect(maker.report()).toEqual({ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null, stopped: { why: 'state', since: firstSince } });
       /* A keeper that starts again stands as still, and sets no second copy beside it. */
+      const restartedSince = s.state.now.toISOString();
       const again = s.maker();
       await again.tick(ORDER);
-      expect([again.mode(), again.report()]).toEqual(['off', { state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null }]);
+      expect([again.mode(), again.report()]).toEqual([
+        'off',
+        { state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null, stopped: { why: 'state', since: restartedSince } },
+      ]);
       expect(readFileSync(join(s.dir, COPY_STATE), 'utf8')).toBe(bad);
       expect(asides(s)).toEqual([ASIDE]);
       expect(readFileSync(join(s.dir, ASIDE), 'utf8')).toBe(bad);
@@ -1944,6 +1963,58 @@ describe('the maker of a copy', () => {
     late.later(1000);
     await kept.tick({ ...ORDER });
     expect(late.kept()).toMatchObject({ phase: 'schema', given: 30 });
+  });
+
+  it('lists kept hornhoof_old_<stamp> databases with their size, time and reason, never drops them by itself, and drops only a verified non-leading old database on human order (#2411)', async () => {
+    const s = stand();
+    const unmarked = 'hornhoof_old_20261110t081500';
+    const unmarkedTwo = 'hornhoof_old_20261110t081500_2';
+    const upgraded = `hornhoof_old_${STAMP}`;
+    const ledOld = 'hornhoof_old_20261109t010203';
+    s.add(unmarked, { tables: true, size: 12 * MIB });
+    s.databases.get(unmarked)!.subs.set('copy_99bb2233aabbccdd_2', { enabled: true, slot: 'copy_99bb2233aabbccdd_2', rels: ['r'] });
+    s.add(unmarkedTwo, { tables: true, size: 3 * MIB });
+    s.add(upgraded, { tables: true, size: 28 * MIB });
+    s.add(ledOld, { tables: true, led: true, size: 44 * MIB });
+    s.leader.merge = { status: 'merged', keep: STAMP };
+    const maker = await following(s);
+
+    expect(await maker.oldDatabases()).toEqual([
+      { name: upgraded, bytes: 28 * MIB, createdAt: '2025-01-02T03:04:05.000Z', why: 'upgraded' },
+      { name: ledOld, bytes: 44 * MIB, createdAt: '2026-11-09T01:02:03.000Z', why: 'led' },
+      { name: unmarked, bytes: 12 * MIB, createdAt: '2026-11-10T08:15:00.000Z', why: 'unmarked' },
+      { name: unmarkedTwo, bytes: 3 * MIB, createdAt: '2026-11-10T08:15:00.000Z', why: 'unmarked' },
+    ]);
+    expect(await maker.keptDatabases()).toEqual([upgraded, ledOld, unmarked, unmarkedTwo]);
+
+    /* Normal ticks never drop any hornhoof_old_<stamp> database. */
+    for (let tick = 0; tick < 5; tick++) {
+      s.later(60_000);
+      await maker.tick({ ...ORDER });
+    }
+    expect([...s.databases.keys()]).toEqual(expect.arrayContaining([unmarked, unmarkedTwo, upgraded, ledOld]));
+
+    /* Refuses names that are not hornhoof_old_<stamp>, the current database, a database not on this machine, or one that led. */
+    s.run.length = 0;
+    await maker.tick(ORDER, ['hornhoof', 'hornhoof_next', 'postgres', 'hornhoof_old_20261399t999999', 'hornhoof_old_20261101t000000', ledOld]);
+    expect(s.run.filter(line => line.includes('DROP DATABASE'))).toEqual([]);
+    expect(s.databases.has('hornhoof')).toBe(true);
+    expect(s.databases.has(ledOld)).toBe(true);
+
+    /* Drops a confirmed old database after disabling and parting its subscription, and is safe when repeated. */
+    await maker.tick(ORDER, [unmarked]);
+    expect(s.databases.has(unmarked)).toBe(false);
+    await maker.tick(ORDER, [unmarked]);
+    expect(s.databases.has(unmarked)).toBe(false);
+
+    /* Also drops a confirmed old database while copy-state.json cannot be read, without touching hornhoof or copy-state.json. */
+    await maker.stop();
+    writeFileSync(join(s.dir, COPY_STATE), '{"broken"');
+    const parked = s.maker();
+    await parked.tick(ORDER, [unmarkedTwo]);
+    expect(s.databases.has(unmarkedTwo)).toBe(false);
+    expect(s.databases.has('hornhoof')).toBe(true);
+    expect(readFileSync(join(s.dir, COPY_STATE), 'utf8')).toBe('{"broken"');
   });
 });
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { companies, machines, people } from '../src/db/schema.js';
+import { noteGaveUp } from '../src/modules/copies/measured.js';
 import { copiesView, dataViews } from '../src/modules/copies/view.js';
 import { writeKeeperState } from '../src/modules/keeper/state.js';
 import { saveLink } from '../src/modules/link/link.js';
@@ -55,11 +56,14 @@ describe("what the Machines tab says of the company's data", () => {
     const remaking = await s.copy('m-remaking', { copyState: 'remaking', copyProgress: 10, copyAt: ago(1000) });
     const full = await s.copy('m-full', { copyState: 'stopped', copyError: 'disk_full' });
     const setup = await s.copy('m-setup', { copyState: 'stopped', copyError: 'setup' });
+    const badState = await s.copy('m-state', { copyState: 'stopped', copyError: 'setup' });
+    noteGaveUp(s.app.ctx, badState.id, { since: ago(5_000).toISOString(), attempts: 0, why: 'state' });
     const stopped = await s.copy('m-stopped', { copyState: 'stopped', copyError: 'apply' });
     expect(await s.lineOf(making.id)).toEqual({ line: 'making', progress: 40 });
     expect(await s.lineOf(remaking.id)).toEqual({ line: 'remaking', progress: 10 });
     expect(await s.lineOf(full.id)).toEqual({ line: 'stopped', why: 'disk_full' });
     expect(await s.lineOf(setup.id)).toEqual({ line: 'stopped', why: 'setup' });
+    expect(await s.lineOf(badState.id)).toEqual({ line: 'stopped', why: 'state', since: ago(5_000).toISOString(), attempts: 0 });
     expect(await s.lineOf(stopped.id)).toEqual({ line: 'stopped', why: null });
     /* A machine that led saves what it did before its copy is made again. */
     const saving = await s.copy('m-saving', { copyState: 'saving', copyAt: ago(1000) });

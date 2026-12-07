@@ -1189,6 +1189,21 @@ it('says in the card that a copy is not made over a path measured too slow or to
   expect(screen.getAllByText('It goes on by itself once the connection is measured fast enough. Until then the machine holds no copy.')).toHaveLength(2);
 });
 
+it.each([
+  ['en', "The copy of the company's data on state-box cannot read its state file", 'Hornhoof could not read copy-state.json on this machine', 'Nothing was deleted or reset', 'press "Try again" on its card in Machines'],
+  ['ru', 'Копия данных компании на машине state-box не может прочитать файл состояния', 'Hornhoof не смог прочитать copy-state.json на этой машине', 'Ничего не удалено и не сброшено', 'нажмите «Попробовать снова» на карточке машины'],
+] as const)('shows a separate failure card when copy-state.json cannot be read, saying nothing was deleted and how to restore it (%s)', async (language, title, reason, untouched, action) => {
+  localStorage.setItem('hh-lang', language);
+  shell('/tasks?show=failures&view=list', {
+    'GET /api/requests': [200, { ...decisions([]), copyGaveUp: [{ id: 'm10', hostname: 'state-box', since: '2026-11-24T20:00:00.000Z', attempts: 0, why: 'state' }] }],
+  });
+  const card = await screen.findByRole('region', { name: title });
+  expect(card).toHaveTextContent(reason);
+  expect(card).toHaveTextContent(untouched);
+  expect(card).toHaveTextContent(action);
+  expect(card.textContent).not.toMatch(/[—ёЁ]/);
+});
+
 it('shows no such card and counts none once the machine has room again', async () => {
   shell('/tasks?show=failures&view=list');
   const side = await screen.findByRole('navigation', { name: 'Task lists' });

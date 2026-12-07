@@ -1467,6 +1467,8 @@ export const en = {
       noTakeoverSlow: 'Will not take over the server by itself: slow connection',
       stoppedGaveUp: (attempts: number, since: string | null) =>
         `Copy: given up after ${attempts} failed attempts in a row${since ? ` (${since})` : ''}. It is tried again by itself later.`,
+      stoppedState: (since: string | null) =>
+        `Copy: parked: copy-state.json cannot be read${since ? ` (${since})` : ''}. Nothing was deleted or reset. Fix or restore copy-state.json on this machine, then press "Try again" to read it again.`,
       left: (date: string) => `Stopped holding the company's data on ${date}. If it may be in other hands, change the company secret and the API keys.`,
       unloaded: (why: string, date: string) => `The company server could not load what this machine gave back (${date}): ${why}. It takes it again once it runs another build.`,
       one: (leader: string, copy: string) => `${leader} leads. ${copy} keeps a copy and takes over if ${leader} stops.`,
@@ -1481,6 +1483,28 @@ export const en = {
       content: "what it sent cannot be read as the company's tables",
       server: 'the company server could not make a database for it',
       other: 'the load failed',
+    },
+    oldDatabases: {
+      title: 'Kept old databases',
+      note: 'Hornhoof kept these databases instead of dropping them automatically. Hornhoof never deletes them on its own.',
+      sizeMb: (mb: string) => `${mb} MB`,
+      sizeGb: (gb: string) => `${gb} GB`,
+      since: (at: string) => `Appeared: ${at}`,
+      why: {
+        unmarked: 'Set aside because the database carried no mark from this keeper',
+        upgraded: 'Kept after the company server merged an older-schema copy',
+        led: 'Once ran the company server without a completed handover; protected from deletion here',
+      },
+      deleteAction: 'Delete database...',
+      deleteLabel: (name: string) => `Delete database ${name}...`,
+      deleting: 'Deleting...',
+      askTitle: (name: string) => `Permanently delete ${name}?`,
+      loss: (name: string, host: string) =>
+        `This permanently deletes the PostgreSQL database ${name} on ${host}. Any unmerged rows in this database will be lost forever.`,
+      confirmField: (name: string) => `Type ${name} to confirm permanent deletion`,
+      mismatch: (name: string) => `Enter the exact database name: ${name}.`,
+      confirmAction: 'Delete forever',
+      cancel: 'Cancel',
     },
     priority: {
       cannot: 'Cannot take the server',
@@ -2377,6 +2401,11 @@ export const en = {
     copyGaveUpLate: (at: string) => `The connection between this machine and the company server answers too late to carry a copy, so none is made over it (${at}).`,
     copyGaveUpDo: 'Check the machine and its connection to the internet, then press "Try again" on its card in Machines.',
     copyGaveUpPathDo: 'It goes on by itself once the connection is measured fast enough. Until then the machine holds no copy.',
+    copyGaveUpState: (host: string) => `The copy of the company's data on ${host} cannot read its state file`,
+    copyGaveUpStateSince: (at: string) =>
+      `Hornhoof could not read copy-state.json on this machine (${at}), so the copy stays parked. Nothing was deleted or reset, and the database on this machine is left untouched.`,
+    copyGaveUpStateDo:
+      'Check or restore copy-state.json in the keeper folder on this machine (a backup of the unreadable file is saved beside it), then press "Try again" on its card in Machines. Pressing "Try again" reads the file again and resets nothing while it stays unreadable.',
     mergeStuck: (merge: string) => `Bringing back ${merge} does not go through, and the database's history is not cleaned meanwhile`,
     mergeStuckSince: (at: string, tries: number) => `Waiting since ${at}, ${plural('en', tries, { one: `tried ${tries} time`, other: `tried ${tries} times` })}. Until it goes through, the history of changes in the database is kept whole and keeps growing.`,
     mergeStuckError: (error: string) => `The last try said: ${error}`,

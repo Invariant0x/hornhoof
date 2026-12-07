@@ -116,7 +116,7 @@ export type WorkerKeeperOptions = {
 
 /* What a keeper knows of the network from the leader's answers. copy: what the leader says of this machine's copy.
    crlPem: the authority's list of revoked certificates, which a machine that serves a peer link of its own shows. */
-export type KeeperView = { machine: string; role: MachineRole; authorityPem: string | null; revoked: string[]; crlPem: string | null; data: DataMachine[]; link: WorkerLink | null; copy: CopyOrder | null };
+export type KeeperView = { machine: string; role: MachineRole; authorityPem: string | null; revoked: string[]; crlPem: string | null; data: DataMachine[]; link: WorkerLink | null; copy: CopyOrder | null; dropOld?: string[] };
 
 type View = KeeperView;
 type Visit = { link: VisitSettings; targets: string[] };
@@ -179,6 +179,7 @@ const Answer = z.object({
   link: Link.nullable().optional().catch(undefined),
   crlPem: z.string().nullable().optional().catch(undefined),
   copy: Copy.nullable().optional().catch(undefined),
+  dropOld: z.array(z.string().regex(/^hornhoof_old_[0-9]{8}t[0-9]{6}(?:_[1-9][0-9]{0,8})?$/)).max(64).optional().catch(undefined),
 });
 /* What an answer says of the network, with the fields it lacks left out; null for an answer that is no view at all. */
 export function viewIn(answer: unknown): Partial<KeeperView> | null {
@@ -232,6 +233,19 @@ function wantsPage(req: http.IncomingMessage): boolean {
    on this machine's own address by carrying every request to the app of the one that leads. With none in reach it says
    where the company can be opened. It holds no secret of the company, no lease and no database, and nothing it does or
    fails to do changes what the server's machine runs. */
+const EMPTY_VIEW: View = {
+  machine: '', role: 'worker', authorityPem: null, revoked: [], crlPem: null, data: [], link: null, copy: null,
+};
+
+/* A list of revoked certificates that is signed stays until a newer one comes: an answer of a server that does not
+   lead says none. */
+function mergedView(before: View | null, given: Partial<KeeperView>, revoked: ReadonlySet<string>): View {
+  const base = before ?? EMPTY_VIEW;
+  const next: View = { ...base, ...given, crlPem: given.crlPem ?? base.crlPem, revoked: [...revoked] };
+  if (given.dropOld === undefined) delete next.dropOld;
+  return next;
+}
+
 export class WorkerKeeper {
   private key!: MachineKey;
   private certificates!: CertificateKeeper;
@@ -477,10 +491,7 @@ export class WorkerKeeper {
     const given = viewIn(answer);
     if (!given || Object.keys(given).length === 0) return;
     for (const serial of given.revoked ?? []) this.revoked.add(serial);
-    const before: View = this.view ?? { machine: '', role: 'worker', authorityPem: null, revoked: [], crlPem: null, data: [], link: null, copy: null };
-    /* A list of revoked certificates that is signed stays until a newer one comes: an answer of a server that does not
-       lead says none. */
-    this.view = { ...before, ...given, crlPem: given.crlPem ?? before.crlPem, revoked: [...this.revoked] };
+    this.view = mergedView(this.view, given, this.revoked);
     if (!keep) return;
     try {
       writePrivately(join(this.opts.config.dir, PEERS_FILE), JSON.stringify(this.view));

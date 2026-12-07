@@ -23,6 +23,8 @@ export const ENABLE_FOR_MS = 600_000;
 export const DISK_FULL = 2 ** 30;
 /* The database a copy is made again in, beside the one that is still read. */
 export const NEXT_DB = 'hornhoof_next';
+/* Kept old databases set aside on a machine instead of being dropped automatically (#2410, #2411). */
+export const OLD_DB_NAME_SQL = '^hornhoof_old_[0-9]{8}t[0-9]{6}(_[1-9][0-9]{0,8})?$';
 /* The name of a working copy a merge makes on the leader's own Postgres, one for each merge, as a pattern of Postgres. */
 export const MERGE_COPY_NAME = '^hornhoof_merge_[0-9a-f]{32}$';
 /* A slot the leader does not list any more counts as gone after this many views in a row said so. */
@@ -92,7 +94,10 @@ export type CopyReport = {
   /* A copy that was given up: since when, after how many attempts in a row, and why: it failed again and again, or the
      path from the leader to this machine is too slow or too late for it. */
   gaveUp?: { since: string; attempts: number; why: ParkedWhy };
+  /* The copy's state file on disk could not be read or parsed: parked without resetting or deleting anything (#2411). */
+  stopped?: { why: 'state'; since: string };
 };
+export type KeptOldDatabase = { name: string; bytes: number; createdAt: string; why: 'unmarked' | 'upgraded' | 'led' };
 /* What the leader says of the copy in its view. slot: its slot there. leaderSize: the size of the leader's database.
    migrations: how many the leader's schema has. old: how far the leader is with reading the copy's old database.
    upload: what a machine that stopped holding the data still owes: what it holds, nothing while the leader reads that, or
@@ -238,7 +243,19 @@ export function copyName(networkId: string, attempt: number): string {
 /* A moment as the name of a database holds it: YYYYMMDDtHHMMSS, in UTC. */
 export const stampOf = (at: Date): string => at.toISOString().replace(/[-:]/g, '').replace('T', 't').slice(0, 15);
 
-const unparsedReport = (): CopyReport => ({ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null });
+const OLD_STAMP_MATCH = /^hornhoof_old_(([0-9]{4})([0-9]{2})([0-9]{2})t([0-9]{2})([0-9]{2})([0-9]{2}))(?:_[1-9][0-9]{0,8})?$/;
+
+function parseOldStamp(name: string): { stamp: string; createdAt: string } | null {
+  const found = OLD_STAMP_MATCH.exec(name);
+  if (!found) return null;
+  const iso = `${found[2]}-${found[3]}-${found[4]}T${found[5]}:${found[6]}:${found[7]}.000Z`;
+  const ms = Date.parse(iso);
+  return !Number.isNaN(ms) && new Date(ms).toISOString() === iso ? { stamp: found[1]!, createdAt: iso } : null;
+}
+
+const unparsedReport = (since: string): CopyReport => ({
+  state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null, stopped: { why: 'state', since },
+});
 const isMissingFile = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 const readFailureWhy = (err: unknown): string => (err instanceof SyntaxError ? 'invalid JSON' : reasonOf(err));
 const schemaIssuesWhy = (issues: z.core.$ZodIssue[]): string =>
@@ -260,6 +277,7 @@ export class CopyMaker {
   private fresh = false;
   /* The state file on disk could not be read or parsed: nothing is reset or dropped while it stays so. */
   private unparsed = false;
+  private unparsedSince: string | null = null;
   private open: { database: string; sql: Closable } | null = null;
   /* The connection to the copy that is still read while the next one is made beside it. */
   private beside: Closable | null = null;
@@ -281,7 +299,7 @@ export class CopyMaker {
 
   constructor(private readonly opts: CopyMakerOptions) {
     this.kept = this.readInitial();
-    this.said = this.unparsed ? unparsedReport() : this.making(null);
+    this.said = this.unparsed ? unparsedReport(this.unparsedSince!) : this.making(null);
   }
 
   /* Null before the first attempt has its number: nothing is said of a copy until then, so the row keeps the name of
@@ -325,10 +343,11 @@ export class CopyMaker {
   }
 
   /* One step. A step that fails is said once an outage, and the next tick tries it again. */
-  async tick(order: CopyOrder | null): Promise<void> {
+  async tick(order: CopyOrder | null, dropOld?: readonly string[]): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
+      await this.applyDropOld(dropOld);
       if (this.retryUnparsed(order) || this.startFresh(order)) return;
       this.heard(order);
       this.heardKeep(order);
@@ -421,6 +440,7 @@ export class CopyMaker {
   private parkUnparsed(why: string): void {
     this.fresh = false;
     this.unparsed = true;
+    this.unparsedSince ??= new Date(this.now()).toISOString();
     const aside = this.setAside();
     this.opts.log(`This machine's copy state file could not be read (${why}), so the copy stays parked and its database is left untouched${aside ? `; the file is kept as ${aside}` : ''}.`);
   }
@@ -448,6 +468,7 @@ export class CopyMaker {
       return false;
     }
     this.unparsed = false;
+    this.unparsedSince = null;
     this.kept = loaded;
     this.said = loaded.parked ? this.parkedReport() : this.making(null);
     return true;
@@ -456,7 +477,7 @@ export class CopyMaker {
   private retryUnparsed(order: CopyOrder | null): boolean {
     if (!this.unparsed) return false;
     if (order?.retry && order !== this.lastOrder && this.reloadOnRetry(order)) return false;
-    this.said = unparsedReport();
+    this.said = unparsedReport(this.unparsedSince ?? new Date(this.now()).toISOString());
     return true;
   }
 
@@ -1002,12 +1023,95 @@ export class CopyMaker {
      stays while it still goes by the name of the copy it was, or that its record of the merge, as the new copy holds it,
      says stays. */
   async keptDatabases(): Promise<string[]> {
-    const { rows } = await this.opts.admin.query<{ name: string }>("SELECT datname AS name FROM pg_database WHERE datname ~ '^hornhoof_old_[0-9]{8}t[0-9]{6}$' ORDER BY datname");
+    const { rows } = await this.opts.admin.query<{ name: string }>(`SELECT datname AS name FROM pg_database WHERE datname ~ ${literal(OLD_DB_NAME_SQL)} ORDER BY datname`);
     const names = rows.map(row => row.name);
     const { old } = this.kept;
     const keepOld = this.kept.keepOld ?? (old ? await this.keepHeld() : null);
     if (old && keepOld && !names.includes(`hornhoof_old_${keepOld}`) && (await this.exists(FIRST_DB))) names.unshift(FIRST_DB);
     return names;
+  }
+
+  /* Every kept hornhoof_old_<stamp> database on this machine with its size, timestamp and why it stayed (#2411). */
+  async oldDatabases(): Promise<KeptOldDatabase[]> {
+    const { rows } = await this.opts.admin.query<{ name: string }>(`SELECT datname AS name FROM pg_database WHERE datname ~ ${literal(OLD_DB_NAME_SQL)} ORDER BY datname`);
+    if (rows.length === 0) return [];
+    const upgraded = await this.upgradedStamps();
+    const list: KeptOldDatabase[] = [];
+    for (const { name } of rows) {
+      const entry = await this.describeOldDb(name, upgraded);
+      if (entry) list.push(entry);
+    }
+    return list;
+  }
+
+  private async upgradedStamps(): Promise<Set<string>> {
+    const stamps = new Set<string>(!this.unparsed && this.kept.keepOld ? [this.kept.keepOld] : []);
+    for (const database of [FIRST_DB, NEXT_DB]) {
+      await this.collectUpgradedFrom(database, stamps).catch(() => undefined);
+    }
+    return stamps;
+  }
+
+  private async collectUpgradedFrom(database: string, stamps: Set<string>): Promise<void> {
+    if (!(await this.exists(database))) return;
+    const sql = this.opts.db(database);
+    try {
+      if (!(await this.one<{ there: boolean }>(sql, "SELECT to_regclass('net.merges') IS NOT NULL AS there"))?.there) return;
+      const { rows } = await sql.query<MergeRecord>(MERGE_OF, [this.opts.networkId]);
+      for (const row of rows) {
+        if (row.keep && KEEP_STAMP.test(row.keep)) stamps.add(row.keep);
+      }
+    } finally {
+      await sql.close().catch(() => undefined);
+    }
+  }
+
+  private async describeOldDb(name: string, upgraded: ReadonlySet<string>): Promise<KeptOldDatabase | null> {
+    const parsed = parseOldStamp(name);
+    if (!parsed) return null;
+    const sql = this.opts.db(name);
+    try {
+      const isLed = await this.led(sql);
+      const sized = await this.one<{ size: number }>(sql, 'SELECT pg_database_size(current_database())::float8 AS size');
+      const isUpgraded = name === `hornhoof_old_${parsed.stamp}` && upgraded.has(parsed.stamp);
+      return { name, bytes: Number(sized?.size ?? 0), createdAt: parsed.createdAt, why: isLed ? 'led' : isUpgraded ? 'upgraded' : 'unmarked' };
+    } finally {
+      await sql.close().catch(() => undefined);
+    }
+  }
+
+  private async applyDropOld(names: readonly string[] | undefined): Promise<void> {
+    if (!names?.length) return;
+    for (const name of names) await this.dropConfirmedOld(name);
+  }
+
+  private async dropConfirmedOld(name: string): Promise<void> {
+    if (!parseOldStamp(name) || this.isSwappingOld(name) || !(await this.exists(name))) return;
+    const sql = this.opts.db(name);
+    let ledHere = false;
+    try {
+      ledHere = await this.led(sql);
+      if (!ledHere) await this.dropLocalSubscriptions(sql);
+    } finally {
+      await sql.close().catch(() => undefined);
+    }
+    if (ledHere) return;
+    await this.opts.admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [name]);
+    await this.opts.admin.query(`DROP DATABASE ${ident(name)} WITH (FORCE)`);
+    this.opts.log(`Dropped the kept old database ${name} at the owner's confirmed request.`);
+  }
+
+  private isSwappingOld(name: string): boolean {
+    return !this.unparsed && Boolean(this.kept.swap && this.kept.stamp && name === `hornhoof_old_${this.kept.stamp}`);
+  }
+
+  private async dropLocalSubscriptions(sql: Sql): Promise<void> {
+    for (const sub of await this.subscriptions(sql)) {
+      if (sub.enabled) await sql.query(`ALTER SUBSCRIPTION ${ident(sub.name)} DISABLE`);
+      if (sub.slot) await sql.query(`ALTER SUBSCRIPTION ${ident(sub.name)} SET (slot_name = NONE)`);
+      await sql.query(`ALTER SUBSCRIPTION ${ident(sub.name)} CONNECTION ${literal(NOWHERE)}`);
+      await sql.query(`DROP SUBSCRIPTION ${ident(sub.name)}`);
+    }
   }
 
   /* Working copies of merges an app left on this machine when it stopped in the middle of one, as it led: nothing on a

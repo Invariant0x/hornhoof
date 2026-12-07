@@ -8,8 +8,8 @@ import { idOnly, only } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { REPORT_MAX } from '../backups/types.js';
 import { holdsData } from '../copies/holds.js';
-import { gaveUpOf, noteGaveUp, noteReplicaBytes, noteSaving } from '../copies/measured.js';
-import { copyRetryTaken } from '../copies/retry.js';
+import { gaveUpOf, noteGaveUp, noteReplicaBytes, noteSaving, OLD_DB_WHYS, type GaveUpDetail, type OldDatabase } from '../copies/measured.js';
+import { clearOldDatabaseDrops, copyRetrySent, copyRetryTaken, noteCopyRetrySent, oldDatabasesToDrop, reconcileOldDatabases } from '../copies/retry.js';
 import { notifySchemaChange, schemaNoticeChanged } from '../copies/schema-failures.js';
 import { copyOrder } from '../copies/slots.js';
 import { isPrivate } from '../keeper/addresses.js';
@@ -82,9 +82,23 @@ const ReportBody = z.object({
       saving: z.object({ waiting: z.enum(SAVING_WAITS), since: z.iso.datetime() }).optional(),
       /* A copy its keeper gave up for good: since when, and after how many attempts in a row, while state is stopped. */
       gaveUp: z.object({ since: z.iso.datetime(), attempts: z.number().int().min(0).max(999), why: z.enum(['failed', 'slow', 'late']).default('failed') }).optional(),
+      /* An unreadable copy-state.json parked the copy without resetting or dropping anything (#2411). */
+      stopped: z.object({ why: z.literal('state'), since: z.iso.datetime() }).optional(),
     })
     .optional(),
   replicaBytes: z.number().int().min(0).optional().catch(undefined),
+  oldDatabases: z
+    .array(
+      z.object({
+        name: z.string().regex(/^hornhoof_old_[0-9]{8}t[0-9]{6}(?:_[1-9][0-9]{0,8})?$/),
+        bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        createdAt: z.iso.datetime(),
+        why: z.enum(OLD_DB_WHYS),
+      }),
+    )
+    .max(64)
+    .optional()
+    .catch(undefined),
   /* A machine that stopped holding the data holds nothing of it any more. */
   wiped: z.literal(true).optional(),
   /* What the server order is scored on, as the machine itself measures it over a day: the round trip of its hellos to
@@ -132,13 +146,20 @@ function copyColumns(copy: NonNullable<z.infer<typeof ReportBody>['copy']>, copy
   };
 }
 
+function stoppedDetailOf(copy: NonNullable<z.infer<typeof ReportBody>['copy']>): GaveUpDetail | null {
+  if (copy.state !== 'stopped') return null;
+  if (copy.gaveUp) return copy.gaveUp;
+  return copy.stopped?.why === 'state' ? { since: copy.stopped.since, attempts: 0, why: 'state' } : null;
+}
+
 /* Whether what the screens show of a copy given up changed with this report. */
 function noteCopySide(ctx: Ctx, machineId: string, copy: NonNullable<z.infer<typeof ReportBody>['copy']>): boolean {
   ctx.leftSlots.say(machineId, copy.left);
   noteSaving(ctx, machineId, copy.state === 'saving' ? (copy.saving ?? null) : null);
   const before = gaveUpOf(ctx, machineId);
-  noteGaveUp(ctx, machineId, copy.state === 'stopped' ? (copy.gaveUp ?? null) : null);
-  if (!(copy.state === 'stopped' && copy.gaveUp)) copyRetryTaken(ctx, machineId);
+  const detail = stoppedDetailOf(copy);
+  noteGaveUp(ctx, machineId, detail);
+  if (!detail || (detail.why === 'state' && copyRetrySent(ctx, machineId))) copyRetryTaken(ctx, machineId);
   const after = gaveUpOf(ctx, machineId);
   return before?.since !== after?.since || before?.why !== after?.why;
 }
@@ -148,6 +169,36 @@ function clearMachineSide(ctx: Ctx, machineId: string): void {
   noteSaving(ctx, machineId, null);
   noteGaveUp(ctx, machineId, null);
   copyRetryTaken(ctx, machineId);
+  clearOldDatabaseDrops(ctx, machineId);
+}
+
+function noteReportedSides(
+  ctx: Ctx,
+  machineId: string,
+  own: boolean,
+  installed: { wiped: boolean; measured: boolean },
+  replicaBytes: number | undefined,
+  oldDatabases: OldDatabase[] | undefined,
+): void {
+  if (installed.wiped) {
+    clearMachineSide(ctx, machineId);
+    return;
+  }
+  if (installed.measured && replicaBytes !== undefined) noteReplicaBytes(ctx, machineId, replicaBytes);
+  if (!own && oldDatabases !== undefined) reconcileOldDatabases(ctx, machineId, oldDatabases);
+}
+
+async function peerCopyOrder(ctx: Ctx, peer: Holder): Promise<Awaited<ReturnType<typeof copyOrder>> | null> {
+  if (peer.role !== 'data' && !peer.uploadState) return null;
+  const order = await copyOrder(ctx, peer);
+  if (order.retry) noteCopyRetrySent(ctx, peer.id);
+  return order;
+}
+
+function peerTold(ctx: Ctx, peer: Holder | null, copy: Awaited<ReturnType<typeof copyOrder>> | null) {
+  if (!peer) return {};
+  const dropOld = oldDatabasesToDrop(ctx, peer.id);
+  return { role: peer.role, copy, ...(dropOld.length ? { dropOld } : {}) };
 }
 
 /* networkId: the id the machine's keeper runs under, which the slot a new leader made for its copy is named by. */
@@ -258,7 +309,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
     const uploads = who.own ? { uploads: await uploadsOwed(), leftSlots: ctx.leftSlots.now() } : {};
     /* A machine that keeps a copy hears of its slot here, and how far the leader's database has grown; one that stopped
        keeping one, what it still owes. */
-    const told = peer ? { role: peer.role, copy: peer.role === 'data' || peer.uploadState ? await copyOrder(ctx, peer) : null } : {};
+    const told = peerTold(ctx, peer, peer ? await peerCopyOrder(ctx, peer) : null);
     return { machine: machine?.id ?? null, ...told, authorityPem: authority?.certPem ?? null, revoked, crlPem, ...(link === undefined ? {} : { link }), data, ...follow, ...doors, ...uploads };
   });
 
@@ -266,7 +317,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
      alone, which has none else: a computer someone joined said its name then. */
   app.post('/api/network/report', async (req, reply) => {
     const who = await requireKeeper(req);
-    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, ...told } = ReportBody.parse(req.body ?? {});
+    const { hostname, update, pin, copy, wiped, replicaBytes, oldDatabases, fsyncP99Ms, services, ...told } = ReportBody.parse(req.body ?? {});
     /* A keeper that just started has not timed its disk yet: the row keeps the last it said. */
     const said = { ...told, ...(fsyncP99Ms == null ? {} : { fsyncP99Ms }) };
     const machine = await machineOf(who);
@@ -313,8 +364,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
         wiped: 'uploadState' in left,
       };
     });
-    if (installed.wiped) clearMachineSide(ctx, machine.id);
-    else if (installed.measured && replicaBytes !== undefined) noteReplicaBytes(ctx, machine.id, replicaBytes);
+    noteReportedSides(ctx, machine.id, who.own, installed, replicaBytes, oldDatabases);
     if (installed.installed) void releaseHeld(ctx);
     notifySchemaChange(ctx, installed.companyId, installed.schemaChanged);
     /* The screens load the machine again when its pinned key changes. */

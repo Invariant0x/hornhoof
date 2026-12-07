@@ -824,4 +824,60 @@ describe('the keeper of a machine that keeps a copy', () => {
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
+
+  it('reports kept hornhoof_old_<stamp> databases to the server and drops one only after a human owner confirms it (#2411)', async () => {
+    controlledTime();
+    const c = await company();
+    const oldName = 'hornhoof_old_20261111t091500';
+    const dbs = new Map<string, { bytes: number; led: boolean }>([
+      ['hornhoof', { bytes: 8_388_608, led: false }],
+      [oldName, { bytes: 20_971_520, led: false }],
+    ]);
+    const sqlOf = (database: string): Sql & { close(): Promise<void> } => ({
+      query: async <R>(text: string, params: unknown[] = []): Promise<{ rows: R[] }> => {
+        if (text.includes('pg_database_size(current_database())')) return { rows: [{ size: dbs.get(database)?.bytes ?? 0 } as R] };
+        if (text.includes('SUM(pg_database_size(oid))')) {
+          const total = [...dbs.values()].reduce((sum, entry) => sum + entry.bytes, 0);
+          return { rows: [{ bytes: total } as R] };
+        }
+        if (text.includes('datname ~')) {
+          const pattern = /datname ~ '([^']+)'/.exec(text)?.[1];
+          const names = pattern ? [...dbs.keys()].filter(n => new RegExp(pattern).test(n)).sort().map(name => ({ name })) : [];
+          return { rows: names as R[] };
+        }
+        if (text.includes('FROM pg_database WHERE datname')) return { rows: (dbs.has(String(params[0])) ? [{ there: 1 }] : []) as R[] };
+        if (text.includes("to_regclass('net_local.state')")) return { rows: [{ there: Boolean(dbs.get(database)?.led) } as R] };
+        if (text.includes('FROM net_local.state')) return { rows: [{ led: Boolean(dbs.get(database)?.led) } as R] };
+        if (text.startsWith('DROP DATABASE')) {
+          const dropped = /"([^"]+)"/.exec(text)?.[1];
+          if (dropped) dbs.delete(dropped);
+          return { rows: [] };
+        }
+        return { rows: [] };
+      },
+      close: async () => undefined,
+    });
+    const f = await follower(c, { sql: sqlOf }, dir => {
+      writeFileSync(join(dir, COPY_STATE), '{"broken"');
+    });
+
+    await until(async () => {
+      const res = await c.app.inject({ url: '/api/machines', ...as(c.ceo) });
+      const card = res.json<{ machines: { id: string; oldDatabases?: { name: string }[]; data?: { copy?: { why?: string } } }[] }>().machines.find(m => m.id === f.machine);
+      return card?.oldDatabases?.[0]?.name === oldName && card.data?.copy?.why === 'state';
+    });
+
+    const dropRes = await c.app.inject({ method: 'POST', url: `/api/machines/${f.machine}/old-databases/drop`, payload: { name: oldName }, ...as(c.ceo) });
+    expect(dropRes.statusCode).toBe(202);
+
+    await rounds(4, 35);
+    await until(() => !dbs.has(oldName));
+    expect(dbs.has('hornhoof')).toBe(true);
+    await rounds(4, 35);
+    await until(async () => {
+      const res = await c.app.inject({ url: '/api/machines', ...as(c.ceo) });
+      const card = res.json<{ machines: { id: string; oldDatabases?: unknown[] }[] }>().machines.find(m => m.id === f.machine);
+      return card?.oldDatabases === undefined;
+    });
+  });
 });

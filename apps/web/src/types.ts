@@ -755,7 +755,7 @@ export type MachineAwayCard = {
 
 /* A machine whose database copy is still waiting for its schema. */
 export type CopySchemaFailureCard = { id: string; hostname: string; since: string; attempt: number };
-export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: 'failed' | 'slow' | 'late' };
+export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: 'failed' | 'slow' | 'late' | 'state' };
 /* A merge that has waited long or failed often, and keeps the journal of the database from being pruned meanwhile: what
    it brings back, since when, how often it was tried, and what its last try said. */
 export type MergeStuckCard = { id: string; label: string; since: string; tries: number; error: string | null };
@@ -943,6 +943,9 @@ export type MoveView = {
    works for. */
 export type MachineDepartment = { id: string; name: string | null; templateKey: TemplateKey | null };
 
+export type OldDatabaseWhy = 'unmarked' | 'upgraded' | 'led';
+export type OldDatabaseView = { name: string; bytes: number; createdAt: string; why: OldDatabaseWhy };
+
 export type MachineView = {
   id: string;
   hostname: string;
@@ -1006,6 +1009,9 @@ export type MachineView = {
   /* Shared physical disk budget, host/VM measures and write admission (#2374, #2375); older servers omit them. */
   disk?: MachineDiskView | null;
   diskUse?: DiskUseView | null;
+  /* Kept hornhoof_old_<stamp> databases on this machine, for the human CEO or machine owner (#2411). */
+  oldDatabases?: OldDatabaseView[];
+  canDropOldDatabases?: boolean;
   /* Its part in holding the company's data, for those who see the whole company. Older servers omit it. */
   data?: DataView | null;
 };
@@ -1024,7 +1030,7 @@ export type CopyLine =
   | { line: 'ready' | 'catching_up' }
   | { line: 'behind'; minutes: number }
   | { line: 'asleep'; since: string | null }
-  | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | null; since?: string; attempts?: number };
+  | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | 'state' | null; since?: string; attempts?: number };
 
 /* A machine's place in the order of who holds the company's data, why it holds no copy, how its copy does, when it
    stopped holding the data, for the machine the server last moved from, until when it ran the server, once its copy is
