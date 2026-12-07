@@ -1,7 +1,7 @@
 import { PROGRAM_SCREEN_MAX, type NodeMessage, type PrivateValues, type ProgramExit, type ProgramState } from '@hornhoof/protocol';
 import type { ProgramRetry } from '@hornhoof/protocol/map';
 import { redact } from '../redact.js';
-import { agyPrompt, atEmptyPrompt } from './input.js';
+import { agyPrompt, atEmptyPrompt, withoutAgyMutedPrompt } from './input.js';
 import { stripEscapes } from '../providers/process.js';
 import type { TermProgram } from './programs.js';
 
@@ -92,7 +92,7 @@ export function completionText(kind: Kind, screen: string, output = ''): string 
    turn asks for different words rather than completing its response. */
 function completedAgy(screen: string): boolean {
   if (!agyPrompt(screen)?.footer.startsWith('? for shortcuts')) return false;
-  const plain = stripEscapes(screen);
+  const plain = stripEscapes(withoutAgyMutedPrompt(screen));
   const prompt = [...plain.matchAll(/^[ \t]*>[ \t]*$/gm)].at(-1);
   if (!prompt) return false;
   const below = plain.slice(prompt.index + prompt[0].length);
