@@ -226,6 +226,58 @@ describe('submitting a candidate after merging a newer main or turn commit (#228
     expect((await f.detail()).echelons).toEqual(f.before);
   });
 
+  it('enforces first-parent, second-parent, merge-presence, and missing-commit-list rules independently', async () => {
+    const noMergeMsg = 'A repair must keep the assigned branch and original candidate base, or merge a newer main or turn commit into the candidate.';
+    const mergeMain = { sha: MERGE, parents: [HEAD, MAIN_NEW] };
+
+    /* 1. First-parent rule alone (after a valid merge): second commit descends from MAIN_NEW, not from ownAdded. */
+    const f1 = await repairOnMovedLine('development');
+    const detached = { sha: REPAIRED, parents: [MAIN_NEW] };
+    f1.edges[`${HEAD}..${REPAIRED}`] = { paths: [...MAIN_106, ...OWN_REPAIR], commits: [{ sha: MAIN_NEW, parents: [BASE] }, mergeMain, detached] };
+    f1.edges[`${MAIN_NEW}..${REPAIRED}`] = { paths: OWN_REPAIR, commits: [{ sha: HEAD, parents: [BASE] }, mergeMain, detached] };
+    await expect(submit(f1.ctx, f1.author.id, f1.task.id, {
+      summary: 'Detached first parent.', evidence: 'Checks.', review: { baseCommit: MAIN_NEW },
+    })).rejects.toMatchObject({ status: 409, message: `The repair includes unreviewed commit ${REPAIRED} outside the candidate and main.` });
+
+    /* Octopus and parentless commits are also rejected by the parent arity rule. */
+    for (const badParents of [[], [MERGE, MAIN_NEW, BASE]]) {
+      const node = { sha: REPAIRED, parents: badParents };
+      f1.edges[`${HEAD}..${REPAIRED}`] = { paths: [...MAIN_106, ...OWN_REPAIR], commits: [{ sha: MAIN_NEW, parents: [BASE] }, mergeMain, node] };
+      f1.edges[`${MAIN_NEW}..${REPAIRED}`] = { paths: OWN_REPAIR, commits: [{ sha: HEAD, parents: [BASE] }, mergeMain, node] };
+      await expect(submit(f1.ctx, f1.author.id, f1.task.id, {
+        summary: 'Bad parent count.', evidence: 'Checks.', review: { baseCommit: MAIN_NEW },
+      })).rejects.toMatchObject({ status: 409, message: `The repair includes unreviewed commit ${REPAIRED} outside the candidate and main.` });
+    }
+
+    /* 2. Second-parent rule alone: ROGUE extends HEAD (so ownAdded has it), then REPAIRED merges ROGUE as second parent. */
+    const f2 = await repairOnMovedLine('development');
+    const ownSide = { sha: ROGUE, parents: [HEAD] };
+    const mergeOwnSide = { sha: REPAIRED, parents: [MERGE, ROGUE] };
+    f2.edges[`${HEAD}..${REPAIRED}`] = { paths: [...MAIN_106, ...OWN_REPAIR], commits: [{ sha: MAIN_NEW, parents: [BASE] }, ownSide, mergeMain, mergeOwnSide] };
+    f2.edges[`${MAIN_NEW}..${REPAIRED}`] = { paths: OWN_REPAIR, commits: [{ sha: HEAD, parents: [BASE] }, ownSide, mergeMain, mergeOwnSide] };
+    await expect(submit(f2.ctx, f2.author.id, f2.task.id, {
+      summary: 'Second parent outside newBase.', evidence: 'Checks.', review: { baseCommit: MAIN_NEW },
+    })).rejects.toMatchObject({ status: 409, message: `The repair merges unreviewed commit ${ROGUE} that ${MAIN_NEW} on main does not hold.` });
+
+    /* 3. Advancing baseCommit without any merge commit (single-parent commit on HEAD) or with missing commit list fails closed. */
+    const f3 = await repairOnMovedLine('development');
+    const plain = { sha: REPAIRED, parents: [HEAD] };
+    f3.edges[`${HEAD}..${REPAIRED}`] = { paths: OWN_REPAIR, commits: [plain] };
+    f3.edges[`${MAIN_NEW}..${REPAIRED}`] = { paths: OWN_REPAIR, commits: [{ sha: HEAD, parents: [BASE] }, plain] };
+    await expect(submit(f3.ctx, f3.author.id, f3.task.id, {
+      summary: 'No merge commit.', evidence: 'Checks.', review: { baseCommit: MAIN_NEW },
+    })).rejects.toMatchObject({ status: 409, message: noMergeMsg });
+
+    const origCompare = f3.ctx.readCompare!;
+    f3.ctx.readCompare = async (repo, refs) => {
+      const res = await origCompare(repo, refs);
+      return refs.base === HEAD && refs.head === REPAIRED && res.complete ? { ...res, commits: undefined } : res;
+    };
+    await expect(submit(f3.ctx, f3.author.id, f3.task.id, {
+      summary: 'Missing commit list.', evidence: 'Checks.', review: { baseCommit: MAIN_NEW },
+    })).rejects.toMatchObject({ status: 409, message: noMergeMsg });
+  });
+
   it('still refuses out-of-scope edits relative to the new base commit', async () => {
     const f = await repairOnMovedLine('development');
     f.edges[`${MAIN_NEW}..${REPAIRED}`] = { ...f.edges[`${MAIN_NEW}..${REPAIRED}`]!, paths: [...OWN_REPAIR, 'logic/unauthorized.ts'] };
