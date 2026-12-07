@@ -458,9 +458,6 @@ describe('PeerServer', () => {
     const stand = await standUp();
     const door = await stand.open('peer');
     const session = clientOf(stand, door.port, stand.worker);
-    /* Whether the stream ended within a while: a stream the server keeps would hold a whole window of unread bytes. */
-    const closedSoon = (stream: ClientHttp2Stream) =>
-      Promise.race([closeOf(stream).then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000).unref())]);
     const asked: [string, http2.OutgoingHttpHeaders, number][] = [
       ['a path nobody serves', { ':method': 'GET', ':path': '/' }, 404],
       ["the database, which a worker may not reach", { ':method': 'CONNECT', ':authority': DB_AUTHORITY }, 403],
@@ -473,7 +470,7 @@ describe('PeerServer', () => {
       expect(await statusOf(stream), what).toBe(answered);
       /* The answer is read whole, as a peer reads it; only what the peer itself sends stays unread. */
       stream.resume();
-      expect(await closedSoon(stream), what).toBe(true);
+      await closeOf(stream);
       expect(stream.rstCode, what).toBe(http2.constants.NGHTTP2_NO_ERROR);
     }
     /* A switch's short answer, to a data machine that sends on after asking. */
@@ -484,7 +481,7 @@ describe('PeerServer', () => {
     state.write(Buffer.alloc(32 * 1024, 0x61));
     expect(await statusOf(state)).toBe(200);
     state.resume();
-    expect(await closedSoon(state)).toBe(true);
+    await closeOf(state);
     expect(state.rstCode).toBe(http2.constants.NGHTTP2_NO_ERROR);
   });
 
