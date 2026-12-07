@@ -16,8 +16,9 @@ export const MEASURE_VALID_MS = 15 * 60_000;
 /* A folder a cleaning may take from: a company's files or a part of an installation, by its name and where it is. */
 export type CleanupArea = { name: string; root: string };
 /* An object of an area, named by its path in it by the part of the node that keeps it, with what that part knows of it: a
-   verified restore point, the only copy of what it holds, the line of backups it is in, or what the file store knows of it. */
-export type CleanupEntry = { area: string; path: string; kind: CleanupKind; owner: string; restorePoint?: boolean; onlyCopy?: boolean; series?: string; stored?: StoredCopy };
+   verified restore point, the only copy of what it holds, the line of backups it is in, or what the file store knows of it.
+   seenSince: when the node first saw it, from which on its term counts at the earliest, whatever its files say (#2393). */
+export type CleanupEntry = { area: string; path: string; kind: CleanupKind; owner: string; restorePoint?: boolean; onlyCopy?: boolean; series?: string; stored?: StoredCopy; seenSince?: number };
 /* What runs on the machine now. holders: the files processes hold open and the folders they work in, null where they
    cannot be read: by default as /proc shows them, which only root reads whole; activeJobs: the folders jobs work in;
    unpublished: why a temporary copy holds work that is on no remote; uids: the users whose files may go, by default the
@@ -305,7 +306,8 @@ async function lookAtOne(entry: CleanupEntry, look: Look): Promise<Seen | null> 
   const found = await walk(at.real).catch(() => null);
   if (!found) return kept(entry, 'unreadable');
   const guards = await guardsOf(at, entry, found, look);
-  const object = { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt: found.changedAt, blocks: blocksOf(found), guards, fingerprint: found.fingerprint, ...known(entry) };
+  const changedAt = Math.max(found.changedAt, entry.seenSince ?? 0);
+  const object = { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt, blocks: blocksOf(found), guards, fingerprint: found.fingerprint, ...known(entry) };
   return { object, real: at.real, root: found.root };
 }
 
