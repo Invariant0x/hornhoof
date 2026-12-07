@@ -5,7 +5,8 @@
 #   updater.sh --once       handle the waiting request, if any, then exit
 #   updater.sh --take-over  put this build's updater in the place of an older one that runs an update, then exit
 #   updater.sh nodes <server> <image> <host> [--once]   move that server's nodes on this computer to the server's build
-#   updater.sh start-nodes <server> <image> <host>      start the one updater of that server's nodes here, on <image>
+#   updater.sh start-nodes <server> <image> <host> [<folder>]   start the one updater of that server's nodes here, on <image>;
+#                                                       with the folder install.sh keeps to measure the computer's disk through
 #
 # What it does lies in parts of its own, in lib next to this file; the updater's image keeps them beside the statements
 # of a restore:
@@ -80,7 +81,7 @@ PARTS="$(dirname "${BASH_SOURCE[0]}")/lib"
 case "${1:-}" in
   nodes) nodes_mode "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
   start-nodes)
-    start_nodes "${2:-}" "${3:-}" "${4:-}"
+    start_nodes "${2:-}" "${3:-}" "${4:-}" "${5:-}"
     exit 0
     ;;
 esac

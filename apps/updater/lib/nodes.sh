@@ -226,6 +226,9 @@ NODES_EVERY=300
 NODES_BACKOFF=900
 NODES_UNREACHED=60
 SAID=''
+# The folder of the computer this updater measures its disk through, which start_nodes mounts read-only at the same path
+# (#2413): the empty one install.sh keeps for it. None on an updater an install from before started.
+NODES_HOST_DIR="${HORNHOOF_HOST_DIR:-}"
 
 # Each thing once until something else is said, so a look every few minutes keeps the log short.
 tell() {
@@ -245,6 +248,21 @@ plain_host() {
   [ -n "$1" ] || return 0
   case "$1" in *[!0-9a-f]*) return 1 ;; esac
   [ "${#1}" -eq 64 ]
+}
+
+# A folder install.sh keeps to measure the computer's disk through: an absolute path of plain characters with no . or .. in
+# it that ends in /host-disk, so nothing above it is mounted, and no word of a mount's options gets in.
+plain_host_folder() {
+  case "$1" in /?*/host-disk) ;; *) return 1 ;; esac
+  case "$1/" in *[!A-Za-z0-9._/-]* | */./* | */../* | *//*) return 1 ;; esac
+  [ "${#1}" -le 200 ]
+}
+
+# The computer's disk, measured into the shared volume for the nodes here through the folder this updater mounts, when it
+# has one.
+nodes_host_measure() {
+  [ -n "$NODES_HOST_DIR" ] && plain_host_folder "$NODES_HOST_DIR" || return 0
+  disk_host_measure "$NODES_HOST_DIR" || printf "Could not measure the computer's disk.\n"
 }
 
 # served <name> <file>: what the installer a server serves says in that line of its own, read as data.
@@ -313,7 +331,8 @@ nodes_look() {
   fi
   if [ "$updater" != "$2" ]; then
     tell "Moving to $updater, the updater of the build $1 runs. That one moves the nodes."
-    docker run -d --rm --name "$(updater_name "$1")-move" -v /var/run/docker.sock:/var/run/docker.sock "$updater" start-nodes "$1" "$updater" "$3" > /dev/null || {
+    docker run -d --rm --name "$(updater_name "$1")-move" -v /var/run/docker.sock:/var/run/docker.sock "$updater" start-nodes "$1" "$updater" "$3" \
+      ${NODES_HOST_DIR:+"$NODES_HOST_DIR"} > /dev/null || {
       tell "Could not start $updater, so the nodes here stay as they are for now."
       return 1
     }
@@ -333,8 +352,9 @@ nodes_look() {
   [ -z "$failed" ]
 }
 
-# nodes_mode <server> <image> <host> [--once]: a look at the nodes every few minutes, a short wait after one that could not
-# reach the server, and a longer one after one that failed otherwise.
+# nodes_mode <server> <image> <host> [--once]: a measure of the computer's disk and a look at the nodes every few minutes, a
+# short wait after a look that could not reach the server, and a longer one after one that failed otherwise. The measure
+# comes first, so a move of this updater to another never ends it halfway.
 nodes_mode() {
   local code
   if ! plain_server "$1" || ! by_digest "$UPDATER_IMAGE" "$2" || ! plain_host "$3"; then
@@ -343,6 +363,7 @@ nodes_mode() {
   fi
   trap '[ -z "${DISK_PRIVATE_DIR:-}" ] || rm -rf -- "${DISK_PRIVATE_DIR:?}" 2> /dev/null || true' EXIT
   while true; do
+    nodes_host_measure
     WORK=$(mktemp -d)
     code=0
     nodes_look "$1" "$2" "$3" || code=$?
@@ -357,15 +378,19 @@ nodes_mode() {
   done
 }
 
-# start_nodes <server> <image> <host>: the one updater of that server's nodes on this computer runs <image>, under a name that
-# comes from the server's address, so Docker never lets a second one start. One that runs that image already stays; the others
-# go once the image is here. It starts again with Docker.
+# start_nodes <server> <image> <host> [<folder>]: the one updater of that server's nodes on this computer runs <image>, under a
+# name that comes from the server's address, so Docker never lets a second one start. One that runs that image already stays;
+# the others go once the image is here. It starts again with Docker. With the folder install.sh keeps, it mounts that folder
+# read-only at its own path and the shared volume hornhoof-disk, which every node here mounts, and measures the computer's
+# disk through it (#2413). The updaters released from v0.44.0 give no folder, and theirs starts as before.
 start_nodes() {
   local name old
-  if ! plain_server "$1" || ! by_digest "$UPDATER_IMAGE" "$2" || ! plain_host "$3"; then
-    printf 'Usage: updater.sh start-nodes <server address> <updater image by digest> <host hash>\n' >&2
+  local -a measure=()
+  if ! plain_server "$1" || ! by_digest "$UPDATER_IMAGE" "$2" || ! plain_host "$3" || { [ -n "${4:-}" ] && ! plain_host_folder "$4"; }; then
+    printf 'Usage: updater.sh start-nodes <server address> <updater image by digest> <host hash> [<folder ending in /host-disk>]\n' >&2
     return 2
   fi
+  [ -z "${4:-}" ] || measure=(--mount "type=bind,source=$4,target=$4,readonly" -v hornhoof-disk:/disk -e "HORNHOOF_HOST_DIR=$4")
   name=$(updater_name "$1")
   [ "$(docker inspect --format '{{if .State.Running}}{{.Config.Image}}{{end}}' "$name" 2> /dev/null || true)" != "$2" ] || return 0
   docker image inspect "$2" > /dev/null 2>&1 || docker pull "$2" > /dev/null || return 1
@@ -373,5 +398,5 @@ start_nodes() {
     docker rm -f "$old" > /dev/null 2>&1 || true
   done
   docker run -d --name "$name" --label hornhoof.updater=nodes --label "hornhoof.server=$1" --restart unless-stopped \
-    -v /var/run/docker.sock:/var/run/docker.sock "$2" nodes "$1" "$2" "$3" > /dev/null
+    -v /var/run/docker.sock:/var/run/docker.sock ${measure[@]+"${measure[@]}"} "$2" nodes "$1" "$2" "$3" > /dev/null
 }

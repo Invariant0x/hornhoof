@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -251,6 +251,94 @@ describe('updater start-nodes', () => {
     const r = await updater(['start-nodes', SERVER, image, HOST], { STUB_NODES_UPDATERS: 'old-1' });
     expect(r.code).not.toBe(0);
     expect(r.calls.filter(c => c.startsWith('docker rm') || c.startsWith('docker run'))).toEqual([]);
+  });
+});
+
+describe('updater of a server\'s nodes and the computer\'s own disk, on a machine with no server (#2413)', () => {
+  const name = `hornhoof-updater-${createHash('sha256').update(SERVER).digest('hex').slice(0, 12)}`;
+  /* A path install.sh could give: the empty folder it keeps for the measure, synthetic, as the stub Docker mounts nothing. */
+  const FOLDER = '/home/user/.hornhoof/host-disk';
+  const FIRST = `docker run -d --name ${name} --label hornhoof.updater=nodes --label hornhoof.server=${SERVER} --restart unless-stopped -v /var/run/docker.sock:/var/run/docker.sock`;
+  const runs = (calls: string[]) => calls.filter(c => c.startsWith('docker run -d --name'));
+  /* A machine with plan nodes and no server: the folder install.sh keeps for the measure, and the shared volume hornhoof-disk
+     every node of the machine mounts at /disk. Its df is the real one, of this machine's disk. */
+  const machine = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-nodes-host-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const folder = join(dir, 'host-disk');
+    const shared = join(dir, 'disk');
+    mkdirSync(folder);
+    mkdirSync(shared);
+    return { folder, shared, env: { HORNHOOF_HOST_DIR: folder, HORNHOOF_DISK_DIR: shared, HORNHOOF_HOST_DISK_EVERY: '0' } };
+  };
+  const current = { STUB_PLAN_NODES: `${KIMI}=${PLAN_C}=${NEW_NODE}` };
+
+  it('measures the disk through the folder on each look and writes it into the shared volume, in the form a node takes for measured', async () => {
+    const m = machine();
+    const r = await look({ ...current, ...m.env });
+    expect(r.code).toBe(0);
+    /* A node reads this file as measured (apps/node/src/disk/host.ts, apps/node/test/disk-host.test.ts): a time, and whole
+       bytes with a total above nothing. */
+    const said = JSON.parse(readFileSync(join(m.shared, 'host-disk.json'), 'utf8')) as Record<string, unknown>;
+    expect(said).toEqual({ at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/), total: expect.any(Number), free: expect.any(Number) });
+    expect(Number.isSafeInteger(said.total) && (said.total as number) > 0).toBe(true);
+    expect(Number.isSafeInteger(said.free) && (said.free as number) >= 0).toBe(true);
+    expect(readdirSync(m.shared)).toEqual(['host-disk.json']);
+    expect(readdirSync(m.folder)).toEqual([]);
+  });
+
+  it('measures nothing on an install from before, started with no folder, whose nodes stay unavailable and are told to run install.sh again, and leaves another updater\'s measure as it is', async () => {
+    const empty = machine();
+    expect((await look({ ...current, HORNHOOF_DISK_DIR: empty.shared, HORNHOOF_HOST_DISK_EVERY: '0' })).code).toBe(0);
+    expect(readdirSync(empty.shared)).toEqual([]);
+    const other = machine();
+    const measure = JSON.stringify({ at: '2026-12-07T08:00:00Z', total: 500_000_000_000, free: 100_000_000_000 });
+    writeFileSync(join(other.shared, 'host-disk.json'), measure);
+    for (const folder of [`${other.folder}/..`, `${other.folder}/../host-disk`, `${other.folder},readonly=false`]) {
+      expect((await look({ ...current, ...other.env, HORNHOOF_HOST_DIR: folder })).code).toBe(0);
+    }
+    expect((await look({ ...current, HORNHOOF_DISK_DIR: other.shared, HORNHOOF_HOST_DISK_EVERY: '0' })).code).toBe(0);
+    expect(readFileSync(join(other.shared, 'host-disk.json'), 'utf8')).toBe(measure);
+    expect(readdirSync(other.shared)).toEqual(['host-disk.json']);
+  });
+
+  it('moves itself to the server\'s updater with the folder, so that one measures the disk too', async () => {
+    const m = machine();
+    const r = await look(m.env, { updater: NEXT });
+    expect(r.code).toBe(0);
+    expect(moves(r.calls)).toEqual([`docker run -d --rm --name ${name}-move -v /var/run/docker.sock:/var/run/docker.sock ${NEXT} start-nodes ${SERVER} ${NEXT} ${HOST} ${m.folder}`]);
+  });
+
+  it('starts with the folder read-only at its own path and the shared volume, so the updater and the nodes share one book', async () => {
+    const r = await updater(['start-nodes', SERVER, NEXT, HOST, FOLDER], { STUB_NODES_UPDATERS: 'old-1', STUB_NODES_UPDATER_IMAGE: SELF });
+    expect(r.code).toBe(0);
+    expect(runs(r.calls)).toEqual([`${FIRST} --mount type=bind,source=${FOLDER},target=${FOLDER},readonly -v hornhoof-disk:/disk -e HORNHOOF_HOST_DIR=${FOLDER} ${NEXT} nodes ${SERVER} ${NEXT} ${HOST}`]);
+  });
+
+  it.each([
+    '/',
+    '/home/user/.hornhoof',
+    'home/user/.hornhoof/host-disk',
+    '/home/user/.hornhoof/host-disk/',
+    '/home/user/.hornhoof/../host-disk',
+    '/home/user/./host-disk',
+    '/home//host-disk',
+    '/home/user files/host-disk',
+    '/tmp/host-disk,target=/etc/host-disk',
+    `/${'a'.repeat(200)}/host-disk`,
+  ])('starts nothing with a folder that is not one install.sh keeps for the measure: %s', async folder => {
+    const r = await updater(['start-nodes', SERVER, NEXT, HOST, folder], { STUB_NODES_UPDATERS: 'old-1' });
+    expect(r.code).not.toBe(0);
+    expect(r.calls.filter(c => c.startsWith('docker rm') || c.startsWith('docker run'))).toEqual([]);
+  });
+
+  /* The updaters released from v0.44.0 start the next one with three words, and a nodes updater they started gives three. */
+  it('starts as the updaters released from v0.44.0 start it, given no folder: no mount of the computer and no volume', async () => {
+    const r = await updater(['start-nodes', SERVER, NEXT, HOST], { STUB_NODES_UPDATERS: 'old-1', STUB_NODES_UPDATER_IMAGE: SELF });
+    expect(r.code).toBe(0);
+    expect(runs(r.calls)).toEqual([`${FIRST} ${NEXT} nodes ${SERVER} ${NEXT} ${HOST}`]);
+    const moved = await look({}, { updater: NEXT });
+    expect(moves(moved.calls)).toEqual([`docker run -d --rm --name ${name}-move -v /var/run/docker.sock:/var/run/docker.sock ${NEXT} start-nodes ${SERVER} ${NEXT} ${HOST}`]);
   });
 });
 

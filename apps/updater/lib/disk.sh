@@ -216,9 +216,10 @@ disk_space_of() {
 # path, written for the nodes of every installation on the machine into the shared volume hornhoof-disk (#2374). On a Mac
 # the folder lies on the Mac's own disk, outside Docker's virtual machine, which may still have room when the Mac has none.
 # Nothing is written into the folder, and nothing at all where no shared volume is mounted. At most once per
-# HORNHOOF_HOST_DISK_EVERY seconds (default 5 minutes), as a measure counts for 15.
+# HORNHOOF_HOST_DISK_EVERY seconds (default 5 minutes), as a measure counts for 15. The updater of a server's nodes on a
+# machine with no server names the folder it measures through (#2413).
 disk_host_measure() {
-  local dir=${HORNHOOF_DISK_DIR:-/disk} folder=${SERVER_DIR:-/srv/hornhoof} every now stamp tmp total='' free=''
+  local dir=${HORNHOOF_DISK_DIR:-/disk} folder=${1:-${SERVER_DIR:-/srv/hornhoof}} every now stamp tmp total='' free=''
   [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
   every=$(disk_setting "${HORNHOOF_HOST_DISK_EVERY:-}" 3600 300)
   now=$(date +%s)

@@ -1565,23 +1565,78 @@ nodes_updaters() {
   esac
 }
 
+# The folder the updater of these nodes measures the computer's disk through (#2413): an empty one in this script's own, which
+# it mounts read-only at the same path, so it sees nothing of the computer but the free space of the disk that folder is on.
+# An absolute path of plain characters with no . or .. in it, or none.
+host_disk_folder() {
+  local folder="$STATE_DIR/host-disk"
+  [[ "$folder" =~ ^/[A-Za-z0-9._/-]{1,190}$ ]] || return 1
+  case "$folder/" in */./* | */../* | *//*) return 1 ;; esac
+  mkdir -p "$folder" 2> /dev/null && [ -d "$folder" ] && [ ! -L "$folder" ] || return 1
+  printf '%s\n' "$folder"
+}
+
+# updater_measures <id>: whether that updater of the nodes measures the computer's disk, through a folder it mounts read-only.
+# One Docker says nothing of counts as one that does, so this script leaves it as it is.
+updater_measures() {
+  local mounts
+  mounts=$("${DOCKER[@]}" inspect --format '{{range .Mounts}}{{if and (eq .Type "bind") (not .RW)}}{{println .Destination}}{{end}}{{end}}' "$1" 2> /dev/null) || return 0
+  printf '%s\n' "$mounts" | grep -q '/host-disk$'
+}
+
+# updater_idle <id>: whether docker top shows no installer in that updater, which runs one while it replaces a node. A docker
+# top that fails or shows no table counts as one that runs.
+updater_idle() {
+  "${DOCKER[@]}" top "$1" 2> /dev/null | awk 'NR == 1 { table = ($NF == "CMD" || $NF == "COMMAND") } NR > 1 { rows++ } NR > 1 && /install\.sh/ { busy = 1 } END { exit !(table && rows && !busy) }'
+}
+
+# stop_old_updater <ids>: the one updater of these nodes from before it measured the computer's disk stops, so the one this
+# script starts in its place measures it. Only while no installer runs in it, as docker top shows right before the stop, which
+# waits for it as Docker stops a container; the nodes go on. One that measures, or more than one, stays.
+stop_old_updater() {
+  [ "$#" -eq 1 ] && ! updater_measures "$1" || return 1
+  if updater_idle "$1" && "${DOCKER[@]}" stop -t 30 "$1" > /dev/null 2>&1; then return 0; fi
+  say "The updater of these nodes may be moving a node to a new build now, so it goes on as it is and does not measure this computer's disk yet: run this command again later."
+  return 1
+}
+
 # One updater for each server's nodes on this computer, on the updater image of the server's build by its digest, with Docker's
-# socket: it moves them to the server's build as their work ends, and itself to the server's updater. One that runs stays, so
-# it is never stopped while it replaces a node. The server's own computer needs none, as the server knows it or runs on
-# localhost: the updater next to the server moves its nodes.
+# socket: it moves them to the server's build as their work ends, and itself to the server's updater, and measures the
+# computer's disk for them through host_disk_folder. One that runs stays, so it is never stopped while it replaces a node,
+# unless it runs from before it measured the disk and no installer runs in it. The server's own computer needs none, as the
+# server knows it or runs on localhost: the updater next to the server moves its nodes.
 nodes_updater() {
-  local host
+  local host folder running
   [ -n "$UPDATER_BUILD" ] && [ -z "$LOCAL_SERVER" ] || return 0
   host=$(host_id)
   [ -z "$SERVER_HOST_ID" ] || [ "$SERVER_HOST_ID" != "$host" ] || return 0
-  [ -z "$(nodes_updaters -q)" ] || return 0
+  running=$(nodes_updaters -q)
   if ! [[ "$UPDATER_BUILD" =~ ^ghcr\.io/invariant0x/hornhoof-updater@sha256:[0-9a-f]{64}$ ]]; then
-    say "This Hornhoof cannot name its updater image by its digest yet, so these nodes move to a new build only when you run this command again."
+    [ -n "$running" ] || say "This Hornhoof cannot name its updater image by its digest yet, so these nodes move to a new build only when you run this command again."
     return 0
   fi
+  folder=$(host_disk_folder || true)
+  if [ -n "$running" ]; then
+    # shellcheck disable=SC2086 # one id a word
+    [ -n "$folder" ] && stop_old_updater $running || return 0
+  fi
   say "Starting the updater of these nodes. When this Hornhoof moves to another build, it moves them too, each once its work ends."
-  "${DOCKER[@]}" run --rm -v /var/run/docker.sock:/var/run/docker.sock "$UPDATER_BUILD" start-nodes "$SERVER" "$UPDATER_BUILD" "$host" > /dev/null ||
-    say "Could not start the updater of these nodes, so they move to a new build of Hornhoof only when you run this command again."
+  start_nodes_updater "$host" ${folder:+"$folder"} && return 0
+  # A Docker that cannot give a container the folder, as one installed as a snap gives none of a hidden folder in the home
+  # folder, starts it as before, with no measure of the disk.
+  if [ -n "$folder" ] && start_nodes_updater "$host"; then
+    say "Docker could not give the updater of these nodes the folder $folder, so it does not measure this computer's disk for them."
+    return 0
+  fi
+  say "Could not start the updater of these nodes, so they move to a new build of Hornhoof only when you run this command again."
+  # shellcheck disable=SC2086 # one id a word
+  [ -z "$running" ] || "${DOCKER[@]}" start $running > /dev/null 2>&1 || true
+}
+
+# start_nodes_updater <host> [<folder>]: the updater of the server's build starts the one updater of these nodes, in a helper
+# container that ends once it has.
+start_nodes_updater() {
+  "${DOCKER[@]}" run --rm -v /var/run/docker.sock:/var/run/docker.sock "$UPDATER_BUILD" start-nodes "$SERVER" "$UPDATER_BUILD" "$@" > /dev/null
 }
 
 drop_nodes_updater() {

@@ -417,6 +417,17 @@ case "$1" in
     [ -n "$(container_line "$target")" ] || exit 1
     rm -f "$STUB_STATE/stopped-$target"
     touch "$STUB_STATE/started-$target" ;;
+  # STUB_NODES_UPDATER_TOP: what docker top shows in the updater of the server's nodes: "idle", "installer" while an installer
+  # replaces a node in it, "fail" where Docker does not answer and "garbled" for an answer that is no table; nothing without it.
+  top)
+    case "${STUB_NODES_UPDATER_TOP:-}" in
+      idle | installer)
+        printf 'UID PID PPID C STIME TTY TIME CMD\n'
+        printf 'root 4012 3990 0 08:00 ? 00:00:00 bash /usr/local/bin/hornhoof-updater nodes\n'
+        [ "$STUB_NODES_UPDATER_TOP" = idle ] || printf 'root 4377 4012 0 08:05 ? 00:00:01 bash /tmp/tmp.Xb3kQe/install.sh\n' ;;
+      fail) echo 'Error response from daemon: a fault of the fixture' >&2; exit 1 ;;
+      garbled) echo 'the daemon is busy' ;;
+    esac ;;
   # The built-in node's container stops.
   stop)
     if [ -n "${STUB_RUNNING_SERVICES:-}" ] && [ "${!#}" = nodecid ]; then not_running node; fi
@@ -481,6 +492,13 @@ case "$1" in
             exit 0 ;;
         esac
         printf '%b' "${STUB_NODE_ENV:-}"
+        exit 0 ;;
+    esac
+    # STUB_NODES_UPDATER_MOUNTS: the folders the updater of the server's nodes mounts read-only, one a line.
+    case "${3:-}" in
+      *.Mounts*)
+        [ "${!#}" = "${STUB_NODES_UPDATER:-}" ] || exit 1
+        [ -z "${STUB_NODES_UPDATER_MOUNTS:-}" ] || printf '%s\n' "$STUB_NODES_UPDATER_MOUNTS"
         exit 0 ;;
     esac
     # STUB_EXTRA_HOSTS words are "name=host:address", one --add-host a container was started with, one line each.
@@ -647,6 +665,8 @@ case "$1" in
     fi ;;
   run)
     case "${2:-}" in -d) node_starts "$@" ;; esac
+    # STUB_HOST_DISK_MOUNT=fail: Docker cannot give the updater of the nodes the folder it measures the computer's disk through.
+    case " $* " in *' start-nodes '*'/host-disk ') [ "${STUB_HOST_DISK_MOUNT:-}" != fail ] || exit 1 ;; esac
     # STUB_WAIT_UPDATE is what the node's wait-update ends with. STUB_WAIT_BUSY names a node whose work ends late: its
     # wait-update ends free once another node was started meanwhile. Asked by the installer's own shell, which waits for it
     # alone and so never gets to another node, it ends unfree at once. Asked from a shell the installer started for this

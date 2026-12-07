@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,9 @@ const HOST = createHash('sha256').update(`hornhoof-host:${MACHINE}`).digest('hex
 const ELSEWHERE = 'f'.repeat(64);
 const CLAUDE = 'hornhoof-claude-1c07dac4';
 const CODEX = 'hornhoof-codex-9f1e2d3c';
-const START = `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${UPDATER} start-nodes ${SERVER} ${UPDATER} ${HOST}`;
+/* The updater of the nodes starts with the empty folder this script keeps in its own for it to measure the computer's disk
+   through (#2413). */
+const START = (home: string) => `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${UPDATER} start-nodes ${SERVER} ${UPDATER} ${HOST} ${join(home, 'host-disk')}`;
 
 /* install.sh as a server serves it: the node and updater images of its build, and its own computer. */
 function served(hostId = ELSEWHERE, updater = UPDATER): string {
@@ -37,20 +39,32 @@ function machine(): string {
 const starts = (calls: string[]) => calls.filter(c => c.includes(' start-nodes '));
 
 describe('install.sh and the updater of the nodes on a computer that is not the server\'s', () => {
-  it('starts it after a join, with the Docker socket, on the updater image of the server\'s build', () => {
-    const r = install({ script: served(), env: { HORNHOOF_HOME: machine() } });
+  it('starts it after a join, with the Docker socket, on the updater image of the server\'s build, and the empty folder it measures the disk through', () => {
+    const home = machine();
+    const r = install({ script: served(), env: { HORNHOOF_HOME: home } });
     expect(r.code).toBe(0);
-    expect(starts(r.calls)).toEqual([START]);
+    expect(starts(r.calls)).toEqual([START(home)]);
+    expect(statSync(join(home, 'host-disk')).isDirectory()).toBe(true);
+    expect(readdirSync(join(home, 'host-disk'))).toEqual([]);
     const nodes = r.calls.map((c, i) => (c.startsWith('docker run -d') ? i : -1)).filter(i => i >= 0);
     expect(nodes).toHaveLength(2);
-    expect(r.calls.indexOf(START)).toBeGreaterThan(Math.max(...nodes));
+    expect(r.calls.indexOf(START(home))).toBeGreaterThan(Math.max(...nodes));
     expect(r.out).toContain('Starting the updater of these nodes');
   });
 
-  it('starts it when the install line updates the nodes on this machine', () => {
-    const r = install({ script: served(), args: [], env: { HORNHOOF_HOME: machine(), STUB_CONTAINERS: `${CLAUDE}=${SERVER}` } });
+  it('starts it as before, with no measure of the disk, where Docker cannot give it the folder', () => {
+    const home = machine();
+    const r = install({ script: served(), env: { HORNHOOF_HOME: home, STUB_HOST_DISK_MOUNT: 'fail' } });
     expect(r.code).toBe(0);
-    expect(starts(r.calls)).toEqual([START]);
+    expect(starts(r.calls)).toEqual([START(home), `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${UPDATER} start-nodes ${SERVER} ${UPDATER} ${HOST}`]);
+    expect(r.out).toContain(`Docker could not give the updater of these nodes the folder ${join(home, 'host-disk')}`);
+  });
+
+  it('starts it when the install line updates the nodes on this machine', () => {
+    const home = machine();
+    const r = install({ script: served(), args: [], env: { HORNHOOF_HOME: home, STUB_CONTAINERS: `${CLAUDE}=${SERVER}` } });
+    expect(r.code).toBe(0);
+    expect(starts(r.calls)).toEqual([START(home)]);
   });
 
   it('keeps the one that runs, so there is one for each server and it is never stopped in the middle of a node', () => {
@@ -99,6 +113,55 @@ describe('install.sh and the updater of the nodes on a computer that is not the 
     const r = install({ script: served(), args: ['--uninstall'], env: { STUB_NODES_UPDATER: 'updater-cid' } });
     expect(r.code).toBe(0);
     expect(r.calls).toContain('docker rm -f updater-cid');
+  });
+});
+
+describe('install.sh and an updater of the nodes from before it measured the computer\'s disk (#2413)', () => {
+  /* Hornhoof's install line on this machine after a join, with the updater of the server's nodes running: as docker top shows
+     it, as Docker says what it mounts read-only, and with the folder of this script, which holds the machine's key. */
+  const again = (env: Record<string, string>, home = machine()) => ({ home, ...install({ script: served(), env: { HORNHOOF_HOME: home, STUB_NODES_UPDATER: 'updater-cid', ...env } }) });
+  const STOP = 'docker stop -t 30 updater-cid';
+  /* What a run did to containers other than the updater: the nodes it starts, and nothing it stops, removes or starts again. */
+  const others = (calls: string[]) => calls.filter(c => /^docker (stop|rm|kill|restart|start|rename|update|run -d)\b/.test(c) && !c.includes('updater-cid'));
+  const LATER = 'run this command again later';
+
+  it('replaces it while no installer runs in it, right after docker top shows that, with a stop that waits for it, and the nodes go on', () => {
+    const kept = again({});
+    const r = again({ STUB_NODES_UPDATER_TOP: 'idle' });
+    expect(r.code).toBe(0);
+    const top = r.calls.indexOf('docker top updater-cid');
+    expect(top).toBeGreaterThan(0);
+    expect(r.calls[top + 1]).toBe(STOP);
+    expect(r.calls.filter(c => c.includes('updater-cid') && /^docker (stop|rm|kill|restart|start)\b/.test(c))).toEqual([STOP]);
+    expect(starts(r.calls)).toEqual([START(r.home)]);
+    expect(r.calls.indexOf(START(r.home))).toBeGreaterThan(top + 1);
+    expect(others(r.calls)).toEqual(others(kept.calls));
+    expect(others(r.calls).filter(c => c.startsWith('docker run -d'))).toHaveLength(2);
+  });
+
+  it.each([
+    ['an installer runs in it', 'installer'],
+    ['docker top does not answer', 'fail'],
+    ['docker top says what this script cannot read', 'garbled'],
+  ])('leaves it as it is while %s, and says to run this command again later', (_, top) => {
+    const r = again({ STUB_NODES_UPDATER_TOP: top });
+    expect(r.code).toBe(0);
+    expect(r.calls).toContain('docker top updater-cid');
+    expect(r.calls.filter(c => c.includes('updater-cid') && /^docker (stop|rm|kill|restart|start)\b/.test(c))).toEqual([]);
+    expect(starts(r.calls)).toEqual([]);
+    expect(r.out).toContain(LATER);
+  });
+
+  it('leaves one that measures the disk already, through a folder it mounts read-only, and replaces only one that does not', () => {
+    const home = machine();
+    const kept = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: join(home, 'host-disk') }, home);
+    expect(kept.code).toBe(0);
+    expect(kept.calls.some(c => c.startsWith('docker top') || c.startsWith('docker stop'))).toBe(false);
+    expect(starts(kept.calls)).toEqual([]);
+    expect(kept.out).not.toContain(LATER);
+    const replaced = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: '/etc/hornhoof' });
+    expect(replaced.calls).toContain(STOP);
+    expect(starts(replaced.calls)).toEqual([START(replaced.home)]);
   });
 });
 
