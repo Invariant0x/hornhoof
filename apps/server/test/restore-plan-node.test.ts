@@ -1,7 +1,8 @@
 import { eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { agents, departments, machines, nodeCodes, nodes } from '../src/db/schema.js';
+import { orchestratorHeaders } from '../src/auth/internal.js';
+import { agents, departments, machines, nodeCodes, nodes, people } from '../src/db/schema.js';
 import { hashToken } from '../src/crypto/tokens.js';
 import { departmentsOfMachines } from '../src/modules/departments/machines.js';
 import { identify } from '../src/modules/nodes/socket.js';
@@ -46,9 +47,15 @@ async function lostOnBeta() {
     (await db.insert(agents).values({ companyId: company!.companyId, name, kind: 'worker', roleKey: 'DEV-BE', departmentId: dev!.id, subscriptionId: planId, nodeId, model: '' }).returning())[0]!;
   const ana = await hire('Ana', working.nodeId);
   const ben = await hire('Ben', lost.nodeId);
-  const restore = (token = ceo, machineId = beta.machine.id, plan = planId) => app.inject({ method: 'POST', url: `/api/machines/${machineId}/plans/${plan}/restore`, ...as(token) });
+  /* The orchestrator and a head of the company, each acting for the CEO. */
+  const [owner] = await db.select({ id: people.id }).from(people).where(eq(people.isOwner, true));
+  const [orchestrator] = await db.select({ id: agents.id }).from(agents).where(eq(agents.kind, 'orchestrator'));
+  const [head] = await db.insert(agents).values({ companyId: company!.companyId, departmentId: dev!.id, kind: 'head', name: 'Dev head', model: '' }).returning();
+  const forCeo = (agentId: string) => ({ headers: orchestratorHeaders(owner!.id, agentId) });
+  const restore = (who: object = as(ceo), machineId = beta.machine.id, plan = planId) => app.inject({ method: 'POST', url: `/api/machines/${machineId}/plans/${plan}/restore`, ...who });
   const codes = () => db.select().from(nodeCodes).where(isNull(nodeCodes.usedAt));
-  return { app, db, url, ceo, planId, alpha, working, socket, beta, lost, dev: dev!, ana, ben, row, restore, codes, companyId: company!.companyId };
+  return { app, db, url, ceo, planId, alpha, working, socket, beta, lost, dev: dev!, ana, ben, row, restore, codes, companyId: company!.companyId,
+    orchestrator: forCeo(orchestrator!.id), head: forCeo(head!.id) };
 }
 
 describe('the owner installs a lost node of a personal plan again on one machine (#2403)', () => {
@@ -77,16 +84,18 @@ describe('the owner installs a lost node of a personal plan again on one machine
     expect(ticksBefore).toEqual([c.dev.id]);
   });
 
-  it('refuses another person, a plan that is not on the machine and a connected node, and changes nothing then', async () => {
+  it('refuses another person, a head acting for the owner, a plan that is not on the machine and a connected node, and changes nothing then', async () => {
     const c = await lostOnBeta();
     const oleg = await invitePerson(c.app, c.ceo, { name: 'Oleg', email: 'oleg@example.com', access: { whole: true } });
     const other = (await c.app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['claude'] }, ...as(c.ceo) })).json().subscriptions[0].id as string;
     const before = { lost: await c.row(c.lost.nodeId), working: await c.row(c.working.nodeId), codes: (await c.codes()).length };
     const refusals = [
-      [await c.restore(oleg), 403, 'not_owner'],
-      [await c.restore(c.ceo, c.beta.machine.id, other), 404, 'node_unknown'],
-      [await c.restore(c.ceo, c.alpha.machine.id), 409, 'node_connected'],
-      [await c.restore(c.ceo, '00000000-0000-4000-8000-000000002403'), 404, 'machine_unknown'],
+      [await c.restore(as(oleg)), 403, 'not_owner'],
+      /* A head never gets a command with a code: it would reach the head's own conversation. */
+      [await c.restore(c.head), 403, 'not_owner'],
+      [await c.restore(as(c.ceo), c.beta.machine.id, other), 404, 'node_unknown'],
+      [await c.restore(as(c.ceo), c.alpha.machine.id), 409, 'node_connected'],
+      [await c.restore(as(c.ceo), '00000000-0000-4000-8000-000000002403'), 404, 'machine_unknown'],
     ] as const;
     for (const [res, status, reason] of refusals) expect([res.statusCode, res.json().error.reason]).toEqual([status, reason]);
     expect(await c.row(c.lost.nodeId)).toEqual(before.lost);
@@ -99,8 +108,10 @@ describe('the owner installs a lost node of a personal plan again on one machine
   it('gives a new command at each press and ends the one before, after an expired command and after an install that never connected', async () => {
     const c = await lostOnBeta();
     const first = (await c.restore()).json();
-    const second = await c.restore();
+    /* The orchestrator acting for the owner gets the command as with every install command, to give it to the owner. */
+    const second = await c.restore(c.orchestrator);
     expect(second.statusCode).toBe(201);
+    expect(second.json().command).toContain('--join ');
     expect((await join(c.app, first.command, BETA)).json().error.reason).toBe('code_used');
     /* The install from the newest command joins and never connects: pressed again, its key ends too. */
     const failed = ((await join(c.app, second.json().command, BETA)).json() as Joined).nodes[0]!;
