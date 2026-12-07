@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DISK_BUDGETS, type Admission, type CheckQueueRequest, type TaskStates } from '@hornhoof/protocol';
+import { DISK_BUDGETS, DISK_MEASURE_VALID_MS, type Admission, type CheckQueueRequest, type TaskStates } from '@hornhoof/protocol';
 import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
@@ -805,15 +805,19 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     (await second.release)();
   });
 
-  it("refuses the second installation once a fresh measure shows the first write took the room (#2429)", async () => {
+  it("refuses the second installation with the reserve once a fresh measure shows the first write took the room, as on stand v3.15: the first is let in, the second waits (#2429)", async () => {
     useControlledTimers();
     const shared = nearReserve(17 * GB);
+    const lines: string[] = [];
     const a = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
-    const b = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c' });
+    const b = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c', log: line => lines.push(line) });
     await a.pass();
     await b.pass();
     const giveBack = await a.reserve();
     const second = reserving(b);
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    expect(second.refused).toBeNull();
+    /* node-a's check writes its 2 GB and ends; the updater's next measure finds them gone from the disk. */
     giveBack();
     await eventually(() => writesEnded(shared));
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() + 1_000).toISOString(), total: 100 * GB, free: 15 * GB }));
@@ -821,6 +825,50 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     await eventually(() => second.refused !== null);
     expect(second.refused).toContain("13 GB free after this write, and Hornhoof keeps 15 GB free there");
     expect(second.got).toBe(false);
+  });
+
+  it("ends the wait at once when a fresh measure leaves no room even without the other write, which still goes on (#2429)", async () => {
+    useControlledTimers();
+    const shared = nearReserve(17 * GB);
+    const lines: string[] = [];
+    const a = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    const b = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c', log: line => lines.push(line) });
+    await a.pass();
+    await b.pass();
+    const giveBack = await a.reserve();
+    const second = reserving(b);
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    /* node-a's check has written its 2 GB and goes on: the next measure finds 15 GB free. */
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() + 1_000).toISOString(), total: 100 * GB, free: 15 * GB }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await eventually(() => second.refused !== null);
+    expect(second.refused, 'a write that goes on counts whole, as a measure may hold only part of it').toContain("11 GB free after this write, and Hornhoof keeps 15 GB free there");
+    expect(second.got).toBe(false);
+    giveBack();
+  });
+
+  it("ends the wait once the measure it waits on is too old to count, though no fresh one came and the other write goes on (#2429)", async () => {
+    useControlledTimers(true);
+    const taken = new Date();
+    const shared = nearReserve(17 * GB, taken);
+    const lines: string[] = [];
+    const a = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    const b = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c', log: line => lines.push(line) });
+    await a.pass();
+    await b.pass();
+    const giveBack = await a.reserve();
+    const second = reserving(b);
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    let waited = 0;
+    while (!second.got && Date.now() - taken.getTime() < DISK_MEASURE_VALID_MS + 60_000) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      if (!second.got) waited = Date.now() - taken.getTime();
+    }
+    expect(second.got, 'a measure past its 15 minutes only warns, as it did before').toBe(true);
+    expect(waited, 'it waits while the measure counts, to the last of its asks before it is too old').toBeGreaterThanOrEqual(DISK_MEASURE_VALID_MS - 5_000);
+    expect(second.refused).toBeNull();
+    (await second.release)();
+    giveBack();
   });
 
   it("keeps Docker's disk to its line the same way when two installations ask at one measure of it (#2429)", async () => {
