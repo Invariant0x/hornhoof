@@ -86,6 +86,27 @@ describe("each machine's built-in node", () => {
     back.close();
   });
 
+  /* 07.12: after a node was replaced, Claude did not connect to Hornhoof's tools in time and the node did not type the
+     assignment; the turn failed and stood as a failure. Now it goes back to the queue once, as it was asked, and goes out
+     again; a second time it fails as any turn does (#2426). */
+  it("puts a turn whose words never went in, as its program had no tools in time, back in the queue once, with no failure (#2426)", async () => {
+    const c = await live();
+    const { jobId } = await c.turn();
+    const asked = (await jobOf(c.db, jobId)).requestedPrompt;
+    const tools = { kind: 'tools' as const, text: "Claude did not connect to Hornhoof's tools in time. The assignment was not sent.", retryable: false };
+    c.builtin.send({ type: 'job.done', jobId, ok: false, sessionId: null, result: '', tail: '', error: 'agent_failed', failure: tools, notSent: true });
+    /* It goes out again, the same turn with the same words, and nothing of it failed. */
+    let again = await c.builtin.next();
+    while (again.type !== 'job.run') again = await c.builtin.next();
+    expect(again.jobId).toBe(jobId);
+    expect(await jobOf(c.db, jobId)).toMatchObject({ status: 'running', error: null, requestedPrompt: asked });
+    expect(await c.db.select(only(jobs, 'id')).from(jobs).where(eq(jobs.status, 'failed'))).toEqual([]);
+    /* A second time it fails as any turn. */
+    c.builtin.send({ type: 'job.done', jobId, ok: false, sessionId: null, result: '', tail: '', error: 'agent_failed', failure: tools, notSent: true });
+    await until(async () => (await jobOf(c.db, jobId)).status === 'failed');
+    expect(await jobOf(c.db, jobId)).toMatchObject({ error: 'agent_failed', failure: { kind: 'tools' } });
+  });
+
   it('keeps a turn across a planned switch', async () => {
     /* This server leads on machine B now. The turn went out on machine A, which led before and whose built-in node
        still runs it. */

@@ -604,7 +604,9 @@ handle_request() {
   digest=$(jq -r '.digest // empty' <<< "$request")
   node=$(jq -r '.nodeDigest // empty' <<< "$request")
   updater=$(jq -r '.updaterDigest // empty' <<< "$request")
-  NODES_FREE=$(jq -r 'if .immediate == true or .urgent == true then "1" else "" end' <<< "$request")
+  # An urgent or a confirmed update moves the app alone, as a planned one does: each node on this computer goes once the
+  # server says its work ended, so no turn is cut (#2426).
+  NODES_FREE=''
   WORK=$(mktemp -d)
   update "$tag" "$digest" "$node" "$updater"
   rm -rf "$WORK"

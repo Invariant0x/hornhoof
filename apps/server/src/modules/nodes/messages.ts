@@ -3,7 +3,7 @@ import { failOpenJobs, completionValue } from './job-failures.js';
 import { jobsOf } from './jobs.js';
 import { lastBytes, ToolPrivacy, type Boot, type Limits, type NodeMessage } from '@hornhoof/protocol';
 import { hideCredentials } from '@hornhoof/protocol/redaction';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { companies, agents, jobs, machines, nodes, planCredentials, subscriptions, turnTokens, type NodeStatus } from '../../db/schema.js';
@@ -15,6 +15,7 @@ import { keepLeftInput } from '../conversation/left-input.js';
 import { unheard } from '../conversation/unheard.js';
 import { sendWaitingCalls } from '../calls/calls.js';
 import { clearNodeWords, holdForWords, pump, pumpWaiting, startProgram, wordsSettled } from '../conversation/queue.js';
+import { GONE_ALONG } from '../conversation/constants.js';
 import { ceilingRoseOnLoad } from '../conversation/subscription-room.js';
 import { budgetUntil, limitUntil, refusedLimits } from '../conversation/limits.js';
 import { nodeOfAgent } from '../conversation/placement.js';
@@ -108,6 +109,31 @@ async function jobEnded(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage, { 
     return finished;
   };
   return job?.agentId ? onAgent(ctx, job.agentId, finish) : finish();
+}
+
+/* A turn whose words never went in, as its program did not have Hornhoof's tools in time, goes back to the queue once as
+   it was asked, with the turns that went out along with it, and leaves no failed turn behind: it goes out again to a
+   program that has its tools. failure marks the one time. A second time it fails as any turn does, and so does a turn
+   that took the inbox, whose letters went out read with it (#2426). */
+async function backToQueue(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage, { type: 'job.done' }>): Promise<boolean> {
+  if (!msg.notSent || msg.ok || msg.error === 'cancelled') return false;
+  const marked = msg.failure ?? { kind: 'tools' as const, text: "The program did not have Hornhoof's tools in time.", retryable: true };
+  const back = await ctx.db.transaction(async tx => {
+    const [job] = await tx.select({ agentId: jobs.agentId, companyId: jobs.companyId, startedAt: jobs.startedAt }).from(jobs)
+      .where(and(eq(jobs.id, msg.jobId), eq(jobs.status, 'running'), eq(jobs.inboxWake, false), isNull(jobs.failure), jobsOf(id, ctx))).for('update');
+    if (!job?.agentId || !job.startedAt) return null;
+    await tx.update(jobs).set({ status: 'queued', prompt: sql`coalesce(${jobs.requestedPrompt}, ${jobs.prompt})`, startedAt: null, nodeId: null, toolTokenHash: null, instructionsHash: null, tail: lastBytes(msg.tail), failure: sql`${JSON.stringify(marked)}::jsonb` })
+      .where(eq(jobs.id, msg.jobId));
+    /* The agent's line sends one turn at a time, so what went along since this one went out went along with it. */
+    const along = await tx.update(jobs).set({ status: 'queued', result: null, startedAt: null, finishedAt: null })
+      .where(and(eq(jobs.agentId, job.agentId), eq(jobs.status, 'done'), eq(jobs.result, GONE_ALONG), gte(jobs.finishedAt, job.startedAt))).returning({ id: jobs.id });
+    return { ...job, agentId: job.agentId, along: along.map(j => j.id) };
+  });
+  if (!back) return false;
+  ctx.log.info({ jobId: msg.jobId, agentId: back.agentId, along: back.along }, `Turn ${msg.jobId} goes back to the queue: its words did not go in, as its program did not have Hornhoof's tools in time.`);
+  await publishWorking(ctx, back.companyId);
+  await pump(ctx, back.agentId);
+  return true;
 }
 
 /* What the turn used, as its program told its node: once, when the turn ends, and no data when it told none. */
@@ -437,6 +463,10 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       await recordJobProgram(ctx, msg, now, jobsOf(id, ctx));
       return;
     case 'job.done': {
+      if (await backToQueue(ctx, id, msg)) {
+        ctx.hub.send(id, { type: 'job.ack', jobId: msg.jobId });
+        return;
+      }
       const finished = await jobEnded(ctx, id, msg, now);
       for (const { companyId } of finished) await publishWorking(ctx, companyId);
       /* The login ran out on this machine, or its program asks for its first setup: the machine waits for that before the

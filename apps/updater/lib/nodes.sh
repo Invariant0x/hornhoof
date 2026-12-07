@@ -4,8 +4,8 @@
 # computer that run another image end: the server keeps new work off them, says of each when it is free, and goes on
 # saying one is not past its deadline, when it told Operations. The installer of the build that runs replaces each as
 # soon as it is free itself, whatever the others wait for. A server from before this says so only of all of them
-# together. Requests marked immediate or urgent replace them with the app at once. The same goes for an update an updater
-# from before this ran, and for install.sh server by hand.
+# together. Requests marked immediate or urgent wait for them the same way, so no turn is cut (#2426); only install.sh
+# server --urgent, by hand, replaces them with the app at once.
 #
 # On a computer that is not the server's own, install.sh starts one updater for each server's nodes there, in a container
 # of the updater image of the server's build with this computer's Docker, and with the hash that computer goes by

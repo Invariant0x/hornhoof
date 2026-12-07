@@ -904,13 +904,16 @@ describe('install.sh', () => {
       expect(r.env).toContain(`HORNHOOF_NODE_REF=${newNode}`);
     });
 
-    it('replaces the built-in node and those on this computer once the server said they are free', () => {
+    /* #2426: an updater from before this says the nodes are free for an urgent or a confirmed update of the server. The
+       server names each node it lets go of, so a word that names none moves none: the built-in node and the plan nodes on
+       this computer go on with their turns, and the updater replaces each once the server says it is free. */
+    it('keeps the nodes and their turns when an updater from before this says they are free for an urgent update (#2426)', () => {
       const r = fromUpdater({ HORNHOOF_NODES_FREE: '1' });
       expect(r.code).toBe(0);
-      expect(r.calls).toContain('docker compose up -d --no-build app node');
-      expect(r.calls).toContain('docker exec nodecid node /app/apps/node/dist/main.js prepare-stop hornhoof_update');
-      expect(r.calls).toContain(`docker exec ${personal} node /app/apps/node/dist/main.js prepare-stop hornhoof_update`);
-      expect(r.calls.some(c => c.startsWith(`docker rm -f ${personal}-old-`))).toBe(true);
+      expect(r.calls).toContain('docker compose up -d --no-build app');
+      expect(r.calls).not.toContain('docker compose up -d --no-build app node');
+      expect(replaced(r.calls)).toEqual([]);
+      expect(r.env).toContain(`HORNHOOF_NODE_REF=${newNode}`);
     });
 
     it('starts a built-in node that does not run, which has no work to wait for', () => {
@@ -919,8 +922,25 @@ describe('install.sh', () => {
       expect(r.calls).toContain('docker compose up -d --no-build app node');
     });
 
+    /* #2426: a built-in node that does not run says nothing of the plan nodes beside it, which may be in the middle of a
+       turn: each goes once the server names it. */
+    it('leaves the plan nodes with their turns when the built-in node does not run (#2426)', () => {
+      const r = fromUpdater({ STUB_NODE_RUNNING: '' });
+      expect(r.code).toBe(0);
+      expect(replaced(r.calls).filter(c => c.includes(personal))).toEqual([]);
+    });
+
+    /* #2426: a plan node another install on this computer moved to this build already, by another name of the same image,
+       goes on with its turns. */
+    it('leaves a plan node it names that runs the same node image by another name (#2426)', () => {
+      const sameImage = 'ghcr.io/invariant0x/hornhoof-node:0.7.0';
+      const r = fromUpdater({ HORNHOOF_NODES_ONLY: `id-of-${personal}`, STUB_NODE_IMAGES: `${personal}=${sameImage}`, STUB_IMAGE_IDS: `${sameImage}=sha256:same ${newNode}=sha256:same` });
+      expect(r.code).toBe(0);
+      expect(replaced(r.calls).filter(c => c.includes(personal))).toEqual([]);
+    });
+
     it('removes a stopped plan node on the server computer whose volume marks its plan removed instead of starting it', () => {
-      const r = fromUpdater({ HORNHOOF_NODES_FREE: '1', STUB_STOPPED: personal, STUB_REMOVED: personal });
+      const r = fromUpdater({ HORNHOOF_NODES_FREE: '1', HORNHOOF_NODES_ONLY: `id-of-${personal}`, STUB_STOPPED: personal, STUB_REMOVED: personal });
       expect(r.code).toBe(0);
       expect(r.calls).toContain(`docker rm -f ${personal}`);
       expect(r.calls).toContain(`docker volume rm ${personal}`);
@@ -932,6 +952,7 @@ describe('install.sh', () => {
       const unlabeled = 'hornhoof-kimi-00000000';
       const r = fromUpdater({
         HORNHOOF_NODES_FREE: '1',
+        HORNHOOF_NODES_ONLY: `id-of-${personal} id-of-${foreign} id-of-${unlabeled}`,
         STUB_CONTAINERS: `${personal}=http://localhost:8081 ${foreign}=https://other.example ${unlabeled}`,
         STUB_STOPPED: `${personal} ${foreign} ${unlabeled}`,
         STUB_REMOVED: `${foreign} ${unlabeled}`,

@@ -407,6 +407,9 @@ function mcpPanelSlice(screen: string): string {
   return header ? plain.slice(header.index!) : plain.split('\n').slice(-12).join('\n');
 }
 const mcpInitializing = (screen: string): boolean => !READY.antigravity(screen) && /\b(?:initializing|connecting)\b/i.test(mcpPanelSlice(screen));
+/* A turn that ends before its words went in, as its program has no Hornhoof tools yet: Hornhoof may send it again as it
+   was (#2426). */
+const notSent = (result: RunResult): RunResult => ({ ...result, notSent: true });
 const mcpStartLimit = (timeoutMs: number): number => (timeoutMs > 0 ? Math.min(MCP_START_MS, timeoutMs) : MCP_START_MS);
 /* What the node waits for agy to do with its MCP panel, in order: wait at its empty prompt, show the command typed, list
    Hornhoof's tools in the panel, wait at its empty prompt again once the panel closes. A turn says where agy stopped. */
@@ -872,12 +875,12 @@ export class TerminalHost {
     const until = Date.now() + Math.min(MCP_START_MS, job.input.timeoutMs);
     while (!this.bridge.listedSince(job.key, a.startedAt)) {
       if (job.input.signal?.aborted) return this.failedTurn(a, job, 'cancelled');
-      if (this.bridge.toolsRefusedSince(job.key, a.startedAt)) return this.withoutTools(a, job);
+      if (this.bridge.toolsRefusedSince(job.key, a.startedAt)) return notSent(await this.withoutTools(a, job));
       if (!(await this.opts.tmux.alive(a.name))) return this.failedStart(a, job);
       if (Date.now() >= until) {
         a.hash = null;
         a.failure = failure('tools', "Claude did not connect to Hornhoof's tools in time. The assignment was not sent.");
-        return this.failedTurn(a, job, 'agent_failed');
+        return notSent(await this.failedTurn(a, job, 'agent_failed'));
       }
       await sleep(this.pollMs);
     }
@@ -896,7 +899,7 @@ export class TerminalHost {
     if (job.input.signal?.aborted) return await this.failedTurn(a, job, 'cancelled');
     if (!failed) return null;
     a.failure = failed;
-    return await this.failedTurn(a, job, 'agent_failed');
+    return notSent(await this.failedTurn(a, job, 'agent_failed'));
   }
 
   /* Gets agy Hornhoof's tools through its MCP panel: what went wrong, or null. One that did not end with the tools listed

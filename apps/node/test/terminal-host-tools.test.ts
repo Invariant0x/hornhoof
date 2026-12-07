@@ -136,6 +136,14 @@ describe("a program's connection to Hornhoof's tools", () => {
     expect(c.submitted).toEqual([]);
   });
 
+  /* 07.12: after its node was replaced, a Claude Code did not list Hornhoof's tools in time; the turn failed and stood as a
+     failure. Its words never went in, and the node says so, so Hornhoof sends the turn again (#2426). */
+  it('says the words never went in when Claude never lists its tools (#2426)', async () => {
+    const c = await liveTerminal('claude', 'queued', { connects: true, timeoutMs: 1500 });
+    expect(await c.on(c.running)).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools' }, notSent: true });
+    expect(c.submitted).toEqual([]);
+  });
+
   it('keeps the assignment when the HTTP request succeeds but listing the tools fails', async () => {
     const up = await hornhoof(null, true);
     const c = await liveTerminal('claude', 'queued', { host: { hornhoof: up.url }, connects: true, timeoutMs: 1500 });
@@ -618,7 +626,7 @@ describe("a program's connection to Hornhoof's tools", () => {
     for (let second = 0; second < 20; second++) await vi.advanceTimersByTimeAsync(1000);
     expect(panel).toBe(true);
     const result = await onClock(running);
-    expect(result).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools', text: expect.stringContaining('25 s') } });
+    expect(result).toMatchObject({ ok: false, error: 'agent_failed', failure: { kind: 'tools', text: expect.stringContaining('25 s') }, notSent: true });
     expect(panel).toBe(false);
 
     /* Stale chat history mentioning initializing above a failed MCP panel does not extend the 15 s list budget to 120 s. */

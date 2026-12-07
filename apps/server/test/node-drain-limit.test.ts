@@ -15,12 +15,16 @@ import { nodeDrain } from '../src/modules/updates/node-drain.js';
 import { connectNode, listen, setUpCompany, TEST_SECRET, testApp, until, type FakeNode } from './helpers.js';
 
 /* 19.11: a node waited three hours for its update behind one long, live turn, and the sixteen employees of its plan took
-   no work meanwhile. A wait for an update holds new turns for a bounded time: past it the node updates, and the turn it
-   cut runs once more after the restart, as after any restart. Half an hour into the wait, the orchestrator hears of it once. */
+   no work meanwhile. A wait for an update holds new turns for a bounded time: past it the node takes turns again. 07.12: a
+   node that updated at that limit cut the live turn it waited for, so no live turn is cut any more: the node updates at
+   the first moment nothing live runs on it (#2426). A hung turn its update cuts runs once more after the restart, as after
+   any restart. Half an hour into the wait, the orchestrator hears of it once. */
 
 const MINUTE = 60_000;
 /* The longest a node's wait for its update holds new turns, unless set otherwise. */
 const LIMIT = 45 * MINUTE;
+/* Work a node took this recently counts as live whatever it shows, as long as the node is heard from (drain-live.ts). */
+const RECENT_WORK = 105 * MINUTE;
 const NOTICE_AFTER = 30 * MINUTE;
 /* The server looks at the nodes that wait once a second. */
 const ROUND = 1000;
@@ -115,7 +119,7 @@ describe("a node's wait for its update", () => {
     expect(() => loadConfig({ HORNHOOF_SECRET: TEST_SECRET, NODE_UPDATE_WAIT_MS: 'soon' })).toThrow(/NODE_UPDATE_WAIT_MS/);
   });
 
-  it("does not hold the other employees' turns past its limit behind one long live turn", async () => {
+  it("does not hold the other employees' turns past its limit behind one long live turn, and never cuts that turn (#2426)", async () => {
     const p = await onePlan();
     expect(await p.ask()).toMatchObject({ ready: false, drain: { state: 'waiting', turnsLeft: 1 } });
     const held = [await p.turnFor(p.cleo.id, 'Write the refund tests.'), await p.turnFor(p.orchestrator.id, 'How is the checkout going?')];
@@ -125,21 +129,27 @@ describe("a node's wait for its update", () => {
     for (const jobId of held) expect(await p.jobOf(jobId)).toMatchObject({ status: 'queued' });
     expect(await p.jobOf(p.long.jobId)).toMatchObject({ status: 'running', error: null });
 
-    /* At the limit the updater hears the node is free, though the turn goes on. */
-    expect(await p.later(MINUTE)).toMatchObject({ ready: true, free: ['self'], drain: { state: 'restarting' } });
-    await p.updated();
-
+    /* At the limit the node takes the turns it held again; the updater hears it still waits, as Bruno's turn is live. */
+    expect(await p.later(MINUTE)).toMatchObject({ ready: false, free: [], drain: { state: 'waiting' } });
     for (const jobId of held) await p.runOf(run => run.jobId === jobId);
     for (const jobId of held) expect(await p.jobOf(jobId)).toMatchObject({ status: 'running', nodeId: p.nodeId });
+
+    /* However long past the limit, a live turn keeps the node from its update. */
+    expect((await p.later(10 * MINUTE)).ready).toBe(false);
+    expect(await p.jobOf(p.long.jobId)).toMatchObject({ status: 'running', error: null });
+
+    /* Once nothing runs on it, the node goes to its update. */
+    await p.db.update(jobs).set({ status: 'done', finishedAt: new Date() }).where(eq(jobs.status, 'running'));
+    expect(await p.later(ROUND)).toMatchObject({ ready: true, free: ['self'], drain: { state: 'restarting' } });
   });
 
-  it('runs the turn it cut once more after the restart, on its task, in its session and its workspace', async () => {
+  it('runs a hung turn its update cut once more after the restart, on its task, in its session and its workspace (#2426)', async () => {
     const p = await onePlan();
     expect(p.long.sessionId).toBe('session-of-bruno');
     expect(p.long.workspace?.repo).toMatchObject({ url: 'https://example.com/shop.git' });
     await p.ask();
-    await p.later(LIMIT - MINUTE);
-    expect((await p.later(MINUTE)).ready).toBe(true);
+    /* Bruno's turn shows no sign of life past the time a turn counts as live whatever it shows: it hangs. */
+    expect((await p.later(RECENT_WORK + MINUTE)).ready).toBe(true);
 
     await p.updated();
 

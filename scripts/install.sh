@@ -74,10 +74,9 @@ PULLED="${HORNHOOF_PULLED:-}"
 APP_REF="${HORNHOOF_APP_REF:-}"
 NODE_REF="${HORNHOOF_NODE_REF:-}"
 UPDATER_REF="${HORNHOOF_UPDATER_REF:-}"
-# An updater says so once the server let the work of the nodes on this computer end, or was told to stop it.
-NODES_FREE="${HORNHOOF_NODES_FREE:-}"
-# The ones of them it may replace, when the server said so of each: builtin, and the plan of each other node. The others go
-# on with what they run. Empty: all of them.
+# The nodes on this computer an updater may replace, as the server said of each that its work ended: builtin, and the plan
+# of each other node. The others go on with what they run. Empty: all of them. An updater from before this also said that
+# the nodes were free for an urgent or a confirmed update of the server; a word that names none of them moves none (#2426).
 NODES_ONLY="${HORNHOOF_NODES_ONLY:-}"
 # A security update replaces the nodes now, and what they run stops with them.
 URGENT=''
@@ -1993,7 +1992,7 @@ sweep_nodes() {
         remove_node "$name"
         continue
       fi
-      if [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" = "$IMAGE" ] && node_healthy "$name"; then
+      if runs_image "$name" "$IMAGE" && node_healthy "$name"; then
         needs_node_network "$name" "$target_net" || continue
       fi
       if [ -z "$pulled" ]; then
@@ -2014,6 +2013,17 @@ sweep_nodes() {
     done
     local_aliases=''
   done <<< "$urls"
+}
+
+# runs_image <node> <image>: whether the node was started from that image, by the image's id whatever name it went by, so
+# a node another install on this computer moved to the same build is not made again (#2426).
+runs_image() {
+  local from target
+  from=$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$1" 2> /dev/null || true)
+  [ -n "$from" ] || return 1
+  [ "$from" != "$2" ] || return 0
+  target=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$2" 2> /dev/null || true)
+  [ -n "$target" ] && [ "$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$from" 2> /dev/null || true)" = "$target" ]
 }
 
 # Whether the server's built-in node runs now on NODE_REF.
@@ -2037,10 +2047,11 @@ prepare_builtin_stop() {
 
 # Whether the nodes stay as they are for now while the app goes in: one on another image has work to let end, so the
 # updater replaces it when the server says it is free. An updater from before this never does, and leaves that to the
-# updater it starts next. A node that does not run has nothing to wait for.
+# updater it starts next. A node that does not run has nothing to wait for. An urgent or a confirmed update of the server
+# leaves them too, so the turns on them go on (#2426); only --urgent, given by hand, stops them now.
 nodes_stay() {
   node_unchanged "$@" && return 0
-  [ -z "$NODES_FREE" ] && [ -z "$URGENT" ] || return 1
+  [ -z "$URGENT" ] || return 1
   local cid
   cid=$(cd "$SERVER_DIR" && "$@" ps -q node 2> /dev/null) || true
   [ -n "$cid" ] && [ "$("${DOCKER[@]}" inspect --format '{{.State.Running}}' "$cid" 2> /dev/null)" = true ]
@@ -2865,11 +2876,10 @@ start_services() {
   if [ -n "$FROM_UPDATER" ]; then
     if nodes_stay "$@"; then
       start_app "$@" up -d --no-build app
-      if [ -n "$NODES_FREE" ] && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
     else
+      # The built-in node does not run, so it has no turn to wait for. Each plan node goes once the server names it.
       prepare_builtin_stop "$@"
       start_app "$@" up -d --no-build app node
-      sweep_nodes "$@"
     fi
     return 0
   fi
@@ -3101,14 +3111,35 @@ needs_node_network() {
   return 0
 }
 
+# server_of_company_here <own project> <company>: whether a server's install of the company runs on this computer, one no
+# machine joined. On a server's computer a join makes no core and the updater beside the server moves the plan nodes, so
+# a core of the company here too leaves them to that one: one install moves them (#2426).
+server_of_company_here() {
+  local own=$1 company=$2 project folder settings
+  [ -n "$company" ] || return 1
+  while IFS='|' read -r project folder _; do
+    [ -n "$project" ] && [ "$project" != "$own" ] || continue
+    settings=$(install_settings "$project" "$folder")
+    case "$(setting_of "$settings" HORNHOOF_ROLE):$(setting_of "$settings" COMPOSE_FILE)" in
+      worker:* | *compose.worker.yaml*) continue ;;
+    esac
+    same_company "$project" "$settings" "$company" && return 0
+  done < <(hornhoof_servers)
+  return 1
+}
+
 # The company's nodes on this machine, whichever of its addresses each joined through, go to the node image of the core's
 # build: each only when it runs another or sits off its company's front network, with its work let end first, and each as
-# soon as its own work has ended.
+# soon as its own work has ended. On the computer of a server of the company they are that server's to move.
 worker_nodes_update() {
   local env_file="$SERVER_DIR/.env" entry name id provider seen=' ' project company servers aliases local_aliases target_net=''
   IMAGE="${HORNHOOF_NODE_IMAGE:-$NODE_REF}"
   project=$(server_project)
   company=$(install_company "$project" "$(install_settings "$project" "$SERVER_DIR")")
+  if server_of_company_here "$project" "$company"; then
+    say "A server of this company runs on this computer, and the updater beside it moves the nodes here when their work ends, so they stay as they are."
+    return 0
+  fi
   servers=$(core_servers "$env_file")
   TARGET_COMPANY=$company
   use_company_front "$project"
@@ -3127,7 +3158,7 @@ worker_nodes_update() {
       id=${entry#*:}
       case "$seen" in *" $name "*) continue ;; esac
       seen="$seen$name "
-      if [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" = "$IMAGE" ]; then
+      if runs_image "$name" "$IMAGE"; then
         needs_node_network "$name" "$target_net" || continue
       fi
       provider=${name#hornhoof-}

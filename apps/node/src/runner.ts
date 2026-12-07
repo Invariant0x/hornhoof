@@ -48,8 +48,8 @@ export type RunInput = {
   env?: Record<string, string>;
 };
 /* tokens: what the turn used, as its program reported it; none when it reports nothing. unstarted: the turn ended before its
-   program started. */
-export type RunResult = { ok: boolean; sessionId: string | null; result: string; output: string; error: JobError | null; limits: Limits | null; programOutput?: ProgramOutput; failure?: Failure; wordsWaiting?: boolean; tokens?: TurnTokens | null; privateValues?: PrivateValues; unstarted?: boolean };
+   program started. notSent: it ended before its words went in, as its program had no Hornhoof tools yet (#2426). */
+export type RunResult = { ok: boolean; sessionId: string | null; result: string; output: string; error: JobError | null; limits: Limits | null; programOutput?: ProgramOutput; failure?: Failure; wordsWaiting?: boolean; tokens?: TurnTokens | null; privateValues?: PrivateValues; unstarted?: boolean; notSent?: boolean };
 
 /* What kept an adapter from launching the turn's program at all, so the turn ended before its program started. */
 export class ProgramNotStarted extends Error {
@@ -107,6 +107,7 @@ export function jobDone(jobId: string, res: RunResult, secrets: string[]): JobDo
     result: mask(res.result), tail: lastBytes(output), error: res.error, tokens: res.tokens ?? null,
     ...(res.wordsWaiting ? { wordsWaiting: true } : {}),
     ...(res.unstarted && res.error !== 'cancelled' ? { unstarted: true as const } : {}),
+    ...(res.notSent && !res.ok && res.error !== 'cancelled' ? { notSent: true as const } : {}),
     ...(res.failure ? { failure: { ...res.failure, text: mask(res.failure.text).slice(0, 2000) } } : {}),
     ...(program ? { exit: { code: program.code, signal: signalName(program.signal) } } : {}),
   };
