@@ -81,7 +81,7 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
   });
 
   it('refuses a head for the owner, another person, the CEO of a computer that is not theirs, and asks no node', async () => {
-    const { app, db, ceo, bob, node, machine, bobId } = await bobsMachine();
+    const { app, db, ceo, node, machine, bobId } = await bobsMachine();
     const dana = await invitePerson(app, ceo, { name: 'Dana', email: 'dana@example.com', access: { whole: true } });
     const [acme] = await db.select().from(companies);
     const [plan] = await db.select().from(subscriptions);
