@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { TaskStates } from '@hornhoof/protocol';
+import type { CheckQueueRequest, TaskStates } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
-import { setCheckClient } from '../src/check-queue.js';
+import { setCheckClient, suspendCheckSlots } from '../src/check-queue.js';
 import { diskReason, startDiskCare } from '../src/disk/care.js';
+import { OWNER_FILE } from '../src/disk/leftovers.js';
 
 const GB = 1_000_000_000;
 const folders: string[] = [];
@@ -17,20 +18,23 @@ afterEach(() => {
   for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true });
 });
 
-function care(dir: string, free: () => number, extra: { total?: number; env?: Record<string, string>; readTasks?: () => Promise<TaskStates | null> } = {}) {
-  const total = extra.total ?? 100 * GB;
-  const started = startDiskCare({
-    dir,
-    owner: { user: null, home: null },
-    env: extra.env ?? { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' },
-    checking: () => false,
-    log: () => {},
-    disk: () => ({ total, free: free() }),
-    firstMs: 60_000,
-    ...(extra.readTasks ? { readTasks: extra.readTasks } : {}),
-  } as Parameters<typeof startDiskCare>[0]);
+/* The temporary folder of a care is a folder of its own, never the machine's. */
+function care(dir: string, free: () => number, extra: { total?: number; env?: Record<string, string>; readTasks?: () => Promise<TaskStates | null> } & Partial<Parameters<typeof startDiskCare>[0]> = {}) {
+  const { total = 100 * GB, env = { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' }, ...more } = extra;
+  const started = startDiskCare({ dir, tmp: join(dir, 'os-tmp'), owner: { user: null, home: null }, env, checking: () => false, log: () => {}, disk: () => ({ total, free: free() }), firstMs: 60_000, ...more });
   cares.push(started);
   return started;
+}
+
+/* A client whose server grants every slot at once, as the checks of an agent's turn get theirs. */
+function granting(): CheckClient {
+  const checks: CheckClient = new CheckClient((frame: CheckQueueRequest) => {
+    if (frame.type === 'check.acquire') queueMicrotask(() => checks.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
+    return true;
+  });
+  checks.online(true);
+  setCheckClient(checks);
+  return checks;
 }
 
 const node = () => {
@@ -46,7 +50,7 @@ describe("a node's disk care", () => {
     let free = 5 * GB;
     const disk = care(node(), () => free);
     await disk.pass();
-    expect(checks.refused()).toMatch(/short of disk space: 5 GB free, and it needs 20 GB for checks and builds/);
+    expect(checks.refused()).toMatch(/short of disk space: it has 5 of the 22 GB free that builds and browser runs wait for/);
     await expect(checks.acquire()).rejects.toThrow(/short of disk space/);
     free = 50 * GB;
     await disk.pass();
@@ -77,12 +81,12 @@ describe("a node's disk care", () => {
     /* Fall below 20 GB, then recover into the 10% hysteresis band (20.4 GB < 22 GB): text names 22 GB, never "20.4 GB free, needs 20 GB". */
     free = 18.5 * GB;
     await disk.pass();
-    expect(checks.refused()).toContain('18.5 GB free, and it needs 20 GB');
+    expect(checks.refused()).toContain('it has 18.5 of the 22 GB free');
 
     free = 20.4 * GB;
     await disk.pass();
     expect(disk.report()?.low).not.toBeNull();
-    expect(checks.refused()).toContain('20.4 GB free, and it needs 22 GB');
+    expect(checks.refused()).toContain('it has 20.4 of the 22 GB free');
 
     /* Disk recovers to 26.9 GB between 10-minute passes: acquiring a check slot rechecks live room and clears the hold immediately. */
     free = 26.9 * GB;
@@ -182,5 +186,239 @@ describe("a node's disk care", () => {
     await disk.pass();
     expect(disk.report()?.parts).toMatchObject({ images: 2 * GB, containers: 100, volumes: 4 * GB, buildCache: GB });
     expect(disk.report()?.cleaned).toEqual([{ part: 'images', bytes: GB, at }]);
+  });
+
+  it('holds the checks of types, style and tests back below a few GB only, and builds and browser runs below their level', async () => {
+    const checks = granting();
+    let free = 19 * GB;
+    const disk = care(node(), () => free);
+    await disk.pass();
+    (await checks.acquire({ light: true })).release();
+    await expect(checks.acquire()).rejects.toThrow(/short of disk space/);
+    await expect(checks.acquire({ light: false })).rejects.toThrow(/short of disk space/);
+    free = 2 * GB;
+    await disk.pass();
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out of disk space/);
+    await expect(checks.acquire()).rejects.toThrow(/nearly out of disk space|short of disk space/);
+    free = 50 * GB;
+    await disk.pass();
+    (await checks.acquire({ light: true })).release();
+    (await checks.acquire()).release();
+  });
+
+  it('takes a light check at 21.8 GB free on a disk that waits for 22 for heavy work, and says what heavy work waits for', async () => {
+    const checks = granting();
+    let free = 19 * GB;
+    const disk = care(node(), () => free);
+    await disk.pass();
+    free = 21.8 * GB;
+    await disk.pass();
+    (await checks.acquire({ light: true })).release();
+    await expect(checks.acquire()).rejects.toThrow('it has 21.8 of the 22 GB free that builds and browser runs wait for');
+    free = 22 * GB;
+    await disk.pass();
+    expect(checks.refused()).toBeNull();
+    (await checks.acquire()).release();
+  });
+
+  it('refuses a light check only below its floor, keeps refusing until a tenth above it, and names that level and the space it has', async () => {
+    const checks = granting();
+    let free = 5 * GB;
+    const disk = care(node(), () => free);
+    await disk.pass();
+    expect(checks.refused(true)).toBeNull();
+    free = 2.9 * GB;
+    await disk.pass();
+    /* It waits for a tenth above its floor, and says so from the first: 3.3 GB, not the 3 GB it fell under. */
+    expect(checks.refused(true)).toBe('This machine is nearly out of disk space: it has 2.9 of the 3.3 GB free that types, style and test checks wait for. It takes no check until it has room again; turns go on.');
+    free = 3.2 * GB;
+    await disk.pass();
+    expect(checks.refused(true)).toMatch(/it has 3\.2 of the 3\.3 GB free that types, style and test checks wait for/);
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/it has 3\.2 of the 3\.3 GB free/);
+    free = 3.4 * GB;
+    await disk.pass();
+    expect(checks.refused(true)).toBeNull();
+    (await checks.acquire({ light: true })).release();
+  });
+
+  it('names the space it has and the level it waits for in decimal GB alone, the unit said once, for a light check and for heavy work', async () => {
+    const checks = granting();
+    const disk = care(node(), () => 1.5 * GB);
+    await disk.pass();
+    for (const words of [checks.refused(true), checks.refused()]) {
+      expect(words).toMatch(/it has 1\.5 of the \d+(\.\d)? GB free that /);
+      expect(words!.match(/\bGB\b/g)).toHaveLength(1);
+      expect(words).not.toMatch(/GiB/);
+    }
+  });
+
+  it('says, once not even a light check has room, that types, style and test checks wait too, and not that they go on', async () => {
+    const checks = granting();
+    const disk = care(node(), () => 2 * GB);
+    await disk.pass();
+    expect(checks.refused()).toMatch(/short of disk space: it has 2 of the 22 GB free that builds and browser runs wait for/);
+    expect(checks.refused()).toMatch(/types, style and test checks wait for room too/);
+    expect(checks.refused()).not.toMatch(/checks and turns go on/);
+    expect(diskReason(disk.report() ?? null)).toMatch(/types, style and test checks and turns go on/);
+  });
+
+  it('keeps what a stuck check group refuses for every class, beside what the disk holds', async () => {
+    const checks = granting();
+    const disk = care(node(), () => 19 * GB);
+    await disk.pass();
+    suspendCheckSlots(777, 'Check group 777 has not stopped.');
+    await expect(checks.acquire({ light: true })).rejects.toThrow('Check group 777 has not stopped.');
+    suspendCheckSlots(777, null);
+    (await checks.acquire({ light: true })).release();
+    await expect(checks.acquire()).rejects.toThrow(/short of disk space/);
+  });
+
+  it('reads the disk again and goes on with a refusal it lifted, once a pass ends or a check meets it', async () => {
+    const checks = granting();
+    let free = 2 * GB;
+    const disk = care(node(), () => free, { settleMs: 0 });
+    await disk.pass();
+    free = 50 * GB;
+    (await checks.acquire({ light: true })).release();
+    expect(checks.refused(true)).toBeNull();
+  });
+
+  /* The temporary folder of the machine, as the tests of this repository leave it after a run that was killed. */
+  const OLD = 5 * 60 * 60_000;
+  /* The machine's processes as the care reads them: this one, a test runner, and whichever hold the folders named, and nothing
+     else, so what runs on the machine that runs the test, and what of it cannot be read, never decides what it says. */
+  const STARTED = '4242';
+  function processes(dir: string, held: string[] = []): string {
+    const proc = join(dir, 'proc');
+    const fake = (pid: number, cmdline: string) => {
+      mkdirSync(join(proc, String(pid), 'fd'), { recursive: true });
+      writeFileSync(join(proc, String(pid), 'cmdline'), `${cmdline}\0`);
+      writeFileSync(join(proc, String(pid), 'environ'), '');
+      writeFileSync(join(proc, String(pid), 'stat'), `${pid} (node) S 1 1 1 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 ${STARTED} 0 0`);
+    };
+    fake(process.pid, 'node\0vitest\0run');
+    if (held.length) fake(process.pid + 1, 'node');
+    held.forEach((folder, i) => symlinkSync(folder, join(proc, String(process.pid + 1), 'fd', String(i))));
+    return proc;
+  }
+  function leftover(tmp: string, name: string, ageMs: number, owner?: string): string {
+    const made = join(tmp, name);
+    mkdirSync(made, { recursive: true });
+    writeFileSync(join(made, 'migrated.tar'), Buffer.alloc(1024 * 1024, 7));
+    if (owner !== undefined) writeFileSync(join(made, OWNER_FILE), owner);
+    const at = new Date(Date.now() - ageMs);
+    utimesSync(made, at, at);
+    return made;
+  }
+
+  it.runIf(process.platform === 'linux')('removes the leftovers of test runs that nothing holds before it refuses a check, keeps what lives, and decides again', async () => {
+    const dir = node(), tmp = join(dir, 'os-tmp');
+    mkdirSync(tmp);
+    const checks = granting();
+    let appeared = false, stale = '';
+    const free = () => (2 + (appeared && !existsSync(stale) ? 10 : 0)) * GB;
+    let clock = Date.now();
+    const disk = care(dir, free, { now: () => clock, proc: processes(dir) });
+    await disk.pass();
+    expect(checks.refused(true)).toMatch(/it has 2 of the 3\.3 GB free/);
+    const dead = 4_000_000;
+    stale = leftover(tmp, 'hh-test-db-AbCd12', OLD);
+    const gone = leftover(tmp, 'hh-installs-ZzZz99', 60_000, `${dead} 1`);
+    const live = leftover(tmp, 'hh-test-initdb-LiVe12', OLD, `${process.pid} ${STARTED}`);
+    const young = leftover(tmp, 'hh-test-db-YoUnG1', 60_000);
+    const other = leftover(tmp, 'keep-me-AbCd12', OLD);
+    const target = join(dir, 'precious');
+    mkdirSync(target); writeFileSync(join(target, 'data'), 'keep');
+    symlinkSync(target, join(tmp, 'hh-test-db-LnK123'));
+    appeared = true;
+    clock += 60_000;
+    (await checks.acquire({ light: true })).release();
+    expect([stale, gone].map(made => existsSync(made))).toEqual([false, false]);
+    expect([live, young, other, join(target, 'data')].map(made => existsSync(made))).toEqual([true, true, true, true]);
+    expect(checks.refused(true)).toBeNull();
+    expect(Object.keys(disk.report()!.parts).sort()).toEqual(['checkTemp', 'recordings', 'workingCopies']);
+    expect(disk.report()!.cleaned[0]).toMatchObject({ part: 'checkTemp' });
+    expect(disk.report()!.cleaned[0]!.bytes).toBeGreaterThanOrEqual(2 * 1024 * 1024);
+  });
+
+  it.runIf(process.platform === 'linux')('reads the processes where it is told to, and keeps what one of them has open, so the check is refused as it was', async () => {
+    const dir = node(), tmp = join(dir, 'os-tmp');
+    mkdirSync(tmp);
+    const checks = granting();
+    const held = leftover(tmp, 'hh-test-db-HeLd12', OLD);
+    let clock = Date.now();
+    const disk = care(dir, () => (2 + (existsSync(held) ? 0 : 10)) * GB, { now: () => clock, proc: processes(dir, [held]) });
+    await disk.pass();
+    clock += 60_000;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/it has 2 of the 3\.3 GB free/);
+    expect(existsSync(held)).toBe(true);
+  });
+
+  it('refuses with the level and the space it has when cleaning freed nothing', async () => {
+    const dir = node();
+    mkdirSync(join(dir, 'os-tmp'));
+    const checks = granting();
+    const disk = care(dir, () => 2 * GB, { settleMs: 0 });
+    await disk.pass();
+    await expect(checks.acquire({ light: true })).rejects.toThrow('it has 2 of the 3.3 GB free that types, style and test checks wait for');
+  });
+
+  it('looks again at most once in the time it is given, so many refused checks do not read the disk each time', async () => {
+    const dir = node();
+    const checks = granting();
+    let clock = Date.now();
+    const disk = care(dir, () => 2 * GB, { now: () => clock, settleMs: 30_000 });
+    await disk.pass();
+    const passed = disk.report();
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    expect(disk.report()).toBe(passed);
+    clock += 31_000;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    const looked = disk.report();
+    expect(looked).not.toBe(passed);
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    expect(disk.report()).toBe(looked);
+  });
+
+  it('shares a look that is under way, and a pass that is, among the checks that meet a refusal together', async () => {
+    const disk = care(node(), () => 2 * GB, { settleMs: 0 });
+    await disk.pass();
+    const look = disk.settle();
+    expect(disk.settle()).toBe(look);
+    expect(disk.pass()).not.toBe(look);
+    await look;
+  });
+
+  it('gives a check that meets a refusal the full pass that is under way, which does not end before it is done', async () => {
+    const disk = care(node(), () => 2 * GB, { settleMs: 0 });
+    const full = disk.pass();
+    expect(disk.settle()).toBe(full);
+    await full;
+    expect(disk.settle()).not.toBe(full);
+  });
+
+  it('does not clean or read again for a check refused by a stuck check group while the disk has room', async () => {
+    const checks = granting();
+    let reads = 0;
+    const disk = care(node(), () => { reads++; return 50 * GB; }, { settleMs: 0 });
+    await disk.pass();
+    const passed = disk.report(), readsAfter = reads;
+    suspendCheckSlots(777, 'Check group 777 has not stopped.');
+    await expect(checks.acquire({ light: true })).rejects.toThrow('Check group 777 has not stopped.');
+    expect(disk.report()).toBe(passed);
+    expect(reads).toBe(readsAfter);
+  });
+
+  it('still looks for a check it refuses when the disk cannot be read for the moment, and refuses it as it was', async () => {
+    const checks = granting();
+    let readable = true, free = 2 * GB;
+    const disk = care(node(), () => { if (!readable) throw new Error('statfs failed'); return free; }, { settleMs: 0 });
+    await disk.pass();
+    readable = false;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out of disk space/);
+    readable = true;
+    free = 50 * GB;
+    (await checks.acquire({ light: true })).release();
   });
 });

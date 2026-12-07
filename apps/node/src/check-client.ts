@@ -1,26 +1,40 @@
 import { randomUUID } from 'node:crypto';
 import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueReply } from '@hornhoof/protocol';
 
-export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string };
+/* light: a check of types, style or tests, which needs a few GiB of disk at most; other work is heavy and waits for more. */
+export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string; light?: boolean };
 export type CheckLease = { id: string; signal: AbortSignal; release(): void };
 type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortController; state: 'queued' | 'running'; resolve(lease: CheckLease): void; reject(reason: unknown): void; detach(): void };
+
+/* How long a refused check waits for the disk's look again. A full pass under way may take longer; the check is then refused
+   as things stand. */
+export const LOOK_AGAIN_MS = 60_000;
 
 /* A connection that drops for a moment takes no lease with it (#1060): the leases wait as long as the server keeps them,
    and are claimed again once the node is back. One away longer loses them, and what runs under them stops. */
 export class CheckClient {
   private connected = false;
+  /* Why no check starts, and why no heavy work does, which has every reason a check has and its own. */
   private refusal: string | null = null;
+  private heavyRefusal: string | null = null;
   refusalChanged: (() => void) | undefined;
+  /* The one that looks after the disk: asked before a check is refused, it may lift the refusal. */
   recheckRefusal: (() => Promise<void>) | undefined;
+  /* How long a refused check waits for that look before it is refused all the same. */
+  lookAgainMs = LOOK_AGAIN_MS;
   isOnline(): boolean { return this.connected; }
   /* Pending claims can be granted at any time. Aborted holders still own their slot during cleanup. */
   leaseIds(): string[] { return [...this.entries.keys()]; }
-  refused(): string | null { return this.refusal; }
-  refuse(reason: string | null): void {
-    if (reason === this.refusal) return;
-    this.refusal = reason;
-    if (reason) for (const [id, entry] of this.entries) if (entry.state === 'queued') {
-      this.release(id); entry.reject(new Error(reason));
+  /* Why heavy work, or with light a light check, is refused now. */
+  refused(light = false): string | null { return light ? this.refusal : this.heavyRefusal; }
+  /* Refuse every check with all, and heavy work also with heavy, which is all when it is not given. */
+  refuse(all: string | null, heavy: string | null = all): void {
+    const both = heavy ?? all;
+    if (all === this.refusal && both === this.heavyRefusal) return;
+    this.refusal = all; this.heavyRefusal = both;
+    for (const [id, entry] of this.entries) if (entry.state === 'queued') {
+      const reason = this.refused(entry.options.light);
+      if (reason) { this.release(id); entry.reject(new Error(reason)); }
     }
     this.refusalChanged?.();
   }
@@ -56,11 +70,29 @@ export class CheckClient {
     for (const [id, entry] of this.entries) this.lost(id, entry);
   }
 
+  /* Asks the one that looks after the disk to look again, which may lift a refusal. The check waits for that look only so
+     long, and not once it is called off: a look that does not end leaves the refusal as it is. */
+  private async lookAgain(signal?: AbortSignal): Promise<void> {
+    const look = this.recheckRefusal?.().catch(() => {});
+    if (!look) return;
+    let timer: NodeJS.Timeout | undefined, end: (() => void) | undefined;
+    const over = new Promise<void>(resolve => {
+      end = () => resolve();
+      timer = setTimeout(end, this.lookAgainMs);
+      timer.unref();
+      signal?.addEventListener('abort', end, { once: true });
+    });
+    await Promise.race([look, over]);
+    clearTimeout(timer);
+    if (end) signal?.removeEventListener('abort', end);
+  }
+
   async acquire(options: SlotOptions = {}): Promise<CheckLease> {
     options.signal?.throwIfAborted();
-    if (this.refusal) await this.recheckRefusal?.();
+    if (this.refused(options.light)) await this.lookAgain(options.signal);
     options.signal?.throwIfAborted();
-    if (this.refusal) throw new Error(this.refusal);
+    const refusal = this.refused(options.light);
+    if (refusal) throw new Error(refusal);
     if (!this.connected) throw new Error('Machine check queue is offline.');
     const id = randomUUID(), frame = this.request(id, options);
     return new Promise((resolve, reject) => {
