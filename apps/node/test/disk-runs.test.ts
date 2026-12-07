@@ -183,6 +183,26 @@ describe('one folder taken away at the end of its part, whoever owns it (#2420)'
     expect(removals).toEqual([]);
     expect(existsSync(join(unit, 'file'))).toBe(true);
   });
+
+  it('takes away only the link where the folder of a part was swapped for a link outside the folder of runs', async () => {
+    const part = join(runs, 'part-1');
+    symlinkSync(outside, part);
+    expect(await removeOne(part, { node: me, proc, remove })).toEqual([]);
+    expect(existsSync(part), 'the link goes').toBe(false);
+    expect(existsSync(join(outside, 'kept')), 'what it pointed to stays').toBe(true);
+    expect(removals).toEqual([]);
+  });
+
+  it('takes nothing away where the folder a unit is in was swapped for a link outside the folder of runs', async () => {
+    const builders = join(runs, 'part-1', 'builders');
+    mkdirSync(join(runs, 'part-1'));
+    file(join(outside, 'unit-1', 'file'));
+    symlinkSync(outside, builders);
+    expect(await removeOne(join(builders, 'unit-1'), { node: me, proc, remove })).toEqual([]);
+    expect(existsSync(join(outside, 'unit-1', 'file')), 'what is behind the link stays').toBe(true);
+    expect(existsSync(join(outside, 'kept'))).toBe(true);
+    expect(removals).toEqual([]);
+  });
 });
 
 describe("what is left of another user's folder after that user's removal", () => {
