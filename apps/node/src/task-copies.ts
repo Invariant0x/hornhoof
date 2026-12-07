@@ -70,8 +70,9 @@ const notPushed = (ahead: string) =>
    worktree in the agent's folder, on a task's branch, of a task that is done or cancelled, with nothing uncommitted in it and
    every commit of it on the remote, pushed or merged there, goes, the way git itself removes one, so the clone's list of
    worktrees stays right; its branch stays in the clone. The clone itself and every other worktree stay. It names each closed
-   task's worktree, whether it went, and why one that stays could not go. removing runs just before one goes. */
-export async function closedCopies(checkout: string, agentDir: string, tasks: TaskStates, run: CloneRun, removing: (path: string) => Promise<void> = async () => {}): Promise<{ copies: ClosedCopy[]; problem: string | null }> {
+   task's worktree, whether it went, and why one that stays could not go. measure runs on each one that is not locked
+   before git looks at it, so nothing that comes while it measures goes unseen. */
+export async function closedCopies(checkout: string, agentDir: string, tasks: TaskStates, run: CloneRun, measure: (path: string) => Promise<void> = async () => {}): Promise<{ copies: ClosedCopy[]; problem: string | null }> {
   const folder = real(agentDir), open = new Set(tasks.open), copies: ClosedCopy[] = [];
   if (!folder) return { copies, problem: null };
   for (const tree of treesOf(await run(['worktree', 'list', '--porcelain', '-z'], checkout)).slice(1)) {
@@ -84,6 +85,7 @@ export async function closedCopies(checkout: string, agentDir: string, tasks: Ta
       continue;
     }
     try {
+      await measure(tree.path);
       if (await run(['status', '--porcelain', '--ignore-submodules=none'], tree.path)) {
         kept('uncommitted', 'it has changes that are not committed');
         continue;
@@ -99,7 +101,6 @@ export async function closedCopies(checkout: string, agentDir: string, tasks: Ta
         copies.push({ path: tree.path, task: n, removed: false, why: 'ignored', reason: `it holds what git ignores and no remote has: ${named(ignored)}`, ignored });
         continue;
       }
-      await removing(tree.path);
       await run(['worktree', 'remove', tree.path], checkout);
     } catch (err) {
       kept('failed', `git could not remove it: ${why(err)}`);
