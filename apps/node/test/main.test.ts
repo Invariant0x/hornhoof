@@ -1349,6 +1349,39 @@ describe('runNode', () => {
     expect(existsSync(join(dir, 'work', 'file'))).toBe(true);
   });
 
+  it('runs no part until what a restart left has gone, though it connects at once', async () => {
+    const server = await fakeServer(), ran: string[] = [];
+    const dir = nodeDir(server.url), proc = mkdtempSync(join(tmpdir(), 'hh-proc-'));
+    onTestFinished(() => rmSync(proc, { recursive: true, force: true }));
+    const clone = join(dir, 'runs', 'part-0', 'repo');
+    mkdirSync(clone, { recursive: true });
+    /* The clone is the user of checks', as the node is told when it looks at it, and its removal ends when the test lets it. */
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return path === clone ? Object.assign(Object.create(seen) as Stats, { uid: 4242, gid: 4242 }) : seen;
+    };
+    let end!: () => void;
+    const ended = new Promise<void>(resolve => { end = resolve; });
+    const remove = async (path: string) => {
+      await ended;
+      rmSync(path, { recursive: true, force: true });
+      return true;
+    };
+    const runPart: typeof runTests = async m => (ran.push(m.partId), { type: 'tests.done', partId: m.partId, ok: true, exitCode: 0, error: null, commit: null, log: 'checked' });
+    const node = await runNode({ dir, adapter, log: () => {}, runPart, testUser: { uid: 20001, gid: 20001 }, oldRuns: { look, remove, proc } });
+    onTestFinished(() => node.stop());
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+    server.send({ type: 'tests.run', partId: 'early-part', repo: null, branch: null, task: 3, command: 'check', part: 1, parts: 1, timeoutMs: 60000 });
+    await server.wait(() => server.received.some(m => m.type === 'check.acquire'));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(ran, 'the part waits for the removal').toEqual([]);
+    expect(existsSync(clone)).toBe(true);
+    end();
+    await server.wait(() => server.received.some(m => m.type === 'tests.done'));
+    expect(ran).toEqual(['early-part']);
+    expect(existsSync(join(dir, 'runs', 'part-0'))).toBe(false);
+  });
+
   it('offers no part of any run without a user of its own for them, says why, and turns down a part sent anyway', async () => {
     const server = await fakeServer();
     const ran: string[] = [];

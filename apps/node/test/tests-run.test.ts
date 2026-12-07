@@ -440,6 +440,27 @@ describe('the folders a restart left parts in', () => {
     expect(lines).toHaveLength(1);
   });
 
+  it("open what the user of checks made read-only, as Go makes its cache of modules, and take it with that user's rights", async () => {
+    const dir = nodeDir(), proc = nodeDir();
+    const runs = join(dir, 'runs'), part = join(runs, 'part-1'), mod = join(part, 'home', 'go', 'pkg', 'mod');
+    mkdirSync(join(mod, 'm@v1'), { recursive: true });
+    writeFileSync(join(mod, 'm@v1', 'go.mod'), 'module m\n');
+    chmodSync(join(mod, 'm@v1'), 0o555);
+    chmodSync(mod, 0o555);
+    onTestFinished(() => { if (existsSync(part)) execFileSync('chmod', ['-R', 'u+rwX', part]); });
+    /* A test runs as one user, the owner of the home: the node is told it runs as another, whose folders of runs and of the
+       part are those it finds, so the home goes with the rights of the user of checks, which are the test's own. */
+    const node = { uid: 4242, gid: 4242 };
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return [runs, part].includes(path) ? Object.assign(Object.create(seen) as Stats, node) : seen;
+    };
+    const lines: string[] = [];
+    await removeOldParts(dir, line => lines.push(line), { node, proc, look });
+    expect(lines).toEqual([]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it('let the node go on at once, while its first part, harness sync or author check waits until they have gone', async () => {
     let gone!: () => void;
     const removal = new Promise<void>(resolve => { gone = resolve; });

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -5,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkTemp } from '../src/disk/clean.js';
 import { removeAs, type Remover, type Rights } from '../src/disk/leftovers.js';
+import { removeOwned } from '../src/disk/runs.js';
 
 /* The node empties its folder of runs while no check runs. The parts' own folders in it belong to the user of checks, whose
    program may outlive its part, so what is in them goes with that user's rights and never with the node's (#2420). A test
@@ -222,5 +224,23 @@ describe('a folder of runs the node cannot take as its own', () => {
     await clean(denied);
     expect(existsSync(join(runs, 'part-1', 'one'))).toBe(true);
     expect(lines).toEqual([`Of the folder of runs, ${runs} stays: permission denied`]);
+  });
+});
+
+describe("a removal with the rights of a folder's owner", () => {
+  /* The test is the owner of what it removes; as root it would remove it whatever its modes, which is what it must not need. */
+  it.skipIf(process.getuid?.() === 0)('opens what its owner made read-only, as Go makes its cache of modules, and takes it all', async () => {
+    const home = join(runs, 'part-1', 'home'), mod = join(home, 'go', 'pkg', 'mod'), version = join(mod, 'example.com', 'm@v1.0.0');
+    file(join(version, 'go.mod'));
+    file(join(home, 'shut', 'inner', 'f'));
+    for (const folder of [version, join(mod, 'example.com'), mod]) chmodSync(folder, 0o555);
+    chmodSync(join(home, 'shut'), 0o000);
+    try {
+      expect(await removeAs(home, me, 60_000), 'rm alone stops at the read-only folders').toBe(false);
+      expect(await removeOwned(home, me, 60_000)).toBe(true);
+      expect(existsSync(home)).toBe(false);
+    } finally {
+      if (existsSync(home)) execFileSync('chmod', ['-R', 'u+rwX', home]);
+    }
   });
 });

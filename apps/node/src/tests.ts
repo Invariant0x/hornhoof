@@ -19,8 +19,7 @@ import { namedWorkers, partShare, vitestWorkers } from './vitest-workers.js';
 import { collectKept, parseFailedTests, parseFileReport, parseMutationReport, readJobFile, REPORT_BYTES, restoreKept, type FailedTest } from './test-report.js';
 import { gitEnv } from './workspace.js';
 import { currentCheckLease } from './check-queue.js';
-import { removeAs } from './disk/leftovers.js';
-import { removeRuns, type RunsOptions } from './disk/runs.js';
+import { removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
 import { deadlineSignal, deadlineTimer } from './test-context.js';
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
@@ -249,7 +248,7 @@ const partsFolder = (dir: string) => join(dir, 'runs');
 export async function removeOldParts(dir: string, log: (line: string) => void, options: RunsOptions = {}): Promise<void> {
   const stays: string[] = [];
   try {
-    for (const folder of [join(dir, 'tests'), partsFolder(dir)]) stays.push(...await removeRuns(folder, { remove: removeAs, ...options }));
+    for (const folder of [join(dir, 'tests'), partsFolder(dir)]) stays.push(...await removeRuns(folder, { remove: removeOwned, ...options }));
   } catch (err) {
     stays.push(err instanceof Error ? err.message : String(err));
   }

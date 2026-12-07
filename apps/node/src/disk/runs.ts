@@ -1,7 +1,7 @@
 import type { Stats } from 'node:fs';
 import { chmod, lstat, readdir, readFile, realpath, rmdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Remover, Rights } from './leftovers.js';
+import { removeAs, runAs, type Remover, type Rights } from './leftovers.js';
 
 /* The node's folder of runs holds a folder of its own for each part, harness and author check, and in it the folders the
    user of checks works in: its home, its temporary folder, the clone. A program of that user may outlive its part and, while
@@ -83,6 +83,16 @@ async function removeLast(path: string, walk: Walk): Promise<void> {
   const gone = await (left.isDirectory() ? rmdir(path) : unlink(path)).then(() => true, () => false);
   if (!gone) walk.stays.push(`${path} stays: not all of it could be removed`);
 }
+
+/* rm with the owner's rights stops at a folder its owner made read-only, as Go makes its cache of modules, where the node's
+   removal used to go through. The owner may open its own folders again, so a removal that failed opens what is in the folder
+   with the same rights, following no link in it, and tries once more, all within the time given. */
+export const removeOwned: Remover = async (path, as, timeoutMs) => {
+  const until = Date.now() + timeoutMs, left = () => until - Date.now();
+  if (await removeAs(path, as, timeoutMs)) return true;
+  if (left() > 0) await runAs('chmod', ['-R', 'u+rwX', '--', path], as, left());
+  return left() > 0 && removeAs(path, as, left());
+};
 
 /* What another user owns goes with that user's rights, once no program of theirs runs. */
 async function removeTheirs(path: string, seen: Stats, walk: Walk): Promise<void> {
