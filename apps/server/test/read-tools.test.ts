@@ -38,7 +38,7 @@ async function stand() {
   const [orchestrator] = await db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
   const [job] = await db.insert(jobs).values({ companyId: acme!.id, subscriptionId: sub!.id, agentId: orchestrator!.id, kind: 'conversation', prompt: 'hi', timeoutMs: 900_000, status: 'running', startedAt: new Date(), toolTokenHash: hashToken(TOKEN) }).returning();
   await listen(app);
-  const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`);
+  const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp?catalog=legacy`);
   /* The tools as the turn's program reaches them; headers: what front and the keeper would add to a call. */
   const tools = async (headers: Record<string, string> = {}) => {
     const client = new Client({ name: 'test', version: '0.0.0' });

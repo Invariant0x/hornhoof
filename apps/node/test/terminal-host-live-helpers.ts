@@ -160,6 +160,7 @@ export async function liveTerminal(kind: Kind = 'claude', mode: Mode = 'queued',
   /* timeoutMs: how long Hornhoof gives the first turn, which the test's 20 seconds would cut short. */
   const running = run(options.prompt ?? 'HANG', undefined, options.timeoutMs ? { timeoutMs: options.timeoutMs } : {});
   if (options.prompt === '') await onClock(running, clocked);
+  else if (kind === 'claude' && options.connects) await untilOnClock(() => host['agent'](options.key ?? 'receipt').startedAt > 0, clocked);
   else await untilOnClock(() => sent.some(m => m.type === 'job.program' && m.state === 'thinking'), clocked);
   paste.mockClear(); keys.mockClear();
   return { host, tmux, running, run, sent, log, hook, record, finish, screen, paste, keys, alive, launch, stop, submitted, attach, views,

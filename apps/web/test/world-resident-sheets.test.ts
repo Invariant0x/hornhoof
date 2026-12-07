@@ -11,6 +11,7 @@ import {
   type ArtIndexEntry,
   type SheetPassport,
 } from '../src/world/art';
+import { WorldArtFiles } from '../src/world/art-files';
 import { WorldArtLibrary } from '../src/world/art-runtime';
 import type { CityBuilding } from '../src/world/city-layout';
 import { createConstructionSimulation, startBuildingConstruction, startBuildingDemolition, workSlotsForBuilding } from '../src/world/construction';
@@ -36,7 +37,7 @@ function resident(partial: Partial<ResidentEntity>): ResidentEntity {
     roleKey: null,
     roleClass: 'executor',
     archetype: 'architect',
-    look: { id: 'egypt-architect', label: { en: 'A', ru: 'А' }, tunicColor: '#ffffff', trimColor: '#000000', prop: 'scroll', headgear: 'hood' },
+    look: { id: 'egypt-architect', label: 'A', prop: 'scroll', headgear: 'hood' },
     level: 6,
     outfitTier: 3,
     cloakColor: '#C96A4B',
@@ -89,7 +90,7 @@ describe('Resident sheets drawn only in the directions they need (#1975)', () =>
         [`${at}build.png`]: { ...sheet(6, ['NE']), h: 256 * 5 },
         [`${at}sleep.png`]: sheet(4, ['SE', 'SE']),
         [`${at}pray.png`]: sheet(4, ['SSW' as 'SW']),
-        /* The west directions may be drawn too (#1983, Ivan 23.11: a big carried item keeps its hand). */
+        /* The west directions may be drawn too (#1983, 23.11: a big carried item keeps its hand). */
         [`${at}sad_sit.png`]: sheet(4, ['SE', 'SW']),
       }),
     );
@@ -193,11 +194,11 @@ describe('Builders face a front wall (#1975)', () => {
   });
 });
 
-/* Ivan, 23.11 (order v3 4.4): a mirrored row moves a held item to the other hand or shoulder, which shows at once. A
+/* Order v3 4.4, 23.11: a mirrored row moves a held item to the other hand or shoulder, which shows at once. A
    resident walking the grid faces NE, SE, SW or NW on screen, so a carry and the walk of a look with a large item draw
    those four, and that look's idle SE and SW; the rest keep their drawn rows and a mirror. The tier 1 mason set accepted
    before the rule keeps its 5-row carry with a named warning. */
-describe('Held items keep their hand: sheets drawn in the directions of 4.4 (#1983, Ivan 23.11)', () => {
+describe('Held items keep their hand: sheets drawn in the directions of 4.4 (#1983, 23.11)', () => {
   const EIGHT = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const WALKED = ['NE', 'SE', 'SW', 'NW'];
   const errorsOf = (files: Record<string, ArtIndexEntry>) => validateArtIndex(EGYPT_WORLD_PACK, index(files)).errors;
@@ -256,7 +257,8 @@ describe('Held items keep their hand: sheets drawn in the directions of 4.4 (#19
       `${carry}: carry lacks SW and NW: the accepted set egypt-mason-t1-r1 stays in play until its export in NE, SE, SW and NW replaces it (order v3 4.4)`,
     );
     /* The game, the film and the pilot still draw it: the runtime keeps the sheet. */
-    const lib = await WorldArtLibrary.load(EGYPT_WORLD_PACK, async () => ({ ok: true, json: async () => old }));
+    const folder = new WorldArtFiles({ packId: 'egypt', baseUrl: '/art/', store: null, fetch: async () => new Response(JSON.stringify(old)) });
+    const lib = await WorldArtLibrary.load(EGYPT_WORLD_PACK, folder);
     expect(lib.index?.files[carry]).toBeDefined();
     lib.destroy();
     /* The new export passes with no warning; the grace covers that one file only. */

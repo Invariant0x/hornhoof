@@ -1,4 +1,5 @@
 import { createReadStream, statfsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { DbDoor, composeAllowed } from '../../net/db-door.js';
 import { PeerDoor } from '../../net/peer-door.js';
@@ -8,13 +9,15 @@ import { peerClientFor, peerClientId, type PeerServices } from '../link/peer-cli
 import type { Route } from '../link/relay.js';
 import { holdThroughOneEmptyRead, TunnelKeeper, type Client, type TunnelSettings } from '../link/tunnel.js';
 import type { BundleSecrets } from '../backups/bundle.js';
+import { BundleStore } from '../backups/store.js';
 import type { MakerView } from '../backups/types.js';
 import { ageKey } from './age-key.js';
+import { BUNDLES_DIR } from './backups.js';
 import { Beats, type Beat } from './beats.js';
 import { CopyMaker, NEXT_DB, type CopyMakerOptions, type CopyReport } from './copy.js';
 import { KEEPER_PORTS } from './doors.js';
 import type { FollowConfig } from './follow-config.js';
-import { Leaving, type LeavingOptions } from './leave.js';
+import { Leaving, type LeaderSchema, type LeavingOptions } from './leave.js';
 import { LedSaver, type LedSaverOptions } from './led.js';
 import type { Clocks } from './lease.js';
 import type { Sql } from './lease-store.js';
@@ -23,8 +26,9 @@ import { ensureReplica, replicaPassword, replicaReady } from './replica.js';
 import type { Taking } from './switch-step.js';
 import { pgSubscription, Taker, writeTaking, type TakerOptions } from './taking.js';
 import { makeQuestion, Recovery, type Question, type RecoveryOptions } from './question.js';
+import { verifyReplica, verifyReplicaSchema } from './replica-proof.js';
 import { waitForNoCopy } from './promote.js';
-import { writeKeeperState } from './state.js';
+import { writeKeeperState, type OffReason } from './state.js';
 import { CopyUpdating, type CopyUpdatingOptions } from './updating.js';
 import { Watcher, type WatcherOptions } from './watch.js';
 import { WorkerKeeper, type KeeperView, type WorkerKeeperOptions, type WorkerStatus } from './worker.js';
@@ -97,9 +101,12 @@ export type FollowKeeperOptions = {
   peerClientFor?: (services: PeerServices, clientId: string, local: { data: number; app: number }) => Client;
 };
 
-/* Whether the copy is being poured in: made or made again, or not begun yet, as the leader says of a copy that said
-   nothing. */
-const pouring = (copy: CopyReport | null): boolean => copy === null || copy.state === 'making' || copy.state === 'remaking';
+/* Whether the copy keeps the machine's disk busy by itself: it is poured in, made or made again, or not begun yet, as
+   the leader says of a copy that said nothing; or what a database of this machine that led held is saved. */
+export const copyBusy = (copy: CopyReport | null): boolean => copy === null || copy.state === 'making' || copy.state === 'remaking' || copy.state === 'saving';
+
+/* The leader's count of migrations with no build confirmed with it. */
+const countOnly = (migrations: number | null | undefined): LeaderSchema | null => (typeof migrations === 'number' ? { migrations, digest: null } : null);
 
 /* The keeper of a machine that keeps a copy of the company's data and does not lead. It is a worker's keeper with a
    database: it reaches the leader as a worker does and serves the company on its own address, and besides that it
@@ -139,6 +146,9 @@ export class FollowKeeper {
   private view: KeeperView | null = null;
   private timer: NodeJS.Timeout | null = null;
   private working: Promise<void> | null = null;
+  /* The step of giving up the data that runs now: what the machine held may take long to reach the leader. */
+  private leavingNow: Promise<void> | null = null;
+  private leavingFails = false;
   private replicaAt: number | null = null;
   private replicaFails = false;
   private wordFails = false;
@@ -154,10 +164,12 @@ export class FollowKeeper {
     this.clocks = opts.clocks ?? (() => ({ wall: Date.now(), mono: performance.now() }));
     this.asksRelay = Boolean(opts.relay ?? opts.watcher?.relay);
     this.copySql = opts.sql(COPY_DB);
+    const bundles = new BundleStore(join(config.dir, BUNDLES_DIR));
     this.saver = opts.secrets
       ? new LedSaver({
           dir: config.dir,
           controlDir: config.controlDir,
+          bundles,
           sql: this.copySql,
           key: machineKey(config.dir),
           held: () => this.worker.parts().certificates.current(),
@@ -185,13 +197,14 @@ export class FollowKeeper {
       password: replicaPassword(config.secret),
       diskFree: () => this.diskFree(),
       updating: () => this.updating.holds(),
-      ...(saver ? { saver: { tick: () => saver.tick(), done: () => saver.done(), state: () => saver.state(), forget: () => saver.forget() } } : {}),
+      ...(saver ? { saver: { tick: applied => saver.tick(applied), done: () => saver.done(), state: () => saver.state(), forget: () => saver.forget() } } : {}),
       log,
       now: opts.now,
       ...opts.maker,
     });
     this.worker = new WorkerKeeper({
       config,
+      bundles,
       frontHost: opts.frontHost,
       host: opts.host,
       log,
@@ -202,7 +215,7 @@ export class FollowKeeper {
       updating: () => this.updating.holds(),
       switchMore: () => ({ cut: this.watcher.cut(), question: this.asking !== null }),
       extraReport: () => this.replicaReport(),
-      copying: () => pouring(this.maker.report()),
+      copying: () => copyBusy(this.maker.report()),
       onView: view => this.heard(view),
       ...opts.worker,
     });
@@ -210,6 +223,7 @@ export class FollowKeeper {
       controlDir: config.controlDir,
       dir: config.dir,
       halt: () => this.maker.halt(),
+      kept: () => this.maker.keptDatabases(),
       put: (id, file, length) => this.put(id, file, length),
       server: () => this.linkOrigin(),
       log,
@@ -260,6 +274,7 @@ export class FollowKeeper {
         return networkId ? { networkId } : null;
       },
       ready: () => this.maker.report()?.state === 'ready',
+      verify: lsn => verifyReplica(this.copySql, subscription.applied, lsn, false),
       /* While the leader updates, or a planned switch was offered to this machine, nothing is watched. */
       holds: () => this.updating.holds() || this.taker.offered(),
       reach: () => this.maker.report()?.at ?? null,
@@ -370,6 +385,8 @@ export class FollowKeeper {
     this.timer = null;
     await this.working;
     await Promise.all([this.tunnel?.stop(), this.server?.close().catch(() => undefined), this.door.close(), this.peerDoor.stop(), this.worker.stop(), this.maker.stop()]);
+    /* An upload on its way ends with the sessions it went on. */
+    await this.leavingNow;
     await this.copySql.close().catch(() => undefined);
   }
 
@@ -454,6 +471,7 @@ export class FollowKeeper {
   /* The copy takes the server over, by itself or as the CEO chose: written down first, then its subscription stopped,
      then the keeper ends, and starts again as the one that takes the server, as after the go of a planned switch. */
   private async takeOver(taking: Taking): Promise<void> {
+    if (taking.kind === 'ceo') await verifyReplicaSchema(this.copySql);
     const leader = this.view?.data.find(machine => machine.networkId === taking.from.networkId)?.hostname || 'the machine that led';
     const since = taking.heard == null ? 'this keeper started' : new Date(taking.heard).toISOString();
     writeTaking(this.opts.config.dir, { ...taking, from: { ...taking.from, hostname: leader } });
@@ -509,12 +527,14 @@ export class FollowKeeper {
   }
 
   private async lookOnce(): Promise<void> {
-    /* A machine that stops holding the data makes no copy any more, and its app is off: what it holds is the leader's
-       to read, and nobody else's. */
+    /* A machine that stops holding the data makes no copy any more, and its app is off on purpose: what it holds is
+       the leader's to read, and nobody else's. */
     const owed = this.view?.copy?.upload ?? null;
     if (owed) {
-      this.giveWord('off');
-      await this.leaving.step(owed);
+      /* An old database the leader said stays is not wiped with the rest, whatever name it goes by yet. */
+      this.maker.heardKeep(this.view!.copy!);
+      this.giveWord('off', 'leaving');
+      this.leave(owed);
       return;
     }
     await this.waitForNone();
@@ -532,6 +552,29 @@ export class FollowKeeper {
     await this.keepReplica();
   }
 
+  /* The schema the leader in reach confirmed: the count of its migrations and the build they are of. Without that, only
+     the count its view says, which the updater packs nothing at. */
+  private leaderSchema(): LeaderSchema | null {
+    return this.worker.leaderSchema() ?? countOnly(this.view?.copy?.migrations);
+  }
+
+  /* One step of giving up the data at a time, beside the looks: what the machine held may take an hour to reach the
+     leader over the relay, and meanwhile the keeper goes on giving its app its word. A step that fails is said once an
+     outage, and the next look takes another. */
+  private leave(owed: 'waiting' | 'received' | 'wipe'): void {
+    if (this.leavingNow) return;
+    this.leavingNow = this.leaving
+      .step(owed, this.view?.copy?.uploadWhy, this.leaderSchema())
+      .then(
+        () => void (this.leavingFails = false),
+        (err: unknown) => {
+          if (!this.leavingFails) this.opts.log(`The keeper could not give up this machine's copy yet: ${reasonOf(err)}`);
+          this.leavingFails = true;
+        },
+      )
+      .finally(() => { this.leavingNow = null; });
+  }
+
   /* The bundle of this machine's database that led goes to the keeper that leads, as it travels, with its length said
      first; the status that keeper answered. */
   private async putLed(id: string, bundle: { length: number; stream(): Readable }): Promise<number> {
@@ -545,13 +588,13 @@ export class FollowKeeper {
     }
   }
 
-  /* What this machine holds goes to the keeper that leads, on a stream of its own, with its length said first. */
-  private async put(id: string, file: string, length: number): Promise<number> {
+  /* What this machine holds goes to the keeper that leads, on a stream of its own, with its length said first. The
+     answer's body is for the leaving to read or leave. */
+  private async put(id: string, file: string, length: number): Promise<{ status: number; body: Readable }> {
     const body = createReadStream(file);
     try {
       const answer = await this.worker.parts().link.stream('PUT', `${PEER_PATHS.upload}${id}`, body, length);
-      answer.body.destroy();
-      return answer.status;
+      return { status: answer.status, body: answer.body };
     } finally {
       body.destroy();
     }
@@ -590,14 +633,14 @@ export class FollowKeeper {
   }
 
   /* The app reads once the copy holds every table, and is off until then; it never leads on this keeper's word. With
-     it goes the question to the CEO, while one stands. */
-  private giveWord(mode: 'off' | 'read' | 'maintenance'): void {
+     it goes the question to the CEO, while one stands, and why the app is off when it is meant to stay so. */
+  private giveWord(mode: 'off' | 'read' | 'maintenance', off?: OffReason): void {
     try {
       const question = this.question();
       /* A machine that does not reach hornhoof.org is cut off: its app tells the agents so. Said only where this
          keeper has a relay to ask. */
       const cut = this.asksRelay && this.watcher.relayUp() === false ? { internet: false } : {};
-      writeKeeperState(this.opts.config.controlDir, { mode, at: new Date().toISOString(), link: null, ...cut, ...(question ? { question } : {}) });
+      writeKeeperState(this.opts.config.controlDir, { mode, ...(off ? { off } : {}), at: new Date().toISOString(), link: null, ...cut, ...(question ? { question } : {}) });
       this.wordFails = false;
     } catch (err) {
       if (!this.wordFails) this.opts.log(`The keeper could not write its word to the app: ${reasonOf(err)}`);

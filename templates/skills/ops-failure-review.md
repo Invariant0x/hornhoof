@@ -1,11 +1,11 @@
 ---
 id: ops-failure-review
-title: { en: "Collect failures and weak points", ru: "Собирать сбои и слабые места" }
-description: { en: "On each timer round, reads what failed and where agents stumbled since the last one, finds the causes that repeat and proposes what to preinstall, allow, write down or fix.", ru: "На каждом обходе по таймеру читает, что сломалось и где агенты споткнулись с прошлого раза, находит повторяющиеся причины и предлагает, что установить заранее, разрешить, записать или исправить." }
 kind: procedure
 grants: [failures, agents, message_employee, improvements]
 ---
 For the review period named in the assignment, turn failures and recurring weak points into evidence-backed improvement proposals. Use the previous run as the boundary when this is an assigned timer round.
+
+Operations owns the cleanup of obsolete working rules. On the first round call `failures` with `notebookBaseline: true` to include existing notebooks. On later rounds use `notebookReviews` for the review period and follow up any open reviews. Group changes by notebook and revision. Ask the department head, or the orchestrator for the company notebook, to compare the numbered rules with the decision that replaced them and the work still using them. Have the owner rewrite or retire a clearly superseded rule, preserve its valid exceptions and update affected briefs. When authorities or scopes disagree, send that one unresolved decision to the owner entitled to settle it. Record the note numbers, decision and read-back in the round or its existing task. A proposal alone does not close a cleanup. Skip a revision already verified.
 
 1. Read failures in that period: failed turns, blocked tasks, missing commands and modules, tools agents installed by hand, and the questions and stuck tasks agents stopped on, with how their last turn ended.
 2. Group what you read by cause:

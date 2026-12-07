@@ -1,9 +1,11 @@
 import type { ServerMessage } from '@hornhoof/protocol';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { jobs, oneShotCalls, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
+import { jobs, oneShotCalls, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
+import { startTimers } from '../src/modules/agents/timers.js';
 import { callEnded, retryCallBatches, startCalls } from '../src/modules/calls/calls.js';
+import { AppMode } from '../src/modules/keeper/app-mode.js';
 import { keepWakes } from '../src/modules/tasks/outbox.js';
 import { wakeAll } from '../src/modules/tasks/wake.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
@@ -67,19 +69,41 @@ describe('one-shot calls', () => {
     ]);
   });
 
-  it('leaves a batch unclaimed if its durable wake fails and delivers it on retry', async () => {
+  it('leaves a batch unclaimed and withholds timer drain success when its durable wake fails, then retries', async () => {
     const c = await company();
+    /* The app leads from its start, and its own timers sweep the kept wakes while the company is put back: whether they
+       wake Bruno on #1 then is real time's choice, so this test asks only of his turns that hold the calls' result. The
+       server's clock stands still from here. A wake kept exactly the 30 s before it, after which the timers take one as
+       left behind, is not left behind by that clock, nor by any sweep that began earlier and saw it younger still. */
+    const held = Date.now();
+    c.app.ctx.clock = () => held;
+    const [kept] = await c.db.insert(pendingWakes).values({ companyId: c.task.companyId, agentId: c.head.id, taskId: c.task.id, why: 'assigned', createdAt: new Date(held - 30_000) }).returning({ id: pendingWakes.id });
+    /* Every turn of Bruno's on #1 that waits and holds the calls' result. */
+    const result = async () => (await c.db.select({ prompt: jobs.prompt }).from(jobs).where(and(eq(jobs.agentId, c.bruno.id), eq(jobs.taskId, c.task.id), eq(jobs.status, 'queued')))).map(j => j.prompt ?? '').filter(p => /one-shot calls you started|All clear\./.test(p));
     const mac = await c.machine(c.ceo, 'dev-mac');
     const call = await callerOn(c, c.bruno, mac);
     await call('start_calls', { brief: 'Check the status.' });
     const { jobId } = await nextOf(mac.node, 'job.run');
     await c.db.update(jobs).set({ status: 'done', result: 'All clear.' }).where(eq(jobs.id, jobId));
     await c.db.execute(sql.raw("ALTER TABLE pending_wakes ADD CONSTRAINT reject_calls_wake CHECK (why <> 'calls')"));
+    const info = vi.spyOn(c.app.log, 'info');
+    const mode = new AppMode({ dir: '', fromKeeper: false, log: () => {} });
+    startTimers(c.app, { ...c.app.ctx, mode });
     try {
       await callEnded(c.app.ctx, jobId);
+      await retryCallBatches(c.app.ctx);
+      mode.start();
+      await mode.settled();
+      await mode.stop();
       expect((await c.db.select().from(oneShotCalls).where(eq(oneShotCalls.jobId, jobId)))[0]!.told).toBe(false);
-      expect(await c.wokeWith(c.bruno.id)).toBeNull();
+      expect(await result()).toEqual([]);
+      /* The timers' sweep counted by the server's clock. */
+      expect(await c.db.select({ id: pendingWakes.id }).from(pendingWakes).where(eq(pendingWakes.id, kept!.id))).toEqual([kept]);
+      expect(info).toHaveBeenCalledWith(expect.objectContaining({ event: 'timer_sweeps_drain_started' }), expect.any(String));
+      expect(info).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'timer_sweeps_drained' }), expect.any(String));
     } finally {
+      await mode.stop();
+      info.mockRestore();
       await c.db.execute(sql.raw('ALTER TABLE pending_wakes DROP CONSTRAINT reject_calls_wake'));
     }
     await retryCallBatches(c.app.ctx);
@@ -136,6 +160,23 @@ describe('one-shot calls', () => {
     const run = await nextOf(mac.node, 'job.run');
     expect(run.workspace).toMatchObject({ key: run.jobId, repo: { url: 'https://github.com/acme/shop.git', branch: 'task-1', token: 'ghp_shop0123456789' } });
     expect(run.prompt).toContain('a fresh clone of https://github.com/acme/shop.git at branch task-1, in ./shop');
+  });
+
+  it('tell the node a call only reads, for a clone of the folders its branch changed, and tell the call how to read the rest', async () => {
+    const c = await company();
+    const mac = await c.machine(c.ceo, 'dev-mac');
+    const call = await callerOn(c, c.bruno, mac);
+    expect((await call('start_calls', { brief: 'Review the change.', branch: 'task-1', read: true })).error).toBe(false);
+    const reading = await nextOf(mac.node, 'job.run');
+    expect(reading.workspace).toMatchObject({ key: reading.jobId, read: true, repo: { branch: 'task-1' } });
+    expect(reading.prompt).toContain('git show <revision>:<path>');
+    /* Without a branch there is no clone to read, and a call that writes gets a whole clone. */
+    await call('start_calls', { brief: 'Name the product.', read: true });
+    await call('start_calls', { brief: 'Fix the test.', branch: 'task-1' });
+    const [empty, writing] = [await nextOf(mac.node, 'job.run'), await nextOf(mac.node, 'job.run')];
+    expect(empty.workspace ?? null).toBe(null);
+    expect(writing.workspace?.read).toBeUndefined();
+    expect(writing.prompt).not.toContain('git show <revision>:<path>');
   });
 
   it('ask each call for a verdict, then hand every answer to one judge call, and wake the caller with its verdict', async () => {

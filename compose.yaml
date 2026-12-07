@@ -11,8 +11,11 @@ services:
       - "${HORNHOOF_PORT:-8080}:8080"
     depends_on:
       - keeper
+    # install.sh starts the nodes of this computer's company on the network nodes, where they reach front by its name,
+    # whatever address either container has.
     networks:
       - default
+      - nodes
 
   # Sets the app's mode, runs the public link's frpc as its child, ends the link's TLS and passes what comes in to the
   # app. It reads the link from the database, and has the control folder and no Docker socket.
@@ -62,12 +65,17 @@ services:
       # Where a machine that takes the server over asks who answers at the company's public name: that name itself when
       # empty. Only a test sets it, to an address that stands in for hornhoof.org.
       HORNHOOF_LINK_PROBE: ${HORNHOOF_LINK_PROBE:-}
+      # The folder of the file store's volume.
+      FILES_DIR: /files
     volumes:
       - control:/control
       # The machine's own key, which never leaves this volume.
       - keeper:/keeper
       # The updater takes computer requests and access only from this keeper-owned volume.
       - computer:/keeper/computer-control
+      # The company's file store, which the keeper shares with the app on a machine with the data and keeps alone on one
+      # picked to hold the files.
+      - files:/files
     depends_on:
       db:
         condition: service_healthy
@@ -109,6 +117,7 @@ services:
       # refuses to start with one of them empty.
       HORNHOOF_SECRET: ${HORNHOOF_SECRET:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      MCP_INTERNAL_ORIGINS: ${MCP_INTERNAL_ORIGINS:-}
       NODE_KEY: ${NODE_KEY:-}
       # Where the company's public link comes from.
       RELAY_URL: ${RELAY_URL:-}
@@ -207,6 +216,8 @@ services:
       HORNHOOF_HOST_MEMORY: ${HORNHOOF_HOST_MEMORY:-}
     volumes:
       - nodedata:/data
+      # The machine's shared disk book and the updater's measure of the computer's own disk (#2374).
+      - disk:/disk
     # Browsers that agents run for checks need more shared memory than Docker's 64 MB.
     shm_size: 2gb
     # Root inside this container only, to start each company key's jobs as a user of its own.
@@ -259,6 +270,8 @@ services:
       - control:/control
       - computer:/computer
       - ${HORNHOOF_SERVER_DIR:-.}:${HORNHOOF_SERVER_DIR:-/srv/hornhoof}
+      # Where it writes what the computer's own disk holds, read through the folder above, for the nodes (#2374).
+      - disk:/disk
     networks:
       - default
 
@@ -273,6 +286,12 @@ networks:
     ipam:
       config:
         - subnet: ${HORNHOOF_INTERNAL_SUBNET:-10.200.1.0/24}
+  # Front and this company's nodes on this computer, and no other service: agents run on the nodes, and none of the
+  # keeper, the app or the database is theirs to reach. It is not internal, as nodes reach their providers through it.
+  nodes:
+    ipam:
+      config:
+        - subnet: ${HORNHOOF_NODES_SUBNET:-10.253.0.0/24}
 
 volumes:
   pgdata:
@@ -282,3 +301,7 @@ volumes:
   harness:
   files:
   keeper:
+  # One for the whole machine, whatever the compose project is called: the nodes and the updater of every installation on
+  # it keep one book of the machine's disk here (#2374).
+  disk:
+    name: hornhoof-disk

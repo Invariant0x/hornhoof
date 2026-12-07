@@ -2,6 +2,11 @@ import { z } from 'zod';
 import type { RepoAddress } from './refs.js';
 import { bodyWithin } from './bounded.js';
 import { githubName, githubRateLimit, GitHubRateLimited, type GitHubLimits, type RateLimit } from './github-limit.js';
+import { githubCiReader, type CiReader } from './github-ci.js';
+import { githubCiDispatcher, type CiDispatcher } from './github-dispatch.js';
+
+export type { CiAt, CiReader } from './github-ci.js';
+export type { CiDispatcher } from './github-dispatch.js';
 
 /* A file GitHub lists with its counts and shows no patch of, as it does for a large file such as a migration's snapshot. */
 type OmittedPatch = { path: string; additions: number; deletions: number };
@@ -71,14 +76,14 @@ class TooLarge extends Error {}
 /* Why an answer could not be taken: too large, or not there at all. */
 const failed = (error: unknown, what: 'compare' | 'tree') => ({ complete: false as const, reason: `${what}-${error instanceof TooLarge ? 'too-large' : 'unavailable'}` });
 
-/* A GitHub API answer for this repository, or null where it has none to give. No redirect or remote error text can carry the
-   repository token into a message. */
-async function githubJson(repo: RepoAddress, path: string, timeoutMs: number): Promise<{ body: unknown } | null> {
+/* A GitHub API answer for this repository, in the form accept asks, or null where it has none to give. No redirect or remote
+   error text can carry the repository token into a message. */
+async function githubBody(repo: RepoAddress, path: string, timeoutMs: number, accept = 'application/vnd.github+json'): Promise<Buffer | null> {
   const name = githubName(repo.url);
   if (!name) return null;
   const response = await fetch(`https://api.github.com/repos/${name}/${path}`, {
     redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'hornhoof', 'x-github-api-version': '2022-11-28', ...(repo.token ? { authorization: `Bearer ${repo.token}` } : {}) },
+    headers: { accept, 'user-agent': 'hornhoof', 'x-github-api-version': '2022-11-28', ...(repo.token ? { authorization: `Bearer ${repo.token}` } : {}) },
   });
   if (!response.ok) {
     const limit = githubRateLimit(response);
@@ -88,10 +93,17 @@ async function githubJson(repo: RepoAddress, path: string, timeoutMs: number): P
   }
   const body = await bodyWithin(response, GITHUB_MAX_BYTES);
   if (!body) throw new TooLarge('too-large');
-  return { body: JSON.parse(body.toString('utf8')) as unknown };
+  return body;
+}
+
+async function githubJson(repo: RepoAddress, path: string, timeoutMs: number): Promise<{ body: unknown } | null> {
+  const body = await githubBody(repo, path, timeoutMs);
+  return body ? { body: JSON.parse(body.toString('utf8')) as unknown } : null;
 }
 
 type JsonReader = typeof githubJson;
+type RawReader = (repo: RepoAddress, path: string, timeoutMs: number) => Promise<Buffer | null>;
+const githubRaw: RawReader = (repo, path, timeoutMs) => githubBody(repo, path, timeoutMs, 'application/vnd.github.raw+json');
 
 /* The commits of the pages after the first, as GitHub gives a long comparison: the files come only with the first page. */
 async function laterCommits(json: JsonReader, repo: RepoAddress, path: string, first: z.infer<typeof Comparison>, timeoutMs: number): Promise<z.infer<typeof Commit>[] | null> {
@@ -168,16 +180,34 @@ async function treeAt(json: JsonReader, repo: RepoAddress, commitSha: string, ti
   } catch (error) { return failed(error, 'tree'); }
 }
 
+/* A text file as a commit keeps it, or why it could not be read. */
+export type FileAt = { text: string } | { problem: string };
+export type FileReader = (repo: RepoAddress, path: string, commitSha: string, timeoutMs?: number) => Promise<FileAt>;
+
+async function fileAt(raw: RawReader, repo: RepoAddress, path: string, commitSha: string, timeoutMs: number): Promise<FileAt> {
+  if (!Sha.safeParse(commitSha).success) return { problem: 'The commit is not a full commit id.' };
+  try {
+    const body = await raw(repo, `contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${commitSha}`, timeoutMs);
+    return body ? { text: body.toString('utf8') } : { problem: 'Only a repository on github.com can be read.' };
+  } catch (error) {
+    return { problem: error instanceof GitHubRateLimited ? error.message : `GitHub didn't give ${path} of ${commitSha}.` };
+  }
+}
+
 const READ_MS = 10_000;
 
-/* A server shares one request limit across every REST reader, including each page of a comparison. */
-export function githubReaders(limits?: GitHubLimits): { readCompare: CompareReader; readMerged: MergeReader; readTree: TreeReader } {
+/* A server shares one request limit across every REST reader, including each page of a comparison or of a commit's checks. */
+export function githubReaders(limits?: GitHubLimits): { readCompare: CompareReader; readMerged: MergeReader; readTree: TreeReader; readRepoFile: FileReader; readCi: CiReader; dispatchCi: CiDispatcher } {
   const json: JsonReader = limits ? (repo, path, timeout) => limits.request(repo, () => githubJson(repo, path, timeout)) : githubJson;
+  const raw: RawReader = limits ? (repo, path, timeout) => limits.request(repo, () => githubRaw(repo, path, timeout)) : githubRaw;
   return {
     readCompare: (repo, refs, timeout = READ_MS) => compareAt(json, repo, refs, timeout),
     readMerged: (repo, refs, timeout = READ_MS) => mergedAt(json, repo, refs, timeout),
     readTree: (repo, commit, timeout = READ_MS) => treeAt(json, repo, commit, timeout),
+    readRepoFile: (repo, path, commit, timeout = READ_MS) => fileAt(raw, repo, path, commit, timeout),
+    readCi: githubCiReader(limits),
+    dispatchCi: githubCiDispatcher(limits),
   };
 }
 
-export const { readCompare, readMerged, readTree } = githubReaders();
+export const { readCompare, readMerged, readTree, readCi } = githubReaders();

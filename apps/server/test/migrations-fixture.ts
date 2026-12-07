@@ -1,21 +1,21 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import type { MigrationConfig } from 'drizzle-orm/migrator';
 import { drizzle, type PgliteDatabase } from 'drizzle-orm/pglite';
 import { migrate as migrateDrizzle } from 'drizzle-orm/pglite/migrator';
 import { afterAll, onTestFinished } from 'vitest';
-import { applyMissingMigrations, MIGRATIONS } from '../src/db/client.js';
+import { MIGRATIONS, migrateInOrder } from '../src/db/client.js';
 import { freshPglite } from './helpers-db.js';
 import { migrationsCut } from './migrations-before.js';
+import { removeTempFolder, tempFolder } from './temp-folder.js';
 
 /* What the migration tests share. They are split by migration number into files that run side by side. */
 
+/* As the app migrates: what a merged branch left below drizzle's newest record first, then drizzle's run, then the rest. */
 export async function migrate(db: PgliteDatabase, config: MigrationConfig): Promise<void> {
-  await migrateDrizzle(db, config);
-  await applyMissingMigrations(db, config);
+  await migrateInOrder(db, config, migrateDrizzle);
 }
 
 /* A fresh install, migrated once for the file by the first test that needs one: each test opens a copy of its own. */
@@ -51,8 +51,8 @@ export async function prepareInstalls(tags: readonly string[]): Promise<void> {
   const unknown = tags.filter(tag => !TAGS.includes(tag));
   if (unknown.length) throw new Error(`No migration is tagged ${unknown.join(', ')}.`);
   const ordered = [...new Set(tags)].sort((a, b) => TAGS.indexOf(a) - TAGS.indexOf(b));
-  const dir = await mkdtemp(join(tmpdir(), 'hh-installs-'));
-  afterAll(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempFolder('hh-installs-');
+  afterAll(() => removeTempFolder(dir));
   const client = await freshPglite();
   try {
     const db = drizzle(client);
@@ -64,6 +64,10 @@ export async function prepareInstalls(tags: readonly string[]): Promise<void> {
     }
     await migrate(db, { migrationsFolder: MIGRATIONS });
     installed = Promise.resolve(await client.dumpDataDir('none'));
+  } catch (error) {
+    /* A file whose collection fails may not run its afterAll. */
+    removeTempFolder(dir);
+    throw error;
   } finally {
     await client.close();
   }

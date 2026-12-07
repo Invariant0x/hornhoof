@@ -2,14 +2,16 @@ import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { agents, companies, departments, jobs, machines, nodeCodes, nodes, people, subscriptions, testParts, testRuns } from '../src/db/schema.js';
+import { agents, companies, departments, jobs, machineDepartments, machines, nodeCodes, nodes, people, personAccess, subscriptions, testParts, testRuns } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
+import { placement } from '../src/modules/conversation/placement.js';
 import { enqueueTurn, orchestratorOf, pump } from '../src/modules/conversation/queue.js';
 import { pickBuiltin } from '../src/modules/nodes/builtin.js';
 import { builtinOf } from '../src/modules/nodes/hub.js';
 import { FOLLOW_RETRY_MS, FOLLOW_TURN_MS, buildSoon, followOf, goodGrant, holdsBuiltin, holdsMachine, installingBuiltins, installingMachines, installs, leaderBuild, machineInstalls, nextToInstall, refreshBuild, releaseHeld, type LeaderBuild } from '../src/modules/network/follow.js';
 import type { Build } from '../src/modules/updates/registry.js';
 import { as, connectNode, listen, nextOf, ownPlan, setUpCompany, testApp, until } from './helpers.js';
+import { overPeerLink } from './builtin.js';
 import { gets } from './test-runs-company.js';
 
 const COMMIT = 'b'.repeat(40);
@@ -439,7 +441,7 @@ describe('a busy worker that waits for its turn to install', () => {
     onTestFinished(() => c.app.close());
     const w = await c.worker('mac');
     const machine = hashToken('mac');
-    const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`);
+    const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(w) });
     onTestFinished(() => node.close());
     node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
     await until(() => c.ctx.hub.isReady(builtinOf(machine)));
@@ -449,6 +451,91 @@ describe('a busy worker that waits for its turn to install', () => {
     expect(await pickBuiltin(c.ctx, c.db, machine)).toBeNull();
     await c.report(w, { commit: COMMIT, update: null });
     expect(await pickBuiltin(c.ctx, c.db, machine)).toBe(machine);
+  });
+
+  it("sends the work of a department's keys to the built-in node of a machine that works for it, unless its work in progress stays where it is", async () => {
+    const NODE_KEY = 'builtin-follow-key-0123456789abcdef';
+    const c = await company({ NODE_KEY });
+    const url = await listen(c.app);
+    onTestFinished(() => c.app.close());
+    const connect = async (name: string) => {
+      const row = await c.worker(name);
+      const machine = hashToken(name);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(row) });
+      onTestFinished(() => node.close());
+      node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
+      await until(() => c.ctx.hub.isReady(builtinOf(machine)));
+      return { machine, node };
+    };
+    const [first, second] = [await connect('mac'), await connect('box')].sort((a, b) => (a.machine < b.machine ? -1 : 1));
+    /* With no department's machine, the first in the server order; then the department's, from elsewhere too. */
+    expect(await pickBuiltin(c.ctx, c.db, null)).toBe(first!.machine);
+    const ours = { machines: [second!.machine], stays: false };
+    expect(await pickBuiltin(c.ctx, c.db, null, undefined, ours)).toBe(second!.machine);
+    expect(await pickBuiltin(c.ctx, c.db, first!.machine, undefined, ours)).toBe(second!.machine);
+    /* Work in progress keeps it where its program is; a department's node away leaves it to the others. */
+    expect(await pickBuiltin(c.ctx, c.db, first!.machine, undefined, { ...ours, stays: true })).toBe(first!.machine);
+    second!.node.close();
+    await until(() => !c.ctx.hub.isReady(builtinOf(second!.machine)));
+    expect(await pickBuiltin(c.ctx, c.db, null, undefined, ours)).toBe(first!.machine);
+  });
+
+  it("sends a department's key from the built-in node its work in progress is on to its department's machine while that node is to install", async () => {
+    const NODE_KEY = 'builtin-follow-key-0123456789abcdef';
+    const c = await company({ NODE_KEY });
+    const url = await listen(c.app);
+    onTestFinished(() => c.app.close());
+    const connect = async (name: string) => {
+      const id = await c.worker(name);
+      const machine = hashToken(name);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(id) });
+      onTestFinished(() => node.close());
+      node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
+      await until(() => c.ctx.hub.isReady(builtinOf(machine)));
+      return { id, machine };
+    };
+    const here = await connect('mac');
+    /* The one in the server order before the department's own, where the key would go without its department. */
+    const [other, theirs] = [await connect('box'), await connect('pad')].sort((a, b) => (a.machine < b.machine ? -1 : 1));
+    const ours = { machines: [theirs!.machine], stays: true };
+    expect(await pickBuiltin(c.ctx, c.db, here.machine, undefined, ours)).toBe(here.machine);
+    await c.ready(here.id);
+    expect(await pickBuiltin(c.ctx, c.db, here.machine)).toBe(other!.machine);
+    expect(await pickBuiltin(c.ctx, c.db, here.machine, undefined, ours)).toBe(theirs!.machine);
+  });
+
+  it("sends a department's key only to the built-in node of a machine whose owner sees the whole company", async () => {
+    const NODE_KEY = 'builtin-follow-key-0123456789abcdef';
+    const c = await company({ NODE_KEY });
+    const url = await listen(c.app);
+    onTestFinished(() => c.app.close());
+    const [sales] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'sales', roleCode: 'SAL' }).returning();
+    /* Ann saw the whole company when her built-in node signed in, so her machine keeps the data; then she has Sales
+       alone, while that socket of hers is still open. */
+    const [ann] = await c.db.insert(people).values({ companyId: c.companyId, name: 'Ann', email: 'ann@acme.test', status: 'active', scopeKind: 'company' }).returning();
+    const connect = async (name: string, personId: string) => {
+      const id = await c.worker(name, { personId, role: 'data' });
+      const machine = hashToken(name);
+      const node = await connectNode(url, `builtin.${machine}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${machine}`).digest('hex')}`, { headers: overPeerLink(id) });
+      onTestFinished(() => node.close());
+      node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [] });
+      await until(() => c.ctx.hub.isReady(builtinOf(machine)));
+      await c.db.insert(machineDepartments).values({ machineId: id, departmentId: sales!.id, companyId: c.companyId });
+      return machine;
+    };
+    /* Hers stands first in the server order, so the key would go there were her machine counted. */
+    const [first, second] = ['mac', 'box'].sort((a, b) => (hashToken(a) < hashToken(b) ? -1 : 1));
+    const hers = await connect(first!, ann!.id);
+    const ceos = await connect(second!, c.ownerId);
+    await c.db.update(people).set({ scopeKind: 'listed' }).where(eq(people.id, ann!.id));
+    await c.db.insert(personAccess).values({ companyId: c.companyId, personId: ann!.id, departmentId: sales!.id });
+    const [key] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'anthropic_api', kind: 'api_key', label: 'Key', status: 'ready', ownerPersonId: c.ownerId }).returning();
+    const [seller] = await c.db.insert(agents).values({ companyId: c.companyId, kind: 'worker', name: 'Seller', model: '', departmentId: sales!.id, subscriptionId: key!.id }).returning();
+    const placed = async () => (await placement(c.ctx, { id: seller!.id, kind: 'worker', nodeId: null, builtinMachine: null, roleKey: null }, { id: key!.id, kind: 'api_key' }, () => true))?.builtinMachine;
+    expect(await placed()).toBe(ceos);
+    /* Seeing the whole company again, she takes the department's keys there. */
+    await c.db.update(people).set({ scopeKind: 'company' }).where(eq(people.id, ann!.id));
+    expect(await placed()).toBe(hers);
   });
 
   /* As on 16.11: the MacBook had the build from 10:01 and installed it at 14:02, as a turn always ran there. */

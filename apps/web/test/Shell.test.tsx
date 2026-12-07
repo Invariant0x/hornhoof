@@ -127,7 +127,10 @@ describe('Shell', () => {
     const card = async (user: ReturnType<typeof userEvent.setup>, hostname: string) => {
       await user.click(screen.getByRole('button', { name: /^(Machines|Машины)$/ }));
       await user.click(await screen.findByRole('button', { name: new RegExp(`^(Open the card of |Открыть карточку )${hostname}$`) }));
-      return within(screen.getByRole('article', { name: hostname }));
+      const opened = within(screen.getByRole('article', { name: hostname }));
+      /* The access stands on the card's Settings tab (#2249). */
+      await user.click(opened.getByRole('tab', { name: /^(Settings|Настройки)/ }));
+      return opened;
     };
 
     it('shows standing access and lets its owner close and reopen it from the machine card without a key', async () => {
@@ -140,13 +143,13 @@ describe('Shell', () => {
       });
       const machine = await card(user, 'dev-laptop');
       const controls = within(machine.getByRole('region', { name: 'Computer access' }));
-      expect(controls.getByText('For the orchestrator')).toBeInTheDocument();
+      expect(controls.getByText('The orchestrator')).toBeInTheDocument();
       expect(controls.getAllByRole('button').map(button => button.textContent)).toEqual(['Close access']);
       await user.click(controls.getByRole('button', { name: 'Close access' }));
       expect(await controls.findByText('Access closed')).toBeInTheDocument();
       expect(controls.getAllByRole('button').map(button => button.textContent)).toEqual(['Reopen access']);
       await user.click(controls.getByRole('button', { name: 'Reopen access' }));
-      expect(await controls.findByText('For the orchestrator')).toBeInTheDocument();
+      expect(await controls.findByText('The orchestrator')).toBeInTheDocument();
       expect(calls.filter(call => call.method === 'POST')).toEqual([
         { method: 'POST', path: '/api/machines/m1/access/close', body: undefined },
         { method: 'POST', path: '/api/machines/m1/access/open', body: undefined },
@@ -154,7 +157,7 @@ describe('Shell', () => {
     });
 
     it.each([
-      { open: true, scope: 'orchestrator' as const, status: 'Access open' },
+      { open: true, scope: 'orchestrator' as const, status: 'Open' },
       { open: false, scope: null, status: 'Access closed' },
     ])('shows $status on someone else\'s machine without a switch', async ({ status, ...state }) => {
       const access = accessView('build-box', { ...state, machine: { id: 'm2', personId: 'p2' }, reachable: false, canOpen: false, canClose: false });
@@ -176,7 +179,7 @@ describe('Shell', () => {
       const access = { ...own, open: false, scope: null, reachable: false };
       const { user } = show({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, online: false, access }] }] });
       const machine = await card(user, 'dev-laptop');
-      const controls = within(machine.getByRole('region', { name: 'Доступ к машинам' }));
+      const controls = within(machine.getByRole('region', { name: 'Доступ к машине' }));
       expect(controls.getByText('Машина не в сети.')).toBeInTheDocument();
       expect(controls.getByRole('button', { name: 'Снова открыть доступ' })).toBeInTheDocument();
     });
@@ -242,7 +245,7 @@ describe('Shell', () => {
 /* The account menu's heading and groups of rows, with a line between groups that have entries. */
 describe('the section tabs', () => {
   const ICONS = '.tabs[data-fit="icons"]';
-  const NAMES = ['Map', 'Tasks, 2 waiting for you', 'People', 'Subscriptions & API', 'Machines'];
+  const NAMES = ['Map', 'Tasks, decisions assigned to you: 2', 'People', 'Subscriptions & API', 'Machines'];
 
   /* The top bar as wide as `width`, the logo shown or not, and what the tabs need in words. */
   function lay(width: number, brand: number, words: number) {
@@ -262,7 +265,7 @@ describe('the section tabs', () => {
     mockApi({ 'GET /api/org': [200, ORG], 'GET /api/requests': [200, decisions(REQUESTS)], ...routes });
     render(<LanguageProvider><Shell me={ME} onSignOut={() => {}} /></LanguageProvider>);
     const nav = screen.getByRole('navigation', { name: 'Sections' });
-    await within(nav).findByRole('button', { name: 'Tasks, 2 waiting for you' });
+    await within(nav).findByRole('button', { name: 'Tasks, decisions assigned to you: 2' });
     return { nav, measure: () => act(() => callbacks.forEach(fn => fn())) };
   }
 

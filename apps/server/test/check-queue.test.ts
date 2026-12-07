@@ -25,6 +25,19 @@ describe('physical machine admission across subscription nodes', () => {
     expect(sent.filter(reply => reply.state === 'running').map(reply => reply.id)).toEqual([a, b, c]);
   });
 
+  it('never lets the queue of a loaded machine stand with nothing running', async () => {
+    const sent: CheckQueueReply[] = [];
+    const queue = new CheckCoordinator({ warmupMs: 0, now: () => 0, send: (_node, reply) => { sent.push(reply); } });
+    onTestFinished(() => queue.close());
+    queue.node('one', 'loaded', { cpus: 8, load: 5.6 });
+    queue.acquire('one', { type: 'check.acquire', id: a, label: 'five-core part' }, 5);
+    queue.acquire('one', { type: 'check.acquire', id: b, label: 'author check' });
+    await tick();
+    expect(queue.inspect('one')).toMatchObject({ holders: [{ request: { id: a } }], queue: [{ request: { id: b } }] });
+    queue.release('one', a); await tick();
+    expect(sent.filter(reply => reply.state === 'running').map(reply => reply.id)).toEqual([a, b]);
+  });
+
   it('reads holders and FIFO waiters without admitting, releasing or changing a claim', async () => {
     vi.useFakeTimers({ now: 1000 });
     onTestFinished(() => { vi.useRealTimers(); });
@@ -268,11 +281,37 @@ describe('running check leases reported by a live node', () => {
     expect(holders()).toEqual([a]);
   });
 
+  /* #2295: a grant that did not reach the node, as around a restart, left the slot held while the node still waited for it. */
+  it('tells the node again of a grant it holds, as it may wait for it still', async () => {
+    const { load, sent } = await setup();
+    const grants = () => sent.filter(reply => reply.id === a && reply.state === 'running').length;
+    expect(grants()).toBe(1);
+    vi.setSystemTime(1001 + LOAD_MS);
+    load('one', 1, [a]);
+    expect(grants()).toBe(2);
+    /* A grant newer than the report is not told again. */
+    load('one', 2, [a], 999);
+    expect(grants()).toBe(2);
+  });
+
+  it('frees a place in the queue its node no longer holds, so none waits behind it', async () => {
+    const { queue, load, sent } = await setup();
+    const waiting = () => queue.inspect('two')!.queue.map(entry => entry.request.id);
+    vi.setSystemTime(1001 + LOAD_MS);
+    load('two', 1, [b]);
+    await tick();
+    expect(waiting()).toEqual([b]);
+    load('two', 2, []);
+    await tick();
+    expect(waiting()).toEqual([]);
+    expect(sent).toContainEqual({ type: 'check.state', id: b, state: 'ended', position: 0 });
+  });
+
   it('keeps a reported lease, a lease of another node, and a lease when the old node omits the list', async () => {
     const { queue, machine, load, holders } = await setup();
     vi.setSystemTime(1001 + LOAD_MS);
     load('one', 1, [a]);
-    load('two', 1, []);
+    load('two', 1, [b]);
     queue.node('one', 'host', machine);
     await tick();
     expect(holders()).toEqual([a]);

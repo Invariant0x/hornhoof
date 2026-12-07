@@ -97,6 +97,9 @@ export async function lockClosingParent(tx: Tx, task: Task, set: Partial<Task>):
 /* A change of status says in its line of the log where it went from and to, so the history tells how long each lasted. */
 export const statusNoted = (n: Note, from: Task['status'], to: Task['status']): Note => (from === to ? n : { ...n, data: { ...n.data, fromStatus: from, toStatus: to } });
 
+const locksCompany = (n: Note, set: Partial<Task>): boolean =>
+  Boolean(n.data?.turnCleanup || n.data?.independentPart || set.turnId || set.urgent !== undefined);
+
 /* One move: the task changes only if nobody moved it since it was read, and the move is written to its log. */
 /* wakes: the turns the move needs, kept with it until they are queued. hold: the pipelines what goes with the move puts
    the task on, held before any task. */
@@ -110,7 +113,7 @@ export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, a
        is kept, so one of them done meanwhile is seen, or sees this task wait for it. */
     /* A result joins a turn as a release closes the turn: the company goes first, then the task rows, as in every move of
        turns, so the release sees it or it sees the release. */
-    if (n.data?.turnCleanup || n.data?.independentPart || set.turnId) await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, task.companyId)).for('no key update');
+    if (locksCompany(n, set)) await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, task.companyId)).for('no key update');
     /* Its pipelines before any task, as a change of a pipeline takes them: the stage the task follows its holder to, or
        one what goes with the move names, stays until the move is in. */
     await holdPipelines(tx, hold);
@@ -131,7 +134,7 @@ export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, a
     lit = await givesBack(tx, row, n, event);
     await also?.(tx, row);
     await doneWhole(tx, task, set, n, true);
-    if (CLOSED.includes(row.status)) unstuck = await letStuckGo(tx, row.id);
+    if (CLOSED.includes(row.status)) unstuck = await withdrawQuestions(tx, row.id, ['question', 'choice', 'stuck']);
     await keepWaitsWithMove(tx, task, row, { kind: n.kind, actor: n.actor, eventId: event.id });
     if (CLOSED.includes(row.status) && row.parentId) wakes.push(...(await workUnderDone(tx, row, n.actor.agentId)));
     /* What waited for it starts with the same move, so its turn is kept with it. */
@@ -154,7 +157,9 @@ export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, a
 }
 
 /* Hornhoof's notes that the task stood still are over once it moves again: handed on, handed in or reported. */
-export async function letStuckGo(tx: Tx, taskId: string): Promise<boolean> {
-  const gone = await tx.update(requests).set({ status: 'withdrawn', answeredAt: new Date() }).where(and(eq(requests.taskId, taskId), eq(requests.status, 'open'), eq(requests.kind, 'stuck'))).returning({ id: requests.id });
+export const letStuckGo = (tx: Tx, taskId: string) => withdrawQuestions(tx, taskId, ['stuck']);
+
+async function withdrawQuestions(tx: Tx, taskId: string, kinds: (typeof requests.$inferSelect.kind)[]): Promise<boolean> {
+  const gone = await tx.update(requests).set({ status: 'withdrawn', answeredAt: new Date() }).where(and(eq(requests.taskId, taskId), eq(requests.status, 'open'), inArray(requests.kind, kinds))).returning({ id: requests.id });
   return gone.length > 0;
 }

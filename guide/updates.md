@@ -38,6 +38,12 @@ A computer set up before 0.8.4 has no such updater yet, and Machines says its no
 
 The orchestrator and the heads wait for such a node for three minutes at most. After that their next turn goes to another machine of their plan or, when the plan has no other, to the node that waits, whose work runs on. Other agents' turns wait for the update.
 
+## Why does a machine say a node has not come back?
+
+A node that stopped for an update and is not back within 5 minutes is marked **Node not back** on its machine, and Operations hears of it once. The machine may be off, or the node cannot reach the company, as when a firewall on that computer stands between them. Run the install command on that machine again without `--join`, or check `docker logs` of the node.
+
+On a computer with the company's core, and on the server's own, the nodes that reach the company through that computer run on a Docker network of their own, `<project>_nodes`, with nothing else of Hornhoof but `front`, which they reach by its name. No firewall rule for a node's container address is needed there, and access comes back by itself after a restart or when a container is made again. A node that runs already moves onto that network the next time an update replaces it.
+
 ## Go back to an earlier build
 
 Versions in the account menu lists the published builds, with the one running now. It goes back to an earlier one the same way.
@@ -69,6 +75,17 @@ To take the link back, on a build that has public links:
    ```sh
    docker compose exec -T app node apps/server/dist/cli.js link <name> < key-file
    ```
+
+## What if a part of Hornhoof stops?
+
+The updater looks after the services of the install: front, the keeper, the app, the database and the built-in node. One that stands stopped for two minutes, or keeps restarting or stays unhealthy for five minutes (the database for half an hour), is started again. The database is the one it never starts once it stands stopped: whoever stopped it may be copying or moving its files, and a database started on files half copied is broken. Operations hears of it, and whoever stopped it starts it again. The updater writes that in its log, and Operations hears of it. When three restarts do not hold, it tries once an hour and says so.
+
+It leaves alone only what it stops itself, as during an update or a restore of a backup, and what is written down as stopped until a time. A service other than the database that anyone else stops, by hand or by a command on the computer, is started again; while such a command still runs, the app waits for its end. To keep a service stopped, write it down first, next to `compose.yaml`, with the time it ends in seconds since 1970, a week ahead at most. The company hears that it is held, and until when; at that time it is started again. A line with a later time, or one that cannot be read, holds nothing. For an hour:
+
+```sh
+echo "app $(($(date +%s) + 3600))" >> stopped-services
+docker compose stop app
+```
 
 ## What if the updater restarts in the middle?
 

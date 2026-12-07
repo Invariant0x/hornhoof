@@ -1,8 +1,9 @@
 import type { Term } from '../../db/net.js';
+import type { Route } from '../link/relay.js';
 import { parseBeat, type Beats, type Stance } from './beats.js';
 import type { Clocks } from './lease.js';
 import { reasonOf } from './machine-keys.js';
-import { above, nextEntryStep, nextWindow, NO_WINDOW, UNREACHED_MS, type EntrySample, type Poll, type Window } from './takeover-step.js';
+import { above, KEPT_MS, nextEntryStep, nextWindow, NO_WINDOW, UNREACHED_MS, type EntrySample, type Kept, type Poll, type Window } from './takeover-step.js';
 
 /* How a keeper that would lead and holds no lease comes back in, once another machine holds a copy that finished: it
    never takes a term on its own word. Each second it looks at the company's name at hornhoof.org and at what the
@@ -56,6 +57,8 @@ export class Reentry {
   private followed = false;
   /* It took the server over a moment ago, and has not yet seen at which generation the name is its own. */
   private fresh = false;
+  /* Its link client ran on from the lease that ended, with the registration it held then. */
+  private kept: Kept | null = null;
   private readonly clocks: () => Clocks;
 
   constructor(private readonly opts: ReentryOptions) {
@@ -67,6 +70,17 @@ export class Reentry {
     return this.granted;
   }
 
+  /* The lease ended, and its link client runs on, with the registration it held while it led and the term it held
+     last: the way back goes by that registration first. */
+  keep(kept: Omit<Kept, 'since'>): void {
+    this.kept = { ...kept, since: this.clocks().mono };
+  }
+
+  /* Whether its link client runs on from the lease that ended. */
+  keeps(): boolean {
+    return this.kept !== null;
+  }
+
   /* The lease was taken: what led to it is used up. The link's client runs from here on. */
   taken(): void {
     this.granted = null;
@@ -74,6 +88,7 @@ export class Reentry {
     this.fresh = false;
     this.asked = null;
     this.promised = null;
+    this.kept = null;
     this.shut();
     this.say('');
     if (!this.opts.tunnel.runs()) this.opts.tunnel.start();
@@ -91,8 +106,10 @@ export class Reentry {
 
   /* One look, each second. With a lease held, or while no proof is needed, there is nothing to come back to. */
   async tick(): Promise<void> {
+    this.letKeptGoInTime();
     if (this.working || this.followed) return;
     if (this.opts.idle() || this.opts.needed() !== true) {
+      this.kept = null;
       this.shut();
       return;
     }
@@ -104,6 +121,17 @@ export class Reentry {
     } finally {
       this.working = false;
     }
+  }
+
+  /* The link client of the lease that ended runs on for a lease at most, though a look fails or never ends meanwhile, as
+     while its database does not answer: past that it holds the name without a term, and keeps a copy from taking over. */
+  private letKeptGoInTime(): void {
+    if (!this.kept || this.clocks().mono - this.kept.since < KEPT_MS) return;
+    this.kept = null;
+    this.opts.tunnel.stop();
+    this.registering = null;
+    this.shut();
+    this.say("No new term came in time: this machine's link client stops, and it comes back in as before.");
   }
 
   /* The window starts over. What is known of the relay's start stays: only a relay that started again is new. */
@@ -154,53 +182,71 @@ export class Reentry {
     const client = opts.client();
     const poll = client ? await opts.poll() : null;
     this.window = nextWindow(this.window, poll, false);
-    if (poll?.route.known) {
-      const { state, generation } = poll.route;
-      /* hornhoof.org names the client that holds the name, and nobody once the name is free. Who made the
-         registration a free name stands at is then what this keeper knows itself: its own client, when that held the
-         name at this very registration, or whoever it saw holding it there a look ago. A name that is free at any
-         other registration is nobody's it knows, and it takes nothing by it. */
-      const maker = poll.route.client ?? (generation === opts.made?.() ? client : this.route?.generation === generation ? this.route.client : null);
-      this.route = { state, client: maker, generation, sent: poll.sent };
-    }
+    if (poll?.route.known) this.noteRoute(poll.route, poll.sent, client);
     /* A look that does not know its own link client cannot tell its own registration from another machine's: it
        decides nothing by the name, and what it saw of it before is looked at again once the link is known. */
     const route = client ? this.route : null;
-    if (this.fresh && this.route) {
-      /* The registration it just made is the one at the generation the name stands at, when the name is its own. */
-      if (this.route.state === 'held' && this.route.client === client) this.registering = this.route.generation - 1;
-      this.fresh = false;
-    }
+    if (this.fresh && this.route) this.noteRegistration(client);
     const ownTerm = await opts.ownTerm();
     const now = this.clocks();
     const step = nextEntryStep({
       now, needed: true, self: opts.self, ownTerm, latest: this.latest(ownTerm), b: this.copy(), asked: this.asked, window: this.window,
-      route, registering: this.registering, client: client ?? '', tunnel: opts.tunnel.runs(), flag: opts.flag(), gaveUp: this.gaveUp(route, now),
+      route, registering: this.registering, client: client ?? '', tunnel: opts.tunnel.runs(), flag: opts.flag(), gaveUp: this.gaveUp(route, now), kept: this.kept,
     });
+    await this.act(step);
+  }
+
+  /* hornhoof.org names the client that holds the name, and nobody once the name is free. Who made the registration a
+     free name stands at is then what this keeper knows itself: its own client, when that held the name at this very
+     registration, or whoever it saw holding it there a look ago. A name that is free at any other registration is
+     nobody's it knows, and it takes nothing by it. */
+  private noteRoute(known: Extract<Route, { known: true }>, sent: Clocks, client: string | null): void {
+    const { state, generation } = known;
+    const maker = known.client ?? (generation === this.opts.made?.() ? client : this.route?.generation === generation ? this.route.client : null);
+    this.route = { state, client: maker, generation, sent, relayStarted: known.relayStarted };
+  }
+
+  /* The registration it just made is the one at the generation the name stands at, when the name is its own. */
+  private noteRegistration(client: string | null): void {
+    if (this.route?.state === 'held' && this.route.client === client) this.registering = this.route.generation - 1;
+    this.fresh = false;
+  }
+
+  /* What the step says: lead, wait, follow, take the name again, start over, or ask the copy for the next term. */
+  private async act(step: ReturnType<typeof nextEntryStep>): Promise<void> {
     if (step.do === 'take') return void (this.granted = { sent: step.sent, term: step.term });
     /* What let it lead a look ago lets it lead no more. */
     this.granted = null;
     if (step.do === 'wait') return this.say(`This machine does not lead yet: it waits for ${step.why}.`);
-    if (step.do === 'follow') {
-      opts.tunnel.stop();
-      /* Written down first: only then does this keeper stop looking. One that could not write it tries again. */
-      await opts.follow();
-      this.followed = true;
-      return this.say('Another machine leads now, or the name moved on; this machine follows.');
-    }
-    if (step.do === 'register') {
-      this.registering = step.generation;
-      opts.tunnel.start();
-      return this.say("Taking the company's name at hornhoof.org again.");
-    }
-    if (step.do === 'stop') {
-      /* Its own name at a later generation proves nothing: someone may have registered between. */
-      opts.tunnel.stop();
-      this.registering = null;
-      this.shut();
-      return this.say("The company's name was registered in between; this machine starts over.");
-    }
+    if (step.do === 'follow') return this.followOther();
+    if (step.do === 'register') return this.registerAgain(step.generation);
+    if (step.do === 'stop') return this.startOver();
     await this.askPromise(step.term);
+  }
+
+  private async followOther(): Promise<void> {
+    this.kept = null;
+    this.opts.tunnel.stop();
+    /* Written down first: only then does this keeper stop looking. One that could not write it tries again. */
+    await this.opts.follow();
+    this.followed = true;
+    this.say('Another machine leads now, or the name moved on; this machine follows.');
+  }
+
+  private registerAgain(generation: number | null): void {
+    this.registering = generation;
+    this.opts.tunnel.start();
+    this.say("Taking the company's name at hornhoof.org again.");
+  }
+
+  /* Its own name at a later generation proves nothing: someone may have registered between. */
+  private startOver(): void {
+    const kept = this.kept !== null;
+    this.kept = null;
+    this.opts.tunnel.stop();
+    this.registering = null;
+    this.shut();
+    this.say(kept ? "The company's name is not as this machine held it, or no new term came in time: its link client stops, and it comes back in as before." : "The company's name was registered in between; this machine starts over.");
   }
 
   /* The copy is asked for the next term. Its answer counts as its word from when the ask went out. */

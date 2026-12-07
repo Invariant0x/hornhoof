@@ -1,5 +1,5 @@
 import type { NodeLoad } from '@hornhoof/protocol';
-import type { BuiltinView, ComputerAccessView, MachineView, Running, SubView } from '../types';
+import type { BuiltinView, ComputerAccessView, MachineTurns, MachineView, Running, SubView } from '../types';
 
 export type MachineRow = Omit<MachineView, 'owner' | 'lendsTests'> & {
   owner: MachineView['owner'] | null;
@@ -14,6 +14,9 @@ export type MachineRow = Omit<MachineView, 'owner' | 'lendsTests'> & {
   access: ComputerAccessView | null;
 };
 
+/* The turns of the built-in node against its machine's ceiling; none from an older server or one that said nothing. */
+const turnsOf = (builtin: BuiltinView): MachineTurns | null => builtin.turns ?? null;
+
 /* The server merges work in map order; older responses still keep built-in work apart. */
 function combinedRunning(machine: Running, builtin: Running): Running {
   const agents = new Map([...machine.agents, ...builtin.agents].map(a => [a.id, a]));
@@ -21,11 +24,30 @@ function combinedRunning(machine: Running, builtin: Running): Running {
   return { agents: [...agents.values()], parts: [...parts.values()] };
 }
 
+function optionalField<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
+  return value === undefined ? {} : ({ [key]: value } as Partial<Record<K, V>>);
+}
+
+function pickField<V>(first: V | undefined, second: V | undefined): V | undefined {
+  return first !== undefined ? first : second;
+}
+
+function machineDiskFields(first: Pick<MachineView, 'disk' | 'diskUse'>, second: BuiltinView | null) {
+  const b: Partial<Pick<BuiltinView, 'disk' | 'diskUse'>> = second ?? {};
+  return {
+    ...optionalField('disk', pickField(first.disk, b.disk)),
+    ...optionalField('diskUse', pickField(first.diskUse, b.diskUse)),
+  };
+}
+
 function machineConnection(machine: MachineView, builtin: BuiltinView | null) {
+  const copyNames = { ...(builtin?.copyNames ?? {}), ...(machine.copyNames ?? {}) };
   return {
     online: machine.online || Boolean(builtin?.online),
     load: machine.load ?? builtin?.load ?? null,
     replicas: machine.replicas ?? builtin?.replicas ?? null,
+    ...machineDiskFields(machine, builtin),
+    ...(Object.keys(copyNames).length ? { copyNames } : {}),
   };
 }
 
@@ -55,7 +77,7 @@ export function machineRows(machines: MachineView[], builtin: BuiltinView | null
   const keys = subs.filter(s => s.kind === 'api_key').map(s => ({ id: s.id, provider: s.provider, status: s.status === 'needs_login' ? 'needs_login' as const : 'ready' as const, online: s.online }));
   const rows = machines.map(m => joinedMachineRow(m, m.id === host ? builtin : null, keys));
   if (!builtin || machines.some(m => m.id === host)) return rows;
-  return [...rows, { id: 'builtin', hostname: builtinName, source: null, server: true, openAt: builtin.webPort ?? null, refusedBy: builtin.refusedBy ?? [], access: builtin.access ?? null, owner: null, lendsTests: null, os: 'linux', arch: '', online: builtin.online, lastSeenAt: null, plans: keys, load: builtin.load, replicas: builtin.replicas, running: builtin.running, programs: builtin.programs, browserError: builtin.browserError || null, checkError: builtin.checkError || null, drain: builtin.drain ?? null }];
+  return [...rows, { id: 'builtin', hostname: builtinName, source: null, server: true, openAt: builtin.webPort ?? null, refusedBy: builtin.refusedBy ?? [], access: builtin.access ?? null, owner: null, lendsTests: null, os: 'linux', arch: '', online: builtin.online, lastSeenAt: null, plans: keys, load: builtin.load, turns: turnsOf(builtin), ...(builtin.copyNames ? { copyNames: builtin.copyNames } : {}), ...machineDiskFields(builtin, null), replicas: builtin.replicas, running: builtin.running, programs: builtin.programs, browserError: builtin.browserError || null, checkError: builtin.checkError || null, drain: builtin.drain ?? null, fileStore: builtin.fileStore ?? null, silentSince: builtin.silentSince }];
 }
 
 function poolLoads(machines: MachineView[], host: MachineView | null, builtin: BuiltinView | null, apart: BuiltinView | null): NodeLoad[] {

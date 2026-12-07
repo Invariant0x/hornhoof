@@ -137,7 +137,7 @@ describe('Map', () => {
     const { container } = render(<LanguageProvider><MapScreen {...PROPS} /></LanguageProvider>);
     await screen.findByRole('button', { name: new RegExp(`^${long}`) });
     await waitFor(() => expect([...container.querySelectorAll<HTMLElement>('.map .dept')].map(c => c.style.height)).toEqual(['230px', '230px']));
-    for (const selector of ['.dname', '.dept .row2', '.dept .detail', '.dept .now', '.dept .now > span', '.ticker', '.ticker .tx'])
+    for (const selector of ['.dname', '.dept .row2', '.dept .detail', '.dept .now', '.dept .now > span'])
       for (const rule of rulesFor(selector)) {
         expect.soft(rule.decls['text-overflow'], `${selector} ends in no ellipsis`).not.toBe('ellipsis');
         expect.soft(rule.decls['white-space'], `${selector} wraps`).not.toBe('nowrap');
@@ -383,10 +383,10 @@ describe('Map', () => {
     mockApi({ 'GET /api/org': () => new Promise(done => (answer = done)), 'GET /api/version': [200, { version: '0.39.1', commit: 'a276aa6c0ffee' }] });
     const { container, rerender } = render(<MapScreen {...PROPS} />);
     expect(container.querySelector('.map[aria-busy="true"] > .map-version')).toBeInTheDocument();
-    await waitFor(() => expect(container.querySelector('.map-version')).toHaveTextContent('0.39.1 (a276aa6)'));
+    await waitFor(() => expect(container.querySelector('.map-version')).toHaveTextContent(/^0\.39\.1$/));
     answer([200, ORG_WITH_TEAMS]);
     await screen.findByText('Marketing');
-    await waitFor(() => expect(container.querySelector('.map > .map-room > .map-version')).toHaveTextContent('0.39.1 (a276aa6)'));
+    await waitFor(() => expect(container.querySelector('.map > .map-room > .map-version')).toHaveTextContent(/^0\.39\.1$/));
     expect(container.querySelectorAll('.map-version')).toHaveLength(1);
     rerender(<MapScreen {...PROPS} inside />);
     expect(container.querySelector('.map-version')).not.toBeInTheDocument();

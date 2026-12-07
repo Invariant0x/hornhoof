@@ -135,6 +135,17 @@ describe('the task engine', () => {
     });
   });
 
+  it('tells one who did not give a blocked task out that their comment left it blocked, and how it opens', async () => {
+    const c = await company();
+    const task = await c.memberTask();
+    await blocked(c.ctx, c.bruno.id, task.id, 'Which currency?');
+    const rita = await mcpOf(c, c.rita.id);
+    const said = await rita.callTool({ name: 'comment', arguments: { task: task.number, text: 'Euros, I think.' } });
+    expect(said.isError).toBeFalsy();
+    expect((said.content as { text: string }[])[0]!.text).toBe(`Noted on #${task.number}. It stays blocked: this comment did not open it. The head of its department or the orchestrator writes the answer into it with update_task, which opens it again.`);
+    expect(await c.read(task.id)).toMatchObject({ status: 'blocked' });
+  });
+
   it('refuses to block a task that is blocked already, and tells nobody again', async () => {
     const { ctx, CEO, bruno, memberTask, read } = await company();
     const task = await memberTask();
@@ -282,9 +293,10 @@ describe('the task engine', () => {
       await db.update(tasks).set({ status: 'cancelled', closedAt: new Date(), assigneeAgentId: null }).where(eq(tasks.id, task.id));
       return begin(fn, config);
     });
-    const answered = await answer(ctx, CEO, asked.request.id, { answer: 'EUR' });
+    await expect(answer(ctx, CEO, asked.request.id, { answer: 'EUR' })).rejects.toMatchObject({ status: 409, reason: 'request_closed' });
     expect((await read(task.id)).status).toBe('cancelled');
-    expect(answered.wakes).toEqual([]);
+    const [unchanged] = await db.select().from(requests).where(eq(requests.id, asked.request.id));
+    expect(unchanged!.answer).toBeNull();
   });
 
   it('gives no subtask under a task cancelled while it was being made', async () => {

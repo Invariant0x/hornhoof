@@ -130,6 +130,10 @@ async function wholeInside(page: Page, shown: Locator, width: number) {
 }
 
 /* The ring in the marker of the step Hornhoof works on, and that step's words. */
+/* The card of a plan that works: its status says so, and no block of it says to sign in. */
+const readyCard = (page: Page, look: Look) => page.getByRole('article')
+  .filter({ has: page.locator('.cv-ident .status.ready') })
+  .filter({ hasNot: page.getByRole('heading', { name: words(look).cards.signInTitle, exact: true }) });
 const ringOf = (shown: Locator) => shown.locator('.conn-steps > .now .conn-mk > .spinner');
 const nowStep = (shown: Locator) => shown.locator('.conn-steps > .now > span:last-child');
 
@@ -177,7 +181,7 @@ test.describe('a plan connecting after its sign-in code', () => {
     opened.plans.now = [plan('codex', 'ready')];
     await opened.connect('codex', null);
     await expect(part(page, EN, 'codex')).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: t.cards.aboutPlan, exact: true })).toBeVisible();
+    await expect(readyCard(page, EN)).toBeVisible();
   });
 
   test('Antigravity: the card shows the steps of a sign-in in the install window, the time since the code, then the ready card', async ({ page }) => {
@@ -198,7 +202,7 @@ test.describe('a plan connecting after its sign-in code', () => {
     opened.plans.now = [plan('antigravity', 'ready')];
     await opened.connect('antigravity', null);
     await expect(shown).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: t.cards.aboutPlan, exact: true })).toBeVisible();
+    await expect(readyCard(page, EN)).toBeVisible();
   });
 
   /* Design #1656: a screen reader hears each step, not each second, and the line does not shift as the time counts. */
@@ -233,7 +237,7 @@ test.describe('a plan connecting after its sign-in code', () => {
     const region = (await said.elementHandle())!;
     opened.plans.now = [plan('codex', 'ready')];
     await opened.connect('codex', null);
-    await expect(page.getByRole('heading', { name: t.cards.aboutPlan, exact: true })).toBeVisible();
+    await expect(readyCard(page, EN)).toBeVisible();
     await expect(said).toHaveText(t.subs.connection.ready('Codex'));
     expect(await region.evaluate(el => el.isConnected)).toBe(true);
     await expect(page.getByRole('status').filter({ hasText: t.subs.connection.ready('Codex') })).toHaveCount(1);
@@ -363,13 +367,13 @@ for (const look of LOOKS) {
         opened.plans.now = [plan('antigravity', 'ready')];
         await opened.connect('antigravity', null);
         await expect(shown).toHaveCount(0);
-        const card = page.getByRole('heading', { name: t.cards.aboutPlan, exact: true });
+        const card = readyCard(page, look);
         await expect(card).toBeVisible();
         await card.evaluate(el => el.scrollIntoView({ block: 'center' }));
         await page.screenshot({ path: `${SHOTS}/${browserName}-${name}-${state}.png`, animations: 'disabled' });
         opened.plans.now = [plan('antigravity', 'needs_login')];
         await say(page, { type: 'reconnected' });
-        await expect(page.getByRole('heading', { name: t.cards.aboutPlan, exact: true })).toHaveCount(0);
+        await expect(readyCard(page, look)).toHaveCount(0);
         continue;
       }
       if (state === 'connecting') {

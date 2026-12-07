@@ -1,3 +1,4 @@
+import { version as builtVersion } from '../package.json';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
@@ -31,7 +32,9 @@ const TRACKER: Record<string, Reply> = {
 
 async function answerField(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: /^Tasks/ }));
-  const waiting = await screen.findByRole('region', { name: 'Waiting for you' });
+  const lists = await screen.findByRole('navigation', { name: 'Task lists' });
+  await user.click(await within(lists).findByRole('button', { name: /^Waiting for people/ }));
+  const waiting = await screen.findByRole('region', { name: 'Waiting for people' });
   return within(await within(waiting).findByRole('article', { name: /#9/ })).getByLabelText('Your answer');
 }
 
@@ -84,16 +87,23 @@ describe('App', () => {
   it.each([
     ['log in', '/', [401, signedOut], 'heading', 'Log in'],
     ['board', '/tasks?department=d2&view=board', [200, ME], 'region', 'Board'],
-  ] as const)('shows the version in a footer below the %s screen', async (_screen, path, me, role, name) => {
+  ] as const)('shows just the version number in the %s corner', async (_screen, path, me, role, name) => {
     window.history.replaceState(null, '', path);
     mockApi({ ...TRACKER, 'GET /api/org': [200, DEV_ORG], 'GET /api/setup': [200, { needed: false }], 'GET /api/me': [...me],
       'GET /api/version': [200, { version: '0.4.0', commit: 'abc1234def', migrations: 5 }] });
     render(<App />);
     const content = await screen.findByRole(role, { name });
-    const version = await screen.findByText('0.4.0 (abc1234)');
-    const footer = screen.queryByRole('contentinfo');
-    expect(footer).toContainElement(version);
-    expect(footer!.previousElementSibling).toContainElement(content);
+    await waitFor(() => expect(document.querySelector('.version-mark')?.textContent).toBe('0.4.0'));
+    expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
+    expect(content).toBeVisible();
+  });
+
+  it('keeps the installed version in the corner on a startup error', async () => {
+    mockApi({ 'GET /api/setup': [200, { needed: false }], 'GET /api/me': [500, { error: { code: 'internal' } }], 'GET /api/version': [503, { error: { code: 'unavailable' } }] });
+    render(<App />);
+    expect(await screen.findByText('Hornhoof is not responding')).toBeInTheDocument();
+    expect(document.querySelector('.version-mark')?.textContent).toBe(builtVersion);
+    expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
   });
 
   it('opens the workspace once the person logs in', async () => {

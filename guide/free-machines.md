@@ -1,12 +1,12 @@
 # Tests and heavy work on free machines
 
-> In short: an agent checks its change in its own workspace, including installs, named test files, types, lint, builds and quality checks. Every test of a release runs together once, through `run_tests`, split into groups over free machines. Other non-check work can use `run_work`. Only machines lent to test runs take this work, and a loaded one takes none.
+> In short: an agent checks its change in its own workspace, including installs, named test files, types, lint, builds and quality checks. The checks of a task that need more machines run through `run_tests`, split into groups over free machines. A release does not use it: it relies on the repository's own CI. Other non-check work can use `run_work`. Only machines lent to test runs take this work, and a loaded one takes none.
 
 The names in `code`, like `run_tests` or `pool`, are tools the agents use. You do not type them.
 
 ## Where do the tests run?
 
-An agent runs every test of a release with `run_tests`, only on `main`, a turn's branch or a `release-` branch. The first run of a release runs every test file; each later run of the same release runs only what failed or changed since. Hornhoof sends the run to whichever machine of the company is freest at that moment, while the agents keep working where they are. On any other branch, a task's own above all, `run_tests` starts nothing: an agent checks its change right away in its own workspace, by local tests of what it touched. Install from the lockfile once there, and again when it changes. A test command with no named files, or with a directory, glob, loop or variable as its selection, counts as a whole suite. Named browser test files run locally when the browser is there; installing it is allowed.
+An agent runs the checks of a task with `run_tests`, only on `main`, a turn's branch or a `release-` branch: the files of its change and the tests selected for them. A release is not checked this way. It is recorded on the repository's own CI for the exact commit, which Hornhoof reads from the repository's host, or with no run where the repository has no CI. Hornhoof sends the run to whichever machine of the company is freest at that moment, while the agents keep working where they are. On any other branch, a task's own above all, `run_tests` starts nothing: an agent checks its change right away in its own workspace, by local tests of what it touched. Install from the lockfile once there, and again when it changes. A test command with no named files, or with a directory, glob, loop or variable as its selection, counts as a whole suite. Named browser test files run locally when the browser is there; installing it is allowed.
 
 A test runner that can split a suite runs it in parts, one part on each of several machines at once.
 
@@ -66,11 +66,12 @@ Every machine is lent at first. Its owner, or someone who sees the whole company
 
 ## What if no machine is free?
 
-The run waits, and starts on the first machine that frees up. A part that finds none within 2 hours ends.
+The run waits, and starts on the first machine that frees up. A part that finds none within 2 hours ends. After half an hour, the head of the department of whoever started the run is told once, or Operations where there is no head, so that a machine can be brought on or the check run another way.
 
 Once a test part starts, new output or progress restarts its quiet timer. Hornhoof allows one and a half times the
 estimated duration of the part plus one minute, or one hour when it has no recorded times. At the end of that quiet
-period, the node alerts Operations and stops the part. Set `minutes` in `run_tests` to impose an upper time limit on
+period, the node stops the part and the head of the department of whoever started the run is told, or Operations where
+there is no head. Set `minutes` in `run_tests` to impose an upper time limit on
 each part, including parts still making progress.
 
 ## What happens on the machine during a run?

@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agentEvents, agents, companies, departments, jobs, people, telegramBots, telegramReplies } from '../src/db/schema.js';
+import { agentEvents, agents, companies, departments, jobs, people, telegramBots, telegramIncoming, telegramReplies } from '../src/db/schema.js';
 import { pump } from '../src/modules/conversation/queue.js';
+import { Merger } from '../src/modules/merge/merger.js';
 import { splitForTelegram } from '../src/modules/telegram/api.js';
 import { fakeTelegram, type FakeTelegram, type TelegramUser } from './fake-telegram.js';
 import { appOn, as, connectNode, invitePerson, listen, nextOf, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
+import { forkOf, pgliteSource } from './merge-fixture.js';
 
 const NODE_KEY = 'k'.repeat(40);
 const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
@@ -373,7 +378,108 @@ describe('a message through the bot', () => {
     expect(run.prompt).toContain("This is Wes writing to you directly in Telegram. Wes is the CEO's delegate and responsible for your department.");
   });
 
-  it.each(['agent_failed', 'cancelled'] as const)('sends only the failure words when a turn ends with %s after progress', async error => {
+  it('recovers the original Telegram job after a saved message loses its acknowledgement', async () => {
+    const { app, db, ceo, owner, tg, builtin } = await company();
+    await setTelegram(app, ceo, owner.id, '@Ivan_K');
+    await connectBot(app, ceo, 'orchestrator', TOKEN);
+    const update = tg.write(TOKEN, IVAN, 'Deliver this only once.');
+    const run = await nextOf(builtin, 'job.run');
+    await until(async () => (await db.select().from(telegramReplies)).some(r => r.jobId === run.jobId));
+    const [bot] = await db.select().from(telegramBots);
+    const repeated = { update_id: update, message: { message_id: 1, date: 1, chat: { id: IVAN.id, type: 'private' as const }, from: { ...IVAN, is_bot: false }, text: 'Deliver this only once.' } };
+    const { receive } = await import('../src/modules/telegram/inbox.js');
+    await receive(app.ctx, bot!, repeated, async () => {}, async () => Buffer.alloc(0));
+    const events = (await db.select().from(agentEvents)).filter(e => (e.data as { telegram?: { update: number } }).telegram?.update === update);
+    expect(events.map(e => e.jobId)).toEqual([run.jobId]);
+    expect((await db.select().from(telegramReplies)).map(r => r.jobId)).toEqual([run.jobId]);
+  });
+
+  it('keeps an offline message across a restart and delivers it once when the node reconnects', async () => {
+    const { app, db, ceo, owner, tg, builtin, settings } = await company();
+    await setTelegram(app, ceo, owner.id, '@Ivan_K');
+    await connectBot(app, ceo, 'orchestrator', TOKEN);
+    builtin.close();
+    await until(async () => (await state(app, ceo)).reason === 'machine_offline');
+    const update = tg.write(TOKEN, IVAN, 'Keep this message until I reconnect.');
+    await until(async () => (await db.select().from(telegramBots))[0]!.updateOffset === update + 1);
+    await expect.poll(async () => {
+      if (tg.sent.some(m => /write.*again|offline|did not go through/i.test(m.text))) return 'discarded';
+      const rows = await db.execute(sql`SELECT attempts, payload_enc FROM telegram_incoming WHERE update_id = ${update}`);
+      const row = (rows as { rows: { attempts: number; payload_enc: string }[] }).rows[0];
+      return row && row.attempts > 0 && !row.payload_enc.includes('Keep this message') ? 'stored' : 'waiting';
+    }, { timeout: 10_000 }).toBe('stored');
+    await app.close();
+    expect(tg.sent.map(m => m.text)).not.toContainEqual(expect.stringMatching(/write.*again|offline|did not go through/i));
+    const { $client } = db as unknown as { $client: PGlite };
+    const reopened = await appOn($client, settings);
+    const url = await listen(reopened.app);
+    const node = await connectNode(url, NODE_KEY);
+    node.send({ type: 'hello', version: '0.3.0', loggedIn: true, running: [] });
+    await expect.poll(() => node.queued(), { timeout: 10_000 }).toBeGreaterThan(0);
+    const run = await nextOf(node, 'job.run');
+    expect(run.prompt).toContain('Keep this message until I reconnect.');
+    const events = (await db.select().from(agentEvents)).filter(e => (e.data as {telegram?: {update: number}}).telegram?.update === update);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.jobId).toBe(run.jobId);
+    node.close();
+  });
+
+  it('resumes the Telegram poll after a kept restore and delivers the acknowledged input once', async () => {
+    const control = mkdtempSync(join(tmpdir(), 'hh-telegram-restore-'));
+    const { app, db, ceo, owner, tg, builtin, settings } = await company({ HORNHOOF_CONTROL_DIR: control });
+    await setTelegram(app, ceo, owner.id, '@Ivan_K');
+    await connectBot(app, ceo, 'orchestrator', TOKEN);
+    const { $client } = db as unknown as { $client: PGlite };
+    const snapshot = await forkOf($client);
+    builtin.close();
+    await until(async () => (await state(app, ceo)).reason === 'machine_offline');
+    const update = tg.write(TOKEN, IVAN, 'Already confirmed before the restore.');
+    await until(() => tg.offsets.get(TOKEN)?.includes(update + 1) === true);
+    await app.close();
+    const kept = await forkOf($client);
+    expect(await kept.db.select().from(telegramIncoming)).toHaveLength(1);
+    await kept.db.update(telegramIncoming).set({ availableAt: new Date(0) });
+    const polls = tg.offsets.get(TOKEN)!.length;
+
+    const name = 'hornhoof_before_t1';
+    const attempt = randomUUID();
+    const id = randomUUID();
+    const dumpedAt = '2026-11-10T08:00:00.000Z';
+    const status = (state: 'running' | 'done', keptName: string | null) => writeFileSync(join(control, 'restore-status.json'),
+      JSON.stringify({ attempt, id, state, step: 'start', line: '', at: dumpedAt, dumpedAt, kept: keptName }));
+    status('running', null);
+    const restored = await appOn(snapshot.client, settings);
+    const node = await connectNode(await listen(restored.app), NODE_KEY);
+    node.send({ type: 'hello', version: '0.3.0', loggedIn: true, running: [] });
+    await until(async () => (await state(restored.app, ceo)).ready);
+    expect(tg.offsets.get(TOKEN)).toHaveLength(polls);
+
+    status('done', name);
+    const merger = new Merger(restored.app.ctx, {
+      list: async () => [name],
+      open: async (_name, label) => pgliteSource(kept.client, label),
+      drop: async () => undefined,
+    });
+    await merger.tick();
+    await until(() => (tg.offsets.get(TOKEN)?.length ?? 0) > polls);
+    expect(tg.offsets.get(TOKEN)!.slice(polls)[0]).toBe(update + 1);
+    await until(async () => (await restored.db.select().from(telegramIncoming)).length === 0);
+    await merger.tick();
+    const events = (await restored.db.select().from(agentEvents)).filter(e => (e.data as { telegram?: { update: number } }).telegram?.update === update);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.data).toMatchObject({ text: expect.stringContaining('Already confirmed before the restore.'), chatReceipt: expect.any(String) });
+    expect((await restored.db.select().from(telegramReplies)).map(r => r.jobId)).toEqual([events[0]!.jobId]);
+    expect(await restored.db.select().from(telegramIncoming)).toEqual([]);
+    node.close();
+  });
+
+  it.each([
+    ['agent_failed', undefined, 'Orchestrator could not answer this time. Open Hornhoof to see why, or write again.'],
+    ['cancelled', undefined, 'Orchestrator could not answer this time. Open Hornhoof to see why, or write again.'],
+    ['agent_failed', 'usage_limit', 'Orchestrator has reached the usage limit for its plan. Try again when the limit resets.'],
+    ['agent_failed', 'rate_limited', 'Orchestrator is receiving too many requests. Try again later.'],
+    ['agent_failed', 'tools', 'Orchestrator could not connect to the tools it needs in Hornhoof. Ask the machine owner to check the connection.'],
+  ] as const)('sends only the failure words when a turn ends with %s/%s after progress', async (error, kind, expected) => {
     const { app, db, ceo, owner, tg, builtin } = await company();
     await setTelegram(app, ceo, owner.id, '@Ivan_K');
     await connectBot(app, ceo, 'orchestrator', TOKEN);
@@ -383,10 +489,11 @@ describe('a message through the bot', () => {
     builtin.send({ type: 'job.event', jobId: run.jobId, seq: 0, event: { kind: 'text', text: 'I am looking into it.' } });
     builtin.send({ type: 'job.done', jobId: run.jobId, ok: false, sessionId: null, result: '', tail: 'boom', error });
     await until(() => builtin.acks.includes(run.jobId));
+    if (kind) await db.update(jobs).set({ failure: { kind, text: 'private diagnostic', retryable: false } }).where(eq(jobs.id, run.jobId));
     await pollOnce(tg, TOKEN);
     await pollOnce(tg, TOKEN);
     await until(async () => (await db.select().from(telegramReplies)).length === 0);
-    expect(tg.sent.map(s => s.text)).toEqual(['Orchestrator could not answer this time. Open Hornhoof to see why, or write again.']);
+    expect(tg.sent.map(s => s.text)).toEqual([expected]);
   });
 
   it('keeps where it read up to, so a restart neither loses nor repeats a message', async () => {

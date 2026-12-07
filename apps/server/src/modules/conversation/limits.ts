@@ -77,3 +77,14 @@ function laterOf(known: Window | undefined, full: Window & { resetsAt: string })
 
 /* Wakes the agent's line once its plan's limit starts over. */
 export const resets = new WeakMap<Ctx, Map<string, { at: string; timer: NodeJS.Timeout }>>();
+
+/* Until when the share set for tasks holds this employee's turns back on that model, by the limits of the model's group
+   where the plan keeps them by group: every employee's, heads' as much as workers', and none of the orchestrator's. */
+export const shareUntil = (plan: { limits: Limits | null; limitsUpdatedAt: Date | null; budget: number | null }, kind: string, model: string): string | null =>
+  kind === 'orchestrator' ? null : budgetUntil(limitsForModel(plan.limits, model), plan.budget, plan.limitsUpdatedAt);
+
+/* Until when the plan holds this employee's turns back on that model: at its limit, or past the share set for tasks. A
+   plan past its share is so for every employee, so it is no fallback for any of them either. */
+export function heldUntil(plan: { limits: Limits | null; limitsUpdatedAt: Date | null; budget: number | null }, kind: string, model: string): string | null {
+  return modelLimitUntil(plan, model) ?? shareUntil(plan, kind, model);
+}

@@ -1,20 +1,21 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ComputerAccessView, MachineView, Org } from '../src/types';
-import { LANGUAGES, type Language, type Messages } from '../src/i18n';
+import { LANGUAGES, type ShippedLanguage, type Messages } from '../src/i18n';
 import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
 import { box, ME, serveApi } from './api';
+import { openCardTab } from './machine-card-tabs';
 
 /* The existing card controls keep their geometry with standing access and no approval steps. */
 test.describe.configure({ timeout: 0 });
 
-type Look = { lang: Language; theme: 'light' | 'dark'; width: 1440 | 375 };
-const messages: Record<Language, Messages> = { en, ru };
+type Look = { lang: ShippedLanguage; theme: 'light' | 'dark'; width: 1440 | 375 };
+const messages: Record<ShippedLanguage, Messages> = { en, ru };
 const rtl = /^(ar|fa|he|ur)(-|$)/;
 const ranked = LANGUAGES.map(({ id }) => {
   const { machines, window } = messages[id];
-  const { closed, open, full, closedText, offlineText, forOrchestrator, forTeam, openText, fullText, forTasks, reopen, opening, closing, failed, retry } = machines.computer;
-  const words = [machines.access, closed, open, full, closedText, offlineText, forOrchestrator, forTeam, openText, fullText, forTasks, reopen, opening, closing, failed, retry, window.computerMac, window.computerClose];
+  const { closed, closedText, state, stateOpen, openTo, theOrchestrator, rights, rightsFull, offlineText, forTeam, forTasks, reopen, opening, closing, failed, retry } = machines.computer;
+  const words = [machines.access, closed, closedText, state, stateOpen, openTo, theOrchestrator, rights, rightsFull, offlineText, forTeam, forTasks, reopen, opening, closing, failed, retry, window.computerMac, window.computerClose];
   return { id, length: words.join('').length };
 }).sort((a, b) => a.length - b.length);
 const locales = [...new Set([ranked[0]!.id, ranked.at(-1)!.id, ...LANGUAGES.filter(({ id }) => rtl.test(id)).map(({ id }) => id)])];
@@ -87,22 +88,27 @@ async function openMachines(page: Page, look: Look, id: string) {
   await page.evaluate(async () => { await document.fonts.ready; });
   const card = page.getByRole('article', { name: HOSTS[id]![0], exact: true });
   await expect(card).toBeVisible();
-  return { card, sent, errors, t: messages[look.lang] };
+  const t = messages[look.lang];
+  /* Computer access is a block of the card's Settings tab (#2249). */
+  await openCardTab(card, t, 'settings');
+  return { card, sent, errors, t };
 }
 
 const blockOf = (card: Locator, t: Messages) => card.getByRole('region', { name: t.machines.access, exact: true });
 /* A picture of the card for Design, by the state it shows. */
 const snap = (card: Locator, name: string) => card.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' });
 
-/* The block inside its card and the screen, every button at least 44 px, no word cut. */
+/* The block inside its card and the screen, every button at least 32 px with a mouse and 44 px on a phone (#2223), no
+   word cut. */
 async function expectFits(page: Page, card: Locator, block: Locator, width: number) {
   const [outer, inner] = [await box(card), await box(block)];
   expect(inner.x).toBeGreaterThanOrEqual(outer.x - 0.5);
   expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width + 0.5);
+  const least = width <= 760 ? 44 : 32;
   for (const button of await block.getByRole('button').all()) {
     const b = await box(button);
-    expect(Math.round(b.height), await button.innerText()).toBeGreaterThanOrEqual(44);
-    expect(Math.round(b.width), await button.innerText()).toBeGreaterThanOrEqual(44);
+    expect(Math.round(b.height), await button.innerText()).toBeGreaterThanOrEqual(least);
+    expect(Math.round(b.width), await button.innerText()).toBeGreaterThanOrEqual(least);
   }
   expect(await block.evaluate(root => [...root.querySelectorAll('*')].filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible').length)).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -113,7 +119,7 @@ for (const look of LOOKS) {
     const { card, sent, errors, t } = await openMachines(page, look, 'm1');
     const block = blockOf(card, t);
     const c = t.machines.computer;
-    await expect(block.getByText(c.open, { exact: true })).toBeVisible();
+    await expect(block.getByText(c.stateOpen, { exact: true })).toBeVisible();
     await expectFits(page, card, block, look.width);
     await snap(card, 'open');
     await block.getByRole('button', { name: t.window.computerClose, exact: true }).click();
@@ -121,7 +127,7 @@ for (const look of LOOKS) {
     await expectFits(page, card, block, look.width);
     await snap(card, 'closed');
     await block.getByRole('button', { name: c.reopen, exact: true }).click();
-    await expect(block.getByText(c.forOrchestrator, { exact: true })).toBeVisible();
+    await expect(block.getByText(c.theOrchestrator, { exact: true })).toBeVisible();
     expect(sent).toEqual([{ path: '/api/machines/m1/access/close', body: null }, { path: '/api/machines/m1/access/open', body: null }]);
     await expect(block.getByLabel(t.common.password)).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -136,10 +142,11 @@ for (const look of LOOKS) {
     await expectFits(page, card, block, look.width);
     await snap(card, 'offline');
     await expect(block.getByRole('button', { name: t.window.computerClose, exact: true })).toBeVisible();
-    for (const [id, status] of [['m2', c.closed], ['m3', c.full]] as const) {
+    for (const [id, status] of [['m2', c.closed], ['m3', c.forTeam]] as const) {
       const host = HOSTS[id]![0];
       await page.getByRole('button', { name: t.tables.openCard(host), exact: true }).click();
       const other = page.getByRole('article', { name: host, exact: true });
+      await openCardTab(other, t, 'settings');
       const access = blockOf(other, t);
       await expect(access.getByText(status, { exact: true })).toBeVisible();
       await expectFits(page, other, access, look.width);

@@ -5,13 +5,14 @@ import http from 'node:http';
 import http2 from 'node:http2';
 import net, { type AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { rowsOf } from '../src/db/result-rows.js';
 import { certificates, machines } from '../src/db/schema.js';
 import type { TunnelSettings } from '../src/modules/link/tunnel.js';
 import { CERT_FILE } from '../src/modules/keeper/certificate.js';
 import { COPY_STATE, copyName } from '../src/modules/keeper/copy.js';
-import { FollowKeeper, OWN_APP_AFTER_MS, type FollowKeeperOptions } from '../src/modules/keeper/follow.js';
+import { copyBusy, FollowKeeper, OWN_APP_AFTER_MS, type FollowKeeperOptions } from '../src/modules/keeper/follow.js';
 import type { Sql } from '../src/modules/keeper/lease-store.js';
 import { machineKey, writePrivately } from '../src/modules/keeper/machine-keys.js';
 import { fsyncP99 } from '../src/modules/keeper/measures.js';
@@ -26,7 +27,7 @@ import { PEERS_FILE } from '../src/modules/keeper/worker.js';
 import { HOLD } from '../src/net/proxy.js';
 import { issueCertificate, makeAuthority, makeCrl } from '../src/modules/network/authority.js';
 import { renewedMessage } from '../src/modules/network/renewal.js';
-import { as, TEST_SECRET, until as untilState } from './helpers.js';
+import { as, createTestSql, TEST_SECRET, until as untilState } from './helpers.js';
 import { ask, company, folder, heldIn, HOST_ID, hostIdOf, MAC, prepareCompany, SLEEPER, worker, workerRound, type Company } from './worker-keeper-fixture.js';
 import { controlledTime, fetchApp, manualTime, registerStep, until } from './worker-keeper-time.js';
 
@@ -91,6 +92,17 @@ async function rounds(count: number, msEach = 1): Promise<void> {
     vi.setSystemTime(Date.now() + msEach - 1);
     await until(() => true);
   }
+}
+
+/* The rest of the cluster is empty. The promoted database has the release schema. */
+async function migratedCluster() {
+  const { sql } = await createTestSql();
+  const empty = emptyCluster();
+  return (database: string) => {
+    const stub = empty.sql(database);
+    return { ...stub, query: <R>(text: string, params?: unknown[]) =>
+      text.includes('AS stamp, hash') || text.includes('name, theme FROM public.companies') ? sql.query<R>(text, params) : stub.query<R>(text) };
+  };
 }
 
 /* A machine that joined, was given the data by the server, and whose keeper is started anew as one that follows: as its
@@ -171,6 +183,15 @@ function askingAt(port: number, certDir: string) {
 
 /* These run the company's server with its keeper and a follower beside it, on the controlled clock: every keeper's round
    is a step the test takes, so no test waits for a timer of its own, and a busy machine only takes longer per round. */
+describe('what keeps the disk of a machine with a copy busy by itself', () => {
+  it('is its copy poured in, made again or not begun, and a database that led being saved', () => {
+    const at = (state: string) => ({ state, progress: null, error: null, at: null, name: null, old: null }) as unknown as Parameters<typeof copyBusy>[0];
+    expect(copyBusy(null)).toBe(true);
+    for (const state of ['making', 'remaking', 'saving']) expect(copyBusy(at(state)), state).toBe(true);
+    for (const state of ['ready', 'stopped']) expect(copyBusy(at(state)), state).toBe(false);
+  });
+});
+
 describe('the keeper of a machine that keeps a copy', () => {
   beforeEach(controlledTime);
 
@@ -224,6 +245,17 @@ describe('the keeper of a machine that keeps a copy', () => {
     expect(OWN_APP_AFTER_MS).toBe(60_000);
   });
 
+  it('keeps its app off on purpose while it owes the leader what it held, and says so to the app', async () => {
+    const c = await company();
+    const f = await follower(c);
+    await until(() => readKeeperState(f.config.controlDir) !== null);
+    expect(readKeeperState(f.config.controlDir)?.off).toBeUndefined();
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting' }).where(eq(machines.id, f.machine));
+    /* The look that hears it gives its word first, then stops the copy and asks the updater for what it holds. */
+    await until(() => existsSync(join(f.config.controlDir, UPLOAD_FILE)));
+    expect(readKeeperState(f.config.controlDir)).toMatchObject({ mode: 'off', off: 'leaving' });
+  });
+
   it("opens a door to the leader's database", async () => {
     const c = await company({ dbTarget: await tcpEcho('leader: ') });
     const f = await follower(c);
@@ -272,7 +304,7 @@ describe('the keeper of a machine that keeps a copy', () => {
     expect(view.machines.find(row => row.id === f.machine)?.replicas).toMatchObject({ bytes: 4096 });
   });
 
-  it('measures nothing of its disk while it makes its copy', async () => {
+  it('reports nothing of its disk while it makes its copy', async () => {
     /* Pouring the copy in is what keeps the disk busy then: a probe would only measure that. */
     const c = await company();
     const f = await follower(c, { worker: { sampleMs: 1 } });
@@ -283,7 +315,8 @@ describe('the keeper of a machine that keeps a copy', () => {
       const { reportAt } = await c.rowOf(f.machine);
       await until(async () => (await c.rowOf(f.machine)).reportAt!.getTime() > reportAt!.getTime());
     }
-    expect(existsSync(join(f.config.dir, 'fsync-probe'))).toBe(false);
+    /* It still times its disk, for what a lease would go by, but reports none of it. */
+    expect(existsSync(join(f.config.dir, 'fsync-probe'))).toBe(true);
     expect(await c.rowOf(f.machine)).toMatchObject({ copyState: 'making', fsyncP99Ms: null });
   });
 
@@ -293,9 +326,10 @@ describe('the keeper of a machine that keeps a copy', () => {
     const sub = { enabled: true, did: [] as string[] };
     let exits = 0;
     const f = await follower(c, {
+      sql: await migratedCluster(),
       taker: {
         copyReady: () => true,
-        subscription: { enabled: async () => sub.enabled, applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void ((sub.enabled = true), sub.did.push('enable')) },
+        subscription: { enabled: async () => sub.enabled, applied: async () => 'F/FFFFFFFF', applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void ((sub.enabled = true), sub.did.push('enable')) },
         exit: () => void (exits += 1),
       },
     });
@@ -386,8 +420,9 @@ describe('the keeper of a machine that keeps a copy', () => {
     const f = await follower(
       c,
       {
+        sql: await migratedCluster(),
         beatEveryMs: 20, clocks,
-        taker: { subscription: { enabled: async () => sub.enabled, applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void (sub.enabled = true) }, exit: () => void (exits += 1) },
+        taker: { subscription: { enabled: async () => sub.enabled, applied: async () => 'F/FFFFFFFF', applying: async () => sub.enabled, disable: async () => void ((sub.enabled = false), sub.did.push('disable')), enable: async () => void (sub.enabled = true) }, exit: () => void (exits += 1) },
         watcher: {
           everyMs: 20, ready: () => true,
           link: () => ({ name: 'acme', key: 'k'.repeat(32) }),
@@ -484,7 +519,10 @@ describe('the keeper of a machine that keeps a copy', () => {
     await until(() => existsSync(request));
     await until(() => readKeeperState(f.config.controlDir)?.mode === 'off');
     await until(() => heldIn(f.config.dir).role === 'worker');
-    const { id } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
+    const { id, ...schema } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
+    /* Asked at the leader's schema: its count of migrations, of no build this leader, built by hand, names (#2277). */
+    const [leader] = rowsOf<{ n: number }>(await c.db.execute(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`));
+    expect(schema).toEqual({ migrations: leader!.n, digest: null });
     /* The updater's part. */
     const uploads = join(f.config.controlDir, UPLOADS_DIR);
     mkdirSync(uploads, { recursive: true });
@@ -508,6 +546,52 @@ describe('the keeper of a machine that keeps a copy', () => {
     await until(() => existsSync(join(f.config.controlDir, WIPE_FILE)));
     expect(existsSync(join(f.config.dir, COPY_STATE))).toBe(false);
     for (const line of f.lines) expect(line).not.toContain(TEST_SECRET);
+  });
+
+  it('says why it leaves as the leader says it', async () => {
+    const c = await company();
+    const f = await follower(c, { leaving: { put: async () => ({ status: 409 }) } });
+    /* The ranking gave its copy to other machines: its owner still sees the whole company. */
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
+    await until(() => existsSync(join(f.config.controlDir, UPLOAD_FILE)));
+    expect(f.lines).toContain("The company's other machines keep its copies now, so this machine keeps none any more: its copy stops, and what it holds goes to the company server.");
+  });
+
+  it('goes on giving its app its word while what it held travels to the leader, and sends it once at a time', async () => {
+    const c = await company();
+    const sent: string[] = [];
+    let arrive: (status: number) => void = () => undefined;
+    const put = async (id: string): Promise<{ status: number }> => {
+      sent.push(id);
+      return new Promise<{ status: number }>(resolve => {
+        arrive = status => resolve({ status });
+      });
+    };
+    const f = await follower(c, { leaving: { put } });
+    await c.db.update(machines).set({ role: 'worker', uploadState: 'waiting', dataLeftAt: null }).where(eq(machines.id, f.machine));
+    const request = join(f.config.controlDir, UPLOAD_FILE);
+    await until(() => existsSync(request));
+    /* The updater's part. */
+    const { id } = JSON.parse(readFileSync(request, 'utf8')) as { id: string };
+    const uploads = join(f.config.controlDir, UPLOADS_DIR);
+    mkdirSync(uploads, { recursive: true });
+    writeFileSync(join(uploads, `${id}.tar.gz`), 'everything the copy held');
+    writeFileSync(join(uploads, `${id}.done`), '');
+    rmSync(request);
+    /* The test takes the keeper's looks from here. The first sends what the machine held, which travels until the test
+       says it arrived; the second comes while it travels. */
+    await untilState(() => !f.keeper['leavingNow']);
+    f.keeper['look']();
+    await untilState(() => sent.length === 1);
+    const before = readKeeperState(f.config.controlDir)!.at;
+    vi.setSystemTime(Date.now() + 1000);
+    f.keeper['look']();
+    const word = readKeeperState(f.config.controlDir);
+    const sentMeanwhile = [...sent];
+    arrive(201);
+    expect(word).toMatchObject({ mode: 'off', off: 'leaving' });
+    expect(word!.at).not.toBe(before);
+    expect(sentMeanwhile).toEqual([id]);
   });
 });
 

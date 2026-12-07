@@ -1,13 +1,15 @@
 import { idOnly, only } from '../../db/selections.js';
 import { createCoordinationRoute } from './echelons-store.js';
 import { lastTaskNumber } from './numbers.js';
-import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { deptName } from '../departments/templates.js';
 import type { Ctx } from '../../app.js';
 import { agentEvents, agents, companies, departments, tasks, turns } from '../../db/schema.js';
 import { note, published } from './events.js';
 import { refuse, taskSpot, type Task, type Tx, type Wake } from './state.js';
 import { newTrackerFields, type TrackerFields, type TrackerInput } from '../tracker/task-fields.js';
 import { keepWakes } from './outbox.js';
+import { givePlace, turnsAhead, waitsText } from './slots.js';
 import { refuseNotUrgent } from './urgency.js';
 import { handOff } from './pulses.js';
 import { nudgeTrackerKeepers } from '../tracker/nudge.js';
@@ -19,7 +21,7 @@ export type Turn = typeof turns.$inferSelect;
 /* One task as the orchestrator or a head gives it. department: a head's own, which it may leave out. from: the item of a
    department's list it was, and the person it comes from: whoever took the item to work, or for the orchestrator, whoever
    put it in the list. */
-export type PlanItem = { department?: string; product?: string; title: string; brief: string; body: string; workKind?: Task['workKind']; riskClass?: Task['riskClass']; urgent?: boolean; from?: { item: string; personId: string } } & TrackerInput;
+export type PlanItem = { department?: string; product?: string; title: string; brief: string; body: string; workKind?: Task['workKind']; riskClass?: Task['riskClass']; urgent?: boolean; small?: boolean; from?: { item: string; personId: string } } & TrackerInput;
 type Head = { id: string; name: string };
 type Placed = PlanItem & { department: string; head: Head; tracker: TrackerFields };
 /* Who gives the work, the orchestrator or a head, and the run they do it in. */
@@ -54,12 +56,6 @@ const headMayHold = (ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, item:
   refuseNotUrgent(ctx, { agentId: by.agentId }, companyId, { urgent: item.urgent === true, productId: item.product ?? null }, [head.id]);
 
 const notYourTurns = () => refuse(403, 'task_not_yours', "You give work to and change the turn of your own department only. Another department's work goes to its head, or to the orchestrator.");
-
-/* A turn this planner may change: of its own department, for a head. */
-function inScope<T extends Pick<Turn, 'departmentId'>>(turn: T, scope: Scope): T {
-  if (scope && turn.departmentId !== scope) throw notYourTurns();
-  return turn;
-}
 
 /* Every item names a department of the company, a product inside it, and the department has a head to take it. */
 async function place(ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, items: PlanItem[]): Promise<Placed[]> {
@@ -110,6 +106,8 @@ async function insertGiven(tx: Tx, companyId: string, planner: Planner, items: P
   let n = await lastTaskNumber(tx, companyId);
   const given: Given[] = [];
   for (const item of items) {
+    /* Whether it joins a slot of its department's turn, or waits in the queue for the next one: nobody holds it until then. */
+    const place = await givePlace(tx, item, item.head.id);
     const [row] = await tx
       .insert(tasks)
       .values({
@@ -124,8 +122,9 @@ async function insertGiven(tx: Tx, companyId: string, planner: Planner, items: P
         workKind: item.workKind,
         riskClass: item.riskClass,
         urgent: item.urgent,
+        small: item.small === true,
         status: 'open',
-        assigneeAgentId: item.head.id,
+        ...place,
         createdByAgentId: agentId,
         createdByPersonId: item.from?.personId ?? null,
         updatedAt: new Date(),
@@ -134,27 +133,28 @@ async function insertGiven(tx: Tx, companyId: string, planner: Planner, items: P
     await createCoordinationRoute(tx, row!);
     const actor = personId ? { personId } : { agentId };
     await note(tx, row!, { kind: 'created', actor, text: row!.brief, data: { toStatus: row!.status, ...(item.from ? { backlog: item.from.item } : {}), ...(improvement ? { improvement } : {}) } });
-    await note(tx, row!, { kind: 'assigned', actor: { agentId }, data: { assignee: item.head.id } });
-    given.push({ task: row!, head: item.head });
+    if (!place.queuedAt) await note(tx, row!, { kind: 'assigned', actor: { agentId }, data: { assignee: item.head.id } });
+    given.push({ task: row!, head: item.head, queued: await turnsAhead(tx, row!) });
   }
   await keepWakes(tx, companyId, wakesFor(given));
   return given;
 }
 
-type Given = { task: Task; head: Head };
+/* queued: how many turns ahead a task waits in the queue, none for one that was given out. */
+type Given = { task: Task; head: Head; queued: number | null };
 
-const wakesFor = (given: Given[]): Wake[] => given.map(g => ({ agentId: g.head.id, taskId: g.task.id, why: 'assigned' as const }));
+const wakesFor = (given: Given[]): Wake[] => given.filter(g => g.queued === null).map(g => ({ agentId: g.head.id, taskId: g.task.id, why: 'assigned' as const }));
 
 async function announce(ctx: Live, given: Given[]): Promise<void> {
   for (const g of given) {
     published(ctx, g.task);
-    await handOff(ctx, { agentId: g.task.createdByAgentId! }, g.task);
+    if (g.queued === null) await handOff(ctx, { agentId: g.task.createdByAgentId! }, g.task);
   }
   for (const departmentId of new Set(given.map(g => g.task.departmentId))) await nudgeTrackerKeepers(ctx, { companyId: given[0]!.task.companyId, departmentId }, given[0]!.task.createdByAgentId);
 }
 
 export const turnName = (t: Pick<Turn, 'number' | 'title' | 'goal'>) => `Turn ${t.number} "${t.title || t.goal}"`;
-const whoGot = (given: Given[]) => given.map(g => `#${g.task.number} to ${g.head.name}`).join(', ');
+const whoGot = (given: Given[]) => given.map(g => (g.queued === null ? `#${g.task.number} to ${g.head.name}` : `#${g.task.number} ${waitsText(g.queued)}`)).join(', ');
 
 /* The work of each piece's department: a head's only of its own, which it may leave out, and the orchestrator's of the
    department it names. */
@@ -168,6 +168,7 @@ function ownWork(scope: Scope, items: PlanItem[]): PlanItem[] {
 export async function giveTasks(ctx: Ctx, by: By, items: PlanItem[], improvement?: string, backlog: string[] = [], scope: Scope = null): Promise<{ text: string; wakes: Wake[] }> {
   const { companyId, agentId } = by;
   const listed = await readBacklog(ctx.db, companyId, backlog);
+  if (scope && items.some(i => i.askedByPersonId)) throw refuse(403, 'task_not_yours', 'Only the orchestrator names the person whose request work carries out.');
   const placed = await place(ctx, by, companyId, ownWork(scope, [...items, ...fromBacklog(listed, i => i.createdByPersonId)]));
   const done = await ctx.db.transaction(async tx => {
     await lockCompany(tx, companyId);
@@ -200,12 +201,45 @@ export async function scheduleBacklog(ctx: Ctx, by: { companyId: string; agentId
   return { tasks: done.given.map(g => g.task), wakes: wakesFor(done.given) };
 }
 
+/* The department a turn of a number is named in, when several have one: its name and id, so the caller can say which. */
+async function namedIn(db: Live['db'], departmentIds: (string | null)[]): Promise<string> {
+  const places = await db.select().from(departments).where(inArray(departments.id, departmentIds.filter((id): id is string => Boolean(id)))).orderBy(asc(departments.position));
+  return places.map(place => `${deptName(place)} (${place.id})`).join(' and ');
+}
+
+/* The department a number is looked up in: a head's own, who names no other, or else the one named, if any. */
+function lookedIn(scope: Scope, department?: string): string | undefined {
+  if (scope && department && department !== scope) throw notYourTurns();
+  return scope ?? department;
+}
+
+/* The turns of a number in that department. A head is refused a number only other departments gave. */
+function turnsThere(found: Turn[], scope: Scope, within?: string): Turn[] {
+  const there = within ? found.filter(t => t.departmentId === within) : found;
+  if (scope && !there.length && found.length) throw notYourTurns();
+  return there;
+}
+
+/* The one turn meant: where departments share the number, the one whose turn of it is open. */
+async function turnMeant(db: Live['db'], there: Turn[], number: number, within?: string): Promise<Turn> {
+  const open = there.filter(t => t.status === 'open');
+  if (open.length > 1) throw refuse(409, 'turn_unknown', `Turn ${number} is open in ${await namedIn(db, open.map(t => t.departmentId))}: name the department.`);
+  const turn = open[0] ?? there[0];
+  if (!turn) throw refuse(404, 'turn_unknown', `There is no turn ${number}${within ? ' in that department' : ''}. Call turns to see them.`);
+  return turn;
+}
+
+/* The turn a number names. Each department numbers its own turns, so the number is read with the department. */
+async function turnOfNumber(db: Live['db'], companyId: string, number: number, scope: Scope, department?: string): Promise<Turn> {
+  const within = lookedIn(scope, department);
+  const found = await db.select().from(turns).where(and(eq(turns.companyId, companyId), eq(turns.number, number)));
+  return turnMeant(db, turnsThere(found, scope, within), number, within);
+}
+
 /* A new name or main point for a department's open turn. */
-export async function editTurn(ctx: Live, companyId: string, number: number, change: { title?: string; goal?: string }, scope: Scope = null): Promise<Turn> {
-  const [turn] = await ctx.db.select().from(turns).where(and(eq(turns.companyId, companyId), eq(turns.number, number)));
-  if (!turn) throw refuse(404, 'turn_unknown', `There is no turn ${number}. Call turns to see them.`);
+export async function editTurn(ctx: Live, companyId: string, number: number, change: { title?: string; goal?: string }, scope: Scope = null, department?: string): Promise<Turn> {
+  const turn = await turnOfNumber(ctx.db, companyId, number, scope, department);
   if (turn.status === 'closed') throw refuse(409, 'turn_unknown', `Turn ${number} is released: its tag closed it.`);
-  inScope(turn, scope);
   const set = { ...(change.title?.trim() ? { title: change.title.trim() } : {}), ...(change.goal?.trim() ? { goal: change.goal.trim() } : {}) };
   if (!Object.keys(set).length) return turn;
   const [row] = await ctx.db.update(turns).set(set).where(and(eq(turns.id, turn.id), eq(turns.status, 'open'))).returning();
@@ -215,10 +249,10 @@ export async function editTurn(ctx: Live, companyId: string, number: number, cha
 }
 
 /* Turns as the tracker, the orchestrator and a head read them, newest closed ones last kept: a department's own, or the
-   whole company's. */
+   whole company's. Departments number their turns apart, so time puts them in order. */
 export async function turnRows(ctx: Live, companyId: string, departmentId?: string): Promise<Turn[]> {
   const place = and(eq(turns.companyId, companyId), departmentId ? eq(turns.departmentId, departmentId) : undefined);
-  const live = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'open'))).orderBy(asc(turns.number));
-  const closed = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'closed'))).orderBy(desc(turns.number)).limit(20);
+  const live = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'open'))).orderBy(asc(turns.openedAt), asc(turns.number));
+  const closed = await ctx.db.select().from(turns).where(and(place, eq(turns.status, 'closed'))).orderBy(sql`${turns.closedAt} desc nulls last`, desc(turns.number)).limit(20);
   return [...closed.reverse(), ...live];
 }

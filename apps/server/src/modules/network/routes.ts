@@ -8,15 +8,20 @@ import { idOnly, only } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { REPORT_MAX } from '../backups/types.js';
 import { holdsData } from '../copies/holds.js';
-import { noteReplicaBytes } from '../copies/measured.js';
+import { gaveUpOf, noteGaveUp, noteReplicaBytes, noteSaving } from '../copies/measured.js';
+import { copyRetryTaken } from '../copies/retry.js';
+import { notifySchemaChange, schemaNoticeChanged } from '../copies/schema-failures.js';
 import { copyOrder } from '../copies/slots.js';
 import { isPrivate } from '../keeper/addresses.js';
+import { SAVING_WAITS } from '../keeper/led.js';
 import { TABLE_SYNC_SLOT } from '../keeper/slots.js';
 import { UPLOAD_SPARE, type UploadAllowed } from '../keeper/uploads.js';
 import { queryOf } from '../merge/leader.js';
+import { tellOfServices } from '../nodes/service-signal.js';
 import { makeCrl } from './authority.js';
 import { followOf, installs, releaseHeld } from './follow.js';
 import { NETWORK_ID } from './ids.js';
+import { ServiceTroubles } from './service-trouble.js';
 import { countOnline, dataMachines, lockLiveMachine, notAMachine, redeemTicket, signedRenewal, viewFor, visitorKeyOf, workerLink, workerView } from './join.js';
 import { authorityOf, certify, findThisMachine, makeAuthorityOnce, networkMachine, peerSecret, revokedSerials, thisMachine } from './store.js';
 import { keeperAsker, type Asker } from './via.js';
@@ -34,6 +39,10 @@ const ReportBody = z.object({
   uptimeS: z.number().int().min(0).optional(),
   fsyncP99Ms: z.number().min(0).nullable().optional(),
   diskFree: z.number().int().min(0).optional(),
+  /* What the company's files take in its store, and the free and whole room of the disk FILES_DIR lies on. */
+  fileStoreUsedBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  filesDiskFree: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  filesDiskTotal: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   /* The memory and the processors Docker gives the machine. */
   memory: z.number().int().min(0).optional(),
   cores: z.number().int().min(1).max(4096).optional(),
@@ -65,8 +74,14 @@ const ReportBody = z.object({
       name: z.string().regex(/^copy_[0-9a-f]{16}_[1-9][0-9]{0,8}$/).nullable(),
       /* led: the number of the term its old database led under, when it led. */
       old: z.object({ attempt: z.number().int().min(1), led: z.number().int().min(0).optional() }).nullable(),
+      /* The first attempt at the schema the updater is still trying to load. */
+      schema: z.object({ attempt: z.number().int().min(1).max(999_999_999), since: z.iso.datetime() }).nullable().optional(),
       /* The leader's slots of its tables whose first copy broke off. */
       left: z.array(z.string().regex(TABLE_SYNC_SLOT)).max(200).optional(),
+      /* What saving waits on and since when, while state is saving. */
+      saving: z.object({ waiting: z.enum(SAVING_WAITS), since: z.iso.datetime() }).optional(),
+      /* A copy its keeper gave up for good: since when, and after how many attempts in a row, while state is stopped. */
+      gaveUp: z.object({ since: z.iso.datetime(), attempts: z.number().int().min(0).max(999), why: z.enum(['failed', 'slow', 'late']).default('failed') }).optional(),
     })
     .optional(),
   replicaBytes: z.number().int().min(0).optional().catch(undefined),
@@ -77,6 +92,9 @@ const ReportBody = z.object({
   linkRttMs: Measure.optional(),
   internetRttMs: Measure.optional(),
   internetMbps: Measure.optional(),
+  /* What the machine's updater says of services of its install. Ones this server cannot take say nothing, and the rest
+     of the report stands. */
+  services: ServiceTroubles.optional().catch(undefined),
 });
 
 /* held: the commands whose files the keeper still has, a few at most, as its updater runs one at a time. */
@@ -100,13 +118,40 @@ const keyChanged = () => new ApiError(409, 'conflict', "This machine's key chang
    database to be read as a copy's, which is compared the whole way all the same once it wrote. */
 const ledOf = (led: number | undefined): number | null => (led !== undefined && led >= 1 && led <= 999_999_999 ? led : null);
 
+function copySchemaColumns(copy: NonNullable<z.infer<typeof ReportBody>['copy']>) {
+  const schema = copy.state === 'making' || copy.state === 'remaking' ? copy.schema : null;
+  return { copySchemaSince: schema ? new Date(schema.since) : null, copySchemaAttempt: schema?.attempt ?? null };
+}
+
 /* How a machine's row keeps what its keeper said of its copy; a copy that names no subscription keeps the one the row has. */
 function copyColumns(copy: NonNullable<z.infer<typeof ReportBody>['copy']>, copyName: string | null) {
-  return { copyState: copy.state, copyProgress: copy.progress, copyError: copy.error, copyAt: copy.at ? new Date(copy.at) : null, copyName: copy.name ?? copyName ?? null, copyOld: copy.old?.attempt ?? null, copyOldLed: ledOf(copy.old?.led) };
+  return {
+    copyState: copy.state, copyProgress: copy.progress, copyError: copy.error, copyAt: copy.at ? new Date(copy.at) : null,
+    copyName: copy.name ?? copyName ?? null, copyOld: copy.old?.attempt ?? null, copyOldLed: ledOf(copy.old?.led),
+    ...copySchemaColumns(copy),
+  };
+}
+
+/* Whether what the screens show of a copy given up changed with this report. */
+function noteCopySide(ctx: Ctx, machineId: string, copy: NonNullable<z.infer<typeof ReportBody>['copy']>): boolean {
+  ctx.leftSlots.say(machineId, copy.left);
+  noteSaving(ctx, machineId, copy.state === 'saving' ? (copy.saving ?? null) : null);
+  const before = gaveUpOf(ctx, machineId);
+  noteGaveUp(ctx, machineId, copy.state === 'stopped' ? (copy.gaveUp ?? null) : null);
+  if (!(copy.state === 'stopped' && copy.gaveUp)) copyRetryTaken(ctx, machineId);
+  const after = gaveUpOf(ctx, machineId);
+  return before?.since !== after?.since || before?.why !== after?.why;
+}
+
+function clearMachineSide(ctx: Ctx, machineId: string): void {
+  noteReplicaBytes(ctx, machineId, null);
+  noteSaving(ctx, machineId, null);
+  noteGaveUp(ctx, machineId, null);
+  copyRetryTaken(ctx, machineId);
 }
 
 /* networkId: the id the machine's keeper runs under, which the slot a new leader made for its copy is named by. */
-type Holder = { id: string; networkId: string | null; role: MachineRole; personId: string | null; copyName: string | null; copyOld: number | null; copyOldLed: number | null; uploadState: UploadState | null };
+type Holder = { id: string; networkId: string | null; role: MachineRole; personId: string | null; copyName: string | null; copyOld: number | null; copyOldLed: number | null; uploadState: UploadState | null; dataLeftAt: Date | null };
 
 /* What a keeper asks the app for: a certificate for the machine's key, the list of revoked certificates with what the
    machine offers its peers or needs to reach them, and a place for the machine's measures. Each answers only a keeper,
@@ -153,11 +198,11 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
   async function machineOf(who: Asker): Promise<Holder | null> {
     if (who.own) {
       const mine = await findThisMachine(db, config);
-      return mine ? { id: mine.id, networkId: config.machineId, role: 'data', personId: null, copyName: null, copyOld: null, copyOldLed: null, uploadState: null } : null;
+      return mine ? { id: mine.id, networkId: config.machineId, role: 'data', personId: null, copyName: null, copyOld: null, copyOldLed: null, uploadState: null, dataLeftAt: null } : null;
     }
     const row = await networkMachine(db, who.machine);
     if (!row) throw notAMachine();
-    return { id: row.id, networkId: row.networkId, role: row.role!, personId: row.personId, copyName: row.copyName, copyOld: row.copyOld, copyOldLed: row.copyOldLed, uploadState: row.uploadState };
+    return { id: row.id, networkId: row.networkId, role: row.role!, personId: row.personId, copyName: row.copyName, copyOld: row.copyOld, copyOldLed: row.copyOldLed, uploadState: row.uploadState, dataLeftAt: row.dataLeftAt };
   }
 
   /* What a data machine offers its peers through the relay, the way to the data among it. None without a public link,
@@ -221,14 +266,14 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
      alone, which has none else: a computer someone joined said its name then. */
   app.post('/api/network/report', async (req, reply) => {
     const who = await requireKeeper(req);
-    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, ...told } = ReportBody.parse(req.body ?? {});
+    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, ...told } = ReportBody.parse(req.body ?? {});
     /* A keeper that just started has not timed its disk yet: the row keeps the last it said. */
     const said = { ...told, ...(fsyncP99Ms == null ? {} : { fsyncP99Ms }) };
     const machine = await machineOf(who);
     if (!machine) return reply.code(204).send();
     const installed = await db.transaction(async tx => {
       const [row] = await tx.select().from(machines).where(eq(machines.id, machine.id)).for('update');
-      const now = new Date();
+      const now = new Date(ctx.clock());
       await countOnline(tx, machine.id, row?.reportAt ?? null, now);
       /* A failure at the build it was told to install, or at the one it downloaded, is remembered, so it is not told
          again at once. */
@@ -241,10 +286,10 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
       const pinned = pin === undefined ? {} : { ownerPin: pin };
       /* Only a machine the server gave the data says anything of a copy; and never the one that leads. */
       const copied = copy === undefined || who.own || row?.role !== 'data' ? {} : copyColumns(copy, row.copyName);
-      if ('copyState' in copied) ctx.leftSlots.say(machine.id, copy?.left);
+      const sideChanged = 'copyState' in copied ? noteCopySide(ctx, machine.id, copy!) : false;
       /* A machine that owed what it held and holds nothing now owes nothing, and its row says nothing of a copy but
          its name: the next copy on that machine starts at the attempt above it, so no name is used twice. */
-      const left = wiped && !who.own && row?.role !== 'data' && row?.uploadState ? { uploadState: null, copyState: null, copyProgress: null, copyError: null, copyAt: null, copyOld: null, copyOldLed: null } : {};
+      const left = wiped && !who.own && row?.role !== 'data' && row?.uploadState ? { uploadState: null, copyState: null, copyProgress: null, copyError: null, copyAt: null, copyOld: null, copyOldLed: null, copySchemaSince: null, copySchemaAttempt: null } : {};
       const [after] = await tx.update(machines).set({ ...said, ...follows, ...pinned, ...copied, ...left, ...(who.own && hostname ? { hostname } : {}), reportAt: now }).where(eq(machines.id, machine.id)).returning();
       /* The next copy on that machine starts above the last, by the name the row keeps. Should a keeper ever count
          from 1 again all the same, the merges of its old copies give their names up here, and one the leader never
@@ -261,16 +306,21 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
       return {
         installed: Boolean(row && after && installs(row, now) && !installs(after, now)),
         looked: pin !== undefined && pin !== row?.ownerPin,
+        schemaChanged: schemaNoticeChanged(row, after, ctx.clock()) || sideChanged,
         companyId: row?.companyId,
+        after,
         measured: !who.own && (row?.role === 'data' || Boolean(row?.uploadState)),
         wiped: 'uploadState' in left,
       };
     });
-    if (installed.wiped) noteReplicaBytes(ctx, machine.id, null);
+    if (installed.wiped) clearMachineSide(ctx, machine.id);
     else if (installed.measured && replicaBytes !== undefined) noteReplicaBytes(ctx, machine.id, replicaBytes);
     if (installed.installed) void releaseHeld(ctx);
+    notifySchemaChange(ctx, installed.companyId, installed.schemaChanged);
     /* The screens load the machine again when its pinned key changes. */
     if (installed.looked && installed.companyId) ctx.bus.publish(installed.companyId, { type: 'computer' });
+    /* The report is kept whatever becomes of the signal: a keeper takes an error for a report that did not come. */
+    await tellOfServices(ctx, installed.after, services).catch((err: unknown) => req.log.error({ err }, 'Operations could not be told of the services a machine reported.'));
     return reply.code(204).send();
   });
 

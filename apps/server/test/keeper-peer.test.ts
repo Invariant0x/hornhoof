@@ -14,6 +14,7 @@ import type { FastifyInstance } from 'fastify';
 import type { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Db } from '../src/db/client.js';
+import type { Term } from '../src/db/net.js';
 import { loadConfig } from '../src/config.js';
 import { encryptSecret } from '../src/crypto/secrets.js';
 import { certificates, companies, machines, peerSecrets, people, publicLinks } from '../src/db/schema.js';
@@ -253,6 +254,29 @@ describe('the peer link in the keeper', () => {
       expect(res.status).toBe(403);
       expect((JSON.parse(res.body) as { error: { reason: string } }).error.reason).toBe('not_keeper');
     }
+  });
+
+  it("answers a data machine's beat, its ask for the next term and a switch it takes part in none of", async () => {
+    const c = await company();
+    const { keeper } = await keeperBeside(c, await listening(c.app));
+    const session = sessionOf((await keeper.peerPorts()).peer, await worker(c, 'data'));
+    const post = async (path: string, body: unknown): Promise<{ status: number; body: unknown }> => {
+      const stream = session.request({ ':method': 'POST', ':path': path, 'content-type': 'application/json' });
+      const status = new Promise<number>(resolve => stream.once('response', headers => resolve(Number(headers[':status']))));
+      stream.end(JSON.stringify(body));
+      let text = '';
+      for await (const chunk of stream) text += String(chunk);
+      return { status: await status, body: text ? JSON.parse(text) : null };
+    };
+
+    /* A beat is the keeper's own to judge: one that is no beat, and one from a machine it counts no peer of, are refused. */
+    expect((await post('/peer/beat', { machine: 'nobody' })).status).toBe(400);
+    const stranger = { machine: `ef56${'0'.repeat(28)}`, host: 'mac', stance: { kind: 'follow', term: null }, number: 1, reach: null, ready: false, full: false };
+    expect((await post('/peer/beat', stranger)).status).toBe(403);
+    /* Asked for the next term, it says where it stands, as its own beat. */
+    expect(await post('/peer/promise', {})).toMatchObject({ status: 200, body: { machine: MACHINE_ID } });
+    /* A keeper that takes part in no planned switch has none to answer. */
+    expect(await post('/peer/switch/any', {})).toEqual({ status: 404, body: { ok: false } });
   });
 
   it('reads revocations as they come: the open session closes, a new one is refused, and the list is kept', async () => {
@@ -696,6 +720,7 @@ describe('the peer link in the keeper', () => {
     const probes: string[] = [];
     const proofs: NonNullable<KeeperOptions['proofs']> = {
       needed: async () => said.needed,
+      others: async () => [],
       probe: async nonce => {
         probes.push(nonce);
         return said.link === 'silent' ? null : { machine: said.link === 'self' ? MACHINE_ID : 'b0'.repeat(16), nonce };
@@ -954,6 +979,7 @@ describe('the peer link in the keeper', () => {
       sync: { catalog, relay: new Relay(relay.url), everyMs: 20, routeEveryMs: 0, linkPauseMs: 30_000 },
       proofs: {
         needed: async () => false,
+        others: async () => [],
         probe: async () => null,
         ownTerm: async () => null,
         poll: async () => { throw new Error('no machine needs the relay to come back in here'); },
@@ -974,6 +1000,112 @@ describe('the peer link in the keeper', () => {
     renews.hold = true;
     await leaseUntil(keeper, () => keeper.mode() === 'lead');
     expect([keeper.linkWanted(), started, lines.includes('No public link: the tunnel waits.')]).toEqual([true, 1, false]);
+  });
+
+  /* A keeper whose lease takes proofs once the test says a copy finished, beside a relay where its own client holds the
+     company's name: its database stands under the last term it took, and it asks the relay as the keeper's start does. */
+  async function besideItsName() {
+    const c = await company(true);
+    const target = await listening(c.app);
+    const relay = await fakeRelay();
+    relay.bindings.set('acme', { key: 'k'.repeat(32) });
+    relay.register('acme', OWN_CLIENT);
+    const copy = { machine: 'cccccccc-0000-4000-8000-00000000000c', networkId: `99bb2233${'2'.repeat(24)}` };
+    const { catalog } = syncCatalog(copy);
+    const renews = { hold: true };
+    const lease = fakeLease({ othersHoldData: true, renew: async () => renews.hold });
+    const database = { term: null as Term | null };
+    const take = lease.take;
+    lease.take = async (...args) => (database.term = await take(...args));
+    const said = { needed: false };
+    const followed: string[] = [];
+    const asked = new Relay(relay.url);
+    let started = 0;
+    const { keeper, lines, controlDir } = await keeperBeside(c, target, folder(), {
+      lease,
+      clientFor: () => (started++, { program: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] }),
+      sync: { catalog, relay: new Relay(relay.url), everyMs: 20, routeEveryMs: 0 },
+      proofs: {
+        needed: async () => said.needed,
+        others: async () => [],
+        probe: async nonce => ({ machine: MACHINE_ID, nonce }),
+        ownTerm: async () => database.term,
+        poll: async link => {
+          const sent = { wall: Date.now(), mono: performance.now() };
+          const [route, health] = await Promise.all([asked.route(link.name, link.key, 2000), asked.health(2000)]);
+          return { sent, replied: performance.now(), route, health: { up: health.up, relayStarted: health.relayStarted } };
+        },
+        follow: async () => void followed.push('follow'),
+      },
+    });
+    /* It leads, its link's client runs, its sync controller saw the name its own, and then the copy finished. */
+    await leaseUntil(keeper, () => keeper.mode() === 'lead');
+    await tunnelRound(keeper);
+    await waitForState(() => started === 1);
+    await keeper['sync']!.look();
+    said.needed = true;
+    for (let round = 0; round < 3; round++) {
+      advance(400);
+      await leaseRound(keeper);
+    }
+    expect(keeper.mode()).toBe('lead');
+    /* Its disk holds every renewal back, and a tick comes eleven seconds late: the lease ends. */
+    renews.hold = false;
+    advance(11_000);
+    await leaseRound(keeper);
+    await waitForState(() => lines.some(line => line.startsWith('The lease ended')));
+    /* It says its app is on the way back, as no other machine can lead while its client holds the name. */
+    expect(readKeeperState(controlDir)).toMatchObject({ mode: 'read', rejoin: true });
+    renews.hold = true;
+    return { c, relay, lease, keeper, lines, database, followed, controlDir, started: () => started };
+  }
+
+  it("keeps its link when the same machine takes the next term on the name it held, and its old term's writes stay cut off", async () => {
+    const { lease, keeper, lines, database, followed, started } = await besideItsName();
+    /* The name is as it held it: the link's client runs on, and nothing is said of a link that waits. */
+    expect(keeper.linkWanted()).toBe(true);
+    await tunnelRound(keeper);
+    const ended = lease.calls.length;
+    const before = database.term!;
+    await leaseUntil(keeper, () => keeper.mode() === 'lead');
+    await tunnelRound(keeper);
+    expect([started(), keeper.linkWanted(), followed]).toEqual([1, true, []]);
+    expect(lines.filter(line => line.includes('No public link') || line.includes('Stopping the public link'))).toEqual([]);
+    /* The next term, of this machine, taken through the store, which ends what the old term had open first. */
+    const takes = lease.calls.slice(ended).filter(call => call.method === 'take');
+    expect(takes.map(call => call.args[3])).toEqual([{ number: before.number + 1, machine: MACHINE_ID, split: false }]);
+    expect(lease.calls.slice(0, ended).map(call => call.method)).toContain('fence');
+    expect(keeper.term()).toEqual({ number: before.number + 1, machine: MACHINE_ID, split: false });
+  });
+
+  it('stops its link and follows when another machine registered the name between the two terms', async () => {
+    const { relay, lease, keeper, followed, controlDir } = await besideItsName();
+    relay.drop('acme');
+    expect(relay.register('acme', linkClientId('acme', 'b0'.repeat(16)))).toMatchObject({ ok: true, generation: 2 });
+    const takes = lease.calls.filter(call => call.method === 'take').length;
+    await waitForState(async () => {
+      advance(400);
+      await leaseRound(keeper);
+      return followed.length > 0;
+    });
+    expect([keeper.linkWanted(), keeper.mode(), lease.calls.filter(call => call.method === 'take').length]).toEqual([false, 'read', takes]);
+    /* Its app hears before the keeper goes that it is not on the way back, and lets its sockets go. */
+    expect(readKeeperState(controlDir)).toMatchObject({ mode: 'read' });
+    expect(readKeeperState(controlDir)?.rejoin).toBeUndefined();
+  });
+
+  it('stops its link when its own client registered the name again, and takes no term on that', async () => {
+    const { relay, lease, keeper, lines } = await besideItsName();
+    relay.drop('acme');
+    relay.register('acme', OWN_CLIENT);
+    const takes = lease.calls.filter(call => call.method === 'take').length;
+    await waitForState(async () => {
+      advance(400);
+      await leaseRound(keeper);
+      return !keeper.linkWanted();
+    });
+    expect(lines).toContain("The company's name is not as this machine held it, or no new term came in time: its link client stops, and it comes back in as before.");
+    expect(lease.calls.filter(call => call.method === 'take').length).toBe(takes);
   });
 
   it('never leads alone while its controller says a copy is listed and the relay cannot be told', async () => {

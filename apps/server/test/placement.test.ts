@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { agents, companies, departments, jobs, nodes as nodeRows, subscriptions, tasks } from '../src/db/schema.js';
+import { agents, companies, departments, jobs, machineDepartments, machines, nodes as nodeRows, people, personAccess, subscriptions, tasks } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
-import { as, connectNode, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
+import { as, connectNode, invitePerson, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 
 type Run = { type: 'job.run'; jobId: string; prompt: string; sessionId: string | null };
 
@@ -39,7 +39,13 @@ async function planOnTwoMachines(env: NodeJS.ProcessEnv = {}) {
   const bruno = await hire('Bruno');
   const vera = await hire('Vera');
   await until(async () => (await state(app, ceo, bruno.id)).ready);
-  return { app, db, url, ceo, plan, nodes, mac, lap, bruno, vera };
+  /* A machine that works for a department, once both nodes of the plan take turns. */
+  const worksFor = async (hostname: string, departmentId = dev!.id) => {
+    await until(async () => (await db.select().from(nodeRows)).filter(n => n.subscriptionId === plan && n.status === 'ready').length === 2 && app.ctx.hub.isReady(nodeIdentity(nodes.mac.nodeId)) && app.ctx.hub.isReady(nodeIdentity(nodes.laptop.nodeId)));
+    const [machine] = await db.select().from(machines).where(eq(machines.hostname, hostname));
+    await db.insert(machineDepartments).values({ machineId: machine!.id, departmentId, companyId: acme!.id });
+  };
+  return { app, db, url, ceo, plan, nodes, mac, lap, bruno, vera, acme: acme!, worksFor };
 }
 
 const state = async (app: FastifyInstance, token: string, id: string) => (await app.inject({ url: `/api/agents/${id}/events`, ...as(token) })).json().state;
@@ -270,5 +276,76 @@ describe('agents of one plan on several machines', () => {
     expect((await org()).machine).toBeNull();
     await db.update(agents).set({ subscriptionId: plan, nodeId: nodes.laptop.nodeId }).where(eq(agents.kind, 'orchestrator'));
     expect((await org()).machine).toMatchObject({ hostname: 'dev-laptop' });
+  });
+});
+
+describe("a department's employees on the machines that work for it", () => {
+  const nodeOf = async (db: Awaited<ReturnType<typeof planOnTwoMachines>>['db'], id: string) => (await db.select().from(agents).where(eq(agents.id, id)))[0]!.nodeId;
+
+  it("sends an employee's turn to its plan's node on a machine of its department, from a node elsewhere too, and keeps it there", async () => {
+    const { app, db, ceo, nodes, mac, lap, bruno, worksFor } = await planOnTwoMachines();
+    await db.update(agents).set({ nodeId: nodes.mac.nodeId }).where(eq(agents.id, bruno.id));
+    await worksFor('dev-laptop');
+    await write(app, ceo, bruno.id, 'Work where the department works');
+    finish(lap, await nextRun(lap), 'bruno-on-laptop');
+    expect(mac.queued()).toBe(0);
+    await until(async () => !(await state(app, ceo, bruno.id)).busy);
+    expect(await nodeOf(db, bruno.id)).toBe(nodes.laptop.nodeId);
+    await write(app, ceo, bruno.id, 'And again');
+    expect((await nextRun(lap)).prompt).toContain('And again');
+    expect(mac.queued()).toBe(0);
+  });
+
+  it('keeps an employee with work in progress on its own node elsewhere there', async () => {
+    const { app, db, ceo, nodes, mac, lap, bruno, worksFor } = await planOnTwoMachines();
+    await db.update(agents).set({ nodeId: nodes.mac.nodeId }).where(eq(agents.id, bruno.id));
+    await db.insert(tasks).values({ companyId: bruno.companyId, number: 1, title: 'Checkout API', executorAgentId: bruno.id, assigneeAgentId: bruno.id, status: 'working' });
+    await worksFor('dev-laptop');
+    await write(app, ceo, bruno.id, 'Finish it where it is');
+    expect((await nextRun(mac)).prompt).toContain('Finish it where it is');
+    expect(lap.queued()).toBe(0);
+    expect(await nodeOf(db, bruno.id)).toBe(nodes.mac.nodeId);
+  });
+
+  it("places an employee of a department no machine works for as before, whatever another department's machines are", async () => {
+    const { app, db, ceo, nodes, mac, lap, bruno, acme, worksFor } = await planOnTwoMachines();
+    await db.update(agents).set({ nodeId: nodes.mac.nodeId }).where(eq(agents.id, bruno.id));
+    const [design] = await db.insert(departments).values({ companyId: acme.id, templateKey: 'design', roleCode: 'DES' }).returning();
+    await worksFor('dev-laptop', design!.id);
+    await write(app, ceo, bruno.id, 'Stay where you are');
+    expect((await nextRun(mac)).prompt).toContain('Stay where you are');
+    expect(lap.queued()).toBe(0);
+  });
+
+  it("places an employee as before while the owner of its department's machine does not have that department, and on it once they do", async () => {
+    const { app, db, ceo, nodes, mac, lap, bruno, acme, worksFor } = await planOnTwoMachines();
+    await db.update(agents).set({ nodeId: nodes.mac.nodeId }).where(eq(agents.id, bruno.id));
+    const [design] = await db.insert(departments).values({ companyId: acme.id, templateKey: 'design', roleCode: 'DES' }).returning();
+    await invitePerson(app, ceo, { name: 'Lia', email: 'lia@acme.com', access: { departments: [design!.id] } });
+    const [lia] = await db.select({ id: people.id }).from(people).where(eq(people.name, 'Lia'));
+    await db.update(machines).set({ personId: lia!.id }).where(eq(machines.hostname, 'dev-laptop'));
+    /* A tick of Development on Lia's laptop from before she came to see Design only. */
+    await worksFor('dev-laptop');
+    await write(app, ceo, bruno.id, 'Stay where you are');
+    /* Wherever the turn goes, it is looked for there once it went. */
+    await until(() => mac.queued() + lap.queued() === 1);
+    expect([mac.queued(), lap.queued()]).toEqual([1, 0]);
+    finish(mac, await nextRun(mac), 'bruno-on-mac');
+    await until(async () => !(await state(app, ceo, bruno.id)).busy);
+    await db.insert(personAccess).values({ companyId: acme.id, personId: lia!.id, departmentId: (await db.select().from(agents).where(eq(agents.id, bruno.id)))[0]!.departmentId });
+    await write(app, ceo, bruno.id, 'Now on the laptop');
+    expect((await nextRun(lap)).prompt).toContain('Now on the laptop');
+    expect(mac.queued()).toBe(0);
+  });
+
+  it('starts a new employee of a department on its machine, though another of the plan holds fewer', async () => {
+    const { app, db, ceo, nodes, mac, lap, bruno, vera, worksFor } = await planOnTwoMachines();
+    await db.update(agents).set({ nodeId: nodes.laptop.nodeId }).where(eq(agents.id, vera.id));
+    await db.update(agents).set({ nodeId: null }).where(eq(agents.id, bruno.id));
+    await worksFor('dev-laptop');
+    await write(app, ceo, bruno.id, 'Start on the laptop');
+    expect((await nextRun(lap)).prompt).toContain('Start on the laptop');
+    expect(mac.queued()).toBe(0);
+    expect(await nodeOf(db, bruno.id)).toBe(nodes.laptop.nodeId);
   });
 });

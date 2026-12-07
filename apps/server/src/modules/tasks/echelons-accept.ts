@@ -12,18 +12,19 @@ import { currentCandidate } from './echelons-candidates.js';
 import { AUTHOR_CHECK_PASSED, changeRoute, skippedAuthorReview, type Route } from './route-records.js';
 import { REVIEW_SKIP_ENABLED, requireAuthorReviewSkip } from './author-check.js';
 import { reopenAuthorReview } from './echelons-handoff.js';
+import { currentReadyTakeIn, type ReadyTakeIn } from './echelons-ready.js';
 import { requireTestsReport } from './echelons-tests.js';
 import { requireTaskHead } from './echelons-update.js';
 import { giver, refuse, type Moved, type Task, type Tx } from './state.js';
 import { move } from './transitions.js';
 import { heldLineage } from '../testruns/compare.js';
-import { headOf, integrationTarget, requireInTurn, requireSameTurn, type IntegrationTarget } from './turn-integration.js';
+import { headOf, integrationTarget, patchBringing, recordStands, requireInTurn, requireSameTurn, type IntegrationTarget, type Patched } from './turn-integration.js';
 import { ReviewSha } from './review-schema.js';
 
 export const AcceptanceInput = z.object({ candidateId: z.uuid(), revision: z.number().int().positive(), integrationCommit: ReviewSha }).strict();
 export type AcceptanceInput = z.infer<typeof AcceptanceInput>;
 
-type Reader = Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'readCommit' | 'readCompare'>>;
+type Reader = Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'readCommit' | 'readCompare' | 'readMerged' | 'readGitAncestry'>>;
 
 export function requiredStagesComplete(route: Route): boolean {
   /* Keep the record of accepted work readable. New acceptance always checks any author-based skip. */
@@ -100,9 +101,42 @@ async function throughTakeIn(ctx: Reader, task: Task, target: TurnTarget, candid
   return { branch: target.branch, commit: merge, approval: null, autoProof: null, observedAt: new Date().toISOString(), takeIn: { taskId: takeIn.id, number: takeIn.number } };
 }
 
+function matchesTurnTakeInLine(readyTakeIn: ReadyTakeIn, target: TurnTarget): boolean {
+  return readyTakeIn.line === target.branch || readyTakeIn.line === target.repo.branch;
+}
+
+async function verifyReadyTakeInSource(ctx: Reader, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn): Promise<void> {
+  if (!matchesTurnTakeInLine(readyTakeIn, target)) {
+    throw refuse(409, 'task_changed', `The ready take-in ${readyTakeIn.commit} merged ${readyTakeIn.line}, not ${target.branch}: take ${target.branch} into ${candidate.branch} first, then fast-forward ${target.branch} to it and accept it.`);
+  }
+  if (input.integrationCommit !== readyTakeIn.commit) {
+    throw refuse(409, 'task_changed', `Name the accepted take-in commit ${readyTakeIn.commit} on ${candidate.branch} as acceptance.integrationCommit.`);
+  }
+  const source = await headOf(ctx, target.repo, candidate.branch);
+  if (source !== readyTakeIn.commit) throw refuse(409, 'task_changed', 'The source changed after the take-in, or it cannot be read.');
+}
+
+function readyTakeInJoinStep(branch: string, candidateBranch: string, commit: string) {
+  return (head: string, holdsHead: boolean) => holdsHead
+    ? `fast-forward ${branch} to ${commit} first, then accept it.`
+    : `${commit} does not hold ${head}, the head of ${branch}, so ${branch} cannot go to it by fast-forward: take ${branch} into ${candidateBranch} again, then fast-forward ${branch} to it and accept it.`;
+}
+
+async function intoTurnViaReadyTakeIn(ctx: Reader, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn) {
+  await verifyReadyTakeInSource(ctx, target, candidate, input, readyTakeIn);
+  try { await requireInclusion(ctx, target.repo, candidate.commit, readyTakeIn.commit); }
+  catch { throw refuse(409, 'task_changed', `${readyTakeIn.commit} does not hold the candidate ${candidate.commit}, or that could not be read.`); }
+  await requireInTurn(ctx, target, readyTakeIn.commit, readyTakeInJoinStep(target.branch, candidate.branch, readyTakeIn.commit));
+  return {
+    branch: target.branch, commit: readyTakeIn.commit, approval: null, autoProof: null, observedAt: new Date().toISOString(),
+    takeIn: { commit: readyTakeIn.commit, baseCommit: readyTakeIn.baseCommit, line: readyTakeIn.line, merges: readyTakeIn.merges },
+  };
+}
+
 /* Read-only proof of a fast-forward of the turn branch to the exact candidate, already made through the authorized Git route,
    or of the take-in that brought it there. */
-async function intoTurn(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput) {
+async function intoTurn(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn | null) {
+  if (readyTakeIn) return intoTurnViaReadyTakeIn(ctx, target, candidate, input, readyTakeIn);
   if (input.integrationCommit !== candidate.commit) return throughTakeIn(ctx, task, target, candidate, input.integrationCommit);
   const source = await headOf(ctx, target.repo, candidate.branch);
   if (source !== candidate.commit) throw refuse(409, 'task_changed', 'The source changed after the checks, or it cannot be read.');
@@ -130,50 +164,111 @@ async function confirmMainApprovalInTx(tx: Tx, task: Task, commit: string, appro
   if (approval || autoProof || await commitApprovalRequired(tx, task.companyId, task.departmentId, true)) throw noMainApproval();
 }
 
+function mainSourceAndNote(target: IntegrationTarget, candidate: EchelonCandidate, readyTakeIn: ReadyTakeIn | null) {
+  if (!readyTakeIn) return { expectedSource: candidate.commit, note: {} };
+  if (readyTakeIn.line !== target.branch) {
+    throw refuse(409, 'task_changed', `The ready take-in ${readyTakeIn.commit} merged ${readyTakeIn.line}, not ${target.branch}.`);
+  }
+  const { commit, baseCommit, line, merges } = readyTakeIn;
+  return { expectedSource: commit, note: { takeIn: { commit, baseCommit, line, merges } } };
+}
+
 /* Read-only proof of an integration into a main line of its own, already performed through the authorized Git route. */
-async function intoMain(ctx: Reader, task: Task, target: IntegrationTarget, candidate: EchelonCandidate, input: AcceptanceInput) {
+async function intoMain(ctx: Reader, task: Task, target: IntegrationTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn | null) {
+  const { expectedSource, note } = mainSourceAndNote(target, candidate, readyTakeIn);
   const { approval, autoProof } = await verifyMainIntegrationApproval(ctx, task, input.integrationCommit);
   try {
     const source = await ctx.readCommit!(target.repo, { branch: candidate.branch }, 5_000);
     const main = await ctx.readCommit!(target.repo, { branch: target.branch }, 5_000);
-    if (!matchesObservedHead(source, candidate.branch, candidate.commit) || !matchesObservedHead(main, target.branch, input.integrationCommit)) throw new Error('stale integration');
-    await requireInclusion(ctx, target.repo, candidate.commit, input.integrationCommit);
+    if (!matchesObservedHead(source, candidate.branch, expectedSource) || !matchesObservedHead(main, target.branch, input.integrationCommit)) throw new Error('stale integration');
+    await requireInclusion(ctx, target.repo, candidate.commit, expectedSource);
+    await requireInclusion(ctx, target.repo, expectedSource, input.integrationCommit);
   } catch { throw refuse(409, 'task_changed', 'The source or integration changed, or candidate inclusion cannot be verified.'); }
-  return { branch: target.branch, commit: input.integrationCommit, approval, autoProof, observedAt: new Date().toISOString() };
+  return { branch: target.branch, commit: input.integrationCommit, approval, autoProof, observedAt: new Date().toISOString(), ...note };
 }
 
-async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput) {
+/* The record of the patch that brought the result still stands, as the tag of a turn closes it only while its record does: its
+   approval, or autonomous release with its log and the checkers of what it brings, is not gone since. */
+async function requirePatchStands(tx: Tx, patch: Patched): Promise<void> {
+  if (await recordStands(tx, patch.turn, patch.release)) return;
+  throw refuse(409, 'task_invalid', `The record of the patch ${patch.release.commit} that brought this result no longer stands: the approval or the autonomous release it relied on, or a checker of what it brings, is gone since, so it accepts nothing. Tell the head of the department, who finds out what changed.`);
+}
+
+/* Read-only proof that a recorded patch of the department, already in main, brought the candidate through the integration
+   commit: the result joins the released turn of the patch, whatever the open turn's branch holds. None otherwise. A patch
+   whose record no longer stands accepts nothing. */
+async function intoPatch(ctx: Reader, task: Task, target: TurnTarget, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn | null) {
+  if (readyTakeIn) return null;
+  const patch = await patchBringing(ctx, target.repo, target.turn.departmentId!, task, candidate.commit, input.integrationCommit);
+  if (!patch) return null;
+  await ctx.db.transaction(tx => requirePatchStands(tx, patch));
+  return { turn: patch.turn, joining: null, patch, integration: { branch: target.repo.branch, commit: input.integrationCommit, approval: patch.release.approvalRequestId, autoProof: null, observedAt: new Date().toISOString(), release: patch.release.id } };
+}
+
+/* Asked again inside the write: the turn the result was read into is still open, and the record of the patch that brought it
+   still stands. */
+async function requireStillBrought(tx: Tx, task: Task, commit: string, joining: IntegrationTarget['turn'], patch: Patched | null): Promise<void> {
+  if (joining) await requireSameTurn(tx, task, joining, commit);
+  if (patch) await requirePatchStands(tx, patch);
+}
+
+async function observedIntegration(ctx: Reader, task: Task, candidate: EchelonCandidate, input: AcceptanceInput, readyTakeIn: ReadyTakeIn | null) {
   if (!ctx.config || !ctx.readCommit) throw refuse(409, 'repo_invalid', 'The repository integration cannot be verified.');
   const target = await integrationTarget(ctx, task);
   if (!target) throw refuse(409, 'repo_invalid', 'The result has no repository to verify.');
   const turn = target.turn;
-  return { turn, integration: turn ? await intoTurn(ctx, task, { ...target, turn }, candidate, input) : await intoMain(ctx, task, target, candidate, input) };
+  if (!turn) return { turn, joining: null, patch: null, integration: await intoMain(ctx, task, target, candidate, input, readyTakeIn) };
+  return await intoPatch(ctx, task, { ...target, turn }, candidate, input, readyTakeIn) ?? { turn, joining: turn, patch: null, integration: await intoTurn(ctx, task, { ...target, turn }, candidate, input, readyTakeIn) };
+}
+
+function requireReadyCandidateRevision(route: Route, input: AcceptanceInput): void {
+  if (route.state.resultKind !== 'code' || route.state.phase !== 'ready') {
+    throw refuse(409, 'task_invalid', 'The required stages have not verified this result.');
+  }
+  if (input.candidateId !== route.state.candidateId || input.revision !== route.revision) {
+    throw refuse(409, 'task_changed', 'Name the exact ready candidate and route revision.');
+  }
+}
+
+function parseAcceptanceRequest(task: Task, route: Route, agentId: string, value: AcceptanceInput | undefined): AcceptanceInput {
+  if (task.assigneeAgentId !== agentId) throw refuse(403, 'task_not_yours', 'Only the current accepting owner may close this candidate.');
+  const input = AcceptanceInput.safeParse(value);
+  if (!input.success) throw refuse(400, 'task_invalid', 'Acceptance needs the candidate, route revision and exact integration commit.');
+  requireReadyCandidateRevision(route, input.data);
+  return input.data;
+}
+
+async function confirmHeldReadyTakeIn(tx: Tx, task: Task, route: Route, expected: ReadyTakeIn | null): Promise<void> {
+  const held = await currentReadyTakeIn(tx, task, route);
+  const expectedSha = expected ? expected.commit : null;
+  const heldSha = held ? held.commit : null;
+  if (heldSha !== expectedSha) throw refuse(409, 'task_changed', 'The ready take-in changed meanwhile. Read the task again.');
 }
 
 export async function acceptCandidate(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, value: AcceptanceInput | undefined): Promise<Moved> {
-  if (task.assigneeAgentId !== agentId) throw refuse(403, 'task_not_yours', 'Only the current accepting owner may close this candidate.');
+  const parsed = parseAcceptanceRequest(task, route, agentId, value);
   await requireTaskHead(ctx, task, agentId);
-  const input = AcceptanceInput.safeParse(value);
-  if (!input.success) throw refuse(400, 'task_invalid', 'Acceptance needs the candidate, route revision and exact integration commit.');
-  if (route.state.resultKind !== 'code' || route.state.phase !== 'ready') throw refuse(409, 'task_invalid', 'The required stages have not verified this result.');
-  if (input.data.candidateId !== route.state.candidateId || input.data.revision !== route.revision) throw refuse(409, 'task_changed', 'Name the exact ready candidate and route revision.');
   if (!REVIEW_SKIP_ENABLED && skippedAuthorReview(route.state)) {
     const candidate = await currentCandidate(ctx.db, task, route);
     return reopenAuthorReview(ctx, task, route, candidate, agentId, tx => requireTaskHead({ db: tx }, task, agentId));
   }
   if (!requiredStagesComplete(route)) throw refuse(409, 'task_invalid', 'The required stages have not verified this result.');
   const candidate = await currentCandidate(ctx.db, task, route);
+  const readyTakeIn = await currentReadyTakeIn(ctx.db, task, route);
+  const verifiedRevision = readyTakeIn ? readyTakeIn.verifiedRevision : route.revision;
   await requireAuthorReviewSkip(ctx, task, route, candidate);
-  await requireTestsReport(ctx.db, task, route, candidate);
-  const { turn, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, input.data);
+  await requireTestsReport(ctx.db, task, route, candidate, verifiedRevision);
+  /* turn is the one the result joins; joining the open one it was read into, which a release must not close meanwhile. */
+  const { turn, joining, patch, integration: { autoProof, ...integration } } = await observedIntegration(ctx, task, candidate, parsed, readyTakeIn);
   const wakes = giver(task, 'done', agentId, summary);
   const row = await move(ctx, task, { status: 'done', assigneeAgentId: null, closedAt: new Date(), silent: 0, ...(turn ? { turnId: turn.id } : {}) }, {
     kind: 'report', actor: { agentId }, text: summary, data: { done: true, acceptedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, integration } }, returned: true,
   }, async tx => {
-    if (turn) await requireSameTurn(tx, task, turn, candidate.commit);
+    await requireStillBrought(tx, task, integration.commit, joining, patch);
     await requireTaskHead({ db: tx }, task, agentId);
+    await confirmHeldReadyTakeIn(tx, task, route, readyTakeIn);
     await requireAuthorReviewSkip({ db: tx, config: ctx.config }, task, route, candidate);
-    await requireTestsReport(tx, task, route, candidate);
+    await requireTestsReport(tx, task, route, candidate, verifiedRevision);
     if (!turn) await confirmMainApprovalInTx(tx, task, integration.commit, integration.approval, autoProof);
     await changeRoute(tx, route, { ...route.state, phase: 'done' });
   }, wakes);

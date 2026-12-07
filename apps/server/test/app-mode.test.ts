@@ -1,18 +1,20 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import WebSocket from 'ws';
-import { agents, nodes, sessions, subscriptions } from '../src/db/schema.js';
+import { agents, nodeConnections, nodes, sessions, subscriptions } from '../src/db/schema.js';
 import { hashToken } from '../src/crypto/tokens.js';
 import type { AgentSql } from '../src/db/agent-sql.js';
 import { idOnly } from '../src/db/selections.js';
+import { startTimers } from '../src/modules/agents/timers.js';
 import { agentSqlFollowsMode, AppMode, modeGate, refusalOf, whileLeading } from '../src/modules/keeper/app-mode.js';
 import { NODE_STALE_MS } from '../src/modules/nodes/nodes.js';
 import { freshState, KEEPER_FILE, readKeeperState, writeKeeperState, type KeeperState, type Mode } from '../src/modules/keeper/state.js';
-import { as, connectNode, listen, setUpCompany, testApp, TUNNEL, until, viaLink } from './helpers.js';
+import { as, connectNode, listen, nextOf, setUpCompany, statements, testApp, TUNNEL, until, viaLink } from './helpers.js';
 
 const NOW = 1_700_000_000_000;
 const NODE_KEY = 'k'.repeat(40);
@@ -23,7 +25,7 @@ function folder(): string {
   return dir;
 }
 
-const stateOf = (mode: Mode, at: number = NOW): KeeperState => ({ mode, at: new Date(at).toISOString(), link: null });
+const stateOf = (mode: Mode, at: number = NOW, more: Partial<KeeperState> = {}): KeeperState => ({ mode, at: new Date(at).toISOString(), link: null, ...more });
 
 function modeIn(dir: string, extra: Partial<ConstructorParameters<typeof AppMode>[0]> = {}) {
   const lines: string[] = [];
@@ -37,6 +39,94 @@ function gate() {
   const opened = new Promise<void>(done => (open = done));
   return { opened, open };
 }
+
+describe('timer shutdown evidence', () => {
+  async function timerMode(beforeTimers: (mode: AppMode) => void = () => {}) {
+    const records: { event?: string; attemptId?: string; processId?: number; msg?: string }[] = [];
+    const { app, db } = await testApp({}, { stream: { write: line => { records.push(JSON.parse(line)); } } });
+    const dir = folder();
+    const { mode } = modeIn(dir);
+    beforeTimers(mode);
+    startTimers(app, { ...app.ctx, mode });
+    onTestFinished(() => mode.stop());
+    const switchTo = (next: Mode) => {
+      writeKeeperState(dir, stateOf(next));
+      return mode.check();
+    };
+    return { db, mode, records, switchTo, githubLimits: app.ctx.githubLimits };
+  }
+
+  it('stops scheduling timer rounds while an earlier exit hook is still running', async () => {
+    const leaving = gate();
+    const { mode, switchTo, githubLimits } = await timerMode(mode => {
+      mode.whenLead(() => {}, () => leaving.opened);
+    });
+    const expired = vi.spyOn(githubLimits, 'expire');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await switchTo('lead');
+    const stopped = mode.stop();
+    try {
+      expect(mode.current()).toBe('off');
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(expired).not.toHaveBeenCalled();
+    } finally {
+      leaving.open();
+      await stopped;
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the old timer stopped while quick re-entry waits for the previous exit', async () => {
+    const leaving = gate();
+    const { mode, switchTo, githubLimits } = await timerMode(mode => {
+      mode.whenLead(() => {}, () => leaving.opened);
+    });
+    const expired = vi.spyOn(githubLimits, 'expire');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await switchTo('lead');
+    const off = switchTo('read');
+    const back = switchTo('lead');
+    try {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(expired).not.toHaveBeenCalled();
+      leaving.open();
+      await Promise.all([off, back]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(expired).toHaveBeenCalled();
+    } finally {
+      leaving.open();
+      await mode.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('logs matching start and completion events with a fresh attempt ID for each drain', async () => {
+    const { mode, records, switchTo } = await timerMode();
+    await switchTo('lead');
+    await switchTo('read');
+    await switchTo('lead');
+    await mode.stop();
+    const events = records.filter(({ event }) => event?.startsWith('timer_sweeps_drain'));
+    expect(events.map(({ event }) => event)).toEqual([
+      'timer_sweeps_drain_started', 'timer_sweeps_drained', 'timer_sweeps_drain_started', 'timer_sweeps_drained',
+    ]);
+    const [first, firstDone, second, secondDone] = events;
+    expect(first).toMatchObject({ attemptId: expect.any(String), processId: process.pid });
+    expect(firstDone).toMatchObject({ attemptId: first!.attemptId, processId: process.pid });
+    expect(second).toMatchObject({ attemptId: expect.any(String), processId: process.pid });
+    expect(secondDone).toMatchObject({ attemptId: second!.attemptId, processId: process.pid });
+    expect(second!.attemptId).not.toBe(first!.attemptId);
+  });
+
+  it('logs the drain start but omits completion after a timer step reports an error', async () => {
+    const { db, mode, records, switchTo } = await timerMode();
+    vi.spyOn(db, 'update').mockImplementationOnce(() => { throw new Error('test database error'); });
+    await switchTo('lead');
+    await mode.stop();
+    expect(records).toContainEqual(expect.objectContaining({ msg: 'ending the node connections of the last run failed' }));
+    expect(records.filter(({ event }) => event?.startsWith('timer_sweeps_drain')).map(({ event }) => event)).toEqual(['timer_sweeps_drain_started']);
+  });
+});
 
 describe('the keeper file', () => {
   it('is written whole and read back', () => {
@@ -370,6 +460,148 @@ describe('AppMode on the clock, behind a keeper', () => {
   });
 });
 
+/* A keeper that takes its next term at once has the app in read for a moment between two stays in lead: it says so with
+   rejoin, which each word in read here carries unless a test says otherwise. */
+describe('a short way back to lead', () => {
+  function away() {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const dir = folder();
+    const clock = { now: NOW };
+    const { mode } = modeIn(dir, { now: () => clock.now });
+    const say = async (next: Mode, rejoin = true) => {
+      writeKeeperState(dir, stateOf(next, clock.now, rejoin ? { rejoin: true } : {}));
+      await mode.check();
+    };
+    let gone = 0;
+    mode.whenGone(() => void gone++);
+    return { mode, say, clock, gone: () => gone };
+  }
+
+  it('lets what may wait go at once when the app leaves lead for read with its keeper not on the way back, as when the server goes to another machine', async () => {
+    const { mode, say, gone } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read', false);
+    expect(gone()).toBe(1);
+    expect(await mode.leads()).toBe(false);
+    await work('late');
+    await say('lead');
+    expect(done).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('lets what may wait go as soon as its keeper no longer says it is on the way back', async () => {
+    const { mode, say, gone } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read');
+    const held = work('held');
+    vi.advanceTimersByTime(1_000);
+    await say('read');
+    expect(gone()).toBe(0);
+    await say('read', false);
+    expect(gone()).toBe(1);
+    await held;
+    await say('lead');
+    expect(done).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('lets what may wait go at once when its keeper goes silent in lead', async () => {
+    const { mode, say, clock, gone } = away();
+    await say('lead');
+    clock.now += 10_001;
+    await mode.check();
+    expect([mode.current(), gone()]).toEqual(['read', 1]);
+    expect(await mode.leads()).toBe(false);
+  });
+
+  it('lets what may wait go only once the app has stayed out of lead in read for 10 s', async () => {
+    const { say, gone } = away();
+    await say('lead');
+    await say('read');
+    vi.advanceTimersByTime(9_999);
+    expect(gone()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(gone()).toBe(1);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('keeps what may wait when lead comes back within 10 s, and waits anew at the next stay out', async () => {
+    const { say, gone } = away();
+    await say('lead');
+    await say('read');
+    vi.advanceTimersByTime(9_000);
+    await say('lead');
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(0);
+    await say('read');
+    vi.advanceTimersByTime(10_000);
+    expect(gone()).toBe(1);
+  });
+
+  it('lets what may wait go at once for maintenance or off, also in the middle of a way back', async () => {
+    const { mode, say, gone } = away();
+    await say('lead');
+    await say('maintenance');
+    expect(gone()).toBe(1);
+    await say('lead');
+    await say('read');
+    await say('maintenance');
+    expect(gone()).toBe(2);
+    await say('lead');
+    await say('read');
+    await mode.stop();
+    expect(gone()).toBe(3);
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(3);
+  });
+
+  it('lets nothing wait in read that did not come from lead', async () => {
+    const { mode, say, gone } = away();
+    await say('read');
+    vi.advanceTimersByTime(60_000);
+    expect(gone()).toBe(0);
+    expect(await mode.leads()).toBe(false);
+  });
+
+  it('holds work of the way back until lead returns, and does it in the order it came', async () => {
+    const { mode, say } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read');
+    const first = work('first');
+    const second = work('second');
+    await Promise.resolve();
+    expect(done).toEqual([]);
+    await say('lead');
+    await Promise.all([first, second]);
+    expect(done).toEqual(['first', 'second']);
+  });
+
+  it('drops the work it held once the way back took 10 s, and does none of it when lead comes later', async () => {
+    const { mode, say } = away();
+    const done: string[] = [];
+    const work = whileLeading(mode, async (name: string) => void done.push(name));
+    await say('lead');
+    await say('read');
+    const late = work('late');
+    vi.advanceTimersByTime(10_000);
+    await late;
+    await say('lead');
+    await Promise.resolve();
+    expect(done).toEqual([]);
+    expect(await mode.leads()).toBe(true);
+  });
+});
+
 describe('whileLeading', () => {
   it('does its work in lead, and in maintenance and off resolves without doing it', async () => {
     const dir = folder();
@@ -456,7 +688,7 @@ describe('what each mode allows', () => {
 async function appWithKeeper(first?: Mode) {
   const dir = folder();
   const made = await testApp({ HORNHOOF_KEEPER: 'on', HORNHOOF_CONTROL_DIR: dir, NODE_KEY, TUNNEL_HOST: TUNNEL });
-  const say = (mode: Mode) => writeKeeperState(dir, stateOf(mode, Date.now()));
+  const say = (mode: Mode, more: Partial<KeeperState> = {}) => writeKeeperState(dir, stateOf(mode, Date.now(), more));
   /* Said once the app is built and not yet started, so a slow build cannot make the word stale. */
   if (first) say(first);
   const modeNow = async () => (await made.app.inject({ url: '/api/health' })).json().mode;
@@ -476,6 +708,24 @@ async function companyWithNode(app: FastifyInstance) {
 }
 type CompanyWithNode = Awaited<ReturnType<typeof companyWithNode>>;
 
+/* The CEO's browser on the orchestrator's terminal, which runs on the built-in node. */
+async function terminalOn(app: FastifyInstance) {
+  const url = await listen(app);
+  const ceo = await setUpCompany(app);
+  const builtin = await connectNode(url, NODE_KEY);
+  builtin.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], terminals: true });
+  await until(async () => (await app.inject({ url: '/api/agents/orchestrator/events', ...as(ceo) })).json().state?.ready === true);
+  const screen = new WebSocket(url.replace('/api/nodes/socket', '/api/agents/orchestrator/terminal?cols=100&rows=30'), { headers: { cookie: `hh_session=${ceo}` } });
+  await new Promise((opened, failed) => {
+    screen.once('open', opened);
+    screen.once('error', failed);
+  });
+  onTestFinished(() => screen.close());
+  await nextOf(builtin, 'term.open');
+  const type = (data: string) => screen.send(JSON.stringify({ type: 'input', data }));
+  return { builtin, type };
+}
+
 describe('the app behind a keeper', () => {
   it('answers only health while off', async () => {
     const { app, config } = await appWithKeeper();
@@ -491,6 +741,44 @@ describe('the app behind a keeper', () => {
     const { app } = await appWithKeeper('lead');
     const health = await app.inject({ url: '/api/health', ...viaLink() });
     expect(health.json()).toEqual({ ok: true });
+  });
+
+  it('answers health as well while its keeper keeps it off on purpose, says why, and still serves nothing else', async () => {
+    const { app, config, dir } = await appWithKeeper();
+    /* Each word is taken by the app's own look at it, and the health answer read after that one look. */
+    const heard = async (state: KeeperState) => {
+      writeKeeperState(dir, state);
+      await app.ctx.mode.check();
+    };
+    const health = async () => {
+      const res = await app.inject({ url: '/api/health' });
+      return [res.statusCode, res.json()];
+    };
+    await heard({ ...stateOf('off', Date.now()), off: 'leaving' });
+    expect(await health()).toEqual([200, { ok: true, version: config.version, commit: config.commit, mode: 'off', off: 'leaving' }]);
+    const linked = await app.inject({ url: '/api/health', ...viaLink() });
+    expect([linked.statusCode, linked.json()]).toEqual([200, { ok: true }]);
+    const me = await app.inject({ url: '/api/me' });
+    expect([me.statusCode, me.json().error.reason]).toEqual([503, 'starting']);
+    /* The reason goes with the word it came in: a keeper that says another mode, or off with none, says no reason. */
+    await heard(stateOf('read', Date.now()));
+    expect(await health()).toEqual([200, { ok: true, version: config.version, commit: config.commit, mode: 'read' }]);
+    await heard({ ...stateOf('off', Date.now()), off: 'leaving' });
+    await heard(stateOf('off', Date.now()));
+    expect(await health()).toEqual([503, { ok: false, version: config.version, commit: config.commit, mode: 'off' }]);
+  });
+
+  it('is well while off on purpose only as long as its keeper says so: a keeper that stopped speaking makes it unwell', async () => {
+    const { app, config, dir } = await appWithKeeper();
+    const healthAfter = async (state: KeeperState) => {
+      writeKeeperState(dir, state);
+      await app.ctx.mode.check();
+      const res = await app.inject({ url: '/api/health' });
+      return [res.statusCode, res.json()];
+    };
+    expect(await healthAfter({ ...stateOf('off', Date.now()), off: 'leaving' })).toEqual([200, { ok: true, version: config.version, commit: config.commit, mode: 'off', off: 'leaving' }]);
+    /* The same word, from a keeper that wrote nothing since. */
+    expect(await healthAfter({ ...stateOf('off', Date.now() - 60_000), off: 'leaving' })).toEqual([503, { ok: false, version: config.version, commit: config.commit, mode: 'off' }]);
   });
 
   const refusesChanges = async (first: Mode, then: Mode, reason: string) => {
@@ -555,6 +843,96 @@ describe('the app behind a keeper', () => {
     say('maintenance');
     expect(await node.closed).toBe(1012);
     await expect(connectNode(url, NODE_KEY)).rejects.toThrow(/503/);
+  });
+
+  /* The server goes to another machine: what a node or a person sends here would act past the machine that leads. */
+  it('closes open sockets at once when it leaves lead for read with its keeper not on the way back', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const url = await listen(app);
+    const node = await connectNode(url, NODE_KEY);
+    say('read');
+    await reaches('read');
+    /* A ping goes after whatever the server sent at the change to read: a close sent then comes before any pong. */
+    const answer = Promise.race([new Promise<'pong'>(done => node.ws.once('pong', () => done('pong'))), node.closed]);
+    node.ws.ping();
+    expect(await answer).toBe(1012);
+    await expect(connectNode(url, NODE_KEY)).rejects.toThrow(/503/);
+  });
+
+  /* The keeper took its next term at once: the node, a terminal and a screen keep the socket they had. */
+  it('keeps open sockets through a short way back to lead', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const url = await listen(app);
+    const node = await connectNode(url, NODE_KEY);
+    say('read', { rejoin: true });
+    await reaches('read');
+    say('lead');
+    await reaches('lead');
+    /* A ping goes after whatever the server sent at the change to read: its pong comes after a close sent then. */
+    const answer = Promise.race([new Promise<'pong'>(done => node.ws.once('pong', () => done('pong'))), node.closed]);
+    node.ws.ping();
+    expect(await answer).toBe('pong');
+    expect(node.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  /* Keys go to a node only from an app that leads: else they would act past the checks of the machine that leads. */
+  it('passes no key a person types out of lead to the node, and drops it when its keeper stops saying it is on the way back', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const { builtin, type } = await terminalOn(app);
+    say('read', { rejoin: true });
+    await reaches('read');
+    type('rm -rf work\r');
+    /* The server goes to another machine. */
+    say('read');
+    expect(await builtin.closed).toBe(1012);
+    const sent: string[] = [];
+    while (builtin.queued()) sent.push((await builtin.next()).type);
+    expect(sent).not.toContain('term.input');
+  });
+
+  it('holds the keys typed on a short way back to lead and passes them on in order once it leads again', async () => {
+    const { app, say, reaches } = await appWithKeeper('lead');
+    const { builtin, type } = await terminalOn(app);
+    say('read', { rejoin: true });
+    await reaches('read');
+    type('one');
+    type('two\r');
+    say('lead');
+    await reaches('lead');
+    expect(await nextOf(builtin, 'term.input')).toMatchObject({ data: 'one' });
+    expect(await nextOf(builtin, 'term.input')).toMatchObject({ data: 'two\r' });
+  });
+
+  /* Coming back to lead, the app ends the connections of a run before that nothing holds any more. One whose socket it
+     kept through the way back is no such connection: its node stays connected in its history until it goes. */
+  it('keeps the connection of a node whose socket it kept through a short way back to lead, and ends it once the node goes', async () => {
+    const seen = statements();
+    /* The sweeps of each start of lead end the connections nothing holds: counted by their statement, not by a clock. */
+    const sweeps = () => seen.filter(({ sql }) => /^update "node_connections" set "disconnected_at" = greatest\(/.test(sql)).length;
+    const { app, db, say, reaches } = await appWithKeeper('lead');
+    await reaches('lead');
+    await until(() => sweeps() > 0);
+    const before = sweeps();
+    const { nodeId, key } = await companyWithNode(app);
+    const url = await listen(app);
+    const node = await connectNode(url, key);
+    const open = () => db.select().from(nodeConnections).where(and(eq(nodeConnections.nodeId, nodeId), isNull(nodeConnections.disconnectedAt)));
+    await until(async () => (await open()).length === 1);
+    const [live] = await open();
+    /* A connection of a run before, which died with it. */
+    const stale = randomUUID();
+    await db.insert(nodeConnections).values({ ...live!, id: stale, connectedAt: new Date(live!.connectedAt.getTime() - 60_000) });
+    say('read', { rejoin: true });
+    await reaches('read');
+    say('lead');
+    await reaches('lead');
+    await until(() => sweeps() > before);
+    const row = async (id: string) => (await db.select().from(nodeConnections).where(eq(nodeConnections.id, id)))[0]!;
+    expect(await row(stale)).toMatchObject({ cause: 'server_stopped' });
+    expect(await row(live!.id)).toMatchObject({ disconnectedAt: null, cause: null });
+    node.close();
+    await until(async () => (await row(live!.id)).disconnectedAt !== null);
+    expect((await row(live!.id)).cause).toBe('node_closed');
   });
 
   it('closes open sockets at once on leaving lead, though the way in is still at work', async () => {

@@ -9,6 +9,7 @@ import { idOnly } from '../../db/selections.js';
 import { HORNHOOF, agentParty, incomingEnvelope, messageData, readMessage, type MessageEnvelope, type MessageParty } from './parties.js';
 import { notStep } from '../tools/steps.js';
 import { privateTurn } from '../tools/private-turns.js';
+import { saying } from '../../locales/index.js';
 
 export type EventView = { seq: number; kind: AgentEventKind; data: unknown; message?: MessageEnvelope; jobId: string | null; person: { id: string; name: string } | null; at: string };
 
@@ -130,6 +131,14 @@ export async function appendOutgoing(ctx: Pick<Ctx, 'db' | 'bus' | 'templates'>,
   await appendEvent(ctx, { ...e, kind: 'message', data: { text: e.text }, message: { direction: 'out', from: await agentParty(ctx, e.companyId, e.agentId), to: e.to } });
 }
 
+/* A saved message identifies the job its sender can resume after a lost acknowledgement. */
+export async function deliveredMessage(db: Db, companyId: string, agentId: string, receipt: string): Promise<string | null> {
+  const [event] = await db.select({ jobId: agentEvents.jobId }).from(agentEvents).where(and(
+    eq(agentEvents.companyId, companyId), eq(agentEvents.agentId, agentId), sql`${agentEvents.data}->>'chatReceipt' = ${receipt}`,
+  )).limit(1);
+  return event?.jobId ?? null;
+}
+
 /* An agent's events after seq, oldest first. A program's evidence is the operator's record, said to nobody. */
 export async function listEvents(db: Db, agentId: string, after: number, limit = 500): Promise<EventView[]> {
   const rows = await db
@@ -198,5 +207,5 @@ export async function publishWorking(ctx: Pick<Ctx, 'db' | 'bus'>, companyId: st
 function automaticMessage(message: MessageEnvelope, job: { retryOf?: string | null; continueOf?: string | null }): MessageEnvelope {
   const original = job.retryOf ?? job.continueOf;
   if (!original) return message;
-  return { direction: 'in', from: HORNHOOF, to: message.to, notification: { source: job.retryOf ? 'machine' : 'go_on', tasks: message.notification?.tasks ?? [], detail: { en: `after turn ${original}`, ru: `после хода ${original}` } } };
+  return { direction: 'in', from: HORNHOOF, to: message.to, notification: { source: job.retryOf ? 'machine' : 'go_on', tasks: message.notification?.tasks ?? [], detail: saying(words => words.notices.afterTurn(original)) } };
 }

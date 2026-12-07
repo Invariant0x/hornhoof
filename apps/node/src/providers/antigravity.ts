@@ -201,6 +201,15 @@ export function agyStreamSession(requested: string | null) {
 }
 
 const AGY_LIMITS_WAIT_MS = 15_000;
+
+/* A one-shot call with no limit of its own ends after this, so none hangs for good: judges' calls of 70 and 94 KB once
+   waited 26 and 89 minutes until they were stopped by hand (#2069). */
+export const AGY_CALL_LIMIT_MS = 30 * 60_000;
+const callLimitMs = (timeoutMs: number) => timeoutMs || AGY_CALL_LIMIT_MS;
+
+/* The node stopped the program at its limit, or agy cut the turn short at the same limit itself. */
+const agyTimedOut = (done: { timedOut: boolean }, result: Record<string, unknown> | null) => done.timedOut || result?.finished_reason === 'print_timeout';
+
 const AGY_WINDOWS: Record<string, string> = {
   '5h': 'five_hour',
   '1d': 'one_day',
@@ -214,7 +223,8 @@ const AGY_WINDOWS: Record<string, string> = {
 const WINDOW_ORDER = ['five_hour', 'one_day', 'seven_day', 'month'];
 const UNIT_MINS: Record<string, number> = { m: 1, h: 60, d: 1440 };
 
-type AgyWindow = { name: string; utilization: number; resetsAt: string | null };
+/* utilization: null with no reset for a window agy told nothing of but that it is switched off. */
+type AgyWindow = { name: string; utilization: number | null; resetsAt: string | null };
 
 function agySpanName(key: string): string | null {
   const span = /^(\d+)([mhd])$/.exec(key);
@@ -232,10 +242,14 @@ function agyWindowName(raw: unknown): string | null {
   return AGY_WINDOWS[key] ?? (/^\d+[mhd]$/.test(key) ? agySpanName(key) : cleanWindowKey(key));
 }
 
-function agyBucketUsed(bucket: Record<string, unknown>): number | null {
-  if (bucket.disabled === true) return 1;
+/* A bucket agy switched off is full until the reset it names. With no reset there are no numbers to show for it. */
+const offShare = (resetsAt: string | null): number | null => (resetsAt === null ? null : 1);
+
+/* The used share a bucket tells; undefined where agy tells nothing of the bucket. */
+function agyBucketUsed(bucket: Record<string, unknown>, resetsAt: string | null): number | null | undefined {
+  if (bucket.disabled === true) return offShare(resetsAt);
   const left = bucket.remaining_fraction;
-  return typeof left === 'number' && Number.isFinite(left) ? Math.min(1, Math.max(0, 1 - left)) : null;
+  return typeof left === 'number' && Number.isFinite(left) ? Math.min(1, Math.max(0, 1 - left)) : undefined;
 }
 
 function agyResetTime(raw: unknown): string | null {
@@ -243,20 +257,29 @@ function agyResetTime(raw: unknown): string | null {
   return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
 }
 
+const switchedOff = (entry: unknown): boolean => isRecord(entry) && entry.disabled === true && agyWindowName(entry.window) !== null;
+
 function agyBucket(entry: unknown): AgyWindow | null {
   if (!isRecord(entry)) return null;
   const name = agyWindowName(entry.window);
-  const utilization = agyBucketUsed(entry);
-  return name && utilization !== null ? { name, utilization, resetsAt: agyResetTime(entry.reset_time) } : null;
+  const resetsAt = agyResetTime(entry.reset_time);
+  const utilization = agyBucketUsed(entry, resetsAt);
+  return name && utilization !== undefined ? { name, utilization, resetsAt } : null;
 }
 
 function laterReset(current: string | null, next: string | null): boolean {
   return next !== null && (current === null || Date.parse(next) > Date.parse(current));
 }
 
-function fullerWindow(current: AgyWindow, next: AgyWindow): AgyWindow {
-  if (next.utilization !== current.utilization) return next.utilization > current.utilization ? next : current;
-  return current.utilization >= 1 && laterReset(current.resetsAt, next.resetsAt) ? next : current;
+/* What a window weighs: its share, or silent for a switched-off bucket that tells none. */
+const shareOf = (w: AgyWindow, silent = -1): number => w.utilization ?? silent;
+
+/* Across groups a window with a share speaks over one with none. In one group a bucket agy switched off refuses its window,
+   so it speaks as a full one over an open bucket of the same name, and the window takes no share or reset of the open one. */
+function fullerWindow(current: AgyWindow, next: AgyWindow, silent = -1): AgyWindow {
+  const [was, is] = [shareOf(current, silent), shareOf(next, silent)];
+  if (is !== was) return is > was ? next : current;
+  return was >= 1 && laterReset(current.resetsAt, next.resetsAt) ? next : current;
 }
 
 function agyUsageGroups(page: unknown): unknown[] | null {
@@ -276,10 +299,9 @@ const byRank = (windows: Iterable<AgyWindow>): AgyWindow[] => [...windows].sort(
 /* One group's windows, one by name with the fuller bucket speaking where a group names one twice. */
 function groupWindows(group: unknown): AgyWindow[] {
   const byName = new Map<string, AgyWindow>();
-  const buckets = isRecord(group) && Array.isArray(group.buckets) ? group.buckets : [];
-  for (const entry of buckets) {
+  for (const entry of bucketsOf(group)) {
     const w = agyBucket(entry);
-    if (w) byName.set(w.name, byName.has(w.name) ? fullerWindow(byName.get(w.name)!, w) : w);
+    if (w) byName.set(w.name, byName.has(w.name) ? fullerWindow(byName.get(w.name)!, w, 1) : w);
   }
   return byRank(byName.values());
 }
@@ -290,7 +312,10 @@ function collectAgyWindows(groups: AgyWindow[][]): AgyWindow[] {
   return byRank(byName.values());
 }
 
-const statusOf = (windows: AgyWindow[]): Limits['status'] => (windows.some(w => w.utilization >= 1) ? 'rejected' : 'allowed');
+const bucketsOf = (group: unknown): unknown[] => (isRecord(group) && Array.isArray(group.buckets) ? group.buckets : []);
+/* A full window refuses, and so does a switched-off bucket, whatever is shown of it. */
+const refuses = (group: unknown, windows: AgyWindow[]): boolean => bucketsOf(group).some(switchedOff) || windows.some(w => shareOf(w) >= 1);
+const statusOf = (refused: boolean): Limits['status'] => (refused ? 'rejected' : 'allowed');
 const agyText = (raw: unknown, max: number): string => (typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
 
 /* Each group with windows as agy names it and says what it holds, while there are several and agy names every one: a
@@ -300,7 +325,7 @@ function agyLimitGroups(groups: unknown[], windows: AgyWindow[][]): NonNullable<
     if (!windows[i]!.length) return [];
     const record = isRecord(group) ? group : {};
     const about = agyText(record.description, 300);
-    return [{ name: agyText(record.name, 80), ...(about ? { about } : {}), status: statusOf(windows[i]!), windows: windows[i]!, complete: true }];
+    return [{ name: agyText(record.name, 80), ...(about ? { about } : {}), status: statusOf(refuses(group, windows[i]!)), windows: windows[i]!, complete: true }];
   });
   return named.length > 1 && named.length <= 8 && named.every(g => g.name) ? named : null;
 }
@@ -314,7 +339,8 @@ export function agyUsageLimits(page: unknown): Limits | null {
   const windows = collectAgyWindows(byGroup);
   if (!windows.length) return null;
   const limitGroups = agyLimitGroups(groups, byGroup);
-  return { status: statusOf(windows), windows, complete: true, ...(limitGroups ? { groups: limitGroups } : {}) };
+  const refused = groups.some((group, i) => refuses(group, byGroup[i]!));
+  return { status: statusOf(refused), windows, complete: true, ...(limitGroups ? { groups: limitGroups } : {}) };
 }
 
 type AgyLimitsOptions = { bin?: string; home: string; tools: string; user?: JobUser | null; timeoutMs?: number; signal?: AbortSignal };
@@ -521,7 +547,10 @@ export function antigravityAdapter({ home, tools, bin = join(tools, 'bin', 'agy'
     run: runAgy,
 
     /* Print mode is agy's one call: a new conversation that answers once and exits. */
-    oneCall: input => runAgy({ ...input, sessionId: null }),
+    oneCall: input => {
+      const timeoutMs = callLimitMs(input.timeoutMs);
+      return runAgy({ ...input, sessionId: null, timeoutMs }, `${Math.ceil(timeoutMs / 1000)}s`);
+    },
 
     async secrets() {
       return tokenFiles(home).flatMap(file => {
@@ -537,8 +566,11 @@ export function antigravityAdapter({ home, tools, bin = join(tools, 'bin', 'agy'
     },
   };
 
-  async function runAgy(input: RunInput): Promise<RunResult> {
-    const args = [`--print=${input.prompt}`, '--output-format', 'stream-json', '--print-timeout', '0s', '--dangerously-skip-permissions'];
+  /* The prompt goes on standard input, where agy reads it when no --print flag names one: in an argument, a prompt over
+     about 64 KB made agy hang for good (#2069). A turn waits for its program as long as it takes; a one-shot call tells
+     agy its limit. */
+  async function runAgy(input: RunInput, limit = '0s'): Promise<RunResult> {
+    const args = ['--output-format', 'stream-json', '--print-timeout', limit, '--dangerously-skip-permissions'];
     if (input.sessionId) args.push('--conversation', input.sessionId);
     if (input.model) args.push('--model', input.model);
     if (input.effort) args.push('--effort', input.effort);
@@ -564,6 +596,7 @@ export function antigravityAdapter({ home, tools, bin = join(tools, 'bin', 'agy'
       cwd: input.workDir,
       timeoutMs: input.timeoutMs,
       signal: input.signal,
+      input: input.prompt,
       onLine(line) {
         const ev = objectLine(line);
         if (!ev) return;
@@ -583,7 +616,7 @@ export function antigravityAdapter({ home, tools, bin = join(tools, 'bin', 'agy'
     const ended = withProgramExit(done.output, done);
     /* The result tells what the whole turn used. */
     const tokens = agyTokens(final?.usage);
-    if (done.timedOut) return { ok: false, sessionId, result: '', ...ended, error: 'timeout', limits: null, tokens };
+    if (agyTimedOut(done, final)) return { ok: false, sessionId, result: '', ...ended, error: 'timeout', limits: null, tokens };
     if (done.code === 0 && final?.status === 'SUCCESS') return { ok: true, sessionId, result: answer, output: done.output, error: null, limits: null, tokens };
     const said = typeof final?.error === 'string' ? final.error : '';
     return { ok: false, sessionId, result: answer, ...ended, error: SIGNED_OUT.test(`${said}\n${done.output}`) ? 'not_logged_in' : 'agent_failed', limits: null, tokens };

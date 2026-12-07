@@ -203,6 +203,22 @@ describe('external task wait', () => {
     expect(response.json().requests).toMatchObject([{ ownerPersonId: owner!.id, kind: 'question' }]);
   });
 
+  it('records a subscription-only wait through the task tool', async () => {
+    const c = await fixture();
+    const task = await c.task();
+    const client = await c.tools();
+    const nextCheck = new Date(c.ctx.clock() + 86_400_000).toISOString();
+    const input = { task: task.number, work: 'Prepare the approved brief', nextCheck, resumeOnPlan: 'any_eligible' };
+    const res = await client.callTool({ name: 'track_work', arguments: input });
+    expect(res.isError).toBeFalsy();
+    expect((await c.read(task.id)).externalWait).toMatchObject({ work: true, planAccess: { holderId: c.worker.id, required: 'any_eligible' } });
+    for (const change of [{ employee: c.peer.id }, { resumeOnPlan: '00000000-0000-4000-8000-000000000001' }]) {
+      expect((await client.callTool({ name: 'track_work', arguments: { ...input, ...change } })).isError).toBe(true);
+    }
+    expect((await client.callTool({ name: 'track_work', arguments: { ...input, resumeOnPlan: c.sub.id.toUpperCase() } })).isError).toBeFalsy();
+    expect((await c.read(task.id)).externalWait?.planAccess?.required).toBe(c.sub.id);
+  });
+
   it('rejects work as a human wait and records an active operation with its next check', async () => {
     const c = await fixture();
     const task = await c.task();
@@ -553,8 +569,9 @@ describe('external task wait', () => {
       expect(result.isError).toBe(refused);
       expect((await c.read(task.id)).externalWait).toMatchObject({ reason: 'Images' });
     }
+    /* Words to one's own head about a task that is not one's own go without it, and leave the wait as it was. */
     const unrelated = await (await c.tools(c.peer.id)).callTool({ name: 'message_employee', arguments: { employee: c.head.id, task: task.number, text: 'Images are ready.' } });
-    expect(unrelated.isError).toBe(true);
+    expect(unrelated.isError).toBeFalsy();
     expect((await c.read(task.id)).externalWait).toMatchObject({ reason: 'Images' });
     expect(await c.db.select().from(jobs).where(eq(jobs.taskId, task.id))).toEqual([]);
   });
@@ -604,7 +621,7 @@ describe('external task wait', () => {
     const headTools = await c.tools(c.head.id);
     const created = (await headTools.callTool({
       name: 'create_task',
-      arguments: { title: 'Fix task messages', brief: 'One small code result.', body: '', executor: robin!.id, parent: parent.number, small: true, paths: ['logic/totals.ts'] },
+      arguments: { title: 'Fix task messages', brief: 'One small code result.', body: '', executor: robin!.id, parent: parent.number, subtaskReason: 'other_owner', small: true, paths: ['logic/totals.ts'] },
     })) as { isError?: boolean; content: { text: string }[] };
     expect(created.isError).toBeFalsy();
 
@@ -657,10 +674,10 @@ describe('external task wait', () => {
     await c.db.update(taskRoutes).set({ state: { ...route.state, stages: route.state.stages.map(step => step.stage === 'review' ? { ...step, ownerAgentId: rob!.id } : step) } }).where(eq(taskRoutes.taskId, task.id));
     const beforeGate = (await (await c.tools(rob!.id)).callTool({
       name: 'message_employee',
-      arguments: { employee: c.head.id, task: task.number, text: 'Not assigned this stage yet.' },
+      arguments: { employee: c.peer.id, task: task.number, text: 'Not assigned this stage yet.' },
     })) as { isError?: boolean; content: { text: string }[] };
     expect(beforeGate.isError).toBe(true);
-    expect(beforeGate.content[0]!.text).toBe(`#${task.number} is not with you.\nNot delivered: reason task_not_yours, recipient ${c.head.id}, task #${task.number}.`);
+    expect(beforeGate.content[0]!.text).toBe(`#${task.number} is not with you. Send it without the task, naming #${task.number} in its words.\nNot delivered: reason task_not_yours, recipient ${c.peer.id}, task #${task.number}.`);
 
     /* While the holder waits, its own message to the head keeps its external wait intact. */
     await c.wait(task.number, 'Images', new Date(Date.now() + 3_600_000).toISOString());
@@ -690,15 +707,15 @@ describe('external task wait', () => {
       expect(res.isError, `${from} -> ${to}: ${res.content[0]?.text}`).toBeFalsy();
     }
 
-    const unassigned = (await (await c.tools(rob!.id)).callTool({ name: 'message_employee', arguments: { employee: c.head.id, task: task.number, text: 'Not my current stage.' } })) as { isError?: boolean };
+    const unassigned = (await (await c.tools(rob!.id)).callTool({ name: 'message_employee', arguments: { employee: c.worker.id, task: task.number, text: 'Not my current stage.' } })) as { isError?: boolean };
     expect(unassigned.isError).toBe(true);
-    for (const to of [c.worker.id, rob!.id, c.head.id] as const) {
+    for (const to of [c.worker.id, rob!.id] as const) {
       const res = (await (await c.tools(outsider!.id)).callTool({
         name: 'message_employee',
         arguments: { employee: to, task: task.number, text: 'Unrelated.' },
       })) as { isError?: boolean; content: { text: string }[] };
       expect(res.isError, `outsider -> ${to}`).toBe(true);
-      expect(res.content[0]!.text).toBe(`#${task.number} is not with you.\nNot delivered: reason task_not_yours, recipient ${to}, task #${task.number}.`);
+      expect(res.content[0]!.text).toBe(`#${task.number} is not with you. Send it without the task, naming #${task.number} in its words.\nNot delivered: reason task_not_yours, recipient ${to}, task #${task.number}.`);
     }
   });
 
@@ -756,18 +773,16 @@ describe('external task wait', () => {
     /* Ordinary creators stay out; another department's head and unrelated workers gain nothing. */
     await c.db.update(tasks).set({ createdByAgentId: creator!.id }).where(eq(tasks.id, laidOut.id));
     for (const [from, to] of [
-      [creator!.id, c.head.id],
       [creator!.id, c.peer.id],
       [opsHead!.id, c.head.id],
       [opsHead!.id, c.peer.id],
-      [c.peer.id, c.head.id],
     ] as const) {
       const res = (await (await c.tools(from)).callTool({
         name: 'message_employee',
         arguments: { employee: to, task: laidOut.number, text: 'Not mine to oversee.' },
       })) as { isError?: boolean; content: { text: string }[] };
       expect(res.isError, `${from} -> ${to}`).toBe(true);
-      expect(res.content[0]!.text).toBe(`#${laidOut.number} is not with you.\nNot delivered: reason task_not_yours, recipient ${to}, task #${laidOut.number}.`);
+      expect(res.content[0]!.text).toBe(`#${laidOut.number} is not with you. Send it without the task, naming #${laidOut.number} in its words.\nNot delivered: reason task_not_yours, recipient ${to}, task #${laidOut.number}.`);
     }
 
     /* A person writing through the HTTP endpoint also gains nothing on non-holders, while reaching the holder. */

@@ -27,7 +27,12 @@ export const CLOSE = {
   stopping: [1001, 'stopping'],
 } as const;
 
-const end = (socket: WebSocket, [code, reason]: readonly [number, string]) => socket.close(code, reason);
+/* Who ended a view: Hornhoof by its own rule, the node that showed it or went away, or else the browser or the network. */
+export type Closer = 'server' | 'node' | 'browser_or_network';
+
+/* What the log keeps of a view that closed: never a word of what it showed. */
+export type Closing = { code: number; reason: string; by: Closer; secondsSinceNodeFrame: number | null };
+const REASON_LOGGED = 64;
 
 const fresh = (pressed: Pressed) => Date.now() - pressed.at < PRESSED_MS;
 
@@ -39,6 +44,23 @@ export class TerminalRelay {
   private readonly refused = new Map<string, TurnRefusal>();
   private readonly writers = new Map<string, { personId: string; node: NodeIdentity }>();
   private readonly lines = new Map<string, InputLine>();
+  private readonly ending = new WeakMap<WebSocket, { by: Closer; close: readonly [number, string] }>();
+  private readonly heard = new WeakMap<WebSocket, number>();
+
+  /* Closes a view, keeping who closed it and how for the log. */
+  end(socket: WebSocket, close: readonly [number, string], by: Closer = 'server'): void {
+    if (!this.ending.has(socket)) this.ending.set(socket, { by, close });
+    socket.close(close[0], close[1]);
+  }
+
+  /* How a socket that closed with this code ended. A close Hornhoof began is told as it began, whatever answered it. */
+  closing(socket: WebSocket, code: number, reason: string): Closing {
+    const began = this.ending.get(socket);
+    const heard = this.heard.get(socket);
+    const secondsSinceNodeFrame = heard === undefined ? null : Math.round((Date.now() - heard) / 1000);
+    if (began) return { code: began.close[0], reason: began.close[1], by: began.by, secondsSinceNodeFrame };
+    return { code, reason: reason.slice(0, REASON_LOGGED), by: 'browser_or_network', secondsSinceNodeFrame };
+  }
 
   add(termId: string, view: View): void {
     this.views.set(termId, view);
@@ -55,6 +77,7 @@ export class TerminalRelay {
   fromNode(id: NodeIdentity, msg: TerminalMessage): void {
     const view = this.views.get(msg.termId);
     if (!view || !sameNode(view.node, id)) return;
+    this.heard.set(view.socket, Date.now());
     if (msg.type === 'term.data') {
       view.socket.send(JSON.stringify({ type: 'data', data: msg.data }));
       return;
@@ -64,14 +87,14 @@ export class TerminalRelay {
       return;
     }
     this.views.delete(msg.termId);
-    end(view.socket, CLOSE.exit);
+    this.end(view.socket, CLOSE.exit, 'node');
   }
 
   nodeGone(id: NodeIdentity): void {
     for (const [termId, view] of this.views) {
       if (!sameNode(view.node, id)) continue;
       this.views.delete(termId);
-      end(view.socket, CLOSE.nodeOffline);
+      this.end(view.socket, CLOSE.nodeOffline, 'node');
     }
   }
 
@@ -145,7 +168,7 @@ export class TerminalRelay {
   }
 
   stop(): void {
-    for (const view of this.views.values()) end(view.socket, CLOSE.stopping);
+    for (const view of this.views.values()) this.end(view.socket, CLOSE.stopping);
     this.views.clear();
   }
 }

@@ -178,7 +178,8 @@ export function claudeAdapter({ home, tools, bin = join(tools, 'bin', 'claude'),
     }
     if (input.model) args.push('--model', input.model);
     if (input.effort) args.push('--effort', input.effort);
-    args.push('--', input.prompt);
+    /* The prompt goes on standard input, which print mode reads when no argument names one: Linux holds one argument to
+       128 KiB, and a longer prompt never started (spawn E2BIG). */
     /* Hornhoof's window for this agent, or Claude Code's own when it sets none. */
     const compact: Record<string, string> = input.compactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(input.compactWindow) } : {};
 
@@ -195,6 +196,7 @@ export function claudeAdapter({ home, tools, bin = join(tools, 'bin', 'claude'),
       timeoutMs: input.timeoutMs,
       signal: input.signal,
       user,
+      input: input.prompt,
       onLine(line) {
         const ev = objectLine(line);
         if (!ev) return;

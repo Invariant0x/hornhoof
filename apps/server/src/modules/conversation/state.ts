@@ -1,10 +1,10 @@
 import { orchestratorOf } from './turn-records.js';
-import { budgetUntil, modelLimitUntil } from './limits.js';
+import { modelLimitUntil, shareUntil } from './limits.js';
 import { placement, outdated, holdsWork, liveSubscription, programNode, conversationOf, lookRoom, type Placement } from './placement.js';
 import { countOnly, idOnly } from '../../db/selections.js';
 import type { MachineDrain } from '@hornhoof/protocol';
-import { limitsForModel, type Limits } from '@hornhoof/protocol';
-import { and, asc, eq, isNotNull, ne, or } from 'drizzle-orm';
+import type { Limits } from '@hornhoof/protocol';
+import { and, asc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, jobs } from '../../db/schema.js';
 import type { TurnRefusal } from '../terminals/relay.js';
@@ -13,6 +13,7 @@ import { nodeIdentity, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
 import { planNodes, type NodeRow } from '../nodes/nodes.js';
 import { agentProgramState } from '../tasks/program-state.js';
 import { type TurnAlarm, type TurnProgram } from '../tasks/silent.js';
+import { modelWait, subscriptionWait, type ModelWait, type SubscriptionWait } from './subscription-room.js';
 import { agentFailureState, type FailureState } from '../tasks/failure-records.js';
 export type PlanHold = { reason: 'limit' | 'budget'; since: string; until: string };
 
@@ -22,9 +23,12 @@ export type AgentState = FailureState & {
   /* Its turns would start its program on a machine whose kernel killed a process for want of memory since its node's
      report before, so they wait and go on by themselves with a report that finds no new kill. */
   memoryWait: boolean;
+  subscriptionWait: SubscriptionWait | null;
+  /* Its turns wait for a machine of its plan whose account runs its model; there only while they do (#2146). */
+  modelWait?: ModelWait;
   /* Its plan is at its limit until then: its turns wait in line, and people may still write to it. */
   limitUntil: string | null;
-  /* Its plan used the share set for tasks until then: workers' task turns wait, people's own messages still go. */
+  /* Its plan used the share set for tasks until then: its turns wait, people's own messages still go. */
   budgetUntil: string | null;
   /* The oldest turn its plan holds, and why. */
   held: PlanHold | null;
@@ -46,16 +50,24 @@ export type PlanAgent = { id: string; kind: string; model: string };
 export type Plan = { limits: Limits | null; limitsUpdatedAt: Date | null; budget: number | null };
 export type HeldPlanTurn = PlanHold & { job: typeof jobs.$inferSelect };
 
-export const workerBudgetUntil = (agent: { kind: string; model: string }, sub: Plan): string | null => agent.kind === 'worker' ? budgetUntil(limitsForModel(sub.limits, agent.model), sub.budget, sub.limitsUpdatedAt) : null;
+/* Until when the plan's share set for tasks holds the employee's turns: a worker's and a head's, never the orchestrator's. */
+export const budgetHoldUntil = (agent: { kind: string; model: string }, sub: Plan): string | null => shareUntil(sub, agent.kind, agent.model);
 
-/* The oldest turn the plan really holds. Heads and the orchestrator keep coordinating work above the task share. */
+/* What waits past the share set for tasks: every turn but a person's own words on no task. */
+export const pastShare = or(isNotNull(jobs.taskId), isNull(jobs.createdBy))!;
+
+/* A turn of the agent's own: not the empty start a node opens its program with for a window. */
+const realTurn = or(isNotNull(jobs.taskId), isNotNull(jobs.createdBy), ne(jobs.prompt, ''));
+
+/* The oldest turn the plan really holds. Past the share set for tasks only people's own words go; the orchestrator keeps
+   coordinating work above that share. */
 export async function planHeld(ctx: Ctx, agent: PlanAgent, sub: Plan | null | undefined): Promise<HeldPlanTurn | null> {
   if (!sub) return null;
   const until = modelLimitUntil(sub, agent.model);
-  const spent = workerBudgetUntil(agent, sub);
+  const spent = budgetHoldUntil(agent, sub);
   const reason = until ? 'limit' : spent ? 'budget' : null;
   if (!reason) return null;
-  const held = reason === 'limit' ? or(isNotNull(jobs.taskId), isNotNull(jobs.createdBy), ne(jobs.prompt, '')) : isNotNull(jobs.taskId);
+  const held = reason === 'limit' ? realTurn : pastShare;
   const [job] = await ctx.db.select().from(jobs).where(and(conversationOf(agent.id), eq(jobs.status, 'queued'), held)).orderBy(asc(jobs.createdAt)).limit(1);
   return job ? { reason, since: job.createdAt.toISOString(), until: until ?? spent!, job } : null;
 }
@@ -64,7 +76,7 @@ export const planHoldView = (held: HeldPlanTurn | null): PlanHold | null => held
 
 export async function orchestratorState(ctx: Ctx, companyId: string): Promise<AgentState> {
   const agent = await orchestratorOf(ctx, companyId);
-  if (!agent) return { ready: false, machineDrain: null, memoryWait: false, limitUntil: null, budgetUntil: null, held: null, reason: 'no_subscription', browserError: null, busy: false, runningJobId: null, queued: 0, terminal: false, turnRefused: null, program: null, alarm: null, retry: null, failure: null, obsolete: null };
+  if (!agent) return { ready: false, machineDrain: null, memoryWait: false, subscriptionWait: null, limitUntil: null, budgetUntil: null, held: null, reason: 'no_subscription', browserError: null, busy: false, runningJobId: null, queued: 0, terminal: false, turnRefused: null, program: null, alarm: null, retry: null, failure: null, obsolete: null };
   return agentState(ctx, agent.id);
 }
 
@@ -100,7 +112,7 @@ export async function drainInTheWay(ctx: Ctx, agent: { nodeId: string | null } |
 /* What its plan holds back now. */
 export const planHolds = (sub: Awaited<ReturnType<typeof liveSubscription>>, agent: { kind: string; model: string }) => ({
   limitUntil: sub ? modelLimitUntil(sub, agent.model) : null,
-  budgetUntil: sub ? workerBudgetUntil(agent, sub) : null,
+  budgetUntil: sub ? budgetHoldUntil(agent, sub) : null,
 });
 
 export async function planState(ctx: Ctx, agent: PlanAgent | undefined, sub: Awaited<ReturnType<typeof liveSubscription>>): Promise<Pick<AgentState, 'limitUntil' | 'budgetUntil' | 'held'>> {
@@ -113,6 +125,15 @@ export async function planState(ctx: Ctx, agent: PlanAgent | undefined, sub: Awa
 /* The terminal the window opens is of the machine the program is on, or for one not on a machine yet, of the machine its
    next turn would go to, where the window starts it. */
 export const shownNode = async (ctx: Ctx, agentId: string, place: Placement | null): Promise<NodeIdentity | null> => (await programNode(ctx, agentId))?.node ?? place?.node ?? null;
+
+/* Why its turns wait for its model, while a turn of its own waits and it runs none (#2146): an empty start that opens its
+   program for a window is no turn that waits. */
+async function modelNote(ctx: Ctx, running: boolean, agent: Parameters<typeof modelWait>[1] | undefined, sub: Parameters<typeof modelWait>[2] | null): Promise<{ modelWait?: ModelWait }> {
+  if (running || !agent || !sub) return {};
+  const [waiting] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(conversationOf(agent.id), eq(jobs.status, 'queued'), realTurn)).limit(1);
+  const wait = waiting ? await modelWait(ctx, agent, sub) : null;
+  return wait ? { modelWait: wait } : {};
+}
 
 /* Whether the agent can answer now and, if not, why; what it is doing and how many turns wait. */
 export async function agentState(ctx: Ctx, agentId: string): Promise<AgentState> {
@@ -129,6 +150,8 @@ export async function agentState(ctx: Ctx, agentId: string): Promise<AgentState>
     ready: reason === null,
     machineDrain: place || reason !== null ? null : await drainInTheWay(ctx, agent, sub, shown),
     memoryWait: !running && !place && reason === null && Boolean(sub && agent && (await placement(ctx, agent, sub, () => true))),
+    subscriptionWait: !running && Number(waiting?.n ?? 0) > 0 && sub && agent && place ? await subscriptionWait(ctx, agent, sub) : null,
+    ...await modelNote(ctx, Boolean(running), agent, sub),
     ...await planState(ctx, agent, sub),
     reason,
     browserError,

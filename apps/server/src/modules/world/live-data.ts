@@ -19,6 +19,7 @@ import {
   outfitTierFromLevel,
   residenceStageFromAcceptedTasks,
   subscriptionFullness,
+  subscriptionShare,
   type WorldLiveActiveCall,
   type WorldLiveAgent,
   type WorldLiveChildGoal,
@@ -51,12 +52,14 @@ import {
   worldLayouts,
 } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
+import { runningAgents } from '../agents/running.js';
 import { agentWork } from '../agents/work.js';
 import { runningCalls } from '../calls/calls.js';
 import { deptName } from '../departments/templates.js';
 import { reworkTimes } from '../org/rework.js';
 import { agentFailureStates } from '../tasks/failure-records.js';
 import { seesTask } from '../tasks/visibility.js';
+import { worldPackForTheme } from './packs/index.js';
 
 const MACHINE_ONLINE_WINDOW_MS = 5 * 60_000;
 
@@ -76,18 +79,27 @@ function rootGoalOf(
   return null;
 }
 
-export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiveSnapshot> {
-  const { db } = ctx;
-  const now = ctx.clock();
-  const companyId = me.companyId;
-
-  const [company] = await db
-    .select({ id: companies.id, name: companies.name, template: companies.template })
+/* The viewer's company, only when its theme has a world: a theme with no world is the interface alone, and no city is
+   computed for it (#1973). */
+async function companyWithWorld(ctx: Ctx, companyId: string) {
+  const [company] = await ctx.db
+    .select({ id: companies.id, name: companies.name, template: companies.template, theme: companies.theme })
     .from(companies)
     .where(eq(companies.id, companyId));
   if (!company) {
     throw new ApiError(404, 'not_found', 'Company not found.');
   }
+  if (!worldPackForTheme(ctx.worldPacks, company.theme)) {
+    throw new ApiError(409, 'conflict', "The company's theme has no world, so it has no city.");
+  }
+  return company;
+}
+
+export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiveSnapshot> {
+  const { db } = ctx;
+  const now = ctx.clock();
+  const companyId = me.companyId;
+  const company = await companyWithWorld(ctx, companyId);
 
   const [viewer, access] = await Promise.all([viewerOf(db, me), accessOf(db, me)]);
 
@@ -105,6 +117,7 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
     workState,
     liveRunningCalls,
     deptReworkMap,
+    placed,
   ] = await Promise.all([
     db
       .select({
@@ -213,6 +226,7 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
     agentWork(db, companyId),
     runningCalls(ctx, companyId),
     reworkTimes(db, companyId, new Date(now), access),
+    runningAgents(ctx, me),
   ]);
 
   /* Map products to their top-level department so accepted tasks aggregate cleanly at department level. */
@@ -251,10 +265,11 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
 
   /* Subscriptions & remaining limits fullness. */
   const liveSubscriptions: WorldLiveSubscription[] = subRows.map(s => {
-    const full = subscriptionFullness(
-      { status: s.status, limits: s.limits, limitsUpdatedAt: s.limitsUpdatedAt },
-      now,
-    );
+    /* The employees the plan's card lists: the map lists them too, and reads the plan's limit by their models where it
+       keeps it by model group. */
+    const onPlan = placed.filter(a => a.subscriptionId === s.id).map(a => a.view);
+    const plan = { ...s, agents: onPlan };
+    const full = subscriptionFullness(plan, now);
     return {
       id: s.id,
       label: s.label,
@@ -264,7 +279,9 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
       fullness: full.fullness,
       exhausted: full.exhausted,
       active: full.active,
-      resetsAt: nextSubscriptionResetAt(s.limits, s.limitsUpdatedAt, now),
+      resetsAt: nextSubscriptionResetAt(plan, now),
+      share: subscriptionShare(plan, now),
+      agents: onPlan.map(a => ({ id: a.id, name: a.name })),
     };
   });
   const subById = new Map(liveSubscriptions.map(s => [s.id, s]));

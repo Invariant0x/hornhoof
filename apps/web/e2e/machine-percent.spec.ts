@@ -1,20 +1,20 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { LANGUAGES, type Language, type Messages } from '../src/i18n';
+import { LANGUAGES, type ShippedLanguage, type Messages } from '../src/i18n';
 import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
 import type { MachineView, Org, ShownCommand, SubView } from '../src/types';
 import type { BuiltinSkinId } from '../src/skins/registry';
 import { ME, serveApi } from './api';
+import { openCardTab } from './machine-card-tabs';
 
-/* The percent sign of a share on the Machines screen, on the pool's tile and on a machine's Load meter, is set in the
-   text font of the skin (--f-body) at the size and weight of the figures beside it, which keep the display font, in
-   every shipped language, left to right and right to left, at desktop and phone width, and so is the sign of the used
-   share of a plan's limit on the Subscriptions screen. The small unit beside the figure of a meter, a machine's memory,
-   disk and processor and a plan's limit, keeps its own size, colour and font. Each number of a plan's limits stands with
-   its unit in one piece that reads left to right, and each phrase around such pieces reads whole, in the order and the
-   direction its dictionary writes it, on a page laid out either way. The stripe beside what running a machine's command
-   means, on the screen and on a machine's card, stands on the side its lines start from, with its gap, either way, and
-   its words read whole in their own direction, their full stop after them. */
+/* The percent sign of a share on the Machines screen's pool tile and of a plan's used share in the head of its card is
+   set in the text font of the skin (--f-body) at the size and weight of the figures beside it, which keep the display
+   font, in every shipped language, left to right and right to left, at desktop and phone width; a machine's load on its
+   card reads whole in the text font. Each number of a plan's limits stands with its unit in one piece that reads left to
+   right, and each phrase around such pieces reads whole, in the order and the direction its dictionary writes it, on a
+   page laid out either way. The stripe beside what running a machine's command means, on the screen and on a machine's
+   card, stands on the side its lines start from, with its gap, either way, and its words read whole in their own
+   direction, their full stop after them. */
 test.describe.configure({ timeout: 0 });
 
 const GIB = 1024 ** 3;
@@ -22,7 +22,7 @@ const NOW = Date.parse('2026-11-15T12:00:00.000Z');
 const SKINS: readonly BuiltinSkinId[] = ['cyberpunk', 'light'];
 const WIDTHS = [[1440, 900], [375, 2400]] as const;
 /* A language added to the registry fails to compile here until its words are added. */
-const WORDS: Record<Language, Messages> = { en, ru };
+const WORDS: Record<ShippedLanguage, Messages> = { en, ru };
 const LANGS = LANGUAGES.map(language => language.id);
 
 const machine = (id: string, hostname: string, cpus: number, load: number): MachineView => ({
@@ -63,9 +63,9 @@ const COMMANDS: ShownCommand[] = [
 ];
 /* Where what a phrase says first stands: both shipped languages write left to right. A language added to the registry fails
    to compile here until its way is added. */
-const READS: Record<Language, 'left' | 'right'> = { en: 'left', ru: 'left' };
+const READS: Record<ShippedLanguage, 'left' | 'right'> = { en: 'left', ru: 'left' };
 
-async function openScreen(page: Page, language: Language, skin: BuiltinSkinId, width: number, height: number, tab: 'machines' | 'subscriptions', plans: SubView[] = [PLAN], commands: ShownCommand[] = []) {
+async function openScreen(page: Page, language: ShippedLanguage, skin: BuiltinSkinId, width: number, height: number, tab: 'machines' | 'subscriptions', plans: SubView[] = [PLAN], commands: ShownCommand[] = []) {
   await page.setViewportSize({ width, height });
   await page.clock.install({ time: NOW });
   await serveApi(page);
@@ -165,26 +165,15 @@ function expectSignInTextFont(seen: Look, text: string) {
   expect(seen.inside).toBe(true);
 }
 
-/* The unit beside a meter's figure as it always was: 12.5 px in the skin's muted colour, in the font and weight of its line. */
-async function expectUnitAsBefore(meter: Locator, text: string) {
-  const unit = meter.locator('.g-f > span');
-  expect(await unit.count()).toBe(1);
-  const seen = await unit.evaluate(el => {
-    const p = document.createElement('span');
-    p.style.color = 'var(--muted)';
-    el.parentElement!.append(p);
-    const muted = getComputedStyle(p).color;
-    p.remove();
-    const style = getComputedStyle(el);
-    const line = getComputedStyle(el.parentElement!);
-    return { text: el.textContent, size: style.fontSize, color: style.color, family: style.fontFamily, weight: style.fontWeight, muted, lineFamily: line.fontFamily, lineWeight: line.fontWeight };
-  });
-  expect(seen.text).toBe(text);
-  expect(seen.size).toBe('12.5px');
-  expect(seen.color).toBe(seen.muted);
-  expect(seen.family).toBe(seen.lineFamily);
-  expect(seen.weight).toBe(seen.lineWeight);
-}
+/* The fonts a piece's words are drawn in, each once, and the skin's text font as the same engine resolves it. */
+const fontsOf = (piece: Locator) => piece.evaluate(root => {
+  const probe = document.createElement('span');
+  probe.style.fontFamily = 'var(--f-body)';
+  root.append(probe);
+  const body = getComputedStyle(probe).fontFamily;
+  probe.remove();
+  return { body, used: [...new Set([root, ...root.querySelectorAll('*')].map(el => getComputedStyle(el).fontFamily))] };
+});
 
 /* Where a piece of an element's text stands against another on screen: before it is to its left. Each is found by its
    text, the first where it first stands or, with from 'last', where it last does, the second after the first when both
@@ -244,26 +233,15 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
       for (const [hostname, share] of Object.entries(SHARES)) {
         const card = page.getByRole('article', { name: hostname, exact: true });
         if (!(await card.isVisible())) await page.getByRole('button', { name: t.tables.openCard(hostname), exact: true }).click();
-        const gauges = card.locator('.gauges');
-        await expect(gauges).toBeVisible();
-        await gauges.screenshot({ path: info.outputPath(`card-${hostname}-${skin}-${language}-${width}-${dir}.png`) });
-        const meter = (label: string) => gauges.locator('.gauge').filter({ has: page.getByText(label, { exact: true }) });
-        /* The units of the other meters stay as they were. */
-        const cpus = MACHINES.find(m => m.hostname === hostname)!.load!.cpus;
-        const units: [string, string][] = [[t.machines.memory, t.cards.gbFree], [t.machines.disk, t.cards.gbFree], [t.machines.processor, ` ${t.cards.coresWord(cpus)}`]];
-        for (const [label, unit] of units) {
-          await meter(label).screenshot({ path: info.outputPath(`unit-${hostname}-${label}-${skin}-${language}-${width}-${dir}.png`) });
-          await expectUnitAsBefore(meter(label), unit);
-        }
-        /* Counted at once: the card is drawn, so a share set apart is there or never comes. */
-        expect(await meter(t.machines.load).locator('.g-f .pct').count()).toBe(1);
-        const seen = await look(meter(t.machines.load).locator('.g-f .pct'), meter(t.machines.load));
-        expectSignInTextFont(seen, share);
-        /* The figures that are not shares keep the display font. */
-        expect(await meter(t.machines.memory).locator('.g-f b').evaluate(el => getComputedStyle(el).fontFamily)).toBe(seen.display);
-        /* A share's line stands as tall as a figure's line without one, so the meters keep their height. */
-        const figures = await gauges.locator('.g-f b').evaluateAll(all => all.map(b => b.getBoundingClientRect().height));
-        expect(Math.max(...figures) - Math.min(...figures)).toBeLessThan(0.01);
+        await openCardTab(card, t, 'resources');
+        const now = card.getByRole('region', { name: t.cards.now, exact: true });
+        await expect(now).toBeVisible();
+        await now.screenshot({ path: info.outputPath(`card-${hostname}-${skin}-${language}-${width}-${dir}.png`) });
+        /* The load's words, its sign among them, stand in the text font like the other readings. */
+        const load = now.locator('.cb-rows > dd').first();
+        await expect(load).toContainText(share);
+        const fonts = await fontsOf(load);
+        expect(fonts.used).toEqual([fonts.body]);
       }
       expect(await pool.locator('.pool-facts .pct').count()).toBe(1);
       expectSignInTextFont(await look(pool.locator('.pool-facts .pct'), busy), '42%');
@@ -280,30 +258,35 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
   });
 
   test(`sets the percent sign of a plan's used share in the text font and keeps its unit as it was, ${skin} ${language} ${width}`, async ({ page }, info) => {
-    const t = WORDS[language];
     await openScreen(page, language, skin, width, height, 'subscriptions');
     await page.locator('tr.rm').filter({ hasText: 'Max' }).locator('button.rowbtn').click();
-    const limit = page.getByRole('article').locator('.gauge').filter({ has: page.locator('.g-f > span', { hasText: t.cards.used }) });
-    const meters = page.getByRole('article').locator('.gauges').filter({ has: page.locator('.g-f > span', { hasText: t.cards.used }) });
-    await expect(limit).toBeVisible();
+    const limit = page.getByRole('article').locator('.pl-limit').first();
+    const value = limit.locator('.pl-value');
+    await expect(value).toHaveText('40%');
     /* Pictures first, both ways, so a look that fails still leaves them. */
     for (const dir of ['ltr', 'rtl'] as const) {
       await page.evaluate(d => { document.documentElement.dir = d; }, dir);
-      await limit.screenshot({ path: info.outputPath(`unit-plan-limit-${skin}-${language}-${width}-${dir}.png`) });
-      await meters.screenshot({ path: info.outputPath(`plan-limits-${skin}-${language}-${width}-${dir}.png`) });
+      await page.getByRole('article').locator('.pl').screenshot({ path: info.outputPath(`plan-limits-${skin}-${language}-${width}-${dir}.png`) });
     }
     for (const dir of ['ltr', 'rtl'] as const) {
       await page.evaluate(d => { document.documentElement.dir = d; }, dir);
-      await expectUnitAsBefore(limit, t.cards.used);
       /* Counted at once: the card is drawn, so a share set apart is there or never comes. */
-      expect(await limit.locator('.g-f .pct').count()).toBe(1);
-      expectSignInTextFont(await look(limit.locator('.g-f .pct'), limit), '40%');
-      /* The figure's line is as tall as a figure's line without a share, so the meter keeps its height. */
-      const [shared, plain] = await limit.locator('.g-f b').evaluate(b => {
-        const alone = document.createElement('b');
+      expect(await value.locator('.pct').count()).toBe(1);
+      /* The card is the tile the share stands in: the box of the tall figures reaches a little over the top of the head,
+         which has no room of its own there, and nothing cuts it. Across, the figures stay inside their window's block. */
+      expectSignInTextFont(await look(value.locator('.pct'), page.getByRole('article')), '40%');
+      expect(await value.evaluate(dd => {
+        const range = document.createRange();
+        range.selectNodeContents(dd);
+        const [text, block] = [range.getBoundingClientRect(), dd.parentElement!.getBoundingClientRect()];
+        return text.left >= block.left - 0.5 && text.right <= block.right + 0.5;
+      })).toBe(true);
+      /* The figure's line is as tall as a figure's line without a share, so the head keeps its height. */
+      const [shared, plain] = await value.evaluate(dd => {
+        const alone = dd.cloneNode(false) as HTMLElement;
         alone.textContent = '40';
-        b.parentElement!.append(alone);
-        const heights = [b.getBoundingClientRect().height, alone.getBoundingClientRect().height];
+        dd.parentElement!.append(alone);
+        const heights = [dd.getBoundingClientRect().height, alone.getBoundingClientRect().height];
         alone.remove();
         return heights;
       });
@@ -331,11 +314,11 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
     }
     await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
     await row.locator('button.rowbtn').click();
-    const meters = page.getByRole('article').locator('.gauge').filter({ has: page.locator('.g-f > span', { hasText: t.cards.used }) });
+    const meters = page.getByRole('article').locator('.pl-limit');
     await expect(meters).toHaveCount(3);
     for (const dir of ['ltr', 'rtl'] as const) {
       await page.evaluate(d => { document.documentElement.dir = d; }, dir);
-      await page.getByRole('article').locator('.gauges').filter({ has: page.locator('.g-f > span', { hasText: t.cards.used }) }).screenshot({ path: info.outputPath(`limits-card-${skin}-${language}-${width}-${dir}.png`) });
+      await page.getByRole('article').locator('.pl').screenshot({ path: info.outputPath(`limits-card-${skin}-${language}-${width}-${dir}.png`) });
     }
     /* What a phrase says first stands on the side its language writes from, whichever way the page is laid out. Each order
        is looked at softly, so one run names every phrase out of order. */
@@ -354,12 +337,12 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
         expect.soft(`${dir} ${resets} ${time}: ${await place(cell, resets, kept(time))}`).toBe(`${dir} ${resets} ${time}: ${reads}`);
       }
       for (const [meter, name, time] of [[meters.nth(0), five, soon], [meters.nth(1), seven, later], [meters.nth(2), seven, later]] as const) {
-        await expectWhole(meter.locator('.g-l'), name, true);
-        await expectWhole(meter.locator('.g-s'), time, true);
-        expect.soft(`${dir} ${resets} ${time}: ${await place(meter.locator('.g-s'), resets, kept(time))}`).toBe(`${dir} ${resets} ${time}: ${reads}`);
+        await expectWhole(meter.locator('dt'), name, true);
+        await expectWhole(meter.locator('.pl-reset'), time, true);
+        expect.soft(`${dir} ${resets} ${time}: ${await place(meter.locator('.pl-reset'), resets, kept(time))}`).toBe(`${dir} ${resets} ${time}: ${reads}`);
       }
       /* A model's week: its words follow its number with their separator, as the name reads. */
-      expect.soft(`${dir} ${seven} , Opus: ${await place(meters.nth(2).locator('.g-l'), kept(seven), ', Opus')}`).toBe(`${dir} ${seven} , Opus: ${reads}`);
+      expect.soft(`${dir} ${seven} , Opus: ${await place(meters.nth(2).locator('dt'), kept(seven), ', Opus')}`).toBe(`${dir} ${seven} , Opus: ${reads}`);
       expect(await noSideScroll(page)).toBe(true);
     }
   });
@@ -400,5 +383,36 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
       }
       expect(await noSideScroll(page)).toBe(true);
     }
+  });
+}
+
+/* The same host stays connected on Machines while its subscription waits for a socket. */
+const rankedContactLocales = LANGUAGES.map(({ id }) => {
+  const t = WORDS[id];
+  const text = [t.subs.states.offline, t.cards.notes.hostConnected('build-a'), t.cards.notes.loginOffline('build-a'), t.machines.online, t.machines.noConnection, t.machines.notSeen];
+  return { id, length: text.join('').length };
+}).sort((a, b) => a.length - b.length);
+const contactLocales = new Set([rankedContactLocales[0]!.id, rankedContactLocales.at(-1)!.id, ...LANGS.filter(id => READS[id] === 'right')]);
+for (const language of contactLocales) for (const skin of SKINS) for (const [width, height] of WIDTHS) {
+  test(`host and subscription connection in ${language}, ${skin}, at ${width}px`, async ({ page }, info) => {
+    const t = WORDS[language];
+    const plan: SubView = { ...PLAN, online: false, status: 'needs_login', machines: [
+      { id: 'm1', hostname: 'build-a', online: false, status: 'needs_login', hostOnline: true, hostLastSeenAt: new Date(NOW).toISOString() },
+    ] };
+    await openScreen(page, language, skin, width, height, 'subscriptions', [plan]);
+    const row = page.locator('tr.rm').first();
+    await expect(row).toContainText(t.subs.states.offline);
+    await row.locator('button.rowbtn').click();
+    await expect(page.getByText(t.cards.notes.hostConnected('build-a'), { exact: true })).toBeVisible();
+    await expect(page.getByText(t.cards.notes.loginOffline('build-a'), { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: info.outputPath('subscription.png') });
+    await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.machines, exact: true }).click();
+    const host = page.getByRole('row').filter({ hasText: 'build-a' }).first();
+    await expect(host).toContainText(t.machines.online);
+    await host.locator('button.rowbtn').click();
+    await expect(page.getByRole('article', { name: 'build-a', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: info.outputPath('machine.png') });
   });
 }

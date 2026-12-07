@@ -49,6 +49,11 @@ describe('looking again until the server answers', () => {
   const refusedNow = () => {
     throw new TypeError('Failed to fetch');
   };
+  /* A look the server did not answer within its time. */
+  const timedOut = () => {
+    throw new DOMException('The operation timed out.', 'TimeoutError');
+  };
+  const noServer = () => answer(502, said('starting'));
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -70,15 +75,76 @@ describe('looking again until the server answers', () => {
     expect(asked()).toBe(1);
     expect(fetchStub.mock.calls[0]![0]).toBe('/api/build');
     expect(connection.snapshot().away).toBeNull();
-    /* A blip leaves each failed request to say so by itself: no screen is asked to fetch again. */
+    /* A request that failed alone says so by itself: no screen is asked to fetch again. */
     expect(back).not.toHaveBeenCalled();
   });
 
-  it('says no connection once the look fails, looks again after a growing wait to a cap, and comes back once', async () => {
+  it.each([
+    ['a refused request', refusedNow],
+    ['a look that ran out of time', timedOut],
+    ['a page of a hop', hop],
+    ['the front with no server behind it', noServer],
+  ])('draws nothing for one failed look (%s), looks again, and takes the blip back quietly', async (_what, failure) => {
+    answering(failure, up);
+    connection.lost();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.snapshot().away).toBeNull();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(asked()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(asked()).toBe(2);
+    expect(connection.snapshot().away).toBeNull();
+    /* What the screens asked while the server did not answer, they ask again, with nothing shown. */
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a refused request', refusedNow],
+    ['a look that ran out of time', timedOut],
+    ['a page of a hop', hop],
+    ['the front with no server behind it', noServer],
+  ])('says no connection once a second look in a row fails (%s), and takes it away as soon as the server answers', async (_what, failure) => {
+    answering(failure, failure, up);
+    connection.lost();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.snapshot().away).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connection.snapshot().away).toBe('lost');
+    expect(back).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(connection.snapshot().away).toBeNull();
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts only failures in a row: an answer between two of them starts over', async () => {
+    answering(refusedNow, up, refusedNow, up);
+    connection.lost();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connection.snapshot().away).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    connection.lost();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked()).toBe(3);
+    expect(connection.snapshot().away).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connection.snapshot().away).toBeNull();
+    expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  it('says an update at once when the look itself is told of one, which is the server own word', async () => {
+    answering(() => answer(503, said('maintenance')), up);
+    connection.lost();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.snapshot().away).toBe('updating');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connection.snapshot().away).toBeNull();
+  });
+
+  it('keeps looking after a growing wait to a cap, and comes back once', async () => {
     answering(refusedNow, hop, refusedNow, hop, refusedNow, refusedNow, up);
     connection.lost();
     await vi.advanceTimersByTimeAsync(0);
-    expect(connection.snapshot().away).toBe('lost');
+    expect(connection.snapshot().away).toBeNull();
     /* Waits of 1, 2, 4, 8 and then 10 seconds. */
     const looks: number[] = [];
     let waited = 0;
@@ -89,6 +155,7 @@ describe('looking again until the server answers', () => {
       waited += wait;
       looks.push(waited);
       expect(asked(), `at ${wait}`).toBe(looks.length + 1);
+      if (looks.length < 6) expect(connection.snapshot().away).toBe('lost');
     }
     expect(connection.snapshot().away).toBeNull();
     expect(back).toHaveBeenCalledTimes(1);
@@ -97,19 +164,16 @@ describe('looking again until the server answers', () => {
     expect(asked()).toBe(7);
   });
 
-  it('tells when the server was first missed and when the next look comes, and nothing once it answers', async () => {
-    vi.setSystemTime(new Date('2026-11-23T10:00:00Z'));
-    const missed = Date.now();
+  it('tells the page nothing of waits or countdowns, only whether the server is away and why', async () => {
     answering(refusedNow, refusedNow, up);
-    expect(connection.snapshot()).toMatchObject({ since: null, nextAt: null });
+    expect(connection.snapshot()).toEqual({ away: null });
     connection.lost();
     await vi.advanceTimersByTimeAsync(0);
-    expect(connection.snapshot()).toEqual({ away: 'lost', trying: false, since: missed, nextAt: missed + 1000 });
-    /* A look on its way has no next one yet; the second miss keeps the first moment, and the wait doubles. */
+    expect(connection.snapshot()).toEqual({ away: null });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(connection.snapshot()).toEqual({ away: 'lost', trying: false, since: missed, nextAt: missed + 1000 + 2000 });
+    expect(connection.snapshot()).toEqual({ away: 'lost' });
     await vi.advanceTimersByTimeAsync(2000);
-    expect(connection.snapshot()).toEqual({ away: null, trying: false, since: null, nextAt: null });
+    expect(connection.snapshot()).toEqual({ away: null });
   });
 
   it('says an update when a request was refused for one and the server stays away, through the restart that follows', async () => {
@@ -134,26 +198,16 @@ describe('looking again until the server answers', () => {
     answering(refusedNow);
     await vi.advanceTimersByTimeAsync(5000);
     connection.lost();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connection.snapshot().away).toBe('lost');
-  });
-
-  it('says an update when one is known to run and the server cannot be reached', async () => {
-    answering(refusedNow);
-    connection.updateRuns(true);
-    connection.lost();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connection.snapshot().away).toBe('updating');
-    connection.updateRuns(false);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(connection.snapshot().away).toBe('lost');
   });
 
   it('reads an answer in the server own words, a 404 too, as the server back', async () => {
-    answering(refusedNow, () => answer(404, { error: { code: 'not_found', message: 'Not found.' } }));
+    answering(refusedNow, refusedNow, () => answer(404, { error: { code: 'not_found', message: 'Not found.' } }));
     connection.lost();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connection.snapshot().away).toBe('lost');
     await vi.advanceTimersByTimeAsync(1000);
+    expect(connection.snapshot().away).toBe('lost');
+    await vi.advanceTimersByTimeAsync(2000);
     expect(connection.snapshot().away).toBeNull();
     expect(back).toHaveBeenCalledTimes(1);
   });
@@ -164,6 +218,7 @@ describe('looking again until the server answers', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     expect(asked()).toBe(2);
+    expect(connection.snapshot().away).toBe('lost');
     connection.tryNow();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked()).toBe(3);
@@ -181,15 +236,5 @@ describe('looking again until the server answers', () => {
     connection.lost();
     await vi.advanceTimersByTimeAsync(0);
     expect(asked()).toBe(2);
-  });
-
-  it('tells the page a look is on its way', async () => {
-    let finish!: (res: Response) => void;
-    fetchStub.mockImplementationOnce(() => new Promise<Response>(resolve => (finish = resolve)));
-    connection.lost();
-    expect(connection.snapshot().trying).toBe(true);
-    finish(hop());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(connection.snapshot()).toMatchObject({ away: 'lost', trying: false });
   });
 });

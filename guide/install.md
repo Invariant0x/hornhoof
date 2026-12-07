@@ -41,7 +41,8 @@ curl -fsSL https://raw.githubusercontent.com/Invariant0x/hornhoof/main/scripts/i
 
 - It goes into `~/hornhoof-acme`, as its own compose project.
 - It takes the first free web port from 8080 and peer port from 8180, and keeps them in `.env` as `HORNHOOF_PORT` and `HORNHOOF_PEER_PORT`.
-- It also picks two non-overlapping `/24` Docker subnets outside this computer's own addresses, routes and existing Docker networks, keeps them in `.env` as `HORNHOOF_SUBNET` and `HORNHOOF_INTERNAL_SUBNET`, and records them alongside the ports in the Docker volume `hornhoof-ports`. No two Hornhoof projects on this computer get overlapping ports or subnets, even while one is stopped.
+- It also picks three non-overlapping `/24` Docker subnets outside this computer's own addresses, routes and existing Docker networks and keeps them in `.env` as `HORNHOOF_SUBNET`, `HORNHOOF_INTERNAL_SUBNET` and `HORNHOOF_NODES_SUBNET`; the first two are also recorded alongside the ports in the Docker volume `hornhoof-ports`. No two Hornhoof projects on this computer get overlapping ports or subnets, even while one is stopped.
+- The third network, `<project>_nodes`, holds only `front` and the nodes of this company on this computer. Nodes that reach the company through this computer run on it and reach `front` by its name, so no firewall rule for a node's container address is needed. A node already running moves onto it the next time an update replaces it.
 - Run the same command again to update that company.
 
 Machines can carry nodes and cores for several companies too. Each joined core takes its own folder, Compose project, ports and Docker subnets, and each node remembers the address of its Hornhoof. So an update or `--uninstall` from one Hornhoof touches only that company's core and nodes.
@@ -57,6 +58,14 @@ docker network inspect <network>
 
 If an older Hornhoof project holds that overlapping network, run the Hornhoof install command again on that computer: the installer picks free subnets outside the home network and recreates the project's network cleanly. If an unused network from another Docker project holds that range, remove it with `docker network rm <network>` after stopping what uses it.
 
+Another Docker project can do the same. When a network is given no subnet, Docker takes one from its default address pools, and these include `192.168.0.0/16`, in blocks such as `192.168.0.0/20` that each cover sixteen home networks. To move such a network off yours, first keep Docker out of that range: set `default-address-pools` for the Docker engine of that computer, in Docker Desktop under Settings, Docker Engine, and on Linux in `/etc/docker/daemon.json`. For example:
+
+```json
+{ "default-address-pools": [{ "base": "172.17.0.0/16", "size": 24 }, { "base": "172.18.0.0/16", "size": 24 }] }
+```
+
+Keep the settings already there, pick ranges that neither your network nor a VPN uses, and restart Docker (on Linux, `sudo systemctl restart docker`). Networks that exist keep their subnets until they are made again. So in the folder of the project that holds the overlapping network, run `docker compose down` and then `docker compose up -d`; that stops the project for a moment. Its data in named volumes and bind mounts stays, but a service that keeps data in a volume its Compose file gives no name comes back with an empty one, so copy such data out first. If its Compose file names the subnet itself, change it there first. A network its Compose file marks `external`, or one a container of another project still uses, is not made again this way: stop what uses it, remove it with `docker network rm <network>` and create it again. Then check its new subnet with `docker network inspect <network>`.
+
 ## Run it from source with Docker
 
 You need Docker with Compose.
@@ -70,7 +79,7 @@ echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
 docker compose up -d --build
 ```
 
-Without `HORNHOOF_SUBNET` and `HORNHOOF_INTERNAL_SUBNET` in `.env`, `compose.yaml` falls back to `10.200.0.0/24` and `10.200.1.0/24` (set distinct `/24` ranges in `.env` if your network uses `10.200.0.x` or you run a second source checkout here); on an existing install whose network configuration hash changes when explicit subnets are added, older Compose 2.20+ releases may ask for one `install.sh` run by hand.
+Without `HORNHOOF_SUBNET`, `HORNHOOF_INTERNAL_SUBNET` and `HORNHOOF_NODES_SUBNET` in `.env`, `compose.yaml` falls back to `10.200.0.0/24`, `10.200.1.0/24` and `10.253.0.0/24` (set distinct `/24` ranges in `.env` if your network uses one of them or you run a second source checkout here); on an existing install whose network configuration hash changes when explicit subnets are added, older Compose 2.20+ releases may ask for one `install.sh` run by hand.
 
 Hornhoof writes a setup link to its log, like `http://localhost:8080/setup?code=...`. Find it with `docker compose logs app`, or print it with:
 

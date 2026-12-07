@@ -7,8 +7,9 @@ import { armor, Decrypter, generateX25519Identity, identityToRecipient } from 'a
 import { ME, MACHINE, mockApi, SUBS, withKey } from './api-mock';
 import { decl } from './css';
 import { fakeStream } from './fake-stream';
+import { tabSeen } from './tab-seen';
 import { commandCode } from './command-code';
-import { waitFor, userEvent, COMMAND, lists, rowOf, openAll } from './subscriptions-helpers';
+import { waitFor, userEvent, COMMAND, lists, rowOf, openAll, planTab, allTabs, fact } from './subscriptions-helpers';
 
 vi.mock('../src/ui/AgentTerminal', () => ({
   AgentTerminal: ({ path }: { path: string }) => <div data-testid="live-terminal" data-path={path} />,
@@ -46,7 +47,7 @@ describe('subscription search and filters', () => {
     await userEvent.click(within(provider).getByRole('button', { name: /Codex.*1/ }));
     expect(screen.getByText('Showing 3 of 4')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Owner' })).getByRole('button', { name: /^Ivan/ }));
-    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Waiting for the login/ }));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: /^Sign-in needed/ }));
     expect(screen.getByText('Showing 1 of 4')).toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'Codex' })).toBeInTheDocument();
   });
@@ -73,30 +74,31 @@ describe('signing in to plans', () => {
   const claude = SUBS[0]!;
   const codex = SUBS[1]!;
   const only = (...subs: typeof SUBS) => ({ 'GET /api/subscriptions': [200, { subscriptions: subs }] as [number, unknown] });
+  /* A plan's account, in the Settings tab of its card (#2223). */
+  const account = (name: string) => within(planTab(rowOf(name), 'Settings')).getByRole('region', { name: 'Account' });
+  const signIn = (name: string) => fact(account(name), 'Sign-in');
 
-  it("says a plan signed in once runs on any of its owner's machines, and how many are online", async () => {
+  it('says a plan signed in once works on all machines', async () => {
     mockApi(only({ ...claude, signedInOnce: true, machines: [MACHINE, LAPTOP, { ...LAPTOP, id: 'm4', hostname: 'work-tower', online: false }] }));
     render(<Subscriptions me={ME} />);
     await openAll();
-    expect(within(rowOf('Claude')).getByText("Signed in once, runs on any of Ivan's machines (2 online)")).toBeInTheDocument();
+    expect(signIn('Claude')).toContain('All machines');
   });
 
   it('says a plan signed in on its machine by hand runs only there', async () => {
     mockApi(only(claude));
     render(<Subscriptions me={ME} />);
     await openAll();
-    const row = rowOf('Claude');
-    expect(within(row).getByText('Signed in on dev-laptop only')).toBeInTheDocument();
-    expect(within(row).queryByText(/^Signed in once/)).not.toBeInTheDocument();
+    expect(signIn('Claude')).toContain('Signed in on dev-laptop only');
+    expect(signIn('Claude')).not.toContain('All machines');
   });
 
   it('says a Codex plan signed in once runs on one machine at a time, and on which', async () => {
     mockApi(only({ ...codex, status: 'ready', signedInOnce: true, leaseMachine: 'dev-notebook', machines: [MACHINE, LAPTOP] }));
     render(<Subscriptions me={ME} />);
     await openAll();
-    const row = rowOf('Codex');
-    expect(within(row).getByText('Codex runs on one machine at a time; now on dev-notebook')).toBeInTheDocument();
-    expect(within(row).queryByText(/^Signed in once/)).not.toBeInTheDocument();
+    expect(signIn('Codex')).toContain('All machines');
+    expect(within(account('Codex')).getByText('Codex runs on one machine at a time; now on dev-notebook')).toBeInTheDocument();
   });
 
   it('names the tier each plan runs on, and what a free Codex plan cannot do', async () => {
@@ -104,8 +106,8 @@ describe('signing in to plans', () => {
     mockApi(only({ ...claude, signedInOnce: true }, free));
     render(<Subscriptions me={ME} />);
     await openAll();
-    expect(within(rowOf('Claude')).getByText('Claude, one-year sign-in')).toBeInTheDocument();
-    expect(within(rowOf('Codex')).getByText('Codex, Free: newer models need Plus or Pro')).toBeInTheDocument();
+    expect(within(account('Claude')).getByText('Claude, one-year sign-in')).toBeInTheDocument();
+    expect(within(account('Codex')).getByText('Codex, Free: newer models need Plus or Pro')).toBeInTheDocument();
   });
 
   it('names a paid tier, and says when machines of one plan are signed in to different accounts', async () => {
@@ -117,8 +119,8 @@ describe('signing in to plans', () => {
     mockApi(only({ ...claude, machines: [MACHINE, LAPTOP], accounts, accountsDiffer: true }, pro));
     render(<Subscriptions me={ME} />);
     await openAll();
-    expect(within(rowOf('Codex')).getByText('Codex, Pro')).toBeInTheDocument();
-    expect(within(rowOf('Claude')).getByText('dev-laptop and dev-notebook are signed in to different accounts')).toBeInTheDocument();
+    expect(within(account('Codex')).getByText('Codex, Pro')).toBeInTheDocument();
+    expect(within(account('Claude')).getByText('dev-laptop and dev-notebook are signed in to different accounts')).toBeInTheDocument();
   });
 
   it("signs a plan in again with another account in a terminal on the owner's machine, and closes it once signed in", async () => {
@@ -126,10 +128,15 @@ describe('signing in to plans', () => {
     const calls = mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }],  ...only({ ...claude, signedInOnce: true }), 'POST /api/subscriptions/s-claude/signin': [200, { nodeId: NODE, hostname: 'dev-laptop' }] });
     render(<Subscriptions me={ME} />);
     await openAll();
+    allTabs('Settings');
     await userEvent.click(await waitFor(() => screen.getByRole('button', { name: 'Sign in to Claude with another account' })));
     expect(calls.find(c => c.method === 'POST')).toEqual({ method: 'POST', path: '/api/subscriptions/s-claude/signin', body: { fresh: true } });
     expect(await waitFor(() => screen.getByRole('heading', { name: 'Signing in on dev-laptop' }))).toBeInTheDocument();
     expect(screen.getByTestId('live-terminal')).toHaveAttribute('data-path', `/api/subscriptions/s-claude/signin/terminal?nodeId=${NODE}`);
+    /* The person finishes on the provider's page, in another tab: this one keeps hearing, hidden as it is. */
+    const see = tabSeen();
+    see('hidden');
+    expect(stream.sources().at(-1)!.closed).toBe(false);
     /* Another plan's or machine's sign-in leaves this one open. */
     stream.send({ type: 'subscription.signin', subscriptionId: 's-codex', nodeId: NODE, ok: true, error: null, owner: 'p1' });
     expect(screen.getByRole('heading', { name: 'Signing in on dev-laptop' })).toBeInTheDocument();
@@ -175,6 +182,7 @@ describe('signing in to plans', () => {
     mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }],  ...only({ ...codex, status: 'ready', machines: [MACHINE] }), 'POST /api/subscriptions/s-codex/signin': [200, { nodeId: NODE, hostname: 'dev-laptop' }], 'POST /api/subscriptions/s-codex/signin/stop': [204] });
     render(<Subscriptions me={ME} />);
     await openAll();
+    allTabs('Settings');
     await userEvent.click(await waitFor(() => screen.getByRole('button', { name: 'Sign in to Codex' })));
     const heading = await waitFor(() => screen.getByRole('heading', { name: 'Signing in on dev-laptop' }));
     await waitFor(() => expect(shown.some(node => node.contains(heading))).toBe(true));
@@ -219,6 +227,7 @@ describe('signing in to plans', () => {
     mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }], ...only(ready, SUBS[0]!), 'POST /api/subscriptions/s-codex/signin': [409, unsupported] });
     render(<Subscriptions me={ME} />);
     await openAll();
+    allTabs('Settings');
     await userEvent.click(await waitFor(() => screen.getByRole('button', { name: 'Sign in to Codex' })));
     const card = screen.getByRole('article', { name: 'Codex, Ivan' });
     const words = 'The machine is online, but its node cannot sign in from Hornhoof yet. Update the nodes on that machine, then try again.';
@@ -242,6 +251,7 @@ describe('signing in to plans', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn((t: string) => { copied.push(t); return Promise.resolve(); }) } });
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
     await openAll();
+    allTabs(language === 'en' ? 'Settings' : 'Настройки');
     await userEvent.click(await waitFor(() => screen.getByRole('button', { name: signIn })));
     const card = screen.getByRole('article', { name: 'Codex, Ivan' });
     expect(await waitFor(() => within(card).getByText(text))).toBeInTheDocument();
@@ -263,6 +273,7 @@ describe('signing in to plans', () => {
     mockApi({ 'GET /api/nodes/commands': [200, { commands: [] }],  ...only(ready), 'POST /api/subscriptions/s-codex/signin': [409, offline] });
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
     await openAll();
+    allTabs('Настройки');
     await userEvent.click(await waitFor(() => screen.getByRole('button', { name: 'Войти в Codex' })));
     const card = screen.getByRole('article', { name: 'Codex, Ivan' });
     expect(await waitFor(() => within(card).getByText('Ни одна машина этой подписки не в сети. Включите одну из них и попробуйте еще раз.'))).toBeInTheDocument();
@@ -273,6 +284,8 @@ describe('signing in to plans', () => {
     render(<Subscriptions me={ME} />);
     await openAll();
     rowOf('Codex');
+    expect(screen.queryByRole('button', { name: /^Sign in to / })).not.toBeInTheDocument();
+    allTabs('Settings');
     expect(screen.queryByRole('button', { name: /^Sign in to / })).not.toBeInTheDocument();
   });
 
@@ -313,201 +326,239 @@ describe('signing in to plans', () => {
       </LanguageProvider>,
     );
     await openAll();
-    const row = rowOf('Claude');
-    expect(within(row).getByText('Вход выполнен один раз, работает на любой машине Ivan (на связи: 2)')).toBeInTheDocument();
+    const row = planTab(rowOf('Claude'), 'Настройки');
+    expect(within(row).getByText('На всех машинах')).toBeInTheDocument();
     expect(within(row).getByText('Claude, вход на год')).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Войти в Claude с другим аккаунтом' })).toHaveTextContent('Войти в другой аккаунт');
-    expect(within(rowOf('Codex')).getByText('Codex работает на одной машине за раз; сейчас на dev-laptop')).toBeInTheDocument();
-    expect(within(rowOf('Codex')).getByText('Codex, Free: новым моделям нужен Plus или Pro')).toBeInTheDocument();
+    const other = planTab(rowOf('Codex'), 'Настройки');
+    expect(within(other).getByText('Codex работает на одной машине за раз; сейчас на dev-laptop')).toBeInTheDocument();
+    expect(within(other).getByText('Codex, Free: новым моделям нужен Plus или Pro')).toBeInTheDocument();
   });
 });
 
-/* A plan that does not work yet, as it waits for its machine or its sign-in, or whose sign-in found nodes too old for it,
-   has nothing else to show: its card is one block across, saying what is wrong and where, with what to do and Remove. */
+/* A plan that cannot work yet says what to do in a block above its employees; its tabs stand as on any card (#2223). */
 describe('the card of a plan that does not work', () => {
   const [claude, codex, kimi, key] = SUBS as [SubView, SubView, SubView, SubView];
   const UPDATE = 'curl -fsSL https://hq.acme.com/install.sh | bash';
   const OLD = { error: { code: 'conflict', message: 'The nodes on dev-laptop are older than the sign-in from Hornhoof needs.', reason: 'signin_unsupported', details: { machines: ['dev-laptop'], command: UPDATE } } };
   const OLD_TEXT = 'The nodes on dev-laptop are older than the sign-in from Hornhoof needs. To update them, run this command in a terminal on dev-laptop, then sign in again.';
   const only = (...subs: SubView[]) => ({ 'GET /api/nodes/commands': [200, { commands: [] }] as [number, unknown], 'GET /api/subscriptions': [200, { subscriptions: subs }] as [number, unknown] });
-  const THREE = ['blk blk-facts', 'blk blk-run', 'blk blk-side'];
-  const blocks = (card: HTMLElement) => [...card.querySelectorAll('.blocks > .blk')].map(b => b.className);
-  const buttons = (part: HTMLElement) => within(part).getAllByRole('button').map(b => b.textContent);
+  const fix = (card: HTMLElement) => card.querySelector<HTMLElement>('.cb-lead > .cb-blocks > .cb-block');
+  const title = (block: HTMLElement) => block.querySelector('h4')!.textContent;
+  const lines = (block: HTMLElement) => [...block.querySelectorAll('.cb-line')].map(line => line.textContent);
+  const buttons = (part: HTMLElement) => within(part).queryAllByRole('button').map(button => button.textContent);
+  const accountButtons = (card: HTMLElement, tab = 'Settings') => [...planTab(card, tab).querySelectorAll('.cb-block:first-of-type .cb-head button')].map(button => button.textContent);
+  const tabs = (card: HTMLElement) => within(card).getAllByRole('tab').map(tab => tab.getAttribute('aria-label') ?? tab.textContent);
+  const show = async (name: string) => {
+    await openAll();
+    return screen.getByRole('article', { name });
+  };
   /* The install command of a plan waiting for its machine, live for 21 more hours, its block at the top closed with Done. */
   const installFor = (sub: SubView) => ({ id: 'c'.repeat(64), kind: 'plans', subscriptionIds: [sub.id], dismissedSubscriptionIds: [sub.id], plans: [sub.label], machine: null, command: COMMAND, expiresAt: new Date(Date.now() + 21 * 3600_000 + 60_000).toISOString() });
-  /* What a working plan's card has, and the card of one that does not work leaves out. */
-  const workingParts = (card: HTMLElement) => [
-    ...['Limits', 'Owner and account', 'Settings', 'Machines of this plan'].filter(name => within(card).queryByRole('heading', { name })),
-    ...(within(card).queryByRole('region', { name: 'Agents on it' }) ? ['Agents on it'] : []),
-    ...within(card).queryAllByRole('button', { name: /^(Run a test on |Use .+ for the orchestrator$)/ }).map(b => b.textContent),
-  ];
 
-  it('shows a plan waiting for its sign-in as one block across the card: why and where, Sign in and Remove', async () => {
+  it('shows what a plan waiting for its sign-in needs in one block above its employees: why, where and Sign in', async () => {
     mockApi(only(codex));
     render(<Subscriptions me={ME} />);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Codex, Ivan' });
-    expect(blocks(card)).toEqual(['blk blk-fix']);
-    expect(workingParts(card)).toEqual([]);
-    const block = card.querySelector<HTMLElement>('.blk-fix')!;
-    expect(block.firstElementChild).toHaveTextContent('On dev-laptop. Only Ivan can sign in.');
-    expect(buttons(block)).toEqual(['Sign in', 'Remove']);
+    const card = await show('Codex, Ivan');
+    expect(within(card).getAllByRole('tab')).toHaveLength(4);
+    expect(within(card).getByRole('tab', { name: /^Employees 0, needs attention/ })).toHaveAttribute('aria-selected', 'true');
+    const block = fix(card)!;
+    expect(block).toHaveClass('wide');
+    expect(title(block)).toBe('Sign in to keep working');
+    expect(lines(block)).toEqual(['On dev-laptop. Only Ivan can sign in.']);
+    expect(buttons(block)).toEqual(['Sign in']);
+    expect(within(block).getByRole('button')).toHaveClass('btn');
     /* Said once, in the block, and not in the card's head as well. */
     expect(within(card).getAllByText('On dev-laptop. Only Ivan can sign in.')).toHaveLength(1);
-    expect(decl('.blk-fix', 'grid-column')).toBe('1 / -1');
-    expect(decl('.blk-fix', 'grid-row')).toBe('1 / -1');
+    expect(accountButtons(card)).toEqual(['Remove']);
+    expect(fix(card)).toBeNull();
+  });
+
+  /* What only a working plan offers stays out of the card of one that does not work, as before its tabs (#2249): its
+     settings set the turns alone, with no share for tasks, no fallback plans, no test, no edit and no orchestrator. */
+  const working = /^(Run a test on |Edit |Use .+ for the orchestrator$)/;
+  it.each([['Codex, Ivan', codex], ['Kimi, Ivan', kimi]])('sets only the turns of %s while it does not work', async (name, sub) => {
+    mockApi(only(sub));
+    render(<Subscriptions me={ME} />);
+    const card = planTab(await show(name), 'Settings');
+    /* Its block of tasks holds the field and Save alone, the field showing its turns and Save waiting for a change. */
+    const tasks = within(card).getByRole('region', { name: 'Tasks' });
+    const limit = within(tasks).getByRole('spinbutton', { name: /^Department turns per machine$/ });
+    const save = within(tasks).getByRole('button', { name: /^Save$/ });
+    expect([...tasks.querySelectorAll('input, select, textarea, button')]).toEqual([limit, save]);
+    expect(limit).toHaveValue(4);
+    expect(save).toBeDisabled();
+    expect(within(card).queryByRole('combobox', { name: /^Share of / })).toBeNull();
+    expect(within(card).queryByRole('region', { name: 'Fallback plans' })).toBeNull();
+    expect(within(card).queryAllByRole('button', { name: working })).toEqual([]);
   });
 
   it.each([
-    ['en', 'It needs a sign-in on dev-laptop, and the machine is offline.', 'Remove'],
-    ['ru', 'Нужен вход на dev-laptop, а машина не в сети.', 'Удалить'],
-  ])('says in %s that a plan waiting for its sign-in has its machine offline, with Remove alone', async (language, words, remove) => {
+    ['en', 'Sign in to keep working', 'Sign-in can be checked when the subscription reconnects on dev-laptop.', 'Remove', 'Settings'],
+    ['ru', 'Войдите, чтобы работа шла дальше', 'Вход можно проверить, когда подписка снова подключится на dev-laptop.', 'Удалить', 'Настройки'],
+  ])('says in %s that sign-in can be checked after the subscription reconnects, with no button but Remove in the settings', async (language, head, words, remove, settings) => {
     localStorage.setItem('hh-lang', language);
     mockApi(only({ ...codex, online: false, machines: [{ ...codex.machines[0]!, online: false }] }));
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Codex, Ivan' });
-    expect(blocks(card)).toEqual(['blk blk-fix']);
-    expect(card.querySelector('.blk-fix')!.firstElementChild).toHaveTextContent(words);
-    expect(buttons(card)).toEqual([remove]);
+    const card = await show('Codex, Ivan');
+    const block = fix(card)!;
+    expect(title(block)).toBe(head);
+    /* Where it waits, then what keeps it from working. */
+    expect(lines(block)).toHaveLength(2);
+    expect(lines(block)[1]).toBe(words);
+    expect(buttons(block)).toEqual([]);
+    expect(accountButtons(card, settings)).toEqual([remove]);
   });
 
-  it('shows a plan waiting for its machine as one block: who has not run the command, Make a new command and Remove', async () => {
+  it('shows who has not run the command of a plan waiting for its machine, and Make a new command as wide as its words', async () => {
     mockApi(only(kimi));
     render(<Subscriptions me={ME} />);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Kimi, Ivan' });
-    expect(blocks(card)).toEqual(['blk blk-fix']);
-    expect(workingParts(card)).toEqual([]);
-    expect(card.querySelector('.blk-fix')!.firstElementChild).toHaveTextContent('Ivan has not run the install command yet.');
-    expect(buttons(card)).toEqual(['Make a new command', 'Remove']);
-    /* The button stands where the command will, as wide as its words, not across the card. */
-    expect(decl('.blk-fix > .act', 'justify-self')).toBe('start');
+    const card = await show('Kimi, Ivan');
+    const block = fix(card)!;
+    expect(title(block)).toBe('No machine');
+    expect(lines(block)).toEqual(['Ivan has not run the install command yet.']);
+    expect(buttons(block)).toEqual(['Make a new command']);
+    expect(decl('.cb-body > :is(.act, .btn)', 'justify-self')).toBe('start');
+    /* Its settings set its turns at once alone: what tasks may use of it waits until it works (#2249). */
+    const tasks = within(planTab(card, 'Settings')).getByRole('region', { name: 'Tasks' });
+    expect(within(tasks).queryByRole('combobox', { name: 'Share of Kimi for tasks' })).toBeNull();
+    expect(within(tasks).getByRole('spinbutton', { name: 'Department turns per machine' })).toHaveValue(4);
+    expect(within(tasks).getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
   it.each([
-    ['en', 'Ivan has not run the install command yet.', 'Valid for 21 more hours.', ['Copy', 'Remove']],
-    ['ru', 'Владелец (Ivan) еще не выполнил команду установки.', 'Действует еще 21 ч.', ['Копировать', 'Удалить']],
-  ])('puts the install command of a plan waiting for its machine in its block, in %s', async (language, words, lifetime, actions) => {
+    ['en', 'Ivan has not run the install command yet.', 'Valid for 21 more hours.', 'Copy',
+      'The command works once. The nodes keep running in the background after the terminal is closed.'],
+    ['ru', 'Владелец (Ivan) еще не выполнил команду установки.', 'Действует еще 21 ч.', 'Копировать',
+      'Команда сработает один раз. Ноды продолжат работать в фоне и после закрытия терминала.'],
+  ])('puts the install command of a plan waiting for its machine in its block, in %s', async (language, words, lifetime, copyName, background) => {
     localStorage.setItem('hh-lang', language);
     mockApi({ ...only(kimi), 'GET /api/nodes/commands': [200, { commands: [installFor(kimi)] }] });
     render(<LanguageProvider><Subscriptions me={ME} /></LanguageProvider>);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Kimi, Ivan' });
-    expect(blocks(card)).toEqual(['blk blk-fix']);
-    expect(workingParts(card)).toEqual([]);
-    /* Why, the steps to its work, the command and the one for Windows, each with Copy, and how long they work, then Remove:
-       one block, nothing beside it. */
-    const [why, steps, install, last, ...rest] = [...card.querySelector<HTMLElement>('.blk-fix')!.children] as HTMLElement[];
-    expect(why!.textContent).toBe(words);
-    expect(steps).toHaveRole('list');
-    await waitFor(() => expect(install).toHaveTextContent(withKey(COMMAND)));
-    expect(install).toHaveTextContent(lifetime);
-    expect(buttons(install!)).toEqual([actions[0], actions[0]]);
-    expect(buttons(last!)).toEqual([actions[1]]);
-    expect(rest).toEqual([]);
+    const card = await show('Kimi, Ivan');
+    const block = fix(card)!;
+    expect(lines(block)).toEqual([words]);
+    const steps = await waitFor(() => within(block).getByRole('list'));
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(4);
+    const currentStep = within(steps).getByRole('listitem', { current: 'step' });
+    expect(currentStep).toBe(steps.firstElementChild);
+    const commands = await waitFor(() => within(currentStep).getAllByRole('group'));
+    const windows = `${withKey('powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((irm https://hq.acme.com/install.ps1))) --join CODE123')}"`;
+    expect(commands).toHaveLength(2);
+    for (const [index, group] of commands.entries()) {
+      const code = within(group).getByRole('code');
+      const copy = within(group).getByRole('button', { name: copyName });
+      expect(code.textContent).toBe([withKey(COMMAND), windows][index]);
+      expect(code.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    /* The lifetime follows the steps. */
+    for (const line of [lifetime, background]) expect(steps.compareDocumentPosition(within(block).getByText(line)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(buttons(block)).toEqual([copyName, copyName]);
   });
 
-  it("shows the plan of another person waiting for their machine without its install command: who, and Remove", async () => {
+  it("shows the plan of another person waiting for their machine without its install command: who alone", async () => {
     const maria = { ...kimi, owner: { id: 'p2', name: 'Maria' } };
     mockApi({ ...only(maria), 'GET /api/nodes/commands': [200, { commands: [installFor(maria)] }] });
     render(<Subscriptions me={ME} />);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Kimi, Maria' });
-    expect(blocks(card)).toEqual(['blk blk-fix']);
-    expect(card.querySelector('.blk-fix')!.firstElementChild).toHaveTextContent('Maria has not run the install command yet.');
+    const card = await show('Kimi, Maria');
+    expect(lines(fix(card)!)).toEqual(['Maria has not run the install command yet.']);
     expect(within(card).queryByText(commandCode(withKey(COMMAND)))).not.toBeInTheDocument();
-    expect(buttons(card)).toEqual(['Remove']);
+    expect(buttons(fix(card)!)).toEqual([]);
+    expect(accountButtons(card)).toEqual(['Remove']);
   });
 
-  it("turns a working plan's card into the block when its sign-in finds old nodes, and back into the card after a reload", async () => {
+  it("puts the block above a working plan's employees when its sign-in finds old nodes, until a reload", async () => {
     const ready = { ...codex, status: 'ready' as const, machines: [MACHINE] };
     mockApi({ ...only(ready), 'POST /api/subscriptions/s-codex/signin': [409, OLD] });
     const { unmount } = render(<Subscriptions me={ME} />);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Codex, Ivan' });
-    expect(blocks(card)).toEqual(THREE);
-    expect(workingParts(card)).toEqual(['Limits', 'Owner and account', 'Settings', 'Machines of this plan', 'Agents on it', 'Run a test', 'Use for the orchestrator']);
-    await userEvent.click(within(card).getByRole('button', { name: 'Sign in to Codex' }));
-    await waitFor(() => expect(blocks(card)).toEqual(['blk blk-fix']));
-    expect(workingParts(card)).toEqual([]);
-    /* The machine and why, the command and the one for Windows with Copy, and Sign in and Remove under them. */
-    const block = card.querySelector<HTMLElement>('.blk-fix')!;
-    expect(block.firstElementChild).toHaveTextContent(OLD_TEXT);
+    const card = await show('Codex, Ivan');
+    expect(fix(card)).toBeNull();
+    const account = within(planTab(card, 'Settings')).getByRole('region', { name: 'Account' });
+    expect(within(card).getByRole('combobox', { name: 'Share of Codex for tasks' })).toBeInTheDocument();
+    expect(within(card).getByRole('region', { name: 'Fallback plans' })).toBeInTheDocument();
+    expect(within(card).getAllByRole('button', { name: working }).map(b => b.getAttribute('aria-label'))).toEqual(['Run a test on Codex', 'Use Codex for the orchestrator']);
+    await userEvent.click(within(account).getByRole('button', { name: 'Sign in to Codex' }));
+    /* Beside the button that was pressed, and above the employees. */
+    await waitFor(() => expect(within(account).getByText(commandCode(UPDATE))).toBeInTheDocument());
+    expect(within(account).getByText(OLD_TEXT)).toBeInTheDocument();
+    const block = fix(planTab(card, 'Employees'))!;
+    expect(title(block)).toBe('Sign in to keep working');
+    expect(within(block).getByText(OLD_TEXT)).toBeInTheDocument();
     expect(within(block).getByText(commandCode(UPDATE))).toBeInTheDocument();
-    expect(buttons(block)).toEqual(['Copy', 'Copy', 'Sign in', 'Remove']);
+    expect(buttons(block)).toEqual(['Sign in', 'Copy', 'Copy']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    /* Until its nodes are new enough the plan works no more: what only a working plan offers leaves its settings. */
+    planTab(card, 'Settings');
+    expect(within(card).queryByRole('combobox', { name: /^Share of / })).toBeNull();
+    expect(within(card).queryByRole('region', { name: 'Fallback plans' })).toBeNull();
+    expect(within(card).queryAllByRole('button', { name: working })).toEqual([]);
     /* The screen alone keeps it: opened again, the card is the working plan's. */
     unmount();
     render(<Subscriptions me={ME} />);
-    await openAll();
-    const again = screen.getByRole('article', { name: 'Codex, Ivan' });
-    expect(blocks(again)).toEqual(THREE);
+    const again = await show('Codex, Ivan');
+    expect(fix(again)).toBeNull();
     expect(within(again).queryByText(commandCode(UPDATE))).not.toBeInTheDocument();
   });
 
   it('keeps the block while Sign in is asked again, and changes it only for the answer', async () => {
-    const ready = { ...codex, status: 'ready' as const, machines: [MACHINE] };
     let answer: (reply: [number, unknown]) => void = () => {};
     let asked = 0;
-    mockApi({ ...only(ready), 'POST /api/subscriptions/s-codex/signin': () => (++asked === 1 ? [409, OLD] : new Promise(done => { answer = done; })) });
+    mockApi({ ...only(codex), 'POST /api/subscriptions/s-codex/signin': () => (++asked === 1 ? [409, OLD] : new Promise(done => { answer = done; })) });
     render(<Subscriptions me={ME} />);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Codex, Ivan' });
+    const card = await show('Codex, Ivan');
     await userEvent.click(within(card).getByRole('button', { name: 'Sign in to Codex' }));
-    await waitFor(() => expect(blocks(card)).toEqual(['blk blk-fix']));
+    await waitFor(() => expect(within(fix(card)!).getByText(commandCode(UPDATE))).toBeInTheDocument());
     await userEvent.click(within(card).getByRole('button', { name: 'Sign in to Codex' }));
     await waitFor(() => expect(asked).toBe(2));
     /* While the server has not answered, the card stays as it was. */
-    expect(blocks(card)).toEqual(['blk blk-fix']);
-    expect(within(card).getByText(commandCode(UPDATE))).toBeInTheDocument();
+    expect(within(fix(card)!).getByText(commandCode(UPDATE))).toBeInTheDocument();
     act(() => answer([409, OLD]));
-    await waitFor(() => expect(within(card).getByText(commandCode(UPDATE))).toBeInTheDocument());
-    expect(blocks(card)).toEqual(['blk blk-fix']);
+    await waitFor(() => expect(within(fix(card)!).getByText(commandCode(UPDATE))).toBeInTheDocument());
   });
 
   it('puts the old nodes and their command in place of the why, in the block of a plan waiting for its sign-in', async () => {
     mockApi({ ...only(codex), 'POST /api/subscriptions/s-codex/signin': [409, OLD] });
     render(<Subscriptions me={ME} />);
-    await openAll();
-    const card = screen.getByRole('article', { name: 'Codex, Ivan' });
+    const card = await show('Codex, Ivan');
     await userEvent.click(within(card).getByRole('button', { name: 'Sign in to Codex' }));
-    const block = card.querySelector<HTMLElement>('.blk-fix')!;
-    await waitFor(() => expect(block.firstElementChild).toHaveTextContent(OLD_TEXT));
+    await waitFor(() => expect(within(fix(card)!).getByText(OLD_TEXT)).toBeInTheDocument());
     expect(within(card).queryByText('On dev-laptop. Only Ivan can sign in.')).not.toBeInTheDocument();
-    expect(buttons(block)).toEqual(['Copy', 'Copy', 'Sign in', 'Remove']);
-    expect(blocks(card)).toEqual(['blk blk-fix']);
+    expect(buttons(fix(card)!)).toEqual(['Sign in', 'Copy', 'Copy']);
   });
 
   it.each([
     ['ready', claude],
     ['at its limit', { ...claude, limits: { status: 'rejected' as const, windows: [{ name: 'five_hour', utilization: 1, resetsAt: '2099-10-29T18:00:00.000Z' }] } }],
-    ['with its machine offline', { ...claude, online: false, machines: [{ ...MACHINE, online: false }] }],
-    ['of a key whose built-in node is offline', { ...key, online: false }],
-  ])('keeps the three blocks of the card for a plan %s', async (_, sub) => {
+  ])('puts no block above the employees of a plan %s', async (_, sub) => {
     mockApi(only(sub));
     render(<Subscriptions me={ME} />);
-    await openAll();
-    const [card] = screen.getAllByRole('article');
-    expect(blocks(card!)).toEqual(THREE);
+    const card = await show('Claude, Ivan');
+    expect(fix(card)).toBeNull();
+    expect(card.querySelector('.cv-head .status')).toHaveTextContent(/^Online$/);
+    expect(tabs(card)).toHaveLength(4);
   });
 
-  it('says nothing under the state of a working plan that is not at its limit', async () => {
-    mockApi(only(claude));
+  it.each([
+    ['with its machine offline', { ...claude, online: false, machines: [{ ...MACHINE, online: false }] }, 'Claude, Ivan'],
+    ['of a key whose built-in node is offline', { ...key, online: false }, 'Anthropic key ending 9f3a, Ivan'],
+  ])('says above the employees where a plan %s waits', async (_, sub, name) => {
+    mockApi(only(sub));
     render(<Subscriptions me={ME} />);
-    await openAll();
-    expect(screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.stline')).toHaveTextContent(/^Ready$/);
+    const card = await show(name);
+    const block = fix(card)!;
+    expect(title(block)).toBe('Offline');
+    expect(lines(block)).toHaveLength(1);
+    expect(card.querySelector('.cv-head .status')).toHaveTextContent(/^Offline$/);
   });
 
-  it("asks before removing a working plan's key from its card, then sends DELETE", async () => {
+  it("asks before removing a key from its card, then sends DELETE", async () => {
     const calls = mockApi({ ...only(key), 'DELETE /api/subscriptions/s-key': [204] });
     render(<Subscriptions me={ME} />);
-    await openAll();
-    /* Remove ends the foot of the card, across it under its blocks (#1444). */
-    const side = screen.getByRole('article', { name: 'Anthropic key ending 9f3a, Ivan' }).querySelector<HTMLElement>('.plan-card-actions')!;
-    await userEvent.click(within(side).getByRole('button', { name: 'Remove Anthropic key ending 9f3a' }));
-    expect(within(side).getByText('Remove Anthropic key ending 9f3a? The key is deleted from Hornhoof.')).toBeInTheDocument();
-    await userEvent.click(within(side).getByRole('button', { name: 'Yes, remove' }));
+    const card = await show('Anthropic key ending 9f3a, Ivan');
+    const account = within(planTab(card, 'Settings')).getByRole('region', { name: 'Account' });
+    await userEvent.click(within(account).getByRole('button', { name: 'Remove Anthropic key ending 9f3a' }));
+    expect(within(account).getByText('Remove Anthropic key ending 9f3a? The key is deleted from Hornhoof.')).toBeInTheDocument();
+    await userEvent.click(within(account).getByRole('button', { name: 'Yes, remove' }));
     expect(calls.find(c => c.method === 'DELETE')).toEqual({ method: 'DELETE', path: '/api/subscriptions/s-key', body: undefined });
   });
 });

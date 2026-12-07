@@ -28,10 +28,11 @@ async function renderSubs(subscriptions: SubView[], language: 'en' | 'ru' = 'en'
   });
 }
 
-async function renderLimits(limits: Limits, language: 'en' | 'ru' = 'en') {
-  await renderSubs([{ ...SUBS[0]!, limits }], language);
+async function renderLimits(limits: Limits, language: 'en' | 'ru' = 'en', readAt?: string) {
+  await renderSubs([{ ...SUBS[0]!, limits, ...(readAt && { limitsUpdatedAt: readAt }) }], language);
   fireEvent.click(screen.getByRole('button', { name: /^(Open the card of |Открыть карточку )Claude$/ }));
-  return screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.gauges')!;
+  /* The windows stand in the head of the card (#2249). */
+  return screen.getByRole('article', { name: 'Claude, Ivan' }).querySelector('.pl')!;
 }
 
 afterEach(() => {
@@ -52,12 +53,12 @@ describe('relative subscription reset times', () => {
         { name: 'one_day', utilization: 0.5, resetsAt: at(DAY + 30_000) },
       ],
     });
-    const [five, seven, two, month, one] = [...list.querySelectorAll('.gauge')];
-    expect(five).toHaveTextContent('5 hours10%usedresets in 3 days 7 h');
-    expect(seven).toHaveTextContent('7 days20%usedresets in 2 days');
-    expect(two).toHaveTextContent('2 hours30%usedresets in 7 h 5 min');
-    expect(month).toHaveTextContent('Month40%usedresets in less than a minute');
-    expect(one).toHaveTextContent('1 day50%usedresets in 1 day');
+    const [five, seven, two, month, one] = [...list.querySelectorAll('.pl-limit')];
+    expect(five).toHaveTextContent('5 hours10%resets in 3 days 7 h');
+    expect(seven).toHaveTextContent('7 days20%resets in 2 days');
+    expect(two).toHaveTextContent('2 hours30%resets in 7 h 5 min');
+    expect(month).toHaveTextContent('Month40%resets in less than a minute');
+    expect(one).toHaveTextContent('1 day50%resets in 1 day');
   });
 
   it('uses short English units for hours and minutes and plurals for days', async () => {
@@ -73,7 +74,7 @@ describe('relative subscription reset times', () => {
         { name: '60_minutes', utilization: 0.6, resetsAt: at(2 * MINUTE) },
       ],
     });
-    const items = [...list.querySelectorAll('.gauge')];
+    const items = [...list.querySelectorAll('.pl-limit')];
     expect(items[0]).toHaveTextContent('resets in 1 day');
     expect(items[1]).toHaveTextContent('resets in 2 days');
     expect(items[2]).toHaveTextContent('resets in 1 h');
@@ -112,14 +113,15 @@ describe('relative subscription reset times', () => {
         { name: 'five_hour', utilization: 0.1, resetsAt: at(DAY + 30_000) },
         { name: 'seven_day', utilization: 0.2, resetsAt: at(30_000) },
       ],
-    });
-    expect(list).toHaveTextContent('5 hours10%usedresets in 1 day');
-    expect(list).toHaveTextContent('7 days20%usedresets in less than a minute');
+    }, 'en', at(0));
+    expect(list).toHaveTextContent('5 hours10%resets in 1 day');
+    expect(list).toHaveTextContent('7 days20%resets in less than a minute');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000);
     });
-    expect(list).toHaveTextContent('5 hours10%usedresets in 23 h 59 min');
-    expect(list).toHaveTextContent('7 daysUnknown, no limit data received yet');
+    expect(list).toHaveTextContent('5 hours10%resets in 23 h 59 min');
+    /* The window started over since the reading: its last share stays, with the reading's age in place of the reset. */
+    expect(list).toHaveTextContent('7 days20%1 min ago');
     expect(list).not.toHaveTextContent(/resets in -/);
     expect(list).not.toHaveTextContent(/restored/i);
   });
@@ -127,17 +129,17 @@ describe('relative subscription reset times', () => {
   it('keeps provider windows separate and marks null or invalid reset times unknown', async () => {
     fixedTime();
     const claude = { ...SUBS[0]!, limits: { status: 'allowed' as const, windows: [{ name: 'five_hour', utilization: 0.42, resetsAt: at(79 * HOUR) }] } };
-    /* Working plans: a plan that does not work shows no limits. */
     const codex = { ...SUBS[1]!, status: 'ready' as const, machines: [MACHINE], limits: { status: 'allowed' as const, windows: [{ name: '120_minutes', utilization: 0.05, resetsAt: at(7 * HOUR + 5 * MINUTE) }, { name: 'five_hour', utilization: null, resetsAt: null }] } };
     const kimi = { ...SUBS[2]!, status: 'ready' as const, online: true, machines: [MACHINE], limits: { status: 'allowed' as const, complete: true, windows: [{ name: 'five_hour', utilization: 0.88, resetsAt: at(30_000) }, { name: 'month', utilization: 0.06, resetsAt: 'not-a-time' }] } };
     await renderSubs([claude, codex, kimi]);
     for (const button of screen.getAllByRole('button', { name: /^Open the card of / })) fireEvent.click(button);
     /* A reset's line by its whole words, one piece in the direction of its own words: the time in it stands in a piece of its own,
        each number on one line with its unit (#1601). */
-    const resetLine = (text: string) => (_: string, el: Element | null) => !!el?.matches('.g-s > bdi:not([dir])') && el.textContent === text;
+    const resetLine = (text: string) => (_: string, el: Element | null) => !!el?.matches('.pl-reset > bdi:not([dir])') && el.textContent === text;
     expect(within(screen.getByRole('article', { name: 'Claude, Ivan' })).getByText(resetLine('resets in 3\u00a0days 7\u00a0h'))).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Codex, Ivan' })).getByText(resetLine('resets in 7\u00a0h 5\u00a0min'))).toBeInTheDocument();
-    expect(within(screen.getByRole('article', { name: 'Codex, Ivan' })).getByText(resetLine('Reset time unknown'))).toBeInTheDocument();
+    /* A window told with neither a share nor a reset, beside one that was told, is not shown at all (#2339). */
+    expect(screen.getByRole('article', { name: 'Codex, Ivan' })).not.toHaveTextContent(/5\u00a0hours|5 hours|Reset time unknown/);
     expect(within(screen.getByRole('article', { name: 'Kimi, Ivan' })).getByText(resetLine('resets in less than a minute'))).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Kimi, Ivan' })).getByText(resetLine('Reset time unknown'))).toBeInTheDocument();
   });

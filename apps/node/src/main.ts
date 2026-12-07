@@ -5,20 +5,22 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:
 import { hostname, uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type ProviderId, type ServerMessage } from '@hornhoof/protocol';
+import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type PhoneServerMessage, type ProviderId, type ServerMessage, type TaskStates } from '@hornhoof/protocol';
 import { SIGNIN_ERRORS, type SigninStep } from '@hornhoof/protocol/signin';
 import { agentFs, ownFs, type AgentFs } from './agent-fs.js';
 import { bootFacts } from './boot.js';
 import { prepareAndVerifyBrowser, readBrowserError, startupBrowserCheck, writeBrowserError } from './browser.js';
 import { connect } from './connection.js';
 import type { ProgramNodeMessage, ProgramServerMessage } from '@hornhoof/protocol/program-operator';
-import { agentUser, secureNode, userFor, type JobUser } from './isolation.js';
+import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isolation.js';
+import { nodeWorkError, programStartCheck } from './agy-files.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
-import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
-import { machineLoad, type MachineLoad } from './load.js';
+import { NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
+import { machineReader, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
-import { startDiskCare } from './disk/care.js';
+import { agentBusy } from './disk/agent-folders.js';
+import { isDiskWord, startDiskCare, takeDiskWord } from './disk/care.js';
 import { CallRoom } from './call-room.js';
 import { removalWatch } from './removal.js';
 import { clearOutbox, endId, helloIds, isEnd, Outbox, sendPending, type Entry } from './outbox.js';
@@ -33,11 +35,12 @@ import { keyboardApk } from './phones/keyboard.js';
 import { CheckedInstalls } from './program-check.js';
 import { LOGIN_KEY, LoginTerminal, type LoginSetup } from './login.js';
 import { readSignedIn, SignInProgress, StepWatch, stepsFile } from './login-steps.js';
-import { dataDir, isRemoved, markRemoved, readState, rememberSession, writeState, type NodeState } from './state.js';
+import { atFront, dataDir, isRemoved, markRemoved, readState, rememberSession, writeState, type NodeState } from './state.js';
 import { waitUpdate } from './wait-update.js';
 import { SETUP_CHECK_MS, SetupWait } from './setup-wait.js';
 import { harnessRemote } from './test-harness.js';
-import { partFiles, removeOldParts, runTests, syncHarness, worktreeHarness, type Worktree } from './tests.js';
+import { partFiles, PartsAfterStart, removeOldParts, runTests, syncHarness, worktreeHarness, type Worktree } from './tests.js';
+import type { RunsOptions } from './disk/runs.js';
 import { SIGNED_OUT as AGY_SIGNED_OUT } from './providers/antigravity.js';
 import { SIGNED_OUT as CLAUDE_SIGNED_OUT } from './providers/claude.js';
 import { SIGNED_OUT as CODEX_SIGNED_OUT } from './providers/codex.js';
@@ -131,6 +134,8 @@ type RunOptions = {
   testUser?: JobUser | null;
   /* Runs a part of a test run; tests pass a fake. */
   runPart?: typeof runTests;
+  /* What the start sees of what a restart left in the folders of parts, and how it removes another user's; tests pass fakes. */
+  oldRuns?: RunsOptions;
   describeEnvironment?: typeof readTestEnvironment;
   /* The node build it says in its hello; none from a node built by hand. */
   build?: string;
@@ -139,6 +144,8 @@ type RunOptions = {
   browserCheckMs?: number;
   /* Why the node cannot write its work folder now, or null when it can; tests pass their own. */
   checkWork?: () => Promise<string | null>;
+  /* What must hold before a turn's program starts; it throws ProgramNotStarted, with why, when it does not. */
+  startCheck?: () => void;
   /* The machine as each report of the node reads it; tests pass their own readings. */
   machine?: () => MachineLoad;
 };
@@ -220,15 +227,18 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
   return version > (known?.version ?? 0) ? { version, recipients, digest: digestOf(held) } : known;
 }
 
+/* The agent whose folder a job works in, or null for a job of none. */
+const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
+
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
-export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), machine = () => machineLoad({ dir }) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
+export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, oldRuns, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
   if (!builtin && isRemoved(dir)) {
     writeLog('This node was removed in Hornhoof.');
     return { stop() {} };
   }
   /* How this node came up, the same in every hello of this run: Hornhoof tells from it why the turns it ran are gone. */
   const boot = bootFacts(Date.now(), uptime(), hostname());
-  const state = builtin ?? readState(dir);
+  const state = builtin ?? atFront(readState(dir));
   if (!state) throw new Error(`No node settings in ${dir}/node.json. Run the install command from Hornhoof again.`);
   /* The key Hornhoof seals this node's sign-ins to. */
   const keyPair = await nodeIdentity(dir);
@@ -245,7 +255,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* For a program's own words, which may hold what Hornhoof must not keep: the machine's output only, secrets hidden,
      never the log the node gives Hornhoof. */
   const onMachine = (line: string) => writeLog(nodeLog(line, [...known]));
-  removeOldParts(dir, log);
+  /* What a restart left in the folders of parts goes while the node connects and its agents take turns; the parts, harness
+     syncs, author checks and worktree builds that work there wait for it (#2420). */
+  const oldParts = removeOldParts(dir, log, oldRuns);
   const toolsUrl = `${state.server}/mcp`;
   /* The task's files a part of work takes in and puts back. */
   const files = partFiles(state.server, state.key);
@@ -258,7 +270,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   const holdsSignIn = single !== null && !builtin;
 
   /* Each running job with the way to call it off and the promise of its end, and the same for parts of test runs. */
-  const running = new Map<string, HeldJob & { done: Promise<void> }>();
+  const running = new Map<string, HeldJob & { done: Promise<void>; agent: string | null }>();
   /* A Stop Hornhoof sends for a job: the node tells its end at once and only once. */
   const stops = new Stops({
     held: jobId => running.get(jobId),
@@ -277,7 +289,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   let confirmed = false;
   let send: ((m: ProgramNodeMessage) => boolean) | null = null;
   let online = false;
-  const checks = startCheckClient(dir, terminal, () => send);
+  const checks = startCheckClient(dir, terminal, () => send, writeLog);
   /* The kind of sign-in Hornhoof hands this plan, and what that sign-in was when the plan's program refused it, empty when
      Hornhoof gave it none: until it changes, the node stays signed out, so turns do not go round on a sign-in that no
      longer works, each in a terminal, while the program itself still says it is signed in. */
@@ -394,8 +406,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   const workAtStart = await checkWork().catch(err => message(err));
   if (workAtStart) log(`This machine cannot write its work folder: ${workAtStart}`);
   let workError: string | null | undefined = workAtStart === null ? null : undefined;
-  const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
-  const partUser = new TestPartUser();
+  /* A list of runtimes the start left incomplete is completed later, and Hornhoof hears of it with the status. */
+  const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser, () => tellStatus()).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
+  const partUser = new PartsAfterStart(oldParts);
   const authorChecks = new AuthorChecks(dir, testUser, partUser, emit);
   const testMessages = new NodeTestMessages({ dir, describe: describeEnvironment, capabilities: testCapabilities, stopped: () => stopped, testing, unconfirmed: { has: partId => outbox.doneParts().includes(partId) }, run: testOne, harness: syncOne, emit });
   const noRunsNow = () => checks.refused() ?? noRunsBecause(testUser, browserError);
@@ -434,7 +447,23 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     const { diskTotal, diskFree } = machine();
     return diskTotal ? { total: diskTotal, free: Math.min(diskFree ?? 0, diskTotal) } : null;
   };
-  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine });
+  let tasksWaiters: ((tasks: TaskStates | null) => void)[] = [];
+  const askOpenTasks = (): Promise<TaskStates | null> => {
+    if (!online || !send) return Promise.resolve(null);
+    return new Promise<TaskStates | null>(resolve => {
+      const done = (value: TaskStates | null) => {
+        clearTimeout(waitTimer);
+        tasksWaiters = tasksWaiters.filter(w => w !== done);
+        resolve(value);
+      };
+      const waitTimer = setTimeout(() => done(null), 5_000);
+      waitTimer.unref();
+      tasksWaiters.push(done);
+      send?.({ type: 'tasks.read' });
+    });
+  };
+  /* The node's persistent public key tells its own folders apart from the other nodes' in the machine's disk book (#2374). */
+  const diskCare = startDiskCare({ dir, node: keyPair.recipient, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent), runningCalls: () => new Set(running.keys()) });
   const load = (): NodeLoad => {
     const { oomKills, ...now } = machine();
     const disk = diskCare.report();
@@ -491,6 +520,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       /* A drop stops no part: its leases wait for the node to come back, and end, with what runs under them, if it does not
          within a lease (#1060). */
       online = false; outside.closed(); checks.online(false); testMessages.cancelDescriptions(); phones.close();
+      for (const waiter of tasksWaiters.splice(0)) waiter(null);
     },
     onRefused: () => {
       log('Hornhoof does not know this machine any more. Run the install command from Hornhoof again to reconnect.');
@@ -523,13 +553,20 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     if (acknowledged(m, outbox)) return removal.settle();
     if (m.type === 'programs.update') return programs.update(tellStatus, onMachine);
     if (isNodeTestMessage(m)) return testMessages.handle(m);
+    if (m.type === 'tasks.open') {
+      for (const waiter of tasksWaiters.splice(0)) waiter(m.tasks);
+      return;
+    }
+    /* The machine's owner chose a disk budget, or asked for a new look at the disk (#2374). */
+    if (isDiskWord(m)) return void takeDiskWord(diskCare, m, log);
     if (m.type === 'jobs.check') return emit(heldJobs(m.jobIds, holds()));
     if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, log: life.tail() });
-    if (m.type === 'phone.probe' || m.type === 'phone.list' || m.type === 'phone.baseline' || m.type === 'phone.open' || m.type === 'phone.action' || m.type === 'phone.renew' || m.type === 'phone.revoke') return phones.handle(m);
+    if (isPhoneMessage(m)) return phones.handle(m);
     if (m.type === 'job.cancel') return stops.callOff(m.jobId);
     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check -- job.run is handled right after the switch
     switch (m.type) {
       case 'term.open': {
+        diskCare.noteTurn(m.agentKey);
         const shows = m.agentKey === LOGIN_KEY ? login : host;
         if (!shows) return void send?.({ type: 'term.exit', termId: m.termId });
         return shows.open(m).catch(() => void send?.({ type: 'term.exit', termId: m.termId }));
@@ -579,8 +616,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     }
     if (stopped || running.has(m.jobId)) return;
     const controller = new AbortController();
+    diskCare.noteTurn(agentOf(m));
     const done = runOne(m, controller.signal);
-    running.set(m.jobId, { stop: controller, done, sessionId: m.sessionId });
+    running.set(m.jobId, { stop: controller, done, sessionId: m.sessionId, agent: agentOf(m) });
     await done;
   }
 
@@ -675,7 +713,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* An agent's worktree gets its commit's dependencies from the company's harness, on a node that builds apart from its agents.
      A build takes the machine's turn for heavy work, as the agent's own install would. */
   const worktreeDependencies = testUser && testCapabilities.testHarness
-    ? (tree: Worktree, signal?: AbortSignal) => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) })
+    ? (tree: Worktree, signal?: AbortSignal) => oldParts.then(() => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) }))
     : undefined;
 
   async function runOne(m: JobRun, signal: AbortSignal) {
@@ -686,6 +724,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     /* The end counts as running from here, so a hello while the limits are read does not give the job up. */
     stops.ended(done);
     running.delete(m.jobId);
+    diskCare.noteTurn(agentOf(m));
     /* A turn that ended before its program started may have met a work folder the node cannot write: Hornhoof hears it with
        the status below, before the end of the turn, and gives the node no turn until a write there works again. */
     if (done.unstarted) await lookAtWork();
@@ -712,6 +751,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       diskCare.noteTasks(m.workspace?.tasks);
       /* An agent's turn runs in its session; a test job, with no agent, runs as before. */
       const runIn = async (input: Parameters<ProviderAdapter['run']>[0]): Promise<RunResult> => {
+        startCheck();
         if (!(host && terminal && input.agentKey)) return chosen.run(input);
         try {
           await install?.();
@@ -730,6 +770,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
           return res;
         },
         oneCall: chosen.oneCall && (async input => {
+          startCheck();
           const res = await runUnlessStopped(input, () => chosen.oneCall!(input));
           planLimits.read(res.limits ?? await readLimits());
           return res;
@@ -838,6 +879,10 @@ const machineOnly: ProviderAdapter = {
 };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/* The messages of the company's phones, which the phone executor answers. */
+const PHONE_MESSAGES: ReadonlySet<string> = new Set<PhoneServerMessage['type']>(['phone.probe', 'phone.list', 'phone.baseline', 'phone.open', 'phone.action', 'phone.renew', 'phone.revoke']);
+const isPhoneMessage = (m: ProgramServerMessage): m is Extract<ProgramServerMessage, { type: PhoneServerMessage['type'] }> => PHONE_MESSAGES.has(m.type);
 
 /* Replayed status messages describe the current installation, never an earlier queued phase. */
 function withPrograms(message: NodeMessage, programs: ProgramUpdates): NodeMessage {
@@ -966,7 +1011,10 @@ async function prepareBrowserCommand(dir: string, repoArg: string | undefined, i
 /* A plan's program is ready once signed in and past a first setup only its owner passes on the machine. A setup the node
    cannot look at does not hold the plan, as in the node's own hello. */
 async function planWord(dir: string, provider: ProviderId): Promise<string> {
-  const adapter = personal(dir, provider, agentUser());
+  /* Run as root in the agents' home, the program would leave its files there to root: then it is not started to look. */
+  const who = loginUser(join(dir, 'home'));
+  if ('refused' in who) return 'cannot_switch_user';
+  const adapter = personal(dir, provider, who.user);
   if (!(await adapter.loggedIn())) return 'needs_login';
   return (await adapter.setupNeeded?.().catch(() => false)) ? 'needs_setup' : 'ready';
 }
@@ -996,6 +1044,26 @@ async function firstSetup(adapter: ProviderAdapter, name: string, io: Io, urlFil
   }
 }
 
+/* The sign-in of a program that is not signed in yet; an exit code when it did not take. */
+async function signIn(adapter: ProviderAdapter, name: string, dir: string, io: Io, steps: Steps): Promise<number | null> {
+  if (await adapter.loggedIn()) return null;
+  /* The installer watches this file and opens the link in the person's browser. */
+  const urlFile = join(dir, 'login-url');
+  rmSync(urlFile, { force: true });
+  try {
+    await adapter.login({ input: io.stdin, output: io.stdout, urlFile, step: s => steps.step(s) });
+  } catch (err) {
+    io.stderr.write(`Sign-in to ${name} failed: ${message(err)}\n`);
+    steps.failed(SIGNIN_ERRORS.unfinished, message(err));
+    return 1;
+  }
+  steps.step('checking');
+  if (await adapter.loggedIn()) return null;
+  io.stderr.write(`${name} is still not signed in. Run the install command again to retry.\n`);
+  steps.failed(SIGNIN_ERRORS.notTaken, null);
+  return 1;
+}
+
 async function login(dir: string, io: Io): Promise<number> {
   const state = readState(dir);
   if (!state) {
@@ -1006,7 +1074,13 @@ async function login(dir: string, io: Io): Promise<number> {
     io.stdout.write(`${NO_PLAN}\n`);
     return 0;
   }
-  const adapter = personal(dir, state.provider, agentUser());
+  /* docker exec may come without a power of the running node: the program then still runs as the agents' user, or not. */
+  const who = loginUser(join(dir, 'home'));
+  if ('refused' in who) {
+    io.stderr.write(`${who.refused}\n`);
+    return 1;
+  }
+  const adapter = personal(dir, state.provider, who.user);
   const { name, bin } = programFor(state.provider);
   try {
     if (!existsSync(join(dir, 'tools', 'bin', bin))) io.stdout.write(`Installing ${name}.\n`);
@@ -1017,24 +1091,8 @@ async function login(dir: string, io: Io): Promise<number> {
   }
   /* The running node passes each step after the code on to Hornhoof, which shows it on the plan's card. */
   const steps = stepsFile(dir);
-  if (!(await adapter.loggedIn())) {
-    /* The installer watches this file and opens the link in the person's browser. */
-    const urlFile = join(dir, 'login-url');
-    rmSync(urlFile, { force: true });
-    try {
-      await adapter.login({ input: io.stdin, output: io.stdout, urlFile, step: s => steps.step(s) });
-    } catch (err) {
-      io.stderr.write(`Sign-in to ${name} failed: ${message(err)}\n`);
-      steps.failed(SIGNIN_ERRORS.unfinished, message(err));
-      return 1;
-    }
-    steps.step('checking');
-    if (!(await adapter.loggedIn())) {
-      io.stderr.write(`${name} is still not signed in. Run the install command again to retry.\n`);
-      steps.failed(SIGNIN_ERRORS.notTaken, null);
-      return 1;
-    }
-  }
+  const signedOut = await signIn(adapter, name, dir, io, steps);
+  if (signedOut !== null) return signedOut;
   const unfinished = await firstSetup(adapter, name, io, join(dir, 'login-url'), steps);
   if (unfinished !== null) return unfinished;
   steps.after('signed_in');
@@ -1105,7 +1163,9 @@ async function run(dir: string, builtinMode: boolean, io: Io): Promise<number | 
     const adapter = personal(dir, provider, user, fs);
     const programs = managedUpdates(tools, [{ provider, adapter }]);
     const install = () => ensureInstalled(tools, provider, adapter, null, programs);
-    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, ...terminalFor(dir, provider, user, fs) });
+    const checkWork = () => nodeWorkError({ home: join(dir, 'home'), provider, user, work: () => workFolderError(dir) });
+    const startCheck = programStartCheck(join(dir, 'home'), provider, user);
+    return runNode({ dir, adapter: withInstall(adapter, tools, provider, null, programs), install, programs, log, testUser, build, checkBrowser, checkWork, startCheck, ...terminalFor(dir, provider, user, fs) });
   }
 
   const server = process.env.HORNHOOF_SERVER;

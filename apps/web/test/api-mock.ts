@@ -111,12 +111,13 @@ export const SUBS: SubView[] = [
 ];
 
 const GIB = 1024 ** 3;
+const GB = 1_000_000_000;
 
 /* Primary laptop whose Docker gets 8 of its 10 cores and 12 of its 32 GB, and Maria's offline build box with no plan. */
 export const MACHINES: MachineView[] = [
   { id: 'm1', hostname: 'dev-laptop', os: 'darwin', arch: 'arm64', owner: { id: 'p1', name: 'Ivan' }, online: true, lastSeenAt: null,
     plans: [{ id: 's-claude', provider: 'claude', status: 'ready', online: true }, { id: 's-codex', provider: 'codex', status: 'needs_login', online: true }],
-    load: { cpus: 8, load: 2, memFree: 6 * GIB, memTotal: 12 * GIB, tests: 1, jobs: 2, cpuModel: 'Apple M2 Pro', diskFree: 120 * GIB, diskTotal: 460 * GIB, hostCpus: 10, hostMemory: 32 * GIB },
+    load: { cpus: 8, load: 2, memFree: 6 * GIB, memTotal: 12 * GIB, tests: 1, jobs: 2, cpuModel: 'Apple M2 Pro', diskFree: 120 * GB, diskTotal: 460 * GB, hostCpus: 10, hostMemory: 32 * GIB },
     lendsTests: true,
     running: {
       agents: RUNNING_AGENTS,
@@ -241,7 +242,7 @@ const RITA = { id: 'b2', name: 'Rita', kind: 'worker' as const, role: { en: 'Cod
 const DEV = { id: 'd2', name: 'Development' };
 const line = (over: Partial<TaskLine>): TaskLine => ({
   echelons: taskRoute(over.status === 'review' ? 'review' : 'development', over.assignee?.id ?? 'b1'),
-  id: 't0', number: 0, title: '', brief: '', status: 'open', department: DEV, product: null, assignee: BRUNO, turn: 3, parentId: 't10', waitsFor: [],
+  id: 't0', number: 0, title: '', brief: '', status: 'open', department: DEV, product: null, assignee: BRUNO, turn: 3, turnId: 'u3', parentId: 't10', waitsFor: [],
   createdAt: '2026-10-30T08:00:00.000Z', updatedAt: '2026-10-30T09:00:00.000Z', ...over,
 });
 

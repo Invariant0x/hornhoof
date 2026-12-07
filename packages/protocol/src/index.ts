@@ -1,6 +1,8 @@
+import { DISK_BUDGETS, HOST_RESERVE_MIN_BYTES } from './disk-admission.js';
 import { AuthorCheckDone, AuthorCheckRun } from './author-check.js';
 export { AuthorCheckDone, AuthorCheckRun, AuthorCheckPin, docsOnly } from './author-check.js';
 export * from './department-mode.js';
+export * from './locales.js';
 export * from './tool-privacy.js';
 export * from './external-operations.js';
 export * from './request-materials.js';
@@ -9,7 +11,8 @@ export { OUTSIDE_MATERIAL } from './model-instructions.js';
 export { APPROVAL_CHANNELS, APPROVAL_MODES, ApprovalAmount, ApprovalChannel, ApprovalRule, approvalNeeded, defaultRule, kindKey, GOING_OUT_CHANNELS, ruleOf, type ApprovalMode, type ApprovalWork, type StoredApprovalRule } from './approval-policy.js';
 export { NOTIFICATION_NAMES, NotificationSchema, NotificationSourceSchema, type Notification, type NotificationSource } from './notifications.js';
 export { MachineDrain, NodeWait } from './machine-drain.js';
-export { DISK_CLEANED_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DISK_PARTS, DiskPart, DiskReport, MachineReplicas, NODE_DISK_PARTS } from './disk-report.js';
+export { DISK_CLEANED_MAX, DISK_COPIES_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DISK_PARTS, DiskPart, DiskReport, MachineReplicas, NODE_DISK_PARTS } from './disk-report.js';
+export { DISK_BUDGETS, DISK_MEASURE_SOURCES, DISK_MEASURE_VALID_MS, DISK_SCOPES, DiskMeasure, DiskScope, HOST_RESERVE_MIN_BYTES, HOST_RESERVE_SHARE, MachineDisk, admissionWords, admitWrite, currentMeasure, hostReserve, measured, physicalUse, unavailable, type Admission, type AdmitInput, type AdmitReason, type DiskObject, type DiskWeight, type PhysicalUse } from './disk-admission.js';
 export { inLane } from './lane.js';
 export * from './pipeline-report.js';
 export * from './test-terminals.js';
@@ -21,13 +24,15 @@ import { CommitSha } from './test-commit.js';
 import { FileOutcome, KeptFiles, RepositoryScope, RuntimeCapability, ProductCommitSha, TestExecution, TestEnvironmentReceipt, TestsDescribed } from './test-environment.js';
 import { HarnessSynced } from './harness.js';
 import { DiskReport } from './disk-report.js';
+import { DiskTemp, IoPressure } from './disk-pressure.js';
+export * from './disk-pressure.js';
 export { HarnessClaim, HarnessDone, HarnessFailed, HarnessSynced, HarnessUnit } from './harness.js';
 export * from './phones.js';
 import { PhoneProbe, PhoneList, PhoneBaseline, PhoneOpen, PhoneAction, PhoneRenew, PhoneRevoke, PhoneReply, PhoneFrame } from './phones.js';
 import { CheckAcquire, CheckRelease, CheckQueueReply } from './check-queue.js';
 import { API_PROTOCOLS, PROVIDER_IDS, type ProviderId } from './providers.js';
 import { SIGNIN_STEPS } from './signin.js';
-export { CHECK_LEASE_MS, checkCapacity, fitsCheck, freeCores, CheckSlotQueue, CheckQueueRequest, CheckQueueReply, type CheckOptions } from './check-queue.js';
+export { CHECK_LEASE_MS, checkCapacity, fitsCheck, freeCores, machineTurnCeiling, CheckSlotQueue, CheckQueueRequest, CheckQueueReply, type CheckOptions } from './check-queue.js';
 export { TEST_WORKER_BYTES, vitestMemoryWorkers } from './test-workers.js';
 
 export { NODE_LOG_BYTES, NODE_LOG_LINES, NodeExit, NodeLog, NodeStopReason } from './node-exit.js';
@@ -68,8 +73,9 @@ export const UNHEARD_MS = 15_000;
 export const isProgramOwnPrompt = (text: string): boolean => /^\s*<(?:task-notification|system-reminder)\b/.test(text);
 
 /* Why a part of a run ended other than with its command passing: it failed, ran out of time, was stopped, the branch
-   could not be cloned, or the task's files could not be fetched. */
-export const TEST_ERRORS = ['failed', 'timeout', 'silent', 'upper_limit', 'cancelled', 'clone_failed', 'files_failed'] as const;
+   could not be cloned, the task's files could not be fetched, or Hornhoof refused its command before it started, which is
+   a hint to the one who asked and no result. */
+export const TEST_ERRORS = ['failed', 'timeout', 'silent', 'upper_limit', 'cancelled', 'clone_failed', 'files_failed', 'refused'] as const;
 export type TestError = (typeof TEST_ERRORS)[number];
 /* The most parts a run splits into, and the most of each part's log a node sends: its start and its end. */
 export const MAX_TEST_PARTS = 10;
@@ -135,7 +141,8 @@ export type Limits = z.infer<typeof Limits>;
 /* Nodes read plan limits every five minutes. Three missed readings make a snapshot stale. */
 const LIMITS_STALE_MS = 15 * 60_000;
 const blockingWindow = (w: Limits['windows'][number]) => w.utilization === null || w.utilization >= 1;
-const staleSnapshot = (updatedAt: string | Date | null, now: number) => {
+/* Whether a snapshot taken then is too old to say anything current. */
+export const limitsStale = (updatedAt: string | Date | null, now = Date.now()) => {
   const measuredAt = updatedAt instanceof Date ? updatedAt.getTime() : updatedAt ? Date.parse(updatedAt) : NaN;
   return !Number.isFinite(measuredAt) || now - measuredAt > LIMITS_STALE_MS;
 };
@@ -151,7 +158,7 @@ function livePart<T extends LimitPart>(part: T, now: number): T {
 /* The last snapshot as it applies now: expired windows are over, and a stale one says nothing current. */
 export function currentLimits(limits: Limits | null, updatedAt: string | Date | null, now = Date.now()): Limits | null {
   if (!limits) return null;
-  if (staleSnapshot(updatedAt, now)) return { status: 'allowed', windows: [], complete: false };
+  if (limitsStale(updatedAt, now)) return { status: 'allowed', windows: [], complete: false };
   const current = livePart(limits, now);
   return limits.groups ? { ...current, groups: limits.groups.map(g => livePart(g, now)) } : current;
 }
@@ -176,6 +183,75 @@ export function limitsForModel(limits: Limits | null, model: string | null | und
   const group = limits ? modelGroup(limits.groups, model) : null;
   if (!group) return limits;
   return { status: group.status, windows: group.windows, ...(group.complete !== undefined ? { complete: group.complete } : {}) };
+}
+
+/* Each plan provider's own model family, matched against the group names and descriptions reported for the plan. */
+const PROVIDER_OWN_MODELS: Partial<Record<ProviderId, string>> = {
+  antigravity: 'gemini',
+  claude: 'claude',
+  codex: 'gpt codex',
+  kimi: 'kimi',
+  glm: 'glm',
+};
+
+/* A plan as its limit is read: its last reading and, where a view names them, its provider and the employees on it. */
+export type PlanReading = { limits: Limits | null; limitsUpdatedAt?: string | Date | null; provider?: ProviderId; agents?: readonly { model?: string }[] };
+export type PlanLimit = { group: LimitGroup | null; reached: boolean; resetsAt: string | null };
+
+const resetTime = (resetsAt: string | null) => (resetsAt ? Date.parse(resetsAt) : Infinity);
+const takenAt = (plan: PlanReading, now: number) => (plan.limitsUpdatedAt === undefined ? new Date(now) : plan.limitsUpdatedAt);
+
+/* The window whose reset ends a refusal: the last of the blocking ones to reset, as unknown shares can block too, else
+   the fullest. A window with neither share nor reset tells nothing: where no other window blocks, it may be the one that
+   refuses, so none is known. */
+function endingWindow(windows: Limits['windows']): Limits['windows'][number] | undefined {
+  const told = windows.filter(w => w.utilization !== null || w.resetsAt !== null);
+  const blocking = told.filter(blockingWindow).sort((a, b) => resetTime(b.resetsAt) - resetTime(a.resetsAt))[0];
+  if (blocking || told.length < windows.length) return blocking;
+  return told.sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1))[0];
+}
+
+/* Whether these limits, of a plan or of one of its groups, stop the turns that go by them, and until when. */
+function partLimit(part: Pick<Limits, 'status' | 'windows'> | null | undefined): Omit<PlanLimit, 'group'> {
+  return { reached: part?.status === 'rejected', resetsAt: endingWindow(part?.windows ?? [])?.resetsAt ?? null };
+}
+
+/* The groups of a plan that its employees run on, the one most of them run on first, else in the provider's order. One on
+   a model of no group goes by the plan's own limits, which speak for its fullest group, as limitsForModel reads them: it
+   waits on every group, so it counts on each. */
+function usedGroups(groups: readonly LimitGroup[], agents: PlanReading['agents']): LimitGroup[] {
+  const on = (agents ?? []).map(agent => modelGroup(groups, agent.model));
+  const count = (group: LimitGroup) => on.filter(g => g === group || g === null).length;
+  return groups.filter(group => count(group) > 0).sort((a, b) => count(b) - count(a));
+}
+
+/* What speaks for a plan with nobody on it: while every group is at its limit, the first to start over; else of the groups
+   with room the provider's own or the first, so the group shown is never one at its limit that holds nobody back. */
+function idleGroup(states: PlanLimit[], provider: ProviderId | undefined): PlanLimit {
+  if (states.every(s => s.reached)) return [...states].sort((a, b) => resetTime(a.resetsAt) - resetTime(b.resetsAt))[0]!;
+  const open = states.filter(s => !s.reached);
+  const own = modelGroup(open.map(s => s.group!), provider && PROVIDER_OWN_MODELS[provider]);
+  return open.find(s => s.group === own) ?? open[0]!;
+}
+
+/* The group that speaks for a plan with model groups, of the groups its employees run on. */
+function shownGroup(states: PlanLimit[], used: LimitGroup[], provider: ProviderId | undefined): PlanLimit {
+  const on = used.map(group => states.find(s => s.group === group)!);
+  return on.find(s => s.reached) ?? on[0] ?? idleGroup(states, provider);
+}
+
+/* The state of a plan's limit, the one every view of it shows: the list, the card, the plan on a machine and the map. A
+   plan that keeps its limits by model group is shown by one group, which comes with its numbers as reported: of those its
+   employees run on, one at its limit, the one most run on where several are, else the one most run on. With nobody on it,
+   it is at its limit only while every group is. Only a reading still current stops a plan; one with no time,
+   from an older server, counts as just taken. */
+export function limitState(plan: PlanReading, now = Date.now()): PlanLimit {
+  const current = currentLimits(plan.limits, takenAt(plan, now), now);
+  const groups = plan.limits?.groups ?? [];
+  if (!groups.length) return { group: null, ...partLimit(current) };
+  const states = groups.map((group, i): PlanLimit => ({ group, ...partLimit(current?.groups?.[i]) }));
+  const shown = shownGroup(states, usedGroups(groups, plan.agents), plan.provider);
+  return shown.reached ? shown : { ...shown, resetsAt: null };
 }
 
 /* How hard a model thinks, as its program names the level: low, high, max and the like. */
@@ -229,6 +305,13 @@ export function defaultEffortOf(provider: ProviderId, models: ModelOption[], mod
   if (!model) return claude ? CLAUDE_DEFAULT_EFFORT : null;
   const known = claude ? [...CLAUDE_ALIASES, ...API_MODELS.anthropic_api] : [];
   return models.find(m => m.id === model)?.defaultEffort ?? known.find(m => m.id === model)?.defaultEffort ?? null;
+}
+
+/* A model's name as people read it: the subscription's own list first, then the names Hornhoof knows. None for the
+   Default, or for an id no list names. */
+export function modelNameOf(models: ModelOption[], model: string | null): string | null {
+  if (!model) return null;
+  return [...models, ...CLAUDE_ALIASES, ...API_MODELS.anthropic_api, ...API_MODELS.openai_api].find(m => m.id === model)?.name ?? null;
 }
 
 /* What a subscription can run: what its node reported, else what Hornhoof knows for the provider. The web adds "Default" on top. */
@@ -326,6 +409,11 @@ const Load = z.object({
   hostMemory: z.number().int().min(0).optional(),
   memoryShort: z.boolean().optional(),
   disk: DiskReport.optional().catch(undefined),
+  ioPressure: IoPressure.optional().catch(undefined),
+  diskTemp: DiskTemp.optional().catch(undefined),
+  /* The machine's hottest disk, in degrees Celsius, against the limit the disk names itself, and whether it is too hot to
+     take new work: from that limit on, until it cooled a few degrees below it. None where no disk names both. */
+  diskHeat: z.object({ celsius: z.number().min(-100).max(300), limit: z.number().min(0).max(300), hot: z.boolean() }).optional().catch(undefined),
 });
 export type NodeLoad = z.infer<typeof Load>;
 export const LOAD_MS = 20_000;
@@ -571,7 +659,9 @@ const NodeMessage = z.discriminatedUnion('type', [
      program last gave any sign of life, a hook call or a line in its log; retry: its own retry while retrying. Older
      nodes send neither signAt nor retry. screenAt: when its screen last changed, now only for people to see. Times are
      the node's, in milliseconds since 1970. A program that is gone says how it ended, its exit code or the signal that
-     ended it, null both when its session went whole, and its last screen. */
+     ended it, null both when its session went whole, and its last screen. entered: whether the turn's words went into the
+     program (#2300): false while the node holds the turn, not yet opened, behind other work of the program, so calling
+     it off stops nothing the program does; true once the program took them; not said otherwise, nor by older nodes. */
   z.object({
     type: z.literal('job.program'),
     jobId: z.string(),
@@ -586,6 +676,7 @@ const NodeMessage = z.discriminatedUnion('type', [
     exitCode: ProgramExit.shape.code.optional(),
     signal: ProgramExit.shape.signal.optional(),
     screen: z.string().max(PROGRAM_SCREEN_MAX).optional(),
+    entered: z.boolean().optional(),
     n: MessageNumber,
   }),
   z.object({ type: z.literal('removed'), n: MessageNumber }),
@@ -629,6 +720,8 @@ const NodeMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('agent.input_left'), agentKey: Id, jobId: Id.nullable(), text: z.string().max(100_000), typed: z.boolean(), ref: z.string().min(1).max(64) }),
   /* How a restart Hornhoof asked for went: done, or why the node did not do it. */
   z.object({ type: z.literal('agent.restarted'), agentKey: Id, jobId: Id, ok: z.boolean(), reason: z.string().max(300).nullable() }),
+  /* Asks Hornhoof for the company's open, paused, and blocked task numbers before a disk-care pass cleans finished copies. */
+  z.object({ type: z.literal('tasks.read') }),
 ]);
 export type NodeMessage = z.infer<typeof NodeMessage>;
 
@@ -664,7 +757,9 @@ export const Repo = z.object({
 export const MAX_OPEN_TASKS = 10_000;
 export const TaskStates = z.object({ open: z.array(z.number().int().positive()).max(MAX_OPEN_TASKS), upTo: z.number().int().min(0) });
 export type TaskStates = z.infer<typeof TaskStates>;
-const Workspace = z.object({ key: Id, repo: Repo.nullable(), repositoryScope: RepositoryScope.optional(), tasks: TaskStates.optional() });
+/* read: a one-shot call that only reads the code and the diff of its branch. Its copy holds only the folders the branch
+   changed against the repository's default branch, the rest readable through git, and the node installs nothing there. */
+const Workspace = z.object({ key: Id, repo: Repo.nullable(), repositoryScope: RepositoryScope.optional(), tasks: TaskStates.optional(), read: z.boolean().optional() });
 const SkillFile = z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), description: z.string().min(1), body: z.string() });
 export type SkillFile = z.infer<typeof SkillFile>;
 export type Workspace = z.infer<typeof Workspace>;
@@ -807,6 +902,14 @@ const ServerMessage = z.discriminatedUnion('type', [
   /* The step a check command of a tools.check runs in, open until the node says it ended or Hornhoof stops it with
      job.cancel; or, with none, the words its program gets for why it may not run now. */
   z.object({ type: z.literal('tools.checking'), agentKey: Id, ref: z.string().min(1).max(64), jobId: Id.nullable(), refused: z.string().max(500).optional() }),
+  /* The company's open, paused, and blocked task numbers and the highest task number issued so far, for node disk care. */
+  z.object({ type: z.literal('tasks.open'), tasks: TaskStates.nullable() }),
+  /* The budget the machine's owner chose for Hornhoof's share of its disk, and the reserve of its computer's own disk, which
+     the node keeps in the machine's book for every installation (#2374). A field left out stays as it is; null puts its
+     default back: the budget of 20 GB, the reserve of a twentieth of the disk, at least 15 GB. */
+  z.object({ type: z.literal('disk.budget'), limitBytes: z.union([z.literal(DISK_BUDGETS[0]), z.literal(DISK_BUDGETS[1])]).nullable().optional(), hostReserveBytes: z.number().int().min(HOST_RESERVE_MIN_BYTES).max(Number.MAX_SAFE_INTEGER).nullable().optional() }),
+  /* Look at the disk again now, as a person asked. */
+  z.object({ type: z.literal('disk.measure') }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;
 

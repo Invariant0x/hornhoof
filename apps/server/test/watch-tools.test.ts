@@ -1,3 +1,4 @@
+import { notebookNotes } from '../src/db/schema.js';
 import { randomUUID } from 'node:crypto';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { ServerMessage } from '@hornhoof/protocol';
@@ -50,7 +51,7 @@ type Result = { content: { text: string }[]; isError?: boolean };
 const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => (await client.callTool({ name, arguments: args })) as Result;
 const names = async (client: Client) => (await client.listTools()).tools.map(t => t.name);
 
-type WatchedTask = { number: number; title: string; status: string; updatedAt: string; waitsFor: number[];
+type WatchedTask = { number: number; title: string; status: string; updatedAt: string; paused: boolean; waitsFor: number[];
   externalWait: Pick<ExternalWait, 'reason' | 'since' | 'until'> | null; waitingForPerson: boolean };
 const watched = async (client: Client) => JSON.parse((await call(client, 'agents')).content[0]!.text) as { name: string; tasks: WatchedTask[] }[];
 const taskWaitCount = (rows: WatchedTask[]) => rows.filter(t => t.waitsFor.length && !t.externalWait && !t.waitingForPerson).length;
@@ -62,6 +63,26 @@ async function messagesFrom(db: Db, agentId: string): Promise<string[]> {
 }
 
 describe('tools a skill grants', () => {
+  it('gives Operations notebook revision receipts for cleanup without exposing rule text', async () => {
+    const { app, db, acme, wendy, dev } = await company(['ops-failure-review']);
+    await db.update(agents).set({ roleKey: 'OPS-BUGS' }).where(eq(agents.id, wendy.id));
+    const old = new Date('2020-01-01T00:00:00Z');
+    await db.insert(notebookNotes).values([
+      { companyId: acme.id, departmentId: dev.id, number: 1, text: 'Private prior wording', createdAt: old, updatedAt: old },
+      { companyId: acme.id, departmentId: dev.id, number: 2, text: 'Private current wording' },
+      { companyId: acme.id, departmentId: null, number: 1, text: 'Private company policy', createdAt: old, updatedAt: old },
+    ]);
+    const client = await mcp(app, TOKEN);
+    const recent = JSON.parse((await call(client, 'failures', { hours: 3 })).content[0]!.text);
+    expect(recent.notebookReviews).toEqual([expect.objectContaining({ departmentId: dev.id, revision: expect.any(String) })]);
+    const baseline = JSON.parse((await call(client, 'failures', { notebookBaseline: true })).content[0]!.text);
+    expect(baseline.notebookReviews).toEqual(expect.arrayContaining([expect.objectContaining({ departmentId: null })]));
+    expect(JSON.stringify(baseline.notebookReviews)).not.toContain('Private');
+    await db.update(agents).set({ departmentId: dev.id }).where(eq(agents.id, wendy.id));
+    const other = JSON.parse((await call(await mcp(app, TOKEN), 'failures', { notebookBaseline: true })).content[0]!.text);
+    expect(other.notebookReviews).toBeUndefined();
+  });
+
   it('exposes node restart evidence to the failure collector separately from agent output', async () => {
     const { app, db, acme, sub, bruno, task } = await company(['ops-failure-review']);
     const interruption = { cause: 'container' as const, at: new Date().toISOString(), task: task.number, node: { id: null, name: 'the built-in node' }, machine: { id: 'machine-id', name: 'host-a' }, diagnosis: { kind: 'planned' as const, reason: 'hornhoof_update' as const, startedAt: null, at: null, log: 'Stopping node: hornhoof_update.' } };
@@ -86,7 +107,7 @@ describe('tools a skill grants', () => {
     expect((await db.select().from(jobs).where(eq(jobs.agentId, olga.id))).map(j => j.prompt)).toEqual([expect.stringContaining('Which token did the Stripe connector get?')]);
     const away = await call(client, 'message_employee', { employee: bruno.id, text: 'Hi Bruno.' });
     expect(away.isError).toBe(true);
-    expect(away.content[0]!.text).toBe(`Bruno works in another department. Ask your head, who has the orchestrator pass it on.\nNot delivered: reason other_department, recipient ${bruno.id}, task none.`);
+    expect(away.content[0]!.text).toBe(`Bruno works in another department. Do not send it again: write to the orchestrator, who passes it on, or put the words in a comment on a task Bruno sees.\nNot delivered: reason other_department, recipient ${bruno.id}, task none.`);
   });
 
   it('let an employee answer the one who wrote to it last, in another department or the orchestrator, with one message', async () => {
@@ -199,8 +220,12 @@ describe('tools a skill grants', () => {
     const client = await mcp(app, TOKEN), rows = await watched(client);
     const held = rows.find(a => a.name === 'Bruno')!.tasks;
     expect(held).toEqual([{ number: task.number, title: task.title, status: task.status, updatedAt: expect.any(String),
-      waitsFor: [10], externalWait: null, waitingForPerson: false }]);
+      paused: false, waitsFor: [10], externalWait: null, waitingForPerson: false }]);
     expect(taskWaitCount(held)).toBe(1);
+    /* A paused task is marked, so a watching round leaves it alone. */
+    await db.update(tasks).set({ paused: { at: new Date().toISOString(), reason: 'Waits for the spring release.', by: { agentId: task.assigneeAgentId! }, root: task.id } }).where(eq(tasks.id, task.id));
+    expect((await watched(client)).find(a => a.name === 'Bruno')!.tasks[0]).toMatchObject({ paused: true });
+    await db.update(tasks).set({ paused: null }).where(eq(tasks.id, task.id));
     const serialized = JSON.stringify(rows);
     for (const hidden of [...dependencies.flatMap(t => [t.id, t.title]), 'Private held body', 'Private dependency body', 'Unrelated company']) expect(serialized).not.toContain(hidden);
     await db.update(tasks).set({ status: 'done', closedAt }).where(eq(tasks.id, dependencies[0]!.id));
@@ -280,6 +305,8 @@ describe('tools a skill grants', () => {
       { companyId: acme.id, subscriptionId: sub.id, agentId: bruno.id, kind: 'conversation', prompt: 'x', timeoutMs: 1, status: 'failed', error: 'agent_failed', tail: 'old', finishedAt: ago(600) },
       /* Stopped by a person: no failure of the system. */
       { companyId: acme.id, subscriptionId: sub.id, agentId: bruno.id, kind: 'conversation', prompt: 'x', timeoutMs: 1, status: 'failed', error: 'cancelled', tail: 'stopped', finishedAt: ago(20) },
+      /* A turn its task no longer waited for, ended as it stayed silent: no failure either. */
+      { companyId: acme.id, subscriptionId: sub.id, agentId: bruno.id, taskId: task.id, kind: 'conversation', prompt: 'x', timeoutMs: 1, status: 'failed', error: 'stale', tail: 'moved on', finishedAt: ago(10) },
     ]);
     const other = (await createTask(app.ctx, { personId: sub.ownerPersonId! }, { title: 'Obsolete wake', brief: '', body: '', departmentId: task.departmentId, assigneeAgentId: bruno.id, executor: true })).task;
     const [obsolete] = await db.insert(jobs).values({ companyId: acme.id, subscriptionId: sub.id, agentId: bruno.id, taskId: other.id, kind: 'conversation', prompt: 'x', timeoutMs: 1, status: 'queued' }).returning();

@@ -1,20 +1,23 @@
 import { move, refuseOpenUnder, statusNoted, letStuckGo, comingAfter } from './transitions.js';
 import { note, published, lastMove, type Note } from './events.js';
+import { holderOf, noteQueueJump, slotVerdict } from './slots.js';
 import { CLOSED, SILENT_TURNS, GOING_ON_TURNS, COMMIT, refuse, notYours, loadTask, stillOpen, listed, openAfter, taskSpot, giver, waitsForPerson, liveAgent, workingAgent, requireOwner, mayAsk, requestSubject, type Task, type Request, type Actor, type Wake, type Moved, type Tx, type Live } from './state.js';
 import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { countOnly, idOnly, only } from '../../db/selections.js';
-import { applyTurnCleanup, prepareRouteChange, publishRouteChanges, requireTaskHead } from './echelons-update.js';
+import { applyRouteChange, applyTurnCleanup, prepareRouteChange, publishRouteChanges, requireTaskHead } from './echelons-update.js';
 import { newTrackerFields, type TrackerFields, type TrackerInput } from '../tracker/task-fields.js';
 import { nudgeTrackerKeepers } from '../tracker/nudge.js';
 import { writeEdit, type TaskEdit } from '../tracker/edit.js';
 import { holdPlace } from '../tracker/pipelines.js';
+import { responsibleRoute } from '../tracker/responsible-requests.js';
 import { submitAtTests, testsReport, type Verification } from './echelons-tests.js';
 import { requireBaseOnLine } from './echelons-main.js';
+import { maySubmitReadyTakeIn, submitReadyTakeIn } from './echelons-ready.js';
 import { acceptCandidate, type AcceptanceInput } from './echelons-accept.js';
 import { architectureReport, coordinationReport } from './echelons-report.js';
 import { replayedSubmission, submissionOperation, type Submission } from './echelons-operations.js';
-import { checkerFor, checkingIdentity, hasChecker, heldCheckingIdentity, keptFromReview, producerIdentity } from './echelons-assign.js';
-import { producedCandidate, currentCandidate, currentHanded, requireRepairHistory } from './echelons-candidates.js';
+import { barredFromStage, checkerFor, checkingIdentity, hasChecker, heldCheckingIdentity, producerIdentity } from './echelons-assign.js';
+import { checkedProducer, producedCandidate, currentCandidate, currentHanded, requireRepairHistory } from './echelons-candidates.js';
 import { acceptDocument, documentHandIn } from './echelons-document.js';
 import type { Recorded } from './recorded.js';
 import { submittedHandoff } from './echelons-handoff.js';
@@ -32,14 +35,14 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, notInArray
 import type { Ctx } from '../../app.js';
 import { accessOf, canReach, type Access } from '../../auth/access.js';
 import type { Db } from '../../db/client.js';
-import { agentEvents, agents, attachments, companies, jobs, people, requests, taskEvents, tasks, type DecisionTopic, type RequestOption } from '../../db/schema.js';
-import { clearlyAnswered, flat, holds } from './direct-words.js';
+import { agentEvents, agents, attachments, companies, jobs, people, requests, taskEvents, tasks, type DecisionTopic, type RequestOption, type SubtaskReason } from '../../db/schema.js';
+import { canCiteFor, clearlyAnswered, flat, holds } from './direct-words.js';
 import { ApiError, type ErrorReason } from '../../errors.js';
-import { refuseNotUrgent, urgencyOfNew } from './urgency.js';
+import { propagateUrgentUnder, refuseHeldUrgentWork, refuseNotUrgent, requireUrgentChange, setUrgent, urgencyOfNew } from './urgency.js';
 import { canDecide } from '../../auth/decisions.js';
 import { checkDelegation, contextMissing, requireDecider, type Delegation } from '../conversation/decision-context.js';
 import { incomingWords } from '../conversation/turn-words.js';
-import { commitProof, proofLine } from '../testruns/commit-proof.js';
+import { proofSaid, type Said } from './release-ci.js';
 import { dropEarlierWakes, keepWakes } from './outbox.js';
 import { handOff } from './pulses.js';
 import { recordCause } from './notification-cause.js';
@@ -139,6 +142,10 @@ export type NewTask = {
   afterPlans?: AfterPlans;
   independentPart?: IndependentPartInput;
   independentNone?: string;
+  /* Why a task under another is made; the tools and routes that keep the tree rules ask for it, tree-rules.ts. */
+  subtaskReason?: SubtaskReason;
+  /* A task with nothing above it takes a slot of its department's turn or waits in the queue for the next one, slots.ts: the doors that give out new work ask for it. */
+  useSlots?: boolean;
   workKind?: Task['workKind'];
   riskClass?: Task['riskClass'];
   /* Of a task with nothing above it; one under a task is what that task is. */
@@ -171,6 +178,7 @@ async function insertIndependent(tx: Tx, parent: Task, part: IndependentPartInpu
     urgent: parent.urgent,
     /* A part of the same work answers to the same person and serves its whole's goal. */
     responsiblePersonId: parent.responsiblePersonId,
+    askedByPersonId: parent.askedByPersonId,
     dueAt: parent.dueAt,
     createdByPersonId: actor.personId ?? null,
     createdByAgentId: actor.agentId ?? null,
@@ -186,11 +194,11 @@ async function insertIndependent(tx: Tx, parent: Task, part: IndependentPartInpu
 }
 
 /* Who a new task gives work to, as urgent as it comes out: a word nobody may say is refused when the task is made. */
-function checkNewHolders(ctx: Ctx, actor: Actor, companyId: string, parent: Task | null, input: NewTask, declaration: IndependentDeclaration | null): Promise<void> {
+function checkNewHolders(ctx: Ctx, actor: Actor, companyId: string, parent: Task | null, input: NewTask, declaration: IndependentDeclaration | null, db: Db | Tx = ctx.db): Promise<void> {
   const urgent = parent ? parent.urgent : input.urgent === true;
   const part = declaration?.kind === 'part' ? [declaration.part.executor] : [];
   const holders = [input.assigneeAgentId, ...(input.architectAgentId ? [input.architectAgentId] : []), ...part];
-  return refuseNotUrgent(ctx, actor, companyId, { urgent, productId: input.productId ?? null }, holders);
+  return refuseNotUrgent(ctx, actor, companyId, { urgent, productId: input.productId ?? null }, holders, db);
 }
 
 type NewTaskSetup = { assignee: Awaited<ReturnType<typeof workingAgent>>; architect: Awaited<ReturnType<typeof workingAgent>> | null; parent: Task | null; declaration: IndependentDeclaration | null; plan: StageRoute; tracker: TrackerFields };
@@ -226,6 +234,7 @@ async function prepareNewTask(ctx: Ctx, actor: Actor, input: NewTask): Promise<N
   const declaration = checkIndependent(input.after ?? [], input.independentPart, input.independentNone, null);
   if (declaration?.kind === 'part') await checkIndependentExecutor(ctx.db, input.departmentId, declaration.part);
   await requireNewCleanup(ctx, actor, assignee.companyId, input);
+  await requireNewAsker(ctx, actor, assignee.companyId, input);
   await requireNewReviewer(ctx, assignee, input);
   const parent = input.parentId ? await loadTask(ctx.db, input.parentId) : null;
   if (parent) stillOpen(parent);
@@ -234,6 +243,17 @@ async function prepareNewTask(ctx: Ctx, actor: Actor, input: NewTask): Promise<N
   const plan = await departmentStages(ctx, input.departmentId, tracker.pipelineId);
   const architect = await resolveArchitect(ctx, assignee, input, plan);
   return { assignee, architect, parent, declaration, plan, tracker };
+}
+
+/* Who asked for work is named by a person for their own request, or by the orchestrator for a person's: never by a head or a worker. */
+async function requireNewAsker(ctx: Ctx, actor: Actor, companyId: string, input: NewTask): Promise<void> {
+  if (!input.askedByPersonId) return;
+  if (actor.personId) {
+    if (input.askedByPersonId !== actor.personId) throw refuse(403, 'task_not_yours', 'A person can name only themselves as the one who asked.');
+    return;
+  }
+  const by = actor.agentId ? await liveAgent(ctx.db, companyId, actor.agentId) : null;
+  if (by?.kind !== 'orchestrator') throw refuse(403, 'task_not_yours', 'Only the orchestrator names the person whose request work carries out.');
 }
 
 async function requireNewCleanup(ctx: Ctx, actor: Actor, companyId: string, input: NewTask): Promise<void> {
@@ -266,7 +286,10 @@ function independentData(declaration: IndependentDeclaration | null): Record<str
   return {};
 }
 
-function newTaskValues(actor: Actor, input: NewTask, { assignee, architect, parent, tracker }: NewTaskSetup, position: { urgent: boolean; number: number }): typeof tasks.$inferInsert {
+/* Who holds a new task and since when it waits: a task the turn has no free slot for is held by no one until a turn takes it in. */
+const heldBy = (queued: boolean, ownerId: string): { assigneeAgentId: string | null; queuedAt: Date | null } => (queued ? { assigneeAgentId: null, queuedAt: new Date() } : { assigneeAgentId: ownerId, queuedAt: null });
+
+function newTaskValues(actor: Actor, input: NewTask, { assignee, architect, parent, tracker }: NewTaskSetup, position: { urgent: boolean; number: number; queued: boolean }): typeof tasks.$inferInsert {
   const initialOwner = architect ?? assignee;
   return {
         ...tracker,
@@ -278,13 +301,14 @@ function newTaskValues(actor: Actor, input: NewTask, { assignee, architect, pare
         title: input.title.trim(),
         brief: input.brief.trim(),
         body: input.body,
-        assigneeAgentId: initialOwner.id,
+        ...heldBy(position.queued, initialOwner.id),
         executorAgentId: input.executor ? assignee.id : null,
         after: input.after ?? [],
         workKind: input.workKind,
         riskClass: input.riskClass,
         urgent: position.urgent,
         small: input.small === true,
+        subtaskReason: parent ? input.subtaskReason ?? null : null,
         createdByPersonId: actor.personId ?? null,
         createdByAgentId: actor.agentId ?? null,
         updatedAt: new Date(),
@@ -299,7 +323,7 @@ async function afterForNewTask(tx: Tx, companyId: string, parent: Task | null, i
   return after;
 }
 
-async function insertNewTask(tx: Tx, actor: Actor, input: NewTask, setup: NewTaskSetup): Promise<CreatedTask> {
+async function insertNewTask(ctx: Ctx, tx: Tx, actor: Actor, input: NewTask, setup: NewTaskSetup): Promise<CreatedTask> {
   const { assignee, parent, declaration, plan } = setup;
   let independent: Task | null = null;
   const wakes: Wake[] = [];
@@ -312,6 +336,8 @@ async function insertNewTask(tx: Tx, actor: Actor, input: NewTask, setup: NewTas
   const above = await parentForNewTask(tx, parent);
   /* With the company held, so a change of urgency on its way reaches this task, or waits for it. */
   const urgent = await urgencyOfNew(tx, assignee.companyId, actor, above, input.urgent, input.departmentId);
+  await checkNewHolders(ctx, actor, assignee.companyId, above, { ...input, urgent }, declaration, tx);
+  const queued = input.useSlots === true && !above && input.departmentId !== null && (await slotVerdict(tx, input.departmentId, { productId: input.productId ?? null, small: input.small === true, urgent })) === 'queue';
   const last = await lastTaskNumber(tx, assignee.companyId);
   /* One of them done at this moment would not see the new task wait for it, so they are held while it is decided
      whether it waits: that one is done after the task is made, and starts it. */
@@ -319,7 +345,7 @@ async function insertNewTask(tx: Tx, actor: Actor, input: NewTask, setup: NewTas
   const waits = after.some(t => t.status !== 'done');
   const [row] = await tx
     .insert(tasks)
-    .values(newTaskValues(actor, input, setup, { urgent, number: last + 1 }))
+    .values(newTaskValues(actor, input, setup, { urgent, number: last + 1, queued }))
     .returning();
   const skipped = await createRoute(tx, row!, input, plan);
   const event = await note(tx, row!, { kind: 'created', actor, text: row!.brief, data: {
@@ -336,7 +362,7 @@ async function insertNewTask(tx: Tx, actor: Actor, input: NewTask, setup: NewTas
     wakes.push(made.wake);
   }
   /* One that waits for what it comes after is not given out yet: the move that finishes the last of them wakes its holder. */
-  if (!waits) wakes.push({ agentId: row!.assigneeAgentId!, taskId: row!.id, why: 'assigned' });
+  if (!waits && !queued) wakes.push({ agentId: row!.assigneeAgentId!, taskId: row!.id, why: 'assigned' });
   recordCause(wakes, { kind: 'created', actor }, event.id, row!);
   await keepWakes(tx, row!.companyId, wakes);
   return { task: row!, wakes, independent };
@@ -365,7 +391,7 @@ export async function createTask(ctx: Ctx, actor: Actor, input: NewTask): Promis
     input = { ...input, resultKind, executor: resultKind !== 'coordination' };
   }
   const setup = await prepareNewTask(ctx, actor, input);
-  const { task, wakes, independent } = await ctx.db.transaction(tx => insertNewTask(tx, actor, input, setup));
+  const { task, wakes, independent } = await ctx.db.transaction(tx => insertNewTask(ctx, tx, actor, input, setup));
   published(ctx, task);
   await nudgeTrackerKeepers(ctx, task, actor.agentId);
   if (independent) published(ctx, independent);
@@ -374,13 +400,21 @@ export async function createTask(ctx: Ctx, actor: Actor, input: NewTask): Promis
   return { task, wakes };
 }
 
+const isReadyCodeRoute = (route: Route): boolean => route.state.resultKind === 'code' && route.state.phase === 'ready';
+
+async function maySubmitOnTask(ctx: Live, task: Task, route: Route, agentId: string): Promise<boolean> {
+  if (isReadyCodeRoute(route)) return maySubmitReadyTakeIn(ctx, task, agentId);
+  return task.assigneeAgentId === agentId;
+}
+
 export async function submissionTask(ctx: Live, agentId: string, taskId: string): Promise<Task> {
   const task = await loadTask(ctx.db, taskId);
   stillOpen(task);
-  const kind = (await routeOf(ctx.db, task)).state.resultKind;
+  const route = await routeOf(ctx.db, task);
+  const kind = route.state.resultKind;
   if (kind === 'turnkey') throw turnkeyWork(task);
   if (!isStaged(kind)) throw refuse(400, 'task_invalid', `#${task.number} has a coordination result. Report its checked child results.`);
-  if (task.assigneeAgentId !== agentId) throw notYours(task, 'is not waiting for your work');
+  if (!(await maySubmitOnTask(ctx, task, route, agentId))) throw notYours(task, 'is not waiting for your work');
   refusePaused(task);
   if (task.status === 'waiting' && (await waitsForPerson(ctx.db, task.id))) throw refuse(409, 'task_invalid', `#${task.number} waits for a person's answer first.`);
   await refuseWaiting(ctx.db, task);
@@ -413,31 +447,45 @@ function requireSubmissionStage(task: Task, route: Route): void {
 
 /* The commit as it is handed in: read from the repository, inside the paths the head approved, and on top of what the
    stage received. Development names the base every later stage keeps, so it starts on a line its department releases. */
+async function verifySubmittedLine(
+  ctx: Live,
+  task: Task,
+  prior: Awaited<ReturnType<typeof currentCandidate>> | null,
+  candidate: ReturnType<typeof producedCandidate>,
+  checkerStage: boolean,
+): Promise<Record<string, unknown>> {
+  const baseMoved = prior ? await requireRepairHistory(ctx, task, prior, candidate) : {};
+  if (!checkerStage && !Object.keys(baseMoved).length) await requireBaseOnLine(ctx, task, candidate.baseCommit);
+  return baseMoved;
+}
+
 async function commitHandIn(ctx: Live, agentId: string, task: Task, route: Route, r: Submission) {
   const prior = route.state.candidateId ? await currentCandidate(ctx.db, task, route) : null;
   const checkerStage = route.state.stage !== 'development';
   const review = await captureReview(ctx, { ...task, executorAgentId: agentId }, r.review, prior?.branch);
-  const producer = await producerIdentity(ctx.db, task, agentId);
-  if (prior && checkerStage) await checkingIdentity(ctx, task, route, prior);
+  const input = checkerStage ? prior : null;
+  const producer = input ? await checkingIdentity(ctx, task, route, input) : await producerIdentity(ctx.db, task, agentId);
   const candidate = producedCandidate(route, producer, review);
-  if (prior) await requireRepairHistory(ctx, task, prior, candidate);
-  if (!checkerStage) await requireBaseOnLine(ctx, task, candidate.baseCommit);
-  return { input: checkerStage ? prior : null, candidate, review, recorded: undefined };
+  const baseMoved = await verifySubmittedLine(ctx, task, prior, candidate, checkerStage);
+  return { input, candidate, review, recorded: undefined, baseMoved };
 }
 
 async function submitCandidate(ctx: Live, agentId: string, taskId: string, r: Submission, operation: ReturnType<typeof submissionOperation>): Promise<Moved> {
   const task = await submissionTask(ctx, agentId, taskId);
   const route = await routeOf(ctx.db, task);
+  if (isReadyCodeRoute(route)) return submitReadyTakeIn(ctx, agentId, task, route, r, operation);
   requireSubmissionStage(task, route);
   if (route.state.stage === 'tests') return submitAtTests(ctx, agentId, task, route, r, operation);
-  const { input, candidate, review, recorded } = route.state.resultKind === 'document' ? await documentHandIn(ctx, agentId, task, route, r) : await commitHandIn(ctx, agentId, task, route, r);
+  const { input, candidate, review, recorded, baseMoved } = route.state.resultKind === 'document'
+    ? { ...(await documentHandIn(ctx, agentId, task, route, r)), baseMoved: {} }
+    : await commitHandIn(ctx, agentId, task, route, r);
   const next = await submittedHandoff(ctx, task, route, candidate);
   const unstuck = stuckGoes(ctx, task);
   const row = await move(ctx, task, next.set, {
     kind: 'submitted', actor: { agentId }, text: r.summary, returned: true,
-    data: { evidence: r.evidence, candidate, ...(operation ? { operation } : {}), routeRevision: route.revision, ...(review ? { review } : {}), ...(recorded ? { recorded } : {}), ...(next.authorCheckSkip ? { authorCheckSkip: next.authorCheckSkip } : {}), ...skippedData(next.skipped) },
+    data: { evidence: r.evidence, candidate, ...baseMoved, ...(operation ? { operation } : {}), routeRevision: route.revision, ...(review ? { review } : {}), ...(recorded ? { recorded } : {}), ...(next.authorCheckSkip ? { authorCheckSkip: next.authorCheckSkip } : {}), ...skippedData(next.skipped) },
   }, async tx => {
-    if (input) await heldCheckingIdentity(tx, task, route, input);
+    if (input) await heldCheckingIdentity(tx, task, route, input, candidate.producedBy);
     await changeRoute(tx, route, next.state);
     await unstuck.also(tx);
   }, next.wakes);
@@ -635,7 +683,7 @@ export async function closeTask(ctx: Live, actor: Actor, taskId: string, close: 
   return { task: row, wakes, closed: [taskId, ...ended.map(t => t.id)], waiting };
 }
 
-export type TaskChange = { echelonStage?: EchelonStage; ownerAgentId?: string; cleanup?: boolean; cleanupForTurn?: boolean; paths?: string[]; title?: string; brief?: string; body?: string; executor?: string; after?: string[]; afterPlans?: AfterPlans; independentPart?: IndependentPartInput; independentNone?: string; workKind?: NonNullable<Task['workKind']>; riskClass?: NonNullable<Task['riskClass']>; small?: boolean };
+export type TaskChange = { echelonStage?: EchelonStage; ownerAgentId?: string; cleanup?: boolean; cleanupForTurn?: boolean; paths?: string[]; title?: string; brief?: string; body?: string; executor?: string; after?: string[]; afterPlans?: AfterPlans; independentPart?: IndependentPartInput; independentNone?: string; workKind?: NonNullable<Task['workKind']>; riskClass?: NonNullable<Task['riskClass']>; urgent?: boolean; small?: boolean };
 
 /* Retrying a task CAS never bypasses its current route or owner checks. */
 async function onFresh<T>(ctx: Live, task: Task, fn: (task: Task) => Promise<T>): Promise<T | null> {
@@ -684,7 +732,8 @@ async function waitingRouteChecker(ctx: Live, task: Task, route: Route) {
   const ability = route.state.abilities[route.state.stage];
   if (!ability) return null;
   const handed = await currentHanded(ctx.db, task, route);
-  return checkerFor(ctx, task, handed.producedBy, ability, null, undefined, await keptFromReview(ctx.db, task, route.state.stage, handed));
+  const excluded = await barredFromStage(ctx.db, task, route.state, route.state.stage, handed);
+  return checkerFor(ctx, task, await checkedProducer(ctx.db, task, route, handed), ability, null, undefined, excluded);
 }
 
 export async function resumeWaitingRoutes(ctx: Live, actor: Actor, agent: Leaver, text: string): Promise<{ wakes: Wake[] }> {
@@ -730,17 +779,55 @@ async function cleanupTurn(db: Db, task: Task): Promise<string> {
   return turn.id;
 }
 
+function standaloneMetadataUpdate(ctx: Ctx, agentId: string, task: Task, c: TaskChange, tracker?: TaskEdit): Promise<Moved> | null {
+  if (tracker) return null;
+  const keys = Object.keys(c);
+  if (c.workKind !== undefined && keys.every(key => key === 'workKind')) return relabelWorkKind(ctx, agentId, task, c.workKind);
+  if (c.urgent !== undefined && keys.every(key => key === 'urgent')) return setUrgent(ctx, { agentId }, task.id, c.urgent);
+  return null;
+}
+
+async function prepareUrgentJump(ctx: Ctx, task: Task, c: TaskChange, set: Partial<Task>): Promise<string | null> {
+  return c.urgent && task.queuedAt && !set.assigneeAgentId ? holderOf(ctx.db, task) : null;
+}
+
+function updatedMoveData(c: TaskChange, declaration: IndependentDeclaration | null, policy?: { turnId: string; departmentId: string | null; enabled: boolean | undefined }): Record<string, unknown> {
+  return {
+    fields: Object.keys(c),
+    ...(c.urgent !== undefined ? { urgent: c.urgent } : {}),
+    ...independentData(declaration),
+    ...(policy ? { turnCleanup: policy } : {}),
+  };
+}
+
+/* In the move's own transaction: who may say so is asked again of the task as it stands, the move past the queue is
+   written in the name of who made it urgent, and clearing is refused while a team that takes urgent work only has any. */
+async function applyUrgentRevision(tx: Tx, agentId: string, row: Task, c: TaskChange, jumpedTo: string | null): Promise<Task[]> {
+  if (c.urgent === undefined) return [];
+  await requireUrgentChange(tx, row, { agentId });
+  if (jumpedTo) await noteQueueJump(tx, row, { agentId }, jumpedTo);
+  const below = await propagateUrgentUnder(tx, row.id, c.urgent);
+  if (!c.urgent) await refuseHeldUrgentWork(tx, { agentId }, row.companyId, [row, ...below]);
+  return below;
+}
+
 /* tracker: an edit of what the tracker keeps that goes with the change, written in the same move or not at all. */
 export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: TaskChange, tracker?: TaskEdit): Promise<Moved> {
   c = hideCredentialsIn(c);
   const task = await loadTask(ctx.db, taskId);
   stillOpen(task);
+  if (c.urgent !== undefined) await requireUrgentChange(ctx.db, task, { agentId });
   await requireTaskHead(ctx, task, agentId);
   requireTurnCleanupDecision(c);
+  const standalone = standaloneMetadataUpdate(ctx, agentId, task, c, tracker);
+  if (standalone) return standalone;
   const route = await routeOf(ctx.db, task);
-  if (!tracker && c.workKind !== undefined && Object.keys(c).every(key => key === 'workKind')) return relabelWorkKind(ctx, agentId, task, c.workKind);
   const revised = await prepareRouteChange(ctx, task, route, agentId, c);
   const set = revised.set;
+  const jumpedTo = await prepareUrgentJump(ctx, task, c, set);
+  if (jumpedTo) Object.assign(set, { assigneeAgentId: jumpedTo, queuedAt: null });
+  /* A queued task its head gives to an owner leaves the queue: the next turn gives out only what still waits, never this. */
+  if (set.assigneeAgentId && task.queuedAt) set.queuedAt = null;
   copyChangedFields(c, set);
   reopenRewrittenTask(task, revised.state, c, set);
   await changePrerequisites(ctx, task, route, c, set);
@@ -749,13 +836,16 @@ export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: T
   await requireChangeUrgency(ctx, agentId, task, set, independentChange.partOwner);
   let independent: Task | null = null;
   let changed: Task[] = [];
+  let below: Task[] = [];
   const holder = set.assigneeAgentId ?? task.assigneeAgentId;
   const wakes: Wake[] = [];
   const policy = c.cleanupForTurn ? { turnId: await cleanupTurn(ctx.db, task), departmentId: task.departmentId, enabled: c.cleanup } : undefined;
   let edited: Task | null = null;
-  const row = await move(ctx, task, set, { kind: 'updated', actor: { agentId }, data: { fields: Object.keys(c), ...independentData(declaration), ...(policy ? { turnCleanup: policy } : {}) } }, async (tx, row) => {
+  const row = await move(ctx, task, set, { kind: 'updated', actor: { agentId }, data: updatedMoveData(c, declaration, policy) }, async (tx, row) => {
+    await requireChangeUrgency(ctx, agentId, task, set, independentChange.partOwner, tx, row.urgent);
+    below = await applyUrgentRevision(tx, agentId, row, c, jumpedTo);
     if (policy) changed = await applyTurnCleanup(tx, task, policy.turnId, agentId, c.cleanup!, wakes);
-    await changeRoute(tx, route, revised.state, revised.paths);
+    await applyRouteChange(tx, task, route, revised);
     if (set.after) await rebindAfter(tx, row, await checkAfter(tx, task.companyId, set.after), c.afterPlans, { agentId });
     independent = await insertIndependentChange(tx, row, agentId, independentChange, wakes);
     await wakeUpdatedHolder(tx, task, row, set, holder, wakes, c);
@@ -763,16 +853,21 @@ export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: T
     if (tracker) edited = await writeEdit(tx, { agentId }, row, tracker);
   }, wakes, tracker ? [task.pipelineId, tracker.pipelineId ?? null] : []);
   if (independent) published(ctx, independent);
-  publishRouteChanges(ctx, changed);
+  publishRouteChanges(ctx, [...changed, ...below]);
   return { task: edited ?? row, wakes };
 }
 
-function futureAssignmentOnly(change: TaskChange): boolean {
+function stageAssignmentOnly(change: TaskChange): boolean {
   return change.echelonStage !== undefined && Object.keys(change).every(key => ['echelonStage', 'ownerAgentId'].includes(key));
 }
 
+function silentRevisionOnly(change: TaskChange, set: Partial<Task>): boolean {
+  if (stageAssignmentOnly(change)) return true;
+  return !set.assigneeAgentId && Object.keys(change).every(key => key === 'urgent');
+}
+
 function copyChangedFields(change: TaskChange, set: Partial<Task>): void {
-  for (const key of ['title', 'brief', 'body', 'workKind', 'riskClass', 'small'] as const) if (change[key] !== undefined) Object.assign(set, { [key]: change[key] });
+  for (const key of ['title', 'brief', 'body', 'workKind', 'riskClass', 'urgent', 'small'] as const) if (change[key] !== undefined) Object.assign(set, { [key]: change[key] });
 }
 
 function rewrittenText(task: Task, change: TaskChange): boolean {
@@ -814,9 +909,13 @@ async function prepareIndependentChange(ctx: Ctx, task: Task, change: TaskChange
   return { declaration, ...independentAddition(declaration, existing), plan: await departmentStages(ctx, task.departmentId, task.pipelineId) };
 }
 
-async function requireChangeUrgency(ctx: Ctx, agentId: string, task: Task, set: Partial<Task>, partOwner: string | null): Promise<void> {
+function newChangeTakers(task: Task, set: Partial<Task>, partOwner: string | null): string[] {
   const newOwner = set.assigneeAgentId === task.assigneeAgentId ? null : set.assigneeAgentId;
-  await refuseNotUrgent(ctx, { agentId }, task.companyId, task, [newOwner, partOwner].filter((id): id is string => Boolean(id)));
+  return [newOwner, partOwner].filter((id): id is string => Boolean(id));
+}
+
+async function requireChangeUrgency(ctx: Ctx, agentId: string, task: Task, set: Partial<Task>, partOwner: string | null, db: Db | Tx = ctx.db, urgent = set.urgent ?? task.urgent): Promise<void> {
+  await refuseNotUrgent(ctx, { agentId }, task.companyId, { productId: task.productId, urgent }, newChangeTakers(task, set, partOwner), db);
 }
 
 async function insertIndependentChange(tx: Tx, row: Task, agentId: string, change: IndependentChange, wakes: Wake[]): Promise<Task | null> {
@@ -827,7 +926,7 @@ async function insertIndependentChange(tx: Tx, row: Task, agentId: string, chang
 }
 
 async function wakeUpdatedHolder(tx: Tx, task: Task, row: Task, set: Partial<Task>, holder: string | null, wakes: Wake[], change: TaskChange): Promise<void> {
-  if (futureAssignmentOnly(change)) return;
+  if (silentRevisionOnly(change, set)) return;
   if (!(await openAfter(tx, row)).length && holder) wakes.push({ agentId: holder, taskId: task.id, why: set.assigneeAgentId ? (row.status === 'review' ? 'review' : 'assigned') : 'updated' });
 }
 
@@ -889,6 +988,10 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
   await checkPictures(ctx.db, task.companyId, agentId, pictures);
   let request: Request | undefined;
   let wakes: Wake[] = [];
+  /* Unless a person is named, a question about a task a department head answers for goes to that head. Where a person
+     answers for it, the department's own rule picks who decides, as before. */
+  const routed: ReturnType<typeof responsibleRoute> = q.recipientPersonId ? {} : responsibleRoute(task, q.kind, topicOf(q));
+  const head = routed.triageAgentId && routed.triageAgentId !== agentId ? routed.triageAgentId : undefined;
   const row = await move(ctx, task, { status: 'waiting', silent: 0 }, { kind: 'asked', actor: { agentId }, text: q.text.trim(), data: { kind: q.kind, commit: q.commit ?? null } }, async tx => {
     [request] = await tx
       .insert(requests)
@@ -904,6 +1007,7 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
         link: q.link ?? null,
         decisionTopic: topicOf(q),
         recipientPersonId: q.recipientPersonId,
+        ...(head ? { audience: 'internal' as const, triageAgentId: head } : {}),
         ...approvalColumns(q.approval),
         ...goalColumns(q.goal),
       })
@@ -911,7 +1015,7 @@ export async function ask(ctx: Live, agentId: string, taskId: string, q: Ask): P
     const wait = await bindRequest(tx, task, request!, { agentId }, q.plan);
     if (q.goal) await alertGoal(tx, task, request!, wait);
     await q.onCreated?.(tx, request!);
-    wakes = await explaining(tx, task, agentId, request!.id);
+    wakes = head ? [{ agentId: head, taskId, why: 'explain', text: request!.id }] : await explaining(tx, task, agentId, request!.id);
     await keepWakes(tx, task.companyId, wakes);
     if (!pictures.length) return;
     const shown = await tx
@@ -1084,6 +1188,13 @@ async function mayAnswer(tx: Tx, actor: Actor, found: Request, task: Task, on?: 
   return personId;
 }
 
+async function lockAnswer(tx: Tx, actor: Actor, found: Request, task: Task, on?: Delegation) {
+  const [current] = await tx.select(only(tasks, 'status')).from(tasks).where(eq(tasks.id, task.id)).for('update');
+  const answeredBy = await mayAnswer(tx, actor, found, task, on);
+  if (current && CLOSED.includes(current.status) && found.kind !== 'approval') throw refuse(409, 'request_closed', 'The task is closed.');
+  return { current, answeredBy };
+}
+
 /* What the request and its log keep of the orchestrator's answer for a person: which turn, on whose words. */
 function auditOf(on: Delegation | undefined) {
   if (!on) return { audit: {}, forWhom: {} };
@@ -1105,12 +1216,12 @@ const approveOrDecline = (r: Pick<Request, 'commit'>) => (r.commit ? 'Approve or
 /* What the note on an answer says it let through: only an approval has one. */
 const answeredWork = (r: Pick<Request, 'kind' | 'commit' | 'approvalChannel' | 'approvalKind'>) => (r.kind === 'approval' ? approvedWhat(r) : r.commit);
 /* The test run that proves an approved commit, as the release rests on that commit. */
-const proofWords = async (db: Db, task: Task, found: Request, a: Answer) => (a.approve && found.commit ? ` ${proofLine(await commitProof(db, task, found.commit))}` : '');
+const proofWords = async (ctx: Said, task: Task, found: Request, a: Answer) => (a.approve && found.commit ? ` ${await proofSaid(ctx, task, found.commit)}` : '');
 
 /* An answer in words, for the one who asked and the log. */
-async function answerWords(db: Db, task: Task, found: Request, a: Answer, text: string, option: RequestOption | undefined): Promise<string> {
+async function answerWords(ctx: Said, task: Task, found: Request, a: Answer, text: string, option: RequestOption | undefined): Promise<string> {
   const more = text ? ` ${text}` : '';
-  if (found.kind === 'approval') return `${a.approve ? 'Approved' : 'Declined'} ${approvedWhat(found)}.${await proofWords(db, task, found, a)}${more}`;
+  if (found.kind === 'approval') return `${a.approve ? 'Approved' : 'Declined'} ${approvedWhat(found)}.${await proofWords(ctx, task, found, a)}${more}`;
   return option ? `Picked ${a.pick! + 1}: ${option.label}.${more}` : text || 'Try again.';
 }
 
@@ -1169,18 +1280,17 @@ export async function answer(ctx: Live, actor: Actor, requestId: string, a: Answ
     status = 'answered';
   }
   const task = await loadTask(ctx.db, found.taskId);
-  const said = await answerWords(ctx.db, task, found, a, text, option);
+  const said = await answerWords(ctx, task, found, a, text, option);
   let wakes: Wake[] = [];
   const row = await ctx.db.transaction(async tx => {
     /* The task first and then its request, in the order a cancel takes them, so the two never wait on each other. As the task
        is now, not as it was read before: one closed meanwhile stays closed. */
-    const [current] = await tx.select(only(tasks, 'status')).from(tasks).where(eq(tasks.id, task.id)).for('update');
-    const answeredBy = await mayAnswer(tx, actor, found, task, on);
+    const { current, answeredBy } = await lockAnswer(tx, actor, found, task, on);
     const { audit, forWhom } = auditOf(on);
     const [request] = await tx
       .update(requests)
       .set({ status, answer: text || null, picked: option ? a.pick! : null, answeredBy, ...audit, ...(orchestrator ? { answeredByAgentId: orchestrator } : {}), ...recordedAudit(recorded), answeredByAssistantId: assistant ?? null, answeredAt: new Date() })
-      .where(and(eq(requests.id, requestId), eq(requests.status, 'open')))
+      .where(and(eq(requests.id, requestId), eq(requests.status, 'open'), sql`${requests.recipientPersonId} IS NOT DISTINCT FROM ${found.recipientPersonId}::uuid`))
       .returning();
     if (!request) throw refuse(409, 'request_closed', 'This request is answered already.');
     await endRequest(tx, request, status, answerer(answeredBy, actor));
@@ -1222,7 +1332,7 @@ const openForPeople = (db: Live['db'], agentId: string) =>
     .select({ id: requests.id, companyId: requests.companyId, kind: requests.kind, decisionTopic: requests.decisionTopic, recipientPersonId: requests.recipientPersonId, departmentId: tasks.departmentId, productId: tasks.productId, text: requests.text, taskId: tasks.id, number: tasks.number, createdAt: requests.createdAt })
     .from(requests)
     .innerJoin(tasks, eq(tasks.id, requests.taskId))
-    .where(and(eq(requests.agentId, agentId), eq(requests.status, 'open'), inArray(requests.kind, ['question', 'stuck']), or(ne(requests.kind, 'stuck'), eq(requests.audience, 'human'))))
+    .where(and(eq(requests.agentId, agentId), eq(requests.status, 'open'), notInArray(tasks.status, [...CLOSED]), inArray(requests.kind, ['question', 'stuck']), or(eq(requests.audience, 'human'), and(ne(requests.kind, 'stuck'), isNull(requests.triageAgentId)))))
     .orderBy(asc(requests.createdAt));
 type OpenForPeople = Awaited<ReturnType<typeof openForPeople>>[number];
 
@@ -1240,7 +1350,7 @@ async function personTaking(db: Live['db'], personId: string) {
    person may take, or the one the words point at, by the task given with them, a #number, a link or a quoted line of the
    question. Otherwise none closes: the words reach the agent as its message, and the agent says which they answer with
    record_answer. A commit to approve and a choice wait for their own answer. The task's own turn still follows. */
-export async function answerDirectly(ctx: Live, personId: string, agentId: string, text: string, { assistant, task }: { assistant?: string; task?: number | string } = {}): Promise<Wake[]> {
+export async function answerDirectly(ctx: Live, personId: string, agentId: string, text: string, { assistant, task, reply }: { assistant?: string; task?: number | string; reply?: string } = {}): Promise<Wake[]> {
   const said = text.trim();
   if (!said) return [];
   const taking = await personTaking(ctx.db, personId);
@@ -1248,7 +1358,7 @@ export async function answerDirectly(ctx: Live, personId: string, agentId: strin
   /* Only what this person may take: someone else's question stays open. */
   const theirs = (await openForPeople(ctx.db, agentId)).filter(r => takes({ ...taking.person, assistant }, taking.access, r));
   const wakes: Wake[] = [];
-  for (const r of clearlyAnswered(theirs, said, task)) {
+  for (const r of clearlyAnswered(theirs, said, task, reply)) {
     try {
       /* The window already delivered these words; its complete mirror must not introduce a later file-quota failure. */
       wakes.push(...(await answer(ctx, { personId }, r.id, { answer: said }, undefined, { inlineText: true, assistant })).wakes);
@@ -1286,7 +1396,7 @@ const sameMessage = (m: Words): string => JSON.stringify([m.personId, assistantO
 /* The one message holding these words that a person who may take the request wrote to the agent since it was asked: of a
    message and its copies, the first. */
 async function citedMessage(db: Live['db'], agentId: string, r: OpenForPeople, quote: string): Promise<Words> {
-  const holding = (await wordsOfPeople(db, agentId, r.createdAt)).filter(m => holds(textOf(m.data), quote));
+  const holding = (await wordsOfPeople(db, agentId, r.createdAt)).filter(m => canCiteFor(m.data, r) && holds(textOf(m.data), quote));
   if (!holding.length) throw refuse(400, 'task_invalid', 'No person wrote these words to you since you asked this. Quote their message exactly as they wrote it.');
   const theirs: Words[] = [];
   for (const m of holding) if (await writerTakes(db, r, m)) theirs.push(m);

@@ -62,12 +62,15 @@ export type Config = {
   /* Hosts on the internal network, by name or address, that the server may ask for a compatible API's models: the
      server's operator allows each one. Every other internal address stays out of reach. */
   apiInternalHosts: string[];
+  mcpInternalOrigins: string[];
   /* The keeper container's host name: only requests from it may say they came in over https. */
   tunnelHost?: string;
   /* Set by compose when a keeper sits in front: the app then takes its mode from the keeper's word. */
   keeper: boolean;
   /* How much all the files on the company's tasks may take together. */
   taskFilesBytes: number;
+  /* Whether TASK_FILES_MB was set: then it bounds what the company's machines hold of its files too. */
+  taskFilesSet: boolean;
   /* Where the bundles of products' test harnesses lie, and how much they may take. No folder: each machine builds its own. */
   harnessDir?: string;
   harnessBytes: number;
@@ -140,6 +143,7 @@ const Env = z.object({
   TRANSCRIBE_URL: webAddress('TRANSCRIBE_URL must be an http:// or https:// address, like https://api.openai.com/v1/audio/transcriptions.'),
   TRANSCRIBE_KEY: z.preprocess(unset, z.string().min(1).optional()),
   TRANSCRIBE_MODEL: z.preprocess(unset, z.string().min(1).max(100).optional()),
+  MCP_INTERNAL_ORIGINS: z.string().optional(),
   API_INTERNAL_HOSTS: z.preprocess(
     unset,
     z.string().regex(/^\s*[A-Za-z0-9.:-]{1,253}\s*(,\s*[A-Za-z0-9.:-]{1,253}\s*)*$/, 'API_INTERNAL_HOSTS must be host names or addresses, separated by commas, like localhost,10.0.0.7.').optional(),
@@ -232,13 +236,14 @@ function placesOf(env: NodeJS.ProcessEnv): Pick<Config, 'webDist' | 'installScri
 }
 
 /* Intervals and limits, with their defaults. */
-function limitsOf(set: z.infer<typeof Env>): Pick<Config, 'port' | 'nodePingMs' | 'streamPingMs' | 'runsPerHost' | 'taskFilesBytes' | 'nodeLeaderHoldMs' | 'nodeUpdateWaitMs' | 'signinConnectMs' | 'signinSlowMs'> {
+function limitsOf(set: z.infer<typeof Env>): Pick<Config, 'port' | 'nodePingMs' | 'streamPingMs' | 'runsPerHost' | 'taskFilesBytes' | 'taskFilesSet' | 'nodeLeaderHoldMs' | 'nodeUpdateWaitMs' | 'signinConnectMs' | 'signinSlowMs'> {
   return {
     port: set.PORT ?? 8080,
     nodePingMs: set.NODE_PING_MS ?? 20000,
     streamPingMs: set.STREAM_PING_MS ?? 25000,
     runsPerHost: set.MAX_RUNS_PER_HOST,
     taskFilesBytes: (set.TASK_FILES_MB ?? 2048) * 1024 * 1024,
+    taskFilesSet: set.TASK_FILES_MB !== undefined,
     nodeLeaderHoldMs: set.NODE_LEADER_HOLD_MS,
     nodeUpdateWaitMs: set.NODE_UPDATE_WAIT_MS,
     signinConnectMs: set.SIGNIN_CONNECT_MS,
@@ -266,6 +271,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     ...(set.TRANSCRIBE_URL ? { transcribeUrl: set.TRANSCRIBE_URL } : {}),
     ...(set.TRANSCRIBE_KEY ? { transcribeKey: set.TRANSCRIBE_KEY } : {}),
     transcribeModel: set.TRANSCRIBE_MODEL ?? 'whisper-1',
+    mcpInternalOrigins: (set.MCP_INTERNAL_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean),
     apiInternalHosts: (set.API_INTERNAL_HOSTS ?? '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean),
     tunnelHost: set.TUNNEL_HOST,
     keeper: set.HORNHOOF_KEEPER === 'on',

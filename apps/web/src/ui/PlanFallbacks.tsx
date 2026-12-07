@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useLanguage, useT } from '../i18n';
 import type { AgentCardView, PlanFallback, SubView } from '../types';
-import { FallbackIcon } from './icons';
+import { Block } from './CardBlocks';
+import { FallbackIcon, ProviderMark } from './icons';
 import { servingLabel } from './StaffCard';
+import { formatTagOf } from '@hornhoof/protocol';
 
 const planLabel = (s: SubView) => servingLabel({ kind: s.kind, label: s.label, provider: s.provider, owner: s.owner.name });
 
@@ -37,15 +39,10 @@ function focusAfter(root: HTMLElement, intent: Intent, add: HTMLElement | null):
   return wanted && !wanted.disabled ? wanted : (other ?? null);
 }
 
-/* The band of a plan's fallback plans in their order, each with its model, for whoever may change the plan to order, add
-   and remove; none named means any plan of the company with room. */
-export function PlanFallbacks({ sub, plans, editable, onChange }: { sub: SubView; plans: SubView[]; editable: boolean; onChange: Change }) {
+/* After a saved change of the list the focus goes where the change leaves it, and a move is said to a screen reader.
+   intent: the change to be saved, set before it is sent. */
+function useAfterChange(list: PlanFallback[], plans: SubView[], root: RefObject<HTMLDivElement | null>, add: RefObject<HTMLButtonElement | null>) {
   const t = useT();
-  const heading = useId();
-  const list = sub.fallbacks ?? [];
-  const named = namedIn(list, plans);
-  const root = useRef<HTMLElement>(null);
-  const add = useRef<HTMLButtonElement>(null);
   const intent = useRef<Intent | null>(null);
   const [said, setSaid] = useState('');
   const order = list.map(f => f.subscription).join(' ');
@@ -60,39 +57,73 @@ export function PlanFallbacks({ sub, plans, editable, onChange }: { sub: SubView
     if (plan && at >= 0) setSaid(t.subs.fallbackMoved(planLabel(plan), at + 1));
     /* The list's order is what a saved change shows; the rest is read as it stands then. */
   }, [order]);
+  return { intent, said };
+}
+
+/* The named fallbacks in their order; nothing while none is named. */
+function FallbackList({ named, ...item }: { named: ReturnType<typeof namedIn> } & Pick<Item, 'list' | 'editable' | 'onChange'>) {
+  if (!named.length) return null;
+  return (
+    <ol className="fallback-list">
+      {named.map(({ fallback, plan }, i) => <FallbackItem key={plan.id} {...item} fallback={fallback} plan={plan} place={i + 1} first={i === 0} last={i === named.length - 1} />)}
+    </ol>
+  );
+}
+
+/* The block of a plan's fallback plans in their order, each with its model, for whoever may change the plan to order,
+   add and remove; none named means any plan of the company with room. */
+export function PlanFallbacks({ sub, plans, editable, onChange }: { sub: SubView; plans: SubView[]; editable: boolean; onChange: Change }) {
+  const t = useT();
+  const list = sub.fallbacks ?? [];
+  const named = namedIn(list, plans);
+  const root = useRef<HTMLDivElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const { intent, said } = useAfterChange(list, plans, root, add);
+  const [adding, setAdding] = useState(false);
+  const choices = useId();
+  const free = plans.filter(p => p.id !== sub.id && !list.some(f => f.subscription === p.id));
+  const offers = editable && free.length > 0;
   const change = (next: PlanFallback[], what: Intent | null) => {
     intent.current = what;
     return onChange(next);
   };
+  const close = closer(adding, () => setAdding(false), add);
+  const label = t.subs.fallbackAddLabel(planLabel(sub));
+  const button = offers ? (
+    <button ref={add} className="act" type="button" aria-label={label} aria-expanded={adding} aria-controls={choices} onClick={() => setAdding(!adding)} onKeyDown={close}>
+      <FallbackIcon name="add" />{t.subs.fallbackAdd}
+    </button>
+  ) : undefined;
+  const take = (plan: SubView) => {
+    setAdding(false);
+    add.current?.focus();
+    change([...list, { subscription: plan.id, model: null }], null);
+  };
   return (
-    <section className="plan-fallbacks" aria-labelledby={heading} ref={root}>
-      <h4 id={heading}>{t.subs.fallbacks}</h4>
-      {named.length ? (
-        <>
-          <p className="part-note" dir="auto">{t.subs.fallbacksHint}</p>
-          <ol className="fallback-list">
-            {named.map(({ fallback, plan }, i) => (
-              <FallbackItem key={plan.id} fallback={fallback} plan={plan} list={list} place={i + 1} first={i === 0} last={i === named.length - 1} editable={editable} onChange={change} />
-            ))}
-          </ol>
-        </>
-      ) : (
-        <p className="part-note" dir="auto">{t.subs.fallbacksAny}</p>
-      )}
-      {editable && <AddFallback sub={sub} plans={plans} list={list} onChange={change} button={add} />}
-      <p className="sr" role="status">{said}</p>
-    </section>
+    <Block title={t.subs.fallbacks} actions={button}>
+      <div className="plan-fallbacks" ref={root}>
+        <p className="cb-note cb-row" dir="auto">{named.length ? t.subs.fallbacksHint : t.subs.fallbacksAny}</p>
+        <FallbackList named={named} list={list} editable={editable} onChange={change} />
+        {offers && adding && (
+          <ul id={choices} className="choice-list" aria-label={label} onKeyDown={close}>
+            {free.map(p => <li key={p.id}><button className="act" type="button" onClick={() => take(p)}><bdi dir="auto">{planLabel(p)}</bdi></button></li>)}
+          </ul>
+        )}
+        <p className="sr" role="status">{said}</p>
+      </div>
+    </Block>
   );
 }
 
 type Item = { fallback: PlanFallback; plan: SubView; list: PlanFallback[]; place: number; first: boolean; last: boolean; editable: boolean; onChange: (next: PlanFallback[], what: Intent | null) => unknown };
 
+/* A fallback plan as a row: its place, mark and name in the column of names, then its model and what moves it. */
 function FallbackItem(item: Item) {
+  const { plan } = item;
   return (
-    <li className="entry" data-plan={item.plan.id}>
-      <span className="fallback-position" aria-hidden="true">{item.place}</span>
-      <p className="fallback-name"><bdi dir="auto">{planLabel(item.plan)}</bdi></p>
-      {item.editable ? <FallbackControls {...item} /> : <FallbackModel fallback={item.fallback} plan={item.plan} />}
+    <li className="entry" data-plan={plan.id}>
+      <p className="fallback-who"><span className="fallback-position" aria-hidden="true">{item.place}</span><ProviderMark provider={plan.provider} protocol={plan.api?.protocol} /><bdi className="fallback-name" dir="auto">{planLabel(plan)}</bdi></p>
+      {item.editable ? <FallbackControls {...item} /> : <FallbackModel fallback={item.fallback} plan={plan} />}
     </li>
   );
 }
@@ -109,10 +140,10 @@ function FallbackControls({ fallback, plan, list, first, last, onChange }: Item)
   return (
     <div className="fallback-model field">
       <ModelField fallback={fallback} plan={plan} name={name} pick={pick} />
-      <div className="fallback-moves entry-actions">
+      <div className="fallback-moves">
         <button className="act" type="button" data-move="up" aria-label={up} title={up} disabled={first} onClick={() => onChange(moved(list, at, at - 1), { kind: 'move', plan: plan.id, move: 'up' })}><FallbackIcon name="up" /></button>
         <button className="act" type="button" data-move="down" aria-label={down} title={down} disabled={last} onClick={() => onChange(moved(list, at, at + 1), { kind: 'move', plan: plan.id, move: 'down' })}><FallbackIcon name="down" /></button>
-        <button className="act danger" type="button" aria-label={away} title={away} onClick={() => onChange(list.filter(f => f !== fallback), { kind: 'remove', at })}><FallbackIcon name="remove" /></button>
+        <button className="act danger" type="button" aria-label={away} onClick={() => onChange(list.filter(f => f !== fallback), { kind: 'remove', at })}>{t.subs.remove}</button>
       </div>
     </div>
   );
@@ -134,18 +165,13 @@ function ModelField({ fallback, plan, name, pick }: { fallback: PlanFallback; pl
   const chosen = options.find(o => o.id === value)?.name ?? value;
   const label = t.subs.fallbackModelLabel(name);
   const long = options.some(o => o.name.length > LONG_MODEL);
-  return (
-    <>
-      <label htmlFor={id}>{t.subs.fallbackModelField}</label>
-      {long ? <ModelList id={id} label={label} options={options} value={value} chosen={chosen} pick={pick} /> : (
-        <span className="select-wrap model-select">
-          <select id={id} className="sel" aria-label={label} value={value} onChange={e => pick(e.target.value)}>
-            {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-          <span className="model-value" aria-hidden="true"><bdi dir="auto">{chosen}</bdi></span>
-        </span>
-      )}
-    </>
+  return long ? <ModelList id={id} label={label} options={options} value={value} chosen={chosen} pick={pick} /> : (
+    <span className="select-wrap model-select">
+      <select id={id} className="sel" aria-label={label} value={value} onChange={e => pick(e.target.value)}>
+        {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+      <span className="model-value" aria-hidden="true"><bdi dir="auto">{chosen}</bdi></span>
+    </span>
   );
 }
 
@@ -197,39 +223,12 @@ function FallbackModel({ fallback, plan }: { fallback: PlanFallback; plan: SubVi
   return <p className="fallback-model part-note"><bdi dir="auto">{known?.name ?? fallback.model}</bdi></p>;
 }
 
-/* Another plan of the company to add after the ones named, from a list of their whole names that opens under Add. */
-function AddFallback({ sub, plans, list, onChange, button }: { sub: SubView; plans: SubView[]; list: PlanFallback[]; onChange: Item['onChange']; button: RefObject<HTMLButtonElement | null> }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const choices = useId();
-  const free = plans.filter(p => p.id !== sub.id && !list.some(f => f.subscription === p.id));
-  if (!free.length) return null;
-  const label = t.subs.fallbackAddLabel(planLabel(sub));
-  const add = (plan: SubView) => {
-    setOpen(false);
-    button.current?.focus();
-    onChange([...list, { subscription: plan.id, model: null }], null);
-  };
-  return (
-    <div className="fallback-add" onKeyDown={closer(open, () => setOpen(false), button)}>
-      <button ref={button} className="btn ghost" type="button" aria-label={label} aria-expanded={open} aria-controls={choices} onClick={() => setOpen(!open)}>
-        <FallbackIcon name="add" />{t.subs.fallbackAdd}
-      </button>
-      {open && (
-        <ul id={choices} className="choice-list" aria-label={label}>
-          {free.map(p => <li key={p.id}><button className="act" type="button" onClick={() => add(p)}><bdi dir="auto">{planLabel(p)}</bdi></button></li>)}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 /* The line on an employee's card while Hornhoof keeps it on a fallback plan: which one, until when its own plan's limit
    holds, and the plan it goes back to. */
 export function FallbackLine({ card }: { card: Pick<AgentCardView, 'fallback' | 'subscription'> }) {
   const t = useT();
   const { language } = useLanguage();
   if (!card.fallback || !card.subscription) return null;
-  const until = card.fallback.until ? new Date(card.fallback.until).toLocaleString(language === 'ru' ? 'ru-RU' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }) : null;
+  const until = card.fallback.until ? new Date(card.fallback.until).toLocaleString(formatTagOf(language), { dateStyle: 'short', timeStyle: 'short' }) : null;
   return <p className="warn-line" role="status">{t.agent.onFallback(planLabel(card.subscription), planLabel(card.fallback.home), until)}</p>;
 }

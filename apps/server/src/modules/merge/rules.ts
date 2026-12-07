@@ -1,4 +1,5 @@
 import { SECRET } from '../../db/agent-sql.js';
+import { storedLayoutProblem } from '../world/stored-layout.js';
 
 /* Whose a conflict is. The first five are the CEO's: people, what they reach, the plans and the machines the company
    runs on, and protected, the records only a person's guarded route or one of Hornhoof's own gateways writes (what
@@ -24,6 +25,8 @@ export type TableRule = {
   afterRestore?: 'skip';
   /* Columns never taken from the source. */
   hereOnly?: readonly string[];
+  /* Why a row is not one the app would save, or null: a row the app refuses is never written by a merge either. */
+  check?: (row: Readonly<Record<string, unknown>>) => string | null;
 };
 
 const rows = (topic: Topic, more: Omit<TableRule, 'kind' | 'topic'> = {}): TableRule => ({ kind: 'rows', topic, ...more });
@@ -44,6 +47,9 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   pending_wakes: skip('work'),
   sign_in_attempts: skip('people'),
   link_tls: skip('access'),
+  /* Keep the leader's current remote grants. Replaying an old side must not
+     re-enable a disconnected endpoint or merge fields of two sealed grants. */
+  company_mcp_servers: skip('access'),
   wait_notices: skip('work'),
   harness_builds: skip('machines'),
   harness_products: skip('machines'),
@@ -52,6 +58,9 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   ...each(['program_instances', 'program_deliveries', 'program_operator_cases', 'program_operator_signals'], skip('work')),
   /* An answer a bot still owed when its database was set aside is not sent later, out of its time. */
   telegram_replies: skip('work'),
+  /* Peer and uploaded databases do not own the leader's bot queue. A kept restore reconciles it with the polling
+     position in its own step, so old input cannot be copied as ordinary rows. */
+  telegram_incoming: skip('work'),
   /* The leader keeps its own last observation of each chat's language. */
   telegram_chat_languages: skip('work'),
   /* What an assistant was told, and what is still being collected for it, is the feed of the database that leads: its
@@ -73,6 +82,8 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   autonomous_releases: { kind: 'add', topic: 'protected', task: 'task_id', hereOnly: ['verdict_event_id'] },
   /* The record of a turn's release stands for the approval of its commit, by a person or by the autonomous release log. */
   turn_releases: { kind: 'add', topic: 'protected', task: 'task_id' },
+  /* The release workflow the server started on a commit, once for each commit: one the leader lacks is added, so a commit is never started twice. */
+  ci_dispatches: { kind: 'add', topic: 'work', task: 'task_id' },
 
   agent_events: { kind: 'log', topic: 'work', match: 'id', sequence: 'seq' },
   task_events: { kind: 'log', topic: 'work', match: 'uuid', sequence: 'id', task: 'task_id' },
@@ -112,6 +123,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 
   machines: rows('machines', { hereOnly: ['computer_closed'] }),
   computer_runs: rows('machines'),
+  machine_departments: rows('machines'),
 
   ...each(['requests', 'task_waits'], rows('protected', { task: 'task_id' })),
   ...each(['request_internal', 'proposals', 'approval_policies', 'wait_policies'], rows('protected')),
@@ -119,14 +131,14 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   ...each(['companies', 'departments', 'teams', 'agents', 'improvements', 'improvement_submissions', 'test_parts', 'backlog_items', 'briefings', 'map_layouts'], rows('work')),
   /* The company's city and the CEO's orders to move its buildings: its world, kept apart from its work tables, compared
      row by row like a person's map, and two that differ are the orchestrator's to settle. */
-  world_layouts: rows('work'),
+  world_layouts: rows('work', { check: storedLayoutProblem }),
   /* The cards of Hornhoof's own feedback inbox and who sent each: a card only the source holds whose number or finding the
      leader gave another card stays out. */
   ...each(['feedback_inbox', 'feedback_signals', 'feedback_submissions'], rows('work')),
   tasks: rows('work', { number: ['company_id'], task: 'id' }),
   goals: rows('work', { number: ['company_id'] }),
   ...each(['pipelines', 'pipeline_stages'], rows('work')),
-  turns: rows('work', { number: ['company_id'], task: 'task_id' }),
+  turns: rows('work', { number: ['company_id', 'department_id'], task: 'task_id' }),
   test_runs: rows('work', { number: ['company_id'], task: 'task_id' }),
   notebook_notes: rows('work', { number: ['company_id', 'department_id'] }),
   ...each(['jobs', 'attachments', 'task_routes', 'one_shot_calls'], rows('work', { task: 'task_id' })),
@@ -156,7 +168,8 @@ export const BOOKKEEPING: Readonly<Record<string, readonly string[]>> = {
   machines: [
     'server_order', 'server_why', 'web_port', 'peer_port', 'commit', 'uptime_s', 'fsync_p99_ms', 'disk_free', 'report_at', 'addresses', 'path', 'direct_fails', 'renew_at',
     'update_commit', 'update_state', 'go_commit', 'go_at', 'failed_commit', 'failed_at', 'owner_pin', 'held_backups',
-    'memory', 'cores', 'copy_state', 'copy_progress', 'copy_error', 'copy_at', 'copy_name', 'copy_old', 'copy_old_led', 'data_left_at', 'upload_state', 'link_rtt_ms', 'link_mbps', 'internet_rtt_ms', 'internet_mbps',
+    'memory', 'cores', 'copy_state', 'copy_progress', 'copy_error', 'copy_at', 'copy_name', 'copy_schema_since', 'copy_schema_attempt', 'copy_old', 'copy_old_led', 'data_left_at', 'upload_state', 'link_rtt_ms', 'link_mbps', 'internet_rtt_ms', 'internet_mbps',
+    'file_store_used_bytes', 'files_disk_free', 'files_disk_total',
   ],
 };
 

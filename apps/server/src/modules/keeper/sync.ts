@@ -1,12 +1,16 @@
+import { replicatedBoundary } from './replica-proof.js';
+import type { ReplicationProof } from './beats.js';
 import type { Route, SyncFailure, SyncPost, SyncRecord, SyncResult } from '../link/relay.js';
 import { moveTarget } from '../copies/move.js';
+import { weakForCommits } from '../copies/path.js';
 import type { Sql } from './lease-store.js';
 import { reasonOf } from './machine-keys.js';
-import { dropReason, lsnAtLeast, nextSyncStep, PACE_MS, SAMPLE_EVERY_MS, SILENT_REPLY_MS, SLOW_FOR_MS, SLOW_WAIT_MS, type CopySample, type DropReason, type Flag, type SyncAction, type SyncMemory, type SyncSample } from './sync-step.js';
+import { lsnAtLeast, nextSyncStep, PACE_MS, SAMPLE_EVERY_MS, SILENT_REPLY_MS, SLOW_FOR_MS, SLOW_WAIT_MS, whyDrop, type CopySample, type DropReason, type Flag, type SyncAction, type SyncMemory, type SyncSample } from './sync-step.js';
 
 /* How often the relay is asked who holds the company's route, while a copy exists or something of one is left. */
 const ROUTE_EVERY_MS = 5_000;
 const PULSE_EVERY_MS = 1_000;
+const PROOF_FRESH_MS = 5 * PULSE_EVERY_MS;
 /* How often the request to move the server is read. */
 const TARGET_EVERY_MS = 1_000;
 const BYTES_OVER_MS = 5_000;
@@ -17,7 +21,7 @@ const BYTES_OVER_MS = 5_000;
    copy. Each of set, clear and checkpoint ends only once Postgres has done it. pulse: the row every copy reads the
    leader's clock from. moveTarget: the network id of the machine the server is asked to move to, or none. */
 export type SyncCatalog = {
-  machines(): Promise<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean }[]>;
+  machines(): Promise<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean; linkMbps?: number | null; linkRttMs?: number | null }[]>;
   replication(): Promise<{ name: string; confirmed: string | null; pid: number | null; replyTime: string | null; syncState: string | null }[]>;
   setting(): Promise<string | null>;
   position(): Promise<string>;
@@ -25,7 +29,7 @@ export type SyncCatalog = {
   set(name: string): Promise<void>;
   clear(): Promise<void>;
   checkpoint(): Promise<void>;
-  pulse(): Promise<void>;
+  pulse(): Promise<string | void>;
   moveTarget(): Promise<string | null>;
 };
 
@@ -45,8 +49,8 @@ export function pgCatalog(sql: Sql, slow: Sql, machineId: string): SyncCatalog {
     machines: async () => {
       knowsCopies ||= (await one<{ there: boolean }>(sql, HAS_COPIES))?.there === true;
       if (!knowsCopies) return [];
-      const { rows } = await sql.query<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean }>(
-        `SELECT id::text AS machine, network_id AS "networkId", server_order AS number, copy_name AS "copyName", copy_state IS NOT DISTINCT FROM 'ready' AS ready
+      const { rows } = await sql.query<{ machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean; linkMbps: number | null; linkRttMs: number | null }>(
+        `SELECT id::text AS machine, network_id AS "networkId", server_order AS number, copy_name AS "copyName", copy_state IS NOT DISTINCT FROM 'ready' AS ready, link_mbps AS "linkMbps", link_rtt_ms AS "linkRttMs"
            FROM public.machines WHERE role = 'data' AND revoked_at IS NULL AND network_id IS NOT NULL AND network_id <> $1 ORDER BY server_order NULLS LAST, id`,
         [machineId],
       );
@@ -75,7 +79,7 @@ export function pgCatalog(sql: Sql, slow: Sql, machineId: string): SyncCatalog {
       await slow.query('SELECT pg_reload_conf()');
     },
     checkpoint: async () => void (await slow.query('CHECKPOINT')),
-    pulse: async () => void (await sql.query('INSERT INTO net.pulse (at) VALUES (clock_timestamp()) ON CONFLICT (id) DO UPDATE SET at = excluded.at')),
+    pulse: () => replicatedBoundary(sql),
     moveTarget: async () => {
       knowsMoves ||= (await one<{ there: boolean }>(sql, HAS_MOVES))?.there === true;
       return knowsMoves ? moveTarget(sql) : null;
@@ -113,6 +117,8 @@ export class SyncController {
   private stored: SyncRecord | null = null;
   private route: { client: string; generation: number } | null = null;
   private made: number | null = null;
+  /* The start of the relay that answered then. */
+  private madeUnder: number | null = null;
   private routeAt = -Infinity;
   private timer: NodeJS.Timeout | null = null;
   private working: Promise<void> | null = null;
@@ -123,6 +129,7 @@ export class SyncController {
   private positions: { at: number; lsn: string }[] = [];
   private bytes: { at: number; machine: string; bytes: number }[] = [];
   private slowSince: number | null = null;
+  private checkpoint: (ReplicationProof & { copy: string; at: number }) | null = null;
   private pulsedAt = -Infinity;
   private target: string | null = null;
   private targetAt = -Infinity;
@@ -172,6 +179,13 @@ export class SyncController {
     return this.last.copies;
   }
 
+  /* Only a recent committed pulse under this registration and sync record can vouch for a copy. */
+  replicationProof(copy: string | null): ReplicationProof | undefined {
+    const p = this.checkpoint, record = this.stored;
+    if (!p || !copy || p.copy !== copy || record?.state !== 'on' || record.copy !== copy || record.epoch !== p.epoch || record.generation !== p.generation || this.now() - p.at > PROOF_FRESH_MS) return undefined;
+    return { lsn: p.lsn, epoch: p.epoch, generation: p.generation };
+  }
+
   /* The network id of the machine whose copy commits wait for, as the last look found the setting. */
   named(): string | null {
     return this.last.named;
@@ -206,6 +220,11 @@ export class SyncController {
     return this.made;
   }
 
+  /* That registration with the start of the relay that answered it; none until it saw its client hold the route. */
+  lastRegistration(): { generation: number; relayStarted: number } | null {
+    return this.made === null || this.madeUnder === null ? null : { generation: this.made, relayStarted: this.madeUnder };
+  }
+
   /* One look at a time. A look that fails changes nothing, the flag included, and is said once an outage. */
   look(): Promise<void> {
     if (this.stopped) return Promise.resolve();
@@ -229,15 +248,18 @@ export class SyncController {
     await this.act(step.action);
     if (sample.listed > 0 && this.opts.leads() && sample.now - this.pulsedAt >= PULSE_EVERY_MS) {
       this.pulsedAt = sample.now;
-      await this.opts.catalog.pulse();
+      const lsn = await this.opts.catalog.pulse();
+      const record = this.stored;
+      this.checkpoint = lsn && record?.state === 'on' && record.copy && record.copy === this.last.named
+        ? { lsn, epoch: record.epoch, generation: record.generation, copy: record.copy, at: sample.now } : null;
     }
   }
 
-  /* Resets pace tracking when a silent or slow named copy is dropped so PACE_FOR_MS is required again, and logs the
-     drop reason once without addresses or keys. */
+  /* Resets pace tracking when a named copy is dropped so PACE_FOR_MS is required again, and logs the drop reason once
+     without addresses or keys. */
   private noteDrop(sample: SyncSample, action: SyncAction): void {
     const named = sample.setting === null ? null : (sample.others.find(copy => copy.name === sample.setting) ?? null);
-    const reason = named ? dropReason(named, sample) : null;
+    const reason = named ? whyDrop(named, sample) : null;
     if (named && reason) {
       this.paceSince.delete(named.name);
       if (!sameDrop(this.dropped, named.name, reason)) {
@@ -269,6 +291,7 @@ export class SyncController {
     this.route = route.state === 'held' && route.client === link.client ? { client: link.client, generation: route.generation } : null;
     if (!this.route) return "this keeper's own link does not hold the company's route now";
     this.made = this.route.generation;
+    this.madeUnder = route.relayStarted;
     return { ...link, generation: this.route.generation };
   }
 
@@ -304,6 +327,7 @@ export class SyncController {
         replyAgeMs,
         confirmed,
         syncState: found?.syncState ?? null,
+        weak: weakForCommits(machine),
       });
     }
     for (const name of [...this.replies.keys()]) if (!others.some(copy => copy.name === name)) this.replies.delete(name);
@@ -406,13 +430,15 @@ function sameDrop(last: { name: string; reason: DropReason } | null, name: strin
   return last !== null && last.name === name && last.reason === reason;
 }
 
+const DROPPED: Record<DropReason, string> = {
+  slow: `commits waited over ${SLOW_WAIT_MS} ms for ${SLOW_FOR_MS} ms with under 1 MiB sent`,
+  silent: `no replication reply for over ${SILENT_REPLY_MS} ms`,
+  weak: 'its path is measured too slow or too late for commits to wait on it',
+};
+
 function dropLine(name: string, reason: DropReason): string {
   const label = /^[a-z0-9_]{1,63}$/.test(name) ? name : 'the named copy';
-  const detail =
-    reason === 'slow'
-      ? `commits waited over ${SLOW_WAIT_MS} ms for ${SLOW_FOR_MS} ms with under 1 MiB sent`
-      : `no replication reply for over ${SILENT_REPLY_MS} ms`;
-  return `Stopping synchronous wait on ${label}: ${detail}.`;
+  return `Stopping synchronous wait on ${label}: ${DROPPED[reason]}.`;
 }
 
 function syncReason(failed: SyncFailure): string {

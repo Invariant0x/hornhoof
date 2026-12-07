@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { PRIVATE_COMMAND_REFUSED, PRIVATE_TURN_LOST, type ToolPrivacyPolicy } from '@hornhoof/protocol';
@@ -25,9 +26,18 @@ export async function invocationOf(req: FastifyRequest, config: Config): Promise
   return UUID.test(id) && (await fromTunnel(req, config)) ? id : null;
 }
 
+/* A direct MCP client has no front-issued invocation. Scope its retry key to the
+   job with the server's key, so it cannot claim another call's replay record. */
+export function programInvocation(secret: Buffer, jobId: string, key: unknown): string | null {
+  if (typeof key !== 'string' || !UUID.test(key.toLowerCase())) return null;
+  const id = createHmac('sha256', secret).update(`tool-program:${jobId}:${key.toLowerCase()}`).digest('hex');
+  return `${id.slice(0, 8)}-${id.slice(8, 12)}-8${id.slice(13, 16)}-a${id.slice(17, 20)}-${id.slice(20, 32)}`;
+}
+
 /* The tools that reach a node, the updater, the computer, a file, the relay or another turn. A second run of one could
    stop the next turn, send a message again or start another install, so each commits that it started before it acts. */
 export const STARTS_FIRST: ReadonlySet<string> = new Set([
+  'execute',
   'run_tests',
   'run_work',
   'check_author',
@@ -57,6 +67,10 @@ const clock = (at: Date): string => at.toISOString().slice(11, 16);
 export const PENDING = (startedAt: Date): string => `This call started at ${clock(startedAt)} UTC and its result is not in yet. Do not run it again; look at its result first.`;
 export const ALREADY_RAN = 'This call already ran, but its answer was not kept. Look at its result before you repeat it.';
 export const MAY_HAVE_RUN = 'Hornhoof could not confirm this change. The call may have run; look at its result before you repeat it.';
+export const READ_BROKE_OFF = 'The database broke off before this read finished. Nothing was changed: call it again.';
+/* The reading tools through which no call changes anything: told that their change may have run, an agent would doubt a
+   change it never asked for. */
+const ONLY_READS: ReadonlySet<string> = new Set([...READ_TOOLS].filter(name => !['api', 'database', 'execute'].includes(name)));
 export const TOO_LARGE = 'This call ran, but its answer was too large to keep. Look at its result again.';
 export const ID_TAKEN = 'This call id belongs to another job, so the call did not run. Send it again.';
 
@@ -120,7 +134,8 @@ async function passing(call: Call, err: unknown, startsFirst: boolean): Promise<
   const refused = isLeaseRefused(err);
   if (!refused && !notConfirmed(err)) throw err;
   if (startsFirst) await outsideSources(() => keep(call, say(MAY_HAVE_RUN))).catch(() => undefined);
-  return say(refused ? READ_ONLY_MESSAGE : MAY_HAVE_RUN);
+  if (refused) return say(READ_ONLY_MESSAGE);
+  return say(ONLY_READS.has(call.name) ? READ_BROKE_OFF : MAY_HAVE_RUN);
 }
 
 async function once(call: Call, run: () => Promise<Answer>): Promise<Answer> {
@@ -175,9 +190,12 @@ function privateCall(config: ToolConfig, name: string, input: unknown, protectio
   return config._meta?.sensitive === true || (config._meta?.secretExecution === true && protection?.execution(name, input) === true);
 }
 
+/* These tools also take arbitrary text that can carry a secret, including an API path or query; execute can also send it
+   to a connected outside server, or repeat a change there with no record to replay. */
+const LOST_REFUSED: ReadonlySet<string> = new Set(['database', 'api', 'execute']);
+
 function lostHandler(name: string, handler: Handler): Handler {
-  /* These tools also take arbitrary text that can carry a secret, including an API path or query. */
-  return READ_TOOLS.has(name) && name !== 'database' && name !== 'api' ? handler : async () => say(PRIVATE_TURN_LOST);
+  return READ_TOOLS.has(name) && !LOST_REFUSED.has(name) ? handler : async () => say(PRIVATE_TURN_LOST);
 }
 
 function registerProtected(register: Register, call: Omit<Call, 'name'>, name: string, config: ToolConfig, handler: Handler, protection?: ToolProtection): unknown {

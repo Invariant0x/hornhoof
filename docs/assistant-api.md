@@ -79,9 +79,9 @@ Where there is a `reason`, `message` says to the owner why, in one neutral phras
 | 404 | `request_unknown` | There is no such request in the company. |
 | 404 | `attachment_unknown` | There is no such file visible to the owner: see "GET /api/assistant/attachments/:id". In a message, a file not sent for that agent with `POST /api/assistant/files`. |
 | 400 | `file_empty` | The file sent has no bytes. |
-| 413 | `file_too_big` | The file sent is over 50 MB, and this Hornhoof keeps no bigger files: its machine has no `FILES_DIR`. |
 | 413 | `attachment_invalid` | Hornhoof has no room left for the company's files. |
-| 410 | `file_lost` | A file over 50 MB is not on the machine that serves Hornhoof now: see "Big files". |
+| 503 | `file_away` | The file is kept only on a machine of the company that is away now. Try again once it is back. |
+| 410 | `file_lost` | The file is not in the company's file store any more, and no copy of it is left: see "Where files are kept". A file over 50 MB from before 0.44.0, kept then on the disk of one machine only that is gone, answers it too. |
 | 410 | `file_link_expired` | A file's link from a `reply` is older than 7 days: see "GET /api/files/&lt;link&gt;". |
 | 409 | `orchestrator_not_ready`, `agent_not_ready` | The agent cannot answer right now, for example while it has no plan to run on, or the message has no `agentId` and the assistant has no agent of its own yet. Try again later. |
 | 409 | `request_closed` | The request is answered already. |
@@ -127,7 +127,7 @@ The agents the assistant may write to now, in the order they were hired.
 }
 ```
 
-`kind` is `orchestrator`, `head`, `worker` or `assistant`, the own agent of one of the owner's assistants. `role` and `department` are given in English and Russian, or are `null`.
+`kind` is `orchestrator`, `head`, `worker` or `assistant`, the own agent of one of the owner's assistants. `role` and `department` are given in every language the product ships (today English and Russian), always with `en`, or are `null`. Read the language you want and fall back to `en`.
 
 ### POST /api/assistant/messages
 
@@ -170,17 +170,19 @@ Content-Type: image/heic
 { "file": { "id": "3f0c9a6e-…", "name": "IMG_0042.heic" } }
 ```
 
-* A file of any size goes. One over 50 MB is a big file: see "Big files".
-* Refusals, each with words for the owner in `message`: `400 file_empty` for no bytes, `413 attachment_invalid` when Hornhoof has no room left for the company's files, `413 file_too_big` for more than 50 MB where Hornhoof keeps no big files, and for the agent the same as for a message (`404 agent_unknown`, `403 assistant_agent_refused`, `409 agent_not_ready`).
+* A file of any size goes, while the company has room for it: see "Where files are kept".
+* Refusals, each with words for the owner in `message`: `400 file_empty` for no bytes, `413 attachment_invalid` when Hornhoof has no room left for the company's files, and for the agent the same as for a message (`404 agent_unknown`, `403 assistant_agent_refused`, `409 agent_not_ready`).
 * When a file is refused, tell the owner "<file name> did not come: " and the words of `message`. When the program still sends the rest of the message, add a line to `text` naming the file that did not come and why, so the agent knows of it too.
 * Hornhoof keeps a file 30 days after it was sent, as every file of a message.
 
-### Big files
+### Where files are kept
 
-A big file lives 30 days on one machine and is lost if that machine goes. A file over 50 MB, more than the database carries, is written to the disk of the machine that took it as it comes, never whole in memory. It is in no copy of the database and no backup, and it counts in the company's room for files as any other file. Hornhoof deletes it 30 days after it came, whatever its task.
+Every file, of any size, goes into the company's file store as it comes, never whole in memory. The store keeps it sealed on every machine that keeps the company's data and on the machines picked to keep its backups, so losing one machine loses no file. The database keeps only its name, size and hash.
 
-* While Hornhoof runs on another machine, or when that machine's disk lost it, every download of it, by link too, answers `410 file_lost`.
-* A big file comes in a `reply` with `big: true`. Give the owner its `url` and say: "A big file lives 30 days on one machine and is lost if that machine goes."
+* When the machine Hornhoof runs on lacks a file, it asks the machines that hold it. If none of them answers within 30 seconds, every download of it, by link too, answers `503 file_away`. Try again once the machine is back.
+* A file kept on one machine before the store, whose machine is gone, answers `410 file_lost`.
+* A file the store does not have any more, on a server with no other machine of the company to ask, as one lost with the server's disk, answers `410 file_lost`, by link too.
+* A `reply` of an older Hornhoof may say `big: true` of a file. Nothing else differs: give the owner its `url` as for any file.
 
 ### GET /api/assistant/events?after=&lt;seq&gt;&amp;wait=&lt;seconds&gt;
 
@@ -214,7 +216,7 @@ The kinds of event and their `data`:
 | `request` | `{ request }` | A request now waits for the owner. `request` is as in `GET /api/assistant/requests`. |
 | `request_closed` | `{ requestId, status }` | The request waits for the owner no more: it was answered, here or in Hornhoof, withdrawn, or no longer the owner's. `status` is the request's status now: `open`, `answered`, `approved`, `declined`, `withdrawn` or `resolved_internal`. |
 
-`files` in a `reply` lists the files the agent attached to its answer with `hh-attach --chat`, each as `{ id, name, url }`, and `big: true` for a file over 50 MB, and `text` may then be empty. Download each with `GET /api/assistant/attachments/:id` and pass it on to the owner under its name. `url` downloads the same file for 7 days with no key and no sign-in, for the owner to open on a phone: give it to them next to the file, and in place of a file their chat does not take, such as one over the 50 MB a Telegram bot sends. When one cannot be downloaded or delivered, tell the owner plainly that it did not arrive and why, and write it to the agent with `POST /api/assistant/messages`, so both know.
+`files` in a `reply` lists the files the agent attached to its answer with `hh-attach --chat`, each as `{ id, name, url }`, and `text` may then be empty. Download each with `GET /api/assistant/attachments/:id` and pass it on to the owner under its name. `url` downloads the same file for 7 days with no key and no sign-in, for the owner to open on a phone: give it to them next to the file, and in place of a file their chat does not take, such as one over the 50 MB a Telegram bot sends. When one cannot be downloaded or delivered, tell the owner plainly that it did not arrive and why, and write it to the agent with `POST /api/assistant/messages`, so both know.
 
 `byOwnAgent` is true when the assistant's own agent sent the original message through `send_message`, and false when the assistant program sent it through HTTP or MCP. It names the sender of the original message, not the agent answering it. The value stays the same in every `reply` and the `reply_end` for that message, including after a restart or continued turn. A direct `tell_owner` reply has `byOwnAgent: true`. Events kept before contract 3 retain their earlier data; old events are not rewritten. Pending answers started before the update use false.
 
@@ -320,7 +322,7 @@ GET /api/files/eyJmIjoiM2YwYzlhNmUt….Jx0v…
 ```
 
 * Answers `200` with the file's bytes and the headers of `GET /api/assistant/attachments/:id`.
-* After the 7 days it answers `410 file_link_expired`; ask the agent for the file again. A big file not on the machine that serves Hornhoof now answers `410 file_lost`. A link changed in any way, signed for anything else, or of a file Hornhoof no longer keeps answers `404 attachment_unknown`. The words in `message` follow the phone's `Accept-Language`.
+* After the 7 days it answers `410 file_link_expired`; ask the agent for the file again. A file kept only on a machine of the company that is away now answers `503 file_away`, and a file the store does not have any more answers `410 file_lost`. A link changed in any way, signed for anything else, or of a file Hornhoof no longer keeps answers `404 attachment_unknown`. The words in `message` follow the phone's `Accept-Language`.
 * Anyone who has the link opens the file until the 7 days end: pass it only to the owner.
 
 ## MCP
@@ -329,6 +331,26 @@ A program that is an MCP client, such as OpenClaw, Hermes Agent, Claude Code or 
 
 * The address is the company's Hornhoof address and `/api/assistant/mcp`, over Streamable HTTP. Every request is a POST with the key, `Authorization: Bearer hha_…`, as every call carries it. There are no sessions, and `GET` and `DELETE` answer `405`.
 * A request without a valid key answers `401 assistant_key_invalid`, and one while the owner is switched off or gone `403 assistant_owner_inactive`, before any tool runs.
+
+The default MCP list for company agents and assistants contains two tools. `search({query})` returns up to 12 matching operations for the current role. Pass the returned `next` as `offset` for the next page. `search({name})` returns the exact input schema. `execute({name, arguments})` calls one operation. Existing calls by the original names still work. Clients that need the classic tool list can append `?catalog=legacy` to the MCP URL.
+
+For known operations, `search({names:["task","tasks","plugin.orders.lookup"]})` returns the available schemas and an `unavailable` array in one request. Keyword search ranks exact names first. Use the optional `source` filter when you know the service to avoid looking up other providers. A search program can choose methods across sources by description, input schema, output schema or program mode:
+
+```js
+search({code: `return catalog
+  .filter(t => t.source === "orders" && t.program === "read" && t.inputSchema.properties?.number)
+  .map(t => t.name).slice(0, 16);`})
+```
+
+Search code can inspect catalog metadata only. Return names for full schemas or set `result: "value"` to return a bounded JSON projection. An empty match is a valid result. Check `issues` for sources that could not be searched. Unavailable names include uninstalled operations and operations outside your grant. Choose an available alternative or ask the owner if the missing operation is essential.
+
+The signed-in owner connects Streamable HTTP MCP servers in **Settings > Integrations > MCP servers**. Enter a connection name, URL and optional bearer token, find operations, then select the agents and permitted reads or changes. Review what each operation does before marking it as a read. The connection name namespaces the operation, for example `plugin.orders.lookup`. A new remote method becomes callable after the owner grants it. Disabling a connection or removing an agent takes effect before its next call. Each external call uses only the credential for its own endpoint. Public endpoints require HTTPS. Private services require an exact origin in the server administrator's `MCP_INTERNAL_ORIGINS` setting (comma-separated, including the scheme and port); restart the app after changing that setting.
+
+Owners can also use `GET /api/company/mcp-servers`, `POST /api/company/mcp-servers/preview` with `{name,url,bearer?}`, `PUT /api/company/mcp-servers/:name` with `{url,agentIds,operations,bearer?,revision?}`, and `DELETE /api/company/mcp-servers/:name`. The operations map contains remote names and owner-approved `read` or `change` modes. Omitting a bearer on update keeps it only at the same URL. Explicit null clears it. Configuration changes are saved only after a successful discovery. Successful remote catalogs are reused for up to one minute. Failures are cached briefly, and a failing call evicts the catalog. Programs recheck the grant at each step and validate the current input schema. When a server declares an output schema, the program uses its validated structured result. An MCP refusal, invalid result or connection failure stops the chain. Inspect `structuredContent.completed`, `operation`, `reason` and `inspectBeforeRetry`. A successful schema check does not prove the factual truth of remote data.
+
+For example, an assistant can send `{"code":"return {people: call('list_agents'), pending: call('list_requests')};"}` to `execute`. Code runs in a fresh JavaScript sandbox. The synchronous `call(name, args)` returns parsed JSON or the tool's text. A program can make up to 16 calls and return a JSON value up to 64 Ki characters. The sandbox gives it no filesystem, network or credentials.
+
+The catalog marks operations available in a program as `read` or `change`. On a company turn, include `changes: true` to combine ordinary task or notebook edits. Direct clients supply a fresh `requestKey` UUID per edit program and reuse it on retry. The key also protects a retry sent as a new request through the company proxy while the job is running. Without an explicit key, the proxy supplies its own invocation ID. The server keeps the result for a transport retry of that invocation. Each operation has the same role restrictions as an individual call. Earlier changes persist if a later step fails. The error lists completed operations. Assistant keys use individual calls for changes.
 
 | Tool | Arguments | Does what this call does |
 | --- | --- | --- |
@@ -380,7 +402,7 @@ X-Hornhoof-Signature: sha256=<64 hex characters>
 
 A skill may take a file the agent makes or has, for example a report to put in the owner's calendar, or to send in the owner's chat when the agent answers no message of the program. A file the agent attaches while it answers a message of the program goes to the owner by itself, in the reply's `files`. The file goes to a skill by its id:
 
-1. In its turn, the agent puts the file in Hornhoof with `hh-attach --chat FILE` (any file; one over 50 MB is a big file), which prints the file's name and its id. Its instructions tell it to.
+1. In its turn, the agent puts the file in Hornhoof with `hh-attach --chat FILE` (any file), which prints the file's name and its id. Its instructions tell it to.
 2. The agent calls `persona_call` with that id in the skill's arguments, under the name the program's message gives for it, for example `{"name":"send_file","arguments":{"attachmentId":"3f0c9a6e-…"}}`.
 3. The program downloads the file with `GET /api/assistant/attachments/3f0c9a6e-…` and its key, takes the name from `Content-Disposition`, and answers the skill's call.
 
@@ -527,7 +549,7 @@ The `platforms` part is there only when the card has an events address. Hermes' 
 | What | Limit |
 | --- | --- |
 | Message text | 1 to 50000 characters, or none with files |
-| Files of a message | up to 10, of any size, kept 30 days; one over 50 MB on one machine only |
+| Files of a message | up to 10, of any size, kept 30 days in the company's file store on its machines |
 | A message's `freshText` | up to 200000 characters |
 | A message's body | 2 MiB |
 | Long poll wait | 0 to 50 seconds |
@@ -538,7 +560,7 @@ The `platforms` part is there only when the card has an events address. Hermes' 
 | Events address | `http` or `https`, at most 500 characters |
 | Skills address | `http` or `https`, at most 500 characters |
 | Skill call | 120 seconds to answer, at most 100 KB |
-| A file of the own agent | any size, from `hh-attach --chat`, kept 30 days; one over 50 MB on one machine only |
+| A file of the own agent | any size, from `hh-attach --chat`, kept 30 days in the company's file store on its machines |
 | A file's link in a `reply` | 7 days |
 | Key and signing secret | `hha_` and `hhs_`, each followed by 43 base64url characters |
 

@@ -2,7 +2,8 @@
    Single source of truth shared between server and web; contains zero theme-specific words. */
 
 import { z } from 'zod';
-import { currentLimits, type Limits, type ProviderId } from './index.js';
+import { LOCALE_IDS, say, type Texts } from './locales.js';
+import { currentLimits, limitState, limitsStale, type LimitGroup, type Limits, type PlanReading, type ProviderId } from './index.js';
 
 export const MAX_AGENT_LEVEL = 30;
 export const STATUE_TASKS_PER_STAGE = 100;
@@ -470,45 +471,33 @@ export function goalMonumentProgress(input: GoalMonumentInput, maxStage = 10): G
   return { progress, stage, maxStage: cap, reached: false, celebrating: false };
 }
 
-/* Computes supply building fullness (0..1) from a subscription's live remaining limit. */
+type SupplyReading = Readonly<PlanReading & { limitsUpdatedAt: string | Date | null }>;
+
+/* The windows still open of the part of a plan that speaks for it: of the whole plan, or of the model group shown. */
+function shownWindows(plan: SupplyReading, group: LimitGroup | null, now: number): Limits['windows'] {
+  const live = currentLimits(plan.limits, plan.limitsUpdatedAt, now);
+  const part = group ? live?.groups?.[plan.limits!.groups!.indexOf(group)] : live;
+  return part?.windows ?? [];
+}
+
+/* Computes supply building fullness (0..1) from a subscription's live remaining limit, as limitState shows the plan. */
 export function subscriptionFullness(
-  sub: Readonly<{ status: string; limits: Limits | null; limitsUpdatedAt: string | Date | null }>,
+  sub: SupplyReading & { readonly status: string },
   now = Date.now(),
 ): SubscriptionFullnessResult {
   if (sub.status !== 'ready') {
     return { fullness: 0, exhausted: true, active: false };
   }
-  const live = currentLimits(sub.limits, sub.limitsUpdatedAt, now);
-  if (!live) {
-    return { fullness: 1, exhausted: false, active: true };
-  }
-  if (live.status === 'rejected') {
+  const state = limitState(sub, now);
+  if (state.reached) {
     return { fullness: 0, exhausted: true, active: true };
   }
-  const utils: number[] = [];
-  for (const w of live.windows) {
-    if (typeof w.utilization === 'number' && Number.isFinite(w.utilization)) {
-      utils.push(clamp(w.utilization, 0, 1));
-    }
-  }
-  if (live.groups) {
-    for (const g of live.groups) {
-      if (g.status === 'rejected') {
-        utils.push(1);
-      } else {
-        for (const w of g.windows) {
-          if (typeof w.utilization === 'number' && Number.isFinite(w.utilization)) {
-            utils.push(clamp(w.utilization, 0, 1));
-          }
-        }
-      }
-    }
-  }
+  const utils = shownWindows(sub, state.group, now).flatMap(w =>
+    typeof w.utilization === 'number' && Number.isFinite(w.utilization) ? [clamp(w.utilization, 0, 1)] : []);
   if (utils.length === 0) {
     return { fullness: 1, exhausted: false, active: true };
   }
-  const maxUsed = Math.max(...utils);
-  const fullness = Math.round(clamp(1 - maxUsed, 0, 1) * 1000) / 1000;
+  const fullness = Math.round(clamp(1 - Math.max(...utils), 0, 1) * 1000) / 1000;
   return {
     fullness,
     exhausted: fullness <= 0.001,
@@ -516,32 +505,65 @@ export function subscriptionFullness(
   };
 }
 
-/* Extracts the earliest future limit-window reset timestamp for a subscription (ISO string or null). */
-export function nextSubscriptionResetAt(
-  limits: Limits | null,
-  limitsUpdatedAt: string | Date | null,
-  now = Date.now(),
-): string | null {
-  const live = currentLimits(limits, limitsUpdatedAt, now);
-  if (!live) return null;
-  let earliestMs = Infinity;
-  let earliestIso: string | null = null;
-  const consider = (resetsAt: string | null) => {
-    if (!resetsAt) return;
-    const ms = Date.parse(resetsAt);
-    if (!Number.isFinite(ms) || ms <= now) return;
-    if (ms < earliestMs) {
-      earliestMs = ms;
-      earliestIso = resetsAt;
-    }
-  };
-  for (const w of live.windows) consider(w.resetsAt);
-  if (live.groups) {
-    for (const g of live.groups) {
-      for (const w of g.windows) consider(w.resetsAt);
-    }
-  }
-  return earliestIso;
+type Window = Limits['windows'][number];
+
+const resetTime = (w: Window): number => (w.resetsAt ? Date.parse(w.resetsAt) : Number.MAX_SAFE_INTEGER);
+
+/* The window that speaks for these: the fullest, else, where none has a share, the first to start over. */
+const speaking = (windows: Limits['windows']): Window | null =>
+  [...windows].sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1) || resetTime(a) - resetTime(b))[0] ?? null;
+
+/* When a plan fills again (ISO string or null): the end of its limit while it is at it, else the reset of the window that
+   speaks for its shown part, where that window is still open. */
+export function nextSubscriptionResetAt(plan: SupplyReading, now = Date.now()): string | null {
+  const state = limitState(plan, now);
+  if (state.reached) return state.resetsAt;
+  return speaking(shownWindows(plan, state.group, now))?.resetsAt ?? null;
+}
+
+/* What a plan has used, as its card on the map says it: the model group it speaks for, none for a plan with one limit;
+   the share of the window its limit waits on while refused, else of that part's fullest window; whether the plan or the
+   group is at its limit; and when the share was read, where it is no longer current. */
+export type PlanShare = Readonly<{ group: string | null; used: number | null; reached: boolean; readAt: string | null }>;
+
+/* When a window's share is the last one read rather than the current one: the reading is old, or the window started over
+   since. */
+function oldReading(at: string | Date | null, read: Window, now: number): string | null {
+  const over = read.resetsAt !== null && Date.parse(read.resetsAt) <= now;
+  return at && (over || limitsStale(at, now)) ? new Date(at).toISOString() : null;
+}
+
+type SharedPlan = SupplyReading & { readonly status: string; readonly kind: string };
+
+/* Whether a plan's card shows limits: the plan works, is paid as a plan and has told of them. */
+const showsLimits = (plan: SharedPlan): boolean => plan.status === 'ready' && plan.kind === 'personal' && plan.limits !== null;
+
+const untried = (w: Window): boolean => w.utilization === null && w.resetsAt === null;
+const blocking = (w: Window): boolean => !untried(w) && (w.utilization === null || w.utilization >= 1);
+
+/* The open window whose reset ends a refusal: the blocking one the limit state waits on, else the fullest where every
+   window was told (#2351). */
+function refusalWindow(windows: Limits['windows'], resetsAt: string | null): Window | undefined {
+  const blockers = windows.filter(blocking);
+  if (blockers.length) return blockers.find(w => w.resetsAt === resetsAt);
+  return windows.some(untried) ? undefined : speaking(windows) ?? undefined;
+}
+
+/* The window a plan's share on the map comes from: while the plan or its group waits at its limit, the open window that
+   stops it; otherwise the fullest of its windows, including one read earlier, so an old share still shows with its age. */
+function shareWindow(plan: SharedPlan, state: ReturnType<typeof limitState>, now: number): Window | undefined {
+  if (state.reached) return refusalWindow(shownWindows(plan, state.group, now), state.resetsAt);
+  return speaking((state.group ?? plan.limits!).windows) ?? undefined;
+}
+
+/* The share of a plan that works and keeps limits; an API key and a plan that does not work have none. */
+export function subscriptionShare(plan: SharedPlan, now = Date.now()): PlanShare {
+  if (!showsLimits(plan)) return { group: null, used: null, reached: false, readAt: null };
+  const state = limitState(plan, now);
+  const window = shareWindow(plan, state, now);
+  const said = { group: state.group?.name ?? null, reached: state.reached };
+  if (!window) return { ...said, used: null, readAt: null };
+  return { ...said, used: window.utilization, readAt: oldReading(plan.limitsUpdatedAt, window, now) };
 }
 
 /* Sizes a machine's district hub building from its reported CPU cores and RAM bytes. */
@@ -667,6 +689,10 @@ export type WorldLiveSubscription = Readonly<{
   exhausted: boolean;
   active: boolean;
   resetsAt?: string | null;
+  /* What the plan has used, as its card says it. */
+  share?: PlanShare;
+  /* The employees of the plan, those its card lists. */
+  agents?: readonly Readonly<{ id: string; name: string }>[];
 }>;
 
 export type WorldLiveChildGoal = Readonly<{
@@ -797,7 +823,8 @@ export function isWorldVoiceAllowed(channel: WorldVoiceChannel): boolean {
   return channel === 'human_chat';
 }
 
-export type WorldLangText = Readonly<{ en: string; ru: string }>;
+/* A text in every language the pack has it in; English always. */
+export type WorldLangText = Texts;
 
 export type WorldSkillKind = 'core' | 'procedure' | 'checklist' | 'gate';
 
@@ -830,7 +857,8 @@ export type WorldPackSkillSpec = Readonly<{
 
 export type WorldPackNamesSpec = Readonly<{
   ruler: WorldLangText;
-  employees: Readonly<{ en: readonly string[]; ru: readonly string[] }>;
+  /* The crew's names by language: English always, and a language with no list takes the English one. */
+  employees: Readonly<{ en: readonly string[] } & { [language: string]: readonly string[] | undefined }>;
 }>;
 
 export type WorldPackBehaviorSpec = Readonly<{
@@ -853,8 +881,8 @@ export type WorldThemeView = Readonly<{
   restoredNamesCount?: number;
 }>;
 
-export const WORLD_NAME_LANGUAGES = ['en', 'ru'] as const;
-export type WorldNameLanguage = (typeof WORLD_NAME_LANGUAGES)[number];
+export const WORLD_NAME_LANGUAGES = LOCALE_IDS;
+export type WorldNameLanguage = (typeof LOCALE_IDS)[number];
 
 export type WorldAgentRenameCandidate = Readonly<{
   id: string;
@@ -922,8 +950,8 @@ export function pickNextWorldEraName(
     const clean = name.trim().toLowerCase();
     if (clean) taken.add(clean);
   }
-  const baseList = kind === 'orchestrator' ? [pack.names.ruler[language]] : pack.names.employees[language];
-  const fallback = baseList.length ? baseList : [pack.label[language]];
+  const baseList: readonly string[] = kind === 'orchestrator' ? [say(pack.names.ruler, language)] : (pack.names.employees[language] ?? pack.names.employees.en);
+  const fallback = baseList.length ? baseList : [say(pack.label, language)];
 
   for (const candidate of fallback) {
     const clean = candidate.trim();
@@ -985,8 +1013,8 @@ export function validateWorldPackBehavior(pack: WorldPackBehaviorSpec): string[]
   if (!THEME_ID_PATTERN.test(pack.id)) {
     issues.push(`Invalid world pack id "${pack.id}".`);
   }
-  if (!pack.label.en.trim() || !pack.label.ru.trim()) {
-    issues.push(`World pack "${pack.id}" must declare en and ru labels.`);
+  if (!pack.label.en.trim()) {
+    issues.push(`World pack "${pack.id}" must declare an en label.`);
   }
   if (!pack.skills.length) {
     issues.push(`World pack "${pack.id}" must declare at least one skill.`);
@@ -1002,11 +1030,11 @@ export function validateWorldPackBehavior(pack: WorldPackBehaviorSpec): string[]
       issues.push(`Duplicate skill id "${skill.id}" in world pack "${pack.id}".`);
     }
     skillIds.add(skill.id);
-    if (!skill.title.en.trim() || !skill.title.ru.trim()) {
-      issues.push(`Skill "${skill.id}" must declare en and ru titles.`);
+    if (!skill.title.en.trim()) {
+      issues.push(`Skill "${skill.id}" must declare an en title.`);
     }
-    if (!skill.description.en.trim() || !skill.description.ru.trim()) {
-      issues.push(`Skill "${skill.id}" must declare en and ru descriptions.`);
+    if (!skill.description.en.trim()) {
+      issues.push(`Skill "${skill.id}" must declare an en description.`);
     }
     if (!skill.body.trim()) {
       issues.push(`Skill "${skill.id}" body must be non-empty.`);
@@ -1014,8 +1042,8 @@ export function validateWorldPackBehavior(pack: WorldPackBehaviorSpec): string[]
     if (skill.voice) {
       voiceSkills += 1;
       const { samples, salutations, channels } = skill.voice;
-      if (!samples.en.trim() || !samples.ru.trim()) {
-        issues.push(`Voice skill "${skill.id}" must declare en and ru sample phrases.`);
+      if (!samples.en.trim()) {
+        issues.push(`Voice skill "${skill.id}" must declare an en sample phrase.`);
       }
       if (!salutations.length || salutations.some(s => !s.trim())) {
         issues.push(`Voice skill "${skill.id}" must declare non-empty salutations.`);
@@ -1046,11 +1074,10 @@ export function validateWorldPackBehavior(pack: WorldPackBehaviorSpec): string[]
     issues.push(`World pack "${pack.id}" must declare at least one voice skill.`);
   }
 
-  if (!pack.names.ruler.en.trim() || !pack.names.ruler.ru.trim()) {
-    issues.push(`World pack "${pack.id}" must declare ruler names in en and ru.`);
+  if (!pack.names.ruler.en.trim()) {
+    issues.push(`World pack "${pack.id}" must declare a ruler name in en.`);
   }
-  for (const lang of ['en', 'ru'] as const) {
-    const list = pack.names.employees[lang];
+  for (const [lang, list] of Object.entries(pack.names.employees) as [string, readonly string[]][]) {
     if (!list.length) {
       issues.push(`World pack "${pack.id}" must declare employee names for "${lang}".`);
     }
@@ -1079,8 +1106,7 @@ export function containsWorldVoicePhrase(text: string, pack: WorldPackBehaviorSp
   for (const skill of pack.skills) {
     if (!skill.voice) continue;
     const phrases = new Set<string>([
-      skill.voice.samples.en,
-      skill.voice.samples.ru,
+      ...Object.values(skill.voice.samples).filter((sample): sample is string => sample !== undefined),
       ...skill.voice.salutations,
     ]);
     for (const phrase of phrases) {

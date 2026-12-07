@@ -1,25 +1,27 @@
-import { sendNext } from './dispatch.js';
-import { workerBudgetUntil, planHeld, type PlanAgent, type Plan, type HeldPlanTurn } from './state.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { nextTurn, sendTurn } from './dispatch.js';
+import { budgetHoldUntil, pastShare, planHeld, type PlanAgent, type Plan, type HeldPlanTurn } from './state.js';
 import { type Turn, type TurnMessage, type Along, type Queued, type Sending } from './turn-types.js';
 import { runsNow, NoSubscription } from './turn-records.js';
 import { modelLimitUntil, resets } from './limits.js';
 import { holdsWork, agentOnNode, liveSubscription, nodeOfAgent, conversationOf, type AgentTarget } from './placement.js';
-import { onAgent } from './line.js';
+import { onAgent, onSubscription } from './line.js';
+import { holdsTurnForRoom, lockTurnLimit, machineCap, type MachineCap } from './subscription-room.js';
 import { TURN_TIMEOUT_MS, INBOX_PROMPT, GONE_ALONG } from './constants.js';
 import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { idOnly, only } from '../../db/selections.js';
 import { combineReport, reportDelay } from './report-notices.js';
 import { isProgramOwnPrompt, UNHEARD_MS } from '@hornhoof/protocol';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, not, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { forgetPrivateTurn } from '../tools/private-turns.js';
 import { loggable } from '../../errors.js';
 import { hashToken, newToken } from '../../crypto/tokens.js';
-import { agents, jobs, tasks } from '../../db/schema.js';
+import { agentEvents, agents, jobs, tasks } from '../../db/schema.js';
 import type { TurnRefusal } from '../terminals/relay.js';
 import { actingCeo, alsoKept, deliverLockedInput, inputKept, turnStarted, typedWentIn, withInputLock } from './decision-context.js';
-import { nodeIdentity, ownBuiltin, sameNode, type NodeIdentity } from '../nodes/hub.js';
+import { builtinOf, nodeIdentity, ownBuiltin, ownMachine, sameNode, type NodeIdentity } from '../nodes/hub.js';
 import { planNodes } from '../nodes/nodes.js';
 import { holdsBuiltin, holdsMachine, machineInstalls } from '../network/follow.js';
 import { shownAway } from '../nodes/machine-away.js';
@@ -27,7 +29,7 @@ import { jobsOf } from '../nodes/jobs.js';
 import { appendEvent, publishWorking, type WithEvent } from '../events/store.js';
 import { openAfter, type Tx } from '../tasks/state.js';
 import { startWork } from '../tasks/progress.js';
-import { discardStaleTurn, discardStaleTurns } from '../tasks/wake-state.js';
+import { discardStaleTurn, discardStaleTurns, isStaleTurn } from '../tasks/wake-state.js';
 import { workStarts } from '../org/map-state.js';
 import { logTurnFact } from '../tasks/turn-log.js';
 import { queuedInput, queuedUsed } from './queued-input.js';
@@ -35,20 +37,61 @@ import { repeatedTurn, UNHEARD_NOTE, type RepeatedTurn } from './turn-words.js';
 import { liveInputOf } from '../program-operator/input.js';
 import { queuedOperatorAssignment } from '../program-operator/recovered-input.js';
 import { inboxChanged, inboxModeOf, isMail, keepMail, takesInsteadOfTurn, unreadMail, type InboxStatus } from './inbox.js';
+import { whileLeading } from '../keeper/app-mode.js';
 /* How long after a plan's limit starts over its waiting turns go out, so the program sees the new limit. */
 const LIMIT_GRACE_MS = 5_000;
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
+type Wake = { at: string; timer: NodeJS.Timeout };
+
+type Wakes = { timers: Map<string, Wake>; pumping: Set<Promise<void>>; waited: boolean };
+
+/* The wakes of one app, the pumps they began, and whether the leaving of its stay in lead now waits for those. */
+const wakesByApp = new WeakMap<Ctx, Wakes>();
+
+/* The wakes of one app's pumps, which all end the moment the app leaves lead, and the pumps they began, which its leaving
+   waits for: an app that has left writes no turn after, as Operations may be taking a copy of its database. A wake begins
+   a pump only once the hook that waits has entered this stay in lead: one registered while the app was still entering lead,
+   or by a stay that ended before it got there, has no leaving that would wait. Such a wake does nothing, and the minute
+   round sets the wakes again once it leads. */
+function wakesOf(ctx: Ctx): Wakes {
+  const known = wakesByApp.get(ctx);
+  if (known) return known;
+  const wakes: Wakes = { timers: new Map<string, Wake>(), pumping: new Set<Promise<void>>(), waited: false };
+  resets.set(ctx, wakes.timers);
+  wakesByApp.set(ctx, wakes);
+  ctx.mode.whenLeaving(() => {
+    wakes.waited = false;
+    for (const { timer } of wakes.timers.values()) clearTimeout(timer);
+    wakes.timers.clear();
+  });
+  /* A pump a wake began just before the app left may still write: the app has left only once it ends. */
+  ctx.mode.whenLead(
+    () => {
+      wakes.waited = true;
+    },
+    () => Promise.allSettled([...wakes.pumping]),
+  );
+  return wakes;
+}
+
 function pumpAt(ctx: Ctx, agentId: string, at: string, grace = LIMIT_GRACE_MS): void {
-  const timers = resets.get(ctx) ?? new Map<string, { at: string; timer: NodeJS.Timeout }>();
-  resets.set(ctx, timers);
+  const wakes = wakesOf(ctx);
+  const { timers, pumping } = wakes;
   if (timers.get(agentId)?.at === at) return;
   clearTimeout(timers.get(agentId)?.timer);
   /* A timer holds at most about 24 days: a longer wait wakes once then and sets itself again. */
   const wait = Date.parse(at) - Date.now() + grace;
+  /* Judged when it comes: a wake set by a pump that was still on its way as the app left lead does nothing, and so does one
+     that comes before the leaving of this stay in lead would wait for it. */
+  const wake = whileLeading(ctx.mode, async () => {
+    if (!wakes.waited) return;
+    return wait > LONGEST_TIMER_MS ? pumpAt(ctx, agentId, at, grace) : pump(ctx, agentId);
+  });
   const timer = setTimeout(() => {
     timers.delete(agentId);
-    if (wait > LONGEST_TIMER_MS) return pumpAt(ctx, agentId, at, grace);
-    void pump(ctx, agentId).catch(() => {});
+    const going = wake().catch(() => {});
+    pumping.add(going);
+    void going.finally(() => pumping.delete(going));
   }, Math.min(wait, LONGEST_TIMER_MS));
   timer.unref();
   timers.set(agentId, { at, timer });
@@ -283,26 +326,38 @@ async function insertRunningTurn(
   text: string,
   personId: string | null,
   repeated: RepeatedTurn | null,
+  queuedFrom: string | undefined,
 ): Promise<{ jobId: string; token: string } | null> {
   const [last] = await ctx.db
     .select({ hash: jobs.instructionsHash })
     .from(jobs)
-    .where(and(conversationOf(target.agent.id), eq(jobs.subscriptionId, target.sub.id), isNotNull(jobs.instructionsHash)))
+    .where(and(conversationOf(target.agent.id), eq(jobs.subscriptionId, target.programPlanId), isNotNull(jobs.instructionsHash)))
     .orderBy(desc(jobs.startedAt))
     .limit(1);
   const token = newToken();
   const nodeId = node.kind === 'node' ? node.nodeId : null;
+  const builtinMachine = node.kind === 'builtin' ? node.machine : null;
   const owner = await turnOwner(ctx, personId, repeated);
   /* No turn begins on a machine that installs its build now: asked and written in one transaction, so the word to
      install and this turn never cross. */
   const job = await ctx.db.transaction(async tx => {
-    if (await holdsMachine(tx, nodeId)) return null;
+    if (await holdsMachine(tx, nodeId) || await holdsBuiltin(tx, ctx.config, builtinMachine)) return null;
+    /* The person already started this turn. Count it before another agent can claim a slot. */
+    if (await lockTurnLimit(tx, target.programPlanId) === null) return null;
+    const turns = and(conversationOf(target.agent.id), eq(jobs.status, 'running'));
+    const [running] = await tx.select(idOnly(jobs)).from(jobs)
+      .where(and(turns, or(ne(jobs.prompt, ''), isNotNull(jobs.taskId)))).limit(1);
+    /* A program's queued words can start before the old job's end reaches Hornhoof. */
+    if (running && running.id !== queuedFrom) return null;
+    const ended = await tx.update(jobs).set({ status: 'done', result: '', finishedAt: new Date() })
+      .where(and(turns, eq(jobs.prompt, ''), isNull(jobs.taskId))).returning({ id: jobs.id });
     const [row] = await tx
       .insert(jobs)
       .values({
         companyId: target.agent.companyId,
-        subscriptionId: target.sub.id,
+        subscriptionId: target.programPlanId,
         nodeId,
+        builtinMachine,
         agentId: target.agent.id,
         kind: 'conversation',
         status: 'running',
@@ -314,9 +369,11 @@ async function insertRunningTurn(
         instructionsHash: last ? last.hash : null,
       })
       .returning({ id: jobs.id });
-    return row!;
+    return { jobId: row!.id, ended };
   });
-  return job && { jobId: job.id, token };
+  if (!job) return null;
+  forgetStartupValues(ctx, job.ended);
+  return { jobId: job.jobId, token };
 }
 
 async function appendOpenedWords(
@@ -351,16 +408,7 @@ async function storeTypedTurn(
   const openedQueued: OpenedQueued | null = queued ? { ...queued, repeated: await repeatedTurn(ctx, queued.job, queued.source) } : null;
   /* A machine that installs its build takes no turn, and nothing of what stands there is changed for one. */
   if (node.kind === 'node' && (await machineInstalls(ctx.db, node.nodeId))) return null;
-  /* A turn that only started the program is over once the person types: their turn takes its place. */
-  const started = await ctx.db
-    .update(jobs)
-    .set({ status: 'done', result: '', finishedAt: new Date() })
-    .where(and(conversationOf(agentId), eq(jobs.status, 'running'), eq(jobs.prompt, ''), isNull(jobs.taskId))).returning({ id: jobs.id });
-  forgetStartupValues(ctx, started);
-  const [running] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(conversationOf(agentId), eq(jobs.status, 'running'))).limit(1);
-  /* A program's queued turn can start before the old job's end has reached Hornhoof. It holds the line meanwhile. */
-  if (running && running.id !== queuedFrom) return null;
-  const opened = await insertRunningTurn(ctx, node, target, text, personId, openedQueued ? openedQueued.repeated : null);
+  const opened = await insertRunningTurn(ctx, node, target, text, personId, openedQueued ? openedQueued.repeated : null, queuedFrom);
   if (!opened) return null;
   await appendOpenedWords(ctx, target.agent.companyId, agentId, opened.jobId, text, personId, openedQueued);
   await publishWorking(ctx, target.agent.companyId);
@@ -478,10 +526,15 @@ async function heldBack(ctx: Ctx, job: { id: string; agentId: string | null; tas
   return (await discardStaleTurn(ctx.db, job)) || (await waitsForTasks(ctx, job));
 }
 
-async function waitsForTasks(ctx: Ctx, job: { id: string; agentId: string | null; taskId: string | null }): Promise<boolean> {
+/* Whether the turn is on a task of its holder's that still comes after open ones. */
+async function comesTooEarly(ctx: Ctx, job: { agentId: string | null; taskId: string | null }): Promise<boolean> {
   if (!job.taskId) return false;
   const [task] = await ctx.db.select({ after: tasks.after, assigneeAgentId: tasks.assigneeAgentId }).from(tasks).where(eq(tasks.id, job.taskId));
-  if (!task || task.assigneeAgentId !== job.agentId || !(await openAfter(ctx.db, task)).length) return false;
+  return task !== undefined && task.assigneeAgentId === job.agentId && (await openAfter(ctx.db, task)).length > 0;
+}
+
+async function waitsForTasks(ctx: Ctx, job: { id: string; agentId: string | null; taskId: string | null }): Promise<boolean> {
+  if (!(await comesTooEarly(ctx, job))) return false;
   await ctx.db.update(jobs).set({ status: 'failed', error: 'waiting', finishedAt: new Date() }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued')));
   return true;
 }
@@ -490,15 +543,17 @@ async function waitsForTasks(ctx: Ctx, job: { id: string; agentId: string | null
    the tasks that go out along with it, begins a new cycle: a server that stops once the turn went out never brings the
    line's old return back, and a turn whose cycle cannot be kept is not taken. The lines when one began a cycle. */
 async function take(ctx: Ctx, job: Queued, along: readonly Along[], sending: Sending): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
-  return ctx.db.transaction(tx => takeCurrent(tx, ctx.config, job, along, sending));
+  return ctx.db.transaction(tx => takeCurrent(tx, ctx.config, job, along, sending, (node, machineId) => machineCap(tx, ctx.hub, ctx.config, node, machineId)));
 }
 
 /* The turn's machine installs its build now: the turn is not taken and waits, and goes out when the machine is done. */
 const HELD = 'held';
 
-async function takeCurrent(tx: Tx, own: { machineId: string | null }, job: Queued, along: readonly Along[], sending: Sending): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
+async function takeCurrent(tx: Tx, own: { machineId: string | null }, job: Queued, along: readonly Along[], sending: Sending, capOf: (node: NodeIdentity, machineId: string) => Promise<MachineCap | null>): Promise<{ lines: { companyId: string } | null } | typeof HELD | null> {
   if (await discardStaleTurns(tx, [job, ...along.map(j => ({ ...j, agentId: job.agentId }))])) return null;
   if ((await holdsMachine(tx, sending.nodeId)) || (await holdsBuiltin(tx, own, sending.builtinMachine))) return HELD;
+  const node = sending.nodeId ? nodeIdentity(sending.nodeId) : builtinOf(sending.builtinMachine ?? ownMachine(own));
+  if (await holdsTurnForRoom(tx, sending.subscriptionId, job.agentId, node, ownMachine(own), machineId => capOf(node, machineId))) return HELD;
   const [row] = await tx
     .update(jobs)
     .set({ ...sending, requestedPrompt: job.prompt, status: 'running', startedAt: new Date() })
@@ -552,25 +607,29 @@ async function tellOperationsOfHold(ctx: Ctx, agent: PlanAgent & { name: string 
 }
 
 /* Switched off, it still answers people who write to it; its task turns and the turn that takes its inbox wait until it is
-   on. Past the share set for tasks only task turns wait. */
+   on. Past the share set for tasks only people's own words on no task go: task turns, timers, letters and employees'
+   words wait. */
 function turnsThatMayGo(agent: PlanAgent & { switchedOffAt: Date | null }, until: string | null, spent: string | null) {
-  return and(conversationOf(agent.id), eq(jobs.status, 'queued'), until ? programStart : undefined, agent.switchedOffAt ? peopleTurns : spent ? isNull(jobs.taskId) : undefined);
+  return and(conversationOf(agent.id), eq(jobs.status, 'queued'), until ? programStart : undefined, agent.switchedOffAt ? peopleTurns : undefined, spent ? not(pastShare) : undefined);
 }
+
+/* Not held back to a later time. */
+const dueBy = (now: Date) => or(isNull(jobs.notBefore), lte(jobs.notBefore, now));
 
 /* The turn that may go out now, if any, with the line woken for what comes next: the plan's limit or share starting over,
    or a turn that may go by then and waits for its time. A turn that is due and may not go sets no wake, which would only
    send the line round again at once. */
 async function dueTurn(ctx: Ctx, agent: PlanAgent & { name: string; switchedOffAt: Date | null }, sub: Plan) {
-  /* Real turns wait for the limit; an empty start can still open the saved program. Past the share set for tasks only
-     workers' task turns wait. */
+  /* Real turns wait for the limit; an empty start can still open the saved program. Past the share set for tasks every
+     employee's turns wait but people's own words. */
   const until = modelLimitUntil(sub, agent.model);
-  const spent = workerBudgetUntil(agent, sub);
+  const spent = budgetHoldUntil(agent, sub);
   const reset = until ?? spent;
   if (reset) pumpAt(ctx, agent.id, reset);
   await tellOperationsOfHold(ctx, agent, sub);
   const mayGo = turnsThatMayGo(agent, until, spent);
   const now = new Date(Date.now());
-  const [job] = await ctx.db.select().from(jobs).where(and(mayGo, or(isNull(jobs.notBefore), lte(jobs.notBefore, now)))).orderBy(desc(sql`${jobs.notBefore} is not null`), asc(jobs.inboxWake), asc(jobs.createdAt)).limit(1);
+  const [job] = await ctx.db.select().from(jobs).where(and(mayGo, dueBy(now))).orderBy(desc(sql`${jobs.notBefore} is not null`), asc(jobs.inboxWake), asc(jobs.createdAt)).limit(1);
   if (job) return job;
   const [later] = await ctx.db.select({ at: jobs.notBefore }).from(jobs).where(and(mayGo, gt(jobs.notBefore, now))).orderBy(asc(jobs.notBefore)).limit(1);
   /* The earlier wake stands; the one at the reset is set again when the earlier one comes. */
@@ -578,15 +637,146 @@ async function dueTurn(ctx: Ctx, agent: PlanAgent & { name: string; switchedOffA
   return null;
 }
 
-/* Sends the agent's oldest waiting turn when none runs and his subscription is online and signed in. */
-export function pump(ctx: Ctx, agentId: string): Promise<void> {
-  return onAgent(ctx, agentId, () => sendNext(ctx, agentId, dispatchQueue));
+/* A node's returned words can enter the queue in the same clock tick as a turn already there. Their stored event
+   sequence keeps that arrival order when the job timestamps match. */
+const firstTurnEvent = sql`(select min(${agentEvents.seq}) from ${agentEvents} where ${agentEvents.jobId} = ${jobs.id})`;
+const queuedConversation = and(eq(jobs.kind, 'conversation'), eq(jobs.status, 'queued'));
+const turnPriority = sql<number>`case
+  when ${tasks.urgent} or ${tasks.priority} = 'urgent' then 0
+  when ${tasks.priority} = 'high' then 1
+  when ${tasks.priority} = 'low' then 3
+  else 2 end`;
+/* The order in which turns that wait for a plan take its places; their tasks are joined to them. */
+const placeOrder = [turnPriority, asc(jobs.createdAt), firstTurnEvent, asc(jobs.id)];
+
+/* Heads and the orchestrator first: on a full machine they do not wait for hours behind the workers (#2309). Urgent work
+   still gets the next place before them, as released; the rest keeps placeOrder. */
+const LEADERS = ['orchestrator', 'head'] as const;
+const leaderFirst = sql<number>`case when ${inArray(agents.kind, [...LEADERS])} then 0 else 1 end`;
+const leaderOrder = [sql<number>`case when ${turnPriority} = 0 then 0 else 1 end`, leaderFirst, ...placeOrder];
+
+type PlanWake = { subscriptionId: string; agentId?: string; deferred?: boolean };
+const dispatchInProgress = new AsyncLocalStorage<{ ctx: Ctx; active: boolean; after: PlanWake[] }>();
+
+/* After a move, the destination compares the agent's turn with the other turns it holds. */
+async function turnOnPlan(ctx: Ctx, agentId: string, subscriptionId: string, after: PlanWake[]) {
+  const turn = await nextTurn(ctx, agentId, subscriptionId, dispatchQueue);
+  if (turn && 'destination' in turn) {
+    after.push({ subscriptionId: turn.destination, agentId });
+    return;
+  }
+  return turn;
 }
 
-/* Every agent with turns waiting, after a machine came back or a subscription changed. */
-export async function pumpWaiting(ctx: Ctx): Promise<void> {
-  const waiting = await ctx.db.selectDistinct(only(jobs, 'agentId')).from(jobs).where(and(eq(jobs.kind, 'conversation'), eq(jobs.status, 'queued')));
-  for (const { agentId } of waiting) if (agentId) await pump(ctx, agentId);
+/* Whether a turn that waits behind the agent's first one would be sent when reached. One that would only be dropped then is
+   left as it is until then. */
+async function wouldBeSent(ctx: Ctx, turn: { id: string; agentId: string; taskId: string | null; inboxWake: boolean }): Promise<boolean> {
+  if (turn.inboxWake) return (await unreadMail(ctx.db, turn.agentId)).length > 0;
+  return !(await isStaleTurn(ctx.db, turn)) && !(await comesTooEarly(ctx, turn));
+}
+
+/* The turn an agent waits for a place with: the most urgent of those that could go now, the oldest of equally urgent ones.
+   Which turn then goes first stays dueTurn's choice. */
+async function rankingTurn(ctx: Ctx, { agent, sub, due }: NonNullable<Awaited<ReturnType<typeof turnOnPlan>>>): Promise<string> {
+  const mayGo = turnsThatMayGo(agent, modelLimitUntil(sub, agent.model), budgetHoldUntil(agent, sub));
+  const waiting = await ctx.db.select({ id: jobs.id, taskId: jobs.taskId, inboxWake: jobs.inboxWake }).from(jobs)
+    .leftJoin(tasks, eq(tasks.id, jobs.taskId))
+    .where(and(mayGo, dueBy(new Date(Date.now()))))
+    .orderBy(...placeOrder);
+  for (const turn of waiting) if (turn.id === due.id || await wouldBeSent(ctx, { ...turn, agentId: agent.id })) return turn.id;
+  return due.id;
+}
+
+async function rankedTurns(ctx: Ctx, subscriptionId: string, requestedAgent: string | undefined, after: PlanWake[]) {
+  const waiting = await ctx.db.selectDistinct({ agentId: agents.id }).from(jobs)
+    .innerJoin(agents, eq(agents.id, jobs.agentId))
+    .where(and(queuedConversation, eq(agents.subscriptionId, subscriptionId), isNull(agents.removedAt)));
+  const ids = new Set(waiting.map(row => row.agentId));
+  if (requestedAgent) ids.add(requestedAgent);
+  /* The turn each agent would send first, by the turn it waits for a place with. */
+  const firstTurns = new Map<string, string>();
+  for (const id of ids) {
+    await onAgent(ctx, id, async () => {
+      const turn = await turnOnPlan(ctx, id, subscriptionId, after);
+      if (turn) firstTurns.set(await rankingTurn(ctx, turn), turn.due.id);
+    });
+  }
+  if (!firstTurns.size) return [];
+  /* A turn that ended meanwhile still gives its agent a place in this pass: the send looks at the agent's turns again. */
+  const places = await ctx.db.select({ agentId: jobs.agentId, id: jobs.id }).from(jobs)
+    .innerJoin(agents, eq(agents.id, jobs.agentId))
+    .leftJoin(tasks, eq(tasks.id, jobs.taskId))
+    .where(inArray(jobs.id, [...firstTurns.keys()]))
+    .orderBy(...leaderOrder);
+  return places.map(({ agentId, id }) => ({ agentId, id: firstTurns.get(id)! }));
+}
+
+async function pumpRanked(ctx: Ctx, subscriptionId: string, requestedAgent: string | undefined, after: PlanWake[]): Promise<void> {
+  for (const { agentId, id } of await rankedTurns(ctx, subscriptionId, requestedAgent, after)) {
+    if (!agentId) continue;
+    const reconsider = await onAgent(ctx, agentId, async () => {
+      const turn = await turnOnPlan(ctx, agentId, subscriptionId, after);
+      return turn && (turn.due.id !== id || (await sendTurn(ctx, turn, dispatchQueue)) === 'reconsider');
+    });
+    /* Another job became the agent's first in line. Rank it before giving away the place. */
+    if (reconsider) {
+      after.push({ subscriptionId, agentId });
+      return;
+    }
+  }
+}
+
+/* A wake stored during dispatch, such as a plan-limit notice, waits for the outer pass to release its lanes. */
+async function pumpPlan(ctx: Ctx, subscriptionId: string, requestedAgent?: string): Promise<void> {
+  const previous = dispatchInProgress.getStore();
+  if (previous?.ctx === ctx && previous.active) {
+    previous.after.push({ subscriptionId, agentId: requestedAgent, deferred: true });
+    return;
+  }
+
+  const after: PlanWake[] = [];
+  let failure: { error: unknown } | undefined;
+  try {
+    await onSubscription(ctx, subscriptionId, async () => {
+      const run = { ctx, active: true, after };
+      try {
+        await dispatchInProgress.run(run, () => pumpRanked(ctx, subscriptionId, requestedAgent, after));
+      } finally {
+        run.active = false;
+      }
+    });
+  } catch (error) {
+    failure = { error };
+  }
+
+  /* The wakes are already stored. Send them after the lane settles, even if its pass failed. */
+  for (const wake of after) {
+    try {
+      await pumpPlan(ctx, wake.subscriptionId, wake.agentId);
+    } catch (error) {
+      if (wake.deferred || failure) ctx.log.error({ error: loggable(error) }, 'A queued turn could not be sent.');
+      else failure = { error };
+    }
+  }
+  if (failure) throw failure.error;
+}
+
+/* The job that freed a place can belong to a plan the agent has since left. Both lines can have work to send. */
+export async function pump(ctx: Ctx, agentId: string, releasedPlan?: string): Promise<void> {
+  const [agent] = await ctx.db.select(only(agents, 'subscriptionId')).from(agents).where(eq(agents.id, agentId));
+  const current = agent?.subscriptionId;
+  if (releasedPlan && releasedPlan !== current) await pumpPlan(ctx, releasedPlan);
+  if (current) await pumpPlan(ctx, current, agentId);
+}
+
+/* Every plan with turns waiting, those with a head's or the orchestrator's first, after a machine came back or a
+   subscription changed; but the plan given, after a turn of it ended and freed a place on its machine that a turn of
+   another plan there may wait for; or only the plans where a head or the orchestrator waits (#2309). */
+export async function pumpWaiting(ctx: Ctx, but?: string, leaders = false): Promise<void> {
+  const waiting = await ctx.db.select(only(agents, 'subscriptionId')).from(jobs).innerJoin(agents, eq(agents.id, jobs.agentId))
+    .where(and(queuedConversation, isNull(agents.removedAt), but ? ne(agents.subscriptionId, but) : undefined, leaders ? inArray(agents.kind, [...LEADERS]) : undefined))
+    .groupBy(agents.subscriptionId).orderBy(sql`min(${leaderFirst})`);
+  for (const { subscriptionId } of waiting) if (subscriptionId) await pumpPlan(ctx, subscriptionId);
 }
 
 /* The turn that a task's turn marked gone along went out inside: the agent's own turn that started last before it. */

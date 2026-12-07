@@ -1,3 +1,4 @@
+import { explanationLanguage } from '../../locales/recipient.js';
 import { isStaged } from '@hornhoof/protocol/echelons';
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
@@ -5,8 +6,8 @@ import { forgetPrivateTurn } from '../tools/private-turns.js';
 import { countOnly, idOnly, only } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { agentChanges, agentEvents, agents, jobs, requests, subscriptions, taskEvents, tasks, testRuns } from '../../db/schema.js';
-import { agentState } from '../conversation/state.js';
-import { insertTurn, keepLetter, openTypedTurn, pump, turnRefused } from '../conversation/queue.js';
+import { agentState, type AgentState } from '../conversation/state.js';
+import { insertTurn, keepLetter, openTypedTurn, pump, pumpWaiting, turnRefused } from '../conversation/queue.js';
 import { type TurnMessage } from '../conversation/turn-types.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
 import { modelLimitUntil, refusedLimits } from '../conversation/limits.js';
@@ -18,8 +19,9 @@ import { deliverLive } from '../conversation/decision-context.js';
 import { quote } from '../conversation/prompt.js';
 import { appendEvent, publishWorking } from '../events/store.js';
 import { waitedForReturn } from '../nodes/connections.js';
-import { identityOf, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
-import { goesOutNow, isFree, mayTake, peersOfRole } from './role-peers.js';
+import { identityOf, MACHINE_AWAY_MS, nodeIdentity, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
+import { planNodes } from '../nodes/nodes.js';
+import { freePeers, goesOutNow, mayTake, peersOfRole } from './role-peers.js';
 import { answerDirectly, brokeDown, handOver, leaveWork, resumeWaitingRoutes, silentTurn, wentOn, wentOnAfterReturn } from './engine.js';
 import { lastMove, NOT_A_MOVE, uncountedSinceMove } from './events.js';
 import { CLOSED, openAfter, taskSpot, type Actor, type Moved, type Task, type Wake, type WakeWhy } from './state.js';
@@ -36,6 +38,8 @@ import { notStep } from '../tools/steps.js';
 import { releaseJobPhones } from '../phones/queue.js';
 import { callEnded, oneShotStageNote } from '../calls/calls.js';
 import { uncheckedLines, type UncheckedItem } from './unchecked.js';
+import { forAnAgent } from '../tracker/responsible-requests.js';
+import { slotsApply } from './slots.js';
 
 type Agent = typeof agents.$inferSelect;
 
@@ -44,7 +48,7 @@ type RouteKind = ReturnType<typeof routeSnapshot>['resultKind'];
 /* What finishes the task for whoever holds it, and what to do when that cannot happen. */
 function nextStep(task: Task, agentId: string, kind?: RouteKind): { finish: string; stuck: string } {
   if (task.assigneeAgentId === agentId && kind === 'turnkey') return {
-    finish: 'carry its task scope end to end alone on its task branch, checking what you touched with local tests, as the full run happens once at release; it goes through no echelons and nobody else is called onto it; close it with report done true and the evidence, naming in turnkey the exact commit you checked and fast-forwarded the turn branch to and the commit your branch started from',
+    finish: 'carry its task scope end to end alone on its task branch, checking what you touched with local tests, as the repository\'s CI checks the release; it goes through no echelons and nobody else is called onto it; close it with report done true and the evidence, naming in turnkey the exact commit you checked and fast-forwarded the turn branch to and the commit your branch started from',
     stuck: 'use blocked',
   };
   if (task.assigneeAgentId === agentId && kind === 'document') return {
@@ -52,7 +56,7 @@ function nextStep(task: Task, agentId: string, kind?: RouteKind): { finish: stri
     stuck: 'use blocked or escalate a wrong goal to the head',
   };
   if (task.assigneeAgentId === agentId) return {
-    finish: 'follow task.echelons: report the Architecture plan; submit code and evidence from Development; check and fix in the same branch in Review, optional Cleanup or Security, then give verdict on the exact candidate; in Tests check what the change touched with local tests, as the full run happens once at release, and report the exact candidate; integrate only with the head authorization',
+    finish: 'follow task.echelons: report the Architecture plan; submit code and evidence from Development; check and fix in the same branch in Review, optional Cleanup or Security, then give verdict on the exact candidate; in Tests check what the change touched with local tests, as the repository\'s CI checks the release, and report the exact candidate; integrate only with the head authorization',
     stuck: 'use blocked or escalate a wrong goal to the head',
   };
   return { finish: 'assign an eligible current owner with update_task, or report the checked coordination result', stuck: 'report what is missing to the head' };
@@ -69,7 +73,7 @@ export function wakePrompt(agent: Pick<Agent, 'kind'>, task: Task, w: Wake, kind
 }
 
 const READ_TASK = 'Read it with the task tool first: its body is the current truth and its log has the rest.';
-const LOCAL_TESTS = 'Check what you touched with local tests; the full run happens once at release.';
+const LOCAL_TESTS = "Check what you touched with local tests; the repository's CI checks the release.";
 
 function assignedPrompt(agent: Pick<Agent, 'kind'>, task: Task, w: Wake, kind?: RouteKind): string {
   const ref = `#${task.number} "${task.title}"`;
@@ -233,8 +237,9 @@ const LEFT_BEHIND_MS = 30_000;
 /* A sweep still running, so the next one does not queue its turns a second time. */
 const sweeping = new WeakSet<Ctx>();
 
-/* Queues the turns that moves kept and nobody queued, as after a server stopped between the two. */
-export async function wakeLeftBehind(ctx: Ctx, now = new Date()): Promise<number> {
+/* Queues the turns that moves kept and nobody queued, as after a server stopped between the two. With no time given, it
+   counts by the server's clock. */
+export async function wakeLeftBehind(ctx: Ctx, now = new Date(ctx.clock())): Promise<number> {
   if (sweeping.has(ctx)) return 0;
   sweeping.add(ctx);
   try {
@@ -264,12 +269,18 @@ async function explanationText(ctx: Ctx, w: Wake, request: typeof requests.$infe
       ? `Read the task, then close this request yourself with "answer_request" and request ${request.id}, with answer or retry true. Do not ask a person.`
       : `Read the task, then answer it with "comment" on #${task.number}. Do not ask a person.`;
     text = `Hornhoof stopped waking ${asker} on ${ref} (internal stuck request ${request.id}). Hornhoof noted: ${request.text}\n\n${action}`;
+  } else if (forAnAgent(request)) {
+    /* A question about a task this head answers for comes to it, not to people. */
+    if (request.triageAgentId !== w.agentId) return null;
+    const ways = request.options.length ? `\n\nThe ways ${asker} offers:\n${request.options.map((o, i) => `${i + 1}. ${o.label}`).join('\n')}` : '';
+    text = `${asker} asks on ${ref}, which you answer for (request ${request.id}, a ${request.kind}):\n\n${quote(request.text)}${ways}\n\n` +
+      `Read the task, then answer it with "comment" on #${task.number}: your words go to ${asker} as the answer. Do not ask a person.`;
   } else {
     const what = request.kind === 'stuck'
       ? `Hornhoof stopped waking ${asker} on ${ref} and waits for people to say how it goes on (request ${request.id}). Hornhoof noted: ${request.text}`
       : `${asker} asks people on ${ref} (request ${request.id}, a ${request.kind}):\n\n${quote(request.text)}${uncheckedNote(request.unchecked)}`;
     text = `${what}\n\nBefore a person answers, find out what it needs: read the task with "task", and ask ${asker} with "message_employee" when its words are not enough. ` +
-      `Resolve ordinary work you can handle using your standing authority. If the question still needs the person's own answer, use explain_request with request ${request.id} in the recipient's language. ` +
+      `Resolve ordinary work you can handle using your standing authority. If the question still needs the person's own answer, use explain_request with request ${request.id}. ${await explanationLanguage(ctx.db, task.companyId, request.recipientPersonId)} ` +
       'Say what the work is for, what they need to supply and what each choice changes. Preserve any required human decision, including the CEO\'s yes for an irreversible deletion.';
   }
   return text;
@@ -374,15 +385,16 @@ async function waitsForBefore(db: Ctx['db'], task: Task, w: Wake): Promise<boole
 async function queueWake(ctx: Ctx, w: Wake): Promise<boolean> {
   const { db } = ctx;
   const [agent] = await db.select().from(agents).where(and(eq(agents.id, w.agentId), isNull(agents.removedAt)));
-  if (!agent || !(await liveSubscription(ctx, agent.id))) return false;
+  if (!agent) return false;
   const task = await taskForWake(db, w);
   if (!task) return false;
   if (await waitsForBefore(db, task, w)) return false;
-  const handed = await handQueuedToFree(ctx, agent, task, w);
+  const handed = await handUnstartedOn(ctx, agent, task, w);
   if (handed) {
     await wakeAll(ctx, handed.wakes);
     return false;
   }
+  if (!(await liveSubscription(ctx, agent.id))) return false;
   const data = await wakeMessage(ctx, agent, task, w);
   /* New words on the task the agent works on right now go into that turn. */
   if (LIVE_WAKES.includes(w.why)) {
@@ -577,25 +589,48 @@ async function standIn(ctx: Ctx, agentId: string, task: Task): Promise<{ id: str
 
 const isUnstartedMemberWork = (task: Task, agentId: string): boolean => task.executorAgentId === agentId && task.assigneeAgentId === agentId && task.status === 'open';
 
-async function freeForQueued(ctx: Ctx, agentId: string, task: Task): Promise<{ id: string; name: string } | null> {
-  if (!isUnstartedMemberWork(task, agentId) || !await transferableWork(ctx, task)) return null;
-  const [started] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(eq(jobs.taskId, task.id), isNotNull(jobs.startedAt))).limit(1);
-  if (started) return null;
-  const found = await rolePeers(ctx, agentId, false);
-  if (!found) return null;
-  for (const p of found.peers) {
-    if (!mayTake(task, p)) continue;
-    if (await isFree(ctx, p.id)) return { id: p.id, name: p.name };
-  }
-  return null;
+/* Whether every machine of its plan has been away longer than Hornhoof waits before it counts one gone. */
+async function machinesGone(ctx: Ctx, agentId: string): Promise<boolean> {
+  const sub = await liveSubscription(ctx, agentId);
+  if (!sub) return true;
+  const machines = sub.kind === 'api_key' ? [ownBuiltin(ctx.config)] : (await planNodes(ctx.db, [sub.id])).map(n => nodeIdentity(n.id));
+  const now = ctx.clock();
+  return machines.every(node => now - (ctx.hub.awaySince(node) ?? now) > MACHINE_AWAY_MS);
 }
 
-async function handQueuedToFree(ctx: Ctx, agent: Agent, task: Task, w: Wake): Promise<Moved | null> {
+/* Why a turn cannot go out until somebody acts: no plan, a plan with no machine, or one to sign in or set up. */
+const NEEDS_SOMEBODY: ReadonlySet<AgentState['reason']> = new Set(['no_subscription', 'waiting_machine', 'needs_login', 'needs_setup']);
+
+/* Whether an employee cannot start work for longer than a short break: its plan is at its limit, needs somebody, or has
+   had no machine for a while. One busy with another turn can start, and a node that updates comes back by itself. The work
+   of a switched-off employee is handed back by leaveIfOff, for its head to give. */
+async function cannotStart(ctx: Ctx, agent: Agent): Promise<boolean> {
+  if (agent.switchedOffAt) return false;
+  const state = await agentState(ctx, agent.id);
+  if (state.limitUntil || state.budgetUntil) return true;
+  if (state.reason === 'machine_offline') return machinesGone(ctx, agent.id);
+  return NEEDS_SOMEBODY.has(state.reason);
+}
+
+/* A worker of a role in a department and outside its teams, whose work another of the role may take. */
+const inRolePool = (agent: Agent): agent is Agent & { departmentId: string; roleKey: string } =>
+  agent.kind === 'worker' && !agent.teamId && Boolean(agent.roleKey && agent.departmentId);
+
+/* A free worker of its role for member work none has begun. Work whose executor only is busy waits for it. */
+async function freeForUnstarted(ctx: Ctx, agent: Agent, task: Task): Promise<{ id: string; name: string } | null> {
+  if (!isUnstartedMemberWork(task, agent.id) || !inRolePool(agent) || !await transferableWork(ctx, task)) return null;
+  const [started] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(eq(jobs.taskId, task.id), isNotNull(jobs.startedAt))).limit(1);
+  if (started || !await cannotStart(ctx, agent)) return null;
+  const [other] = await freePeers(ctx, { id: agent.id, departmentId: agent.departmentId, roleKey: agent.roleKey }, task);
+  return other ?? null;
+}
+
+async function handUnstartedOn(ctx: Ctx, agent: Agent, task: Task, w: Wake): Promise<Moved | null> {
   if (w.why !== 'assigned') return null;
-  const [running] = await ctx.db.select(idOnly(jobs)).from(jobs).where(and(conversationOf(agent.id), eq(jobs.status, 'running'))).limit(1);
-  if (!running) return null;
-  const other = await freeForQueued(ctx, agent.id, task);
-  return other ? handOver(ctx, task, other.id, `${agent.name} is busy with another turn, so ${other.name} takes the unstarted work.`) : null;
+  /* Work given to a named developer waits for them: where the department runs slots it never drifts to another developer. */
+  if (await slotsApply(ctx.db, task)) return null;
+  const other = await freeForUnstarted(ctx, agent, task);
+  return other ? handOver(ctx, task, other.id, `${agent.name} cannot start it now, so ${other.name} takes the unstarted work.`) : null;
 }
 
 const mayCheckTask = (task: Task): boolean => ['open', 'working', 'review'].includes(task.status) && !task.externalWait && !task.paused;
@@ -729,7 +764,7 @@ async function checkHeld(ctx: Ctx, job: HeldJob, task: Task, worked: boolean): P
 export async function afterJob(ctx: Ctx, jobId: string): Promise<void> {
   const program = clearTurnProgram(ctx, jobId);
   const [job] = await ctx.db
-    .select({ companyId: jobs.companyId, agentId: jobs.agentId, kind: jobs.kind, status: jobs.status, error: jobs.error, taskId: jobs.taskId, startedAt: jobs.startedAt, finishedAt: jobs.finishedAt, failure: jobs.failure, inboxWake: jobs.inboxWake })
+    .select({ companyId: jobs.companyId, agentId: jobs.agentId, subscriptionId: jobs.subscriptionId, kind: jobs.kind, status: jobs.status, error: jobs.error, taskId: jobs.taskId, startedAt: jobs.startedAt, finishedAt: jobs.finishedAt, failure: jobs.failure, inboxWake: jobs.inboxWake })
     .from(jobs)
     .where(eq(jobs.id, jobId));
   forgetEndedTurn(ctx, jobId, job);
@@ -746,7 +781,10 @@ export async function afterJob(ctx: Ctx, jobId: string): Promise<void> {
   } else if (!handled && job.error === 'machine_restarted') await afterRestartOutsideTask(ctx, jobId);
   await explainEnded(ctx, jobId);
   await leaveIfOff(ctx, job.agentId);
-  await pump(ctx, job.agentId);
+  /* The place the turn freed on a full machine goes to a head's or the orchestrator's turn of any plan first (#2309). */
+  await pumpWaiting(ctx, undefined, true);
+  await pump(ctx, job.agentId, job.subscriptionId);
+  await pumpWaiting(ctx, job.subscriptionId);
 }
 
 /* What the program itself says in a turn: only that shows it got the turn's prompt. A typed mark is a person's Enter or

@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api';
-import { useLanguage, useT, type Language, type Messages } from '../i18n';
+import { partyDepartment, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { useStream } from '../live';
 import { useOpenWindowTask } from '../screens/AgentWindowContext';
 import type { InboxLetter, InboxMode, InboxView, MessageParty } from '../types';
 import { PanelFrame } from './SidePanels';
+import { sayIf } from '@hornhoof/protocol';
 
 type Choice = InboxMode | 'rule';
 const CHOICES: Choice[] = ['rule', 'inbox', 'direct'];
@@ -16,14 +17,15 @@ const READ_AT_ONCE = 200;
 const inboxPath = (agentId: string) => `/api/agents/${agentId}/inbox`;
 
 /* How many letters are unread, for the counter on the window's bar: as the employee's card says, again, read with one letter
-   only, each time its inbox changes, and as the open inbox last heard it. liveId: the employee's own id, which the live
+   only, each time its inbox changes or the stream comes back, and as the open inbox last heard it. liveId: the employee's own id, which the live
    messages name, also for the orchestrator's window. */
 export function useInboxCount(agentId: string, liveId: string | undefined, fromCard: number | undefined): [number, (n: number) => void] {
   const [count, setCount] = useState<{ n: number; asked: number } | null>(null);
   const asked = useRef(0);
   useEffect(() => setCount(null), [agentId, fromCard]);
   useStream(m => {
-    if (fromCard === undefined || m.type !== 'inbox' || m.agentId !== liveId) return;
+    const changed = m.type === 'reconnected' || (m.type === 'inbox' && m.agentId === liveId);
+    if (fromCard === undefined || !changed) return;
     const n = ++asked.current;
     api.get<InboxView>(`${inboxPath(agentId)}?limit=1`).then(
       b => setCount(was => (was && was.asked > n ? was : { n: b.unreadCount, asked: n })),
@@ -108,9 +110,9 @@ function senderOf(t: Messages, language: Language, p: MessageParty): { name: str
   if (p.kind === 'hornhoof') return { name: t.window.hornhoof, about: t.agentInbox.system };
   if (p.agentKind === 'orchestrator') return { name: t.window.orchestrator, about: t.window.hornhoof };
   if (p.kind === 'agent' && p.id === null) return { name: t.window.hiddenEmployee, about: null };
-  const role = p.role?.[language];
+  const role = sayIf(p.role, language);
   const named = role && role.toLocaleLowerCase(language) !== p.name.toLocaleLowerCase(language) ? role : null;
-  const about = [named, p.department?.name[language]].filter(Boolean).join(' · ');
+  const about = [named, partyDepartment(t, language, p.department)].filter(Boolean).join(' · ');
   return { name: p.name, about: about || null };
 }
 

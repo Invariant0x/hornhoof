@@ -27,7 +27,8 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
     const plan = stalePlan();
     const problems: string[] = [];
     page.on('response', response => { if (response.url().includes('/api/') && response.status() >= 400) problems.push(`${response.status()} ${response.url()}`); });
-    await page.clock.install({ time: NOW });
+    /* The page's clock stands at NOW, so the age the screens give a reading does not move with the time the test takes. */
+    await page.clock.setFixedTime(NOW);
     const { errors, openPanel, panel } = await openAgent(page, { lang, theme, width }, 'employee');
     await page.route('**/api/agents/b1', route => route.fulfill({ json: { ...CARD, subscription: plan, runsOn: [{ subscription: plan, models: [] }] } }));
     await openPanel('card');
@@ -36,7 +37,10 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
       await expect(agentCard.getByRole('group', { name: t.subs.limits, exact: true })).toHaveCount(0);
       await expect(agentCard.getByText(/Unknown,|Неизвестно,/)).toHaveCount(0);
     } else {
-      await expect(agentCard.getByRole('group', { name: t.subs.limits, exact: true })).toContainText(t.subs.unknown(lang === 'en' ? '09:44 PM' : '21:44'));
+      /* The window started over since the reading, which is the last there is: its share stays, with its age. */
+      const meters = agentCard.getByRole('group', { name: t.subs.limits, exact: true });
+      await expect(meters).toContainText('100%');
+      await expect(meters).toContainText(t.subs.ago.minutes(16));
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`agent-${BEFORE ? 'before' : 'after'}-${lang}-${theme}-${width}.png`), fullPage: true });
@@ -51,7 +55,9 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
       await expect(card.getByText(/No data yet|Пока нет данных/).first()).toBeVisible();
       await expect(card.getByText(/Unknown,|Неизвестно,/)).toHaveCount(0);
     } else {
-      await expect(card.getByRole('group', { name: t.subs.limits, exact: true })).toContainText(t.subs.unknown(lang === 'en' ? '09:44 PM' : '21:44'));
+      const meters = card.getByRole('group', { name: t.subs.limits, exact: true });
+      await expect(meters).toContainText('100%');
+      await expect(meters).toContainText(t.subs.ago.minutes(16));
       await expect(card.getByText(t.subs.limitReached(null), { exact: true })).toHaveCount(0);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -63,7 +69,7 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
 
 test('fresh Antigravity limits replace the stale snapshot without a reload of the app', async ({ page }) => {
   const plan = stalePlan();
-  await page.clock.install({ time: NOW });
+  await page.clock.setFixedTime(NOW);
   await page.addInitScript(() => { localStorage.setItem('hh-lang', 'en'); localStorage.setItem('hh-theme', 'light'); });
   const { serveApi } = await import('./api');
   await serveApi(page);
@@ -73,7 +79,7 @@ test('fresh Antigravity limits replace the stale snapshot without a reload of th
   await page.getByRole('navigation').getByRole('button', { name: en.shell.tabs.subscriptions, exact: true }).click();
   await page.getByRole('button', { name: en.tables.openCard('Antigravity'), exact: true }).click();
   const card = page.getByRole('article', { name: 'Antigravity, Ivan', exact: true });
-  await expect(card).toContainText('Unknown, last data from 09:44 PM');
+  await expect(card).toContainText(en.subs.ago.minutes(16));
 
   Object.assign(plan, {
     limits: { status: 'allowed', windows: [{ name: 'five_hour', utilization: 0.3, resetsAt: '2026-11-05T02:19:23.000Z' }], complete: true },
@@ -83,7 +89,8 @@ test('fresh Antigravity limits replace the stale snapshot without a reload of th
   await page.getByRole('navigation').getByRole('button', { name: en.shell.tabs.subscriptions, exact: true }).click();
   await page.getByRole('button', { name: en.tables.openCard('Antigravity'), exact: true }).click();
   await expect(card).toContainText('30%');
-  await expect(card).not.toContainText('Unknown,');
+  /* A fresh reading gives no age at all, whatever it would say. */
+  await expect(card.getByTitle(/^Last reading /)).toHaveCount(0);
 });
 
 const CLAUDE_NOW = Date.parse('2026-11-13T21:06:00.000Z');
@@ -147,8 +154,8 @@ for (const lang of ['en', 'ru'] as const) for (const skin of BUILTIN_SKINS.map(s
     const ivanRow = page.locator('tr.rm', { hasText: 'Ivan' });
     const claraRow = page.locator('tr.rm', { hasText: 'Clara' });
     const maxRow = page.locator('tr.rm').filter({ has: page.locator('td', { hasText: /^Max$/ }) });
-    const claraOffline = t.subs.offlineLimit(lang === 'en' ? '05:22 PM' : '17:22');
-    const maxOffline = t.subs.offlineLimit(lang === 'en' ? '06:51 PM' : '18:51');
+    const claraOffline = t.subs.usedAgo('72%', t.subs.ago.hours(3));
+    const maxOffline = t.subs.usedAgo('55%', t.subs.ago.hours(2));
 
     await expect(ivanRow).toContainText(t.subs.notOnPlan);
     await expect(ivanRow).toContainText('96%');
@@ -172,14 +179,14 @@ for (const lang of ['en', 'ru'] as const) for (const skin of BUILTIN_SKINS.map(s
     await expect(ivanCard).not.toContainText(/Unknown,|Неизвестно,/);
 
     await expect(claraCard).toContainText(t.cards.notes.offline('workstation-eu'));
-    await expect(claraCard).toContainText(claraOffline);
+    await expect(claraCard).toContainText(t.subs.ago.hours(3));
     await expect(claraCard).not.toContainText(/Unknown,|Неизвестно,/);
 
     for (const card of [ivanCard, claraCard]) {
-      const blocks = await box(card.locator('.blocks'));
-      for (const blk of await card.locator('.blocks > .blk').all()) {
-        const own = await box(blk);
-        expect(own.x + own.width).toBeLessThanOrEqual(blocks.x + blocks.width + 1);
+      const frame = await box(card);
+      for (const piece of await card.locator('.pl-limit, .emp-tile, .cb-block').all()) {
+        const own = await box(piece);
+        expect(own.x + own.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
       }
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

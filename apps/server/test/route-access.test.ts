@@ -35,6 +35,7 @@ const publicRoutes = new Map([
   ['POST /api/feedback/inbound', "public feedback receiver, only on Hornhoof's own installation: a report of the strict shape, at most 16 KB with a shared ingress budget, which adds a signal to the inbox and does nothing else"],
 ]);
 const guards: { name: string; path: RegExp; rule: string }[] = [
+  { name: 'mcpOwner', path: /^\/api\/company\/mcp-servers(?:\/(?:preview|:name))?$/, rule: 'the signed-in company owner manages remote tool connections' },
   { name: 'requirePerson', path: /^\/api\//, rule: 'human session and company scope' },
   { name: 'agentFor', path: /^\/api\/agents\//, rule: 'human session and reachable agent' },
   { name: 'programFor', path: /^\/api\/agents\/:id\/terminal$/, rule: 'human session and the plan the program really runs on' },
@@ -57,6 +58,7 @@ const guards: { name: string; path: RegExp; rule: string }[] = [
   { name: 'identify', path: /^\/api\/nodes\/socket$/, rule: 'node key before websocket upgrade' },
   { name: 'nodeOf', path: /^\/api\/harness\/(?:claim|:key\/(?:done|failed|bundle|parts\/:index))$/, rule: 'node key, and a build of that node or of a product whose tests it may take' },
   { name: 'requireKeeper', path: /^\/api\/network\/(?:certificate|peers|report|secrets|backups|computer(?:\/:id)?)$/, rule: "this machine's keeper alone: its address together with the header no door lets through" },
+  { name: 'peerKeeper', path: /^\/api\/network\/files$/, rule: "another machine's keeper through the peer link, its address together with the header no door lets through, while this server leads" },
   { name: 'redeemTicket', path: /^\/api\/network\/join$/, rule: "the one-use join ticket and a signature from the machine's key" },
   { name: 'signedRenewal', path: /^\/api\/network\/renew$/, rule: "a request signed with the machine's own key, of this moment and taken once" },
   { name: 'ownSession', path: /^\/api\/me\/key$/, rule: "the person's own session, or the orchestrator acting for them, never a head" },

@@ -1,6 +1,6 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, randomUUID, webcrypto } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
@@ -341,6 +341,10 @@ describe('routeOf', () => {
 
   it.each([
     ['hello on the peer door', asked('GET', '/peer/hello'), 'peer', 'worker', db, { to: 'hello' }],
+    ['a file of the store', asked('GET', `/peer/files/${'a'.repeat(64)}`), 'peer', 'worker', db, { to: 'file', sha256: 'a'.repeat(64), put: false }],
+    ["a file of the store's backup, fetched", asked('GET', `/peer/store-backup/${'b'.repeat(64)}`), 'peer', 'worker', db, { to: 'file', sha256: 'b'.repeat(64), put: false, backup: true }],
+    ["a file of the store's backup, given back", asked('PUT', `/peer/store-backup/${'c'.repeat(64)}`), 'peer', 'worker', db, { to: 'file', sha256: 'c'.repeat(64), put: true, backup: true }],
+    ["a backup name that is no hash", asked('GET', '/peer/store-backup/../files'), 'peer', 'worker', db, refused(404)],
     ['hello on the app door', asked('GET', '/peer/hello'), 'app', 'worker', null, { to: 'hello' }],
     ['the app on the peer door', connect(APP_AUTHORITY), 'peer', 'worker', db, { to: 'app' }],
     ['the app on the app door', connect(APP_AUTHORITY), 'app', 'data', db, { to: 'app' }],
@@ -435,6 +439,14 @@ describe('peerHeaders', () => {
     expect(peerHeaders(asked({ [VIA]: WORKER_ID, [MARK]: '1' }), peer)).not.toHaveProperty(MARK);
   });
 
+  it("passes on the mark of the peer's own built-in node, which only the peer's keeper writes (#2313)", () => {
+    const NODE = 'x-hornhoof-node';
+    expect(peerHeaders(asked({ [NODE]: '1' }), peer)).toMatchObject({ [VIA]: WORKER_ID, [NODE]: '1' });
+    /* What came through the peer's front door from anyone else has none. */
+    expect(peerHeaders(asked({}), peer)).not.toHaveProperty(NODE);
+    expect(peerHeaders(asked({ [NODE]: 'yes' }), peer)).not.toHaveProperty(NODE);
+  });
+
   it('passes an invocation only when it is a uuid', () => {
     expect(peerHeaders(asked({ 'x-hornhoof-invocation': INVOCATION }), peer)['x-hornhoof-invocation']).toBe(INVOCATION);
     expect(peerHeaders(asked({ 'x-hornhoof-invocation': 'not-a-uuid' }), peer)).not.toHaveProperty('x-hornhoof-invocation');
@@ -442,6 +454,37 @@ describe('peerHeaders', () => {
 });
 
 describe('PeerServer', () => {
+  it('closes a stream it answered short, by 404, a refusal or hello, without reading what the peer still sends on it', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const session = clientOf(stand, door.port, stand.worker);
+    const asked: [string, http2.OutgoingHttpHeaders, number][] = [
+      ['a path nobody serves', { ':method': 'GET', ':path': '/' }, 404],
+      ["the database, which a worker may not reach", { ':method': 'CONNECT', ':authority': DB_AUTHORITY }, 403],
+      ['hello', HELLO, 200],
+    ];
+    for (const [what, headers, answered] of asked) {
+      const stream = session.request(headers, { endStream: false });
+      stream.on('error', ignore);
+      stream.write(Buffer.alloc(32 * 1024, 0x61));
+      expect(await statusOf(stream), what).toBe(answered);
+      /* The answer is read whole, as a peer reads it; only what the peer itself sends stays unread. */
+      stream.resume();
+      await closeOf(stream);
+      expect(stream.rstCode, what).toBe(http2.constants.NGHTTP2_NO_ERROR);
+    }
+    /* A switch's short answer, to a data machine that sends on after asking. */
+    const switching = await standUp({ switches: { handle: async () => ({ status: 200, body: { ok: true } }) } });
+    const at = await switching.open('peer');
+    const state = clientOf(switching, at.port, switching.data).request({ ':method': 'GET', ':path': `/peer/switch/state?switch=${INVOCATION}` }, { endStream: false });
+    state.on('error', ignore);
+    state.write(Buffer.alloc(32 * 1024, 0x61));
+    expect(await statusOf(state)).toBe(200);
+    state.resume();
+    await closeOf(state);
+    expect(state.rstCode).toBe(http2.constants.NGHTTP2_NO_ERROR);
+  });
+
   it('refuses at the handshake every client without a valid certificate', async () => {
     const stand = await standUp();
     const other = await makeAuthority(OTHER_COMPANY);
@@ -587,7 +630,10 @@ describe('PeerServer', () => {
   it('serves a bundle only to its holders', async () => {
     const { stand, backups } = await standWithBackups();
     const x = await backups.sealed();
-    backups.keeper.store().put(x.head, x.manifest, x.out);
+    await backups.keeper.store().seal(x.id, part => {
+      copyFileSync(x.out, part);
+      return Promise.resolve({ head: x.head, manifest: x.manifest });
+    });
     backups.view.holders = { [x.id]: [WORKER_ID] };
     await backups.keeper.round();
     for (const kind of ['peer', 'app'] as const) {
@@ -660,13 +706,13 @@ describe('PeerServer', () => {
     expect(await statusOf(misnamed)).toBe(400);
   });
 
-  /* A stand whose keeper takes uploads from the worker's machine, into a control folder of the test's. */
-  async function standWithUploads(max = 1024 * 1024) {
-    const controlDir = mkdtempSync(join(tmpdir(), 'hh-control-'));
+  /* A stand whose keeper takes uploads from the worker's machine, into a control folder of the test's, as a build of the
+     app it names. */
+  async function standWithUploads(max = 1024 * 1024, build = 'build-one', controlDir = mkdtempSync(join(tmpdir(), 'hh-control-'))) {
     const lines: string[] = [];
     const networkId = `99bb2233aabbccdd${'2'.repeat(48)}`;
     const allowed = [{ machine: WORKER_ID, networkId, max, unpackMax: 4 * max }];
-    const taker = new UploadTaker({ controlDir, allowed: () => allowed, log: line => lines.push(line), now: () => new Date('2026-11-11T12:00:05Z') });
+    const taker = new UploadTaker({ controlDir, build, allowed: () => allowed, log: line => lines.push(line), now: () => new Date('2026-11-11T12:00:05Z') });
     const stand = await standUp({ uploads: taker.peer() });
     const door = await stand.open('peer');
     const put = (id: string, length: number | null, machine = stand.worker) =>
@@ -683,7 +729,9 @@ describe('PeerServer', () => {
     sent.end(bytes);
     expect(await statusOf(sent)).toBe(201);
     const name = `${u.networkId}-${id}.tar.gz`;
-    expect(u.files()).toEqual([name]);
+    /* Beside it, the build that took it. */
+    expect(u.files()).toEqual([`${u.networkId}-${id}.taken`, name]);
+    expect(readFileSync(join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${id}.taken`), 'utf8')).toBe('build-one');
     const file = join(u.controlDir, UPLOADS_DIR, name);
     expect(readFileSync(file).equals(bytes)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -746,7 +794,7 @@ describe('PeerServer', () => {
     /* A part an earlier keeper left is no upload, and goes when the keeper starts; an upload whose load is asked stays. */
     writeFileSync(join(u.controlDir, UPLOADS_DIR, 'left-over.tar.gz.part'), 'half');
     u.taker.start();
-    expect(u.files()).toEqual([`${u.networkId}-${id}.tar.gz`]);
+    expect(u.files()).toEqual([`${u.networkId}-${id}.taken`, `${u.networkId}-${id}.tar.gz`]);
     /* One a keeper took and asked no load of is none either. */
     rmSync(join(u.controlDir, LOAD_FILE));
     u.taker.start();
@@ -772,16 +820,8 @@ describe('PeerServer', () => {
       three.end(randomBytes(1024));
       expect(await statusOf(three)).toBe(409);
     }
-    /* The load failed: the same upload is taken again. */
-    const place = join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${first}`);
-    rmSync(join(u.controlDir, LOAD_FILE));
-    rmSync(`${place}.tar.gz`);
-    writeFileSync(`${place}.failed`, 'The upload could not be loaded.\n');
-    const four = u.put(first, 1024);
-    four.end(randomBytes(1024));
-    expect(await statusOf(four)).toBe(201);
-    expect(u.files()).toEqual([`${u.networkId}-${first}.tar.gz`]);
     /* The load went through: offered again, it is answered as taken, and nothing is taken or loaded twice. */
+    const place = join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${first}`);
     rmSync(join(u.controlDir, LOAD_FILE));
     rmSync(`${place}.tar.gz`);
     writeFileSync(`${place}.done`, '');
@@ -789,13 +829,89 @@ describe('PeerServer', () => {
     five.on('error', ignore);
     five.end(randomBytes(1024));
     expect(await statusOf(five)).toBe(201);
-    expect([u.files(), existsSync(join(u.controlDir, LOAD_FILE))]).toEqual([[`${u.networkId}-${first}.done`], false]);
+    expect([u.files().filter(name => !name.endsWith('.taken')), existsSync(join(u.controlDir, LOAD_FILE))]).toEqual([[`${u.networkId}-${first}.done`], false]);
     /* What was said of a machine that owes nothing any more goes when the next one comes. */
     u.allowed[0] = { ...u.allowed[0]!, machine: DATA_ID, networkId: 'ab'.repeat(32) };
     const six = u.put(randomUUID(), 1024, u.stand.data);
     six.end(randomBytes(1024));
     expect(await statusOf(six)).toBe(201);
     expect(u.files().filter(name => name.endsWith('.done'))).toEqual([]);
+  });
+
+  /* The updater's line for a load that failed, as the leader names it to the machine and to its card: each line
+     apps/updater/lib/handoff.sh gives once it took the upload. */
+  const LOAD_FAILS: Record<string, string> = {
+    'The folder to unpack the upload in could not be made.': 'server',
+    'The upload unpacks to more than it may.': 'content',
+    'The upload cannot be read.': 'content',
+    'The upload holds a file that is no table of the company.': 'content',
+    'The upload holds a table twice.': 'content',
+    'The upload holds what is no file.': 'content',
+    'The upload holds a table this server has none of.': 'schema',
+    'A file of the upload names a column its table has none of.': 'schema',
+    'A table of the upload could not be loaded.': 'rows',
+    'The database for the upload could not be made.': 'server',
+    "This server's schema could not be loaded into the database for the upload.": 'server',
+    'The database for the upload could not be asked.': 'server',
+    'The database of the upload could not be given its name.': 'server',
+    'The request names no database of an upload.': 'server',
+  };
+
+  /* What a machine is answered when it offers an upload: the status, and the body as JSON when there is one. */
+  async function answerOf(stream: ClientHttp2Stream): Promise<[number | null, unknown]> {
+    const status = await statusOf(stream);
+    const text = await textOf(stream).catch(() => '');
+    return [status, text ? JSON.parse(text) : null];
+  }
+
+  it('refuses an upload again, saying why, once its load failed on this build, and takes it once more on another build', async () => {
+    const u = await standWithUploads();
+    const id = randomUUID();
+    const taken = u.put(id, 1024);
+    taken.end(randomBytes(1024));
+    expect(await statusOf(taken)).toBe(201);
+    /* The updater could not load it: its table names a column the leader's schema has none of. */
+    const place = join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${id}`);
+    rmSync(join(u.controlDir, LOAD_FILE));
+    rmSync(`${place}.tar.gz`);
+    writeFileSync(`${place}.failed`, 'A file of the upload names a column its table has none of.\n');
+    /* Offered again, it is refused before a byte is kept, with why in a word of the leader's, and no load is asked. */
+    const again = u.put(id, 2048);
+    again.end(randomBytes(2048));
+    expect(await answerOf(again)).toEqual([422, { why: 'schema' }]);
+    expect([u.files().filter(name => !name.startsWith(`${u.networkId}-${id}.`)), existsSync(`${place}.tar.gz`), existsSync(join(u.controlDir, LOAD_FILE))]).toEqual([[], false, false]);
+    /* The leader's word to its app names it, with since when, for the machine's card; the line itself goes to the log, once. */
+    expect(u.taker.failed()).toEqual([{ machine: u.networkId, why: 'schema', since: statSync(`${place}.failed`).mtime.toISOString() }]);
+    const twice = u.put(id, 1024);
+    twice.end(randomBytes(1024));
+    expect(await statusOf(twice)).toBe(422);
+    expect(u.lines.filter(line => line.includes('A file of the upload names a column its table has none of.'))).toHaveLength(1);
+    /* Each line the updater gives has a word of its own. */
+    const shell = readFileSync(new URL('../../updater/lib/handoff.sh', import.meta.url), 'utf8');
+    const loading = shell.slice(shell.indexOf('\nunpack_upload() {'), shell.indexOf('\ndb_volume() {'));
+    const said = new Set([...loading.matchAll(/UPLOAD_WHY=(['"])(.+?)\1/g)].map(found => found[2]!));
+    expect([...said].sort()).toEqual(Object.keys(LOAD_FAILS).sort());
+    for (const [line, why] of Object.entries(LOAD_FAILS)) {
+      writeFileSync(`${place}.failed`, `${line}\n`);
+      const offered = u.put(id, 1024);
+      offered.end(randomBytes(1024));
+      expect(await answerOf(offered), line).toEqual([422, { why }]);
+    }
+    /* Another build of the leader takes it once more, and refuses it again only once that one's load failed too. */
+    const next = await standWithUploads(1024 * 1024, 'build-two', u.controlDir);
+    const retaken = next.put(id, 1024);
+    retaken.end(randomBytes(1024));
+    expect(await statusOf(retaken)).toBe(201);
+    expect([existsSync(`${place}.failed`), existsSync(`${place}.tar.gz`), next.taker.failed()]).toEqual([false, true, []]);
+    rmSync(join(u.controlDir, LOAD_FILE));
+    rmSync(`${place}.tar.gz`);
+    writeFileSync(`${place}.failed`, 'The upload cannot be read.\n');
+    const refused = next.put(id, 1024);
+    refused.end(randomBytes(1024));
+    expect(await answerOf(refused)).toEqual([422, { why: 'content' }]);
+    /* A machine that owes nothing any more takes what was said of its upload with it. */
+    next.allowed.length = 0;
+    expect(next.taker.failed()).toEqual([]);
   });
 
   it('passes the paths of a switch to what handles them, with the body as JSON', async () => {
@@ -1187,6 +1303,65 @@ describe('PeerServer', () => {
     await closed;
     await gaveUp;
     expect(await connectFails(door.port)).toBe(true);
+  });
+
+  it('opens a four-megabyte receive window on both the session and each stream, and disables Nagle', async () => {
+    const burstBytes = 2 * 1024 * 1024;
+    let received = 0;
+    const stand = await standUp({
+      uploads: {
+        put: async (_peer, _id, body) => {
+          for await (const chunk of body) received += (chunk as Buffer).length;
+          return { status: 201 };
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    expect((door.tls as { noDelay?: boolean }).noDelay).toBe(true);
+
+    /* A relay hop whose return path holds back WINDOW_UPDATE frames once the upload body starts flowing. */
+    let holdReturn = false;
+    const heldReturn: Buffer[] = [];
+    let releaseReturn = (): void => {};
+    const proxy = net.createServer({ noDelay: true }, client => {
+      const upstream = net.connect({ host: '127.0.0.1', port: door.port, noDelay: true });
+      client.on('error', ignore);
+      upstream.on('error', ignore);
+      client.pipe(upstream);
+      upstream.on('data', (chunk: Buffer) => {
+        if (holdReturn) heldReturn.push(Buffer.from(chunk));
+        else client.write(chunk);
+      });
+      upstream.once('end', () => client.end());
+      releaseReturn = () => {
+        holdReturn = false;
+        for (const chunk of heldReturn.splice(0)) if (!client.destroyed) client.write(chunk);
+      };
+      onTestFinished(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+    });
+    const relay = await listening(proxy);
+
+    const session = clientOf(stand, relay.target.port, stand.data);
+    expect(await statusOf(session.request(HELLO))).toBe(200);
+    await until(() => (session.state.remoteWindowSize ?? 0) >= 4 * 1024 * 1024 || (session.remoteSettings.initialWindowSize ?? 0) === 65_535);
+    expect(session.remoteSettings.initialWindowSize).toBe(4 * 1024 * 1024);
+
+    holdReturn = true;
+    const upload = session.request({
+      ':method': 'PUT',
+      ':path': `${PEER_PATHS.upload}${randomUUID()}`,
+      'content-length': burstBytes,
+    });
+    upload.on('error', ignore);
+    upload.end(Buffer.alloc(burstBytes, 0x62));
+
+    await until(() => received === burstBytes || session.state.remoteWindowSize === 0);
+    expect(received).toBe(burstBytes);
+    releaseReturn();
+    expect(await statusOf(upload)).toBe(201);
   });
 });
 

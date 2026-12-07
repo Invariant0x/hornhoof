@@ -22,7 +22,7 @@ const on = (copy: string, generation = 7): SyncRecord => ({ state: 'on', copy, e
    second. A beats each second from -300 with "I lead, normal, commits wait for B", and stops after 0 unless said. */
 function watching(script: {
   beats?: (t: number) => boolean; route?: (t: number) => { state: 'held' | 'empty'; generation: number }; record?: (t: number) => SyncRecord;
-  up?: (t: number) => boolean; holds?: boolean; ready?: boolean; lost?: boolean; followed?: Term | null; onTake?: (w: Watcher) => void;
+  up?: (t: number) => boolean; holds?: boolean; ready?: boolean; lost?: boolean; followed?: Term | null; onTake?: (w: Watcher) => void; verify?: (lsn: string) => Promise<void>;
   /* From that second on the leader's keeper beats on with no lease, and says its disk is full. */
   idleFrom?: number;
 } = {}) {
@@ -36,7 +36,7 @@ function watching(script: {
   const probes: number[] = [];
   const asks: { at: number; on: boolean }[] = [];
   const lines: string[] = [];
-  const leads: Beat = { machine: A, host: 'debian', stance: { kind: 'lead', term: TERM, lease: 'normal', sync: B, until: 0 }, number: 1, reach: null, ready: true, full: false };
+  const leads: Beat = { machine: A, host: 'debian', stance: { kind: 'lead', term: TERM, lease: 'normal', sync: B, until: 0, checkpoint: {lsn:'0/123',generation:7,epoch:3} }, number: 1, reach: null, ready: true, full: false };
   const own = (): Beat => ({ machine: B, host: 'mac', stance: it.stance(), number: 2, reach: null, ready: true, full: false });
   const it: Watcher = new Watcher({
     dir, self: { networkId: B },
@@ -54,7 +54,7 @@ function watching(script: {
     beat: own,
     /* Its maker wrote down which machine the copy was made on; the link may name nobody by now. */
     leader: () => ({ networkId: A }),
-    ready: () => script.ready ?? true, holds: () => script.holds ?? false, reach: () => '2026-11-11T11:59:58.000Z',
+    verify: script.verify ?? (async () => {}), ready: () => script.ready ?? true, holds: () => script.holds ?? false, reach: () => '2026-11-11T11:59:58.000Z',
     take: async taking => {
       script.onTake?.(it);
       takes.push({ at: said.t, taking });
@@ -79,6 +79,22 @@ function watching(script: {
 }
 
 describe('the copy that watches the machine it follows', () => {
+  it('asks the owner when the leader did not send a replication boundary', async () => {
+    const w = watching();
+    if (w.leads.stance.kind === 'lead') delete w.leads.stance.checkpoint;
+    await w.until(60);
+    expect(w.takes).toEqual([]);
+    expect(w.asks.some(a => a.on)).toBe(true);
+  });
+
+  it('asks instead of taking the server when the local origin has not reached the checkpoint', async () => {
+    const w = watching({ verify: async () => { throw new Error('replication behind'); } });
+    await w.until(60);
+    expect(w.takes).toEqual([]);
+    expect(w.asks.filter(a => a.on)).toHaveLength(1);
+    expect(w.it.attempting()).toBe(false);
+  });
+
   it('takes over once the leader is gone', async () => {
     const w = watching();
     await w.until(36);
@@ -157,7 +173,8 @@ describe('the copy that watches the machine it follows', () => {
     await w.until(37);
     expect(w.takes).toEqual([]);
     await w.until(45);
-    expect(w.takes.map(take => take.at)).toEqual([38]);
+    expect(w.takes).toEqual([]);
+    expect(w.asks.some(a => a.on)).toBe(true);
   });
 
   it('tries again when it could not write the takeover down', async () => {

@@ -116,6 +116,76 @@ describe('the updater and what a machine held when it stopped holding the data',
     expect((await runOnce(server, null)).calls.some(c => c.includes(' TO STDOUT '))).toBe(false);
   });
 
+  /* The company server is at 23 migrations, of the build this machine runs; the machine's database at 20. */
+  const handOver = (s: Stand, id: string, over: object = {}) => {
+    writeFileSync(join(s.control, 'replica.json'), '{}');
+    writeFileSync(join(s.control, 'upload.json'), JSON.stringify({ id, migrations: 23, digest: DIGESTS['0.4.0'], ...over }), { mode: 0o600 });
+  };
+
+  it("packs a working copy that this build's migrations brought to the company server's schema, and keeps the database as it was", async () => {
+    const s = stand(COPY_ENV);
+    const id = randomUUID();
+    handOver(s, id);
+    const r = await runOnce(s, null, COPY);
+    const at = (part: string) => r.calls.findIndex(c => c.includes(part));
+    const made = at('-c CREATE DATABASE hornhoof_handover');
+    const dumped = at('pg_dump -U hornhoof --no-owner --no-privileges --no-publications --no-subscriptions -d hornhoof');
+    const migrated = at('compose run --rm --no-deps -T -e HORNHOOF_UPLOAD_MIGRATIONS=23 migrate');
+    expect([made >= 0, dumped > made, migrated > dumped]).toEqual([true, true, true]);
+    /* Each table is read from the working copy once it is at that schema, and none from the database itself. */
+    const read = r.calls.filter(c => c.includes(' TO STDOUT '));
+    expect(read).toEqual(TABLES.map(table => `docker exec dbcid psql -U hornhoof -d hornhoof_handover -v ON_ERROR_STOP=1 -q -c COPY "${table.split('.')[0]}"."${table.split('.')[1]}" TO STDOUT (FORMAT csv, HEADER true)`));
+    expect(r.calls.indexOf(read[0]!)).toBeGreaterThan(migrated);
+    expect(namesIn(join(s.control, 'uploads', `${id}.tar.gz`))).toEqual(TABLES.map(table => `${table}.csv`));
+    expect(listed(s, 'uploads')).toEqual([`${id}.done`, `${id}.tar.gz`]);
+    /* The database stays at its own schema, and the working copy goes once the upload is made. */
+    expect(readFileSync(join(s.dir, 'migrations'), 'utf8')).toBe('20');
+    expect(existsSync(join(s.dir, 'db-hornhoof_handover'))).toBe(false);
+    expect(r.calls.findLastIndex(c => c.includes('DROP DATABASE IF EXISTS hornhoof_handover'))).toBeGreaterThan(r.calls.indexOf(read.at(-1)!));
+    expect(has(s, 'upload.json')).toBe(false);
+  });
+
+  it("packs nothing, and says why, while this machine runs another build than the company server or its build is of another schema", async () => {
+    const cases: { over?: object; env?: Record<string, string>; said: string }[] = [
+      { over: { digest: DIGESTS['0.4.1'] }, said: 'This machine runs another build than the company server: it waits for its update before it gives what it holds.' },
+      { over: { digest: undefined }, said: 'The company server in reach has not confirmed the build it runs: this machine waits for that before it gives what it holds.' },
+      { env: { STUB_BUILD_MIGRATIONS: '22' }, said: "This build has 22 migrations and the company server's schema 23: this machine waits for its update to the company server's build before it gives what it holds." },
+      { env: { STUB_HANDOVER_COPY: 'fail' }, said: "The working copy of this machine's database could not be made." },
+    ];
+    for (const c of cases) {
+      const s = stand(COPY_ENV);
+      const id = randomUUID();
+      handOver(s, id, c.over);
+      const r = await runOnce(s, null, { ...COPY, ...c.env });
+      expect(listed(s, 'uploads'), c.said).toEqual([`${id}.failed`]);
+      expect(readFileSync(join(s.control, 'uploads', `${id}.failed`), 'utf8').trim()).toBe(c.said);
+      expect(r.calls.some(call => call.includes(' TO STDOUT ')), c.said).toBe(false);
+      expect(readFileSync(join(s.dir, 'migrations'), 'utf8'), c.said).toBe('20');
+      expect(existsSync(join(s.dir, 'db-hornhoof_handover')), c.said).toBe(false);
+    }
+  });
+
+  /* The count alone is no answer: a copy that has as many migrations as the company server may still not be of its
+     schema, and only this build's migrate service says it is. */
+  it("packs nothing, and says why, when this build's migrate service refuses the working copy or does not run, though the copy counts the company server's migrations", async () => {
+    const cases = [
+      { mode: 'foreign', said: "This machine's database has migrations this build does not have: it waits for an update that has them before it gives what it holds." },
+      { mode: 'gone', said: "This machine's database could not be brought to the company server's schema." },
+    ];
+    for (const c of cases) {
+      const s = stand(COPY_ENV);
+      writeFileSync(join(s.dir, 'migrations'), '23');
+      const id = randomUUID();
+      handOver(s, id);
+      const r = await runOnce(s, null, { ...COPY, STUB_HANDOVER_MIGRATE: c.mode });
+      expect(listed(s, 'uploads'), c.mode).toEqual([`${id}.failed`]);
+      expect(readFileSync(join(s.control, 'uploads', `${id}.failed`), 'utf8').trim(), c.mode).toBe(c.said);
+      expect(r.calls.some(call => call.includes(' TO STDOUT ')), c.mode).toBe(false);
+      expect(readFileSync(join(s.dir, 'migrations'), 'utf8'), c.mode).toBe('23');
+      expect(existsSync(join(s.dir, 'db-hornhoof_handover')), c.mode).toBe(false);
+    }
+  });
+
   it('loads an upload as data alone', async () => {
     const s = stand();
     const id = randomUUID();
@@ -337,6 +407,8 @@ describe('the updater and what a machine held when it stopped holding the data',
       },
       { name: 'more than it may unpack to', files: { 'public.tasks.csv': `id,title\n${'1,x\n'.repeat(4000)}` }, over: { unpackMax: 4096 }, line: 'The upload unpacks to more than it may.', noDatabase: true },
       { name: 'no packed file', files: {}, more: () => [], line: 'The upload cannot be read.', noDatabase: true },
+      /* A table this server has none of is a refusal at its schema: nothing of the upload counts as loaded (head's rule, 01.12). */
+      { name: 'a table this server has none of', files: { 'public.tasks.csv': TASKS, 'public.gone.csv': 'id\n1\n' }, line: 'The upload holds a table this server has none of.' },
       { name: 'a column the table has none of', files: { 'public.tasks.csv': 'id,nope\n1,2\n' }, line: 'A file of the upload names a column its table has none of.' },
       { name: 'a column that is no name', files: { 'public.tasks.csv': 'id,"title) FROM PROGRAM \'id\'; --"\n1,2\n' }, line: 'A file of the upload names a column its table has none of.' },
       { name: 'a file with no header', files: { 'public.tasks.csv': '' }, line: 'A file of the upload names a column its table has none of.' },
@@ -364,16 +436,8 @@ describe('the updater and what a machine held when it stopped holding the data',
       expect(has(s, 'load.json'), one.name).toBe(false);
     }
 
-    /* A file of a table this server has none of is said and left out, and the rest is loaded. */
-    const s = stand();
-    const id = randomUUID();
-    load(s, id, packed(s, id, { 'public.tasks.csv': TASKS, 'public.gone.csv': 'id\n1\n' }));
-    const r = await runOnce(s, null);
-    expect(r.out).toContain('The upload holds a table this server has none of: public.gone.');
-    expect(copies(r.calls)).toHaveLength(1);
-    expect(listed(s, 'uploads')).toEqual([`${NID}-${id}.done`]);
-
     /* A database a stop left half loaded goes first. */
+    const id = randomUUID();
     const left = stand();
     writeFileSync(join(left.dir, 'db-hornhoof_uploading_00aa00aa00aa00aa_20261110t000000'), '0');
     load(left, id, packed(left, id, { 'public.tasks.csv': TASKS }));
@@ -565,6 +629,19 @@ describe('the updater and what a machine held when it stopped holding the data',
     const unasked = await runOnce(silent.s, null, { ...COPY, STUB_STATE_ASK: 'fail' });
     expect(unasked.calls.some(c => c.includes(' rm -sf ') || c.startsWith('docker volume rm'))).toBe(false);
     expect(stepOf(silent.s)).toBe('check');
+
+    /* A database the keeper kept under an old name holds what the leader never merged, and is a person's to decide on:
+       neither it nor the rest of the machine goes, whatever the suffix of its name. */
+    for (const kept of ['hornhoof_old_20261111t120000', 'hornhoof_old_20261111t120000_5']) {
+      const aside = copyToWipe();
+      writeFileSync(join(aside.s.dir, `db-${kept}`), '0');
+      const left = await runOnce(aside.s, null, COPY);
+      expect(left.calls.some(c => c.includes(' rm -sf ') || c.startsWith('docker volume rm')), kept).toBe(false);
+      expect(stepOf(aside.s)).toBe('check');
+      expect(left.out.split('\n').filter(line => line === 'This machine keeps a database set aside for a person to decide on, so it is not wiped.')).toHaveLength(1);
+      expect([has(aside.s, 'wiped.json'), has(aside.s, 'dumps'), has(aside.s, 'replica.json')]).toEqual([false, true, true]);
+      expect(envOf(aside.s)).toMatchObject({ HORNHOOF_SECRET: SECRETS.HORNHOOF_SECRET, HORNHOOF_ROLE: 'data' });
+    }
 
     /* The settings of a company server name no role: a request there is dropped, and nothing is touched. */
     const server = stand();

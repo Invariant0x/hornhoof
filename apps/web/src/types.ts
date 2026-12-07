@@ -1,11 +1,11 @@
-import type { ApiProtocol, TaskPriority } from '@hornhoof/protocol';
+import type { ApiProtocol, TaskPriority, Texts } from '@hornhoof/protocol';
 import type { EchelonFindingsView, EchelonStage } from '@hornhoof/protocol/echelons';
 import type { EchelonsSnapshot } from '@hornhoof/protocol/echelons';
 import type { ApprovalChannel, ApprovalMode, ApprovalRule as ChannelRule } from '@hornhoof/protocol/approval-policy';
 import type { ExternalWait, TaskWaitFact, WaitSourceKind } from '@hornhoof/protocol/waits';
 import type { SigninStep } from '@hornhoof/protocol/signin';
 import type { Notification } from '@hornhoof/protocol';
-import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey } from '@hornhoof/protocol';
+import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey, TurnThrottle } from '@hornhoof/protocol';
 import type { RoleEffort } from '@hornhoof/protocol/efforts';
 import type { RiskClass, WorkKind } from '@hornhoof/protocol/pipeline-report';
 import type { ProgramRetry, TurnAlarm, TurnProgram, TurnRetry, WorkLine } from '@hornhoof/protocol/map';
@@ -14,7 +14,7 @@ export type { MaterialManifest, MaterialView } from '@hornhoof/protocol';
 export type { FailureKind, Limits, ModelOption, ProgramRetry, ProviderId, TemplateKey, TurnAlarm, TurnRetry, WorkLine };
 
 /* Template text that comes in both languages. */
-export type Lang = { en: string; ru: string };
+export type Lang = Texts;
 
 /* company: the whole company; listed: the departments and teams ticked for the person. */
 export type ScopeKind = 'company' | 'listed';
@@ -102,12 +102,13 @@ export type SubView = {
   owner: { id: string; name: string };
   place: { kind: 'company' | 'department' | 'listed'; id: string | null; name: string };
   /* The machines the plan runs on, oldest first, with its state on each. */
-  machines: { id: string; hostname: string; status: PlanStatus; online: boolean }[];
+  machines: { id: string; hostname: string; status: PlanStatus; online: boolean; hostOnline?: boolean; hostLastSeenAt?: string | null }[];
   limits: Limits | null;
   /* When the last snapshot arrived. Undefined on an older server, null when an old row never recorded it. */
   limitsUpdatedAt?: string | null;
   /* The share of each limit window, in percent, that task turns may use; null: the whole limit. */
   budget: number | null;
+  turnLimit?: number;
   /* The plans its employees go on to at its limit, in order, each with the model to run there or null for their role's;
      empty for any plan of the company with room. None from an older server. */
   fallbacks?: PlanFallback[];
@@ -265,8 +266,11 @@ export type AutonomousReleaseEntry = {
   agentName: string;
   commitSha: string;
   baseCommitSha?: string;
+  /* An entry from before releases relied on CI names a test run; a later one names what the repository's CI said. */
   testRunId: string | null;
-  testRunNumber: number;
+  testRunNumber: number | null;
+  ciState: 'green' | 'none' | null;
+  ciChecks: number | null;
   reviewerAgentId: string | null;
   reviewerName: string;
   verdictStage: string;
@@ -287,7 +291,7 @@ export type ApprovalPolicyView = {
 };
 
 /* The git repository a department's or product's agents clone; the token never comes back, only its last four. */
-export type Repository = { url: string; branch: string; tokenLast4: string | null; author?: { name: string; email: string } | null; testMemoryGb?: number; fullTestCommand?: string | null };
+export type Repository = { url: string; branch: string; tokenLast4: string | null; author?: { name: string; email: string } | null; testMemoryGb?: number; fullTestCommand?: string | null; releaseWorkflow?: string | null };
 
 /* A GitHub key Hornhoof creates repositories with: the user or organization they go to, and only the key's last four. */
 export type RepoKey = { provider: 'github'; owner: string; tokenLast4: string };
@@ -334,6 +338,10 @@ export type OrchestratorState = {
   machineDrain?: MachineDrain | null;
   /* Its machine is short of free memory for its program to start; its turns wait and go on by themselves after. */
   memoryWait?: boolean;
+  /* machine: the turn waits for the machine's ceiling, over all its plans and departments (#2309). */
+  subscriptionWait?: { label: string; running: number; limit: number; machine?: true } | null;
+  /* Its turns wait for a machine of its plan whose account runs its model: how many of the plan's machines run it (#2146). */
+  modelWait?: { model: string; name: string; machines: number } | null;
   reason: 'no_subscription' | 'waiting_machine' | 'needs_login' | 'needs_setup' | 'node_outdated' | 'machine_offline' | null;
   browserError?: string | null;
   busy: boolean;
@@ -439,7 +447,8 @@ export type MessageParty = {
   id: string | null;
   name: string;
   role: Lang | null;
-  department: { id: string; name: Lang } | null;
+  /* A typed name reads as typed in every language; a template department names its template, which the screen words in the reader's language. */
+  department: { id: string; name: Lang; templateKey?: string | null } | null;
   agentKind?: 'orchestrator' | 'head' | 'worker' | 'assistant';
 };
 
@@ -521,7 +530,9 @@ export type TaskLine = {
   assignee: AgentRef | null;
   /* The employee who writes it, when one does; the assignee holds it now, a reviewer at a gate among them. */
   executor?: AgentRef | null;
+  /* The turn it went into: its number in its department, and its id, as departments number their turns apart. */
   turn: number | null;
+  turnId?: string | null;
   parentId: string | null;
   /* The numbers of the tasks it comes after that are not done yet: until they are, it waits. */
   waitsFor: number[];
@@ -530,6 +541,13 @@ export type TaskLine = {
      it exists, by when, its time, and the pipeline and stage it stands on. An older server sends none. */
   goal?: { id: string; number: number; title: string } | null;
   responsible?: PersonRef | null;
+  /* A department head who answers for it in place of a person. An older server sends none. */
+  responsibleAgent?: AgentRef | null;
+  /* The person whose request started the tree the task is in; none for work agents started themselves. */
+  askedBy?: PersonRef | null;
+  /* Where it waits for a turn with a free slot: how many turns ahead (the next is 1), its place in its department's queue and the
+     open turn it waits behind; none for work given out. An older server sends none. */
+  queue?: { ahead: number; position: number; openTurn: number | null } | null;
   why?: string;
   dueAt?: string | null;
   time?: TimeFacts;
@@ -542,10 +560,10 @@ export type TaskLine = {
 /* by.for: the person the orchestrator acted for. */
 export type TaskLogLine = { kind: string; text: string; data: unknown; by: { kind: 'person' | 'agent'; id: string; name: string; for?: { id: string; name: string }; byOrchestrator?: true } | null; at: string };
 export type TaskRequest = { id: string; kind: 'question' | 'choice' | 'approval' | 'stuck'; text: string; commit: string | null; status: string; answer: string | null; byOrchestrator?: boolean; agent: AgentRef | null; at: string };
-/* big: over 50 MB, it lives 30 days on one machine and is lost if that machine goes. */
-export type TaskFile = { id: string; name: string; size: number; by: { id: string; name: string } | null; at: string; big?: true };
+export type TaskFile = { id: string; name: string; size: number; by: { id: string; name: string } | null; at: string };
 
 export type TaskDetail = TaskLine & {
+  mayAssignQuestions?: boolean;
   echelonFindings: EchelonFindingsView;
   /* The person reading it may pause and resume it. */
   mayPause?: boolean;
@@ -661,6 +679,8 @@ export type UncheckedItem =
   | { kind: 'merge' | 'commit'; commit: string };
 
 export type WaitingRequest = MaterialStampView & {
+  canReaddress?: boolean;
+  namedRecipient?: string | null;
   id: string;
   kind: 'question' | 'choice' | 'approval' | 'stuck';
   text: string;
@@ -708,8 +728,8 @@ export type ProposalDecision = MaterialStampView & {
 
 /* A card Hornhoof kept for this person until they say they saw it: a wait past its date that came up to them, a goal at
    risk, a turn that is over, or a version marked in the code that released nothing of its turn. Seeing it decides nothing.
-   turn: the turn a summary or a tag is of, with the version it came out as; tag: what that version is named and why it
-   released nothing. */
+   turn: the turn a summary or a tag is of, with its department, as each numbers its own, and the version it came out as;
+   tag: what that version is named and why it released nothing. */
 export type WaitCard = {
   id: string;
   about: 'late' | 'final_review' | 'goal_risk' | 'turn_summary' | 'release_tag';
@@ -718,7 +738,7 @@ export type WaitCard = {
   kind: WaitSourceKind | null;
   level: number | null;
   at: string;
-  turn: { number: number; version: string | null } | null;
+  turn: { number: number; version: string | null; department: { name: string | null; templateKey: TemplateKey | null } | null } | null;
   tag: { version: string; why: 'unrecorded' | 'stale' } | null;
 };
 
@@ -733,6 +753,13 @@ export type MachineAwayCard = {
   important: { name: string; kind: 'orchestrator' | 'head' }[];
 };
 
+/* A machine whose database copy is still waiting for its schema. */
+export type CopySchemaFailureCard = { id: string; hostname: string; since: string; attempt: number };
+export type CopyGaveUpCard = { id: string; hostname: string; since: string; attempts: number; why: 'failed' | 'slow' | 'late' };
+/* A merge that has waited long or failed often, and keeps the journal of the database from being pruned meanwhile: what
+   it brings back, since when, how often it was tried, and what its last try said. */
+export type MergeStuckCard = { id: string; label: string; since: string; tries: number; error: string | null };
+
 /* A machine short of disk space, whose node takes no new checks or builds since: for its owner and the CEO, gone by itself
    once the node has room again or is off the line. */
 export type MachineLowCard = {
@@ -745,6 +772,8 @@ export type MachineLowCard = {
   names?: Record<string, string>;
 };
 
+export type GitHubLimitCard = { repository: string; resetAt: number | null };
+
 /* Everything that waits for people as /api/requests shows it to this person, and the counts of all of it: per owner, per
    asking agent and in total. */
 export type Decisions = {
@@ -755,8 +784,13 @@ export type Decisions = {
   /* What merges left for the CEO alone. A server from before merges sends none. */
   merges?: MergeDecision[];
   machinesAway?: MachineAwayCard[];
+  copySchemaFailures?: CopySchemaFailureCard[];
+  copyGaveUp?: CopyGaveUpCard[];
+  /* A server from before it told of them sends none. */
+  mergesStuck?: MergeStuckCard[];
   /* A server from before nodes said how full their disk is sends none. */
   machinesLow?: MachineLowCard[];
+  githubLimits?: GitHubLimitCard[];
   counts: { byPerson: Record<string, number>; byAgent: Record<string, number>; total: number };
 };
 
@@ -905,6 +939,10 @@ export type MoveView = {
   progress: number | null;
 };
 
+/* A top-level department as the Machines screen names it: one a person may tick on a machine's card, or one no machine
+   works for. */
+export type MachineDepartment = { id: string; name: string | null; templateKey: TemplateKey | null };
+
 export type MachineView = {
   id: string;
   hostname: string;
@@ -914,24 +952,39 @@ export type MachineView = {
   arch: string;
   owner: { id: string; name: string };
   online: boolean;
+  programsOnline?: boolean;
   lastSeenAt: string | null;
+  /* When its last report came, once none came for longer than the server waits: Operations hears of it. Older servers omit it. */
+  silentSince?: string | null;
   /* The plans that run on it, with their state there; none: it only lends itself to test runs. */
   plans: { id: string; provider: ProviderId; status: PlanStatus; online: boolean }[];
   /* What its nodes said last about how busy it is; none while no node of it is connected. */
   load: NodeLoad | null;
+  /* The turns of all its plans and departments, its built-in node's API keys' with them, and its ceiling of turns at once
+     (#2309); none while it said nothing of its processors. Older servers omit it. */
+  turns?: MachineTurns | null;
   /* The copies of company databases it holds, inside Docker's volumes: none while unmeasured. Older servers omit it. */
   replicas?: MachineReplicas | null;
   /* The employees' working folders of each of its nodes, by the plan the node serves (none for the machine's own node), the
      biggest first: none of a node that says nothing of its disk. Older servers omit it. */
   folders?: { plan: string | null; bytes: number }[];
+  /* Known employee names for the largest working copies on the machine's disk report, filtered by viewer sight. */
+  copyNames?: Record<string, string>;
   /* Takes the company's test runs when it is the freest machine. */
   lendsTests: boolean;
+  /* The departments it works for, of those this person has. Older servers omit it. */
+  departments?: string[];
+  /* Those of them ticked that count for nothing now, as the machine's owner does not have them. Older servers omit it. */
+  departmentsIdle?: string[];
   running: Running;
   /* Older servers omit program snapshots. */
   programs?: ProgramInfo[] | null;
   /* The node builds of its nodes online that are not the server's own node build, null for one that says none; null
      while all are, or while the server tells none apart. */
   otherBuild?: { server: string; nodes: (string | null)[] } | null;
+  /* Its nodes that stopped for an update and have not come back within 5 minutes, the machine's own node with no
+     provider. Left out when every node came back, and by older servers. */
+  notBack?: { provider: ProviderId | null; since: string }[];
   /* Why Playwright's browser failed to start on the machine, or null when it is ready. */
   browserError?: string | null;
   checkError?: string | null;
@@ -948,6 +1001,11 @@ export type MachineView = {
      omit them. */
   keepsBackups?: boolean | null;
   heldBackups?: number | null;
+  /* The area of its disk the company's files may take; null without a keeper. Older servers omit it. */
+  fileStore?: FileStoreArea | null;
+  /* Shared physical disk budget, host/VM measures and write admission (#2374, #2375); older servers omit them. */
+  disk?: MachineDiskView | null;
+  diskUse?: DiskUseView | null;
   /* Its part in holding the company's data, for those who see the whole company. Older servers omit it. */
   data?: DataView | null;
 };
@@ -957,20 +1015,28 @@ export type Unfit =
   | { why: 'phone' | 'no_core' | 'no_link' }
   | { why: 'scope'; person: string; departments?: number };
 
+export type SavingWait = 'dump' | 'seal' | 'server' | 'send' | 'retry';
+
 /* How a machine's copy of the company's data does. */
 export type CopyLine =
   | { line: 'making' | 'remaking'; progress: number }
-  | { line: 'ready' | 'catching_up' | 'saving' }
+  | { line: 'saving'; waiting?: SavingWait; since?: string | null }
+  | { line: 'ready' | 'catching_up' }
   | { line: 'behind'; minutes: number }
   | { line: 'asleep'; since: string | null }
-  | { line: 'stopped'; why: 'disk_full' | 'setup' | null };
+  | { line: 'stopped'; why: 'disk_full' | 'setup' | 'gave_up' | 'path_slow' | 'path_late' | null; since?: string; attempts?: number };
 
 /* A machine's place in the order of who holds the company's data, why it holds no copy, how its copy does, when it
-   stopped holding the data, and, for the machine the server last moved from, until when it ran the server, once its
-   copy is up to date again. Older servers omit that last one. */
+   stopped holding the data, for the machine the server last moved from, until when it ran the server, once its copy is
+   up to date again, and whether its whole copy cannot take the server by itself over a path too slow or late. Older
+   servers omit those last two. upload: why the company server could not load what the machine gave back, and since
+   when, while it takes it no more on the build it runs. */
 export type DataView = {
-  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null;
+  number: number | null; why: string | null; pin: 'none' | number | null; unfit: Unfit | null; copy: CopyLine | null; leftAt: string | null; led?: { until: string } | null; slowPath?: boolean;
+  upload?: { why: UploadFail; since: string };
 };
+/* Why the company server could not load what a machine gave back. */
+export type UploadFail = 'schema' | 'rows' | 'content' | 'server' | 'other';
 
 /* The question a machine that keeps a copy puts to the CEO when the machine that led stopped answering and the copies
    may lack changes. leader.heard: when it was last heard. copies: each copy that is up, with how far its changes
@@ -994,7 +1060,7 @@ export type Switched = { id: string; kind: 'planned' | 'takeover' | 'ceo'; reaso
 
 /* Who holds the company: the machine that leads, those that keep a copy, the one commits wait for marked, and since
    when only the leader holds the changes. */
-export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean }[]; onlySince: string | null };
+export type CopiesView = { leader: string; copies: { hostname: string; sync: boolean; slowPath?: boolean }[]; onlySince: string | null };
 
 /* What runs on a machine now: the employees whose program is there, busy while a turn of theirs runs, and the parts of
    runs it takes, of tests or of other work. */
@@ -1006,6 +1072,11 @@ export type RunningAgent = {
   title: Lang | null;
   department: { id: string; name: string } | null;
   provider: ProviderId;
+  /* The model the employee runs on; omitted by older servers. */
+  model?: string;
+  /* Its name as people read it, and the level its turns think at; null when unknown, omitted by older servers. */
+  modelName?: string | null;
+  effort?: string | null;
   since: string | null;
   task: { number: number; title: string } | null;
   withCeo: boolean;
@@ -1037,7 +1108,188 @@ export type ShownCommand = { id: string; kind: 'machine' | 'plans' | 'add' | 'co
 /* machine: the company's machine it runs on, when the server is on one; the pool counts that computer once. */
 /* webPort: where the company opens on the server's own machine. refusedBy: the machines on the server's network whose
    connections it did not take. Older servers omit both. */
-export type BuiltinView = { online: boolean; load: NodeLoad | null; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null };
+/* The area a machine gives the company's files: the row it is set on, which for the computer the server runs on is the
+   server's own; its owner's number, 0 for none or null for the default; what that gives; what the files take there; and
+   what the disk they lie on has free, null before its keeper said. */
+export type FileStoreArea = { id: string; limitBytes: number | null; areaBytes: number; usedBytes: number; diskFree: number | null };
+
+/* How many turns of all plans and departments run on a machine, and how many it runs at once (#2309, #2374). */
+export type MachineTurns = { running: number; ceiling: number; throttle?: TurnThrottle | null; disk?: DiskReasonView[] };
+export type BuiltinView = { online: boolean; load: NodeLoad | null; turns?: MachineTurns | null; copyNames?: Record<string, string>; replicas?: MachineReplicas | null; running: Running; machine?: Machine | null; programs?: ProgramInfo[] | null; browserError?: string | null; checkError?: string | null; drain?: MachineDrain | null; webPort?: number | null; refusedBy?: string[]; access?: ComputerAccessView | null; fileStore?: FileStoreArea | null; disk?: MachineDiskView | null; diskUse?: DiskUseView | null; silentSince?: string | null };
+
+export type DiskUseView = {
+  usedBytes: number;
+  reservedBytes: number;
+  sharedBytes: number;
+  unattributedBytes: number;
+  byCompany: DiskCompanyUsageView[];
+  installations?: DiskInstallationUsageView[];
+  growth?: DiskGrowthView | null;
+  partial?: boolean;
+};
+
+export type DiskScope = 'host' | 'dockerVm';
+export type DiskMeasureSource = 'node' | 'updater' | 'hostMount';
+export type DiskMeasureState = 'measured' | 'unavailable' | 'expired';
+
+export type DiskMeasureView = {
+  scope: DiskScope;
+  source: DiskMeasureSource;
+  state: DiskMeasureState;
+  totalBytes: number | null;
+  freeBytes: number | null;
+  measuredAt: string | null;
+  validUntil: string | null;
+  why: string | null;
+};
+
+export type DiskReasonCode = 'budget_exhausted' | 'host_reserve' | 'vm_threshold' | 'measure_unavailable' | 'measure_expired';
+export type DiskResumeView = { usedAtMostBytes: number } | { freeAtLeastBytes: number } | { measured: true };
+
+export type DiskReasonView = {
+  code: DiskReasonCode;
+  scope: 'budget' | DiskScope;
+  effect: 'stop' | 'warn';
+  actualBytes: number | null;
+  thresholdBytes: number;
+  resume: DiskResumeView;
+  why?: string | null;
+  measuredAt?: string | null;
+};
+
+export type DiskAdmissionView = {
+  status: 'allowed' | 'warning' | 'stopped';
+  reasons: DiskReasonView[];
+};
+
+export type DiskCompanyUsageView = {
+  companyId: string | null;
+  companyName?: string | null;
+  kind: string;
+  bytes: number;
+};
+
+export type DiskInstallationUsageView = {
+  id: string;
+  name: string;
+  bytes: number;
+};
+
+export type DiskGrowthView = {
+  companyId?: string | null;
+  companyName?: string | null;
+  kind: string;
+  deltaBytes: number;
+};
+
+export type DiskFileAreaView = {
+  id: string;
+  name: string;
+  usedBytes: number;
+  limitBytes: number;
+};
+
+export type DiskPermissionKey = 'diskBudget' | 'diskMeasure' | 'diskClean';
+export type DiskPermissionsView = Partial<Record<DiskPermissionKey, boolean>> | readonly string[];
+
+export type MachineDiskView = {
+  budget: {
+    limitBytes: number;
+    usedBytes: number;
+    reservedBytes: number;
+    sharedBytes?: number;
+    unattributedBytes?: number;
+    byCompany?: DiskCompanyUsageView[];
+    installations?: DiskInstallationUsageView[];
+    growth?: DiskGrowthView | null;
+    partial?: boolean;
+  };
+  physical?: {
+    usedBytes: number;
+    sharedBytes: number;
+    unattributedBytes: number;
+    byCompany: DiskCompanyUsageView[];
+  } | null;
+  hostReserveBytes: number;
+  heldSince?: string | null;
+  vmThresholdBytes?: number;
+  measures: {
+    host: DiskMeasureView;
+    dockerVm: DiskMeasureView;
+  };
+  admission: {
+    turn: DiskAdmissionView;
+    light: DiskAdmissionView;
+    heavy: DiskAdmissionView;
+  };
+  fileAreas?: DiskFileAreaView[];
+  permissions?: DiskPermissionsView;
+  viewOnly?: boolean;
+};
+
+export type CleanupKind = 'cache' | 'temporaryCopy' | 'log' | 'artifact' | 'backup' | 'database' | 'shared';
+export type CleanupSkipReason =
+  | 'database'
+  | 'only_copy'
+  | 'restore_point'
+  | 'active_job'
+  | 'in_use'
+  | 'uncommitted'
+  | 'unpushed'
+  | 'unreadable'
+  | 'not_due'
+  | 'no_right'
+  | 'other_area'
+  | 'links_outside_scope'
+  | 'changed'
+  | 'gone'
+  | 'other_disk'
+  | 'live_consumer'
+  | 'protected_recovery_point';
+
+export type CleanupPlannedItem = {
+  id: string;
+  kind?: CleanupKind | string;
+  owner?: string;
+  area?: string;
+  bytes: number;
+  label?: string;
+};
+
+export type CleanupSkipItem = {
+  id?: string;
+  object?: string;
+  kind?: CleanupKind | string;
+  reason: CleanupSkipReason | string;
+  bytes?: number;
+};
+
+export type CleanupPlanView = {
+  at?: string;
+  expectedBytes: number;
+  take?: CleanupPlannedItem[];
+  eligible?: { object: string; expectedBytes: number; occupiedBytes?: number }[];
+  skips: CleanupSkipItem[];
+};
+
+export type CleanupReleasedItem = {
+  id: string;
+  kind?: CleanupKind | string;
+  bytes: number;
+  label?: string;
+};
+
+export type CleanupResultView = {
+  state: 'complete' | 'partial' | 'interrupted';
+  scope?: DiskScope;
+  expectedBytes: number;
+  actualBytes: number | null;
+  measurement?: 'measured' | 'unavailable';
+  released?: (CleanupReleasedItem | string)[];
+  skips?: CleanupSkipItem[];
+  before?: DiskMeasureView | null;
+  after?: DiskMeasureView | null;
+};
 
 export type JobView = {
   id: string;

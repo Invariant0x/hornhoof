@@ -46,7 +46,7 @@ async function company(env: NodeJS.ProcessEnv = {}) {
 }
 
 async function mcp(app: FastifyInstance, token: string): Promise<Client> {
-  const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp`);
+  const url = new URL(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/mcp?catalog=legacy`);
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
   onTestFinished(() => client.close());

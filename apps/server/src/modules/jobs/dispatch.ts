@@ -4,7 +4,8 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { decryptSecret } from '../../crypto/secrets.js';
 import { subscriptions } from '../../db/schema.js';
-import { identityOf, ownBuiltin } from '../nodes/hub.js';
+import { mayHoldKey } from '../nodes/builtin.js';
+import { identityOf, ownBuiltin, type NodeIdentity } from '../nodes/hub.js';
 import { nodeHeldFrom } from '../updates/drain.js';
 export const TEST_PROMPT = 'Reply with one word: ready';
 export const TEST_TIMEOUT_MS = 120_000;
@@ -41,6 +42,8 @@ type JobToSend = {
   operatorSourceDelivery?: OperatorDelivery;
   /* A one-shot call, which the node runs once in its program's one-call mode. */
   call?: boolean;
+  /* It is a call of a turn that runs on that node: a node that waits for an update takes it, as it waits for the turn. */
+  withTurn?: boolean;
 };
 
 /* What goes along only when the job has it. */
@@ -59,14 +62,28 @@ const jobExtras = (job: JobToSend) => ({
    first: the program's own default is a model of its maker, which such an API may not have. */
 const secretOf = (ctx: Ctx, sub: { secretEnc: string | null }): string | null => (sub.secretEnc ? decryptSecret(sub.secretEnc, ctx.config.secret) : null);
 
+type Sub = typeof subscriptions.$inferSelect;
+
+/* The node the job goes to now, or none: a removed plan's goes nowhere, nor one a node waiting for its update keeps off, nor
+   an API key's to a machine that may not hold it. */
+async function nodeFor(ctx: Ctx, sub: Sub, job: JobToSend): Promise<NodeIdentity | null> {
+  const node = identityOf(sub, job.nodeId, job.builtinMachine ?? null, ownBuiltin(ctx.config));
+  if (sub.removedAt || !node || nodeHeldFrom(ctx, node, job.role, job.leader, job.withTurn)) return null;
+  return (await keyMayGo(ctx, sub, node)) ? node : null;
+}
+
+const keyMayGo = (ctx: Ctx, sub: Sub, node: NodeIdentity): Promise<boolean> | boolean =>
+  sub.kind !== 'api_key' || node.kind !== 'builtin' || mayHoldKey(ctx, ctx.db, sub.companyId, node.machine);
+
 const ownModel = (sub: { provider: ProviderId; models: { id: string }[] | null }): string | null =>
   (sub.provider === 'openrouter' || sub.provider === 'custom_api') && sub.models?.length ? sub.models[0]!.id : null;
 
-/* Sends a job to its node. A personal plan's node signs in itself; an API key travels with the job to the built-in node. */
+/* Sends a job to its node. A personal plan's node signs in itself; an API key travels with the job to the built-in node,
+   and so never to one whose machine may not hold it, whichever way the job came here: before the key is even read. */
 export async function dispatchJob(ctx: Ctx, job: JobToSend): Promise<boolean> {
   const [sub] = await ctx.db.select().from(subscriptions).where(eq(subscriptions.id, job.subscriptionId));
-  const node = sub && identityOf(sub, job.nodeId, job.builtinMachine ?? null, ownBuiltin(ctx.config));
-  if (!sub || sub.removedAt || !node || nodeHeldFrom(ctx, node, job.role, job.leader)) return false;
+  const node = sub ? await nodeFor(ctx, sub, job) : null;
+  if (!sub || !node) return false;
   const secret = sub.kind === 'api_key' ? secretOf(ctx, sub) : null;
   const api = sub.kind === 'api_key' ? apiEndpoint(sub.provider, { baseUrl: sub.baseUrl, protocol: sub.apiProtocol }) : null;
   return ctx.hub.send(node, {

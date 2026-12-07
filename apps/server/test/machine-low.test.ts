@@ -1,10 +1,15 @@
 import type { DiskReport } from '@hornhoof/protocol';
+import { asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agents, companies, departments } from '../src/db/schema.js';
+import { agents, companies, departments, jobs, subscriptions, tasks } from '../src/db/schema.js';
+import { orchestratorHeaders } from '../src/auth/internal.js';
 import { minuteRound } from '../src/modules/agents/timers.js';
-import { as, connectNode, listen, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
+import { budgetUse } from '../src/modules/nodes/machine-disk.js';
+import { createTask } from '../src/modules/tasks/engine.js';
+import { as, connectNode, listen, nextOf, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 import { invitePerson } from './helpers-company.js';
 
 /* No ping comes in a test, so no node is dropped for a pong that came late on a busy machine. */
@@ -26,8 +31,8 @@ const load = (disk?: DiskReport) => ({ type: 'load' as const, cpus: 8, load: 1, 
 type Card = { id: string; hostname: string | null; owner: { id: string; name: string } | null; since: string; disk: DiskReport; names: Record<string, string> };
 
 /* Bob's machine worker-1, joined with his own plan and connected, and Carol, who sees one department only. */
-async function bobsMachine() {
-  const { app, db } = await testApp({ NODE_PING_MS });
+async function bobsMachine(env: Record<string, string> = {}) {
+  const { app, db } = await testApp({ NODE_PING_MS, ...env });
   onTestFinished(() => app.close());
   const url = await listen(app);
   const ceo = await setUpCompany(app);
@@ -175,5 +180,237 @@ describe('the card of a machine short of disk space', () => {
     await round();
     await round();
     expect(nudges()).toBe(2);
+  });
+
+  it('signals an Operations employee once per low spell when unowned space holds the threshold, falls back to the Program operator, and never asks a person to run commands', async () => {
+    const NODE_KEY = 'k'.repeat(40);
+    const { app, db } = await testApp({ NODE_PING_MS, NODE_KEY });
+    onTestFinished(() => app.close());
+    const url = await listen(app);
+    const ceo = await setUpCompany(app);
+    const [acme] = await db.select().from(companies);
+    const companyId = acme!.id;
+    const [sub] = await db.select().from(subscriptions);
+    const builtin = await connectNode(url, NODE_KEY);
+    builtin.send({ type: 'hello', version: '0.43.0', loggedIn: true, running: [], load: load(ROOMY) });
+    await until(async () => (await db.select().from(subscriptions))[0]!.status === 'ready');
+
+    const [ops] = await db.insert(departments).values({ companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [rob] = await db.insert(agents).values({ companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: sub!.id }).returning();
+    const [pia] = await db.insert(agents).values({ companyId, kind: 'worker', name: 'Pia', roleKey: 'OPS-PROGRAM', departmentId: ops!.id, model: '', subscriptionId: sub!.id }).returning();
+
+    /* Synthetic 126 GB data disk held under 20 GB by 66.1 GB of volumes and foreign space, cleaned list empty. */
+    const gbBytes = (n: number) => Math.round(n * GB);
+    const foreignLow: DiskReport = {
+      total: gbBytes(126),
+      free: gbBytes(18.4),
+      threshold: gbBytes(20),
+      parts: { volumes: gbBytes(66.1), containers: gbBytes(10.9), images: gbBytes(8.1), buildCache: gbBytes(0.8), workingCopies: gbBytes(1) },
+      low: { since: '2026-11-24T10:14:00.000Z' },
+      cleaned: [],
+    };
+
+    const round = () =>
+      minuteRound(app.ctx, new Date('2026-11-24T10:15:00.000Z'), what => err => {
+        throw err instanceof Error ? err : new Error(`${what}: ${String(err)}`);
+      });
+    builtin.send({ ...load(foreignLow), tests: 1 });
+    await until(async () => (await app.inject({ url: '/api/machines', ...as(ceo) })).json().builtin?.load?.tests === 1);
+    await round();
+    await round();
+
+    const robTurns = await db.select().from(jobs).where(eq(jobs.agentId, rob!.id)).orderBy(asc(jobs.createdAt));
+    expect(robTurns).toHaveLength(1);
+    expect(robTurns[0]!.prompt).toMatch(/18\.4 GB/);
+    expect(robTurns[0]!.prompt).toMatch(/20 GB/);
+    expect(robTurns[0]!.prompt).not.toMatch(/ask.*person.*command/i);
+
+    /* When Rob (OPS-FIX) is switched off and a new low spell starts after recovery, Pia (OPS-PROGRAM) receives the signal. */
+    builtin.send({ ...load(ROOMY), tests: 2 });
+    await until(async () => (await app.inject({ url: '/api/machines', ...as(ceo) })).json().builtin?.load?.tests === 2);
+    await round();
+
+    await db.update(agents).set({ switchedOffAt: new Date('2026-11-24T10:20:00.000Z') }).where(eq(agents.id, rob!.id));
+    builtin.send({ ...load({ ...foreignLow, low: { since: '2026-11-24T10:25:00.000Z' } }), tests: 3 });
+    await until(async () => (await app.inject({ url: '/api/machines', ...as(ceo) })).json().builtin?.load?.tests === 3);
+    await round();
+
+    const piaTurns = await db.select().from(jobs).where(eq(jobs.agentId, pia!.id)).orderBy(asc(jobs.createdAt));
+    expect(piaTurns).toHaveLength(1);
+  });
+
+  it('answers tasks.read on a node socket with open, paused, and blocked task numbers, and resolves largest working copies on /api/machines', async () => {
+    const { app, db, ceo, node } = await bobsMachine();
+    const [acme] = await db.select().from(companies);
+    await until(async () => (await db.select().from(subscriptions))[0]?.status === 'ready');
+    const [sub] = await db.select().from(subscriptions);
+    const [dev] = await db.insert(departments).values({ companyId: acme!.id, templateKey: 'development', roleCode: 'DEV' }).returning();
+    const [hana] = await db.insert(agents).values({ companyId: acme!.id, kind: 'head', name: 'Hana', roleKey: 'DEV-HEAD', departmentId: dev!.id, model: '', subscriptionId: sub!.id }).returning();
+
+    const tOpen = (await createTask(app.ctx, { agentId: hana!.id }, { title: 'Open task', brief: '', body: 'b', departmentId: dev!.id, assigneeAgentId: hana!.id, executor: true, resultKind: 'code' })).task;
+    const tPaused = (await createTask(app.ctx, { agentId: hana!.id }, { title: 'Paused task', brief: '', body: 'b', departmentId: dev!.id, assigneeAgentId: hana!.id, executor: true, resultKind: 'code' })).task;
+    await db.update(tasks).set({ paused: { at: '2026-11-24T10:00:00.000Z', reason: 'hold', by: { agentId: hana!.id }, root: tPaused.id } }).where(eq(tasks.id, tPaused.id));
+    const tBlocked = (await createTask(app.ctx, { agentId: hana!.id }, { title: 'Blocked task', brief: '', body: 'b', departmentId: dev!.id, assigneeAgentId: hana!.id, executor: true, resultKind: 'code' })).task;
+    await db.update(tasks).set({ status: 'blocked' }).where(eq(tasks.id, tBlocked.id));
+    const tDone = (await createTask(app.ctx, { agentId: hana!.id }, { title: 'Done task', brief: '', body: 'b', departmentId: dev!.id, assigneeAgentId: hana!.id, executor: true, resultKind: 'code' })).task;
+    await db.update(tasks).set({ status: 'done', closedAt: new Date('2026-11-24T10:05:00.000Z') }).where(eq(tasks.id, tDone.id));
+    const tCancelled = (await createTask(app.ctx, { agentId: hana!.id }, { title: 'Cancelled task', brief: '', body: 'b', departmentId: dev!.id, assigneeAgentId: hana!.id, executor: true, resultKind: 'code' })).task;
+    await db.update(tasks).set({ status: 'cancelled', closedAt: new Date('2026-11-24T10:06:00.000Z') }).where(eq(tasks.id, tCancelled.id));
+
+    node.send({ type: 'tasks.read' } as unknown as Parameters<FakeNode['send']>[0]);
+    const reply = await nextOf(node, 'tasks.open' as Parameters<typeof nextOf>[1]) as unknown as { type: 'tasks.open'; tasks: { open: number[]; upTo: number } | null };
+    expect(reply.tasks?.open).toEqual(expect.arrayContaining([tOpen.number, tPaused.number, tBlocked.number]));
+    expect(reply.tasks?.open).not.toContain(tDone.number);
+    expect(reply.tasks?.open).not.toContain(tCancelled.number);
+    expect(reply.tasks?.upTo).toBeGreaterThanOrEqual(tCancelled.number);
+
+    const withCopies = {
+      ...ROOMY,
+      copies: [{ agent: hana!.id, path: `shop-${tOpen.number}`, task: tOpen.number, bytes: 8 * GB }],
+    } as DiskReport;
+    node.send({ ...load(withCopies), tests: 4 });
+    await until(async () => (await app.inject({ url: '/api/machines', ...as(ceo) })).json().machines[0]?.load?.tests === 4);
+    const machine = (await app.inject({ url: '/api/machines', ...as(ceo) })).json().machines[0];
+    expect(machine.load.disk.copies).toEqual([{ agent: hana!.id, path: `shop-${tOpen.number}`, task: tOpen.number, bytes: 8 * GB }]);
+    expect(machine.copyNames).toEqual({ [hana!.id]: 'Hana' });
+  });
+});
+
+describe("a machine whose computer's own disk holds new turns back (#2374)", () => {
+  const HELD_SINCE = '2026-12-06T12:00:00.000Z';
+  const HOST_SHORT = { code: 'host_reserve', scope: 'host', effect: 'stop', actualBytes: 21 * GB, thresholdBytes: 24_719_239_782, resume: { freeAtLeastBytes: 27_191_163_760 } } as const;
+  const measure = (scope: 'host' | 'dockerVm', total: number, free: number) => ({ scope, source: scope === 'host' ? 'hostMount' : 'node', state: 'measured', totalBytes: total, freeBytes: free, measuredAt: HELD_SINCE, validUntil: '2026-12-06T12:15:00.000Z', why: null }) as const;
+  const onMachine = (held: boolean, usedBytes = 12 * GB): DiskReport => {
+    const turn = held ? { status: 'stopped' as const, reasons: [HOST_SHORT] } : { status: 'allowed' as const, reasons: [] };
+    return {
+      ...ROOMY,
+      machine: {
+        budget: { limitBytes: 20 * GB, usedBytes, reservedBytes: GB },
+        hostReserveBytes: 24_719_239_782,
+        heldSince: held ? HELD_SINCE : null,
+        measures: { host: measure('host', 494_384_795_648, 21 * GB), dockerVm: measure('dockerVm', 500 * GB, 120 * GB) },
+        admission: { turn, light: turn, heavy: turn },
+      },
+    };
+  };
+
+  it('gives its owner and the CEO a card with the reason, the free space, the reserve and the room that lets turns start, and nobody else', async () => {
+    const { app, ceo, bob, carol, node, machine, bobId } = await bobsMachine();
+    await says(app, ceo, node, onMachine(true));
+    const card = { id: machine, hostname: 'worker-1', owner: { id: bobId, name: 'Bob' }, since: HELD_SINCE, disk: onMachine(true), names: {}, turnsHeld: [HOST_SHORT] };
+    expect(await cardsOf(app, ceo)).toEqual([card]);
+    expect(await cardsOf(app, bob)).toEqual([card]);
+    expect(await cardsOf(app, carol)).toEqual([]);
+    await says(app, ceo, node, onMachine(false));
+    expect(await cardsOf(app, ceo)).toEqual([]);
+  });
+
+  it("shows the shared budget by kind for the viewer's company alone, Docker's build cache once, and what others take without their names", async () => {
+    const { app, db, ceo, bob, carol, node } = await bobsMachine();
+    const [acme] = await db.select().from(companies);
+    /* Of 45 GB used: Docker's build cache 20 GB, which every installation shares; this company's nodes 19 GB; 6 GB of others. */
+    await says(app, ceo, node, onMachine(false, 45 * GB));
+    const use = {
+      usedBytes: 45 * GB,
+      reservedBytes: GB,
+      sharedBytes: 20 * GB,
+      unattributedBytes: 6 * GB,
+      byCompany: [
+        { companyId: acme!.id, kind: 'workingCopies', bytes: 12 * GB },
+        { companyId: acme!.id, kind: 'checkTemp', bytes: 5 * GB },
+        { companyId: acme!.id, kind: 'recordings', bytes: 2 * GB },
+      ],
+    };
+    const shown = async (token: string) => (await app.inject({ url: '/api/machines', ...as(token) })).json().machines.map((m: { diskUse?: unknown }) => m.diskUse);
+    expect(await shown(ceo)).toEqual([use]);
+    expect(await shown(bob)).toEqual([use]);
+    expect(await shown(carol), 'one who sees one department sees no machine of another person').toEqual([]);
+  });
+
+  it("credits the viewer's company only with what its own nodes take: the built-in node runs every company of the server", () => {
+    /* The machine's word comes from the built-in node, whose 19 GB of folders hold the turns of every company on the server. */
+    const said = onMachine(false, 45 * GB);
+    expect(budgetUse(said, 'company-a', [])).toEqual({ usedBytes: 45 * GB, reservedBytes: GB, sharedBytes: 20 * GB, unattributedBytes: 25 * GB, byCompany: [] });
+    /* With a plan node of the company beside it, that node's own folders are the company's, and the rest stays nameless. */
+    const plan: DiskReport = { ...ROOMY, parts: { workingCopies: 4 * GB, checkTemp: GB } };
+    expect(budgetUse(said, 'company-a', [plan, undefined])).toEqual({
+      usedBytes: 45 * GB,
+      reservedBytes: GB,
+      sharedBytes: 20 * GB,
+      unattributedBytes: 20 * GB,
+      byCompany: [
+        { companyId: 'company-a', kind: 'workingCopies', bytes: 4 * GB },
+        { companyId: 'company-a', kind: 'checkTemp', bytes: GB },
+      ],
+    });
+  });
+});
+
+describe("the owner's word on a machine's disk (#2374)", () => {
+  it("sets the budget and the reserve through a node of the machine, from the computer's owner alone: every company on it shares them", async () => {
+    const { app, ceo, bob, carol, node, machine } = await bobsMachine();
+    const set = (token: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(token) });
+    const told = nextOf(node, 'disk.budget');
+    expect((await set(bob, { limitBytes: 20 * GB, hostReserveBytes: 30 * GB })).statusCode).toBe(202);
+    expect(await told).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
+    const refused = await set(ceo, { hostReserveBytes: 900 * GB });
+    expect(refused.statusCode, "the CEO of a computer that is not the CEO's").toBe(403);
+    expect(refused.json().error).toMatchObject({ reason: 'not_owner', message: expect.stringContaining('Only the one who joined this computer') });
+    expect((await set(carol, { limitBytes: 10 * GB })).statusCode).toBe(403);
+    expect((await set(bob, { limitBytes: 15 * GB })).statusCode).toBe(400);
+    expect((await set(bob, { limitBytes: 10 * GB, hostReserveBytes: 5 * GB })).statusCode).toBe(400);
+  });
+
+  it("measures at the word of the machine's owner or the CEO, and takes the budget of its owner alone: not of another who sees the whole company, nor of a head for the owner", async () => {
+    const { app, db, ceo, bob, machine, bobId } = await bobsMachine();
+    const dana = await invitePerson(app, ceo, { name: 'Dana', email: 'dana@example.com', access: { whole: true } });
+    const [acme] = await db.select().from(companies);
+    const [plan] = await db.select().from(subscriptions);
+    const [sales] = await db.select().from(departments).where(eq(departments.templateKey, 'sales'));
+    const [head] = await db.insert(agents).values({ companyId: acme!.id, subscriptionId: plan!.id, model: '', kind: 'head', name: 'Sasha', roleKey: 'SAL-HEAD', departmentId: sales!.id }).returning();
+    const budget = { method: 'PATCH' as const, url: `/api/machines/${machine}/disk-budget`, payload: { limitBytes: 10 * GB } };
+    const measure = { method: 'POST' as const, url: `/api/machines/${machine}/disk-measure` };
+    for (const call of [budget, measure]) {
+      expect((await app.inject({ ...call, ...as(dana) })).statusCode, `${call.method} from one who sees the whole company`).toBe(403);
+      expect((await app.inject({ ...call, headers: orchestratorHeaders(bobId, head!.id) })).statusCode, `${call.method} from a head for the owner`).toBe(403);
+      expect((await app.inject({ ...call, ...as(bob) })).statusCode, `${call.method} from the owner`).toBe(202);
+      expect((await app.inject({ ...call, ...as(ceo) })).statusCode, `${call.method} from the CEO`).toBe(call === budget ? 403 : 202);
+    }
+  });
+
+  it("keeps the budget of the server's own computer, whose built-in node runs every company of the server, even from its owner", async () => {
+    const own = createHash('sha256').update('hornhoof-host:linux-0001-abcd').digest('hex');
+    const { app, bob, node, machine } = await bobsMachine({ HORNHOOF_HOST_ID: own });
+    const refused = await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload: { hostReserveBytes: 900 * GB }, ...as(bob) });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error).toMatchObject({ reason: 'not_owner', message: expect.stringContaining("The server's own computer") });
+    expect((await app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-measure`, ...as(bob) })).statusCode, 'a look at the disk still goes').toBe(202);
+    const heard: string[] = [];
+    for (let message = await node.next(); message.type !== 'disk.measure'; message = await node.next()) heard.push(message.type);
+    expect(heard, 'no node of the server computer heard a budget').not.toContain('disk.budget');
+  });
+
+  it('changes only what the owner names: a missing field stays as it is, null puts it back to the default', async () => {
+    const { app, bob, node, machine } = await bobsMachine();
+    const set = async (payload: object) => {
+      const told = nextOf(node, 'disk.budget');
+      expect((await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(bob) })).statusCode).toBe(202);
+      return told;
+    };
+    expect(await set({ limitBytes: 10 * GB }), "the machine card sends the budget alone, which keeps the reserve set before").toEqual({ type: 'disk.budget', limitBytes: 10 * GB });
+    expect(await set({ hostReserveBytes: 30 * GB })).toEqual({ type: 'disk.budget', hostReserveBytes: 30 * GB });
+    expect(await set({ limitBytes: null, hostReserveBytes: null })).toEqual({ type: 'disk.budget', limitBytes: null, hostReserveBytes: null });
+    const unchanged = await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload: {}, ...as(bob) });
+    expect(unchanged.statusCode, 'a word that changes nothing').toBe(400);
+  });
+
+  it('asks a node of the machine to look at its disk again, and says so while none is on the line', async () => {
+    const { app, bob, node, machine } = await bobsMachine();
+    const measure = () => app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-measure`, ...as(bob) });
+    const told = nextOf(node, 'disk.measure');
+    expect((await measure()).statusCode).toBe(202);
+    expect(await told).toEqual({ type: 'disk.measure' });
+    node.close();
+    await until(async () => (await measure()).statusCode === 409);
   });
 });

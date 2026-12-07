@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import {
   agents,
+  assistants,
   companies,
   departments,
   goals,
@@ -53,9 +54,30 @@ describe('Stage 4 live read-only world API and God\'s Word relocation', () => {
     ).toBe(401);
   });
 
+  /* #1973: a theme is the interface alone or a full world. A company on a theme with no world gets no city: the server
+     answers before it reads any of the company's work. */
+  it('computes no city for a company whose theme has no world', async () => {
+    const { app, db } = await testApp();
+    const ceo = await setUpCompany(app);
+    const [company] = await db.select({ theme: companies.theme }).from(companies);
+    expect(company!.theme, 'a new company starts on a plain theme').toBe('cyberpunk');
+    const select = vi.spyOn(db, 'select');
+    const res = await app.inject({ url: '/api/world/state', ...as(ceo) });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('conflict');
+    /* Only the person and the company's theme were read, none of the tables a city is made from. */
+    expect(select.mock.calls.length).toBeLessThanOrEqual(3);
+    select.mockRestore();
+
+    await db.update(companies).set({ theme: 'egypt' });
+    expect((await app.inject({ url: '/api/world/state', ...as(ceo) })).statusCode).toBe(200);
+  });
+
   it('reports empty_lot for a brand-new company without a template and no_subscription for a template without ready plans', async () => {
     const { app, db } = await testApp();
     const ceo = await setUpCompany(app);
+    /* The live city is computed for a company on a theme with a world (#1973). */
+    await db.update(companies).set({ theme: 'egypt' });
 
     /* Fresh empty company without template -> empty_lot (stakes, boards, starter tent). */
     const emptyRes = await app.inject({ url: '/api/world/state', ...as(ceo) });
@@ -100,6 +122,8 @@ describe('Stage 4 live read-only world API and God\'s Word relocation', () => {
   it('reads live Hornhoof entities strictly read-only with zero writes to any table, exact formulas, and excludes rework returns', async () => {
     const { app, db } = await testApp();
     const ceo = await setUpCompany(app);
+    /* The live city is computed for a company on a theme with a world (#1973). */
+    await db.update(companies).set({ theme: 'egypt' });
     const [company] = await db.select().from(companies);
     const [owner] = await db.select().from(people);
 
@@ -373,9 +397,50 @@ describe('Stage 4 live read-only world API and God\'s Word relocation', () => {
     expect(g2.celebrating).toBe(true);
   });
 
+  it("speaks on the map for the model group a plan's employees run on, as the list and the card do (#2339)", async () => {
+    const { app, db } = await testApp();
+    const ceo = await setUpCompany(app);
+    await db.update(companies).set({ theme: 'egypt' });
+    const [company] = await db.select().from(companies);
+    const [owner] = await db.select().from(people);
+    /* Made-up numbers: Gemini barely used, the Claude and GPT group at the end of its week. */
+    const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const gemini = { name: 'Gemini Models', about: 'Models within this group: Gemini Flash, Gemini Pro', status: 'allowed' as const, windows: [{ name: 'five_hour', utilization: 0.01, resetsAt: at(4) }, { name: 'seven_day', utilization: 0.04, resetsAt: at(160) }], complete: true };
+    const week = at(28);
+    const others = { name: 'Claude and GPT models', about: 'Models within this group: Claude Opus, Claude Sonnet, GPT-OSS', status: 'rejected' as const, windows: [{ name: 'five_hour', utilization: null, resetsAt: null }, { name: 'seven_day', utilization: 1, resetsAt: week }], complete: true };
+    const [plan] = await db.insert(subscriptions).values({
+      companyId: company!.id, provider: 'antigravity', kind: 'personal', label: 'Antigravity', ownerPersonId: owner!.id, status: 'ready',
+      limits: { status: 'rejected', windows: others.windows, complete: true, groups: [gemini, others] }, limitsUpdatedAt: new Date(),
+    }).returning();
+    const shown = async (model: string) => {
+      await db.update(agents).set({ subscriptionId: plan!.id, model }).where(eq(agents.kind, 'orchestrator'));
+      const state = (await app.inject({ url: '/api/world/state', ...as(ceo) })).json();
+      const { fullness, exhausted, resetsAt, share } = state.subscriptions.find((s: { id: string }) => s.id === plan!.id);
+      return { fullness, exhausted, resetsAt, share };
+    };
+
+    const held = { group: others.name, used: 1, reached: true, readAt: null };
+    expect(await shown('claude-sonnet-5-5')).toEqual({ fullness: 0, exhausted: true, resetsAt: week, share: held });
+    /* A share and its reset are those of one window, the fullest: here the week. */
+    expect(await shown('gemini-4-argon')).toEqual({ fullness: 0.96, exhausted: false, resetsAt: gemini.windows[1]!.resetsAt, share: { group: gemini.name, used: 0.04, reached: false, readAt: null } });
+
+    /* The map lists the plan's employees as its card does, a person's own assistant too, and reads the limit by them all. */
+    const [helper] = await db.insert(people).values({ companyId: company!.id, name: 'Ava', status: 'active', scopeKind: 'listed', isAgent: true, assistantOf: owner!.id }).returning();
+    const [own] = await db.insert(agents).values({ companyId: company!.id, kind: 'assistant', name: 'Ava', model: 'claude-opus-5-5', subscriptionId: plan!.id }).returning();
+    await db.insert(assistants).values({ personId: helper!.id, companyId: company!.id, program: 'avaclone', agentId: own!.id });
+    expect((await shown('gemini-4-argon')).share).toEqual(held);
+    const onMap = (await app.inject({ url: '/api/world/state', ...as(ceo) })).json().subscriptions.find((s: { id: string }) => s.id === plan!.id).agents;
+    const card = (await app.inject({ url: '/api/subscriptions', ...as(ceo) })).json().subscriptions.find((s: { id: string }) => s.id === plan!.id);
+    expect(onMap).toEqual(card.agents.map((a: { id: string; name: string }) => ({ id: a.id, name: a.name })));
+    expect(onMap.map((a: { id: string }) => a.id)).toContain(own!.id);
+    expect(onMap).toHaveLength(2);
+  });
+
   it('creates real small relocation tasks for department/agent/orchestrator and moves coordinates ONLY when accepted, staying on cancel', async () => {
     const { app, db } = await testApp();
     const ceo = await setUpCompany(app);
+    /* The live city is computed for a company on a theme with a world (#1973). */
+    await db.update(companies).set({ theme: 'egypt' });
     const [company] = await db.select().from(companies);
     const [plan] = await db.select().from(subscriptions).where(eq(subscriptions.companyId, company!.id));
     const [dev] = await db
@@ -495,7 +560,7 @@ describe('Stage 4 live read-only world API and God\'s Word relocation', () => {
     expect(deptRel.statusCode).toBe(201);
     const deptBody = deptRel.json();
     expect(deptBody.task.small).toBe(true);
-    expect(deptBody.task.title).toBe('Перестроить Development');
+    expect(deptBody.task.title).toBe('Move Development');
     expect(deptBody.task.assigneeAgentId).toBe(devHead!.id);
     expect(deptBody.task.departmentId).toBe(dev!.id);
     expect(deptBody.relocation.status).toBe('pending');
@@ -569,6 +634,8 @@ describe('Stage 4 live read-only world API and God\'s Word relocation', () => {
   it('projects Stage 5 live resident states (working, waiting_human, turn_failed + dept smoke, machine_offline, turnkey, activeCalls) strictly read-only', async () => {
     const { app, db } = await testApp();
     const ceo = await setUpCompany(app);
+    /* The live city is computed for a company on a theme with a world (#1973). */
+    await db.update(companies).set({ theme: 'egypt' });
     const [company] = await db.select().from(companies);
     const [owner] = await db.select().from(people);
     const [plan] = await db.select().from(subscriptions).where(eq(subscriptions.companyId, company!.id));

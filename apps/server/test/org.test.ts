@@ -54,10 +54,11 @@ describe('GET /api/org', () => {
     ]);
 
     const org = (await c.app.inject({ url: '/api/org', ...as(c.ceo) })).json();
+    /* An error that retries by itself is no failure while its retry waits; one that does not retry is. */
     const employees = org.departments.flatMap((d: { employees: { id: string }[] }) => d.employees);
-    expect(employees.find((a: { id: string }) => a.id === c.agent.id)).toMatchObject({ failure: { kind: 'cut', text: cut!.failure!.text, at: +at }, retry: { attempt: 1, max: 4, at: +at + 60000, kind: 'cut' } });
+    expect(employees.find((a: { id: string }) => a.id === c.agent.id)).toMatchObject({ failure: null, retry: { attempt: 1, max: 4, at: +at + 60000, kind: 'cut' } });
     expect(employees.find((a: { id: string }) => a.id === c.head.id)).toMatchObject({ failure: { kind: 'refused', text: refused!.failure!.text, at: +at }, retry: null });
-    expect(employees.find((a: { id: string }) => a.id === c.watcher.id)).toMatchObject({ failure: { kind: 'network', text: network!.failure!.text, at: +at }, retry: { attempt: 2, max: 4, at: +at + 120000, kind: 'network' } });
+    expect(employees.find((a: { id: string }) => a.id === c.watcher.id)).toMatchObject({ failure: null, retry: { attempt: 2, max: 4, at: +at + 120000, kind: 'network' } });
     expect(org.orchestrator).toMatchObject({ failure: null, retry: null });
   });
 
@@ -112,10 +113,15 @@ describe('GET /api/org', () => {
     const { app, db } = await testApp();
     const ceo = await setUpCompany(app);
     const [company] = await db.select().from(companies);
-    const [dev] = await db.insert(departments).values({ companyId: company!.id, templateKey: 'development', roleCode: 'DEV', position: 1 }).returning();
+    /* An id may hold the same four characters as the key's end, as this one does: what Ann reads is looked at but its ids. */
+    const [dev] = await db.insert(departments).values({ id: '00000000-0000-4000-8000-00009f3a0000', companyId: company!.id, templateKey: 'development', roleCode: 'DEV', position: 1 }).returning();
     const ann = await invitePerson(app, ceo, { name: 'Ann', email: 'ann@acme.com', access: { departments: [dev!.id] } });
     expect((await app.inject({ url: '/api/org', ...as(ceo) })).json().orchestrator.subscription.last4).toBe('9f3a');
-    expect((await app.inject({ url: '/api/org', ...as(ann) })).body).not.toContain('9f3a');
+    const annReads = await app.inject({ url: '/api/org', ...as(ann) });
+    expect(annReads.body).toContain(dev!.id);
+    /* Ann does not open the orchestrator: no plan of his reaches her, its key's end least of all. */
+    expect(annReads.json().orchestrator.subscription).toBeNull();
+    expect(annReads.body.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '')).not.toContain('9f3a');
     /* Whoever the plan reaches, the same rule as on an employee's card. */
     const [plan] = await db.select().from(subscriptions);
     const view = (await subView(db, () => false, plan!.id))!;

@@ -42,7 +42,7 @@ async function company() {
   const hire = async (name: string, kind: 'head' | 'worker', roleKey: string, departmentId = dev!.id) =>
     (await db.insert(agents).values({ companyId, kind, name, roleKey, departmentId, model: '', subscriptionId: sub!.id }).returning())[0]!;
   const head = await hire('Hana', 'head', 'DEV-HEAD');
-  await hire('Sal', 'head', 'SAL-HEAD', sales!.id);
+  const sal = await hire('Sal', 'head', 'SAL-HEAD', sales!.id);
   const bruno = await hire('Bruno', 'worker', 'DEV-BE');
   const robin = await hire('Robin', 'worker', 'DEV-BE');
   const [quick] = await db.insert(teams).values({ companyId, departmentId: dev!.id, name: 'Quick' }).returning();
@@ -68,7 +68,7 @@ async function company() {
     const [task] = await db.insert(tasks).values({ companyId: other!.id, number: 1, title: 'Theirs', departmentId: theirs!.id }).returning();
     return { company: other!, department: theirs!, team: team!, agent: agent!, task: task! };
   };
-  return { app, db, ctx: app.ctx, companyId, ceoToken, ceo: ceo!, CEO, orchestrator: orchestrator!, dev: dev!, sales: sales!, head, bruno, robin, quick: quick!, tools, root, under, read, elsewhere };
+  return { app, db, ctx: app.ctx, companyId, ceoToken, ceo: ceo!, CEO, orchestrator: orchestrator!, dev: dev!, sales: sales!, head, sal, bruno, robin, quick: quick!, tools, root, under, read, elsewhere };
 }
 
 const makeTurn = (db: Awaited<ReturnType<typeof company>>['db'], companyId: string, departmentId: string) =>
@@ -80,7 +80,7 @@ describe('a new task', () => {
     expect((await c.root({ title: 'URGENT: срочно, critical' }, { agentId: c.head.id })).urgent).toBe(false);
     const parent = await c.root();
     const client = await c.tools(c.head);
-    const res = await call(client, 'create_task', { title: 'URGENT', brief: 'срочно', body: 'urgent', executor: c.robin.id, parent: parent.number, urgent: true });
+    const res = await call(client, 'create_task', { title: 'URGENT', brief: 'срочно', body: 'urgent', executor: c.robin.id, parent: parent.number, subtaskReason: 'other_owner', urgent: true });
     expect(res.isError, text(res)).toBeFalsy();
     const [made] = await c.db.select().from(tasks).where(eq(tasks.title, 'URGENT'));
     expect(made!.urgent).toBe(false);
@@ -115,16 +115,18 @@ describe('a new task', () => {
     expect(await c.db.select().from(tasks).where(and(eq(tasks.companyId, c.companyId), eq(tasks.title, 'Review of turn 4')))).toEqual([]);
   });
 
-  it.each(['head', 'worker'] as const)('with nothing above it is refused as urgent from a %s', async who => {
+  it.each(['other_head', 'worker'] as const)('with nothing above it is refused as urgent from a %s', async who => {
     const c = await company();
-    const actor = { agentId: who === 'head' ? c.head.id : c.bruno.id };
+    const actor = { agentId: who === 'other_head' ? c.sal.id : c.bruno.id };
     expect(await reason(c.root({ urgent: true }, actor))).toBe('urgent_not_allowed');
   });
 
-  it('with nothing above it is urgent when the orchestrator or the CEO says so', async () => {
+  it('with nothing above it is urgent when the department head, the orchestrator or the CEO says so', async () => {
     const c = await company();
+    expect((await c.root({ urgent: true }, { agentId: c.head.id })).urgent).toBe(true);
     expect((await c.root({ urgent: true }, { agentId: c.orchestrator.id })).urgent).toBe(true);
     expect((await c.root({ urgent: true })).urgent).toBe(true);
+    expect(await reason(c.root({ urgent: true, departmentId: null }, { agentId: c.head.id }))).toBe('urgent_not_allowed');
   });
 
   it('is refused as urgent from people and agents of another company', async () => {
@@ -262,14 +264,18 @@ describe('setting a task urgent', () => {
     expect(await reason(setUrgent(c.ctx, c.CEO, top.id, true))).toBe('task_invalid');
   });
 
-  it('is refused to a head, a worker and a person who does not act as the CEO', async () => {
+  it('is allowed to the department head, and refused to another head, a worker and a person who does not act as the CEO', async () => {
     const c = await company();
     const top = await c.root();
     const [person] = await c.db.insert(people).values({ companyId: c.companyId, name: 'Wes', email: 'wes@acme.com', status: 'active', scopeKind: 'company' }).returning();
-    for (const actor of [{ agentId: c.head.id }, { agentId: c.bruno.id }, { personId: person!.id }]) {
+    for (const actor of [{ agentId: c.sal.id }, { agentId: c.bruno.id }, { personId: person!.id }]) {
       expect(await reason(setUrgent(c.ctx, actor, top.id, true))).toBe('urgent_not_allowed');
     }
     expect((await c.read(top.id)).urgent).toBe(false);
+    await setUrgent(c.ctx, { agentId: c.head.id }, top.id, true);
+    expect((await c.read(top.id)).urgent).toBe(true);
+    const log = await c.db.select().from(taskEvents).where(eq(taskEvents.taskId, top.id)).orderBy(taskEvents.id);
+    expect(log.at(-1)).toMatchObject({ kind: 'updated', agentId: c.head.id, data: { fields: ['urgent'], urgent: true } });
   });
 
   it('is refused for a task of another company, and from another company', async () => {
@@ -483,7 +489,7 @@ describe('work for someone in a team that takes only urgent work', () => {
     it('from a head, with who is free named', async () => {
       const c = await only(true);
       const top = await c.root();
-      const res = await call(await c.tools(c.head), 'create_task', { title: 'Ordinary', brief: '', body: 'x', executor: c.robin.id, parent: top.number });
+      const res = await call(await c.tools(c.head), 'create_task', { title: 'Ordinary', brief: '', body: 'x', executor: c.robin.id, parent: top.number, subtaskReason: 'other_owner' });
       expect(res.isError, text(res)).toBe(true);
       expect(text(res)).toContain('Robin');
       expect(text(res)).toContain('Quick');
@@ -499,7 +505,27 @@ describe('work for someone in a team that takes only urgent work', () => {
 
     it('when someone who may not says it is urgent', async () => {
       const c = await only();
-      expect(await reason(c.root({ urgent: true, ...toRobin(c) }, fromHead(c)))).toBe('urgent_not_allowed');
+      for (const actor of [{ agentId: c.bruno.id }, { agentId: c.sal.id }]) {
+        expect(await reason(c.root({ urgent: true, ...toRobin(c) }, actor))).toBe('urgent_not_allowed');
+      }
+    });
+
+    it('even when tracker priority is urgent without the urgent flag (#2395)', async () => {
+      const c = await only();
+      await c.db.update(departments).set({ repoUrl: 'https://github.com/acme/shop.git' }).where(eq(departments.id, c.dev.id));
+      const client = await c.tools(c.head);
+      const created = await call(client, 'create_task', { paths: ['apps/**'], title: 'Disk pressure', brief: '', body: 'x', executor: c.robin.id, priority: 'urgent' });
+      expect(created.isError, text(created)).toBe(true);
+      expect(text(created)).toContain(TAKES_ONLY_URGENT);
+      expect(await made(c, 'Disk pressure')).toBeUndefined();
+
+      const plain = await call(client, 'create_task', { paths: ['apps/**'], title: 'Disk check', brief: '', body: 'x', executor: c.bruno.id });
+      expect(plain.isError, text(plain)).toBeFalsy();
+      const row = await made(c, 'Disk check');
+      const handed = await call(client, 'update_task', { task: row!.number, executor: c.robin.id, priority: 'urgent' });
+      expect(handed.isError, text(handed)).toBe(true);
+      expect(text(handed)).toContain(TAKES_ONLY_URGENT);
+      expect(await c.read(row!.id)).toMatchObject({ urgent: false, priority: null, assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id });
     });
 
     it('under a task that is not urgent, whatever is asked', async () => {
@@ -608,11 +634,59 @@ describe('work for someone in a team that takes only urgent work', () => {
       expect(await c.root({ urgent: true, ...toRobin(c) })).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id });
     });
 
+    it('from the department head or orchestrator in create_task straight to them, taking no slot and passing urgency down', async () => {
+      const c = await only();
+      await c.db.update(departments).set({ repoUrl: 'https://github.com/acme/shop.git', slotCap: 1 }).where(eq(departments.id, c.dev.id));
+      await makeTurn(c.db, c.companyId, c.dev.id);
+      const headTools = await c.tools(c.head);
+      const created = await call(headTools, 'create_task', { paths: ['apps/**'], title: 'Hotfix disk', brief: 'Throttle.', body: 'Lower cap.', executor: c.robin.id, urgent: true });
+      expect(created.isError, text(created)).toBeFalsy();
+      const hotfix = await made(c, 'Hotfix disk');
+      expect(hotfix).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id, executorAgentId: c.robin.id, queuedAt: null, createdByAgentId: c.head.id });
+      const child = await call(headTools, 'create_task', { paths: ['apps/**'], title: 'Hotfix probe', brief: 'Probe.', body: 'Read PSI.', executor: c.robin.id, parent: hotfix!.number, subtaskReason: 'other_owner' });
+      expect(child.isError, text(child)).toBeFalsy();
+      expect(await made(c, 'Hotfix probe')).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id });
+
+      /* Urgent top-level work takes no developer slot, so the single ordinary slot is still open. */
+      const ordinary = await call(headTools, 'add_tasks', { tasks: [{ title: 'Ordinary slot', brief: 'x', body: '' }] });
+      expect(ordinary.isError, text(ordinary)).toBeFalsy();
+      expect((await made(c, 'Ordinary slot'))!.queuedAt).toBeNull();
+
+      /* The orchestrator can also create an urgent task for that department through use_tool. */
+      const orchTools = await c.tools(c.orchestrator);
+      const viaOrch = await call(orchTools, 'use_tool', { name: 'create_task', department: c.dev.id, arguments: { paths: ['apps/**'], title: 'Orch hotfix', brief: '', body: 'x', executor: c.robin.id, urgent: true } });
+      expect(viaOrch.isError, text(viaOrch)).toBeFalsy();
+      expect(await made(c, 'Orch hotfix')).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id, createdByAgentId: c.orchestrator.id });
+    });
+
+    it('in a single update_task call with urgent and executor from the department head or orchestrator, logged with who did it', async () => {
+      const c = await only();
+      await c.db.update(departments).set({ repoUrl: 'https://github.com/acme/shop.git' }).where(eq(departments.id, c.dev.id));
+      const headTools = await c.tools(c.head);
+      await call(headTools, 'create_task', { paths: ['apps/**'], title: 'Stability', brief: '', body: 'Fix IO.', executor: c.bruno.id });
+      const stability = await made(c, 'Stability');
+      const handed = await call(headTools, 'update_task', { task: stability!.number, urgent: true, priority: 'urgent', executor: c.robin.id });
+      expect(handed.isError, text(handed)).toBeFalsy();
+      expect(await c.read(stability!.id)).toMatchObject({ urgent: true, priority: 'urgent', assigneeAgentId: c.robin.id, executorAgentId: c.robin.id });
+      const headLog = await c.db.select().from(taskEvents).where(eq(taskEvents.taskId, stability!.id)).orderBy(taskEvents.id);
+      expect(headLog.filter(e => e.kind === 'updated')).toEqual(expect.arrayContaining([
+        expect.objectContaining({ agentId: c.head.id, data: expect.objectContaining({ fields: expect.arrayContaining(['urgent', 'executor']), urgent: true }) }),
+      ]));
+
+      await call(headTools, 'create_task', { paths: ['apps/**'], title: 'Second stability', brief: '', body: 'Fix temp.', executor: c.bruno.id });
+      const second = await made(c, 'Second stability');
+      const byOrch = await call(await c.tools(c.orchestrator), 'update_task', { task: second!.number, urgent: true, executor: c.robin.id });
+      expect(byOrch.isError, text(byOrch)).toBeFalsy();
+      expect(await c.read(second!.id)).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id, executorAgentId: c.robin.id });
+      const orchLog = await c.db.select().from(taskEvents).where(eq(taskEvents.taskId, second!.id)).orderBy(taskEvents.id);
+      expect(orchLog.at(-1)).toMatchObject({ kind: 'updated', agentId: c.orchestrator.id, data: expect.objectContaining({ fields: expect.arrayContaining(['urgent', 'executor']), urgent: true }) });
+    });
+
     it('as a part of urgent work, at any depth, given or handed on', async () => {
       const c = await only();
       const top = await c.root({ urgent: true });
       const client = await c.tools(c.head);
-      const res = await call(client, 'create_task', { title: 'Hot', brief: '', body: 'x', executor: c.robin.id, parent: top.number });
+      const res = await call(client, 'create_task', { title: 'Hot', brief: '', body: 'x', executor: c.robin.id, parent: top.number, subtaskReason: 'other_owner' });
       expect(res.isError, text(res)).toBeFalsy();
       const hot = await made(c, 'Hot');
       expect(hot).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id });
@@ -662,18 +736,190 @@ describe('work for someone in a team that takes only urgent work', () => {
       expect(routeSnapshot(await routeOf(c.db, planned.task), c.robin.id)).toMatchObject({ stage: 'development', phase: 'active', ownerAgentId: c.robin.id });
     });
 
-    it('when the work stopped being urgent', async () => {
+    it('and refuses to stop the work being urgent while they hold it, until it is handed on', async () => {
       const c = await only();
       const top = await c.root({ urgent: true });
       const held = await c.under(top.id, toRobin(c));
+      const refused = await refusal(setUrgent(c.ctx, c.CEO, top.id, false));
+      expect(refused).toMatchObject({ reason: 'urgent_only_team' });
+      expect(refused.message).toContain(`Robin is in Quick, which ${TAKES_ONLY_URGENT}, and holds #${held.number} of this tree.`);
+      expect(refused.message).toContain('Give that work to someone else first, then clear urgent.');
+      expect((await Promise.all([top, held].map(t => c.read(t.id)))).map(t => t.urgent)).toEqual([true, true]);
+      await updateTask(c.ctx, c.head.id, held.id, { executor: c.bruno.id });
       await setUrgent(c.ctx, c.CEO, top.id, false);
-      await updateTask(c.ctx, c.head.id, held.id, { body: 'Now this.' });
-      expect(await c.read(held.id)).toMatchObject({ urgent: false, body: 'Now this.', assigneeAgentId: c.robin.id });
+      expect(await c.read(held.id)).toMatchObject({ urgent: false, assigneeAgentId: c.bruno.id });
+    });
+
+    it('and refuses to stop the work being urgent while they own a stage of it still to run, closed work aside', async () => {
+      const c = await only();
+      const top = await c.root({ urgent: true });
+      const checked = await c.under(top.id, { reviewerAgentId: c.robin.id });
+      const done = await c.under(top.id, toRobin(c));
+      await cancel(c.ctx, { agentId: c.head.id }, done.id, 'Not needed.');
+      expect(await reason(setUrgent(c.ctx, c.CEO, top.id, false))).toBe('urgent_only_team');
+      expect((await c.read(checked.id)).urgent).toBe(true);
+      await cancel(c.ctx, { agentId: c.head.id }, checked.id, 'Not needed.');
+      await setUrgent(c.ctx, c.CEO, top.id, false);
+      expect((await Promise.all([top, checked, done].map(t => c.read(t.id)))).map(t => t.urgent)).toEqual([false, false, false]);
+    });
+
+    it('and tells a person who does not see everyone only to hand the work on first', async () => {
+      const c = await only();
+      const top = await c.root({ urgent: true });
+      await c.under(top.id, toRobin(c));
+      const lee = await invitePerson(c.app, c.ceoToken, { name: 'Lee', email: 'lee@acme.com', access: { departments: [c.dev.id] } });
+      const refused = await c.app.inject({ method: 'PUT', url: `/api/tasks/${top.id}/urgent`, payload: { urgent: false }, ...as(lee) });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error.reason).toBe('urgent_only_team');
+      expect(refused.body).not.toContain('Robin');
+      expect(refused.json().error.message).toContain('Give that work to someone else first, then clear urgent.');
+      expect((await c.read(top.id)).urgent).toBe(true);
     });
 
     it('and gives a team without that mark any work', async () => {
       const c = await company();
       expect(await c.under((await c.root()).id, toRobin(c))).toMatchObject({ urgent: false, assigneeAgentId: c.robin.id });
+    });
+  });
+
+  describe('urgent in update_task, worker boundaries and guidance (#2397)', () => {
+    it('sets and clears urgent across the task tree, sends queued work past the queue, and records who changed it', async () => {
+      const c = await only();
+      await c.db.update(departments).set({ repoUrl: 'https://github.com/acme/shop.git', slotCap: 1 }).where(eq(departments.id, c.dev.id));
+      await makeTurn(c.db, c.companyId, c.dev.id);
+      const headTools = await c.tools(c.head);
+
+      /* Fill the single slot, then queue two tasks. */
+      await call(headTools, 'add_tasks', { tasks: [{ title: 'Busy slot', brief: 'x', body: '' }] });
+      await call(headTools, 'add_tasks', { tasks: [{ title: 'Queued one', brief: 'x', body: '' }, { title: 'Queued two', brief: 'x', body: '' }] });
+      const q1 = await made(c, 'Queued one');
+      const q2 = await made(c, 'Queued two');
+      expect(q1!.queuedAt).toBeInstanceOf(Date);
+      expect(q2!.queuedAt).toBeInstanceOf(Date);
+
+      /* Making a queued task urgent via update_task (alone or with tracker priority) moves it past the queue to its head. */
+      const jumped1 = await call(headTools, 'update_task', { task: q1!.number, urgent: true });
+      expect(jumped1.isError, text(jumped1)).toBeFalsy();
+      expect(await c.read(q1!.id)).toMatchObject({ urgent: true, queuedAt: null, assigneeAgentId: c.head.id });
+      const jumped2 = await call(headTools, 'update_task', { task: q2!.number, urgent: true, priority: 'urgent' });
+      expect(jumped2.isError, text(jumped2)).toBeFalsy();
+      expect(await c.read(q2!.id)).toMatchObject({ urgent: true, priority: 'urgent', queuedAt: null, assigneeAgentId: c.head.id });
+
+      /* Tree propagation both ways and log provenance when setting and clearing urgent via update_task. */
+      const top = await c.root();
+      const child = await c.under(top.id);
+      const inner = await c.under(child.id, { title: 'Deep child' });
+      expect((await call(headTools, 'update_task', { task: top.number, urgent: true })).isError).toBeFalsy();
+      expect(await Promise.all([top, child, inner].map(async t => (await c.read(t.id)).urgent))).toEqual([true, true, true]);
+      const heldByRobin = await c.under(top.id, { title: 'Robin child', ...toRobin(c) });
+      expect(heldByRobin.urgent).toBe(true);
+
+      /* Clearing urgent on a child task is refused. On the root it is refused while a member of an urgent-only team holds
+         work of the tree, and once that work is handed on it clears the whole tree, keeping current holders. */
+      const childRefused = await call(headTools, 'update_task', { task: child.number, urgent: false });
+      expect(childRefused.isError, text(childRefused)).toBe(true);
+      expect(text(childRefused)).toContain('top of its tree');
+      const heldRefused = await call(headTools, 'update_task', { task: top.number, urgent: false, body: 'Calm now.' });
+      expect(heldRefused.isError, text(heldRefused)).toBe(true);
+      expect(text(heldRefused)).toContain(`Robin is in Quick, which ${TAKES_ONLY_URGENT}, and holds #${heldByRobin.number} of this tree.`);
+      expect(text(heldRefused)).toContain('Give that work to someone else first, then clear urgent.');
+      expect(await Promise.all([top, child, inner, heldByRobin].map(async t => (await c.read(t.id)).urgent))).toEqual([true, true, true, true]);
+      expect((await c.read(top.id)).body).not.toBe('Calm now.');
+      const handedOn = await call(headTools, 'update_task', { task: heldByRobin.number, executor: c.bruno.id });
+      expect(handedOn.isError, text(handedOn)).toBeFalsy();
+      expect((await call(headTools, 'update_task', { task: top.number, urgent: false })).isError).toBeFalsy();
+      expect(await Promise.all([top, child, inner, heldByRobin].map(async t => (await c.read(t.id)).urgent))).toEqual([false, false, false, false]);
+      expect((await c.read(heldByRobin.id)).assigneeAgentId).toBe(c.bruno.id);
+
+      const events = await c.db.select().from(taskEvents).where(eq(taskEvents.taskId, top.id)).orderBy(taskEvents.id);
+      expect(events.filter(e => e.kind === 'updated').map(e => ({ agentId: e.agentId, urgent: e.data.urgent }))).toEqual([
+        { agentId: c.head.id, urgent: true },
+        { agentId: c.head.id, urgent: false },
+      ]);
+
+      /* Clearing urgent while simultaneously assigning a new urgent-only executor is refused. */
+      const urgentCode = await c.root({ urgent: true, assigneeAgentId: c.bruno.id, executor: true, resultKind: 'code', paths: ['apps/**'] });
+      const clearToRobin = await call(headTools, 'update_task', { task: urgentCode.number, urgent: false, executor: c.robin.id });
+      expect(clearToRobin.isError, text(clearToRobin)).toBe(true);
+      expect(text(clearToRobin)).toContain(TAKES_ONLY_URGENT);
+      expect(await c.read(urgentCode.id)).toMatchObject({ urgent: true, assigneeAgentId: c.bruno.id });
+    });
+
+    it('writes the move past the queue in the name of whoever made the work urgent', async () => {
+      const c = await only();
+      await c.db.update(departments).set({ repoUrl: 'https://github.com/acme/shop.git', slotCap: 1 }).where(eq(departments.id, c.dev.id));
+      await makeTurn(c.db, c.companyId, c.dev.id);
+      const headTools = await c.tools(c.head);
+      await call(headTools, 'add_tasks', { tasks: [{ title: 'Busy slot', brief: 'x', body: '' }] });
+      await call(headTools, 'add_tasks', { tasks: [{ title: 'Queued one', brief: 'x', body: '' }, { title: 'Queued two', brief: 'x', body: '' }] });
+      const q1 = (await made(c, 'Queued one'))!;
+      const q2 = (await made(c, 'Queued two'))!;
+      expect([q1.createdByAgentId, q2.createdByAgentId]).toEqual([c.head.id, c.head.id]);
+      const byOrchestrator = await call(await c.tools(c.orchestrator), 'update_task', { task: q1.number, urgent: true, body: 'Now.' });
+      expect(byOrchestrator.isError, text(byOrchestrator)).toBeFalsy();
+      await setUrgent(c.ctx, c.CEO, q2.id, true);
+      const jumps = async (id: string) =>
+        (await c.db.select().from(taskEvents).where(and(eq(taskEvents.taskId, id), eq(taskEvents.kind, 'assigned'))))
+          .filter(e => e.text === 'It is urgent, so it goes past the queue.')
+          .map(e => ({ agentId: e.agentId, personId: e.personId }));
+      expect(await jumps(q1.id)).toEqual([{ agentId: c.orchestrator.id, personId: null }]);
+      expect(await jumps(q2.id)).toEqual([{ agentId: null, personId: c.ceo.id }]);
+    });
+
+    it('refuses workers and heads of other departments from setting or clearing urgent', async () => {
+      const c = await only();
+      const top = await c.root();
+      const urgentTop = await c.root({ urgent: true });
+      const workerTools = await c.tools(c.bruno);
+      const salTools = await c.tools(c.sal);
+      const workerNames = (await workerTools.listTools()).tools.map(t => t.name);
+      expect(workerNames).not.toContain('create_task');
+      expect(workerNames).not.toContain('update_task');
+      expect((await call(workerTools, 'create_task', { title: 'Sneak', brief: '', body: 'x', executor: c.robin.id, urgent: true })).isError).toBe(true);
+      expect((await call(workerTools, 'update_task', { task: top.number, urgent: true })).isError).toBe(true);
+      expect((await call(workerTools, 'update_task', { task: urgentTop.number, urgent: false })).isError).toBe(true);
+      expect((await call(salTools, 'create_task', { title: 'Cross', brief: '', body: 'x', executor: c.robin.id, urgent: true })).isError).toBe(true);
+      expect((await call(salTools, 'update_task', { task: top.number, urgent: true })).isError).toBe(true);
+      expect((await call(salTools, 'update_task', { task: urgentTop.number, urgent: false })).isError).toBe(true);
+      for (const who of [c.bruno.id, c.sal.id]) {
+        expect(await reason(updateTask(c.ctx, who, top.id, { urgent: true }))).toBe('urgent_not_allowed');
+        expect(await reason(updateTask(c.ctx, who, top.id, { urgent: true, executor: c.robin.id }))).toBe('urgent_not_allowed');
+        expect(await reason(updateTask(c.ctx, who, urgentTop.id, { urgent: false }))).toBe('urgent_not_allowed');
+        expect(await reason(updateTask(c.ctx, who, urgentTop.id, { urgent: false, body: 'Calm.' }))).toBe('urgent_not_allowed');
+      }
+      await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.head.id));
+      expect(await reason(updateTask(c.ctx, c.head.id, top.id, { urgent: true }))).toBe('urgent_not_allowed');
+      expect(await reason(setUrgent(c.ctx, { agentId: c.head.id }, urgentTop.id, false))).toBe('urgent_not_allowed');
+      expect((await c.read(top.id)).urgent).toBe(false);
+      expect((await c.read(urgentTop.id)).urgent).toBe(true);
+    });
+
+    it('wakes a new urgent-only executor assigned with urgent, and wakes nobody when only urgent and tracker priority change', async () => {
+      const c = await only();
+      const silent = await c.root({ assigneeAgentId: c.bruno.id, executor: true, resultKind: 'code', paths: ['apps/**'] });
+      const silentMoved = await updateTask(c.ctx, c.head.id, silent.id, { urgent: true }, { priority: 'urgent' });
+      expect(silentMoved.task).toMatchObject({ urgent: true, priority: 'urgent', assigneeAgentId: c.bruno.id });
+      expect(silentMoved.wakes).toEqual([]);
+
+      const handed = await c.root({ assigneeAgentId: c.bruno.id, executor: true, resultKind: 'code', paths: ['apps/**'] });
+      const handedMoved = await updateTask(c.ctx, c.head.id, handed.id, { urgent: true, executor: c.robin.id });
+      expect(handedMoved.task).toMatchObject({ urgent: true, assigneeAgentId: c.robin.id });
+      expect(handedMoved.wakes).toMatchObject([{ agentId: c.robin.id, taskId: handed.id, why: 'assigned' }]);
+    });
+
+    it('documents urgent in create_task, update_task and hh-lead-tasks', async () => {
+      const c = await company();
+      const listed = (await (await c.tools(c.head)).listTools()).tools;
+      for (const name of ['create_task', 'update_task', 'add_tasks'] as const) {
+        const tool = listed.find(t => t.name === name)!;
+        expect(tool, name).toBeDefined();
+        const props = (tool.inputSchema as { properties?: Record<string, { type?: string; description?: string; items?: { properties?: Record<string, { type?: string; description?: string }> } }> }).properties ?? {};
+        const urgentProp = name === 'add_tasks' ? props.tasks?.items?.properties?.urgent : props.urgent;
+        expect(urgentProp, `${name} inputSchema.urgent`).toMatchObject({ type: 'boolean', description: expect.stringMatching(/urgent/i) });
+        if (name !== 'add_tasks') expect(tool.description, `${name} description`).toMatch(/\burgent\b/);
+      }
+      const leadSkill = c.ctx.templates.skills.get('hh-lead-tasks')!.body;
+      expect(leadSkill).toMatch(/create_task[\s\S]*update_task[\s\S]*urgent|urgent[\s\S]*create_task[\s\S]*update_task/);
     });
   });
 });

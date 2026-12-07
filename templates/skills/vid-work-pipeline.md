@@ -1,7 +1,5 @@
 ---
 id: vid-work-pipeline
-title: { en: "Set up and run video production", ru: "Настроить выпуск видео" }
-description: { en: "Connects video tools and tracks the brief, shots, checks and cost.", ru: "Помогает подключить инструменты и вести задание, кадры, проверки и расходы." }
 kind: procedure
 sources: []
 ---
@@ -41,7 +39,7 @@ For long work the lead keeper keeps the approved story, character sheets, sets, 
 
 Use one-shot calls for written options such as shot prompts. Give the calls the requirements and the evidence they can read. A visual verdict comes from a checker who opened and played the exact media. Review takes together while the setup or references are available. The keeper marks usable ranges, the director picks performances, and the editor tries uncertain joins and names the smallest pickup that can fix a gap. Recheck replacement clips before the editor uses them.
 
-Play the assembly for missing information, the rough cut for story and performance, and the fine cut for timing and joins. Leave review notes after each pass with the version, time range, intended effect and repair owner. Cut on action where movement should carry the eye. A J cut brings in the next sound early, and an L cut lets the current sound continue over the next shot. Use music, exact artwork, titles and end cards where the brief needs them. Keep usable drafts and recordings and commission only the finals or pickups the checked edit needs. The director locks picture for finishing.
+Play the assembly for missing information, the rough cut for story and performance, and the fine cut for timing and joins. Leave review notes after each pass with the version, time range, intended effect and repair owner. Cut on action where movement should carry the eye. A J cut brings in the next sound early, and an L cut lets the current sound continue over the next shot. Use music, exact artwork, titles and end cards where the brief needs them. Keep usable drafts and recordings until the finished work is attached, and commission only the finals or pickups the checked edit needs. The director locks picture for finishing.
 
 The colorist matches shots within each intended look, the sound designer mixes to the verified destination requirements, and the editor finishes picture, titles and captions as needed. For a short video the head may give both finishing duties to the editor when that person can do the work. Compare any upscale or new frame rate with the accepted source in motion. Each specialist confirms their contribution to the version the editor exports. The quality reviewer and director play the exact exported master at normal speed in the intended conditions and check picture, sound, sync and any captions. Step through frames to diagnose specific issues. Recheck a corrected export and deliver the accepted version.
 

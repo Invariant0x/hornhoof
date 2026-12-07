@@ -66,7 +66,8 @@ export class Shelf {
       const known = this.tools.get(name);
       /* A tool the orchestrator has of its own goes for the same one of another agent. */
       if (known && this.mode !== 'list') return known.tool;
-      const tool = register(name, config, handler);
+      const definition = config as { _meta?: Record<string,unknown> };
+      const tool = register(name, this.mode === 'department' ? {...definition,_meta:{...definition._meta,'hornhoof/department':true}} : config, handler);
       this.tools.set(name, { tool, shelved: this.mode !== 'list', department: this.mode === 'department' });
       return tool;
     }) as McpServer['registerTool'];

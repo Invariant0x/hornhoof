@@ -1,3 +1,4 @@
+import { shownDecisions, waitsCount } from '../tracker';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type RefObject } from 'react';
 import { api } from '../api';
 import { deptLabel, errorText, useT } from '../i18n';
@@ -12,10 +13,11 @@ import { Idents } from '../ui/Idents';
 import { FirstContact } from '../ui/FirstContact';
 import { RecoveryBanner } from '../ui/RecoveryBanner';
 import { SwitchBanner } from '../ui/SwitchBanner';
-import { ShellTop, useMeasuredShellTop } from '../ui/shellBars';
-import { LoadFailure, UpdateSaysIt, useLoadFailure } from '../ui/LoadFailure';
+import { ShellTop, useMeasuredShellTop, useServiceTop } from '../ui/shellBars';
+import { LoadFailure, useLoadFailure } from '../ui/LoadFailure';
 import { onTop, useLoad } from '../ui/Loading';
 import { UpdateBanner } from '../ui/UpdateBanner';
+import { useUpdateRoad } from '../ui/UpdateVersion';
 import { UpdateCut } from '../ui/UpdateCut';
 import { useVersion, versionText } from '../ui/VersionMark';
 import { useDecisions, useImprovements } from '../tasks';
@@ -206,7 +208,7 @@ function ShellTabs({ tab, waiting, navigate, fit }: { tab: Route['kind']; waitin
     <nav ref={fit.nav} className="tabs glass" data-fit={fit.icons ? 'icons' : undefined} aria-label={t.shell.sections}>
       {TABS.map(id => {
         const count = id === 'tasks' ? waiting : 0;
-        const name = count ? t.tasks.navWaiting(count) : t.shell.tabs[id];
+        const name = count ? t.tasks.navWaiting(count) : fit.icons ? t.shell.tabs[id] : undefined;
         const Icon = TAB_ICONS[id];
         return (
           <button
@@ -214,8 +216,8 @@ function ShellTabs({ tab, waiting, navigate, fit }: { tab: Route['kind']; waitin
             type="button"
             className={tab === id ? 'on' : ''}
             aria-current={tab === id ? 'page' : undefined}
-            aria-label={count || fit.icons ? name : undefined}
-            title={fit.icons ? name : undefined}
+            aria-label={name}
+            title={name}
             onClick={() => {
               navigate({ kind: id });
             }}
@@ -250,7 +252,7 @@ function ShellAccount({ me, menu, setMenu, company, inbox, navigate, openAccount
 
 /* What waits for people as the navigation counts it and the screens show it, and whose decisions the Tasks screen shows
    after a click on a person's card: null shows everyone's. */
-function useDecisionsView() {
+function useDecisionsView(personId: string) {
   const { decisions, failure, load } = useDecisions();
   const requests = decisions?.requests ?? [];
   return {
@@ -259,7 +261,7 @@ function useDecisionsView() {
     failure,
     load,
     /* What agents ask, the orchestrator's cards and his request for the computer. */
-    waiting: decisions?.counts.total ?? 0,
+    waiting: waitsCount(shownDecisions(decisions, { viewer: personId }), [], []),
     /* What agents ask on one task, for its panel. */
     requestsOf: (taskId: string) => requests.filter(r => r.task.id === taskId),
   };
@@ -306,9 +308,13 @@ function MapWorkspace({
   navigate: ReturnType<typeof useRoute>['navigate'];
   onHire: (dept: Department) => void;
 }) {
-  if (tab !== 'map' || denied || missingDepartment || (!isWorld && deptId && !dept)) return null;
+  /* A world stays mounted behind the other tabs, hidden and paused, so coming back neither reloads nor rebuilds it
+     (#1947 item 3); the plain map is drawn afresh each time. */
+  const parked = tab !== 'map';
+  if ((parked && !isWorld) || denied || missingDepartment || (!isWorld && deptId && !dept)) return null;
   return (
     <MapScreen
+      parked={parked}
       me={me}
       onHome={goHome}
       windowOpen={panel === 'window'}
@@ -452,8 +458,8 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
   const dept = deptId ? org?.departments.find(d => d.id === deptId) : undefined;
   const missingDepartment = departmentIsMissing({ deptId, org, orgFailure });
   const updates = useUpdates(company);
-  const [updateSaysIt, setUpdateSaysIt] = useState(false);
-  const decisions = useDecisionsView();
+  useUpdateRoad(updates);
+  const decisions = useDecisionsView(me.person.id);
   /* A person's card, on the map or in a department, opens the decisions screen showing theirs. */
   const openDecisions = (personId: string) => {
     navigate({ kind: 'tasks', show: 'waits', personId });
@@ -464,6 +470,7 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
   const accountButton = useRef<HTMLButtonElement>(null);
   const closeContact = useCallback(() => { setContact(false); accountButton.current?.focus(); }, []);
   const fit = useTabsFit(`${TABS.map(id => t.shell.tabs[id]).join('|')}|${decisions.waiting}`);
+  useServiceTop(fit.bar);
   /* Where the room under the bars of the shell starts, which the map and an open department start what they show at. */
   const page = useRef<HTMLElement>(null);
   const shellTop = useMeasuredShellTop(page);
@@ -500,7 +507,6 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
 
   return (
     <AgentWindowContext value={openAgent}>
-    <UpdateSaysIt value={updateSaysIt}>
     <ShellTop value={shellTop}>
     <div className="shell" style={shellVars(tab === 'map', shellTop, plateRoom)}>
       <header className="topbar" ref={fit.bar}>
@@ -517,7 +523,7 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
           name takes under them with --plate-room. */}
       <main ref={page} className={`body${tab === 'map' ? '' : ' page'}${shownPanel ? ` with-${shownPanel}` : ''}${tab === 'tasks' ? ' tracker-page' : ''}`}>
         <SwitchBanner>
-          {company && <UpdateBanner updates={updates} onDetails={() => openAccount({ kind: 'versions' })} onProgressShown={setUpdateSaysIt} />}
+          {company && <UpdateBanner updates={updates} onDetails={() => openAccount({ kind: 'versions' })} />}
           <RecoveryBanner me={currentMe} again={accountDialog} onOpen={() => openAccount({ kind: 'settings', group: 'company' })} />
         </SwitchBanner>
         <AgentWindowError shown={windows.shown} org={org} failure={orgFailure} />
@@ -592,6 +598,7 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
           onGraph={openGraph}
           onHome={goHome}
           requests={decisions.requestsOf(taskId)}
+          viewerId={me.person.id}
           onRequestsChanged={decisions.load}
           onOpenAgent={openAgent}
         />
@@ -613,7 +620,6 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
       {company && updates.cut && <UpdateCut cut={updates.cut} updates={updates} />}
     </div>
     </ShellTop>
-    </UpdateSaysIt>
     </AgentWindowContext>
   );
 }

@@ -80,6 +80,20 @@ describe('Tree plates', () => {
     expect(openAgent).toHaveBeenCalledWith(agent);
   });
 
+  it('names the lane role in English on a Russian page where the role has no Russian title', async () => {
+    localStorage.setItem('hh-lang', 'ru');
+    try {
+      const user = userEvent.setup();
+      const department = TREE_ORG.departments.find(d => d.id === 'd2')!;
+      const english = { ...department, employees: department.employees.map(e => (e.id === agent ? { ...e, title: { en: 'Backend engineer' } } : e)) };
+      render(<AgentWindowContext.Provider value={() => {}}><LanguageProvider><TreeView tree={DEV_TREE} department={english} onOpenTask={() => {}} /></LanguageProvider></AgentWindowContext.Provider>);
+      await user.click(await screen.findByText((_, el) => el?.matches(`.dept-chip[data-row="${agent}"] .schip`) ?? false));
+      expect(screen.getByRole('dialog')).toHaveTextContent('Backend engineer');
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
+  });
+
   it('keeps the current task workflow and findings beside its owner lane', async () => {
     const user = userEvent.setup(), line = REVIEW_TREE.lines.find(line => line.echelons.stage === 'review')!;
     render(view(REVIEW_TREE));
@@ -115,6 +129,27 @@ describe('Tree plates', () => {
       expect(right - x).toBeGreaterThan(text.textContent!.length * 6);
       expect(right + 12).toBeLessThanOrEqual(Number(svg.getAttribute('width')));
     }
+  });
+});
+
+describe('Tree hints', () => {
+  /* A dot, an employee's chip and the trunk's chip each open the card. */
+  it.each(['circle.hit', '.dept-chip .schip', '.lchip'])('gives no hint of a line or a dot while the card opened from %s is open', async opener => {
+    const user = userEvent.setup(), world = show();
+    const targets = () => [...world.querySelectorAll('svg[role="group"] [role="button"]')];
+    const hints = () => targets().map(target => target.querySelector('title')?.textContent ?? null);
+    const names = targets().map(target => target.getAttribute('aria-label'));
+    expect(names.length).toBeGreaterThan(0);
+    expect(hints()).toEqual(names);
+
+    await user.click(world.querySelector(opener)!);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(hints()).toEqual(names.map(() => null));
+    expect(targets().map(target => target.getAttribute('aria-label'))).toEqual(names);
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(hints()).toEqual(names);
   });
 });
 

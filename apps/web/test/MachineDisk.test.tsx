@@ -5,39 +5,45 @@ import { LanguageProvider } from '../src/i18n';
 import { Machines } from '../src/screens/Machines';
 import { MACHINES, ME, mockApi, SUBS } from './api-mock';
 
-const GIB = 1024 ** 3;
+const GB = 1_000_000_000;
 /* A made-up Mac's disk: 120 GB free of 460, Hornhoof's 113 GB by part, and Docker's own disk inside its virtual machine. The
    nodes' own folders, 19 GB of working copies, recordings and check temp files, are inside the 30 GB of volumes. */
 const DISK: DiskReport = {
-  total: 460 * GIB,
-  free: 120 * GIB,
-  threshold: 50 * GIB,
-  docker: { total: 200 * GIB, free: 85 * GIB, threshold: 20 * GIB },
-  parts: { images: 60 * GIB, containers: 3 * GIB, volumes: 30 * GIB, buildCache: 20 * GIB, workingCopies: 12 * GIB, recordings: 2 * GIB, checkTemp: 5 * GIB },
+  total: 460 * GB,
+  free: 120 * GB,
+  threshold: 50 * GB,
+  docker: { total: 200 * GB, free: 85 * GB, threshold: 20 * GB },
+  parts: { images: 60 * GB, containers: 3 * GB, volumes: 30 * GB, buildCache: 20 * GB, workingCopies: 12 * GB, recordings: 2 * GB, checkTemp: 5 * GB },
   low: null,
   cleaned: [],
 };
-const LOW: DiskReport = { ...DISK, free: 40 * GIB, low: { since: '2026-11-20T10:00:00.000Z' } };
+const LOW: DiskReport = { ...DISK, free: 40 * GB, low: { since: '2026-11-20T10:00:00.000Z' } };
 
 /* Two copies of company databases on the machine, inside Docker's volumes; the server names the one company it serves. */
-const REPLICAS: MachineReplicas = { count: 2, bytes: 14 * GIB, companies: [{ name: 'Acme Robotics', bytes: 14 * GIB }] };
+const REPLICAS: MachineReplicas = { count: 2, bytes: 14 * GB, companies: [{ name: 'Acme Robotics', bytes: 14 * GB }] };
 
 type Folders = { plan: string | null; bytes: number }[];
-const withDisk = (disk: DiskReport | undefined, replicas?: MachineReplicas, folders?: Folders) =>
+const withDisk = (disk: DiskReport | undefined, replicas?: MachineReplicas, folders?: Folders, copyNames?: Record<string, string>) =>
   mockApi({
     'GET /api/subscriptions': [200, { subscriptions: SUBS }],
-    'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, load: { ...MACHINES[0]!.load!, ...(disk ? { disk } : {}) }, ...(replicas ? { replicas } : {}), ...(folders ? { folders } : {}) }], builtin: null }],
+    'GET /api/machines': [200, { machines: [{ ...MACHINES[0]!, load: { ...MACHINES[0]!.load!, ...(disk ? { disk } : {}) }, ...(replicas ? { replicas } : {}), ...(folders ? { folders } : {}), ...(copyNames ? { copyNames } : {}) }], builtin: null }],
   });
 /* The working copies of the laptop's two plans' nodes, 12 GB together, and of its own node, which has none. */
-const FOLDERS: Folders = [{ plan: 's-codex', bytes: 8 * GIB }, { plan: 's-claude', bytes: 4 * GIB }, { plan: null, bytes: 0 }];
+const FOLDERS: Folders = [{ plan: 's-codex', bytes: 8 * GB }, { plan: 's-claude', bytes: 4 * GB }, { plan: null, bytes: 0 }];
 
 async function laptop() {
   await screen.findByRole('table');
   fireEvent.click(screen.getByRole('button', { name: /^(Open the card of |Открыть карточку )dev-laptop$/ }));
-  return screen.getByRole('article', { name: 'dev-laptop' });
+  const card = screen.getByRole('article', { name: 'dev-laptop' });
+  fireEvent.click(within(card).getByRole('tab', { name: /^(Resources|Ресурсы)(, |$)/ }));
+  return card;
 }
-const partOf = (card: HTMLElement, title: string) => within(card).getByRole('heading', { name: title }).closest('section')!;
-const rows = (part: HTMLElement) => within(part).getAllByRole('listitem').map(row => row.textContent);
+const partOf = (card: HTMLElement, title: string) => within(card).getByRole('region', { name: title });
+/* The parts' rows, each its name and its size: the rows of what Hornhoof takes in all and of everything else follow them. */
+const shares = (part: HTMLElement) => [...part.querySelectorAll('.cb-part')].map(value => value.closest('dd')!);
+const rows = (part: HTMLElement) => shares(part).map(value => `${value.previousElementSibling!.textContent}${value.textContent}`);
+const bar = (value: Element) => value.querySelector('.cb-bar i')?.getAttribute('style');
+const fact = (part: HTMLElement, label: string) => within(part).getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
 
 afterEach(() => localStorage.clear());
 
@@ -48,9 +54,9 @@ describe("a machine's disk on its card", () => {
     const disk = partOf(await laptop(), 'Disk by part');
     /* Largest first, each bar on the scale of the whole disk. */
     expect(rows(disk)).toEqual(['Images60 GB', 'Volumes30 GB', 'Build cache20 GB', 'Working copies, in the volumes12 GB', 'Check temp files, in the volumes5 GB', 'Containers3 GB', 'Terminal recordings, in the volumes2 GB']);
-    expect(within(disk).getAllByRole('listitem').map(row => row.querySelector('.bar i')?.getAttribute('style'))).toEqual(['width: 13%;', 'width: 7%;', 'width: 4%;', 'width: 3%;', 'width: 1%;', 'width: 1%;', 'width: 0%;']);
-    expect(within(disk).getByText('Hornhoof in all: 113 GB of 460 GB')).toBeInTheDocument();
-    expect(within(disk).getByText('Everything else: 227 GB')).toBeInTheDocument();
+    expect(shares(disk).map(bar)).toEqual(['13', '7', '4', '3', '1', '1', '0'].map(share => `inline-size: ${share}%;`));
+    expect(fact(disk, 'Hornhoof in all')).toBe('113 GB');
+    expect(fact(disk, 'Everything else')).toBe('227 GB');
     expect(within(disk).getByText("Docker's own disk: 85 GB free of 200 GB")).toBeInTheDocument();
   });
 
@@ -60,8 +66,8 @@ describe("a machine's disk on its card", () => {
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     const disk = partOf(await laptop(), 'Диск по частям');
     expect(rows(disk)).toEqual(['Образы60 ГБ', 'Тома30 ГБ', 'Кэш сборки20 ГБ', 'Рабочие копии, в томах12 ГБ', 'Временные файлы проверок, в томах5 ГБ', 'Контейнеры3 ГБ', 'Записи терминалов, в томах2 ГБ']);
-    expect(within(disk).getByText('Hornhoof всего: 113 ГБ из 460 ГБ')).toBeInTheDocument();
-    expect(within(disk).getByText('Все остальное: 227 ГБ')).toBeInTheDocument();
+    expect(fact(disk, 'Hornhoof всего')).toBe('113 ГБ');
+    expect(fact(disk, 'Все остальное')).toBe('227 ГБ');
     expect(within(disk).getByText('Свой диск Docker: свободно 85 ГБ из 200 ГБ')).toBeInTheDocument();
   });
 
@@ -70,10 +76,10 @@ describe("a machine's disk on its card", () => {
     render(<Machines me={ME} />);
     const disk = partOf(await laptop(), 'Disk by part');
     expect(rows(disk)).toEqual(['Images60 GB', 'Volumes30 GB', 'Build cache20 GB', 'Company database copies, in the volumes: 2 (Acme Robotics)14 GB', 'Working copies, in the volumes12 GB', 'Check temp files, in the volumes5 GB', 'Containers3 GB', 'Terminal recordings, in the volumes2 GB']);
-    const copies = within(disk).getAllByRole('listitem')[3]!;
-    expect(copies.querySelector('.bar i')?.getAttribute('style')).toBe('width: 3%;');
-    expect([...copies.querySelectorAll('.dp-n bdi')].map(name => name.textContent)).toEqual(['Acme Robotics']);
-    expect(within(disk).getByText('Hornhoof in all: 113 GB of 460 GB')).toBeInTheDocument();
+    const copies = shares(disk)[3]!;
+    expect(bar(copies)).toBe('inline-size: 3%;');
+    expect([...copies.previousElementSibling!.querySelectorAll('bdi')].map(name => name.textContent)).toEqual(['Acme Robotics']);
+    expect(fact(disk, 'Hornhoof in all')).toBe('113 GB');
   });
 
   it("shows the employees' working folders of each node as a row of its own, named by its plan, the biggest first, in the volumes", async () => {
@@ -84,9 +90,11 @@ describe("a machine's disk on its card", () => {
       'Images60 GB', 'Volumes30 GB', 'Build cache20 GB', "Employees' working folders on Codex, in the volumes8 GB", 'Check temp files, in the volumes5 GB',
       "Employees' working folders on Claude, in the volumes4 GB", 'Containers3 GB', 'Terminal recordings, in the volumes2 GB', "Employees' working folders on the machine's own node, in the volumes0 GB",
     ]);
-    expect([...disk.querySelectorAll('.dp-n bdi')].map(name => name.textContent)).toEqual(['Codex', 'Claude']);
-    expect(within(disk).getAllByRole('listitem')[3]!.querySelector('.bar i')?.getAttribute('style')).toBe('width: 2%;');
-    expect(within(disk).getByText('Hornhoof in all: 113 GB of 460 GB')).toBeInTheDocument();
+    expect([...disk.querySelectorAll('dt bdi')].map(name => name.textContent)).toEqual(['Codex', 'Claude']);
+    /* A name with a plan's name in it is one piece of its row, so its words never stand apart in columns. */
+    expect([...disk.querySelectorAll('dt')].filter(name => name.childNodes.length !== 1)).toEqual([]);
+    expect(bar(shares(disk)[3]!)).toBe('inline-size: 2%;');
+    expect(fact(disk, 'Hornhoof in all')).toBe('113 GB');
   });
 
   it("says each node's working folders in Russian", async () => {
@@ -109,12 +117,46 @@ describe("a machine's disk on its card", () => {
   });
 
   it("leaves out what the node could not measure, and Docker's own disk where Docker has none", async () => {
-    withDisk({ total: DISK.total, free: DISK.free, threshold: DISK.threshold, parts: { workingCopies: 12 * GIB }, low: null, cleaned: [] });
+    withDisk({ total: DISK.total, free: DISK.free, threshold: DISK.threshold, parts: { workingCopies: 12 * GB }, low: null, cleaned: [] });
     render(<Machines me={ME} />);
     const disk = partOf(await laptop(), 'Disk by part');
     expect(rows(disk)).toEqual(['Working copies12 GB']);
-    expect(within(disk).getByText('Hornhoof in all: 12 GB of 460 GB')).toBeInTheDocument();
+    expect(fact(disk, 'Hornhoof in all')).toBe('12 GB');
     expect(within(disk).queryByText(/^Docker's own disk/)).not.toBeInTheDocument();
+  });
+
+  it('lists the largest working copies with their employee and task on the machine card in English and Russian, in decimal GB', async () => {
+    const bruno = '00000000-0000-4000-8000-0000000000a1';
+    const stray = '00000000-0000-4000-8000-0000000000b2';
+    const withCopies = {
+      ...DISK,
+      copies: [
+        { agent: bruno, path: 'shop-204', task: 204, bytes: 21 * GB },
+        { agent: bruno, path: 'shop', task: null, bytes: 6.4 * GB },
+        { agent: stray, path: 'lab-91', task: 91, bytes: 1.5 * GB },
+      ],
+    } as DiskReport;
+    withDisk(withCopies, undefined, undefined, { [bruno]: 'Bruno' });
+    const view = render(<Machines me={ME} />);
+    const disk = partOf(await laptop(), 'Disk by part');
+    const copies = within(disk).getByRole('list', { name: 'Largest working copies' });
+    expect(within(copies).getAllByRole('listitem').map(row => row.textContent)).toEqual([
+      'Bruno, task #204 (shop-204)21 GB',
+      'Bruno (shop)6.4 GB',
+      `${stray}, task #91 (lab-91)1.5 GB`,
+    ]);
+    view.unmount();
+
+    localStorage.setItem('hh-lang', 'ru');
+    withDisk(withCopies, undefined, undefined, { [bruno]: 'Bruno' });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    const diskRu = partOf(await laptop(), 'Диск по частям');
+    const copiesRu = within(diskRu).getByRole('list', { name: 'Самые большие рабочие копии' });
+    expect(within(copiesRu).getAllByRole('listitem').map(row => row.textContent)).toEqual([
+      'Bruno, задача #204 (shop-204)21 ГБ',
+      'Bruno (shop)6,4 ГБ',
+      `${stray}, задача #91 (lab-91)1,5 ГБ`,
+    ]);
   });
 
   it('shows no such part for a node too old to say it', async () => {

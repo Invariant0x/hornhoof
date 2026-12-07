@@ -18,7 +18,9 @@ import { hostFound, ownAddresses } from './addresses.js';
 import type { HeldCertificate } from './certificate.js';
 import { closeWithin, KEEPER_PORTS, listenOn, maintenanceAnswer, visitorFromFront } from './doors.js';
 import { MachineIdentity, type Published } from './identity.js';
-import { PEER_PATHS } from '../../net/peer-server.js';
+import { PEER_PATHS, type PeerFiles, type PeerSwitches } from '../../net/peer-server.js';
+import { LeaderFiles } from './leader-files.js';
+import { filesFor } from '../files/files.js';
 import { PeerLink, type PeerPorts } from './peer-link.js';
 import type { PeerServices } from '../link/peer-client.js';
 import { Beats, type Beat } from './beats.js';
@@ -41,7 +43,7 @@ import { keepSize, KEEP_SIZE_EVERY_MS, SLOTS_EVERY_MS, sweepSlots } from './slot
 import { SyncController, type SyncControllerOptions } from './sync.js';
 import { KEEPER_DIR, reasonOf } from './machine-keys.js';
 import type { LeaseStore, Sql } from './lease-store.js';
-import type { Clocks } from './lease.js';
+import { TICK_MS, timedOut, type Clocks } from './lease.js';
 import { writeKeeperState, type KeeperState, type Mode } from './state.js';
 import { updaterBusy, updaterRunning } from './updater-status.js';
 
@@ -67,18 +69,21 @@ export type KeeperOptions = {
   clientFor?: (settings: TunnelSettings, clientId: string, local: FrpcLocal) => Client;
   /* Where this machine's lease is held. Null: it holds none, and the app never leads on its word. */
   lease: LeaseStore | null;
+  renewTraceTerm?: number;
   now?: () => Clocks;
   pruneEveryMs?: number;
   /* How often it tells the other machines that keep data where it stands; each second unless a test says otherwise. */
   beatEveryMs?: number;
   /* What its lease goes by once another machine holds a copy that finished: a lease is then renewed only on a proof,
      and taken only on its copy's promise or through the relay's window. needed: whether another machine holds such a
-     copy. probe: a request through the company's link for who answers there. ownTerm: the term this machine's
+     copy. others: the network ids of every other machine that may come to lead, whose word all together renews a
+     lease too. probe: a request through the company's link for who answers there. ownTerm: the term this machine's
      database stands under. poll: one look at the company's name and the relay's health. follow: writes down whom this
      machine follows from here on, and ends the keeper, which starts again as one that follows. Without it the keeper
      leads as a machine that keeps the data alone does. */
   proofs?: {
     needed: () => Promise<boolean>;
+    others: () => Promise<string[]>;
     probe: (nonce: string, link: OwnLink | null) => Promise<{ machine: string; nonce: string } | null>;
     ownTerm: () => Promise<Term | null>;
     poll: (link: OwnLink) => Promise<Poll>;
@@ -190,7 +195,7 @@ export type TakingPart = {
 type LinkWord = NonNullable<KeeperState['link']>;
 type ToServe = Awaited<ReturnType<typeof servedCertificate>>;
 
-const EVERY_MS = 1000;
+const EVERY_MS = TICK_MS;
 const LINK_EVERY_MS = 3000;
 const GUARD_EVERY_MS = 10_000;
 const BACKUP_KEYS_RETRY_MS = 60_000;
@@ -200,6 +205,10 @@ const TAKING_EVERY_MS = 250;
 const PROVE_EVERY_MS = 1000;
 /* How long the copy has to answer an ask for its promise. */
 const PROMISE_ASK_MS = 2000;
+/* How long before the last renewal that committed the list of machines that hold the data may have been asked for and
+   still say who may lead, while a lease is kept past its time. A database that is slow for a while has it no older, and
+   one that took renewals this long with no list read may have taken in a machine the list does not name. */
+const HOLDERS_STAND_MS = 60_000;
 /* After a lease ended with another data machine listed, the link's frpc stays stopped this long, so the name is free
    for a machine that takes over; then it starts again, so this keeper holds its route and the relay can be told. */
 const LINK_PAUSE_MS = 30_000;
@@ -291,6 +300,8 @@ export class Keeper {
   /* Makes the company's backups, once the machine has its key and its key for backups. */
   private backups: BackupKeeper | null = null;
   private backupsTimer: NodeJS.Timeout | null = null;
+  /* The backups being taken up, for which this machine's key is written into the folder. */
+  private takingBackups: Promise<void> = Promise.resolve();
   private backupKeysSaid = false;
   private stopped = false;
   private peers: PeerLink | null = null;
@@ -307,6 +318,17 @@ export class Keeper {
   private readonly reentry: Reentry | null;
   /* Whether another machine holds a copy that finished, as last read; null before the first read. */
   private neededNow: boolean | null;
+  /* The other machines that hold the data, as last read; none while that read fails, as nothing renews a lease by a list
+     that cannot be had. */
+  private holders: string[] = [];
+  /* That list as the last read that went through had it, and when it was asked for, by the clock that never jumps: what
+     a lease kept past its time goes by, since a database that stands still gives no new list. None once a read after it
+     failed for anything but its time. */
+  private holdersSeen: { list: string[]; asked: number } | null = null;
+  /* When the last read that found no other machine holding a copy that finished was asked for, by the same clock: a lease
+     kept past its time goes by that word no longer than by a list (#2335). None once a read found one, or a read after
+     it failed for anything but its time. */
+  private noneFinishedAsked: number | null = null;
   /* The way back to leading wants the link's client to run, to take the company's name. */
   private entryTunnel = false;
   /* The generation of the company's name at which this keeper's own client last held it. */
@@ -340,6 +362,8 @@ export class Keeper {
   private doors: http.Server[] = [];
   /* A word that cannot be written is said once in the log, not once a second. */
   private wordFails = false;
+  /* What takes the uploads of machines that stopped holding the data, once the peer link is up. */
+  private uploadTaker: UploadTaker | null = null;
   private readonly listener: LinkListener;
   private tunnel: TunnelKeeper | null = null;
   /* What keeper.json says the listener holds. Null until the first read of the link. */
@@ -397,14 +421,15 @@ export class Keeper {
     const { proofs } = opts;
     this.neededNow = proofs ? null : false;
     this.leaseProofs = proofs
-      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), now: opts.now, everyMs: proofs.everyMs })
+      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs })
       : null;
     this.reentry = proofs
       ? new Reentry({
           self: opts.config.machineId ?? '',
           needed: () => this.neededNow,
-          /* With a lease, in the middle of a switch either way, there is nothing to come back to. */
-          idle: () => this.holder.standing() !== null || this.taking || (this.hander?.holds() ?? false),
+          /* With a lease, in the middle of a switch either way, there is nothing to come back to. A lease that ran out
+             and is not fenced yet counts as held: the fence comes at the next tick, and the way back starts from it. */
+          idle: () => this.holder.holding() || this.taking || (this.hander?.holds() ?? false),
           ownTerm: proofs.ownTerm,
           beats: this.beating,
           b: () => this.recordNamed(),
@@ -423,23 +448,30 @@ export class Keeper {
             const link = this.ownLink();
             return link ? linkClientId(link.name, networkId) : null;
           },
-          follow: proofs.follow,
+          /* Another machine leads: the app hears at once that this one is not on its way back, before the keeper goes. */
+          follow: async () => {
+            this.giveWord();
+            await proofs.follow();
+          },
           now: opts.now,
           log: opts.log,
         })
       : null;
     this.holder = new LeaseHolder({
       lease: opts.lease, updaterBusy: () => updaterBusy(opts.config.controlDir), now: opts.now, pruneEveryMs: opts.pruneEveryMs, log: opts.log,
+      renewTraceTerm: opts.renewTraceTerm,
       sync: this.sync ?? undefined,
       onEnd: () => this.leaseEnded(),
       hold: () => this.hander?.holds() ?? false,
-      fsyncP99: () => this.identity?.fsyncP99() ?? null,
+      fsyncP99: () => this.identity?.leaseFsyncP99() ?? null,
       sole: () => this.sole(),
+      noRival: (term, renewed) => this.noRival(term, renewed),
       proofs: this.leaseProofs && this.reentry
         ? {
             needed: () => this.neededNow,
-            proof: () => this.leaseProofs!.proof(),
-            ended: () => this.leaseProofs!.ended(),
+            proof: source => this.leaseProofs!.proof(source),
+            /* By the term held, also where the lease no longer stands, so the log says what ended it. */
+            ended: () => this.leaseProofs!.ended(this.holder.lastTerm()),
             entry: () => this.reentry!.entry(),
             clear: () => {
               this.leaseProofs!.clear();
@@ -468,6 +500,7 @@ export class Keeper {
           found: () => hostFound(opts.config.controlDir),
           ownerKey: opts.config.ownerKey,
           backups: () => (this.backups ? { ageKey: this.backups.ageRecipient(), heldBackups: this.backups.reported() } : null),
+          controlDir: opts.config.controlDir,
         })
       : null;
     /* The server's own keeper takes its app's word while it holds no key of its owner: the database is its own. */
@@ -547,16 +580,42 @@ export class Keeper {
     return performance.now() >= this.linkPausedUntil;
   }
 
-  /* Whether another machine holds a copy that finished, read anew; an answer that cannot be had keeps the last one. */
+  /* Reads which other machines hold the data, and keeps what the read said and when it was asked for. A read the
+     database answers without the list is no slow database: the list read before says nothing for it any more. */
+  private async readHolders(others: () => Promise<string[]>): Promise<void> {
+    const asked = this.opts.now?.().mono ?? performance.now();
+    const list = await others().catch((err: unknown) => {
+      if (!timedOut(err)) this.holdersSeen = null;
+      return null;
+    });
+    this.holders = list ?? [];
+    if (list) this.holdersSeen = { list, asked };
+  }
+
+  /* Whether another machine holds a copy that finished, read anew, or null where the read fails. A database that answers
+     without it is no slow database: the word read before that none did says nothing for a kept lease any more. */
+  private async readFinished(needed: () => Promise<boolean>): Promise<boolean | null> {
+    const asked = this.opts.now?.().mono ?? performance.now();
+    const answer = await needed().catch((err: unknown) => {
+      if (!timedOut(err)) this.noneFinishedAsked = null;
+      return null;
+    });
+    if (answer !== null) this.noneFinishedAsked = answer ? null : asked;
+    return answer;
+  }
+
+  /* Which other machines hold the data, and whether one of them holds a copy that finished, read anew. A list that
+     cannot be had is empty, so nothing is proved by it; whether a proof is needed keeps the last answer. */
   private async readNeeded(): Promise<void> {
     const { proofs } = this.opts;
     if (!proofs) return;
-    const needed = await proofs.needed().catch(() => null);
+    await this.readHolders(() => proofs.others());
+    const needed = await this.readFinished(() => proofs.needed());
     if (needed === null) return;
     const began = needed && this.neededNow === false;
     this.neededNow = needed;
     if (!began) return;
-    this.opts.log('Another machine holds a copy of the data: this machine leads only while hornhoof.org or that copy vouches for it.');
+    this.opts.log('Another machine holds a copy of the data: this machine leads only while hornhoof.org, that copy or every machine that holds the data vouches for it.');
     if (this.holder.standing()) this.leaseProofs!.begin();
     this.prove();
   }
@@ -581,7 +640,7 @@ export class Keeper {
       : this.taking
         ? { kind: 'attempting' }
         : lease
-          ? { kind: 'lead', term: lease.term, lease: lease.kind, sync: this.syncNamed(), until: lease.until }
+          ? { kind: 'lead', term: lease.term, lease: lease.kind, sync: this.syncNamed(), until: lease.until, checkpoint: this.sync?.replicationProof(this.syncNamed()) }
           : { kind: 'idle', term: this.holder.lastTerm() };
     return { machine: this.opts.config.machineId ?? '', host: this.opts.hostname ?? own?.hostname ?? '', stance, number: own?.number ?? null, reach: new Date().toISOString(), ready: true, full: this.holder.full() };
   }
@@ -637,15 +696,17 @@ export class Keeper {
       this.giveWord();
     };
     const leaseTimers = (): void => {
+      const look = oneAtATime(() => this.holder.look().then(() => this.readNeeded()));
       this.timer = setInterval(() => void tick(), everyMs);
-      this.fencesTimer = setInterval(() => void this.holder.look().then(() => this.readNeeded()), linkEveryMs);
+      this.fencesTimer = setInterval(() => void look(), linkEveryMs);
       if (this.opts.proofs) {
         this.proofsTimer = setInterval(() => this.prove(), this.opts.proofs.everyMs ?? PROVE_EVERY_MS);
         this.proofsTimer.unref();
       }
     };
     const afterLead = (): void => {
-      this.guardTimer = setInterval(() => void this.holder.guard(), this.opts.guardEveryMs ?? GUARD_EVERY_MS);
+      const guard = oneAtATime(() => this.holder.guard());
+      this.guardTimer = setInterval(() => void guard(), this.opts.guardEveryMs ?? GUARD_EVERY_MS);
       this.guardTimer.unref();
       if (this.opts.sync?.slots) {
         this.slotsTimer = setInterval(() => void this.keepSlots(), this.opts.sync.slots.everyMs ?? SLOTS_EVERY_MS);
@@ -675,7 +736,7 @@ export class Keeper {
     this.identity?.start();
     this.throughput.start();
     this.carrier?.start();
-    if (this.identity) void this.takeBackups();
+    if (this.identity) this.takingBackups = this.takeBackups();
     if (read) await this.servePeers(read, { peer: at.peer ?? KEEPER_PORTS.peer, peerApp: at.peerApp ?? KEEPER_PORTS.peerApp }, host);
     await this.updater?.start();
     await this.hander?.start();
@@ -701,6 +762,12 @@ export class Keeper {
     return { front, linkHttp, linkTls };
   }
 
+  /* Whether a backup of this machine's database keeps its disk busy now, when what the disk is timed at is left out of
+     the machine's report. */
+  backupsBusy(): boolean {
+    return this.backups?.dumping() ?? false;
+  }
+
   async stop(): Promise<void> {
     this.throughput.stop();
     if (this.timer) clearInterval(this.timer);
@@ -719,7 +786,7 @@ export class Keeper {
     await this.updater?.stop();
     await this.sync?.stop();
     if (this.backupsTimer) clearTimeout(this.backupsTimer);
-    await Promise.all([this.backups?.stop(), this.carrier?.stop(), this.links?.stop(), this.peers?.stop(), this.identity?.stop(), this.tunnel?.stop(), this.listener.close(STOP_GRACE_MS), ...this.doors.map(door => closeWithin(door, STOP_GRACE_MS))]);
+    await Promise.all([this.takingBackups, this.backups?.stop(), this.carrier?.stop(), this.links?.stop(), this.peers?.stop(), this.identity?.stop(), this.tunnel?.stop(), this.listener.close(STOP_GRACE_MS), ...this.doors.map(door => closeWithin(door, STOP_GRACE_MS))]);
     await this.opts.lease?.close().catch(() => undefined);
   }
 
@@ -728,14 +795,14 @@ export class Keeper {
     const { config, log } = this.opts;
     if (!this.identity || !config.machineId) return;
     this.peers = new PeerLink({
-      dir: this.opts.dir ?? KEEPER_DIR,
+      dir: this.keeperDir(),
       app: this.opts.app,
       db: this.opts.dbTarget ?? null,
       machineId: config.machineId,
       commit: config.commit,
       identity: this.identity,
       mode: () => this.mode(),
-      keepsPeerTunnel: () => this.hander?.keepsPeerTunnel?.() ?? false,
+      keepsPeerTunnel: () => this.keepsPeerTunnel(),
       settings,
       ports,
       host,
@@ -744,28 +811,43 @@ export class Keeper {
       peerClientFor: this.opts.peerClientFor,
       backups: this.peerBackups(),
       uploads: this.uploads().peer(),
-      /* A beat is answered by the keeper itself. A switch is answered to a data machine of the company, by the id its
-         keeper runs under, where this keeper takes part in one. */
-      switches: {
-        handle: async (peer, method, path, body) => {
-          if (path === PEER_PATHS.beat) return this.beating.handle(peer, body) as { status: number; body: object };
-          /* A keeper that asks this one for the next term hears where this one stands: it leads, or would. */
-          if (path === PEER_PATHS.promise) return { status: 200, body: this.beat() };
-          if (!this.taker) return { status: 404, body: { ok: false } };
-          return this.taker.handle(await this.networkIdOf(peer.machine), method, path, body);
-        },
-      },
+      switches: { handle: (peer, method, path, body) => this.answerSwitch(peer, method, path, body) },
       helloMore: () => this.helloMore(),
       /* A machine that led gives what its database held to the keeper that leads now. */
       leds: { put: async (peer, id, body) => (this.backups ? this.backups.takeLed(peer, id, body) : 404) },
+      files: this.peerFiles(),
       log,
     });
     await this.peers.start().catch((err: Error) => log(`The peer link could not start: ${err.message}`));
-    const peers = this.peers;
-    const identity = this.identity;
+    this.startLinks(config.machineId, settings, this.peers, this.identity);
+    this.beating.start();
+  }
+
+  private keeperDir(): string {
+    return this.opts.dir ?? KEEPER_DIR;
+  }
+
+  /* The peer tunnel stays also while the way back goes by the registration this keeper kept from its lease: that lasts
+     moments. */
+  private keepsPeerTunnel(): boolean {
+    return (this.hander?.keepsPeerTunnel?.() ?? false) || (this.reentry?.keeps() ?? false);
+  }
+
+  /* A beat is answered by the keeper itself. A switch is answered to a data machine of the company, by the id its keeper
+     runs under, where this keeper takes part in one. */
+  private async answerSwitch(...[peer, method, path, body]: Parameters<PeerSwitches['handle']>): ReturnType<PeerSwitches['handle']> {
+    if (path === PEER_PATHS.beat) return this.beating.handle(peer, body) as { status: number; body: object };
+    /* A keeper that asks this one for the next term hears where this one stands: it leads, or would. */
+    if (path === PEER_PATHS.promise) return { status: 200, body: this.beat() };
+    if (!this.taker) return { status: 404, body: { ok: false } };
+    return this.taker.handle(await this.networkIdOf(peer.machine), method, path, body);
+  }
+
+  /* The links to the other data machines, by what the peer link knows of them. */
+  private startLinks(machineId: string, settings: () => Promise<TunnelSettings | null | undefined>, peers: PeerLink, identity: MachineIdentity): void {
     this.links = new DataLinks({
-      machineId: config.machineId,
-      dir: this.opts.dir ?? KEEPER_DIR,
+      machineId,
+      dir: this.keeperDir(),
       held: () => identity.certificate(),
       key: () => identity.machineKey(),
       peers: () => peers.current(),
@@ -774,11 +856,10 @@ export class Keeper {
       settings,
       leads: () => this.mode() === 'lead',
       replica: null,
-      log,
+      log: this.opts.log,
       ...this.opts.copies,
     });
     this.links.start();
-    this.beating.start();
   }
 
   /* The name the machine of that network id goes by; none for one this database does not hold. */
@@ -871,7 +952,7 @@ export class Keeper {
     } catch (err) {
       if (!this.backupKeysSaid) log(`The keeper cannot make backups yet: ${reasonOf(err)}. It tries again each minute.`);
       this.backupKeysSaid = true;
-      this.backupsTimer = setTimeout(() => void this.takeBackups(), this.opts.backupKeysRetryMs ?? BACKUP_KEYS_RETRY_MS);
+      this.backupsTimer = setTimeout(() => { this.takingBackups = this.takeBackups(); }, this.opts.backupKeysRetryMs ?? BACKUP_KEYS_RETRY_MS);
       this.backupsTimer.unref();
     }
   }
@@ -881,14 +962,29 @@ export class Keeper {
   private uploads(): UploadTaker {
     const taker = new UploadTaker({
       controlDir: this.opts.config.controlDir,
+      build: this.opts.config.commit,
       allowed: () => (this.mode() === 'lead' ? (this.peers?.current()?.uploads ?? []) : []),
       log: this.opts.log,
     });
     taker.start();
+    this.uploadTaker = taker;
     return taker;
   }
 
   /* What the peer link serves of backups, also before the keeper of backups is there: nothing yet. */
+  /* The leading keeper gives the files of its store to the machines that hold them, and takes back one its app asked
+     for; while it does not lead, or without a database, neither. */
+  private peerFiles(): PeerFiles | undefined {
+    const { db } = this.opts;
+    const dir = this.opts.config.filesDir;
+    if (!db || !dir) return undefined;
+    const files = new LeaderFiles(db, join(dir, 'store'), this.opts.config.machineId ?? null, () => filesFor(this.opts.config).key(db));
+    return {
+      get: async (peer, sha256, backup) => (this.mode() === 'lead' ? files.give(peer.machine, sha256, backup) : { status: 403 }),
+      put: async (peer, sha256, body, backup) => (this.mode() === 'lead' ? files.take(peer.machine, sha256, body, backup) : 403),
+    };
+  }
+
   private peerBackups(): PeerBackups {
     return {
       get: (peer, id) => this.backups?.peer().get(peer, id) ?? { status: 404 },
@@ -910,13 +1006,55 @@ export class Keeper {
     return this.opts.proofs ? this.neededNow === false : (this.sync?.listed() ?? 0) === 0;
   }
 
+  /* Why no other machine can lead now while this keeper holds that term, last renewed by what was sent then; null where
+     one may: none could at all, or every one that may said within the last lease that it follows the term. One that says
+     it leads above it, or answers at the link, takes that back either way. */
+  private noRival(term: Term, renewed: Clocks): string | null {
+    if (this.leaseProofs?.ended(term)) return null;
+    if (this.soleBy(renewed)) return 'no other machine could lead';
+    const seen = this.holdersSeen;
+    if (!seen || renewed.mono - seen.asked >= HOLDERS_STAND_MS) return null;
+    return this.leaseProofs?.allFollow(term, seen.list) ? 'every machine that may lead follows this term' : null;
+  }
+
+  /* Whether no other machine could lead, by a word no older than a list of holders may be for a lease kept past its time:
+     the read that found no copy finished was asked for within HOLDERS_STAND_MS before the last renewal, and none failed
+     since for anything but its time (#2335). Without proofs, as sole() says. */
+  private soleBy(renewed: Clocks): boolean {
+    if (!this.opts.proofs) return this.sole();
+    const asked = this.noneFinishedAsked;
+    return this.neededNow === false && asked !== null && renewed.mono - asked < HOLDERS_STAND_MS;
+  }
+
+  /* Whether no other machine can lead before this one is back: its lease still stands or is not fenced yet, its link's
+     client runs on holding the company's name for its next term, or no other machine could lead at all. Never while it
+     hands the server over. */
+  private mayRejoin(): boolean {
+    if (this.hander?.holds()) return false;
+    return this.holder.holding() || (this.reentry?.keeps() ?? false) || this.sole();
+  }
+
   /* A lease of this machine ended. With another machine holding the data, the link's frpc stops for a while: the
      machine that holds the latest changes may take the company's name over meanwhile. Where none could, the company
      stays reached here while this machine takes its next term. */
   private leaseEnded(): void {
-    /* Where a lease takes proofs, the link's client stops with the lease and stays stopped until the way back in. */
-    this.entryTunnel = false;
+    const kept = this.keptRegistration();
+    /* Where a lease takes proofs, the link's client runs on while it holds the name at the registration it held under
+       the lease: the way back goes by that first, and stops the client should the name not be as it was. Else the
+       client stops with the lease and stays stopped until the way back in. */
+    if (kept) this.reentry!.keep(kept);
+    else this.entryTunnel = false;
     if (!this.sole() && (this.sync?.listed() ?? 0) > 0) this.linkPausedUntil = performance.now() + (this.opts.sync?.linkPauseMs ?? LINK_PAUSE_MS);
+    this.giveWord();
+  }
+
+  /* What the way back may go by as a lease ends: the registration this keeper's own client held the company's name at
+     while it led, and the term it held last. None where a lease takes no proof, or its client does not run. */
+  private keptRegistration(): Parameters<Reentry['keep']>[0] | null {
+    if (this.neededNow !== true || !this.reentry || !this.entryTunnel) return null;
+    const registration = this.sync?.lastRegistration() ?? null;
+    const term = this.holder.lastTerm();
+    return registration && term ? { ...registration, term } : null;
   }
 
   /* The link's settings for its frpc: none while the frpc is to stay stopped, so the tunnel keeper ends it, and the
@@ -955,22 +1093,41 @@ export class Keeper {
 
   /* The app goes by this word and keeps its mode while the word is stale, so a word that fails must stop no door. */
   private giveWord(): void {
-    const dir = this.opts.config.controlDir;
     try {
-      const mode = this.taking ? 'off' : this.mode();
-      if (mode === 'lead') this.relayUp = null;
-      writeKeeperState(dir, {
-        mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
-        /* A machine that holds no lease and does not reach hornhoof.org is cut off: its app tells the agents so. */
-        ...(this.relayUp === false ? { internet: false } : {}),
-        /* How fast this machine sent to each of the others at its best in the last day, for the server order. */
-        throughput: this.throughput.best(Date.now()),
-      });
+      writeKeeperState(this.opts.config.controlDir, this.word());
       this.wordFails = false;
     } catch (err) {
       if (!this.wordFails) this.opts.log(`The keeper could not write its word to the app: ${err instanceof Error ? err.message : String(err)}`);
       this.wordFails = true;
     }
+  }
+
+  /* The keeper's word to the app now. */
+  private word(): KeeperState {
+    const mode = this.taking ? 'off' : this.mode();
+    if (mode === 'lead') this.relayUp = null;
+    return {
+      mode, at: new Date().toISOString(), link: this.link, doors: this.links?.doors() ?? {}, copies: this.sync?.copies() ?? [],
+      ...this.reachWord(mode),
+      /* How fast this machine sent to each of the others at its best in the last day, for the server order. */
+      throughput: this.throughput.best(Date.now()),
+      ...this.uploadsWord(),
+    };
+  }
+
+  /* What it could not load of what machines gave back, for their cards. */
+  private uploadsWord(): Pick<KeeperState, 'uploads'> {
+    const failed = this.uploadTaker?.failed() ?? [];
+    return failed.length ? { uploads: failed } : {};
+  }
+
+  /* Whether the app may take the company back here, and whether this machine is cut off: one that holds no lease and
+     does not reach hornhoof.org, whose app tells the agents so. */
+  private reachWord(mode: Mode): Pick<KeeperState, 'rejoin' | 'internet'> {
+    return {
+      ...(mode === 'read' && this.mayRejoin() ? { rejoin: true } : {}),
+      ...(this.relayUp === false ? { internet: false } : {}),
+    };
   }
 
   /* Where the company's server is going, as this keeper knows it: to the machine it hands the server to, or here while

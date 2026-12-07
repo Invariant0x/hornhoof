@@ -7,9 +7,11 @@ import type { Readable } from 'node:stream';
 import { z } from 'zod';
 import type { JobUser } from './isolation.js';
 import { checkQueueOffline, currentCheckLease, reuseCheckLease, suspendCheckSlots, withCheckSlot } from './check-queue.js';
-import { assertCheckGroup, checkGroupMembers, cleanCheckGroup, signalCheckGroup, type CheckGroup } from './check-group.js';
+import { assertCheckGroup, checkGroupMembers, checkGroupProcess, cleanCheckGroup, signalCheckGroup, type CheckGroup } from './check-group.js';
+import { lightCheck } from './check-weight.js';
 import { trackCheckProcess } from './check-processes.js';
 import { refusalText, type AgentCommandVerdict, type CommandInput } from './command-guard.js';
+import type { WarmPiece } from './warm-services.js';
 
 export type CheckCommandGuard = (key: string, input: Pick<CommandInput, 'command' | 'cwd'>) => Promise<AgentCommandVerdict>;
 
@@ -18,8 +20,11 @@ const Command = z.object({ command: z.array(Word).min(1).max(1000), cwd: Word, e
 type Command = z.infer<typeof Command>;
 let user: JobUser | null = null;
 let commandGuard: CheckCommandGuard | undefined;
+/* The warm test services of the machine, of which a check gets a piece with its slot when its repository says it needs one (#2091). */
+export type WarmPieces = { pieceFor(cwd: string, command: readonly string[], owner: string, signal: AbortSignal): Promise<WarmPiece | null> };
+let warm: WarmPieces | undefined;
 
-export function configureCheckCommands(owner: JobUser | null, guard?: CheckCommandGuard): void { user = owner; commandGuard = guard; }
+export function configureCheckCommands(owner: JobUser | null, guard?: CheckCommandGuard, services?: WarmPieces): void { user = owner; commandGuard = guard; warm = services; }
 
 async function commandPolicy(key: string, input: Command): Promise<AgentCommandVerdict> {
   try {
@@ -68,38 +73,86 @@ function send(res: ServerResponse, frame: object): boolean {
   return !res.destroyed && !res.writableEnded && res.write(`${JSON.stringify(frame)}\n`);
 }
 
-async function assertCommandPolicy(key: string, input: Command, signal: AbortSignal): Promise<void> {
+async function assertCommandPolicy(key: string, input: Command, signal: AbortSignal): Promise<AgentCommandVerdict> {
   signal.throwIfAborted();
   const verdict = await commandPolicy(key, input);
   signal.throwIfAborted();
   if (!verdict.allow) throw new Error(refusalText(verdict));
+  return verdict;
 }
+
+/* What a check weighs on the machine's disk budget (#2374): light, which keeps no room and which a spent budget does not hold
+   back, only for test files the agent names or a screenshot; a build, an install, a run of types, style, coverage or
+   mutations, a whole suite or a program the guard cannot read is heavy. */
+const weightOf = (verdict: AgentCommandVerdict): 'light' | 'heavy' => (verdict.allow && (verdict.kind === 'test_files' || verdict.kind === 'lightweight_screenshot') ? 'light' : 'heavy');
 
 const STOP = 'The machine check slot ended.';
 
+/* The waiting groups that hold a slot now, by their leader's PID, with the lease and the agent whose it is (#2063). A check
+   started from inside one of them, as a script's own tsc that lost HH_CHECK_SLOT on the way, runs in that slot: in line it
+   would wait forever for the slot its own ancestor holds. */
+const holding = new Map<number, { lease: string; key: string }>();
+
+/* How far up a caller's parents the node looks for a held group: well past any real nesting of scripts. */
+const ANCESTRY = 64;
+
+/* The lease of the slot a caller already runs in: one held by the agent's own waiting group that the caller, or one of its
+   parents, belongs to by process group or session. None for a caller outside every held group. */
+async function enclosingLease(key: string, caller: number | undefined): Promise<string | undefined> {
+  for (let pid = caller, depth = 0; pid && pid > 1 && depth < ANCESTRY; depth++) {
+    const found = await checkGroupProcess(pid).catch(() => null);
+    if (!found) return undefined;
+    const held = holdingOf(key, found.group) ?? holdingOf(key, found.session);
+    if (held) return held;
+    pid = found.parent;
+  }
+  return undefined;
+}
+
+const holdingOf = (key: string, group: number): string | undefined => {
+  const entry = holding.get(group);
+  return entry?.key === key ? entry.lease : undefined;
+};
+
+/* The pieces a check gets as its slot starts, its own: a check nested in a slot gets others, which go as it ends, so no
+   check's pieces go while it runs (#2242). */
+async function slotPieces(lease: string | undefined, input: Command, signal: AbortSignal): Promise<{ env?: Record<string, string>; drop(): Promise<void> }> {
+  const piece = lease && warm ? await warm.pieceFor(input.cwd, input.command, lease, signal) : null;
+  return piece ?? { drop: async () => {} };
+}
+
 /* The caller owns execution; the node owns cleanup. Closing a request is not evidence that its detached group ended. */
-const held = (res: ServerResponse, group: CheckGroup, uid: number) => async (signal: AbortSignal): Promise<boolean> => {
-  let stop!: () => void;
-  const ended = new Promise<void>(resolve => {
-    stop = () => { send(res, { type: 'stop', message: STOP }); resolve(); };
-    res.once('close', resolve);
-    signal.addEventListener('abort', stop, { once: true });
-    if (res.destroyed || signal.aborted) resolve();
-    else send(res, { type: 'slot', lease: currentCheckLease() });
-  });
-  try { await ended; }
-  finally {
-    signal.removeEventListener('abort', stop);
+const held = (res: ServerResponse, group: CheckGroup, uid: number, key: string, input: Command) => async (signal: AbortSignal): Promise<boolean> => {
+  const lease = currentCheckLease();
+  if (lease) holding.set(group.pid, { lease, key });
+  let stop: (() => void) | undefined;
+  let pieces: Awaited<ReturnType<typeof slotPieces>> | undefined;
+  try {
+    pieces = await slotPieces(lease, input, signal);
+    const { env } = pieces;
+    await new Promise<void>(resolve => {
+      stop = () => { send(res, { type: 'stop', message: STOP }); resolve(); };
+      res.once('close', resolve);
+      signal.addEventListener('abort', stop, { once: true });
+      if (res.destroyed || signal.aborted) resolve();
+      else send(res, { type: 'slot', lease, ...(env ? { env } : {}) });
+    });
+  } finally {
+    if (holding.get(group.pid)?.lease === lease) holding.delete(group.pid);
+    if (stop) signal.removeEventListener('abort', stop);
     await cleanCheckGroup(group, uid, { list: checkGroupMembers, kill: (_pid, value) => signalCheckGroup(group, uid, user?.gid ?? process.getgid!(), value), block: reason => suspendCheckSlots(group.pid, reason) });
+    /* After the group: what the check ran has let go of its piece. A piece that will not drop goes at the next sweep. */
+    await pieces?.drop().catch(() => {});
   }
   return true;
 };
 
 /* jobId: the step of the tools Hornhoof opened for a command with no turn running, whose slot it is. */
-async function admitCommand(key: string, input: Command, signal: AbortSignal, res: ServerResponse, jobId: string | undefined): Promise<boolean> {
-  const run = input.wait ? held(res, input.group!, user?.uid ?? process.getuid!()) : (slotSignal: AbortSignal) => runCommand(key, input, slotSignal, res);
-  if (input.lease) return reuseCheckLease(input.lease, key, signal, run);
-  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), signal, onPosition: position => { send(res, { type: 'queued', position }); } });
+async function admitCommand(key: string, input: Command, weight: 'light' | 'heavy', signal: AbortSignal, res: ServerResponse, jobId: string | undefined, callerPid: number | undefined): Promise<boolean> {
+  const run = input.wait ? held(res, input.group!, user?.uid ?? process.getuid!(), key, input) : (slotSignal: AbortSignal) => runCommand(key, input, slotSignal, res);
+  const lease = input.lease ?? await enclosingLease(key, callerPid);
+  if (lease) return reuseCheckLease(lease, key, signal, run);
+  return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), light: lightCheck(input.command), weight, signal, onPosition: position => { send(res, { type: 'queued', position }); } });
 }
 
 function assertCommandUser(): void {
@@ -121,11 +174,14 @@ export async function serveCheckCommand(key: string, body: Buffer, signal: Abort
   try {
     /* One that only waits runs in the agent's shell as it would with no queue, whatever it is. */
     if (input.wait && checkQueueOffline()) { send(res, { type: 'unavailable' }); return false; }
+    let verdict: AgentCommandVerdict;
     if (input.wait) {
       if (!input.group) throw new Error('A waiting check must register its process group.');
       await assertCheckGroup(input.group, user?.uid ?? process.getuid!(), callerPid);
-    } else await assertCommandPolicy(key, input, signal);
-    return await admitCommand(key, input, signal, res, jobId);
+      /* One that only waits is not held to the guard, which still says what it weighs. */
+      verdict = await commandPolicy(key, input);
+    } else verdict = await assertCommandPolicy(key, input, signal);
+    return await admitCommand(key, input, weightOf(verdict), signal, res, jobId, callerPid);
   } catch (error) {
     send(res, { type: 'error', message: error instanceof Error ? error.message : 'Check command stopped.' });
     return false;
@@ -146,6 +202,12 @@ function killCommandGroup(pid: number | undefined, signal: NodeJS.Signals): void
 
 async function runCommand(key: string, input: Command, signal: AbortSignal, res: ServerResponse): Promise<boolean> {
   signal.throwIfAborted();
+  const pieces = await slotPieces(currentCheckLease(), input, signal);
+  try { return await runWith(key, { ...input, env: { ...input.env, ...pieces.env } }, signal, res); }
+  finally { await pieces.drop().catch(() => {}); }
+}
+
+async function runWith(key: string, input: Command, signal: AbortSignal, res: ServerResponse): Promise<boolean> {
   /* The shell changes directory after dropping privileges. The node never opens an agent's cwd as root. */
   const child = spawn('/bin/bash', ['-c', 'cd -- "$1" || exit; shift; exec "$@"', 'hh-check', input.cwd, ...input.command], {
     uid: user?.uid, gid: user?.gid, env: { ...input.env, ...(currentCheckLease() ? { HH_CHECK_SLOT: currentCheckLease() } : {}) }, detached: true, stdio: ['ignore', 'pipe', 'pipe'],

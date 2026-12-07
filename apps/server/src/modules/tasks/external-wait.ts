@@ -1,10 +1,11 @@
+import { deliveredMessage } from '../events/store.js';
 import { expireWait, markRecord } from './wait-expiry.js';
 import { randomUUID } from 'node:crypto';
-import { WaitOnInput, WaitPlan, type WaitOwnerBinding } from '@hornhoof/protocol/waits';
+import { WaitOnInput, WaitPlan, type WaitOwnerBinding, type WorkPlanRequirement } from '@hornhoof/protocol/waits';
 import { z } from 'zod';
-import { and, desc, eq, gt, gte, inArray, isNotNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
-import { agentEvents, agents, jobs, pendingWakes, tasks, testRuns, type ExternalWait } from '../../db/schema.js';
+import { agentEvents, agents, jobs, pendingWakes, tasks, testRuns, subscriptions, type ExternalWait } from '../../db/schema.js';
 import { idOnly, only } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { loadTask, refuse, type Moved, type Task, type Tx } from './state.js';
@@ -130,8 +131,21 @@ async function placeWait(ctx: Ctx, agentId: string, taskId: string, input: WaitA
   return { task: row, wakes: [] };
 }
 
+async function planCondition(ctx: Ctx, task: Task, holderId: string, required?: WorkPlanRequirement, employee?: string) {
+  if (required === undefined) return {};
+  if (employee || task.externalWait?.on || task.externalWait?.run) throw refuse(400, 'task_invalid', 'Resolve the other wait before tracking subscription access as the sole condition.');
+  if (required !== 'any_eligible') {
+    const [known] = await ctx.db.select(idOnly(subscriptions)).from(subscriptions).where(and(
+      eq(subscriptions.id, required), eq(subscriptions.companyId, task.companyId), isNull(subscriptions.removedAt),
+    ));
+    if (!known) throw refuse(400, 'task_invalid', 'Name an active subscription of this company.');
+    return { planAccess: { holderId, required: known.id } };
+  }
+  return { planAccess: { holderId, required } };
+}
+
 /* A scheduled observation of active work uses the existing durable check timer. */
-export async function trackWork(ctx: Ctx, agentId: string, taskId: string, reason: string, nextCheck: string, employee?: string): Promise<Moved> {
+export async function trackWork(ctx: Ctx, agentId: string, taskId: string, reason: string, nextCheck: string, employee?: string, resumeOnPlan?: WorkPlanRequirement): Promise<Moved> {
   const moved = await onAgent(ctx, agentId, async () => {
     const task = await loadTask(ctx.db, taskId);
     requireHolder(task, agentId);
@@ -140,7 +154,8 @@ export async function trackWork(ctx: Ctx, agentId: string, taskId: string, reaso
     const until = new Date(nextCheck);
     if (until.getTime() <= now) throw refuse(400, 'task_invalid', 'Set the next check in the future.');
     const on = await checkedWaitTarget(ctx, task.companyId, agentId, employee ? { kind: 'employee', employee } : undefined);
-    const externalWait: ExternalWait = { reason, since: new Date(now).toISOString(), until: until.toISOString(), work: true, ...withOn(on) };
+    const condition = await planCondition(ctx, task, agentId, resumeOnPlan, employee);
+    const externalWait: ExternalWait = { reason, since: new Date(now).toISOString(), until: until.toISOString(), work: true, ...withOn(on), ...condition };
     const notice = await requestedWaitNotice(ctx, { ...task, externalWait }, agentId);
     const actor = { agentId };
     const row = await move(ctx, task, { status: task.status === 'open' ? 'working' : task.status, externalWait, silent: 0 }, {
@@ -184,12 +199,36 @@ function requireHolder(task: Task, agentId: string): void {
   refusePaused(task);
 }
 
+/* An agent that may not name the task hears how its words still go. */
+function notWithYou(task: Task, sender: Sender | undefined) {
+  const route = sender ? ` Send it without the task, naming #${task.number} in its words.` : '';
+  return refuse(403, 'task_not_yours', `#${task.number} is not with you.${route}`);
+}
+
 /* The recipient holds the task, or the sender acts on it or oversees it as orchestrator or head of its department. An
    employee also writes on any task to the orchestrator, which oversees them all, as when it answers what it was asked.
    A closed task is held by nobody, and the one who did it, its head and the orchestrator still write about it. */
-function requireMessageTask(task: Task, recipient: Sender | undefined, sender: Sender | undefined): void {
+function mayName(task: Task, recipient: Sender | undefined, sender: Sender | undefined): boolean {
   const toOrchestrator = Boolean(sender && recipient?.kind === 'orchestrator');
-  if (task.assigneeAgentId !== recipient?.id && !toOrchestrator && !senderMayWrite(task, sender)) throw refuse(403, 'task_not_yours', `#${task.number} is not with you.`);
+  return task.assigneeAgentId === recipient?.id || toOrchestrator || senderMayWrite(task, sender);
+}
+
+const headsSender = (head: Sender, sender: Sender): boolean => head.kind === 'head' && head.departmentId !== null && head.departmentId === sender.departmentId;
+
+type Letter = { task?: number | string; text: string; note: string };
+
+/* What goes of an employee's words. To its own head about a task it may not name, as one that moved on to someone else,
+   they go without the task and name it, so the news still arrives; the note tells the sender so. */
+export async function employeeLetter(ctx: Ctx, sender: Sender & { companyId: string }, recipient: Sender, ref: number | string | undefined, text: string): Promise<Letter> {
+  const asSent = { task: ref, text, note: '' };
+  if (ref === undefined || !headsSender(recipient, sender)) return asSent;
+  const task = await taskByRef(ctx, sender.companyId, ref);
+  if (!task || mayName(task, recipient, sender)) return asSent;
+  return { text: `About #${task.number}: ${text}`, note: ` #${task.number} is not with you, so the message went without the task.` };
+}
+
+function requireMessageTask(task: Task, recipient: Sender | undefined, sender: Sender | undefined): void {
+  if (!mayName(task, recipient, sender)) throw notWithYou(task, sender);
   if (OPEN.has(task.status) && task.paused) throw refuse(409, 'task_paused', `#${task.number} is paused, so a message about it wakes nobody. Send it without the task, or resume the task first.`);
 }
 
@@ -221,7 +260,8 @@ export async function sendTaskMessage(ctx: Ctx, input: TaskMessage, turn: Messag
 /* The turn an employee's words went into before, from the same turn of the same sender, on the same task or on none: the
    input lock holds the recipient's words in line, so a repeat comes after them. Words whose turn never went out, failed or
    dropped as stale before it started, did not reach the recipient, and go again. */
-async function sentBefore(ctx: Ctx, agentId: string, message: TurnMessage, taskId: string | null): Promise<string | null> {
+async function sentBefore(ctx: Ctx, { agentId, companyId }: Pick<TaskMessage, 'agentId' | 'companyId'>, message: TurnMessage, taskId: string | null): Promise<string | null> {
+  if (message.chatReceipt) return deliveredMessage(ctx.db, companyId, agentId, message.chatReceipt);
   if (!message.by || !message.byTurn) return null;
   const [sender] = await ctx.db.select(only(jobs, 'startedAt')).from(jobs).where(eq(jobs.id, message.byTurn));
   if (!sender?.startedAt) return null;
@@ -240,7 +280,7 @@ async function queueMessage(ctx: Ctx, input: TaskMessage, turn: MessageTurn): Pr
   const required = !!input.actor.agentId;
   const queued: QueuedMessage = await onAgent(ctx, input.agentId, async () => {
     if (input.task !== undefined) return queueBoundMessage(ctx, { ...input, task: input.task }, turn);
-    const before = await sentBefore(ctx, input.agentId, turn.message, null);
+    const before = await sentBefore(ctx, input, turn.message, null);
     return before ? { id: before, repeated: true } : { id: await insertOrDeliverTurn(ctx, turn) };
   });
   if (queued.repeated) return { id: queued.id, repeated: true };
@@ -331,7 +371,7 @@ async function queueBoundMessage(ctx: Ctx, input: TaskMessage & { task: number |
   const [sender] = input.actor.agentId ? await party(input.actor.agentId) : [];
   const [recipient] = await party(input.agentId);
   requireMessageTask(task, recipient, sender);
-  const before = await sentBefore(ctx, input.agentId, turn.message, task.id);
+  const before = await sentBefore(ctx, input, turn.message, task.id);
   if (before) return { id: before, repeated: true };
   /* A word about a closed task, such as that it is done, goes as a message naming it: no work is left on it to wake. */
   if (!OPEN.has(task.status)) return { id: await insertOrDeliverTurn(ctx, { ...turn, message: { ...turn.message, task: { id: task.id, number: task.number } } }) };
@@ -370,6 +410,7 @@ export async function endWaitForRun(tx: Tx, taskId: string, agentId: string, run
 export async function checkExternalWaits(ctx: Ctx, now = new Date()): Promise<number> {
   const due = await ctx.db.select().from(tasks).where(and(
     isNotNull(tasks.externalWait),
+    sql`${tasks.externalWait}->'planAccess' IS NULL`,
     lte(sql<string>`${tasks.externalWait}->>'until'`, now.toISOString()),
     notInArray(tasks.status, ['done', 'cancelled']),
   ));

@@ -39,8 +39,10 @@ describe('submission paths scope with glob masks and automatic test files', () =
 
   it('preserves exact file path matching and rejects unrelated files', async () => {
     const f = await fixture();
-    f.atCommit(HEAD, ['logic/other.ts']);
-    await expect(submit(f.ctx, f.author.id, f.task.id, handIn)).rejects.toMatchObject({ status: 403 });
+    f.atCommit(HEAD, ['logic/totals.ts', 'logic/other.ts']);
+    await expect(submit(f.ctx, f.author.id, f.task.id, handIn)).rejects.toMatchObject({ status: 403, message: 'The candidate changes paths outside the head-approved scope: logic/other.ts. Ask the head to revise the scope.' });
+    f.atCommit(HEAD, Array.from({ length: 12 }, (_, i) => `logic/other-${i}.ts`));
+    await expect(submit(f.ctx, f.author.id, f.task.id, handIn)).rejects.toMatchObject({ message: expect.stringContaining('logic/other-9.ts and 2 more. Ask the head') });
     f.atCommit(HEAD, ['sub/logic/totals.ts']);
     await expect(submit(f.ctx, f.author.id, f.task.id, handIn)).rejects.toMatchObject({ status: 403 });
     f.atCommit(HEAD, ['logic/totals.ts']);

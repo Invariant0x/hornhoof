@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
 import { en } from '../src/i18n/en';
+import { heardAgain } from '../src/live';
 import { AgentWindow } from '../src/screens/AgentWindow';
 import type { EventView, Me, Org, ShownCommand } from '../src/types';
 import { accessView, CARD, DEV_ORG, ME, mockApi, ORG, ROSTER, SUBS, withKey } from './api-mock';
@@ -214,7 +215,7 @@ describe('AgentWindow', () => {
 
   it('shows that he works and stops him on Esc', async () => {
     const { calls } = await act(async () => open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...BUSY, queued: 2 } }], 'POST /api/agents/orchestrator/stop': [202] }));
-    expect(screen.getByRole('status', { name: 'Agent state' })).toHaveTextContent('Working on it');
+    expect(await screen.findByRole('status', { name: 'Agent state' })).toHaveTextContent('Working on it');
     expect(screen.getByText('2 more messages wait their turn')).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(calls.some(c => c.method === 'POST' && c.path === '/api/agents/orchestrator/stop')).toBe(true);
@@ -248,6 +249,60 @@ describe('AgentWindow', () => {
     open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, memoryWait: false } }] });
     await screen.findByRole('textbox');
     expect(screen.queryByText(/shortage of memory/)).not.toBeInTheDocument();
+  });
+
+  /* #2309: a turn waits for a place of its department on the plan, or for one on its machine, counted over all its plans
+     and departments. */
+  it.each([
+    [{ label: 'Codex', running: 4, limit: 4 }, 'Waiting for room on Codex (4 of 4 in the department)'],
+    [{ label: 'Codex', running: 9, limit: 9, machine: true }, "Waiting for room: the machine's ceiling is reached (9 of 9 turns of all its plans and departments)"],
+    /* A machine of five cores or fewer runs one turn at once: its word is in the singular. */
+    [{ label: 'Codex', running: 1, limit: 1, machine: true }, "Waiting for room: the machine's ceiling is reached (1 of 1 turn of all its plans and departments)"],
+  ])('says what room his turn waits for (%j)', async (subscriptionWait, text) => {
+    open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, subscriptionWait } }] });
+    /* The line any build shows for a turn that waits for room, so an older one fails on its words rather than waiting. */
+    expect((await screen.findByText(/^Waiting for room/)).textContent).toBe(text);
+  });
+
+  it.each([
+    [1, 'Ждет места: потолок машины занят (1 из 1 хода всех подписок и отделов)'],
+    [3, 'Ждет места: потолок машины занят (3 из 3 ходов всех подписок и отделов)'],
+    [21, 'Ждет места: потолок машины занят (21 из 21 хода всех подписок и отделов)'],
+  ])('says in Russian that the machine runs its ceiling of %i turns, in the form the number takes', async (limit, text) => {
+    localStorage.setItem('hh-lang', 'ru');
+    try {
+      open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, subscriptionWait: { label: 'Codex', running: limit, limit, machine: true } } }] });
+      expect((await screen.findByText(/^Ждет места/)).textContent).toBe(text);
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
+  });
+
+  /* #2146: a turn waits for a machine of its plan whose account runs its model. */
+  it.each([
+    [{ model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines: 1 }, 'Waiting for a machine that runs GPT-6.2 Astra: 1 machine of the plan runs it. The turn goes out by itself.'],
+    [{ model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines: 2 }, 'Waiting for a machine that runs GPT-6.2 Astra: 2 machines of the plan run it. The turn goes out by itself.'],
+    [{ model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines: 0 }, 'Waiting for a machine that runs GPT-6.2 Astra: no machine of the plan runs it now. The turn goes out by itself once one does.'],
+  ])('says which model his turn waits for a machine of (%j)', async (modelWait, text) => {
+    open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, modelWait } }] });
+    /* The line any build shows once the state is in, so an older one fails at once rather than waiting. */
+    await screen.findByRole('textbox');
+    expect(screen.getByText(/^Waiting for a machine that runs/).textContent).toBe(text);
+  });
+
+  it.each([
+    [1, 'Ждет машину с моделью GPT-6.2 Astra: она есть на 1 машине подписки. Ход уйдет сам.'],
+    [3, 'Ждет машину с моделью GPT-6.2 Astra: она есть на 3 машинах подписки. Ход уйдет сам.'],
+    [0, 'Ждет машину с моделью GPT-6.2 Astra: сейчас ее не запускает ни одна машина подписки. Ход уйдет сам, когда такая появится.'],
+  ])('says in Russian that his turn waits for a machine that runs his model, on %i of them', async (machines, text) => {
+    localStorage.setItem('hh-lang', 'ru');
+    try {
+      open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, modelWait: { model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines } } }] });
+      await screen.findByRole('textbox');
+      expect(screen.getByText(/^Ждет машину с моделью/).textContent).toBe(text);
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
   });
 
   it('says that his plan is at its limit and that his turns wait until it starts over', async () => {
@@ -321,9 +376,35 @@ describe('AgentWindow', () => {
     expect(within(card).queryByText(en.machines.computerConsent)).not.toBeInTheDocument();
     expect(within(card).getByText(/^Run this in a terminal on work-laptop\./)).toBeInTheDocument();
     expect(within(card).getByText('The orchestrator asked Hornhoof for this command, and only you see it. It works once, for 24 hours.')).toBeInTheDocument();
-    await user.click(within(card).getByRole('button', { name: 'Done' }));
-    expect(calls).toContainEqual({ method: 'POST', path: `/api/nodes/commands/${shown.id}/hide`, body: undefined });
-    await vi.waitFor(() => expect(screen.queryByText(commandCode(command))).not.toBeInTheDocument());
+    await user.click(within(card).getByRole('button', { name: /^Close$/ }));
+    expect(card).not.toBeInTheDocument();
+    expect(calls).not.toContainEqual({ method: 'POST', path: `/api/nodes/commands/${shown.id}/hide`, body: undefined });
+  });
+
+  it.each(['pending', 'failed'] as const)('dismisses the agent plan command while saving the dismissal is %s and keeps it closed on refresh', async state => {
+    const user = userEvent.setup();
+    fakeStream();
+    const command: ShownCommand = {
+      id: 'd'.repeat(64), kind: 'plans', plans: ['Codex'], subscriptionIds: ['codex-plan'], machine: null,
+      command: 'fixture command', expiresAt: '2099-01-01T00:00:00Z',
+    };
+    const other: ShownCommand = { ...command, id: 'e'.repeat(64), plans: ['Claude'], subscriptionIds: ['claude-plan'] };
+    let commands = [command];
+    const { calls } = open({
+      'GET /api/nodes/commands': () => [200, { commands }],
+      [`POST /api/nodes/commands/${command.id}/hide`]: state === 'pending'
+        ? () => new Promise(() => {})
+        : [500, { error: { code: 'internal', message: 'Could not save the dismissal.' } }],
+    });
+    const title = en.window.commandPlans('Codex');
+    await user.click(within(await screen.findByRole('region', { name: title })).getByRole('button', { name: /^Done$/ }));
+    expect(screen.queryByRole('region', { name: title })).not.toBeInTheDocument();
+    expect(calls).toContainEqual({ method: 'POST', path: `/api/nodes/commands/${command.id}/hide`, body: undefined });
+
+    commands = [command, other];
+    act(heardAgain);
+    expect(await screen.findByRole('region', { name: en.window.commandPlans('Claude') })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: title })).not.toBeInTheDocument();
   });
 
   it('names each kind of machine command in Russian', async () => {

@@ -1,4 +1,4 @@
-import { mapOf, turnPrograms, turnAlarms, signInTurn, type Job, type GoneProgram } from './program-state.js';
+import { mapOf, turnPrograms, turnAlarms, signInTurn, waitsToEnter, type Job, type GoneProgram } from './program-state.js';
 import { PROGRAM_SCREEN_MAX, QUIET_ALARM_MS, type NodeMessage, type Notification } from '@hornhoof/protocol';
 import { TOOL_QUIET_ALARM_MS, type TurnAlarm, type TurnAlarmReason, type TurnProgram } from '@hornhoof/protocol/map';
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -78,7 +78,7 @@ async function replaceProgram(ctx: Ctx, job: HistoryJob, msg: ProgramReport, now
   const programs = mapOf(turnPrograms, ctx), previous = programs.get(job.id);
   const program = programOf(msg, now);
   const goneAt = program.state !== 'gone' ? null : previous?.goneAt ?? now.getTime();
-  programs.set(job.id, { program, gone: goneProgram(msg), goneAt });
+  programs.set(job.id, { program, gone: goneProgram(msg), goneAt, entered: msg.entered ?? null });
   if (!sameProgram(previous?.program, program)) await keepProgramChange(ctx, job, program, mapOf(turnAlarms, ctx).get(job.id) ?? null, now);
 }
 
@@ -141,7 +141,8 @@ function alarmWithCheckQueue(ctx: Ctx, turn: Watched, task: { externalWait: type
   const { job, program } = turn;
   const detected = alarmForTask(turn, task, nowMs);
   if (missingProgramReport(detected)) return detected;
-  if (jobCheckQueued(ctx, job.id, nowMs)) return null;
+  /* A quiet program whose turn's words did not go in is the unentered net's: it calls the turn off and tells Operations. */
+  if (waitsToEnter(mapOf(turnPrograms, ctx).get(job.id)) || jobCheckQueued(ctx, job.id, nowMs)) return null;
   return afterQueuedCheck(program, detected, jobCheckLastEnd(ctx, job.id, nowMs), nowMs);
 }
 
@@ -209,7 +210,7 @@ export async function alreadyAlerted(ctx: Ctx, jobId: string): Promise<boolean> 
   const [row] = await ctx.db
     .select(idOnly(agentEvents))
     .from(agentEvents)
-    .where(and(eq(agentEvents.kind, 'message'), sql`${agentEvents.data}->>'silentJob' = ${jobId}`))
+    .where(and(eq(agentEvents.kind, 'message'), sql`${agentEvents.data} ? 'silentJob'`, sql`${agentEvents.data}->>'silentJob' = ${jobId}`))
     .limit(1);
   if (row) seen.add(jobId);
   return Boolean(row);
@@ -325,7 +326,7 @@ async function dispatchAlarm(ctx: Ctx, s: SilentTurn, to: Agent, now: Date, case
   const text = await silentAlarmText(ctx, s, now);
   const task = s.task ? { id: s.task.id, number: s.task.number } : undefined;
   const detail = `${s.agent.name}: ${s.alarm.reason}`;
-  const alarmId = await enqueueProgramAlarm(ctx, to, { caseId, text, ...(task ? { task } : {}), reason: s.alarm.reason, detail: { en: detail, ru: detail } });
+  const alarmId = await enqueueProgramAlarm(ctx, to, { caseId, text, ...(task ? { task } : {}), reason: s.alarm.reason, detail: { en: detail } });
   await logTurnFact(ctx, s.job, `${to.name} was told about the silent program: ${text}`, { silentCase: caseId, to: to.id });
   if (now.getTime() > Date.now()) {
     await ctx.db.update(jobs).set({ startedAt: now }).where(and(eq(jobs.id, alarmId), eq(jobs.status, 'running')));

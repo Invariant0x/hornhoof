@@ -13,6 +13,7 @@ import { commitProof, type CommitProof } from '../testruns/commit-proof.js';
 import { taskEvidence, type RunEvidence } from '../testruns/evidence.js';
 import type { Lang } from '../templates/load.js';
 import { type Task } from './state.js';
+import { queueFacts, queueOf, type Queued } from './slots.js';
 import { independentViews, type IndependentPartInput, type IndependentRecord } from './independent.js';
 import type { TaskWait } from './wait-state.js';
 import { openWaitsOf, shownWaits } from './wait-views.js';
@@ -36,7 +37,9 @@ export type TaskLine = {
   department: Place;
   product: Place;
   assignee: AgentRef | null;
+  /* The turn it went into: its number in its department, and its id, as departments number their turns apart. */
   turn: number | null;
+  turnId: string | null;
   parentId: string | null;
   /* The numbers of the tasks it comes after that are not done yet: until they are, it waits. */
   waitsFor: number[];
@@ -50,9 +53,16 @@ export type TaskLine = {
   urgent: boolean;
   priority: TaskPriority;
   small: boolean;
+  /* Where it waits for a turn with a free slot: how many turns ahead (the next is 1), its place in the queue and the open turn it
+     waits behind; none for work given out. */
+  queue: Queued | null;
   /* The goal it serves, through the task at the top of its work; who answers for it; why it exists; by when. */
   goal: GoalRef | null;
   responsible: { id: string; name: string } | null;
+  /* A department head who answers for it in place of a person. */
+  responsibleAgent: AgentRef | null;
+  /* The person whose request started the tree the task is in; none for work agents started themselves. */
+  askedBy: { id: string; name: string } | null;
   why: string;
   dueAt: string | null;
   time: TimeFacts;
@@ -90,8 +100,7 @@ export type RequestView = {
 export type AfterView = { id: string; number: number; title: string; status: Task['status'] };
 /* A file an agent put on the task, which any agent downloads by its name. */
 /* fromPerson: by is a person, the file's author, not the agent it is kept under. */
-/* big: the file lives on one machine's disk for 30 days, and is lost if that machine goes. */
-export type FileView = { id: string; name: string; size: number; by: { id: string; name: string } | null; fromPerson: boolean; at: string; big?: true };
+export type FileView = { id: string; name: string; size: number; by: { id: string; name: string } | null; fromPerson: boolean; at: string };
 export type TaskDetail = TaskLine & {
   echelonFindings: EchelonFindingsView;
   body: string;
@@ -112,6 +121,7 @@ export type TaskDetail = TaskLine & {
 
 type Names = TrackerLookups & {
   route(t: Task): EchelonsSnapshot;
+  queue(t: Pick<Task, 'id'>): Queued | null;
   agent(id: string | null): AgentRef | null;
   isOrchestrator(id: string | null): boolean;
   place(id: string | null): Place;
@@ -129,7 +139,7 @@ async function names(ctx: Pick<Ctx, 'db' | 'templates'>, rows: Task[], sees: (t:
   const waitAgents = [...waits.values()].flat().map(wait =>
     wait.kind === 'external' && wait.sourceKey.startsWith('question:') ? wait.ownerAgentId : reviewerOf(wait));
   const employees = rows.flatMap(t => t.externalWait?.on?.kind === 'employee' ? [t.externalWait.on.employee] : []);
-  const agentIds = [...new Set([...rows.flatMap(t => [t.assigneeAgentId, t.executorAgentId, t.createdByAgentId]), ...partExecutors, ...waitAgents, ...employees, ...more].filter((x): x is string => Boolean(x)))];
+  const agentIds = [...new Set([...rows.flatMap(t => [t.assigneeAgentId, t.executorAgentId, t.createdByAgentId, t.responsibleAgentId]), ...partExecutors, ...waitAgents, ...employees, ...more].filter((x): x is string => Boolean(x)))];
   const placeIds = [...new Set(rows.flatMap(t => [t.departmentId, t.productId]).filter((x): x is string => Boolean(x)))];
   const turnIds = [...new Set(rows.map(t => t.turnId).filter((x): x is string => Boolean(x)))];
   const agentRows = agentIds.length ? await ctx.db.select({ id: agents.id, name: agents.name, kind: agents.kind, roleKey: agents.roleKey }).from(agents).where(inArray(agents.id, agentIds)) : [];
@@ -141,7 +151,8 @@ async function names(ctx: Pick<Ctx, 'db' | 'templates'>, rows: Task[], sees: (t:
   const lookups = nameLookups(ctx, { agentRows, placeRows, turnRows, afterRows }, independent, waits);
   const seenAfter = new Map(afterRows.filter(t => t.status !== 'done' && sees(t)).map(t => [t.id, t.number]));
   const tracker = await trackerLookups(ctx.db, rows, lookups.waits, { agent: id => lookups.agent(id)?.name, task: id => seenAfter.get(id) });
-  return { ...lookups, ...tracker, route: t => routes.get(t.id)! };
+  const queues = await queueFacts(ctx.db, rows);
+  return { ...lookups, ...tracker, route: t => routes.get(t.id)!, queue: queueOf(queues) };
 }
 
 type NamedRows = {
@@ -151,7 +162,7 @@ type NamedRows = {
   afterRows: Task[];
 };
 
-function nameLookups(ctx: Pick<Ctx, 'templates'>, { agentRows, placeRows, turnRows, afterRows }: NamedRows, independent: Map<string, IndependentRecord>, waits: Map<string, TaskWait[]>): Omit<Names, 'route' | keyof TrackerLookups> {
+function nameLookups(ctx: Pick<Ctx, 'templates'>, { agentRows, placeRows, turnRows, afterRows }: NamedRows, independent: Map<string, IndependentRecord>, waits: Map<string, TaskWait[]>): Omit<Names, 'route' | 'queue' | keyof TrackerLookups> {
   const orchestrators = new Set<string | null>(agentRows.filter(a => a.kind === 'orchestrator').map(a => a.id));
   return {
     isOrchestrator: id => orchestrators.has(id),
@@ -183,6 +194,7 @@ const line = (t: Task, n: Names, sees: (t: Task) => boolean): TaskLine => ({
   assignee: n.agent(t.assigneeAgentId),
   executor: n.agent(t.executorAgentId),
   turn: n.turn(t.turnId),
+  turnId: t.turnId,
   parentId: t.parentId,
   waitsFor: n.after(t).filter(a => a.status !== 'done' && sees(a)).map(a => a.number),
   waits: shownWaits(n.waits(t), id => n.after(t).some(a => a.id === id && sees(a))),
@@ -199,8 +211,11 @@ const line = (t: Task, n: Names, sees: (t: Task) => boolean): TaskLine => ({
   urgent: t.urgent,
   priority: t.priority ?? 'normal',
   small: t.small,
+  queue: n.queue(t),
   goal: n.goal(t),
   responsible: n.person(t.responsiblePersonId),
+  responsibleAgent: n.agent(t.responsibleAgentId),
+  askedBy: n.person(t.askedByPersonId),
   why: t.why,
   dueAt: t.dueAt?.toISOString() ?? null,
   time: n.time(t),
@@ -251,7 +266,7 @@ async function fileViews(db: Ctx['db'], n: Names, files: Awaited<ReturnType<type
   return files.map(f => {
     const a = n.agent(f.agentId);
     const author = authors.find(p => p.id === f.personId);
-    return { id: f.id, name: f.name, size: f.size, by: author ?? (a && { id: a.id, name: a.name }), fromPerson: Boolean(author), at: f.at.toISOString(), ...(f.big ? { big: true as const } : {}) };
+    return { id: f.id, name: f.name, size: f.size, by: author ?? (a && { id: a.id, name: a.name }), fromPerson: Boolean(author), at: f.at.toISOString() };
   });
 }
 

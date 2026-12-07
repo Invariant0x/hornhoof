@@ -1,7 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ProgramInfo } from '@hornhoof/protocol';
+import { en } from '../src/i18n/en';
+import { ru } from '../src/i18n/ru';
 import type { MachineView, SubView } from '../src/types';
 import { ME, serveApi } from './api';
+import { openCardTab } from './machine-card-tabs';
 
 const HOST = 'build-station';
 const INITIAL: ProgramInfo[] = [
@@ -54,7 +57,10 @@ async function prepare(page: Page, language: string, theme: string, options: { o
   await page.goto('/');
   await page.getByRole('button', { name: language === 'en' ? 'Machines' : 'Машины', exact: true }).click();
   if (!options.activeCommand) await page.getByRole('button', { name: `${language === 'en' ? 'Open the card of' : 'Открыть карточку'} ${hostname}`, exact: true }).click();
-  return { card: page.getByRole('article', { name: hostname }), release, requests: () => requests };
+  const card = page.getByRole('article', { name: hostname });
+  /* The agent programs stand in the card's Settings tab (#2190). */
+  await openCardTab(card, language === 'en' ? en : ru, 'settings');
+  return { card, release, requests: () => requests };
 }
 
 for (const language of ['en', 'ru']) for (const theme of ['light', 'dark']) for (const width of [1280, 375]) {
@@ -72,7 +78,7 @@ for (const language of ['en', 'ru']) for (const theme of ['light', 'dark']) for 
     await expect(update).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(update).toBeDisabled();
-    await expect(card.getByRole('status')).toContainText(language === 'en' ? 'Updating programs...' : 'Обновляем программы...');
+    await expect(card.getByRole('region', { name: language === 'en' ? 'Agent programs' : 'Программы агентов' }).getByRole('status')).toContainText(language === 'en' ? 'Updating programs...' : 'Обновляем программы...');
     expect(requests()).toBe(1);
     await page.screenshot({ path: info.outputPath(`programs-progress-${language}-${theme}-${width}.png`), fullPage: true });
     release();

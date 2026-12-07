@@ -7,7 +7,11 @@ export const WaitOnInput = z.discriminatedUnion('kind', [
 type WaitOn = z.infer<typeof WaitOnInput>;
 export type RecordedWaitOn = WaitOn & { name?: string };
 /* operation: what the wait's accountable record keeps it by, the same across a restart. run: the one run whose end ends it. */
-export type ExternalWait = { reason: string; since: string; until: string; on?: RecordedWaitOn; operation?: string; run?: string; work?: true };
+/* A named plan is a requirement for this step. Any eligible plan permits an already authorized step on a fallback. */
+export const WorkPlanRequirement = z.union([z.literal('any_eligible'), z.uuid()]);
+export type WorkPlanRequirement = z.infer<typeof WorkPlanRequirement>;
+export type WorkPlanAccess = { holderId: string; required: WorkPlanRequirement };
+export type ExternalWait = { reason: string; since: string; until: string; on?: RecordedWaitOn; operation?: string; run?: string; work?: true; planAccess?: WorkPlanAccess };
 
 const moment = z.iso.datetime({ offset: true });
 const reference = z.string().trim().min(1).max(200);
@@ -18,7 +22,10 @@ export const WaitSourceKind = z.enum(WAIT_SOURCE_KINDS);
 export type WaitSourceKind = z.infer<typeof WaitSourceKind>;
 
 export type WaitWho = { kind: 'person' | 'agent'; id: string; name: string };
-export type WaitFailure = 'machine' | 'expired' | 'run' | 'unavailable';
+/* What needs a person or a head and will not clear by itself: a machine away, a wait past its time with no answer, a run
+   that started and failed, an employee who is gone, an agent stuck on the task that asked for help, and a turn on it that
+   failed with nothing to take it on. A refused run, a stopped one and a turn that retries by itself are none of these. */
+export type WaitFailure = 'machine' | 'expired' | 'run' | 'unavailable' | 'stuck' | 'turn';
 export type WaitRunError = 'timeout' | 'machine' | 'repository' | 'files' | 'revision' | 'stopped';
 export type TaskWaitFact = {
   who: WaitWho | null;

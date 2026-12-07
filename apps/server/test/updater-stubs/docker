@@ -15,6 +15,8 @@
 # "schema.table.column". STUB_LED words name the databases that once led the company. STUB_STATE/volume-gone is there
 # once the database's volume is removed. STUB_STATE/slots holds the replication slots of the database, one a line; a
 # drop empties it unless STUB_SLOTS_STAY is set.
+# STUB_SERVICE_CONTAINERS words are "id|service|status|exit code|health|restart policy|image": each container of the
+# project as docker inspect tells of it, the newest first. STUB_START_FAILS names containers that do not start.
 # STUB_NETWORKS: the project's networks as they were made, "plain" by a compose file that named no subnets or "subnets"
 # by one that did; STUB_STATE/networks holds how they are now, "none" once compose's down removed them. STUB_SUBNET_BUILDS
 # names the builds whose compose file names the subnets.
@@ -59,8 +61,8 @@ oid_of() {
 statement() {
   local from to
   case "$1" in
-    # The database an upload is loaded into, which is there from then on.
-    'CREATE DATABASE hornhoof_uploading_'*)
+    # The database an upload is loaded into, and the working copy a hand-over packs, each there from then on.
+    'CREATE DATABASE hornhoof_uploading_'* | 'CREATE DATABASE hornhoof_handover')
       from=${1#CREATE DATABASE }
       [ ! -f "$(db_file "$from")" ] || return 1
       printf '0' > "$(db_file "$from")" ;;
@@ -148,6 +150,7 @@ case "$1 $2" in
   # The containers of the compose project, by id and service, or the other nodes on this computer, by name and plan.
   'ps -a')
     case "$*" in
+      *com.docker.compose.oneoff=False*) for w in ${STUB_SERVICE_CONTAINERS:-}; do printf '%s\n' "${w%%|*}"; done ;;
       # STUB_PROJECT_STATES: each container of the project by its service and state, as service=state words.
       *com.docker.compose.project*'{{.State}}'*) for w in ${STUB_PROJECT_STATES:-}; do printf '%s %s\n' "${w%%=*}" "${w#*=}"; done ;;
       *com.docker.compose.project*) for w in ${STUB_PROJECT_CONTAINERS:-}; do printf '%s %s\n' "${w%%=*}" "${w#*=}"; done ;;
@@ -257,13 +260,12 @@ case "$1 $2" in
         cat > "$STUB_STATE/copied-$(printf '%s' "$table" | tr -d '"')"
         exit 0 ;;
     esac
-    # The roles the policies of the leader's schema name, one a line: none unless a test says (STUB_POLICY_ROLES,
-    # with | between them).
+    # The hex-encoded names the leader's schema references, one a line.
     case " $* " in
-      *' pg_policies,'*)
+      *' pg_catalog.pg_policy'*)
         [ -z "${PGPASSWORD:-}" ] || printf 'psql had its password\n' >> "$STUB_LOG"
         [ "${STUB_SCHEMA:-ok}" != fail ] || { echo 'psql: error: connection to server failed' >&2; exit 2; }
-        [ -z "${STUB_POLICY_ROLES:-}" ] || printf '%s\n' "$STUB_POLICY_ROLES" | tr '|' '\n'
+        [ -z "${STUB_SCHEMA_ROLES:-}" ] || printf '%s\n' "$STUB_SCHEMA_ROLES"
         exit 0 ;;
     esac
     [ -z "${PGPASSWORD:-}" ] || printf 'pg_dump had its password\n' >> "$STUB_LOG"
@@ -276,6 +278,12 @@ case "$1 $2" in
     case " $* " in
       # The password file of a copy's subscription, written in the database's own folder from standard input.
       *' -u postgres '*replica.pgpass*) cat > "$STUB_STATE/passfile" ;;
+      # A dump of the database going into the working copy a hand-over packs, which then has as many migrations.
+      # STUB_HANDOVER_COPY=fail: it does not load.
+      *' -d hornhoof_handover '*)
+        dump=$(cat)
+        [ "${STUB_HANDOVER_COPY:-ok}" != fail ] || { echo 'psql: error: out of disk space' >&2; exit 3; }
+        printf '%s\n' "$dump" | sed -n 's/^-- migrations //p' | tr -d '\n' > "$(db_file hornhoof_handover)" ;;
       # The leader's schema going into the database of a copy. STUB_RESTORE=fail: it does not load.
       *' -1 -v ON_ERROR_STOP=1 '*)
         [ "${STUB_RESTORE:-ok}" = fail ] && { cat > /dev/null; echo 'psql: error: out of disk space' >&2; exit 3; }
@@ -344,6 +352,10 @@ case "$1 $2" in
         if [ -f "$STUB_STATE/restart-${!#}" ]; then cat "$STUB_STATE/restart-${!#}"
         else pol=$(word "${!#}" ${STUB_RESTART_POLICIES:-}); printf '%s\n' "${pol:-unless-stopped}"
         fi ;;
+      *'{{.State.Status}}'*)
+        for id in "${@:4}"; do
+          for w in ${STUB_SERVICE_CONTAINERS:-}; do [ "${w%%|*}" != "$id" ] || printf '%s\n' "$w"; done
+        done ;;
       # STUB_OWN_IMAGE: the image of the container the updater itself runs in, which goes by the name of its host.
       *.Config.Image*) if [ -n "${STUB_OWN_IMAGE:-}" ] && [ "${!#}" = "$(hostname)" ]; then printf '%s\n' "$STUB_OWN_IMAGE"; else printf '%s\n' "${STUB_NODES_UPDATER_IMAGE:-}"; fi ;;
       *) case "${!#}" in appcid | keepercid) printf '%s\n' "${STUB_RUNNING_COMMIT:-}" ;; esac ;;
@@ -363,6 +375,26 @@ case "$1 $2" in
             ;;
         esac
         case " $* " in
+          # The migrate service run for a hand-over: this build has STUB_BUILD_MIGRATIONS migrations, as many as asked
+          # unless a test says, and brings the working copy to them, or says it waits for its update and writes nothing.
+          *' run --rm --no-deps -T '*' migrate ')
+            want=$(word HORNHOOF_UPLOAD_MIGRATIONS "$@")
+            has=${STUB_BUILD_MIGRATIONS:-$want}
+            # STUB_HANDOVER_MIGRATE=foreign: the copy has a migration this build has not, so it waits and writes nothing;
+            # gone: the service does not run at all.
+            if [ "${STUB_HANDOVER_MIGRATE:-}" = foreign ]; then
+              echo "This machine's database has migrations this build does not have: it waits for an update that has them before it gives what it holds."
+              exit 3
+            elif [ "${STUB_HANDOVER_MIGRATE:-}" = gone ]; then
+              echo 'no such image' >&2
+              exit 1
+            elif [ "$has" = "$want" ] && [ -f "$(db_file hornhoof_handover)" ]; then
+              printf '%s' "$want" > "$(db_file hornhoof_handover)"
+              echo "The working copy is at the company server's schema: $want migrations."
+            else
+              echo "This build has $has migrations and the company server's schema $want: this machine waits for its update to the company server's build before it gives what it holds."
+              exit 3
+            fi ;;
           *' pull '*)
             printf 'pull with HORNHOOF_VERSION=%s HORNHOOF_APP_REF=%s HORNHOOF_NODE_REF=%s HORNHOOF_UPDATER_REF=%s\n' "${HORNHOOF_VERSION:-}" "${HORNHOOF_APP_REF:-}" "${HORNHOOF_NODE_REF:-}" "${HORNHOOF_UPDATER_REF:-}" >> "$STUB_LOG"
             [ "${STUB_PULL:-ok}" = images ] && { echo "manifest unknown" >&2; exit 1; } ;;
@@ -411,8 +443,9 @@ case "$1 $2" in
           *) echo "cid-$(ref_tag "$2")" ;;
         esac ;;
       # Any other container than a command's only starts.
+      restart) case " ${STUB_START_FAILS:-} " in *" $2 "*) exit 1 ;; esac ;;
       start)
-        [ "$2" = -a ] || exit 0
+        [ "$2" = -a ] || { case " ${STUB_START_FAILS:-} " in *" $2 "*) exit 1 ;; esac; exit 0; }
         echo "ran: $(cat "$STUB_STATE/computer-command")"
         if [ -n "${STUB_COMPUTER_HOLD:-}" ]; then
           mkfifo "$STUB_STATE/computer-removed"

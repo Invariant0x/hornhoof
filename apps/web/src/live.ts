@@ -8,11 +8,14 @@ type Listener = (m: LiveMessage) => void;
 
 const listeners = new Set<Listener>();
 let source: EventSource | null = null;
+/* The stream missed something since it last opened: once open again, it says it came back. */
 let broken = false;
 /* A stream the browser gave up on opens again after this wait, which doubles up to the cap while it keeps failing. */
 const RETRY_MS = 1000, RETRY_MAX_MS = 30000;
 let retry: ReturnType<typeof setTimeout> | null = null;
 let wait = RETRY_MS;
+/* How many keep the stream open also while the tab is hidden: see keepStream. */
+let kept = 0;
 
 /* A company of 120 agents says dozens of things a second, each message a task of its own and a drawing of every screen
    that hears it. Past STORM_LIMIT messages a second the stream hands them on together every FLUSH_MS, so each screen
@@ -49,8 +52,8 @@ function calm(): void {
   storm = rateMeter(STORM_LIMIT, STORM_WINDOW_MS);
 }
 
-/* One stream per tab. After a break the browser reconnects by itself, or Hornhoof opens a new stream when the browser gave up;
-   listeners hear "reconnected" and fetch what they missed. */
+/* One stream for each tab that is seen. After a break the browser reconnects by itself, or Hornhoof opens a new stream
+   when the browser gave up; listeners hear "reconnected" and fetch what they missed. */
 function connect(): void {
   if (typeof EventSource === 'undefined') return;
   const es = new EventSource('/api/stream');
@@ -79,10 +82,45 @@ function connect(): void {
   });
   es.addEventListener('open', () => {
     wait = RETRY_MS;
+    /* A stream opens only on the server's own answer, so a layer over the page goes now; its going told the screens. */
+    const told = connection.answered();
     if (!broken) return;
     broken = false;
-    tell({ type: 'reconnected' });
+    if (!told) tell({ type: 'reconnected' });
   });
+}
+
+/* Closes the stream, and forgets the wait to open it again. */
+function drop(): void {
+  source?.close();
+  source = null;
+  if (retry) clearTimeout(retry);
+  retry = null;
+  wait = RETRY_MS;
+}
+
+/* Opens or closes the stream as the tab stands. A hidden tab holds none: over HTTP/1.1, as the public link speaks it, a
+   browser keeps only a few connections to one address, and a stream in every open tab would leave none for the requests,
+   the page's look at the server among them (#2262). What it misses meanwhile it reads again once seen. */
+function settle(): void {
+  if (!listeners.size) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !kept) {
+    broken = true;
+    drop();
+  } else if (!source) connect();
+}
+
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', settle);
+
+/* Keeps the stream open also while the tab is hidden, until the returned function is called: for news no later read
+   tells, as the end of a sign-in its owner finishes on the provider's page, in another tab. */
+export function keepStream(): () => void {
+  kept++;
+  settle();
+  return () => {
+    kept--;
+    settle();
+  };
 }
 
 /* The server answers again after it was away: a stream that gave up opens at once, not when its own wait is over. */
@@ -124,16 +162,12 @@ export function latestAnswers(): () => () => boolean {
 /* Calls fn for everything the server says live until the returned function is called. */
 export function listen(fn: Listener): () => void {
   listeners.add(fn);
-  if (!source) connect();
+  settle();
   return () => {
     listeners.delete(fn);
-    if (listeners.size || !source) return;
-    source.close();
-    source = null;
+    if (listeners.size) return;
+    drop();
     broken = false;
-    if (retry) clearTimeout(retry);
-    retry = null;
-    wait = RETRY_MS;
     calm();
   };
 }

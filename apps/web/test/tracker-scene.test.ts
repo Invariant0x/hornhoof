@@ -55,9 +55,12 @@ it('requires the version to be visible above the phone breakpoint', async () => 
   await expect(assertTrackerEdges(scene(761, 'display: none'), 761)).rejects.toThrow(/toBeVisible/);
 });
 
-it("keeps the desktop board's last card clear of the footer", async () => {
+it("keeps the desktop board's last card clear of the corner label", async () => {
   const page = scene(1440);
   const last = page.locator('.tr-card');
+  await expect(assertTrackerEdges(page, 1440, last)).resolves.toBeUndefined();
+  setBox('.tr-card', 16, 700, 1200, 68);
+  setBox('.version-mark', 1380, 748, 48, 16);
   await expect(assertTrackerEdges(page, 1440, last)).resolves.toBeUndefined();
   setBox('.version-mark', 0, 748, 1440, 26);
   await expect(assertTrackerEdges(page, 1440, last)).rejects.toThrow(/expected 768 to be less than or equal to 749/);

@@ -7,27 +7,29 @@ const GIB = 1024 ** 3;
 export const SIZES = [[1440, 900], [375, 2600]] as const;
 export const WORDS = {
   en: {
-    tab: 'Machines', open: 'Open the card of', priority: 'Priority',
+    tab: 'Machines', open: 'Open the card of', priority: 'Server order', settings: 'Settings',
     best: 'Always online, best connection to machine 1', pinned: 'Number set by hand', out: 'Never takes the server: set by hand',
     scope: "Cannot take the server: the company's data stays only on machines of people who see the whole company, and Marat sees 2 departments.",
-    line: 'If machine 1 goes away, machine 2 takes the server, then 3.', outChoice: 'Does not take the server', pick: (host: string) => `Priority of ${host}`,
+    line: 'If machine 1 goes away, machine 2 takes the server, then 3.', outChoice: 'Keep out', pick: (host: string) => `Priority of ${host}`,
     onlyCopy: (host: string) => `${host} holds the only up-to-date copy; give another machine a place first.`,
     here: 'Move the server here', yes: 'Move the server', cancel: 'Cancel', stop: 'Cancel the move',
     ask: (host: string) => `Move the company server to ${host}? Hornhoof stops for a short while as it moves; your work is kept.`,
     waiting: (host: string) => `${host} takes the server once its copy is up to date (40%)`,
     led: (host: string) => new RegExp(`^${host} ran the server until .+ and is up to date again\\.$`), saving: 'Copy: saving what it did while it led',
+    savingRetry: /^Copy: saving what it did while it led \(retrying after an error, since .+\)$/,
     updating: 'Hornhoof is updating. Move the server once the update ended.',
   },
   ru: {
-    tab: 'Машины', open: 'Открыть карточку', priority: 'Приоритет',
+    tab: 'Машины', open: 'Открыть карточку', priority: 'Порядок сервера', settings: 'Настройки',
     best: 'Всегда в сети, лучшая связь с машиной 1', pinned: 'Номер задан вручную', out: 'Никогда не берет сервер: так задано вручную',
     scope: 'Не может взять сервер: данные компании хранятся только на машинах тех, кто видит всю компанию, а Marat видит 2 отдела.',
-    line: 'Если машина 1 пропадет, сервер возьмет машина 2, за ней 3.', outChoice: 'Не берет сервер', pick: (host: string) => `Приоритет ${host}`,
+    line: 'Если машина 1 пропадет, сервер возьмет машина 2, за ней 3.', outChoice: 'Не брать', pick: (host: string) => `Приоритет ${host}`,
     onlyCopy: (host: string) => `${host} хранит единственную актуальную копию; сначала дайте место другой машине.`,
     here: 'Перенести сервер сюда', yes: 'Перенести сервер', cancel: 'Отмена', stop: 'Отменить перенос',
     ask: (host: string) => `Перенести сервер компании на ${host}? Пока он переезжает, Hornhoof ненадолго остановится; ваша работа сохранится.`,
     waiting: (host: string) => `${host} возьмет сервер, как только ее копия станет актуальной (40%)`,
     led: (host: string) => new RegExp(`^Машина ${host} держала сервер до .+, ее копия снова актуальна\\.$`), saving: 'Копия: сохраняет то, что сделано, пока она держала сервер',
+    savingRetry: /^Копия: сохраняет то, что сделано, пока она держала сервер \(повторяет попытку после сбоя, с .+\)$/,
     updating: 'Hornhoof обновляется. Перенесите сервер, когда обновление закончится.',
   },
 };
@@ -55,6 +57,13 @@ type Sent = { path: string; body: unknown };
 
 /* refuse: the answer to a choice or to a move; none takes it. move: what the server says of a move of the server.
    machines: the machines the tab shows. */
+/* Opens a machine's card and its Settings tab, where the server order and the copy stand (#2190); a tab with a mark has
+   more in its name. */
+export async function openCardSettings(page: Page, language: 'en' | 'ru', hostname: string): Promise<void> {
+  await page.getByRole('button', { name: `${WORDS[language].open} ${hostname}`, exact: true }).click();
+  await page.getByRole('article', { name: hostname }).getByRole('tab', { name: new RegExp(`^${WORDS[language].settings}`) }).click();
+}
+
 export async function openMachines(page: Page, language: 'en' | 'ru', theme: 'light' | 'dark', refuse?: { status: number; reason: string }, move: MoveView | null = null, machines = MACHINES): Promise<Sent[]> {
   const sent: Sent[] = [];
   await serveApi(page);

@@ -1,20 +1,24 @@
 import { recordAuthorCheck } from '../tasks/author-check.js';
 import { failOpenJobs, completionValue } from './job-failures.js';
 import { jobsOf } from './jobs.js';
-import { lastBytes, ToolPrivacy, type Limits, type NodeMessage } from '@hornhoof/protocol';
+import { lastBytes, ToolPrivacy, type Boot, type Limits, type NodeMessage } from '@hornhoof/protocol';
 import { hideCredentials } from '@hornhoof/protocol/redaction';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
-import { agents, jobs, machines, nodes, planCredentials, subscriptions, turnTokens, type NodeStatus } from '../../db/schema.js';
+import { companies, agents, jobs, machines, nodes, planCredentials, subscriptions, turnTokens, type NodeStatus } from '../../db/schema.js';
 import { idOnly, only } from '../../db/selections.js';
+import { openTaskNumbers } from '../tasks/open-numbers.js';
 import { tokenRow } from '../subscriptions/tokens.js';
 import { said } from '../conversation/live.js';
 import { keepLeftInput } from '../conversation/left-input.js';
 import { unheard } from '../conversation/unheard.js';
+import { sendWaitingCalls } from '../calls/calls.js';
 import { clearNodeWords, holdForWords, pump, pumpWaiting, startProgram, wordsSettled } from '../conversation/queue.js';
+import { ceilingRoseOnLoad } from '../conversation/subscription-room.js';
 import { budgetUntil, limitUntil, refusedLimits } from '../conversation/limits.js';
 import { nodeOfAgent } from '../conversation/placement.js';
+import { noteNodeModels } from '../conversation/model-nodes.js';
 import { onAgent } from '../conversation/line.js';
 import { workStarts } from '../org/map-state.js';
 import { startWork } from '../tasks/progress.js';
@@ -29,7 +33,7 @@ import { acceptDescription, noteTestCapabilities, resetDescriptionDelivery } fro
 import { harnessGreeted, harnessSynced } from '../testruns/harness.js';
 import { partDone, partStarted, pumpTests, testsHello } from '../testruns/runs.js';
 import { alertSilentPart } from '../testruns/part-silence.js';
-import { ownMachine, sameNode, type NodeIdentity, type NodeTransport } from './hub.js';
+import { nodeIdentity, ownMachine, sameNode, type NodeIdentity, type NodeTransport } from './hub.js';
 import { connectionSettled, connectionStep } from '../subscriptions/connecting.js';
 import { deliver, pushCredentials, signedIn, storeEnvelopes } from '../subscriptions/credentials.js';
 import { hasCurrentKey, liveNode, settlePlans } from './nodes.js';
@@ -110,7 +114,14 @@ async function jobEnded(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage, { 
 async function keepTokens(ctx: Ctx, msg: Extract<NodeMessage, { type: 'job.done' }>, finished: { companyId: string; agentId: string | null; subscriptionId: string }[], now: Date): Promise<void> {
   const [job] = finished;
   if (!job) return;
-  await ctx.db.insert(turnTokens).values({ jobId: msg.jobId, companyId: job.companyId, agentId: job.agentId, subscriptionId: job.subscriptionId, ...tokenRow(msg.tokens), at: now }).onConflictDoNothing();
+  const values = { jobId: msg.jobId, companyId: job.companyId, agentId: job.agentId, subscriptionId: job.subscriptionId, ...tokenRow(msg.tokens), at: now };
+  await ctx.db.transaction(async tx => {
+    /* This model can change the effective identity of a Default checker. Serialize it with a checking write. */
+    if (job.agentId && values.model) {
+      await tx.select(idOnly(agents)).from(agents).where(and(eq(agents.id, job.agentId), eq(agents.companyId, job.companyId))).for('no key update');
+    }
+    await tx.insert(turnTokens).values(values).onConflictDoNothing();
+  });
 }
 
 /* An event of a running turn's work, kept in its conversation; a sign that the turn goes on, whatever its program reports. */
@@ -150,14 +161,16 @@ const statusOf = (msg: { loggedIn: boolean; setupNeeded?: boolean }): NodeStatus
 const waitOf = (msg: Extract<NodeMessage, { type: 'job.done' }>): NodeStatus | null =>
   msg.error === 'not_logged_in' || msg.failure?.kind === 'auth' ? 'needs_login' : msg.failure?.kind === 'setup' ? 'needs_setup' : null;
 
-/* What a node's hello changes in its row: what it runs, whether it is signed in, and what it says of itself when it says it. */
-const helloRow = (msg: Hello, now: Date) => ({
+/* What a node's hello changes in its row: what it runs, whether it is signed in, and what it says of itself when it says it,
+   with since when it runs in a container other than the one it said before. */
+const helloRow = (msg: Hello, now: Date, before: Boot | null) => ({
   version: msg.version,
   lastSeenAt: now,
   status: statusOf(msg),
   ...(msg.publicKey ? { publicKey: msg.publicKey } : {}),
   ...(msg.account !== undefined ? { account: msg.account } : {}),
   ...(msg.boot ? { boot: msg.boot } : {}),
+  ...(msg.boot && before && msg.boot.container !== before.container ? { containerSince: now } : {}),
 });
 
 /* Why the built-in node's turns are gone. A personal node's comes from its row, once the hello is known to be its own. */
@@ -185,12 +198,12 @@ async function afterReading(ctx: Ctx, planId: string, reading: Limits, now: Date
   return { limits: reading, limitsUpdatedAt: now };
 }
 
-async function savePlanMetadata(ctx: Ctx, planId: string, msg: Extract<NodeMessage, { type: 'status' }>, now: Date): Promise<void> {
+async function savePlanMetadata(ctx: Ctx, planId: string, node: NodeIdentity, msg: Extract<NodeMessage, { type: 'status' }>, now: Date): Promise<void> {
   if (!msg.limits && !msg.models) return;
   const before = msg.limits ? await heldParts(ctx, planId) : null;
   await ctx.db
     .update(subscriptions)
-    .set({ ...(msg.limits ? await afterReading(ctx, planId, msg.limits, now) : {}), ...(msg.models ? { models: msg.models } : {}) })
+    .set({ ...(msg.limits ? await afterReading(ctx, planId, msg.limits, now) : {}), ...(msg.models ? { models: await noteNodeModels(ctx, planId, node, msg.models) } : {}) })
     .where(and(eq(subscriptions.id, planId), isNull(subscriptions.removedAt)));
   if (before) await fallBackIfHeld(ctx, planId, before);
 }
@@ -230,7 +243,7 @@ async function updatePlanStatus(ctx: Ctx, nodeId: string, msg: Extract<NodeMessa
     .where(and(eq(nodes.id, nodeId), liveNode))
     .returning({ plan: nodes.subscriptionId });
   if (!node?.plan) return false;
-  await savePlanMetadata(ctx, node.plan, msg, now);
+  await savePlanMetadata(ctx, node.plan, nodeIdentity(nodeId), msg, now);
   await settleAndPlace(ctx, node.plan);
   return status === 'ready';
 }
@@ -364,10 +377,10 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
         /* A node set up again has a new key: what was sealed to its old one is of no use, and gets sealed to the new one. */
         if (msg.publicKey && row.node.publicKey && msg.publicKey !== row.node.publicKey) await db.delete(planCredentials).where(eq(planCredentials.nodeId, id.nodeId));
         cut = nodeCut(ctx, id.nodeId, row, msg, now);
-        await db.update(nodes).set(helloRow(msg, now)).where(and(eq(nodes.id, id.nodeId), liveNode));
+        await db.update(nodes).set(helloRow(msg, now, row.node.boot)).where(and(eq(nodes.id, id.nodeId), liveNode));
         await noteWorkFolder(ctx, id.nodeId, msg.workError);
         const plan = row.node.subscriptionId;
-        if (plan && msg.models) await db.update(subscriptions).set({ models: msg.models }).where(eq(subscriptions.id, plan));
+        if (plan && msg.models) await db.update(subscriptions).set({ models: await noteNodeModels(ctx, plan, id, msg.models) }).where(eq(subscriptions.id, plan));
         await settleAndPlace(ctx, plan);
       }
       releaseRestartedChecks(ctx, id, cut?.cause);
@@ -382,6 +395,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       /* The plan's sign-in sealed to this node, or a word to a node that holds it to seal it for this one. */
       if (id.kind === 'node') await pushCredentials(ctx, id.nodeId, msg.loggedIn);
       await pumpWaiting(ctx);
+      await sendWaitingCalls(ctx);
       return;
     }
     case 'status':
@@ -397,16 +411,15 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       deliver(ctx, msg.kind, msg.version, kept, id.nodeId);
       return;
     }
-    case 'load': {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- strip the message type tag from the node load
-      const { type: _, live, checkLeases, ...load } = msg;
-      ctx.hub.report(id, load);
-      await touchNodeSeen(ctx, id, now);
-      await checkQueueLoad(ctx, id, checkLeases, transport);
-      /* A machine that freed up takes a part that waits, and one whose kernel killed nothing more for want of memory starts
-         the programs that waited. */
-      await pumpTests(ctx);
-      for (const agentId of programsLive(ctx, id, live)) await pump(ctx, agentId);
+    case 'load':
+      await handleLoadMessage(ctx, id, msg, now, transport);
+      return;
+    case 'tasks.read': {
+      const companyId =
+        id.kind === 'node'
+          ? (await db.select(only(nodes, 'companyId')).from(nodes).where(and(eq(nodes.id, id.nodeId), liveNode)))[0]?.companyId
+          : (await db.select(idOnly(companies)).from(companies).limit(1))[0]?.id;
+      ctx.hub.send(id, { type: 'tasks.open', tasks: companyId ? await openTaskNumbers(db, companyId) : null });
       return;
     }
 
@@ -523,6 +536,24 @@ async function signinNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMessage): 
 
 /* After a node's status: a plan connecting on it may be ready now. */
 const settledOn = async (ctx: Ctx, id: NodeIdentity) => { if (id.kind === 'node') await connectionSettled(ctx, id.nodeId); };
+
+async function handleLoadMessage(
+  ctx: Ctx,
+  id: NodeIdentity,
+  msg: Extract<NodeMessage, { type: 'load' }>,
+  now: Date,
+  transport?: NodeTransport,
+): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- strip the message type tag from the node load
+  const { type: _, live, checkLeases, ...load } = msg;
+  ctx.hub.report(id, load);
+  const ceilingRose = await ceilingRoseOnLoad(ctx, id);
+  await touchNodeSeen(ctx, id, now);
+  await checkQueueLoad(ctx, id, checkLeases, transport);
+  await pumpTests(ctx);
+  for (const agentId of programsLive(ctx, id, live)) await pump(ctx, agentId);
+  if (ceilingRose) await pumpWaiting(ctx);
+}
 
 const testStatusReady = (unblocked: boolean, msg: Extract<NodeMessage, { type: 'status' }>): boolean => unblocked || msg.testEnvironmentVersion === 1;
 async function testNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMessage): Promise<boolean> {

@@ -1039,6 +1039,10 @@ const CHECK_TOOLS = new Map(Object.entries<Category>({
   nodemon: 'watch', watchexec: 'watch', entr: 'watch',
 }));
 
+/* The checks that need little disk beside the files they read: types, lint, format and quality. A build, a coverage run and a
+   mutation run copy or write much more. */
+export const LIGHT_CHECK_TOOLS: ReadonlySet<string> = new Set([...CHECK_TOOLS].filter(([, category]) => ['types', 'lint', 'format', 'quality'].includes(category)).map(([name]) => name));
+
 /* Programs whose first word says what they do. */
 type ToolSpec = {
   install?: readonly string[];
@@ -1814,7 +1818,7 @@ const CATEGORY_WORDS: Readonly<Partial<Record<Category, string>>> = {
 
 export function refusalText(denial: CommandDenial): string {
   const why = CATEGORY_WORDS[denial.category as Category] ?? 'This check cannot run here.';
-  return `${REFUSAL}\nHornhoof stopped this command before it started. ${why} A whole test suite runs through run_tests once per release, on its release branch. Name the test files of your change to run them here. A refusal is not a result.`;
+  return `${REFUSAL}\nHornhoof stopped this command before it started. ${why} A whole test suite does not run in a workspace: the repository's CI runs it for the release. Name the test files of your change to run them here. A refusal is not a result.`;
 }
 
 function refusal(found: readonly Finding[], kinds: readonly ('check' | 'unavailable')[]): CommandDenial | null {
@@ -1829,13 +1833,20 @@ function refusal(found: readonly Finding[], kinds: readonly ('check' | 'unavaila
 const coverageOf = (found: readonly Finding[]): CommandCoverage => (found.some(item => item.kind === 'ordinary' && item.coverage === 'opaque') ? 'opaque' : 'recognized');
 const has = (found: readonly Finding[], kind: Finding['kind']): boolean => found.some(item => item.kind === kind);
 
+/* A command is named test files or a screenshot only where nothing else in it is more than a program the guard reads: an
+   install, a build or another check, or a program it cannot read, beside them makes the whole command ordinary, and so heavy
+   on the machine's disk budget (#2374). Whether it may run at all is told before this and stays as it was. */
+const onlyLight = (found: readonly Finding[]): boolean =>
+  found.every(item => item.kind === 'test_file' || item.kind === 'screenshot' || (item.kind === 'ordinary' && item.coverage === 'recognized'));
+
 function agentVerdict(found: readonly Finding[]): AgentCommandVerdict {
   const local = found.filter(item => item.kind !== 'check' || !['build', 'types', 'lint', 'format', 'coverage', 'quality', 'mutation'].includes(item.category));
   const denial = refusal(local, ['check', 'unavailable']);
   if (denial) return denial;
   const coverage = coverageOf(found);
-  if (has(found, 'test_file')) return { allow: true, kind: 'test_files', coverage };
-  return { allow: true, kind: has(found, 'screenshot') ? 'lightweight_screenshot' : 'ordinary', coverage };
+  const light = onlyLight(found);
+  if (light && has(found, 'test_file')) return { allow: true, kind: 'test_files', coverage };
+  return { allow: true, kind: light && has(found, 'screenshot') ? 'lightweight_screenshot' : 'ordinary', coverage };
 }
 
 function workVerdict(found: readonly Finding[]): WorkCommandVerdict {

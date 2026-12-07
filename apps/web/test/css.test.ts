@@ -1,17 +1,14 @@
 import { expect, it } from 'vitest';
 import { decl, parse, px, RULES, rulesFor } from './css';
 
-it('reserves a footer row for the version outside the screen and its fixed panels', () => {
-  expect(decl('.app-layout', 'display')).toBe('grid');
-  expect(decl('.app-layout', 'grid-template-rows')).toBe('minmax(0, 1fr) auto');
-  expect(decl('.app-screen', 'contain')).toBe('paint');
-  expect(rulesFor('.version-mark').filter(rule => ['fixed', 'absolute', 'sticky'].includes(rule.decls.position ?? ''))).toEqual([]);
+it('uses a corner label without reserving a footer row', () => {
+  expect(decl('.app-layout', 'grid-template-rows')).toBe('minmax(0, 1fr)');
+  expect(decl('.version-mark', 'position')).toBe('absolute');
+  expect(decl('.version-mark', 'border-block-start')).toBeUndefined();
+  expect(decl('.version-mark', 'pointer-events')).toBe('none');
 });
 
-/* The footer's row is taken from the screen above it, so a footer that comes and goes moves every window and panel fixed
-   there: it hides only for a whole screen, never because a form or a panel opened in one (#1384). The map shows the version
-   over its own corner instead (#1590). */
-it('hides the version footer only for a whole screen, the map or a phone', () => {
+it('uses the map label on maps and leaves the corner free for department and phone controls', () => {
   const hiding = RULES.filter(rule => rule.decls.display === 'none').flatMap(rule =>
     rule.selectors.filter(selector => selector.endsWith('.version-mark')).map(selector => `${rule.media ?? 'any width'}: ${selector}`));
   expect(hiding).toEqual([
@@ -224,6 +221,7 @@ it('lets a finger take a line of the company map and a bend on it as easily as a
 it("sets the percent sign of a share on the Machines pool and on a meter in the text font at the size and weight of its figure", () => {
   expect(decl('.pool-facts .pct', 'font-family')).toBe('var(--f-body)');
   expect(decl('.g-f .pct', 'font-family')).toBe('var(--f-body)');
+  expect(decl('.pl-value .pct', 'font-family')).toBe('var(--f-body)');
   /* The sign has no figures to line up; the figures beside it keep their line's font and its tabular figures. */
   expect(decl('.pool-facts .pct', 'font-variant-numeric')).toBeUndefined();
   expect(decl('.g-f .pct', 'font-variant-numeric')).toBeUndefined();

@@ -1,9 +1,11 @@
+import { defaultEffortOf, effortsOf, modelNameOf, modelsFor } from '@hornhoof/protocol';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { canReach, type Access } from '../../auth/access.js';
 import { seesAgentId, viewerOf } from '../../auth/agent-view.js';
 import type { Person } from '../../auth/session.js';
 import { agents, departments, jobs, people, subscriptions, tasks } from '../../db/schema.js';
+import { effortOfTurn } from '../conversation/turn-effort.js';
 import { deptName } from '../departments/templates.js';
 import { taskSpot } from '../tasks/state.js';
 import { notStep } from '../tools/steps.js';
@@ -38,6 +40,8 @@ export async function runningAgents(ctx: Ctx, viewer: Person) {
     .orderBy(desc(jobs.startedAt), desc(jobs.createdAt));
   return rows.filter(r => seesAgentId(sight, r.agent.id)).sort((a, b) => Number(b.agent.kind === 'orchestrator') - Number(a.agent.kind === 'orchestrator')).map(({ agent: a, department: d, subscription: s }) => {
     const current = work.find(w => w.job.agentId === a.id);
+    /* The model and level its turns run with now, on a fallback plan that plan's: the level it sends, else the model's own. */
+    const models = modelsFor(s.provider, s.models);
     return {
       subscriptionId: s.id,
       nodeId: a.nodeId,
@@ -50,6 +54,9 @@ export async function runningAgents(ctx: Ctx, viewer: Person) {
         title: (a.roleKey && templates.roles.get(a.roleKey)?.title) || null,
         department: d ? { id: d.id, name: deptName(d) } : null,
         provider: s.provider,
+        model: a.model,
+        modelName: modelNameOf(models, a.model),
+        effort: effortOfTurn(ctx, a, effortsOf(models, a.model)) ?? defaultEffortOf(s.provider, models, a.model),
         ...currentWork(current, reach),
       },
     };

@@ -17,7 +17,7 @@ import { appendOutgoing } from '../events/store.js';
 import { carriesFile, encodedHint } from '../tasks/attachments.js';
 import { isAutonomousReleaseEnabled, tryAutonomousCommitApproval } from '../tasks/autonomous-release.js';
 import { commitApprovalRequired } from '../tasks/commit-approval.js';
-import { uncheckedInRelease } from '../tasks/releases.js';
+import { uncheckedToApprove } from '../tasks/patch-releases.js';
 import { decisionPerson } from '../tasks/decision-people.js';
 import { ask, type Ask } from '../tasks/engine.js';
 import { comment } from '../tasks/comments.js';
@@ -27,7 +27,7 @@ import { openTurnOf } from '../tasks/turn-department.js';
 import { taskByRef } from '../tasks/lookup.js';
 import { openGoal, resolveGoal, reviseGoal, type GoalImpact, type GoalRef } from '../tasks/wait-goals.js';
 import { wakeAll } from '../tasks/wake.js';
-import { commitProof, proofLine } from '../testruns/commit-proof.js';
+import { proofSaid } from '../tasks/release-ci.js';
 import type { ToolJob } from './job.js';
 
 const say = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], ...(isError ? { isError } : {}) });
@@ -120,10 +120,10 @@ async function commitLetGo(ctx: Ctx, job: ToolJob, task: Task, commit: string, a
 
 async function requestCommitApproval(ctx: Ctx, job: ToolJob, task: Task, commit: string, asked: Asked) {
   if (carriesFile(asked.text)) throw refuse(400, 'task_invalid', encodedHint(task.number));
-  const unchecked = await uncheckedInRelease(ctx, task, commit);
+  const unchecked = await uncheckedToApprove(ctx, task, commit);
   const letGo = unchecked?.length ? null : await commitLetGo(ctx, job, task, commit, asked);
   if (letGo) return letGo;
-  const said = proofLine(await commitProof(ctx.db, task, commit));
+  const said = await proofSaid(ctx, task, commit);
   const card = approvalCard({ ...asked, amount: undefined }, 'commit', 'release', `${asked.text}\n\nHornhoof checked as this was asked. ${said}`, commit);
   await askPerson(ctx, job, task, { ...card, ...(unchecked?.length ? { unchecked } : {}) });
   const told = unchecked?.length ? ` Hornhoof names next to Approve what the release brings that no check covers: ${unchecked.length}.` : '';

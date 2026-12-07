@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { parseNodeMessage, type ConnectionEnd, type NodeLoad, type NodeMessage, type ProgramInfo } from '@hornhoof/protocol';
+import { parseNodeMessage, type ConnectionEnd, type ModelOption, type NodeLoad, type NodeMessage, type ProgramInfo } from '@hornhoof/protocol';
 import { OperatorDeliveryMetadata, OperatorNodeMessage, type OperatorRecoveryState, type ProgramInputResult, type ProgramNodeMessage, type ProgramServerMessage, type ProgramView } from '@hornhoof/protocol/program-operator';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
@@ -50,6 +50,8 @@ export const sameNode = (a: NodeIdentity, b: NodeIdentity) => keyOf(a) === keyOf
    own built-in node by it, is this app's own. */
 export const identityOfKey = (key: string, own: NodeIdentity): NodeIdentity => (key === 'builtin' ? own : key.startsWith('builtin:') ? builtinOf(key.slice('builtin:'.length)) : nodeIdentity(key));
 
+/* A machine away longer than this counts as gone: its turns end or are only kept for it, and prove nothing. */
+export const MACHINE_AWAY_MS = 5 * 60_000;
 /* A node that misses this many pings in a row is dropped. */
 const MISSED_PINGS = 3;
 /* Every live node reports its load every 20 s; one silent for three minutes is gone even if a relay answers pings. */
@@ -129,6 +131,9 @@ export class NodeHub {
   private readonly away = new Map<string, number>();
   /* When this server process last received a connection or a valid frame from each node. */
   private readonly seen = new Map<string, number>();
+  /* The models each node said its account runs, by its last hello or status, kept past its socket as the plan's list is:
+     the nodes of one plan may be signed in to accounts that run different models (#2146). */
+  private readonly models = new Map<string, ModelOption[]>();
   private readonly timer: NodeJS.Timeout;
   private leaving = false;
 
@@ -238,6 +243,11 @@ export class NodeHub {
     return this.sockets.get(keyOf(id))?.socket.readyState === 1;
   }
 
+  /* The connections this server holds open now, by their link: each still stands in its node's history. */
+  openLinks(): string[] {
+    return [...this.sockets.values()].filter(entry => entry.socket.readyState === 1 && !entry.ended).map(entry => entry.link);
+  }
+
   isCurrentLink(id: NodeIdentity, linkId: string): boolean {
     return this.openEntry(id)?.link === linkId;
   }
@@ -335,6 +345,15 @@ export class NodeHub {
 
   loadOf(id: NodeIdentity): SaidLoad | null {
     return this.openEntry(id)?.load || null;
+  }
+
+  noteModels(id: NodeIdentity, models: ModelOption[]): void {
+    this.models.set(keyOf(id), models);
+  }
+
+  /* None while the node said no list since this server started. */
+  modelsOf(id: NodeIdentity): ModelOption[] | null {
+    return this.models.get(keyOf(id)) ?? null;
   }
 
   /* Program metadata belongs to this socket, including before an asynchronous hello handler finishes. */

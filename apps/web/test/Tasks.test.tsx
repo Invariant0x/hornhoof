@@ -9,7 +9,7 @@ import { fakeStream } from './fake-stream';
 import { taskRoute } from './task-route';
 
 const ALL = '/api/tasks?status=all';
-const PLANNED = { ...TASKS[1]!, id: 't14', number: 14, title: 'Refund button', brief: '', status: 'open' as const, assignee: null, turn: null };
+const PLANNED = { ...TASKS[1]!, id: 't14', number: 14, title: 'Refund button', brief: '', status: 'open' as const, assignee: null, turn: null, turnId: null };
 const SUBTASK = { ...TASKS[1]!, id: 't13', number: 13, title: 'Card form', brief: '', status: 'open' as const, parentId: 't12' };
 const CHECKING_CART = { ...TASKS[1]!, status: 'review' as const, assignee: TASKS[0]!.assignee, echelons: taskRoute('review', TASKS[0]!.assignee!.id) };
 
@@ -19,7 +19,7 @@ function shell(routes: Record<string, unknown> = {}, me: Me = ME) {
     'GET /api/agents/orchestrator': [200, { ...CARD, id: 'a1', kind: 'orchestrator', name: 'Orchestrator', role: null, department: null }],
     'GET /api/requests': [200, decisions(REQUESTS)],
     'GET /api/turns': [200, { turns: [FINISHED_TURN, TURN] }],
-    [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, { ...CLOSED_TASKS[0]!, turn: 2 }] }],
+    [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, { ...CLOSED_TASKS[0]!, turn: 2, turnId: 'u2' }] }],
     ...(routes as Record<string, [number, unknown]>),
   });
   render(
@@ -41,9 +41,9 @@ async function goTo(user: ReturnType<typeof userEvent.setup>, name: RegExp | str
 }
 
 describe('the tracker', () => {
-  it('counts what waits for people in the navigation', async () => {
-    shell();
-    expect(await screen.findByRole('button', { name: 'Tasks, 2 waiting for you' })).toBeInTheDocument();
+  it('counts only the decisions assigned to the viewer in the navigation', async () => {
+    shell({ 'GET /api/requests': [200, decisions([...REQUESTS, { ...REQUESTS[0]!, id: 'other', ownerPersonId: 'other-person' }])] });
+    expect(await screen.findByRole('button', { name: 'Tasks, decisions assigned to you: 2' })).toBeInTheDocument();
   });
 
   it('opens the orchestrator to write to him, for people who see the whole company', async () => {
@@ -94,7 +94,7 @@ describe('the tracker', () => {
     await user.click(within(question).getByRole('button', { name: 'Send answer' }));
     expect(calls.find(c => c.path === '/api/requests/r1')?.body).toEqual({ answer: 'Stripe' });
     await waitFor(() => expect(within(waiting).queryByRole('article', { name: /#9/ })).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Tasks, 1 waiting for you' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tasks, decisions assigned to you: 1' })).toBeInTheDocument();
   });
 
   it('says the orchestrator is putting a question into plain words while it is on it', async () => {
@@ -217,7 +217,7 @@ describe('the tracker', () => {
 const taskRows = (found: HTMLElement) => within(found).getAllByRole('listitem');
 
 describe('task search', () => {
-  const archived = { ...PLANNED, id: 'abcdef14-1234-4567-8901-123456789abc', status: 'done', turn: 2 };
+  const archived = { ...PLANNED, id: 'abcdef14-1234-4567-8901-123456789abc', status: 'done', turn: 2, turnId: 'u2' };
   const mention = { ...SUBTASK, title: 'Notes for #14', brief: 'Check 14 payments.' };
 
   it.each(['14', '#14'])('puts the exact task number first for %s, ahead of word matches', async query => {
@@ -289,7 +289,7 @@ const AT = '2026-11-02T12:00:00.000Z';
 const STRUCTURE: ProposalDecision = { id: 'pr1', kind: 'structure', agent: { id: 'a1', name: 'Orchestrator' }, department: null, brief: 'Add Support.', items: [{ template: 'support', checked: true, note: 'Answers customers.' }], at: AT, ownerPersonId: 'p1', canAnswer: true };
 
 describe('the decisions of one person', () => {
-  it("open from that person's card on the map under a title with their name, and Me takes the filter off", async () => {
+  it("open from that person's card on the map under a title with their name, and the personal queue opens from the sidebar", async () => {
     const user = userEvent.setup();
     shell({ 'GET /api/org': [200, counted({ p1: 1, p4: 1 })], 'GET /api/requests': [200, decisions([{ ...REQUESTS[0]!, ownerPersonId: 'p4' }, REQUESTS[1]!])] });
     await user.click(await screen.findByRole('button', { name: 'Dan: 1 decision waits' }));
@@ -300,10 +300,10 @@ describe('the decisions of one person', () => {
        decisions. */
     expect(waiting).not.toHaveTextContent('Decisions for Dan');
     expect(within(waiting).queryByRole('button', { name: "Show everyone's decisions" })).toBeNull();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'View as' }), 'Me, Ivan');
+    await user.click(within(screen.getByRole('navigation', { name: 'Task lists' })).getByRole('button', { name: /^Waits for me/ }));
     expect(screen.getByRole('heading', { level: 1, name: 'Waits for me' })).toBeInTheDocument();
     expect(within(waiting).getAllByRole('article')).toHaveLength(1);
-    expect(within(waiting).getByRole('button', { expanded: false })).toBeInTheDocument();
+    expect(within(waiting).queryByText('Stripe or Adyen?')).toBeNull();
   });
 
   it('say plainly when nothing waits for that person, and give way to all of them when Tasks is opened by hand', async () => {
@@ -322,7 +322,7 @@ describe('the decisions of one person', () => {
   it("shows the structure card and counts no machine access decision", async () => {
     const user = userEvent.setup();
     shell({ 'GET /api/requests': [200, decisions(REQUESTS, { proposals: [STRUCTURE] })] });
-    expect(await screen.findByRole('button', { name: 'Tasks, 3 waiting for you' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tasks, decisions assigned to you: 3' })).toBeInTheDocument();
     await openTasks(user);
     const waiting = screen.getByRole('region', { name: 'Waiting for you' });
     expect(within(waiting).getByRole('heading', { name: 'Company structure' })).toBeInTheDocument();
@@ -344,7 +344,7 @@ describe('the decisions of one person', () => {
         return [200, { settled: 1, here: 1, there: 0, refused: [], tasks: [] }];
       },
     });
-    expect(await screen.findByRole('button', { name: 'Tasks, 1 waiting for you' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tasks, decisions assigned to you: 1' })).toBeInTheDocument();
     await openTasks(user);
     const waiting = screen.getByRole('region', { name: 'Waiting for you' });
     const card = await within(waiting).findByRole('region', { name: /^What came after / });
@@ -397,10 +397,10 @@ describe('the decisions of one person', () => {
     const stream = fakeStream();
     let total = 1;
     shell({ 'GET /api/requests': () => [200, decisions(REQUESTS.slice(0, total))] });
-    expect(await screen.findByRole('button', { name: 'Tasks, 1 waiting for you' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tasks, decisions assigned to you: 1' })).toBeInTheDocument();
     total = 2;
     stream.send({ type: 'org' });
-    expect(await screen.findByRole('button', { name: 'Tasks, 2 waiting for you' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tasks, decisions assigned to you: 2' })).toBeInTheDocument();
     total = 0;
     stream.send({ type: 'computer' });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument());
@@ -433,6 +433,30 @@ describe('decisions read failure', () => {
 
 describe('turns as releases', () => {
   const DONE_IN_TURN = { ...TASKS[1]!, id: 't16', number: 16, title: 'Price list', brief: '', status: 'done' as const, turn: 3, parentId: null };
+  const SALES_TOO = { ...DEV_ORG, departments: [...DEV_ORG.departments, { ...DEV_ORG.departments[0]!, id: 'd3', name: 'Sales', templateKey: null, employees: [], products: [] }] };
+
+  it.each([
+    ['en', /^Tasks/, 'Turns and releases', 'Department', 'Development', ['Getting ready: turn 3 of Development, the release after v1.2.0', 'Getting ready: turn 3 of Sales, the first release', 'Turn 2 of Development: release v1.2.0'], ['Getting ready: turn 3, the release after v1.2.0', 'Turn 2: release v1.2.0']],
+    ['ru', /^Задачи/, 'Ходы и выпуски', 'Отдел', 'Разработка', ['Готовится: ход 3 отдела «Разработка», выпуск после v1.2.0', 'Готовится: ход 3 отдела «Sales», первый выпуск', 'Ход 2 отдела «Разработка»: выпуск v1.2.0'], ['Готовится: ход 3, выпуск после v1.2.0', 'Ход 2: выпуск v1.2.0']],
+  ])('names the department of each turn while several are in view, as departments number their turns apart (%s)', async (lang, tasks, releases, picker, development, [dev, sales, released], [alone, aloneReleased]) => {
+    localStorage.setItem('hh-lang', lang);
+    try {
+      const user = userEvent.setup();
+      const launch = { ...TURN, id: 'u5', departmentId: 'd3', baseVersion: null, messages: [] };
+      shell({ 'GET /api/org': [200, SALES_TOO], 'GET /api/turns': [200, { turns: [FINISHED_TURN, TURN, launch] }] });
+      await user.click(await screen.findByRole('button', { name: tasks }));
+      await goTo(user, releases);
+      expect(await screen.findByRole('region', { name: dev })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: sales })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: new RegExp(released!) })).toBeInTheDocument();
+      await user.selectOptions(screen.getByRole('combobox', { name: picker }), development);
+      expect(screen.getByRole('region', { name: alone })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: new RegExp(aloneReleased!) })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
+  });
+
   it.each([
     ['en', 'Tasks', 'Turns and releases', 'A turn is everything that goes into one release of the program.', 'Getting ready: turn 3, the release after v1.2.0', '1 of 5 goals done', 'Closed releases', 'Turn 2: release v1.2.0', 'tasks: 1', 'Open question'],
     ['ru', 'Задачи', 'Ходы и выпуски', 'Ход: все, что войдет в один выпуск программы.', 'Готовится: ход 3, выпуск после v1.2.0', 'Готово 1 из 5 целей', 'Закрытые выпуски', 'Ход 2: выпуск v1.2.0', 'задач: 1', 'Открыть вопрос'],
@@ -441,7 +465,7 @@ describe('turns as releases', () => {
     try {
       const user = userEvent.setup();
       const calls = shell({
-        [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, DONE_IN_TURN, { ...CLOSED_TASKS[0]!, turn: 2 }] }],
+        [`GET ${ALL}`]: [200, { tasks: [...TASKS, SUBTASK, PLANNED, DONE_IN_TURN, { ...CLOSED_TASKS[0]!, turn: 2, turnId: 'u2' }] }],
         'GET /api/tasks/t9': [200, { task: { ...TASK_DETAIL, id: 't9', number: 9, title: 'Pick a payment provider', parentId: null } }],
       });
       await user.click(await screen.findByRole('button', { name: new RegExp(`^${tasks}`) }));
@@ -464,6 +488,31 @@ describe('turns as releases', () => {
       await waitFor(() => expect(calls.some(call => call.path === '/api/tasks/t9')).toBe(true));
       await user.click(within(closed).getByRole('button', { name: new RegExp(`${released}.*${count}`) }));
       expect(await within(closed).findByRole('button', { name: /Login page/ })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
+  });
+
+  it.each([
+    ['en', 'Tasks', 'Turns and releases', 'Every slot of the turn is busy, so these start when a turn opens, in this order.', ['Waiting for the next turn', 'Waiting for the turn after next', 'Waiting 3 turns ahead']],
+    ['ru', 'Задачи', 'Ходы и выпуски', 'Все места хода заняты, поэтому эти задачи начнутся, когда откроется ход, в таком порядке.', ['Ждут следующего хода', 'Ждут хода после следующего', 'Ждут хода через 3 хода']],
+  ])('shows the queue of a department a batch for each turn ahead, in its order (%s)', async (lang, tasks, releases, why, headings) => {
+    localStorage.setItem('hh-lang', lang);
+    try {
+      const user = userEvent.setup();
+      const waiting = (id: string, number: number, ahead: number, position: number) =>
+        ({ ...PLANNED, id, number, title: `Queued ${number}`, assignee: null, queue: { ahead, position, openTurn: 3 } });
+      /* #44 is first in the queue, before #41: a batch keeps the queue's order, not the task numbers'. */
+      shell({ [`GET ${ALL}`]: [200, { tasks: [...TASKS, waiting('q1', 41, 1, 2), waiting('q2', 42, 2, 3), waiting('q3', 43, 3, 4), waiting('q4', 44, 1, 1)].map(t => t) }] });
+      await user.click(await screen.findByRole('button', { name: new RegExp(`^${tasks}`) }));
+      await goTo(user, releases);
+      expect(await screen.findByText(why)).toBeInTheDocument();
+      const regions = headings.map(name => screen.getByRole('region', { name }));
+      expect(within(regions[0]!).getAllByRole('listitem').map(li => li.getAttribute('aria-label'))).toEqual(['#44 Queued 44', '#41 Queued 41']);
+      expect(within(regions[1]!).getAllByRole('listitem').map(li => li.getAttribute('aria-label'))).toEqual(['#42 Queued 42']);
+      expect(within(regions[2]!).getAllByRole('listitem').map(li => li.getAttribute('aria-label'))).toEqual(['#43 Queued 43']);
+      /* The turn getting ready does not count them among its goals. */
+      expect(screen.getAllByRole('listitem', { name: '#41 Queued 41' })).toHaveLength(1);
     } finally {
       localStorage.removeItem('hh-lang');
     }
@@ -563,16 +612,16 @@ describe('turns as releases', () => {
 describe('cards for the person', () => {
   const TAG = {
     id: 'c1', about: 'release_tag', taskId: TASKS[0]!.id, number: TASKS[0]!.number, kind: null, level: null, words: 'Server words.', at: '2026-11-14T10:00:00.000Z',
-    turn: { number: 24, version: null }, tag: { version: 'v1.7.0', why: 'unrecorded' },
+    turn: { number: 24, version: null, department: { name: null, templateKey: 'development' } }, tag: { version: 'v1.7.0', why: 'unrecorded' },
   };
-  const STALE = { ...TAG, id: 'c3', tag: { version: 'v1.7.1', why: 'stale' } };
-  const SUMMARY = { ...TAG, id: 'c2', about: 'turn_summary', turn: { number: 23, version: 'v1.6.0' }, tag: null, at: '2026-11-13T10:00:00.000Z' };
+  const STALE = { ...TAG, id: 'c3', turn: { ...TAG.turn, department: null }, tag: { version: 'v1.7.1', why: 'stale' } };
+  const SUMMARY = { ...TAG, id: 'c2', about: 'turn_summary', turn: { number: 23, version: 'v1.6.0', department: TAG.turn.department }, tag: null, at: '2026-11-13T10:00:00.000Z' };
 
   it.each([
-    ['en', 'A version was marked without a release', 'Version v1.7.0 was marked in the code, but its release was not recorded and approved beforehand. So the tasks of Turn 24 are not counted as released, and the turn stays open. The head of the department was told.',
-      'Version v1.7.1 was marked in the code, but the full check or the approval its release relied on no longer holds.', 'Turn 23 is over', 'Turn 23 came out as version v1.6.0. What went into it is under “Turns and releases”.', 'Open task'],
-    ['ru', 'Версия отмечена без записи выпуска', 'Версия v1.7.0 отмечена в коде, но ее выпуск не был записан и одобрен заранее. Поэтому задачи хода 24 не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.',
-      'Версия v1.7.1 отмечена в коде, но полная проверка или одобрение, на которых держался ее выпуск, больше не действуют.', 'Ход 23 закончен', 'Ход 23 вышел версией v1.6.0. Что в него вошло, видно в разделе «Ходы и выпуски».', 'Открыть задачу'],
+    ['en', 'A version was marked without a release', 'Version v1.7.0 was marked in the code, but its release was not recorded and approved beforehand. So the tasks of Turn 24 of Development are not counted as released, and the turn stays open. The head of the department was told.',
+      'Version v1.7.1 was marked in the code, but the full check or the approval its release relied on no longer holds. So the tasks of Turn 24 are not counted', 'Turn 23 of Development is over', 'Turn 23 of Development came out as version v1.6.0. What went into it is under “Turns and releases”.', 'Open task'],
+    ['ru', 'Версия отмечена без записи выпуска', 'Версия v1.7.0 отмечена в коде, но ее выпуск не был записан и одобрен заранее. Поэтому задачи хода 24 отдела «Разработка» не считаются выпущенными, и ход остается открытым. Глава отдела уже знает.',
+      'Версия v1.7.1 отмечена в коде, но полная проверка или одобрение, на которых держался ее выпуск, больше не действуют. Поэтому задачи хода 24 не считаются', 'Ход 23 отдела «Разработка» закончен', 'Ход 23 отдела «Разработка» вышел версией v1.6.0. Что в него вошло, видно в разделе «Ходы и выпуски».', 'Открыть задачу'],
   ])('shows a version marked without a release and a turn that is over in plain words, and opens the task (%s)', async (lang, tagTitle, tagWords, staleWords, summaryTitle, summaryWords, open) => {
     localStorage.setItem('hh-lang', lang);
     try {
@@ -614,8 +663,28 @@ describe('cards for the person', () => {
     await screen.findByRole('region', { name: 'Waiting for you' });
     expect(screen.getByRole('heading', { level: 1, name: 'Waits for Dan' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'A version was marked without a release' })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'View as' }), 'Me, Ivan');
+    await user.click(within(screen.getByRole('navigation', { name: 'Task lists' })).getByRole('button', { name: /^Waits for me/ }));
     await user.click(await within(screen.getByRole('region', { name: 'Waiting for you' })).findByRole('button', { name: /Version .* was marked/, expanded: false }));
     expect(await screen.findByRole('region', { name: 'A version was marked without a release' })).toBeInTheDocument();
+  });
+
+  it('shows GitHub rate limit cards in Failures with and without a reset time', async () => {
+    const user = userEvent.setup();
+    const resetAt = Date.UTC(2030, 0, 1, 23, 45);
+    shell({
+      'GET /api/requests': [200, {
+        ...decisions([]),
+        githubLimits: [
+          { repository: 'acme/shop', resetAt },
+          { repository: 'acme/docs', resetAt: null },
+        ],
+      }],
+    });
+    await openTasks(user);
+    await goTo(user, /^Failures/);
+    const timed = await screen.findByRole('region', { name: 'GitHub request limit reached for acme/shop' });
+    expect(within(timed).getByText('Try the blocked action again after 23:45 UTC.')).toBeInTheDocument();
+    const untimed = await screen.findByRole('region', { name: 'GitHub request limit reached for acme/docs' });
+    expect(within(untimed).getByText('GitHub gave no reset time. Try the action again later.')).toBeInTheDocument();
   });
 });

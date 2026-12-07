@@ -1,9 +1,10 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, tasks } from '../../db/schema.js';
-import { checkerFor, keptFromReview, populateSecurityOwner, PRODUCER_REVIEW } from './echelons-assign.js';
+import { checkerFor, checkingIdentity, heldCheckingIdentity, keptFromReview, populateSecurityOwner, PRODUCER_REVIEW, requireIndependentChecker } from './echelons-assign.js';
 import { checkedProducer, currentHanded } from './echelons-candidates.js';
-import { isStaged, type EchelonStage } from '@hornhoof/protocol/echelons';
+import { isStaged, type EchelonStage, type HandedCandidate } from '@hornhoof/protocol/echelons';
+import type { CheckerIdentity } from './echelons-policy.js';
 import { changeRoute, routeOf, type Route } from './route-records.js';
 import { checkedScopePaths } from './echelons-store.js';
 import { CLOSED, refuse, type Task, type Tx, type Wake } from './state.js';
@@ -28,7 +29,8 @@ function withCleanup(route: Route, enabled: boolean): Route['state'] {
   return { ...route.state, stages };
 }
 
-type RouteChange = { state: Route['state']; set: Partial<Task>; paths: string[] };
+type OwnerChange = { state: Route['state']; set: Partial<Task>; repin?: { candidate: HandedCandidate; identity: CheckerIdentity } };
+type RouteChange = OwnerChange & { paths: string[] };
 
 const changedPaths = (route: Route, change: TaskChange): string[] => checkedScopePaths(change.paths ?? route.paths);
 
@@ -54,11 +56,16 @@ export async function prepareRouteChange(ctx: Ctx, task: Task, route: Route, age
     const producer = route.state.candidateId ? await checkedProducer(ctx.db, task, route, await currentHanded(ctx.db, task, route)) : null;
     state = await populateSecurityOwner(ctx.db, task, state, producer);
   }
-  if (change.echelonStage) return { ...await changedFutureOwner(ctx, task, route, state, change), paths };
+  if (change.echelonStage) return { ...await changedStageOwner(ctx, task, route, state, change), paths };
   requireProducerChange(state, change.executor);
   const ownerId = change.ownerAgentId ?? change.executor;
   const owner = ownerId ? await changedOwner(ctx, task, route, state, ownerId, change.executor) : { state, set: {} };
   return { ...owner, paths };
+}
+
+export async function applyRouteChange(tx: Tx, task: Task, route: Route, revised: RouteChange): Promise<void> {
+  if (revised.repin) await heldCheckingIdentity(tx, task, route, revised.repin.candidate, revised.repin.identity);
+  await changeRoute(tx, route, revised.state, revised.paths);
 }
 
 function futureStep(state: Route['state'], stage: EchelonStage | undefined): Route['state']['stages'][number] {
@@ -69,14 +76,24 @@ function futureStep(state: Route['state'], stage: EchelonStage | undefined): Rou
   return step;
 }
 
-async function changedFutureOwner(ctx: Ctx, task: Task, route: Route, state: Route['state'], change: TaskChange): Promise<Pick<RouteChange, 'state' | 'set'>> {
-  if (!change.ownerAgentId || change.executor) throw refuse(400, 'task_invalid', 'A future stage assignment needs ownerAgentId and cannot also change executor.');
-  const step = futureStep(state, change.echelonStage);
-  await requireAvailableOwner(ctx, task, change.ownerAgentId);
-  const ownerAgentId = await futureOwner(ctx, task, { ...route, state }, step.stage, change.ownerAgentId);
+async function changedStageOwner(ctx: Ctx, task: Task, route: Route, state: Route['state'], change: TaskChange): Promise<OwnerChange> {
+  if (!change.ownerAgentId || change.executor) throw refuse(400, 'task_invalid', 'An echelon assignment needs ownerAgentId and cannot also change executor.');
+  if (state.phase === 'active' && state.stage === change.echelonStage && state.assignment?.agentId === change.ownerAgentId) {
+    const candidate = await currentHanded(ctx.db, task, route);
+    const identity = await checkingIdentity(ctx, task, route, candidate);
+    return { state: { ...state, assignment: identity }, set: {}, repin: { candidate, identity } };
+  }
+  return changedFutureOwner(ctx, task, { ...route, state }, futureStep(state, change.echelonStage).stage, change.ownerAgentId);
+}
+
+async function changedFutureOwner(ctx: Ctx, task: Task, route: Route, stage: EchelonStage, ownerId: string): Promise<OwnerChange> {
+  await requireAvailableOwner(ctx, task, ownerId);
+  const ownerAgentId = await futureOwner(ctx, task, route, stage, ownerId);
   if (!ownerAgentId) throw refuse(409, 'task_invalid', 'The proposed future owner must be outside teams and have the required ability and known model capability.');
-  return { state: { ...state, stages: state.stages.map(item => item.stage === step.stage ? { ...item, ownerAgentId, reason: null } : item) },
-    set: step.stage === 'development' && !state.candidateId ? { executorAgentId: ownerAgentId } : {} };
+  requireIndependentChecker(task, route.state, stage, ownerAgentId);
+  const { state } = route;
+  return { state: { ...state, stages: state.stages.map(item => item.stage === stage ? { ...item, ownerAgentId, reason: null } : item) },
+    set: stage === 'development' && !state.candidateId ? { executorAgentId: ownerAgentId } : {} };
 }
 
 function requireProducerChange(state: Route['state'], executor: TaskChange['executor']): void {
@@ -100,6 +117,7 @@ async function requireAvailableOwner(ctx: Ctx, task: Task, ownerId: string): Pro
 async function assignedChecker(ctx: Ctx, task: Task, route: Route, stage: Route['state']['stage'], ability: string, ownerId: string) {
   const handed = await currentHanded(ctx.db, task, route);
   if ((await keptFromReview(ctx.db, task, stage, handed)).has(ownerId)) throw refuse(409, 'task_invalid', PRODUCER_REVIEW);
+  requireIndependentChecker(task, route.state, stage, ownerId);
   return checkerFor(ctx, task, await checkedProducer(ctx.db, task, route, handed), ability, ownerId);
 }
 

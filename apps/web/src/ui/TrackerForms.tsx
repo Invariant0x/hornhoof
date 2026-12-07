@@ -1,8 +1,8 @@
-import { TASK_PRIORITIES, type TaskPriority } from '@hornhoof/protocol';
+import { TASK_PRIORITIES, type TaskPriority, say, sayIf } from '@hornhoof/protocol';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiFailure } from '../api';
 import { errorText, useLanguage, useT } from '../i18n';
-import { mapPeople, useOrg } from '../org';
+import { departmentHead, mapPeople, useOrg } from '../org';
 import { useGoals, usePipelines } from '../tasks';
 import { stagesInOrder } from '../tracker';
 import type { Department, GoalView, Org, PersonRef, Pipeline, PipelineStage, TaskDetail } from '../types';
@@ -24,7 +24,7 @@ const isoOf = (day: string) => (day ? new Date(`${day}T00:00:00.000Z`).toISOStri
 
 /* A form's work: one send at a time, its refusal kept in words, and done once the server took it. onRefused: what else a
    refusal asks for. */
-function useSend(onDone: () => void, onRefused?: (failure: unknown) => void) {
+export function useSend(onDone: () => void, onRefused?: (failure: unknown) => void) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const sending = useRef(false);
@@ -351,7 +351,7 @@ export function PipelineForm({ pipeline, department, onDone, onCancel }: { pipel
                 {p => (
                   <select {...p} value={s.owner} onChange={e => set(i, { owner: e.target.value })}>
                     {!s.owner && <option value="" disabled>{words.chooseOwner}</option>}
-                    <optgroup label={words.roles}>{roles.map(r => <option key={r.id} value={`role:${r.id}`}>{r.title[language]}</option>)}</optgroup>
+                    <optgroup label={words.roles}>{roles.map(r => <option key={r.id} value={`role:${r.id}`}>{say(r.title, language)}</option>)}</optgroup>
                     {employees.length > 0 && <optgroup label={words.employees}>{employees.map(e => <option key={e.id} value={`agent:${e.id}`}>{e.name}</option>)}</optgroup>}
                   </select>
                 )}
@@ -374,7 +374,7 @@ export function PipelineForm({ pipeline, department, onDone, onCancel }: { pipel
    after its role. */
 export function TrackerNewTask({ department, pipelineId, onCreated, onCancel, place }: { department: Department; pipelineId?: string | null; onCreated: (task: TaskDetail) => void; onCancel: () => void; place?: ReactNode }) {
   const { language } = useLanguage();
-  const head = department.employees.find(e => e.kind === 'head');
+  const head = departmentHead(department);
   if (!head) return null;
-  return <NewTask department={department} showPriority pipelineId={pipelineId} head={head.title?.[language] === head.name ? null : head.name} onCreated={onCreated} onCancel={onCancel} place={place} />;
+  return <NewTask department={department} showPriority pipelineId={pipelineId} head={sayIf(head.title, language) === head.name ? null : head.name} onCreated={onCreated} onCancel={onCancel} place={place} />;
 }

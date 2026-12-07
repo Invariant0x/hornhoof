@@ -62,9 +62,9 @@ describe('Setup', () => {
   it('offers the company templates and starts empty by default', async () => {
     render(<Setup onDone={() => {}} />);
     expect(screen.getByRole('radio', { name: /Start empty/ })).toBeChecked();
-    /* A template brings its people, who wait only for a subscription; the card counts the turnkey teams among them. */
+    /* The card counts department staff and sub-unit members, including Development's one Hotfix member. */
     expect(screen.getByText(/departments and their employees right away/)).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /Project team/ })).toHaveAccessibleName(expect.stringContaining('21 employees'));
+    expect(screen.getByRole('radio', { name: /Project team/ })).toHaveAccessibleName(expect.stringContaining('20 employees'));
     /* The ready-made companies, named by the template. */
     expect(screen.getAllByRole('radio', { name: /Project team|Startup|Studio with products|Full company|Cybersecurity company|Open-source project|Agency|Research lab|Home|Video studio/ })).toHaveLength(10);
     /* The scheme is a picture only, so a screen reader reads the template name and the "Departments:" line, not "Department scheme". */
@@ -363,6 +363,8 @@ describe("the setup's command and its owner's key", () => {
     const sent = calls.find(call => call.method === 'PUT' && call.path === '/api/me/key')!.body as { password: string; publicKey: string };
     expect(sent.password).toBe('a password typed here');
     expect(await screen.findByText(commandCode(`${command} --owner-key ${sent.publicKey}`))).toBeInTheDocument();
+    expect(screen.getByText(/^Copy the command below,/)).toBeInTheDocument();
+    expect(screen.queryByText('Enter your Hornhoof password to get the command.')).not.toBeInTheDocument();
     /* The only password field is long gone: nothing was asked a second time. */
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
   });

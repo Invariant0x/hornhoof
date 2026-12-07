@@ -18,6 +18,7 @@
 #   computer.sh   the orchestrator's commands on this computer, and what the computer is
 #   nodes.sh      the nodes of this server, on this computer and on others
 #   disk.sh       Docker's own share of the disk: old images, leftover test stands, build cache and figures for the nodes
+#   services.sh   the services of the install that stopped or hang, started again
 #
 # They share state.sh, the state of an update that a stop never loses, server.sh, the server's folder, settings,
 # compose project, images and database, and shared.sh, how the updater writes and reads the files of the folders it
@@ -73,6 +74,8 @@ PARTS="$(dirname "${BASH_SOURCE[0]}")/lib"
 . "$PARTS/nodes.sh"
 # shellcheck source=lib/disk.sh
 . "$PARTS/disk.sh"
+# shellcheck source=lib/services.sh
+. "$PARTS/services.sh"
 
 case "${1:-}" in
   nodes) nodes_mode "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
@@ -137,7 +140,9 @@ while true; do
   dump_request
   restore_request
   start_unstarted || true
+  watch_services || printf 'Could not look after the services.\n'
   catch_up_nodes || printf 'Could not look at the nodes.\n'
+  disk_host_measure || printf "Could not measure the computer's disk.\n"
   disk_care || printf 'Could not look after the Docker disk.\n'
   sleep 2
 done

@@ -1,7 +1,7 @@
 import type { EchelonsSnapshot } from '@hornhoof/protocol/echelons';
 import type { WorldRelocationStored } from '@hornhoof/protocol/world';
 import { WAIT_OUTCOMES, WAIT_SOURCE_KINDS, WAIT_STATES, type ExternalWait, type WaitPlan, type WaitSourceState } from '@hornhoof/protocol/waits';
-import type { QuestionAudience, QuestionClassificationSnapshot } from '@hornhoof/protocol';
+import { LOCALE_IDS, type QuestionAudience, type QuestionClassificationSnapshot } from '@hornhoof/protocol';
 import { API_PROTOCOLS, APPROVAL_CHANNELS, APPROVAL_MODES, COMPANY_TEMPLATE_KEYS, CONNECTION_ENDS, CRED_KINDS, MACHINE_KINDS, PROVIDER_IDS, RISK_CLASSES, RUN_KINDS, TEMPLATE_KEYS, WORK_KINDS, type MaterialSnapshotHistory, type EnvironmentSnapshot, type EnvironmentProblem, type RepositoryScope, type TestExecution, type TestEnvironmentReceipt, type Account, type Boot, type Failure, type Limits, type ModelOption, type NodeExit, type NodeReconnect, type TestFileTiming, type TestPackageTiming, type TurnFacts } from '@hornhoof/protocol';
 import type { OperatorInputLine, OperatorQuestion, OperatorReason } from '@hornhoof/protocol/program-operator';
 import type { MessageParty } from '../modules/events/parties.js';
@@ -9,12 +9,11 @@ import type { NamedTurn, UpdateCalledOff, UpdateRequest } from '../modules/updat
 import type { UncheckedItem } from '../modules/tasks/unchecked.js';
 import type { TaskPriority, UnitFingerprint } from '@hornhoof/protocol';
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, boolean, check, customType, date, doublePrecision, foreignKey, index, integer, jsonb, pgTable, primaryKey, real, serial, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, date, doublePrecision, foreignKey, index, integer, jsonb, pgTable, primaryKey, real, serial, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const companyId = () => uuid('company_id').notNull().references(() => companies.id);
-const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => 'bytea' });
 
 /* Legacy rows keep null metadata. A versioned public stamp is always complete. */
 const materialStamp = (revision: AnyPgColumn, digest: AnyPgColumn) => sql`
@@ -50,6 +49,10 @@ const questionChecks = (name: string, t: QuestionColumns) => [
   check(`${name}_classification_bound`, questionObjectBound(t.classification)),
   unique(`${name}_source_episode`).on(t.companyId, t.sourceKey),
 ];
+/* Why a task is made under another: a result a person can check on its own, another owner's work, or a block that runs at the same time as its siblings. */
+export const SUBTASK_REASONS = ['independent_result', 'other_owner', 'parallel_block'] as const;
+export type SubtaskReason = (typeof SUBTASK_REASONS)[number];
+
 export type QuestionRecoveryIntent = {
   sourceKey: string;
   reason: 'internal_route_unavailable' | 'plan_unavailable';
@@ -87,8 +90,8 @@ export const companies = pgTable('companies', {
   /* The ready-made template the CEO started from, so the orchestrator's greeting knows it. Null when the CEO started empty. */
   template: text('template', { enum: COMPANY_TEMPLATE_KEYS }),
   singleton: boolean('singleton').notNull().default(true).unique(),
-  /* Task and turn numbers the company gave before their rows were removed by hand: new ones go on after them, so a branch
-     task-N or turn-N never names two pieces of work. */
+  /* Task numbers the company gave before their rows were removed by hand: new ones go on after them, so a branch task-N
+     never names two pieces of work. The turn floor is read no more, as each department numbers its own turns. */
   taskNumbersUsed: integer('task_numbers_used').notNull().default(0),
   turnNumbersUsed: integer('turn_numbers_used').notNull().default(0),
   /* A company from before the tracker gets its open tasks' responsible people and a product manager in each department
@@ -98,6 +101,14 @@ export const companies = pgTable('companies', {
   theme: text('theme').notNull().default('cyberpunk'),
   createdAt: createdAt(),
 });
+
+/* Only the company owner connects a remote service and grants its operations to agents. */
+export const companyMcpServers = pgTable('company_mcp_servers', {
+  id: id(), companyId: companyId(), name: text('name').notNull(), url: text('url').notNull(),
+  grantEnc: text('grant_enc').notNull(), agentIds: uuid('agent_ids').array().notNull(),
+  operations: jsonb('operations').$type<Record<string, 'read' | 'change'>>().notNull(),
+  revision: uuid('revision').notNull().defaultRandom(),
+}, t => [unique('company_mcp_server_name').on(t.companyId, t.name)]);
 
 /* company: the person reaches the whole company. listed: the departments and teams in person_access. */
 export const SCOPE_KINDS = ['company', 'listed'] as const;
@@ -321,6 +332,9 @@ export const departments = pgTable('departments', {
   repoTestMemoryGb: integer('repo_test_memory_gb'),
   /* The command that runs the repository's whole test suite. Only a passed run of exactly this one lets GitHub skip its own tests. */
   repoFullTestCommand: text('repo_full_test_command'),
+  /* The path of the repository's release workflow, as a person named it in the repository settings: the workflow whose full run on
+     a commit says the commit may be released. Hornhoof never works it out; none named, no release records. */
+  repoReleaseWorkflow: text('repo_release_workflow'),
   /* The person the CEO named to take the department's approvals and set its policy; none means the CEO. Only the CEO sets it,
      and it is never worked out from who has access. It counts only while that person is active and still has access. */
   ownerPersonId: uuid('owner_person_id').references((): AnyPgColumn => people.id),
@@ -328,8 +342,11 @@ export const departments = pgTable('departments', {
      commits for its main line with a green full run, an independent PASS verdict and a fast-forward path from main pass
      without a human approval card. Its products and parts go by it. */
   autonomousRelease: boolean('autonomous_release').notNull().default(false),
+  /* How many slots its turn holds at most, one per developer of the department: a task takes a slot and the next waits in the
+     queue for the next turn. None: the department runs no slots and gives every task out at once. */
+  slotCap: integer('slot_cap'),
   createdAt: createdAt(),
-}, t => [unique('departments_company_id').on(t.companyId, t.id), index('departments_owner_person_id').on(t.ownerPersonId), check('departments_repo_token_revision', sql`${t.repoTokenRevision} > 0`)]);
+}, t => [unique('departments_company_id').on(t.companyId, t.id), index('departments_owner_person_id').on(t.ownerPersonId), check('departments_repo_token_revision', sql`${t.repoTokenRevision} > 0`), check('departments_slot_cap', sql`${t.slotCap} is null or ${t.slotCap} >= 1`)]);
 
 /* A key of a git host Hornhoof creates repositories with, for now GitHub's: its token, encrypted with the server's secret and
    shown by its last 4 characters, and the user or organization the repositories go to. The company keeps one, and a
@@ -492,6 +509,13 @@ export const machines = pgTable(
     ageKey: text('age_key'),
     keepsBackups: boolean('keeps_backups').notNull().default(true),
     heldBackups: uuid('held_backups').array().notNull().default(sql`'{}'::uuid[]`),
+    /* The company's files (#2021): the area of its disk its owner gives them, none for the default of 10 GiB (files/area)
+       and 0 for none; the sealed bytes of the files its keeper last said it keeps; and the free and whole room of the
+       disk FILES_DIR lies on, which the floor is a tenth of, none before its keeper said. */
+    fileStoreLimitBytes: bigint('file_store_limit_bytes', { mode: 'number' }),
+    fileStoreUsedBytes: bigint('file_store_used_bytes', { mode: 'number' }).notNull().default(0),
+    filesDiskFree: bigint('files_disk_free', { mode: 'number' }),
+    filesDiskTotal: bigint('files_disk_total', { mode: 'number' }),
     /* Its place in taking the company server: 1 leads, none for a machine that may not hold the company's data.
        serverPin: the place the CEO pinned, from 2, or 'none' for a machine that never takes the server. serverWhy: a
        key the card turns into words. */
@@ -509,6 +533,9 @@ export const machines = pgTable(
     copyError: text('copy_error', { enum: COPY_ERRORS }),
     copyAt: timestamp('copy_at', { withTimezone: true }),
     copyName: text('copy_name'),
+    /* The first attempt in the current wait for the copy's schema, until that schema loads. */
+    copySchemaSince: timestamp('copy_schema_since', { withTimezone: true }),
+    copySchemaAttempt: integer('copy_schema_attempt'),
     copyOld: integer('copy_old'),
     /* The term under which the old database that waits for its merge led the company; null for one that never led. */
     copyOldLed: bigint('copy_old_led', { mode: 'number' }),
@@ -527,6 +554,9 @@ export const machines = pgTable(
     unique('machines_person_key').on(t.personId, t.machineKey),
     check('machines_role', sql`role IS NULL OR role IN ('data', 'worker')`),
     check('machines_path', sql`path IS NULL OR path IN ('direct', 'relay')`),
+    check('machines_file_store_limit', sql`file_store_limit_bytes IS NULL OR (file_store_limit_bytes >= 0 AND file_store_limit_bytes <= 9007199254740991)`),
+    check('machines_file_store_used', sql`file_store_used_bytes >= 0 AND file_store_used_bytes <= 9007199254740991`),
+    check('machines_files_disk', sql`(files_disk_free IS NULL OR files_disk_free BETWEEN 0 AND 9007199254740991) AND (files_disk_total IS NULL OR files_disk_total BETWEEN 0 AND 9007199254740991)`),
     check('machines_update_state', sql`update_state IS NULL OR update_state IN ('ready', 'installing', 'failed')`),
     uniqueIndex('machines_server_order').on(t.serverOrder),
     uniqueIndex('machines_server_pin').on(t.serverPin).where(sql`server_pin <> 'none'`),
@@ -539,6 +569,19 @@ export const machines = pgTable(
     check('machines_upload_state', sql`upload_state IS NULL OR upload_state IN ('waiting', 'received', 'kept')`),
     check('machines_measures_range', sql`link_rtt_ms >= 0 AND link_mbps >= 0 AND internet_rtt_ms >= 0 AND internet_mbps >= 0`),
   ],
+);
+
+/* The departments a machine works for, as its owner or the CEO ticked them on its card: the files of their tasks are kept
+   there first, and their employees' turns go to their plans' nodes there. A machine works for the parts of each too. */
+export const machineDepartments = pgTable(
+  'machine_departments',
+  {
+    machineId: uuid('machine_id').notNull().references(() => machines.id, { onDelete: 'cascade' }),
+    departmentId: uuid('department_id').notNull().references(() => departments.id, { onDelete: 'cascade' }),
+    companyId: companyId(),
+    createdAt: createdAt(),
+  },
+  t => [primaryKey({ columns: [t.machineId, t.departmentId] }), index('machine_departments_department').on(t.departmentId)],
 );
 
 /* A one-time code inside an install command. Only its hash is stored. No subscriptions: the machine joins alone. A code
@@ -561,6 +604,10 @@ export const nodeCodes = pgTable('node_codes', {
 }, t => [index('node_codes_active_owner').on(t.personId).where(sql`${t.usedAt} is null`)]);
 
 /* needs_setup: signed in, but its program waits for a first setup only the plan's owner may pass on the machine. */
+export const MIN_SUBSCRIPTION_TURNS = 1;
+export const MAX_SUBSCRIPTION_TURNS = 5;
+export const DEFAULT_SUBSCRIPTION_TURNS = 4;
+
 export const SUBSCRIPTION_STATUSES = ['waiting_machine', 'needs_login', 'needs_setup', 'ready'] as const;
 
 export const subscriptions = pgTable(
@@ -587,6 +634,7 @@ export const subscriptions = pgTable(
     /* The share of each limit window, in percent, that task turns may use; past it they wait for the window to start
        over while people's own messages still go. Null: the whole limit. */
     budget: integer('budget'),
+    turnLimit: integer('turn_limit').notNull().default(DEFAULT_SUBSCRIPTION_TURNS),
     /* The models its node says it can run; null until a node reports them. An API connection's are the ones it was given. */
     models: jsonb('models').$type<ModelOption[]>(),
     /* The plans its employees go on to, in this order, when it reaches its limit or the share set for tasks, each with the
@@ -603,7 +651,10 @@ export const subscriptions = pgTable(
     removedAt: timestamp('removed_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  t => [index('subscriptions_owner_person_id').on(t.ownerPersonId)],
+  t => [
+    index('subscriptions_owner_person_id').on(t.ownerPersonId),
+    check('subscriptions_turn_limit_range', sql`${t.turnLimit} between 1 and 5`),
+  ],
 );
 
 /* One plan a plan's employees go on to at its limit: model null runs the one their role asks for there. */
@@ -632,6 +683,8 @@ export const nodes = pgTable(
     account: jsonb('account').$type<Account>(),
     /* How it came up, as it said last: what tells why the turns it ran are gone when it says it again. */
     boot: jsonb('boot').$type<Boot & { stopped?: NodeExit }>(),
+    /* Since when it runs in the container it said last, when it had said another one before: what was in its /tmp is gone. */
+    containerSince: timestamp('container_since', { withTimezone: true }),
     /* Since when it waits for an update: it takes no new turn until it is back from it. Empty when it does not wait. */
     updateWaitSince: timestamp('update_wait_since', { withTimezone: true }),
     createdAt: createdAt(),
@@ -841,6 +894,9 @@ export const jobs = pgTable(
     failure: jsonb('failure').$type<Failure>(),
     notBefore: timestamp('not_before', { withTimezone: true }),
     restartedAt: timestamp('restarted_at', { withTimezone: true }),
+    /* A one-shot call that could not go out as its machine updates: since when it waits for the machine to come back. It
+       is on no node meanwhile; none once it went out. */
+    waitsForMachine: timestamp('waits_for_machine', { withTimezone: true }),
     timeoutMs: integer('timeout_ms').notNull(),
     kind: text('kind', { enum: JOB_KINDS }).notNull().default('test'),
     /* The job's Hornhoof tools present this token; it works only while the job runs. */
@@ -868,8 +924,14 @@ export const jobs = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   t => [index('jobs_subscription_id').on(t.subscriptionId), index('jobs_task_id').on(t.taskId), index('jobs_agent_id_status').on(t.agentId, t.status),
+    index('jobs_subscription_running_turns').on(t.subscriptionId, t.nodeId, t.builtinMachine)
+      .where(sql`${t.kind} = 'conversation' and ${t.status} = 'running'`),
     /* What the quiet check of a department asks of its conversations (whether one runs, when the last one ended), answered from the index alone. */
     index('jobs_conversation_activity').on(t.agentId, t.companyId, t.status, t.startedAt, t.finishedAt).where(sql`${t.kind} = 'conversation'`),
+    index('jobs_agent_conversation_ended').on(t.companyId, t.agentId, sql`coalesce(${t.finishedAt}, ${t.createdAt})`, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} in ('done', 'failed')`),
+    index('jobs_agent_conversation_retry_waiting').on(t.companyId, t.agentId, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} = 'queued' and ${t.notBefore} is not null and ${t.continueOf} is not null`),
+    index('jobs_agent_conversation_obsolete').on(t.companyId, t.agentId, sql`coalesce(${t.finishedAt}, ${t.createdAt})`, t.createdAt).where(sql`${t.kind} = 'conversation' and ${t.status} = 'obsolete'`),
+    index('jobs_calls_waiting_for_machine').on(t.waitsForMachine).where(sql`${t.waitsForMachine} is not null`),
     check('jobs_builtin_machine', sql`builtin_machine ~ '^[0-9a-f]{32}([0-9a-f]{32})?$'`),
   ],
 );
@@ -901,6 +963,10 @@ export const oneShotCalls = pgTable(
     stage: text('stage'),
     brief: text('brief').notNull(),
     input: text('input'),
+    /* The branch of the task's repository the call works in a fresh clone of; none for an empty folder. */
+    branch: text('branch'),
+    /* Whether the call only reads that clone (#2332), kept for a call that goes out later, once its machine is back. */
+    read: boolean('read').notNull().default(false),
     wantsVerdict: boolean('wants_verdict').notNull().default(false),
     verdict: jsonb('verdict').$type<CallVerdict>(),
     /* The judge's brief, on each call of a batch that has one. */
@@ -994,6 +1060,8 @@ export const agentEvents = pgTable(
     createdAt: createdAt(),
   },
   t => [
+    index('agent_events_visible_history').on(t.agentId, t.seq).where(sql`data->>'operatorEvidenceId' is null`),
+    index('agent_events_chat_receipt').on(sql`(data->>'chatReceipt')`).where(sql`data->>'chatReceipt' is not null`),
     index('agent_events_agent_id_seq').on(t.agentId, t.seq), index('agent_events_job_id').on(t.jobId),
     index('agent_events_program_history').on(t.jobId, t.createdAt).where(sql`${t.kind} in ('program', 'failed')`),
     index('agent_events_silent_job').on(sql`(${t.data}->>'silentJob')`).where(sql`${t.kind} = 'message' and ${t.data} ? 'silentJob'`),
@@ -1005,6 +1073,8 @@ export const agentEvents = pgTable(
     uniqueIndex('agent_events_operator_evidence').on(t.companyId, sql`(data->>'operatorEvidenceId')`).where(sql`data->>'operatorEvidenceId' is not null`),
     uniqueIndex('agent_events_operator_ordinal').on(t.companyId, sql`(data->'operatorEvidence'->>'instance')`, sql`(data->'operatorEvidence'->>'ordinal')`).where(sql`data->>'operatorEvidenceId' is not null`),
     index('agent_events_operator_instance').on(t.agentId, sql`(data->'operatorEvidence'->>'instance')`).where(sql`data->>'operatorEvidenceId' is not null`),
+    index('agent_events_operator_delivery').on(t.agentId, t.jobId, sql`(data->'operatorDelivery'->>'id')`).where(sql`data->'operatorDelivery'->>'id' is not null`),
+    index('agent_events_operator_evidence_delivery').on(t.agentId, sql`(data->'operatorEvidence'->>'deliveryId')`).where(sql`data->'operatorEvidence'->>'deliveryId' is not null`),
   ],
 );
 
@@ -1029,13 +1099,31 @@ export const telegramChatLanguages = pgTable(
   {
     botId: uuid('bot_id').notNull().references(() => telegramBots.id, { onDelete: 'cascade' }),
     chatId: bigint('chat_id', { mode: 'number' }).notNull(),
-    lang: text('lang', { enum: ['en', 'ru'] }).notNull(),
+    lang: text('lang', { enum: LOCALE_IDS }).notNull(),
   },
   t => [primaryKey({ columns: [t.botId, t.chatId] })],
 );
 
 /* A person's message that came through a bot, whose answer goes back to their chat: the turn it went into, the events
    already handled, and the language the bot speaks to them in. */
+/* The next Telegram poll may acknowledge an update once its encrypted input is on disk. */
+export const telegramIncoming = pgTable(
+  'telegram_incoming',
+  {
+    id: id(),
+    botId: uuid('bot_id').notNull().references(() => telegramBots.id, { onDelete: 'cascade' }),
+    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    chatId: bigint('chat_id', { mode: 'number' }).notNull(),
+    payloadEnc: text('payload_enc').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [
+    unique('telegram_incoming_update').on(t.botId, t.updateId),
+    index('telegram_incoming_chat_order').on(t.botId, t.chatId, t.updateId),
+  ],
+);
+
 export const telegramReplies = pgTable(
   'telegram_replies',
   {
@@ -1045,7 +1133,7 @@ export const telegramReplies = pgTable(
     chatId: bigint('chat_id', { mode: 'number' }).notNull(),
     afterSeq: bigint('after_seq', { mode: 'number' }).notNull(),
     answered: boolean('answered').notNull().default(false),
-    lang: text('lang', { enum: ['en', 'ru'] }).notNull(),
+    lang: text('lang', { enum: LOCALE_IDS }).notNull(),
     createdAt: createdAt(),
   },
   t => [unique('telegram_replies_job_chat').on(t.botId, t.jobId, t.chatId)],
@@ -1077,7 +1165,7 @@ export const proposals = pgTable('proposals', {
 ]);
 
 /* A release of one top-level department: its open turn gathers the results accepted into its branch turn-<number>, and the
-   tag of its recorded release closes it. Each department has one open at a time, numbered across the company. */
+   tag of its recorded release closes it. Each department has one open at a time and numbers its turns itself. */
 export const TURN_STATUSES = ['open', 'closed'] as const;
 /* id is the message's agent event; words kept before it was recorded have none. */
 export type TurnMessage = { id?: string; by: string; text: string; at: string };
@@ -1117,7 +1205,7 @@ export const turns = pgTable(
     closedBecause: text('closed_because'),
   },
   t => [
-    unique('turns_company_number').on(t.companyId, t.number),
+    unique('turns_department_number').on(t.companyId, t.departmentId, t.number),
     unique('turns_company_id').on(t.companyId, t.id),
     uniqueIndex('turns_one_open').on(t.companyId, t.departmentId).where(sql`status = 'open'`),
     check('turns_department', sql`${t.status} = 'closed' OR ${t.departmentId} IS NOT NULL`),
@@ -1126,9 +1214,11 @@ export const turns = pgTable(
   ],
 );
 
-/* A release of a turn as its holder asked for it before main moved: the exact commit and main under it, the full run on it,
-   the results it brings with the verdicts on them, or for turnkey work the report its holder closed it with after its own
-   review, security check and tests, and who approved it. Only the tag of a release kept here closes a turn. */
+/* A release of a turn as its holder asked for it before main moved: the exact commit and main under it, what the repository's
+   CI said of it (ciState green with the number of its checks, or none where the repository has no CI; a record from before
+   releases relied on CI names a whole run instead), the results it brings with the verdicts on them, or for turnkey work the
+   report its holder closed it with after its own review, security check and tests, and who approved it. Only the tag of a
+   release kept here closes a turn. */
 export type ReleasedTask = { taskId: string; number: number; commit: string; verdicts: string[]; report?: string };
 export const turnReleases = pgTable(
   'turn_releases',
@@ -1139,6 +1229,8 @@ export const turnReleases = pgTable(
     commit: text('commit').notNull(),
     baseCommitSha: text('base_commit_sha').notNull(),
     runId: uuid('run_id').references((): AnyPgColumn => testRuns.id),
+    ciState: text('ci_state'),
+    ciChecks: integer('ci_checks'),
     tasks: jsonb('tasks').$type<ReleasedTask[]>().notNull().default([]),
     /* The release task and, where it relied on approval, the request or the autonomous release log entry. */
     taskId: uuid('task_id').references((): AnyPgColumn => tasks.id),
@@ -1154,6 +1246,39 @@ export const turnReleases = pgTable(
     index('turn_releases_turn_id').on(t.turnId),
     check('turn_releases_commit', sql`${t.commit} ~ '^[0-9a-f]{40}$' AND ${t.baseCommitSha} ~ '^[0-9a-f]{40}$'`),
     check('turn_releases_approved_once', sql`${t.approvalRequestId} IS NULL OR ${t.autonomousReleaseId} IS NULL`),
+    check('turn_releases_ci', sql`(${t.ciState} IS NULL AND ${t.ciChecks} IS NULL) OR (${t.runId} IS NULL AND ((${t.ciState} = 'green' AND ${t.ciChecks} > 0) IS TRUE OR (${t.ciState} = 'none' AND ${t.ciChecks} IS NULL) IS TRUE))`),
+  ],
+);
+
+/* The release workflow Hornhoof started on a commit of a turn branch for the release its holder asked for: one for each
+   commit, so none is started twice. It waits until the repository's CI says of that commit what a release needs; the minute
+   round then records the release (recorded, with its record) or ends it with why it could not (ended). */
+export const CI_DISPATCH_STATES = ['waiting', 'recorded', 'ended'] as const;
+export const ciDispatches = pgTable(
+  'ci_dispatches',
+  {
+    id: id(),
+    companyId: companyId(),
+    turnId: uuid('turn_id').notNull().references(() => turns.id),
+    taskId: uuid('task_id').notNull().references((): AnyPgColumn => tasks.id),
+    agentId: uuid('agent_id').notNull().references((): AnyPgColumn => agents.id),
+    commit: text('commit').notNull(),
+    branch: text('branch').notNull(),
+    workflow: text('workflow').notNull(),
+    runId: bigint('run_id', { mode: 'number' }),
+    state: text('state').notNull().default('waiting'),
+    note: text('note'),
+    releaseId: uuid('release_id').references((): AnyPgColumn => turnReleases.id),
+    createdAt: createdAt(),
+    settledAt: timestamp('settled_at', { withTimezone: true }),
+  },
+  t => [
+    unique('ci_dispatches_company_commit').on(t.companyId, t.commit),
+    index('ci_dispatches_waiting').on(t.createdAt).where(sql`state = 'waiting'`),
+    check('ci_dispatches_commit', sql`${t.commit} ~ '^[0-9a-f]{40}$'`),
+    check('ci_dispatches_state', sql`${t.state} IN ('waiting', 'recorded', 'ended')`),
+    check('ci_dispatches_settled', sql`(${t.state} = 'waiting') = (${t.settledAt} IS NULL)`),
+    check('ci_dispatches_recorded', sql`(${t.state} = 'recorded') = (${t.releaseId} IS NOT NULL)`),
   ],
 );
 
@@ -1220,10 +1345,19 @@ export const tasks = pgTable(
     goalId: uuid('goal_id').references((): AnyPgColumn => goals.id),
     /* The person who answers for it, named when it is made: it changes attention, counts and filters, never rights. */
     responsiblePersonId: uuid('responsible_person_id').references(() => people.id),
+    /* A department head who answers for it instead of a person: the task's questions go to it, not to people. */
+    responsibleAgentId: uuid('responsible_agent_id').references(() => agents.id),
+    /* The person whose request started the tree this task is in, inherited down the tree and empty for work agents started themselves:
+       the person's list of what they asked for. responsible_person_id is who decides. */
+    askedByPersonId: uuid('asked_by_person_id').references(() => people.id),
+    /* Why a task made under another was made: independent_result, other_owner or parallel_block; empty for a task with nothing above it. */
+    subtaskReason: text('subtask_reason').$type<SubtaskReason>(),
     /* Why the task exists, in plain words; the brief says what the result is. */
     why: text('why').notNull().default(''),
     priority: text('priority').$type<TaskPriority>(),
     dueAt: timestamp('due_at', { withTimezone: true }),
+    /* Since when it waits in its department's queue for a turn with a free slot: nobody holds it until that turn takes it in. */
+    queuedAt: timestamp('queued_at', { withTimezone: true }),
     /* The department's map of hand-offs the task is placed on, and the stage it stands in. */
     pipelineId: uuid('pipeline_id').references((): AnyPgColumn => pipelines.id),
     pipelineStageId: uuid('pipeline_stage_id').references((): AnyPgColumn => pipelineStages.id),
@@ -1239,6 +1373,10 @@ export const tasks = pgTable(
     unique('tasks_company_number').on(t.companyId, t.number),
     index('tasks_goal_id').on(t.goalId),
     index('tasks_responsible').on(t.responsiblePersonId),
+    check('tasks_one_responsible', sql`${t.responsiblePersonId} IS NULL OR ${t.responsibleAgentId} IS NULL`),
+    index('tasks_asked_by').on(t.askedByPersonId),
+    index('tasks_queued').on(t.departmentId, t.queuedAt),
+    check('tasks_subtask_reason_known', sql`${t.subtaskReason} is null or ${t.subtaskReason} in ('independent_result', 'other_owner', 'parallel_block')`),
     index('tasks_pipeline_id').on(t.pipelineId),
     index('tasks_department_id').on(t.departmentId),
     index('tasks_assignee').on(t.assigneeAgentId),
@@ -1322,7 +1460,10 @@ export const taskEvents = pgTable(
     data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
   },
-  t => [index('task_events_task_id').on(t.taskId)],
+  t => [
+    index('task_events_task_id').on(t.taskId),
+    index('task_events_company_rework').on(t.companyId, t.createdAt, t.taskId).where(sql`kind = 'submitted' and data->'candidate'->>'parentId' is not null`),
+  ],
 );
 
 export const GOAL_STATUSES = ['active', 'reached', 'dropped'] as const;
@@ -1590,11 +1731,19 @@ export const attachments = pgTable(
     taskId: uuid('task_id').references(() => tasks.id),
     name: text('name'),
     mediaType: text('media_type').notNull(),
-    bytes: bytea('bytes').notNull(),
+    /* The sha256 of its bytes, which the company's file store keeps on its machines (modules/files). None on a row moved
+       from before whose big file was lost with its machine, or on one still waiting to be moved. */
+    sha256: text('sha256'),
     size: integer('size').notNull(),
+    /* The test or work run whose log this is, or whose part made it; none on any other file, named as it may be. */
+    testRunId: uuid('test_run_id').references((): AnyPgColumn => testRuns.id),
     createdAt: createdAt(),
   },
-  t => [index('attachments_request_id').on(t.requestId), index('attachments_job_id').on(t.jobId), index('attachments_task_id').on(t.taskId), index('attachments_person_id').on(t.personId), index('attachments_operator_case_id').on(t.operatorCaseId)],
+  t => [
+    index('attachments_request_id').on(t.requestId), index('attachments_job_id').on(t.jobId), index('attachments_task_id').on(t.taskId), index('attachments_person_id').on(t.personId), index('attachments_operator_case_id').on(t.operatorCaseId),
+    index('attachments_test_run_id').on(t.testRunId),
+    check('attachments_sha256', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+  ],
 );
 
 /* A phone is lent independently of its host computer's root access and compute pool. */
@@ -1709,7 +1858,9 @@ export const programOperatorSignals = pgTable('program_operator_signals', {
   caseId: uuid('case_id').notNull().references(() => programOperatorCases.id),
 }, t => [primaryKey({ columns: [t.agentId, t.instance, t.reason, t.evidenceKey] })]);
 
-export const TEST_RUN_STATUSES = ['running', 'passed', 'failed', 'stopped'] as const;
+/* refused: Hornhoof refused what it was asked to run before any of it started, as a command a part may not run or a product
+   with no tests set up. It is a hint to the one who asked: no result, and no failure. */
+export const TEST_RUN_STATUSES = ['running', 'passed', 'failed', 'stopped', 'refused'] as const;
 
 /* A command an agent runs for a task on whichever machines of the company are free, in parts when it splits: the full
    test suite of a task's branch, or any other work, on a branch or in an empty folder with the task's files. The agent
@@ -1852,7 +2003,7 @@ export const updateWaits = pgTable('update_waits', {
   error: text('error'),
 }, t => [index('update_waits_open').on(t.endedAt), index('update_waits_company_since').on(t.companyId, t.since)]);
 
-export const TEST_PART_STATUSES = ['queued', 'running', 'passed', 'failed', 'stopped'] as const;
+export const TEST_PART_STATUSES = ['queued', 'running', 'passed', 'failed', 'stopped', 'refused'] as const;
 /* A machine that lost a part of a run as it ran: the place (a machine's id, or builtin), its name then, and why. */
 export type LostRun = { key: string; machine: string; why: string; computer?: string };
 
@@ -2456,7 +2607,9 @@ export const computerRuns = pgTable(
 ).enableRLS();
 
 /* Each exact commit Hornhoof let go to main without a card while the CEO had autonomous release on: who asked for it,
-   the full commit SHA, the main SHA it was fast-forward from, the full test run and the independent PASS verdict. */
+   the full commit SHA, the main SHA it was fast-forward from, what the repository's CI said of it (ciState green with the number
+   of its checks, or none for a repository with no CI; an entry from before releases relied on CI names a test run instead)
+   and the independent PASS verdict. */
 export const autonomousReleases = pgTable('autonomous_releases', {
   id: id(),
   companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
@@ -2468,7 +2621,9 @@ export const autonomousReleases = pgTable('autonomous_releases', {
   commitSha: text('commit_sha').notNull(),
   baseCommitSha: text('base_commit_sha').notNull(),
   testRunId: uuid('test_run_id').references(() => testRuns.id, { onDelete: 'set null' }),
-  testRunNumber: integer('test_run_number').notNull(),
+  testRunNumber: integer('test_run_number'),
+  ciState: text('ci_state'),
+  ciChecks: integer('ci_checks'),
   reviewerAgentId: uuid('reviewer_agent_id').references(() => agents.id, { onDelete: 'set null' }),
   reviewerName: text('reviewer_name').notNull(),
   verdictEventId: bigint('verdict_event_id', { mode: 'number' }).references(() => taskEvents.id, { onDelete: 'set null' }),
@@ -2479,6 +2634,7 @@ export const autonomousReleases = pgTable('autonomous_releases', {
   index('autonomous_releases_company_commit').on(t.companyId, t.commitSha),
   check('autonomous_releases_commit_sha', sql`${t.commitSha} ~ '^[0-9a-f]{40}$'`),
   check('autonomous_releases_base_commit_sha', sql`${t.baseCommitSha} ~ '^[0-9a-f]{40}$'`),
+  check('autonomous_releases_proof', sql`(${t.testRunNumber} IS NOT NULL AND ${t.ciState} IS NULL AND ${t.ciChecks} IS NULL) OR (${t.testRunNumber} IS NULL AND ((${t.ciState} = 'green' AND ${t.ciChecks} > 0) IS TRUE OR (${t.ciState} = 'none' AND ${t.ciChecks} IS NULL) IS TRUE))`),
 ]);
 
 /* The company's vault of site sign-ins. A person types them into Hornhoof's form, or gives them to an agent that saves

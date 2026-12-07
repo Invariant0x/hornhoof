@@ -14,7 +14,7 @@ import { poolOf, realDatabase, type RealDatabase } from './pg.js';
 const DENIED = '42501';
 const WAITING_FOR_A_COPY = `wait_event = 'SyncRep'`;
 const SESSION_WAIT_MS = 10_000;
-const LIMIT_ENDED = (route: string) => new RegExp(`^The 5 s limit ended a transaction of ${route} after (\\d+) ms\\.$`);
+const LIMIT_ENDED = (route: string) => new RegExp(`^The 15 s limit ended a transaction of ${route} after (\\d+) ms\\.$`);
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 /* The call's error, or what it answered when it did not fail. */
@@ -119,11 +119,11 @@ describe('the agent roles', () => {
     const db = appDb(that);
     const shown = async (text: string): Promise<unknown> => Object.values(((await db.execute(sql.raw(text))) as unknown as pg.QueryResult<Record<string, unknown>>).rows[0]!)[0];
     expect(await shown('SHOW hornhoof.fenced')).toBe('on');
-    expect(await shown('SHOW transaction_timeout')).toBe('5s');
+    expect(await shown('SHOW transaction_timeout')).toBe('15s');
     expect(await shown(`SELECT current_setting('application_name')`)).toBe(APP_NAME);
 
     const agents = await agentSql(that);
-    expect((await agents.run('SHOW transaction_timeout', 'write'))[0]!.rows).toEqual([{ transaction_timeout: '5s' }]);
+    expect((await agents.run('SHOW transaction_timeout', 'write'))[0]!.rows).toEqual([{ transaction_timeout: '15s' }]);
   });
 
   it('cannot cancel another session of its own role', async () => {
@@ -148,9 +148,9 @@ describe('the agent roles', () => {
     expect(await journalled()).toBe(before);
   });
 
-  it('ends a call that runs over 5 s', async () => {
+  it('ends a call that runs over 15 s', async () => {
     const agents = await agentSql();
-    expect(await failureOf(agents.run('SELECT pg_sleep(6)', 'write'))).toSatisfy(notConfirmed);
+    expect(await failureOf(agents.run('SELECT pg_sleep(16)', 'write'))).toSatisfy(notConfirmed);
   });
 });
 
@@ -164,7 +164,7 @@ describe("the app's transactions", () => {
     app.get('/slow', async () =>
       db.transaction(async tx => {
         await tx.execute(sql`SELECT 1`);
-        await sleep(6000);
+        await sleep(16000);
         await tx.execute(sql`SELECT 1`);
         return {};
       }),
@@ -177,8 +177,8 @@ describe("the app's transactions", () => {
     const named = lines.filter(line => LIMIT_ENDED('GET /slow').test(line));
     expect(named).toHaveLength(1);
     const ms = Number(LIMIT_ENDED('GET /slow').exec(named[0]!)![1]);
-    expect(ms).toBeGreaterThanOrEqual(5000);
-    expect(ms).toBeLessThanOrEqual(6500);
+    expect(ms).toBeGreaterThanOrEqual(15000);
+    expect(ms).toBeLessThanOrEqual(16500);
     await expect(db.execute(sql`SELECT 1`)).resolves.toBeDefined();
   });
 
@@ -194,14 +194,14 @@ describe("the app's transactions", () => {
       }),
     );
     expect(await ended).toSatisfy(notConfirmed);
-    expect(lines.filter(line => line.startsWith('The 5 s limit'))).toEqual([]);
+    expect(lines.filter(line => line.startsWith('The 15 s limit'))).toEqual([]);
     await expect(db.execute(sql`SELECT 1`)).resolves.toBeDefined();
   });
 
-  it('ends a transaction of the app that runs over 5 s', async () => {
+  it('ends a transaction of the app that runs over 15 s', async () => {
     const lines = warnings();
     const db = appDb();
-    expect(await failureOf(db.transaction(tx => tx.execute(sql`SELECT pg_sleep(6)`)))).toSatisfy(notConfirmed);
+    expect(await failureOf(db.transaction(tx => tx.execute(sql`SELECT pg_sleep(16)`)))).toSatisfy(notConfirmed);
     expect(lines.filter(line => LIMIT_ENDED('work outside a request').test(line))).toHaveLength(1);
     await expect(db.execute(sql`SELECT 1`)).resolves.toBeDefined();
   });
@@ -298,7 +298,7 @@ describe('a commit that waits for a copy', () => {
     expect(await notesSaying('Cancelled')).toBe(1);
   });
 
-  /* Postgres turns a statement's timeout off right before the commit, as it does the limit of 5 s, so neither ends this wait. */
+  /* Postgres turns a statement's timeout off right before the commit, as it does the limit of 15 s, so neither ends this wait. */
   it('does not end the wait at its own statement timeout, and reports the cancel as not confirmed', async () => {
     const client = await poolOf(appDb()).connect();
     onTestFinished(() => client.release(true));

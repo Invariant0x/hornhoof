@@ -88,8 +88,8 @@ describe.runIf(process.platform === 'linux')('a hook its program let go', () => 
     }
   }
 
-  /* The program writes the hook's input as it ends the hook's shell. A hook already over by then has closed its end,
-     and the write is refused with EPIPE; that refusal is no fault, any other is. */
+  /* The program writes the hook's input after it ended the hook's parent. A hook already over by then has closed its
+     end, and the write is refused with EPIPE; that refusal is no fault, any other is. */
   function feed(child: ChildProcess, input: string): void {
     child.stdin!.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') throw error; });
     child.stdin!.end(input);
@@ -100,17 +100,36 @@ describe.runIf(process.platform === 'linux')('a hook its program let go', () => 
     return child.pid!;
   }
 
+  /* The hook's input comes through a process of its own, cat, whose output is the stdin the hook's parent passes on: a
+     child's own stdin pipe closes as it exits, and the input must reach the hook only once its parent is gone. The test
+     keeps no end of that pipe to read, so the hook is its only reader. */
+  function feeder(): ChildProcess {
+    const cat = spawn('cat', [], { stdio: ['pipe', 'pipe', 'ignore'] });
+    track(cat);
+    return cat;
+  }
+
+  /* Ends the process and waits until it is reaped: by then the kernel has handed its children to another parent, which
+     is what the hook looks at. kill() only sends the signal. */
+  async function end(child: ChildProcess, signal: NodeJS.Signals): Promise<void> {
+    const gone = new Promise(resolve => child.once('exit', resolve));
+    process.kill(child.pid!, signal);
+    await gone;
+  }
+
   it('ends with the shell its program started it in, so it calls nothing once the program ends that shell', async () => {
     const { url, heard } = await bridge();
     const settings = JSON.parse(claudeProgram.launch({ bin: '/t/claude', home: '/h', workDir: '/w', sessionId: null, model: null, instructionsFile: null, urls: { mcpUrl: url, mcpAddress: url, secret: 's', attachUrl: url, hookUrl: url } }).command.find(arg => arg.startsWith('{'))!);
     /* As Claude Code runs its status line: a shell of its own, in a session of its own, with the program's input. */
-    const shell = spawn('/bin/sh', ['-c', settings.statusLine.command], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: { PATH: `${hookOnPath()}:${process.env.PATH}`, HH_BRIDGE: url } });
+    const input = feeder();
+    const shell = spawn('/bin/sh', ['-c', settings.statusLine.command], { detached: true, stdio: [input.stdout!, 'ignore', 'ignore'], env: { PATH: `${hookOnPath()}:${process.env.PATH}`, HH_BRIDGE: url } });
+    input.stdout!.destroy();
     const sh = track(shell);
     await until(() => hooksOf([sh]).length === 1, 'the hook runs');
     const [hook] = hooksOf([sh]);
     cleanups.push(() => { try { process.kill(hook!.pid, 'SIGKILL'); } catch { /* gone */ } });
-    process.kill(sh, 'SIGTERM');
-    feed(shell, '{}');
+    await end(shell, 'SIGTERM');
+    feed(input, '{}');
     await until(() => !alive(hook!.pid), 'the hook is over');
     expect(heard).toEqual([]);
   });
@@ -118,13 +137,15 @@ describe.runIf(process.platform === 'linux')('a hook its program let go', () => 
   it('calls nothing once the process that ran it is gone', async () => {
     const { url, heard } = await bridge();
     const runs = `require('node:child_process').spawn(process.execPath, [${JSON.stringify(HOOK)}, 'tool'], { stdio: 'inherit' }); setInterval(() => {}, 60000);`;
-    const runner = spawn(process.execPath, ['-e', runs], { stdio: ['pipe', 'ignore', 'ignore'], env: { PATH: process.env.PATH, HH_BRIDGE: url } });
+    const input = feeder();
+    const runner = spawn(process.execPath, ['-e', runs], { stdio: [input.stdout!, 'ignore', 'ignore'], env: { PATH: process.env.PATH, HH_BRIDGE: url } });
+    input.stdout!.destroy();
     const parent = track(runner);
     await until(() => hooksOf([parent]).some(h => h.ppid === parent), 'the hook runs');
     const hook = hooksOf([parent]).find(h => h.ppid === parent)!;
     cleanups.push(() => { try { process.kill(hook.pid, 'SIGKILL'); } catch { /* gone */ } });
-    process.kill(parent, 'SIGKILL');
-    feed(runner, '{}');
+    await end(runner, 'SIGKILL');
+    feed(input, '{}');
     await until(() => !alive(hook.pid), 'the hook is over');
     expect(heard).toEqual([]);
   });

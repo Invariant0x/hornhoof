@@ -28,6 +28,8 @@ export async function turnPlaces(db: Pick<Ctx['db'], 'select'>, agent: { product
 
 /* One repository under two spellings of its address, with or without the ending .git or /. */
 const bare = (url: string) => url.replace(/\/+$/, '').replace(/\.git$/i, '');
+/* The same repository under any spelling, case aside as the hosts of repositories read it. */
+export const sameRepository = (a: string, b: string): boolean => bare(a).toLowerCase() === bare(b).toLowerCase();
 
 /* A department's agents clone its repository and those of its products side by side in their folders, each into the folder
    its address ends in, so two repositories of one department under one such name would share a folder: the second would
@@ -43,6 +45,10 @@ export async function checkFolderFree(db: Pick<Ctx['db'], 'select'>, departmentI
   }
 }
 
+/* Where the repository's CI is read and started: its address and token, and the release workflow its settings name. */
+export const ciAddress = (found: { department: { repoReleaseWorkflow: string | null }; repo: { url: string; token: string } }): { url: string; token: string; releaseWorkflow: string | null } =>
+  ({ url: found.repo.url, token: found.repo.token, releaseWorkflow: found.department.repoReleaseWorkflow });
+
 export const authorOf = (d: { repoAuthorName: string | null; repoAuthorEmail: string | null }) =>
   d.repoAuthorName && d.repoAuthorEmail ? { name: d.repoAuthorName, email: d.repoAuthorEmail } : null;
 
@@ -51,5 +57,5 @@ export const TEST_MEMORY_GB = 4;
 
 /* A repository as people who set it read it: never its token, only the token's last characters. */
 export const repoView = (d: typeof departments.$inferSelect) =>
-  d.repoUrl ? { url: d.repoUrl, branch: d.repoBranch ?? 'main', tokenLast4: d.repoTokenLast4, author: authorOf(d), testMemoryGb: d.repoTestMemoryGb ?? TEST_MEMORY_GB, fullTestCommand: d.repoFullTestCommand } : null;
+  d.repoUrl ? { url: d.repoUrl, branch: d.repoBranch ?? 'main', tokenLast4: d.repoTokenLast4, author: authorOf(d), testMemoryGb: d.repoTestMemoryGb ?? TEST_MEMORY_GB, fullTestCommand: d.repoFullTestCommand, releaseWorkflow: d.repoReleaseWorkflow } : null;
 

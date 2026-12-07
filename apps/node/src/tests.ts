@@ -11,7 +11,7 @@ import { redact } from './redact.js';
 import { chown as fsChown, copyFile as fsCopyFile, mkdir as fsMkdir, mkdtemp as fsMkdtemp, readFile as fsReadFile, rmdir as fsRmdir, stat as fsStat, writeFile as fsWriteFile } from 'node:fs/promises';
 import type { AgentFs } from './agent-fs.js';
 import { privateCacheRoot, pruneCache, readReady, restoreCache, type CacheContext, type CacheEntry } from './test-cache.js';
-import { EnvironmentFailure, MANIFEST, buildSharedTestInvocation, buildTestInvocation, sharedVitestCommand, harnessPlatform, harnessVersion, openEnvironment, prepareDependencies, prepareEnvironment, preparationInputDigest, readTestEnvironment, safeCheckoutPath, setupEnv, type BuilderSetup, type PreparationBuilder, type PreparationContext, type PreparedDependencies, type SharedMember } from './test-environment.js';
+import { EnvironmentFailure, TestPartUser, MANIFEST, buildSharedTestInvocation, buildTestInvocation, sharedVitestCommand, harnessPlatform, harnessVersion, openEnvironment, prepareDependencies, prepareEnvironment, preparationInputDigest, readTestEnvironment, safeCheckoutPath, setupEnv, type BuilderSetup, type PreparationBuilder, type PreparationContext, type PreparedDependencies, type SharedMember } from './test-environment.js';
 import { harnessShare, type HarnessRemote } from './test-harness.js';
 import { checkoutCommit } from './test-mirror.js';
 import { machineLoad } from './load.js';
@@ -19,6 +19,7 @@ import { namedWorkers, partShare, vitestWorkers } from './vitest-workers.js';
 import { collectKept, parseFailedTests, parseFileReport, parseMutationReport, readJobFile, REPORT_BYTES, restoreKept, type FailedTest } from './test-report.js';
 import { gitEnv } from './workspace.js';
 import { currentCheckLease } from './check-queue.js';
+import { removeOne, removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
 import { deadlineSignal, deadlineTimer } from './test-context.js';
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
@@ -31,6 +32,10 @@ const GIT_TIMEOUT_MS = 5 * 60_000;
 /* What a part of work made may still go on the task this long after its time is up: Hornhoof waits two minutes past it
    for the part's end. */
 const PUT_GRACE_MS = 60_000;
+/* What a part made waits for Hornhoof while it cannot be reached, as when it restarts for its update: asked again this
+   often, for at most this long after the first file went to it (#2295). A refusal is no wait: it stays one. */
+const PUT_AGAIN_MS = 5_000;
+const PUT_AWAY_MS = 10 * 60_000;
 /* How long the output may keep coming after the command ended. */
 const DRAIN_MS = 2_000;
 
@@ -42,8 +47,13 @@ type Options = {
   /* Values the log never shows, such as the node's key. */
   hidden: string[];
   signal?: AbortSignal;
+  /* The part's own stop, without the machine's check slot it ran in: what it made still goes on the task after that slot
+     was lost, as when Hornhoof was away. None: the signal. */
+  stop?: AbortSignal | undefined;
   activity?: (() => void) | undefined;
   proc?: string;
+  /* How the folder of a part is looked at and another user's removed once the part has ended; tests pass fakes. */
+  runs?: RunsOptions;
   cpus?: number;
   /* The machine's load average over the last minute and the memory a new program can get, in bytes, when a part starts. */
   load?: number;
@@ -233,15 +243,51 @@ function remove(path: string): void {
    way here may have such a name. quality/test_part_paths.py checks the tools against this path in the image. */
 const partsFolder = (dir: string) => join(dir, 'runs');
 
+/* The folder a part, a build or a sync worked in, once it has ended and its user's programs were stopped. What that user owns
+   goes with their rights alone, never by the node's walk through it, as one of their programs may have slipped past the stop
+   (#2420); what stays, and why, is told. A part that ran as the node itself leaves nothing another user could swap. */
+async function removeWorked(root: string, user: JobUser | null, options: Pick<Options, 'proc' | 'runs'>, tell: (line: string) => void): Promise<void> {
+  if (!user) return remove(root);
+  const stays = await removeOne(root, { remove: removeOwned, proc: options.proc, ...options.runs });
+  if (stays.length) tell(`The run's folder could not be removed: ${stays.join('; ')}`);
+}
+
 /* Nothing runs yet when a node starts, and older nodes ran their parts in tests/. A part or a harness sync sent again gets a new
-   id and a part's log never lived in its folder, so what a restart left is of no use, and the next product's builder could read it. */
-export function removeOldParts(dir: string, log: (line: string) => void): void {
+   id and a part's log never lived in its folder, so what a restart left is of no use, and the next product's builder could read it.
+   A program of the user of checks may have outlived the node, so what that user owns goes with its rights alone, once no
+   program of theirs runs (#2420); what stays, and why, the log says. It never fails, as the parts wait for it. */
+export async function removeOldParts(dir: string, log: (line: string) => void, options: RunsOptions = {}): Promise<void> {
+  const stays: string[] = [];
   try {
-    remove(join(dir, 'tests'));
-    remove(partsFolder(dir));
+    for (const folder of [join(dir, 'tests'), partsFolder(dir)]) stays.push(...await removeRuns(folder, { remove: removeOwned, ...options }));
   } catch (err) {
-    log(`The old folder of test runs could not be removed: ${err instanceof Error ? err.message : String(err)}`);
+    stays.push(err instanceof Error ? err.message : String(err));
   }
+  if (stays.length) log(`The old folder of test runs could not be removed: ${stays.join('; ')}`);
+}
+
+/* The user of checks takes a part, a harness sync and an author check one at a time, and the first once what a restart left
+   in their folders has gone: the node connects and its agents take turns meanwhile, however long that takes. */
+export class PartsAfterStart extends TestPartUser {
+  constructor(private readonly removal: Promise<void>) {
+    super();
+  }
+
+  override async run<T>(signal: AbortSignal | undefined, run: () => Promise<T>, waiting: (position: number) => void): Promise<T> {
+    await untilStopped(this.removal, signal);
+    return super.run(signal, run, waiting);
+  }
+}
+
+/* A wait that a stop ends at once, with the stop's reason. */
+function untilStopped(wait: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return wait;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    void wait.then(() => { signal.removeEventListener('abort', stop); resolve(); });
+  });
 }
 
 const within = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
@@ -343,17 +389,33 @@ export function partFiles(server: string, key: string): PartFiles {
 /* The files a part left in its output folder, $HH_OUT, that go on the task: plain files only, made by the part's own user
    when it has one, at most MAX_RUN_FILES of them, each at most RUN_FILE_BYTES. Opened without following a link, so a
    link to the node's key never leaves the machine. */
-export async function putOutputs(msg: TestRun, folder: string, user: JobUser | null, files: PartFiles, out: Output, signal: AbortSignal): Promise<void> {
+/* What the part made goes on the task once its command ran and it was not stopped: by the part's own stop, as the slot it
+   ran in is no longer needed, and for long enough to wait for Hornhoof to be back. A part whose command passed and whose
+   files Hornhoof never took does not pass silently: it fails with the files named. */
+type Made = { msg: TestRun; outbox: string; user: JobUser | null; files: PartFiles | undefined; out: Output; options: Options; deadline: number; ran: boolean; error: TestError | null; exitCode: number | null };
+async function sendMade({ msg, outbox, user, files, out, options, deadline, ran, error, exitCode }: Made): Promise<TestError | null> {
+  if (!ran || !files || error === 'cancelled') return error;
+  const stop = options.stop ?? options.signal ?? new AbortController().signal;
+  const signal = productSignal(stop, Math.max(deadline + PUT_GRACE_MS, Date.now() + PUT_AWAY_MS));
+  const unsent = await putOutputs(msg, outbox, user, files, out, signal, options.activity, stop);
+  return unsent.length && error === null && exitCode === 0 ? 'files_failed' : error;
+}
+
+/* stop: the part's own stop. signal ends also when the time for the files is over, and a file that time cut off, with every
+   file after it, did not go on the task: the part names them and does not pass as though they had. */
+export async function putOutputs(msg: TestRun, folder: string, user: JobUser | null, files: PartFiles, out: Output, signal: AbortSignal, activity?: () => void, stop?: AbortSignal): Promise<string[]> {
   /* Something else in its place, such as a link to another folder: then nothing goes. */
   const own = lstatSync(folder);
   if (!own.isDirectory() || (user && own.uid !== user.uid)) {
     out.line("The output folder is no longer the part's own, so nothing goes on the task.");
-    return;
+    return [];
   }
   const names = readdirSync(folder).sort();
-  if (!names.length) return;
+  if (!names.length) return [];
   const put: string[] = [];
   const left: string[] = [];
+  const unsent: string[] = [];
+  const reach = reacher(signal, Date.now() + PUT_AWAY_MS, out, activity);
   for (const name of names) {
     if (put.length >= MAX_RUN_FILES) {
       left.push(name);
@@ -368,22 +430,62 @@ export async function putOutputs(msg: TestRun, folder: string, user: JobUser | n
         left.push(name);
         continue;
       }
-      await files.put(msg.partId, name, readFileSync(fd), signal);
+      const bytes = readFileSync(fd);
+      await reach(() => files.put(msg.partId, name, bytes, signal));
       put.push(name);
     } catch (err) {
-      if (signal.aborted) {
+      if (stoppedBy(signal, stop)) {
         out.line(`Stopped before ${name} went on the task.`);
         break;
       }
       if (fd === null) left.push(name);
-      else out.line(`${name} could not go on the task: ${err instanceof Error ? err.message : String(err)}`);
+      else {
+        if (!refused(err)) unsent.push(name);
+        out.line(`${name} could not go on the task: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
       if (fd !== null) closeSync(fd);
     }
   }
+  sayWhatWent(out, put, left, unsent);
+  return unsent;
+}
+
+function sayWhatWent(out: Output, put: string[], left: string[], unsent: string[]): void {
   if (put.length) out.line(`Put on the task: ${put.join(', ')}.`);
   if (left.length) out.line(`Only plain files up to ${RUN_FILE_BYTES / 1024 / 1024} MB go on the task, ${MAX_RUN_FILES} at most; left out: ${left.join(', ')}.`);
+  if (unsent.length) out.line(`These did not go on the task, as Hornhoof could not be reached for ${PUT_AWAY_MS / 60_000} min: ${unsent.join(', ')}.`);
 }
+
+/* The files stopped going because the part was stopped, not because their time was over. */
+const stoppedBy = (signal: AbortSignal, stop?: AbortSignal): boolean => signal.aborted && (!stop || stop.aborted);
+
+/* Hornhoof's answer that it will not take a file, which asking again does not change. */
+const refused = (err: unknown): boolean => err instanceof Error && /^Hornhoof answered [1-4]\d\d\b/.test(err.message);
+
+/* Asks again while Hornhoof cannot be reached or cannot take it now, until it does or the time for that is over; says once
+   that what the part made waits, and keeps the part's silence clock from counting the wait as silence. */
+function reacher(signal: AbortSignal, giveUpAt: number, out: Output, activity?: () => void): (put: () => Promise<void>) => Promise<void> {
+  let said = false;
+  return async put => {
+    for (;;) {
+      try { await put(); return; } catch (err) {
+        if (signal.aborted || refused(err) || Date.now() + PUT_AGAIN_MS > giveUpAt) throw err;
+        if (!said) out.line(`Hornhoof cannot be reached now (${err instanceof Error ? err.message : String(err)}), so what the part made waits for it.`);
+        said = true;
+        activity?.();
+        await pause(PUT_AGAIN_MS, signal);
+      }
+    }
+  };
+}
+
+/* A wait that a stop cuts short. */
+const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise(resolve => {
+  const done = (): void => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener('abort', done, { once: true });
+});
 
 /* A part's folders: its own, which stays the node's so its user cannot put anything else in place of the rest, and the
    ones inside it that its user writes in. */
@@ -403,12 +505,18 @@ function partWorkers(options: Pick<Options, 'cpus' | 'load' | 'memFree' | 'env'>
   return String(vitestWorkers(partShare({ cpus, load, memFree })));
 }
 
+/* The part's share of the machine's cores, which Hornhoof gave it, goes to Vitest and, as HH_PART_CORES, to any tool the
+   repository sets by it, as Playwright, which on its own takes half of all the machine's cores. */
 function workerEnv(msg: TestRun, options: Options): Record<string, string> {
   if (msg.vitestWorkers !== undefined) {
     const workers = String(msg.vitestWorkers);
-    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers };
+    /* The server counts Vitest's workers by the part's memory: its cores are never more than the machine has. */
+    const cores = Math.max(1, Math.min(msg.vitestWorkers, options.cpus ?? availableParallelism()));
+    return { VITEST_MAX_WORKERS: workers, HH_VITEST_MAX_WORKERS: workers, HH_PART_CORES: String(cores) };
   }
-  return msg.kind === 'work' ? {} : { VITEST_MAX_WORKERS: partWorkers(options) };
+  if (msg.kind === 'work') return {};
+  const workers = partWorkers(options);
+  return { VITEST_MAX_WORKERS: workers, HH_PART_CORES: workers };
 }
 
 function commandEnv(base: NodeJS.ProcessEnv, msg: TestRun, inbox: string, outbox: string, workers: Record<string, string>): NodeJS.ProcessEnv {
@@ -529,12 +637,12 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
     /* Only a user of the node's own, never the node's or a person's. */
     if (user && user.uid >= FIRST_UID) clearShared(user.uid, SHARED);
     try {
-      if (ran && files && error !== 'cancelled') await putOutputs(msg, outbox, user, files, out, until(deadline + PUT_GRACE_MS));
+      error = await sendMade({ msg, outbox, user, files, out, options, deadline, ran, error, exitCode });
     } catch (err) {
       out.line(`The output folder could not be read: ${err instanceof Error ? err.message : String(err)}`);
     }
     try {
-      remove(root);
+      await removeWorked(root, user, options, line => out.line(line));
     } catch (err) {
       out.line(`The run's folder could not be removed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -644,7 +752,11 @@ function forBuildHere(remote: HarnessRemote, elsewhere: AbortController): Harnes
 }
 
 /* They are built or taken in a folder of the node's own, which goes to the worktree's owner only once they are all there, and
-   the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into. */
+   the owner moves each into the worktree: the node writes nothing where an agent's program could change what it writes into.
+   #2332: every worktree of the same key takes the one stored build by hard links, as a test part does: one copy on the disk
+   for all of them. The folders are the agent's, so it may add, remove or replace a package; the stored files stay the node's
+   and read-only, and the agent is never the node's user (productUser refuses that), so it cannot change them for the next
+   worktree or part. Where the manifest shares nothing by links or a link cannot be made, the worktree gets copies. */
 async function placeInWorktree(description: EnvironmentDescription, tree: Worktree, options: WorktreeOptions, deadline: number, signal: AbortSignal): Promise<void> {
   const root = join(partsFolder(options.dir), `worktree-${tree.id}`), staging = join(root, 'tree'), hidden = productSecrets({ repo: tree.repo }, options.hidden);
   const state: PreparationState = { ...productUser(tree.owner), root, repo: join(root, 'repo'), out: new Output(), deadline, signal, options: { ...options, user: tree.owner }, builder: WORKTREE_BUILDER, base: partBase(root, options.dir) };
@@ -684,10 +796,10 @@ async function takeOrBuild(description: EnvironmentDescription, signal: AbortSig
   const slot = options.slot ?? ((granted, run) => run(granted));
   for (;;) {
     const taking = new AbortController();
-    try { return await prepareDependencies(description, contextFor(signal, { taking }), { own: true }); }
+    try { return await prepareDependencies(description, contextFor(signal, { taking })); }
     catch (error) { if (!taking.signal.aborted || signal.aborted) throw error; }
     const elsewhere = new AbortController();
-    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere }), { own: true }), { signal: granted })); }
+    try { return await slot(signal, granted => worktreeBuilds.withSlot(() => prepareDependencies(description, contextFor(granted, { elsewhere })), { signal: granted })); }
     catch (error) { if (!elsewhere.signal.aborted || signal.aborted) throw error; }
   }
 }
@@ -777,13 +889,13 @@ async function productBuilder(state: PreparationState, inputs: InputDigest[], de
     if (dependencies) await restoreCache(dependencies, root, context, { link: setup.link, owner: user });
     ensurePasswd(user, partsFolder(state.options.dir));
     const env = { ...state.base, ...setupEnv(setup, root, state.base.PATH), HOME: join(root, '.home'), TMPDIR: join(root, '.tmp'), CI: 'true' };
-    return { root, user, env, run: (command, extra = {}) => productCommand(state, root, user, command, { ...env, ...extra }), quiesce, close: () => closeBuilder(user, root, state.options.proc) };
-  } catch (error) { await closeBuilder(user, root, state.options.proc); throw error; }
+    return { root, user, env, run: (command, extra = {}) => productCommand(state, root, user, command, { ...env, ...extra }), quiesce, close: () => closeBuilder(user, root, state) };
+  } catch (error) { await closeBuilder(user, root, state); throw error; }
 }
-async function closeBuilder(user: JobUser, root: string, proc = '/proc'): Promise<void> {
-  await stopTestUser(user, proc);
+async function closeBuilder(user: JobUser, root: string, state: PreparationState): Promise<void> {
+  await stopTestUser(user, state.options.proc);
   if (user.uid >= FIRST_UID) clearShared(user.uid, SHARED);
-  remove(root);
+  await removeWorked(root, user, state.options, line => state.out.line(line));
 }
 /* A unit that failed tells what the build said last. */
 const BUILD_TAIL = 4000;
@@ -998,7 +1110,7 @@ function failedProductSignal(state: ProductState | undefined, options: Options):
 async function leaveNothing(state: PreparationState): Promise<void> {
   await stopTestUser(state.user, state.options.proc);
   if (state.user.uid >= FIRST_UID) clearShared(state.user.uid, SHARED);
-  remove(state.root);
+  await removeWorked(state.root, state.user, state.options, line => state.out.line(line));
 }
 async function cleanupProduct(state: ProductState | undefined, out: Output): Promise<TestError | null> {
   if (!state) return null;

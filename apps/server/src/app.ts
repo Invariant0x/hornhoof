@@ -6,6 +6,7 @@ import { resumeOperatorProcess } from './modules/program-operator/recovery.js';
 import { cancelJob, wakeAll } from './modules/tasks/wake.js';
 import { inboxRoutes } from './modules/conversation/inbox-routes.js';
 import { closeCheckQueue } from './modules/nodes/check-slots.js';
+import { filesFor, type Files } from './modules/files/files.js';
 import type { Socket } from 'node:net';
 import type { ProviderId } from '@hornhoof/protocol';
 import cookie from '@fastify/cookie';
@@ -53,6 +54,7 @@ import { setupRoutes } from './modules/setup/routes.js';
 import { subscriptionRoutes } from './modules/subscriptions/routes.js';
 import { signinRoutes } from './modules/subscriptions/signin.js';
 import { loadTemplates, type Templates } from './modules/templates/load.js';
+import { companyMcpRoutes } from './modules/mcp-servers/routes.js';
 import { mcpRoutes } from './modules/tools/mcp.js';
 import { UpdateCheck } from './modules/updates/check.js';
 import { UpdaterControl } from './modules/updates/control.js';
@@ -67,6 +69,10 @@ import { replicationOf, type Replication } from './modules/copies/slots.js';
 import { Merger } from './modules/merge/merger.js';
 import { mergeRoutes } from './modules/merge/routes.js';
 import { backupRoutes } from './modules/backups/routes.js';
+import { fileNetworkRoutes } from './modules/files/network.js';
+import { backupRestoreRoutes } from './modules/files/backup-restore.js';
+import { fileCopiesRoutes } from './modules/files/copies.js';
+import { fileMoveRoutes } from './modules/files/move.js';
 import { Computers } from './modules/computer/access.js';
 import { computerRoutes } from './modules/computer/routes.js';
 import { archOf, registry } from './modules/updates/registry.js';
@@ -96,14 +102,19 @@ import { keyRoutes } from './modules/computer/keys.js';
 import { refreshBuild } from './modules/network/follow.js';
 import { questionRoutes } from './modules/network/question-routes.js';
 import { noteSwitch, switchedRoutes } from './modules/network/switched.js';
+import { joinServerMachines } from './modules/network/server-machine.js';
 import { networkRoutes } from './modules/network/routes.js';
 import { overLink } from './auth/tunnel.js';
 import type { AgentSql } from './db/agent-sql.js';
 import type { Db } from './db/client.js';
 
-import { githubReaders, type CompareReader, type MergeReader, type TreeReader } from './modules/testruns/compare.js';
-import { GitHubLimits, limitRecord } from './modules/testruns/github-limit.js';
+import { githubReaders, type CiDispatcher, type CiReader, type CompareReader, type FileReader, type MergeReader, type TreeReader } from './modules/testruns/compare.js';
+import { readGitAncestry, type GitAncestryReader } from './modules/testruns/git-ancestry.js';
+import { GitHubLimits, limitRecord, repoScopeOf, type ScopedRepo } from './modules/testruns/github-limit.js';
 import { MergedAnswers } from './modules/departments/branches.js';
+import { isNotNull } from 'drizzle-orm';
+import { decryptSecret } from './crypto/secrets.js';
+import { departments } from './db/schema.js';
 import { createOnGitHub } from './modules/departments/github-create.js';
 import { openIssueOnGitHub, type IssueCreator } from './modules/feedback/github-issue.js';
 import { RELEASED, type Released } from './modules/feedback/released.js';
@@ -120,7 +131,7 @@ import { modelsReader, type ModelsReader } from './modules/subscriptions/api-mod
 /* logger is off unless given: tests stay quiet, main.ts turns it on so errors reach the container log. templates are read
    from config.templatesDir unless given: a test file reads them once for all its servers. onRoute is called for every
    route before any is added; a test uses it to ask each route what it tells a stranger. */
-export type Deps = { db: Db; config: Config; logger?: FastifyServerOptions['logger']; agentSql?: AgentSql | null; onRoute?: (route: { method: string | string[]; url: string }) => void; vendorUrls?: Partial<Record<ProviderId, string>>; readCommit?: CommitReader; markCommit?: CommitMarker; readCompare?: CompareReader; readTree?: TreeReader; readBranches?: BranchReader; createBranch?: BranchCreator; readTags?: TagReader; readMerged?: MergeReader; createRepository?: RepositoryCreator; createSpreadsheet?: SpreadsheetCreator; createIssue?: IssueCreator; readModels?: ModelsReader; clock?: () => number; templates?: Templates; released?: readonly Released[]; worldPacks?: WorldPackRegistry };
+export type Deps = { db: Db; config: Config; logger?: FastifyServerOptions['logger']; agentSql?: AgentSql | null; onRoute?: (route: { method: string | string[]; url: string }) => void; vendorUrls?: Partial<Record<ProviderId, string>>; readCommit?: CommitReader; markCommit?: CommitMarker; readCompare?: CompareReader; readTree?: TreeReader; readRepoFile?: FileReader; readCi?: CiReader; dispatchCi?: CiDispatcher; readBranches?: BranchReader; createBranch?: BranchCreator; readTags?: TagReader; readMerged?: MergeReader; readGitAncestry?: GitAncestryReader; createRepository?: RepositoryCreator; createSpreadsheet?: SpreadsheetCreator; createIssue?: IssueCreator; readModels?: ModelsReader; clock?: () => number; templates?: Templates; released?: readonly Released[]; worldPacks?: WorldPackRegistry };
 
 /* What routes get: the deps, the live node connections, the live stream to browsers, the terminals people watch, the
    check for newer builds, access to the computer the server runs on, the company's public link, its ACME answers and
@@ -160,6 +171,8 @@ export type Ctx = Deps & {
   totalLoss: TotalLoss;
   /* The merges of the databases that came back. */
   merger: Merger;
+  /* The company's files: kept by their sha256 in the store of this machine and of the machines that hold them. */
+  files: Files;
   /* The numbering of the machines that may hold the company's data. */
   ranking: Ranking;
   /* The slots of the copies in this server's Postgres. */
@@ -200,14 +213,15 @@ declare module 'fastify' {
 
 /* The few routes that answer without a session. Over the link they say nothing a stranger could use to tell which
    company or which build is behind the name beyond what the page at / already shows. The health answer is 503 while the
-   app is off, so a check can tell it has not started. */
+   app is off, so a check can tell it has not started; one its keeper keeps off on purpose is well, and says why. */
 function publicRoutes(app: FastifyInstance, { config, db, mode }: Ctx): void {
   const { version, commit, migrations } = config;
   const build = pageBuild(config.webDist);
   app.get('/api/health', async (req, reply) => {
-    const ok = mode.current() !== 'off';
+    const off = mode.offWhy();
+    const ok = mode.current() !== 'off' || off !== null;
     if (!ok) reply.code(503);
-    return req.overLink ? { ok } : { ok, version, commit, mode: mode.current() };
+    return req.overLink ? { ok } : { ok, version, commit, mode: mode.current(), ...(off ? { off } : {}) };
   });
   app.get('/api/version', async req => {
     if (req.overLink) await requirePerson(req, db);
@@ -218,7 +232,8 @@ function publicRoutes(app: FastifyInstance, { config, db, mode }: Ctx): void {
   app.get('/robots.txt', async (_req, reply) => reply.type('text/plain; charset=utf-8').send('User-agent: *\nDisallow: /\n'));
 }
 
-/* A node or a terminal connected while leading sends nothing more once the app stops leading; 1012 tells it to come back. */
+/* A node or a terminal connected while leading sends nothing more once the app is gone from lead: at once when it left
+   lead with no way back, else once the short way back did not bring it back. 1012 tells it to come back. */
 function closeOpenSockets(app: FastifyInstance): void {
   for (const client of app.websocketServer.clients) client.close(1012, 'Hornhoof takes no changes now.');
 }
@@ -231,6 +246,63 @@ const RESTORE_RETRY_MS = 10_000;
 /* For how long a connection that has sent nothing is waited for once the app closes. */
 const SILENT_CONNECTION_MS = 1000;
 
+const cardState = (cards: ReturnType<GitHubLimits['cards']>) =>
+  cards.map(card => `${card.repository}\0${card.resetAt ?? ''}`).sort().join('\n');
+
+function reposByCompany(rows: { companyId: string; url: string | null; tokenEnc: string | null }[], secret: Buffer) {
+  const byCompany = new Map<string, ScopedRepo[]>();
+  const decrypt = (enc: string) => decryptSecret(enc, secret);
+  for (const row of rows) {
+    const scoped = repoScopeOf(row, row.companyId, decrypt);
+    if (!scoped) continue;
+    const list = byCompany.get(row.companyId) ?? [];
+    list.push(scoped);
+    byCompany.set(row.companyId, list);
+  }
+  return byCompany;
+}
+
+function publishChangedCards(bus: EventBus, limits: GitHubLimits, byCompany: Map<string, ScopedRepo[]>, last: Map<string, string>): void {
+  for (const id of new Set([...byCompany.keys(), ...last.keys()])) {
+    const next = cardState(limits.cards(byCompany.get(id) ?? []));
+    if ((last.get(id) ?? '') === next) continue;
+    if (next) last.set(id, next); else last.delete(id);
+    bus.publish(id, { type: 'requests', spot: { departmentId: null, parentId: null } });
+  }
+}
+
+async function refreshGitHubLimitCards(deps: Deps, bus: EventBus, log: FastifyBaseLogger, limits: GitHubLimits, last: Map<string, string>): Promise<void> {
+  try {
+    if (!limits.hasCards()) return publishChangedCards(bus, limits, new Map(), last);
+    const rows = await deps.db
+      .select({ companyId: departments.companyId, url: departments.repoUrl, tokenEnc: departments.repoTokenEnc })
+      .from(departments)
+      .where(isNotNull(departments.repoUrl));
+    publishChangedCards(bus, limits, reposByCompany(rows, deps.config.secret), last);
+  } catch (error: unknown) {
+    log.error({ error: loggable(error) }, 'Refreshing GitHub limit cards failed.');
+  }
+}
+
+function githubLimitsFor(deps: Deps, log: FastifyBaseLogger, bus: EventBus, clock: () => number): GitHubLimits {
+  const last = new Map<string, string>();
+  let running = false, dirty = false;
+  const notify = () => {
+    if (running) { dirty = true; return; }
+    running = true;
+    void refreshGitHubLimitCards(deps, bus, log, limits, last).finally(() => {
+      running = false;
+      if (dirty) { dirty = false; notify(); }
+    });
+  };
+  const limits: GitHubLimits = new GitHubLimits(
+    clock,
+    limit => log.warn(limitRecord(limit), 'GitHub REST request limit exhausted.'),
+    notify,
+  );
+  return limits;
+}
+
 export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   const app = Fastify({ logger: deps.logger ?? false, logController: new LogController({ disableRequestLogging: true }) });
   const web = hasWebApp(deps.config.webDist);
@@ -241,8 +313,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   });
   addSecurityHeaders(app);
   registerErrorHandling(app, web ? webAppRoutes : undefined);
+  const bus = new EventBus();
   /* One request limit for every GitHub REST reader of the server, on the clock the server reads when it asks. */
-  const githubLimits = new GitHubLimits(() => ctx.clock(), limit => app.log.warn(limitRecord(limit), 'GitHub REST request limit exhausted.'));
+  const githubLimits = githubLimitsFor(deps, app.log, bus, () => ctx.clock());
   const ctx = {
     startedAt: new Date(),
     readCommit,
@@ -251,18 +324,19 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     readBranches,
     createBranch,
     readTags,
+    readGitAncestry,
     githubLimits,
     mergedAnswers: new MergedAnswers(),
     createRepository: createOnGitHub(),
     createSpreadsheet: createOnGoogleSheets(deps.config.googleTokenUrl, deps.config.googleSheetsUrl, deps.config.googleDriveUrl),
     createIssue: openIssueOnGitHub(),
     readModels: modelsReader({ allowed: deps.config.apiInternalHosts }),
-    clock: Date.now,
+    clock: () => Date.now(),
     released: RELEASED,
     worldPacks: defaultWorldPacks(),
     ...deps,
     log: app.log,
-    bus: new EventBus(),
+    bus,
     terminals: new TerminalRelay(),
   } as Ctx;
   ctx.conversationEffects = { beforeDispatch: fallbackMove, resumeProgram: resumeOperatorProcess, notifyHold: notifyFailure };
@@ -272,8 +346,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   ctx.hub = new NodeHub({
     pingMs: deps.config.nodePingMs,
     onMessage: whileLeading(ctx.mode, (id, msg, transport) => receiveNodeMessage(ctx, id, msg, transport)),
-    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. */
-    onNumbered: async (id, stream, msg, transport) => ctx.mode.current() === 'lead' && (await handleNumbered(ctx, id, stream, msg, transport)),
+    /* Outside lead nothing handles a message, so nothing is confirmed, and the node sends it again. One that comes on a
+       short way back to lead waits for it. */
+    onNumbered: async (id, stream, msg, transport) => (await ctx.mode.leads()) && (await handleNumbered(ctx, id, stream, msg, transport)),
     onTerminal: (id, msg) => ctx.terminals.fromNode(id, msg),
     onClose: whileLeading(ctx.mode, id => handleNodeClose(ctx, id)),
     onConnected: whileLeading(ctx.mode, (id, link, at) => nodeConnected(ctx, id, link, at)),
@@ -314,6 +389,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     onError: err => app.log.warn({ err }, 'Could not check for newer builds.'),
   });
   ctx.updater = new UpdaterControl(config.controlDir);
+  ctx.files = filesFor(config);
   ctx.restores = new Restores(ctx);
   ctx.totalLoss = new TotalLoss(ctx);
   ctx.merger = new Merger(ctx, keptDatabases(deps.db, deps.config));
@@ -333,12 +409,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   /* First of what a leader does: the work its one built-in node ran before each machine had its own is named as this
      machine's, before anything else looks at it. A failure is one line, and the next time it leads tries again. */
   ctx.mode.whenLead(() => nameBuiltinWork(ctx).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, "Could not name the built-in node's earlier work as this machine's.")), () => undefined);
+  ctx.mode.whenLead(() => joinServerMachines(ctx.db, ctx.config).catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not join existing server and node machine rows.')), () => undefined);
   ctx.mode.whenLead(() => ctx.updates.start(), () => ctx.updates.stop());
-  /* The heads' bots listen only while this app leads: a message one takes is written down, and two apps asking
-     Telegram for the same bot's messages would take them from each other. A bot stops before the database and the
-     nodes go, so a message it is taking reaches its agent first. */
-  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
-  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What Hornhoof does for assistants writes what it collects, so it runs only while this app leads, as the heads' bots
      do. */
   ctx.mode.whenLead(() => ctx.assistants.start(), () => ctx.assistants.stop());
@@ -360,6 +432,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     await ctx.totalLoss.tidy().catch((err: unknown) => ctx.log.warn({ error: loggable(err) }, 'Could not clear what was sent for a recovery.'));
   };
   ctx.mode.whenLead(settleRestore, () => clearTimeout(carryTimer));
+  /* The heads' bots listen only while this app leads, after a restore has marked the database it set aside. */
+  ctx.mode.whenLead(() => ctx.telegram.start(), () => ctx.telegram.stop());
+  app.addHook('preClose', async () => ctx.telegram.stop());
   /* What the databases that came back hold is brought back while this app leads, a look a minute. */
   ctx.mode.whenLead(() => ctx.merger.start(), () => ctx.merger.stop());
   /* On a machine that just took the server over, the orchestrator hears of it once and tells the CEO. */
@@ -383,7 +458,9 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     () => clearInterval(holdersTimer),
   );
   app.addHook('onClose', async () => clearInterval(holdersTimer));
-  ctx.mode.whenLeaving(() => closeOpenSockets(app));
+  /* A keeper that takes its next term at once, with no other machine able to lead meanwhile, has the app back in lead
+     within moments: the sockets stay for that, and only for that. */
+  ctx.mode.whenGone(() => closeOpenSockets(app));
   app.addHook('onReady', async () => {
     ctx.mode.start();
     await ctx.mode.settled();
@@ -431,6 +508,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   jobRoutes(app, ctx);
   streamRoutes(app, ctx);
   mcpRoutes(app, ctx);
+  companyMcpRoutes(app, ctx);
   conversationRoutes(app, ctx);
   notebookRoutes(app, ctx);
   briefingRoutes(app, ctx);
@@ -459,6 +537,10 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   copiesRoutes(app, ctx);
   keyRoutes(app, ctx);
   backupRoutes(app, ctx);
+  fileNetworkRoutes(app, ctx);
+  fileMoveRoutes(app, ctx);
+  fileCopiesRoutes(app, ctx);
+  backupRestoreRoutes(app, ctx);
   totalLossRoutes(app, ctx);
   mergeRoutes(app, ctx);
   challengeRoutes(app, ctx.challenges);

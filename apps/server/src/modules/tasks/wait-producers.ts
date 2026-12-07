@@ -93,6 +93,8 @@ async function followHolder(tx: Tx, row: Task, actor: Actor): Promise<void> {
 
 /* The person whose decision a question is, as its card says; a company with nobody to ask has no one to name. */
 async function requestOwner(tx: Tx, task: Task, request: Request): Promise<WaitOwnerBinding | null> {
+  /* A question for the head that answers for the task waits on that head. */
+  if (request.kind !== 'stuck' && request.triageAgentId) return { agentId: request.triageAgentId };
   const everyone = await candidates({ db: tx as unknown as Db }, task.companyId);
   return everyone.some(p => p.isOwner && p.status === 'active') ? { personId: decisionOwner(requestSubject(request, task), everyone) } : null;
 }

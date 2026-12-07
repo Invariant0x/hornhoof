@@ -63,7 +63,7 @@ export function keepLooking(ctx: Ctx, socket: WebSocket, { termId, node, company
     if (!close || !open) return;
     open = false;
     closeOnNode(ctx, termId, node, final(close));
-    socket.close(close[0], close[1]);
+    ctx.terminals.end(socket, close);
   };
   const ping = () => {
     if (!wantsPing || !open) return;
@@ -96,12 +96,18 @@ const parsed = (raw: unknown): unknown => {
   }
 };
 
-/* What a browser sends goes on in the order it came, as one frame may wait for what comes before the keys. Anything else is dropped. */
+/* What a browser sends goes on in the order it came, as one frame may wait for what comes before the keys. Anything else is
+   dropped. Only a leading app passes keys on: on a short way back to lead a frame waits for lead and goes on then, and one
+   that lead does not come back for is dropped, so no key reaches a node past the checks of the machine that leads. */
 export function followFrames(ctx: Ctx, socket: WebSocket, frame: (data: BrowserFrame) => Promise<void>): void {
   let frames = Promise.resolve();
   socket.on('message', raw => {
     const msg = FromBrowser.safeParse(parsed(raw));
     if (!msg.success) return;
-    frames = frames.then(() => frame(msg.data)).catch(err => ctx.log.error({ error: String(err) }, 'What a browser sent to a terminal could not go on.'));
+    frames = frames
+      .then(async () => {
+        if (await ctx.mode.leads()) await frame(msg.data);
+      })
+      .catch(err => ctx.log.error({ error: String(err) }, 'What a browser sent to a terminal could not go on.'));
   });
 }

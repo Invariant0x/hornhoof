@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { PassThrough, type Duplex, type Readable } from 'node:stream';
 import tls from 'node:tls';
 import type { PeerBackups } from '../modules/keeper/backups.js';
-import type { PeerUploads } from '../modules/keeper/uploads.js';
+import type { PeerUploads, UploadAnswer } from '../modules/keeper/uploads.js';
 import type { HeldCertificate } from '../modules/keeper/certificate.js';
 import type { MachineKey } from '../modules/keeper/machine-keys.js';
 import { certFacts } from '../modules/network/authority.js';
@@ -14,11 +14,21 @@ import type { MachineRole } from '../db/schema.js';
 import { openTcp } from './peer-door.js';
 import { UUID, type Target } from './proxy.js';
 
-export const PEER_PATHS = { hello: '/peer/hello', backups: '/peer/backups/', upload: '/peer/upload/', switch: '/peer/switch/', updating: '/peer/updating', beat: '/peer/beat', promise: '/peer/promise', goOn: '/peer/go-on', led: '/peer/led/' } as const;
+export const PEER_PATHS = { hello: '/peer/hello', backups: '/peer/backups/', files: '/peer/files/', storeBackup: '/peer/store-backup/', upload: '/peer/upload/', switch: '/peer/switch/', updating: '/peer/updating', beat: '/peer/beat', promise: '/peer/promise', goOn: '/peer/go-on', led: '/peer/led/' } as const;
 export const APP_AUTHORITY = 'app:8080';
 export const DB_AUTHORITY = 'db:5432';
+/* Both the stream and the session HTTP/2 receive windows: wide enough for copies and uploads over a delayed relay
+   without exceeding yamux's 6 MiB stream window in frpc. */
+export const PEER_WINDOW = 4 * 1024 * 1024;
 
 export type Peer = { machine: string; role: MachineRole; serial: string; until: Date; address: string };
+/* A sealed file of the store by the sha256 of its plain bytes. */
+/* backup: a content of the store's backup, which the machine picked for it fetches and one that keeps it gives back. */
+export type PeerFiles = {
+  get(peer: Peer, sha256: string, backup?: boolean): Promise<{ status: 200; length: number; stream(): Readable } | { status: 403 | 404 }>;
+  put(peer: Peer, sha256: string, body: Readable, backup?: boolean): Promise<number>;
+};
+const FILE_NAME = /^[0-9a-f]{64}$/;
 export type PeerServerOptions = {
   held: () => HeldCertificate | null;
   key: MachineKey;
@@ -34,6 +44,9 @@ export type PeerServerOptions = {
   hello: (peer: Peer) => Record<string, unknown>;
   /* The bundles this machine gives to the machines that hold them, and takes back from one; without it, neither. */
   backups?: PeerBackups;
+  /* The sealed files of the company's store, which a machine that holds them takes from here, and a file this machine
+     asked for, which comes back; without it, neither. */
+  files?: PeerFiles;
   /* What takes the upload of a machine that stopped holding the company's data; without it, none is taken. */
   uploads?: PeerUploads;
   /* What answers the keeper of another data machine: about a planned switch of the server, about an update of the
@@ -51,7 +64,7 @@ export type PeerServerOptions = {
 export type PeerSwitches = { handle(peer: Peer, method: 'GET' | 'POST', path: string, body: unknown): Promise<{ status: number; body: object; after?: () => void }> };
 type Kind = 'peer' | 'app';
 type Route =
-  | { to: 'hello' } | { to: 'app' } | { to: 'db'; db: Target } | { to: 'bundle'; id: string; put: boolean } | { to: 'upload'; id: string; length: number | null }
+  | { to: 'hello' } | { to: 'app' } | { to: 'db'; db: Target } | { to: 'bundle'; id: string; put: boolean } | { to: 'file'; sha256: string; put: boolean; backup?: boolean } | { to: 'upload'; id: string; length: number | null }
   | { to: 'switch'; method: 'GET' | 'POST'; path: string } | { to: 'led'; id: string } | { to: 'refused'; status: 403 | 404 };
 type Waiting = { port: number; kind: Kind; host: string; resolve: (port: number) => void; reject: (err: Error) => void };
 
@@ -82,6 +95,12 @@ export function routeOf(headers: IncomingHttpHeaders, kind: Kind, role: MachineR
   if (method === 'CONNECT') return routeOfConnect(headers[':authority'], kind, role, db);
   if ((method === 'GET' || method === 'PUT') && path.startsWith(PEER_PATHS.backups) && UUID.test(path.slice(PEER_PATHS.backups.length))) {
     return { to: 'bundle', id: path.slice(PEER_PATHS.backups.length), put: method === 'PUT' };
+  }
+  if ((method === 'GET' || method === 'PUT') && path.startsWith(PEER_PATHS.files) && FILE_NAME.test(path.slice(PEER_PATHS.files.length))) {
+    return { to: 'file', sha256: path.slice(PEER_PATHS.files.length), put: method === 'PUT' };
+  }
+  if ((method === 'GET' || method === 'PUT') && path.startsWith(PEER_PATHS.storeBackup) && FILE_NAME.test(path.slice(PEER_PATHS.storeBackup.length))) {
+    return { to: 'file', sha256: path.slice(PEER_PATHS.storeBackup.length), put: method === 'PUT', backup: true };
   }
   if (method === 'PUT' && path.startsWith(PEER_PATHS.upload) && UUID.test(path.slice(PEER_PATHS.upload.length))) {
     const length = /^\d{1,15}$/.test(String(headers['content-length'])) ? Number(headers['content-length']) : null;
@@ -153,6 +172,13 @@ function isGone(stream: ServerHttp2Stream): boolean {
 
 function answerEmpty(stream: ServerHttp2Stream, status: number): void {
   if (!isGone(stream)) stream.respond({ ':status': status }, { endStream: true });
+}
+
+/* A short answer with its body as JSON, which leaves whole before the stream is cut. */
+function answerSaid(stream: ServerHttp2Stream, status: number, body: object): void {
+  if (isGone(stream)) return;
+  stream.respond({ ':status': status, 'content-type': 'application/json' });
+  stream.end(JSON.stringify(body));
 }
 
 /* A stream that was answered is closed with whatever the peer still sends, once the answer has left: a reset sent ahead
@@ -290,7 +316,14 @@ export class PeerServer {
   }
 
   private open(waiting: Waiting, context: tls.SecureContextOptions): void {
-    const server = http2.createSecureServer({ ...context, requestCert: true, rejectUnauthorized: true, allowHTTP1: false });
+    const server = http2.createSecureServer({
+      ...context,
+      requestCert: true,
+      rejectUnauthorized: true,
+      allowHTTP1: false,
+      noDelay: true,
+      settings: { initialWindowSize: PEER_WINDOW },
+    });
     this.servers.push(server);
     /* It stays on: after the start an error is one failed accept, and the next peer should still get through. */
     server.on('error', waiting.reject);
@@ -335,6 +368,7 @@ export class PeerServer {
     if (!peer) return this.refuse(session, address, NAMES_NO_MACHINE);
     const refusal = this.refusalNow(peer);
     if (refusal) return this.refuse(session, address, refusal);
+    session.setLocalWindowSize(PEER_WINDOW);
     this.sessions.set(session, peer);
     session.once('close', () => this.sessions.delete(session));
   }
@@ -375,6 +409,7 @@ export class PeerServer {
       });
     }
     if (route.to === 'bundle') return route.put ? void this.takeBundle(stream, peer, route.id) : this.giveBundle(stream, peer, route.id);
+    if (route.to === 'file') return void (route.put ? this.takeFile(stream, peer, route.sha256, route.backup === true) : this.giveFile(stream, peer, route.sha256, route.backup === true));
     if (route.to === 'upload') return void this.takeUpload(stream, peer, route.id, route.length);
     if (route.to === 'switch') return void this.answerSwitch(stream, peer, route.method, route.path);
     if (route.to === 'led') return void this.takeLed(stream, peer, route.id);
@@ -408,6 +443,8 @@ export class PeerServer {
     stream.respond({ ':status': answer.status, 'content-type': 'application/json' });
     this.count(peer, Buffer.byteLength(said));
     stream.end(said);
+    /* Whatever the peer still sends is not read, nor held a whole window long. */
+    cutOnceAnswered(stream);
   }
 
   /* A bundle goes to a machine picked to hold it, with its length said first. A peer that leaves ends the reading. */
@@ -437,6 +474,32 @@ export class PeerServer {
     cutOnceAnswered(stream);
   }
 
+  /* A sealed file goes to a machine that holds the company's files, as a bundle does. */
+  private async giveFile(stream: ServerHttp2Stream, peer: Peer, sha256: string, backup: boolean): Promise<void> {
+    const found = (await this.opts.files?.get(peer, sha256, backup).catch(() => null)) ?? { status: 404 as const };
+    if (stream.destroyed) return;
+    if (found.status !== 200) return answerEmpty(stream, found.status);
+    const file = found.stream();
+    file.on('error', () => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR));
+    stream.once('close', () => file.destroy());
+    stream.respond({ ':status': 200, 'content-type': 'application/octet-stream', 'content-length': found.length });
+    file.on('data', (chunk: Buffer) => this.count(peer, chunk.length));
+    file.pipe(stream);
+  }
+
+  /* A file this machine asked for comes back from one that holds it, taken as a bundle that comes back is. */
+  private async takeFile(stream: ServerHttp2Stream, peer: Peer, sha256: string, backup: boolean): Promise<void> {
+    const body = new PassThrough();
+    body.on('error', ignore);
+    stream.pipe(body);
+    stream.once('close', () => body.destroy());
+    const status = this.opts.files ? await this.opts.files.put(peer, sha256, body, backup).catch(() => 400) : 404;
+    stream.unpipe(body);
+    body.destroy();
+    answerEmpty(stream, status);
+    cutOnceAnswered(stream);
+  }
+
   /* The bundle of a database that led, taken as the bundle above is; the answer is how its record went. */
   private async takeLed(stream: ServerHttp2Stream, peer: Peer, id: string): Promise<void> {
     const body = new PassThrough();
@@ -452,23 +515,28 @@ export class PeerServer {
 
   /* What a machine held when it stopped holding the company's data comes here. It is taken as the bundle above is: what
      takes it reads a copy of the stream, and a machine that is refused, or sends too much, is cut as soon as it has its
-     answer. The machine says first how long it is: a stream that a peer cut ends here as one that was sent whole does. */
+     answer. The machine says first how long it is: a stream that a peer cut ends here as one that was sent whole does.
+     One that is refused for a reason is told it. */
   private async takeUpload(stream: ServerHttp2Stream, peer: Peer, id: string, length: number | null): Promise<void> {
     const body = new PassThrough();
     body.on('error', ignore);
     stream.pipe(body);
     stream.once('close', () => body.destroy());
-    const status = this.opts.uploads ? await this.opts.uploads.put(peer, id, body, length).catch(() => 400 as const) : 404;
+    const answer: UploadAnswer | { status: 404; why?: undefined } = this.opts.uploads ? await this.opts.uploads.put(peer, id, body, length).catch((): UploadAnswer => ({ status: 400 })) : { status: 404 };
     stream.unpipe(body);
     body.destroy();
-    answerEmpty(stream, status);
+    if (answer.why) answerSaid(stream, answer.status, { why: answer.why });
+    else answerEmpty(stream, answer.status);
     cutOnceAnswered(stream);
   }
 
+  /* Whatever the peer still sends on a hello is not read: the stream is closed once the answer has left, so a peer that
+     sends on holds no window of unread bytes on this machine. */
   private sayHello(stream: ServerHttp2Stream, peer: Peer): void {
     const said = JSON.stringify({ ...this.opts.hello(peer), seen: peer.address });
     stream.respond({ ':status': 200, 'content-type': 'application/json' });
     this.count(peer, Buffer.byteLength(said));
     stream.end(said);
+    cutOnceAnswered(stream);
   }
 }

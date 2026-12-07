@@ -302,6 +302,30 @@ describe("an agent's live terminal", () => {
     expect(await screen.closed).toEqual({ code: 1000, reason: 'exit' });
   });
 
+  it('logs one line for every view that closes: how, by whom and how long after the node last spoke, never what it showed', async () => {
+    const { app, url, ceo, builtin } = await live();
+    const logged = vi.spyOn(app.ctx.log, 'info');
+    const lines = () => logged.mock.calls.filter(call => (call as unknown[])[1] === 'A terminal view closed.').map(call => (call as unknown[])[0]);
+    /* The server has heard a view close once it holds no more sockets than before it, whether or not it logged a line: a
+       wait for the line itself would never end where none is written. */
+    const others = app.websocketServer.clients.size;
+    const heardClose = () => until(() => app.websocketServer.clients.size === others);
+    const exited = await watch(url, ceo);
+    const open = await next(builtin, 'term.open');
+    builtin.send({ type: 'term.data', termId: open.termId, data: 'secret words of the program' });
+    await until(() => exited.frames.some(frame => frame.type === 'data'));
+    builtin.send({ type: 'term.exit', termId: open.termId });
+    await exited.closed;
+    await heardClose();
+    expect(lines()).toEqual([{ agent: expect.any(String), code: 1000, reason: 'exit', by: 'node', secondsSinceNodeFrame: expect.any(Number) }]);
+    const left = await watch(url, ceo);
+    await next(builtin, 'term.open');
+    left.ws.close(4000, 'x'.repeat(100));
+    await heardClose();
+    expect(lines()[1]).toEqual({ agent: expect.any(String), code: 4000, reason: 'x'.repeat(64), by: 'browser_or_network', secondsSinceNodeFrame: null });
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('secret words');
+  });
+
   it('ends the views of a node that went away', async () => {
     const { url, ceo, builtin } = await live();
     const screen = await watch(url, ceo);
@@ -494,7 +518,7 @@ describe('a turn a person typed into the terminal', () => {
     const message = (await events(app, ceo)).find((e: { kind: string; jobId: string | null }) => e.kind === 'message' && e.jobId === opened.jobId);
     expect(message).toMatchObject({
       jobId: opened.jobId, data: { text: 'what do we sell' }, person: { name: 'Ivan' },
-      message: { direction: 'in', from: { kind: 'person', name: 'Ivan', role: { en: 'CEO', ru: 'CEO' } }, to: { kind: 'agent', id: orchestratorId } },
+      message: { direction: 'in', from: { kind: 'person', name: 'Ivan', role: { en: 'CEO' } }, to: { kind: 'agent', id: orchestratorId } },
     });
     /* The CEO typed it, so the tools only the CEO may ask for work in it. */
     expect((await app.ctx.db.select({ answersCeo: jobs.answersCeo, prompt: jobs.prompt }).from(jobs).where(eq(jobs.id, opened.jobId!)))[0]).toEqual({ answersCeo: true, prompt: 'what do we sell' });

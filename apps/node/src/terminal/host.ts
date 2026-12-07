@@ -6,9 +6,11 @@ import type { ToolPrivacy, ToolPrivacyPolicy } from '@hornhoof/protocol';
 import type { OperatorDelivery, OperatorInputLine, OperatorQuestion, OperatorServerMessage } from '@hornhoof/protocol/program-operator';
 import { agyRules, COLORS_NOT_TAKEN, colorsNotTaken, pastColors, SETUP_NEEDED } from '../providers/antigravity.js';
 import { toldPlace } from '../program-folder.js';
+import { MCP_START_MS } from '../providers/mcp-start.js';
 import { claudeEvents, claudeInterrupted } from '../providers/claude.js';
 import type { ProgramRetry } from '@hornhoof/protocol/map';
 import { contentText, isRecord } from '../providers/events.js';
+import { stripEscapes } from '../providers/process.js';
 import { agentFs, ownFs, type AgentFs } from '../agent-fs.js';
 import { asAgent, type JobUser } from '../isolation.js';
 import { kimiContextSize } from '../providers/kimi.js';
@@ -18,12 +20,12 @@ import { TurnTally } from '../turn-tokens.js';
 import { plainOutput, signalName, type ProgramOutput } from '../program-exit.js';
 import { redact } from '../redact.js';
 import { Bridge, type AgentUrls, type OpensCheck, type Outside } from './bridge.js';
-import { atEmptyPrompt, inputOf, withoutDim } from './input.js';
+import { agyBanner, atEmptyPrompt, inputOf, withoutDim } from './input.js';
 import { eraseKeys, flat, holdsFoldedPaste, isOwnLeft, leftRef, LeftInputs, type OwnLeft } from './left-input.js';
 import { ViewSessions } from './views.js';
 import { SessionPrivacy } from './privacy.js';
 import { procOwner, type OwnerFactory, type Ownership, type Panes } from './peer.js';
-import { ProgramWatch, READY, REPORT_MS, completionText, programState, type Pending } from './program-state.js';
+import { ProgramWatch, READY, REPORT_MS, completionText, idleScreen, programState, type Pending } from './program-state.js';
 import type { LaunchSpec, TermProgram } from './programs.js';
 import { agyTranscript, prepareAgy } from '../providers/antigravity-terminal.js';
 import { acceptClaudeDialogs, claudeToolsFile, claudeTranscript, writeClaudeTools } from '../providers/claude-terminal.js';
@@ -212,6 +214,12 @@ type Agent = {
   tally: TurnTally;
   /* The final planner response has no tools; earlier text is not the answer a stop waits for. */
   agyAnswered: boolean;
+  /* Screen shown when the current Antigravity invocation began, and consecutive completed idle looks since. */
+  agyStartScreen: string | null;
+  agyIdlePolls: number;
+  agyBanner?: { text: string; at: number; presses: number };
+  /* Cards whose words stayed after their Escapes: a reply printed them, and they are the conversation's, not banners. */
+  agyProse?: Set<string>;
   /* Diagnostics visible before this invocation cannot classify its failure. */
   agyCursor: RecordingCursor | null;
   /* agy refused its sign-in token (401), the program starts anew with the saved sign-in, and no turn has ended since: a second
@@ -314,6 +322,10 @@ const LOOK_MS = 5000;
 const SLASH_MS = 500;
 /* How long a program that just showed its prompt takes before it reads what is typed. */
 const PROMPT_SETTLE_MS = 500;
+/* How long a startup banner that got an Escape gets to close before another Escape goes to it. */
+const BANNER_WAIT_MS = 1000;
+/* The Escapes one card's words get. Words a reply printed in a card's shape stay whatever is pressed, and no more go. */
+const BANNER_PRESSES = 3;
 /* What the options leave out: how long the host waits for what, and the terminal's size. */
 const DEFAULTS = { readyMs: 120_000, pollMs: 500, openMs: 8000, toolsMs: 15_000, enterWaitMs: 4000, typingQuietMs: 15_000, keptWaitMs: 10_000, wordsQuietMs: 15_000, reportMs: REPORT_MS, cols: 160, rows: 48 };
 /* The options given, without those set to nothing. */
@@ -325,6 +337,13 @@ type Look = { at: number; call: Pending | null; retry?: ProgramRetry | null };
 type ObservedProgram = { watch: ProgramWatch; look: Look };
 /* A program may change how a prompt's lines and spaces look, not its words. */
 /* The prompt Hornhoof typed, whole or the part of it a program got. */
+/* What a report says of whether a turn's words went in (#2300): the job of the turn whose words the program took; none while
+   the turn waiting is one the node has not opened, so calling it off stops nothing the program does; nothing else, as
+   calling off a turn the node opened presses Escape into the program, which may answer a person's words meanwhile. */
+const tookTurn = (a: Pick<Agent, 'took' | 'turn'>, waiting?: string | null): string | null | undefined => {
+  if (a.took && a.turn?.jobId) return a.turn.jobId;
+  return waiting && a.turn?.jobId !== waiting ? null : undefined;
+};
 const typedPrompt = (prompt: string, typed: string) => flat(typed).includes(flat(prompt)) || flat(prompt).includes(flat(typed));
 const heardWords = (receipt: WordReceipt) => receipt.state === 'queued' || receipt.state === 'taken';
 
@@ -344,7 +363,7 @@ async function launchHash({ program, bin, input, version = noVersion }: TermJob,
 function startedState({ program, home, input }: TermJob, spec: LaunchSpec): Partial<Agent> {
   const namesLater = (program.kind === 'kimi' || program.kind === 'antigravity') && !input.sessionId;
   return {
-    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), started: deferred<void>(), fresh: false,
+    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), started: deferred<void>(), fresh: false, busy: false, agyBanner: undefined, agyProse: undefined,
     oldLogs: program.kind === 'codex' && !spec.sessionId ? rolloutFiles(home) : null,
     keep: namesLater ? (input.context ?? null) : null,
     contextSize: program.kind === 'kimi' ? kimiWindow(home, input.model) : null,
@@ -370,12 +389,25 @@ async function keptContext(fs: AgentFs, workDir: string, sessionId: string): Pro
 const lasting = (env: Record<string, string> = {}) => Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('HH_ATTACH_')));
 /* A Hornhoof turn into Antigravity needs agy to have listed Hornhoof's tools before its prompt goes in. */
 const needsTools = ({ program, input }: TermJob): boolean => program.kind === 'antigravity' && Boolean(input.tools && input.prompt);
-/* agy waits at its prompt with nothing typed, on the screen as it is now rather than in the lines above it. */
-const agyWaits = (screen: string): boolean => READY.antigravity(screen) && atEmptyPrompt('antigravity', screen);
+/* A startup card above agy's input, unless it is words that stayed after their Escapes: those are the conversation's. */
+const agyBannerOf = (a: Agent, screen: string): string | null => {
+  const banner = agyBanner(screen);
+  return banner && a.agyProse?.has(banner) ? null : banner;
+};
+/* agy waits at its prompt with nothing typed and no card over it, on the screen as it is now rather than in the lines above it. */
+const agyWaits = (a: Agent, screen: string): boolean => READY.antigravity(screen) && inputOf('antigravity', screen) === '' && !agyBannerOf(a, screen);
 /* agy waits at its prompt, which may still hold words. */
 const agyAtPrompt = (screen: string): boolean => READY.antigravity(screen) && inputOf('antigravity', screen) !== null;
-/* agy shows /mcp typed on its input line, and nothing after it but dim suggestions, wherever it lists its commands. */
-const mcpTyped = (screen: string): boolean => /^[ \t]*>[ \t]?\/mcp[ \t]*$/m.test(withoutDim(screen));
+/* agy shows /mcp typed on its input line, and nothing after it but dim or muted suggestions, wherever it lists its commands. */
+const mcpTyped = (screen: string): boolean => inputOf('antigravity', screen) === '/mcp' || /^[ \t]*>[ \t]?\/mcp[ \t]*$/m.test(withoutDim(screen));
+/* agy's MCP panel is open and still connecting or initializing a server in its active view. */
+function mcpPanelSlice(screen: string): string {
+  const plain = stripEscapes(screen).trimEnd();
+  const header = [...plain.matchAll(/^.*\bManage MCP servers\b.*$/gim)].at(-1) ?? [...plain.matchAll(/^.*\bmcp\b.*$/gim)].at(-1);
+  return header ? plain.slice(header.index!) : plain.split('\n').slice(-12).join('\n');
+}
+const mcpInitializing = (screen: string): boolean => !READY.antigravity(screen) && /\b(?:initializing|connecting)\b/i.test(mcpPanelSlice(screen));
+const mcpStartLimit = (timeoutMs: number): number => (timeoutMs > 0 ? Math.min(MCP_START_MS, timeoutMs) : MCP_START_MS);
 /* What the node waits for agy to do with its MCP panel, in order: wait at its empty prompt, show the command typed, list
    Hornhoof's tools in the panel, wait at its empty prompt again once the panel closes. A turn says where agy stopped. */
 type PanelStep = 'waits' | 'typed' | 'listed' | 'back';
@@ -385,9 +417,19 @@ const PANEL_STOPPED: Record<PanelStep, (seconds: number) => Failure> = {
   listed: seconds => failure('tools', `Antigravity CLI did not list Hornhoof's tools within ${seconds} s of opening its MCP panel.`),
   back: seconds => failure('unknown', `Antigravity CLI did not show its empty prompt again within ${seconds} s of closing its MCP panel.`, true),
 };
+const watchAbort = (signal: AbortSignal, resolve: (v: false) => void): (() => void) => {
+  const onAbort = () => resolve(false);
+  signal.addEventListener('abort', onAbort, { once: true });
+  return () => signal.removeEventListener('abort', onAbort);
+};
 /* Resolves false once the turn is stopped, and never for a turn nobody can stop. */
-const stopped = (signal?: AbortSignal): Promise<false> =>
-  new Promise(resolve => (signal?.aborted ? resolve(false) : signal?.addEventListener('abort', () => resolve(false), { once: true })));
+const stopped = (signal?: AbortSignal): { promise: Promise<false>; release(): void } => {
+  if (!signal) return { promise: new Promise<false>(() => {}), release: () => {} };
+  if (signal.aborted) return { promise: Promise.resolve(false as const), release: () => {} };
+  let release = () => {};
+  const promise = new Promise<false>(resolve => { release = watchAbort(signal, resolve); });
+  return { promise, release };
+};
 
 /* Runs agents in their tmux sessions on this node and shows those sessions to the people watching. */
 export class TerminalHost {
@@ -502,6 +544,7 @@ export class TerminalHost {
     this.drain(a);
     const turn = a.turn, instance = a.instance;
     const screen = await this.opts.tmux.screen(a.name, 0, true);
+    this.releaseUnboundAgy(a, screen);
     const input = inputOf(a.program.kind, screen);
     const completion = await this.screenCompleted(a, screen);
     if (a.turn !== turn || a.instance !== instance) return null;
@@ -644,7 +687,7 @@ export class TerminalHost {
   private agent(key: string): Agent {
     let a = this.agents.get(key);
     if (!a) {
-      a = { key, name: `a-${key}`, program: null, signedOut: null, home: '', workDir: '', contextDir: '', hash: null, sessionId: null, cleared: new Set(), left: new Set(), blank: null, tail: null, draining: false, oldLogs: null, startedAt: 0, started: null, ended: null, turn: null, busy: false, limits: null, contextUsed: null, contextSize: null, up: false, watch: null, saying: Promise.resolve(), waitingWords: [], enqueuedWords: [], unheardTimers: new Map(), dequeued: false, queue: Promise.resolve(), unopened: [], stopped: false, failure: null, lastText: null, stepSaid: false, settling: null, fresh: false, starting: null, keep: null, agyRead: null, tally: new TurnTally(), agyAnswered: false, agyCursor: null, completionStart: null, interruptions: 0, calls: new Map(), closedCalls: new Set(), question: null, ends: new TurnEnds(), signAt: 0, retry: null, apiError: null, restarting: false, launch: null, programTurnId: undefined, instance: null, queuedTurns: 0, sinceRun: new Set(), leaving: null, tryingToLeave: false, asleep: false, tryingToSleep: false };
+      a = { key, name: `a-${key}`, program: null, signedOut: null, home: '', workDir: '', contextDir: '', hash: null, sessionId: null, cleared: new Set(), left: new Set(), blank: null, tail: null, draining: false, oldLogs: null, startedAt: 0, started: null, ended: null, turn: null, busy: false, limits: null, contextUsed: null, contextSize: null, up: false, watch: null, saying: Promise.resolve(), waitingWords: [], enqueuedWords: [], unheardTimers: new Map(), dequeued: false, queue: Promise.resolve(), unopened: [], stopped: false, failure: null, lastText: null, stepSaid: false, settling: null, fresh: false, starting: null, keep: null, agyRead: null, tally: new TurnTally(), agyAnswered: false, agyStartScreen: null, agyIdlePolls: 0, agyCursor: null, completionStart: null, interruptions: 0, calls: new Map(), closedCalls: new Set(), question: null, ends: new TurnEnds(), signAt: 0, retry: null, apiError: null, restarting: false, launch: null, programTurnId: undefined, instance: null, queuedTurns: 0, sinceRun: new Set(), leaving: null, tryingToLeave: false, asleep: false, tryingToSleep: false };
       this.agents.set(key, a);
     }
     return a;
@@ -777,6 +820,7 @@ export class TerminalHost {
     if (starting && a.starting === starting) a.starting = null;
     if (a.turn === turn) {
       this.bridge.setToken(job.key, null);
+      this.clearTurnCalls(a);
       a.turn = null;
       a.ended = null;
     }
@@ -816,10 +860,28 @@ export class TerminalHost {
   private async runRequested(a: Agent, job: TermJob, turn: Turn, tools: Promise<unknown> | null, goesOn: boolean, ended: Deferred<string>): Promise<RunResult> {
     /* Nothing to type: the turn only starts the program for the person who opened its window. */
     if (!job.input.prompt) return this.started(a, turn, tools, goesOn ? null : job.input.sessionId === null);
-    const missing = await this.toolsMissing(a, job);
+    const missing = job.program.kind === 'claude' && job.input.tools ? await this.claudeTools(a, job) : await this.toolsMissing(a, job);
     if (missing) return missing;
     if (job.program.kind === 'kimi') a.completionStart = this.opts.tmux.programCursor(a.name).catch(() => null);
     return (await this.typePrompt(a, job, job.input.prompt)) ?? this.turnEnd(a, job, ended, turn);
+  }
+
+  /* Telegram and the web deliver through the same terminal. Keep the original prompt until this
+     Claude session has its tools, so a short answer cannot acknowledge work it could not attempt. */
+  private async claudeTools(a: Agent, job: TermJob): Promise<RunResult | null> {
+    const until = Date.now() + Math.min(MCP_START_MS, job.input.timeoutMs);
+    while (!this.bridge.listedSince(job.key, a.startedAt)) {
+      if (job.input.signal?.aborted) return this.failedTurn(a, job, 'cancelled');
+      if (this.bridge.toolsRefusedSince(job.key, a.startedAt)) return this.withoutTools(a, job);
+      if (!(await this.opts.tmux.alive(a.name))) return this.failedStart(a, job);
+      if (Date.now() >= until) {
+        a.hash = null;
+        a.failure = failure('tools', "Claude did not connect to Hornhoof's tools in time. The assignment was not sent.");
+        return this.failedTurn(a, job, 'agent_failed');
+      }
+      await sleep(this.pollMs);
+    }
+    return null;
   }
 
   /* agy 1.4.12 connects to the MCP servers of its folder only once it takes its first input or opens its /mcp panel, and
@@ -830,7 +892,7 @@ export class TerminalHost {
   private async toolsMissing(a: Agent, job: TermJob): Promise<RunResult | null> {
     if (!needsTools(job) || this.bridge.listedSince(job.key, a.startedAt)) return null;
     await this.freeInput(a, job);
-    const failed = await this.agyTools(a, job.key, job.input.signal);
+    const failed = await this.agyTools(a, job);
     if (job.input.signal?.aborted) return await this.failedTurn(a, job, 'cancelled');
     if (!failed) return null;
     a.failure = failed;
@@ -840,38 +902,66 @@ export class TerminalHost {
   /* Gets agy Hornhoof's tools through its MCP panel: what went wrong, or null. One that did not end with the tools listed
      and agy at its empty prompt starts anew for the next turn, as a panel still up or a person's words in its input
      would take the next prompt. A turn stopped meanwhile goes no further. */
-  private async agyTools(a: Agent, key: string, signal?: AbortSignal): Promise<Failure | null> {
+  private async agyTools(a: Agent, { key, input: { signal, timeoutMs } }: TermJob): Promise<Failure | null> {
     if (signal?.aborted) return null;
-    const missed = await this.mcpPanel(a, key, signal);
+    const startMs = mcpStartLimit(timeoutMs);
+    const listMs = Math.min(this.toolsMs, startMs);
+    const missed = await this.mcpPanel(a, key, listMs, startMs, signal);
     /* Words still in its input stay for the next turn to keep: a program started anew would lose them. */
-    if (missed && !(missed === 'waits' && (await this.readInput(a)))) a.hash = null;
+    if (missed && !(missed.step === 'waits' && (await this.readInput(a)))) a.hash = null;
     if (!(await this.opts.tmux.alive(a.name))) return failure('crash', "The program exited before it took Hornhoof's prompt.");
-    return missed ? PANEL_STOPPED[missed](Math.round(this.toolsMs / 1000)) : null;
+    return missed ? PANEL_STOPPED[missed.step](missed.seconds) : null;
   }
 
   /* Opens agy's MCP panel, which calls no model, from its empty prompt, waits for agy to list Hornhoof's tools there,
      closes the panel with Escape and waits for agy's empty prompt. The step agy did not get to, or null. Nothing goes into
      words a person left in its input. */
-  private async mcpPanel(a: Agent, key: string, signal?: AbortSignal): Promise<PanelStep | null> {
-    if (!agyWaits(await this.opts.tmux.screen(a.name, 0, true))) return 'waits';
+  private async mcpPanel(a: Agent, key: string, listMs: number, startMs: number, signal?: AbortSignal): Promise<{ step: PanelStep; seconds: number } | null> {
+    const uiSeconds = Math.round(this.toolsMs / 1000);
+    await this.dismissAgyBanners(a, signal);
+    if (!agyWaits(a, await this.opts.tmux.screen(a.name, 0, true))) return { step: 'waits', seconds: uiSeconds };
     /* A program gone meanwhile takes no keys; the turn says it is gone. */
     const press = (...keys: string[]) => this.opts.tmux.keys(a.name, ...keys).catch(() => {});
     await press('-l', '/mcp');
-    const missed = await this.panelListed(a, key, press, signal);
+    const missed = await this.panelListed(a, key, listMs, startMs, press, signal);
     await press('Escape');
     if (missed) return missed;
-    return (await this.agyShows(a, agyWaits, signal, PROMPT_SETTLE_MS)) ? null : 'back';
+    return (await this.agyShows(a, screen => agyWaits(a, screen), signal, PROMPT_SETTLE_MS)) ? null : { step: 'back', seconds: uiSeconds };
   }
 
   /* Runs the /mcp typed once agy shows it, as an Enter before then could run another command of its list or send the words
      to the model, and waits for agy to list Hornhoof's tools: the step agy did not get to, or null. A turn stopped
      meanwhile presses no Enter. */
-  private async panelListed(a: Agent, key: string, press: (...keys: string[]) => Promise<void>, signal?: AbortSignal): Promise<'typed' | 'listed' | null> {
-    if (!(await this.agyShows(a, mcpTyped, signal))) return 'typed';
+  private async panelListed(a: Agent, key: string, listMs: number, startMs: number, press: (...keys: string[]) => Promise<void>, signal?: AbortSignal): Promise<{ step: 'typed' | 'listed'; seconds: number } | null> {
+    const uiSeconds = Math.round(this.toolsMs / 1000);
+    if (!(await this.agyShows(a, mcpTyped, signal))) return { step: 'typed', seconds: uiSeconds };
     await sleep(SLASH_MS);
-    if (signal?.aborted) return 'typed';
+    if (signal?.aborted) return { step: 'typed', seconds: uiSeconds };
     await press('Enter');
-    return (await Promise.race([this.bridge.listed(key, this.toolsMs, a.startedAt), stopped(signal)])) ? null : 'listed';
+    const waited = await this.waitPanelListed(a, key, listMs, startMs, signal);
+    return waited === null ? null : { step: 'listed', seconds: waited };
+  }
+
+  private async waitPanelListed(a: Agent, key: string, listMs: number, startMs: number, signal?: AbortSignal): Promise<number | null> {
+    const start = Date.now();
+    let deadline = start + listMs;
+    const listed = this.bridge.listed(key, Math.max(listMs, startMs), a.startedAt);
+    const aborted = stopped(signal);
+    try {
+      for (;;) {
+        if (this.bridge.listedSince(key, a.startedAt)) return null;
+        deadline = await this.nextPanelDeadline(a, start, deadline, listMs, startMs);
+        if (signal?.aborted || Date.now() >= deadline || !(await this.opts.tmux.alive(a.name))) return Math.round((deadline - start) / 1000);
+        await Promise.race([listed, aborted.promise, sleep(this.pollMs)]);
+      }
+    } finally {
+      aborted.release();
+    }
+  }
+
+  private async nextPanelDeadline(a: Agent, start: number, deadline: number, listMs: number, startMs: number): Promise<number> {
+    if (listMs >= startMs || !mcpInitializing(await this.opts.tmux.screen(a.name, 0, true))) return deadline;
+    return Math.min(start + startMs, Math.max(deadline, Date.now() + listMs));
   }
 
   /* Whether agy's screen as it is now, with its styles, shows what is asked within toolsMs, then waits settleMs; false once
@@ -898,9 +988,10 @@ export class TerminalHost {
     const deadline = Date.now() + job.input.timeoutMs;
     const { watch, look } = this.observeProgram(a, job.input.jobId);
     for (this.drain(a); a.busy && !job.input.signal?.aborted && Date.now() < deadline; this.drain(a)) {
-      await Promise.race([this.reportProgram(a, watch, look), sleep(this.pollMs)]);
+      await Promise.race([this.reportProgram(a, watch, look, job.input.jobId), sleep(this.pollMs)]);
       await sleep(this.pollMs);
     }
+    watch.leave(Date.now());
     await a.settling;
     await a.cancelling;
   }
@@ -909,13 +1000,41 @@ export class TerminalHost {
     const { watch, look } = this.observeProgram(a, job.input.jobId);
     this.drain(a);
     while (a.busy && !job.input.signal?.aborted) {
-      if (!(await this.opts.tmux.alive(a.name))) break;
-      await this.reportProgram(a, watch, look);
+      if (!(await this.agyTurnStillBlocks(a))) break;
+      await this.reportProgram(a, watch, look, job.input.jobId);
       await sleep(this.pollMs);
       this.drain(a);
     }
+    watch.leave(Date.now());
     await a.settling;
     await a.cancelling;
+  }
+
+  /* A busy pane with no turn is let go once agy waits at an empty prompt. A card over it is no reason to wait on: no
+     Escape goes to a card while the pane is busy, so one that is the reply's own would hold the slot for ever. Delivery
+     after the release deals with it, through agyBannerUp's few Escapes. */
+  private agyUnboundReady(a: Agent, screen: string): boolean {
+    if (a.program?.kind !== 'antigravity' || a.turn || a.settling) return false;
+    return !a.unopened.length && READY.antigravity(screen) && inputOf('antigravity', screen) === '';
+  }
+
+  private releaseUnboundAgy(a: Agent, screen: string): boolean {
+    if (!this.agyUnboundReady(a, screen)) {
+      if (!a.turn) a.agyIdlePolls = 0;
+      return false;
+    }
+    if (++a.agyIdlePolls < 2) return false;
+    this.clearTurnCalls(a);
+    a.busy = false;
+    return true;
+  }
+
+  private async agyTurnStillBlocks(a: Agent): Promise<boolean> {
+    if (!(await this.opts.tmux.alive(a.name))) {
+      a.busy = false;
+      return false;
+    }
+    return !this.releaseUnboundAgy(a, await this.opts.tmux.screen(a.name, 0, true));
   }
 
   /* What the agent is told before its turn. The conversation from before reaches a program that starts now; it is not part
@@ -1148,9 +1267,13 @@ export class TerminalHost {
     for (;;) {
       const failed = await this.agyDeliveryStopped(a, job);
       if (failed) return failed;
-      if (this.agyReceiptTaken(a) || agyAtPrompt(await this.opts.tmux.screen(a.name, 0, true))) return null;
+      if (this.agyReceiptTaken(a) || (await this.agyInputReady(a))) return null;
       await sleep(this.pollMs);
     }
+  }
+
+  private async agyInputReady(a: Agent): Promise<boolean> {
+    return !(await this.agyBannerUp(a)) && agyAtPrompt(await this.opts.tmux.screen(a.name, 0, true));
   }
 
   private async pasteAgyPrompt(a: Agent, job: TermJob, prompt: string): Promise<RunResult | null> {
@@ -1171,7 +1294,8 @@ export class TerminalHost {
     this.drain(a);
     if (job.input.signal?.aborted) return false;
     if (this.operator?.inheritSource(a.key, job.operatorSourceDelivery) || this.agyReceiptTaken(a)) return true;
-    return agyAtPrompt(screen) && (await this.inputCleared(a, job, inputOf('antigravity', screen)!)) && this.submitAgyAssignment(a, job, prompt);
+    if (!(agyAtPrompt(screen) && (await this.inputCleared(a, job, inputOf('antigravity', screen)!)))) return false;
+    return !agyBannerOf(a, screen) && this.submitAgyAssignment(a, job, prompt);
   }
 
   private async submitAgyAssignment(a: Agent, job: TermJob, prompt: string): Promise<boolean> {
@@ -1546,6 +1670,7 @@ export class TerminalHost {
     this.intentional(a, 'cancelled');
     if (!a.turn?.calledOff) await this.inputLane(a, () => this.opts.tmux.keys(a.name, 'Escape'));
     await Promise.race([ended.promise, sleep(STOP_WAIT_MS)]);
+    this.clearTurnCalls(a);
     a.busy = false;
     return await this.failedTurn(a, job, 'cancelled');
   }
@@ -1560,8 +1685,9 @@ export class TerminalHost {
     return await this.failedTurn(a, job, job.signedOut.test(await this.shownNow(a)) ? 'not_logged_in' : 'agent_failed', screen);
   }
 
-  /* Reports the program's own state when its call changes or a report is due, else every lookMs. The screen is diagnostic. */
-  private async reportProgram(a: Agent, watch: ProgramWatch, look: Look): Promise<void> {
+  /* Reports the program's own state when its call changes or a report is due, else every lookMs. The screen is diagnostic.
+     waiting: the job of the turn that waits for the program, while it does. */
+  private async reportProgram(a: Agent, watch: ProgramWatch, look: Look, waiting?: string | null): Promise<void> {
     const turn = a.turn;
     const now = Date.now();
     const call = this.pendingCall(a);
@@ -1570,9 +1696,44 @@ export class TerminalHost {
     /* A session gone since the last look shows no screen; whoever waits on this turn hears it is gone. */
     const screen = await this.opts.tmux.screen(a.name, 0, true).catch(() => null);
     if (screen === null || a.turn !== turn) return;
-    watch.look(now, screen, call, this.programRunning(a), a.signAt, a.retry);
+    this.observeAgyIdle(a, screen);
+    look.call = this.pendingCall(a);
+    watch.look(now, screen, look.call, this.programRunning(a), a.signAt, a.retry, tookTurn(a, waiting));
     if (this.atInterruption(a, screen)) this.interrupted(a);
     this.agyFailed(a);
+  }
+
+  private clearTurnCalls(a: Agent): void {
+    for (const id of a.calls.keys()) a.closedCalls.add(id);
+    a.calls.clear();
+    a.agyIdlePolls = 0;
+    a.retry = null;
+    this.clearQuestion(a);
+    a.question = null;
+  }
+
+  private clearIdleTurnCalls(a: Agent): void {
+    if (!a.busy) this.clearTurnCalls(a);
+  }
+
+  private agyTurnCalm(a: Agent): boolean {
+    if (a.program?.kind !== 'antigravity' || !this.stoppable(a)) return false;
+    return a.typing == null && !a.settling && !this.overIn(a);
+  }
+
+  private agyCompletedAtIdle(a: Agent, screen: string): boolean {
+    if (!this.agyTurnCalm(a) || !idleScreen('antigravity', screen)) return false;
+    return screen !== a.agyStartScreen || a.agyAnswered;
+  }
+
+  private observeAgyIdle(a: Agent, screen: string): void {
+    if (!this.agyCompletedAtIdle(a, screen)) {
+      if (a.turn) a.agyIdlePolls = 0;
+      return;
+    }
+    if (++a.agyIdlePolls < 2) return;
+    this.clearTurnCalls(a);
+    this.agyStopped(a);
   }
 
   /* agy's turn is under way from when its prompt is on the way, whether agy still works on other words or is about to take it:
@@ -1788,6 +1949,8 @@ export class TerminalHost {
     a.programTurnId = undefined;
     a.calls.clear();
     a.closedCalls.clear();
+    a.agyStartScreen = null;
+    a.agyIdlePolls = 0;
     a.question = null;
     a.retry = null;
     a.failure = a.apiError = null;
@@ -1841,9 +2004,7 @@ export class TerminalHost {
   private notBusyAfter(a: Agent, end: TurnEnd): void {
     if (a.pressed) a.pressed.until ??= Date.now() + UNHEARD_MS;
     a.busy = false;
-    a.retry = null;
-    a.calls.clear();
-    a.question = null;
+    this.clearTurnCalls(a);
     a.stopped = end.status === 'stopped';
     a.failure = end.failure ?? null;
   }
@@ -1950,13 +2111,68 @@ export class TerminalHost {
   private async promptShows(a: Agent, job: TermJob, kind: keyof typeof READY, colors: { at: number }): Promise<boolean | null> {
     const screen = await this.shownNow(a);
     if (kimiSignedOut(job, kind, screen)) return false;
-    if (READY[kind](screen) || (await this.codexWaits(a, kind))) {
+    if (await this.promptReady(a, kind, screen)) {
       await sleep(PROMPT_SETTLE_MS);
       return true;
     }
     if (kind === 'antigravity' && (await this.agyFirstRun(a, colors))) return false;
     await sleep(this.pollMs);
     return null;
+  }
+
+  private async promptReady(a: Agent, kind: keyof typeof READY, screen: string): Promise<boolean> {
+    if (kind === 'antigravity') return READY.antigravity(screen) && !(await this.agyBannerUp(a));
+    return READY[kind](screen) || (await this.codexWaits(a, kind));
+  }
+
+  private bannerEnd(a: Agent, start: number): number {
+    return Math.min(start + this.readyMs, Math.max(start + this.toolsMs, (a.typedAt ?? -Infinity) + this.typingQuietMs + this.toolsMs));
+  }
+
+  private async dismissAgyBanners(a: Agent, signal?: AbortSignal): Promise<void> {
+    for (const start = Date.now(); !signal?.aborted && Date.now() < this.bannerEnd(a, start) && (await this.opts.tmux.alive(a.name)); await sleep(this.pollMs)) {
+      if (!(await this.agyBannerUp(a))) return;
+    }
+  }
+
+  private async agyBannerUp(a: Agent): Promise<boolean> {
+    if (this.bannerBusy(a)) return false;
+    return this.inputLane(a, async () => {
+      const screen = await this.opts.tmux.screen(a.name, 0, true);
+      const banner = READY.antigravity(screen) && inputOf('antigravity', screen) === '' ? agyBannerOf(a, screen) : null;
+      if (!banner) {
+        a.agyBanner = undefined;
+        return false;
+      }
+      return this.nextBannerStep(a, banner);
+    });
+  }
+
+  private nextBannerStep(a: Agent, banner: string): Promise<boolean> | boolean {
+    if (this.bannerBusy(a)) return false;
+    /* Someone may be typing, or may have started while the screen was read: wait without pressing Escape. */
+    return this.stillTyping(a) ? true : this.pressBannerEscape(a, banner);
+  }
+
+  /* No Escape goes to a card while a turn runs, other than one the program starts anew for. */
+  private bannerBusy(a: Agent): boolean {
+    return a.busy && !a.restarting;
+  }
+
+  /* Whether the card still waits for its Escape. One whose words stayed after BANNER_PRESSES of them is the reply's own
+     text: it gets no more, and nothing waits for it to go. */
+  private async pressBannerEscape(a: Agent, text: string): Promise<boolean> {
+    const now = Date.now();
+    const last = a.agyBanner?.text === text ? a.agyBanner : undefined;
+    if (last && now - last.at < BANNER_WAIT_MS) return true;
+    if (last && last.presses >= BANNER_PRESSES) {
+      a.agyBanner = undefined;
+      (a.agyProse ??= new Set()).add(text);
+      return false;
+    }
+    a.agyBanner = { text, at: now, presses: (last?.presses ?? 0) + 1 };
+    await this.opts.tmux.keys(a.name, 'Escape').catch(() => {});
+    return true;
   }
 
   /* A long session takes Codex's banner off the top of its screen: its empty prompt still shows, and only the styles tell that
@@ -2608,6 +2824,7 @@ export class TerminalHost {
     if (session) this.follow(a, session);
     if (data.invocationNum !== 0) {
       a.agyAnswered = false;
+      a.agyIdlePolls = 0;
       a.busy = true;
       return;
     }
@@ -2634,9 +2851,12 @@ export class TerminalHost {
     await a.settling;
     if (a.program?.kind === 'antigravity') {
       a.agyAnswered = false;
+      a.agyIdlePolls = 0;
       /* Invocation 0 waits here before agy dispatches the message, including during a recorder append or trim. */
       a.agyCursor = await this.opts.tmux.programCursor(a.name);
-      a.interruptions = interruptionCount(await this.opts.tmux.screen(a.name, 0, true));
+      const screen = await this.opts.tmux.screen(a.name, 0, true);
+      a.agyStartScreen = screen;
+      a.interruptions = interruptionCount(screen);
     }
     a.busy = true;
     /* A message queued in the program starts its own turn after the previous one ends. */
@@ -2773,6 +2993,7 @@ export class TerminalHost {
   private notOpened(a: Agent, turn: Turn): void {
     if (a.turn !== turn) return;
     this.endWords(a, turn);
+    this.clearIdleTurnCalls(a);
     a.turn = null;
   }
 
@@ -3010,6 +3231,8 @@ export class TerminalHost {
     if (job.program.kind === 'claude') await writeClaudeTools(job.input.workDir, this.bridge.agent(job.key).mcpUrl, this.fs);
     a.started = deferred();
     a.instance = randomUUID();
+    a.agyBanner = undefined;
+    a.agyProse = undefined;
     a.oldLogs = null;
     a.tail = this.tailFor(a);
     const scratch = this.opts.tmux.scratch();
@@ -3067,9 +3290,8 @@ export class TerminalHost {
 
   async restart(key: string, jobId: string, note: string): Promise<{ ok: boolean; reason: string | null }> {
     const a = this.agents.get(key);
-    if (a && !a.restarting) this.drain(a);
-    const reason = restartRefusal(restartEvidence(a), jobId, Date.now());
-    if (reason) return { ok: false, reason };
+    const early = await this.beforeRestart(a, jobId);
+    if (early) return early;
     if (!canRestart(a)) return { ok: false, reason: 'The program launch is not available.' };
     try {
       return await this.restartProgram(a, a.launch, a.turn, jobId, note);
@@ -3078,6 +3300,42 @@ export class TerminalHost {
     } finally {
       a.restarting = false;
     }
+  }
+
+  private drainBeforeRestart(a: Agent | undefined): void {
+    if (a && !a.restarting) this.drain(a);
+  }
+
+  private async beforeRestart(a: Agent | undefined, jobId: string): Promise<{ ok: boolean; reason: string | null } | null> {
+    this.drainBeforeRestart(a);
+    const unbound = a ? await this.restartUnbound(a, jobId) : null;
+    if (unbound) return unbound;
+    const reason = restartRefusal(restartEvidence(a), jobId, Date.now());
+    return reason ? { ok: false, reason } : null;
+  }
+
+  private waitingBehindUnbound(a: Agent, jobId: string): boolean {
+    return !a.turn && a.sinceRun.has(jobId) && a.queuedTurns > 0;
+  }
+
+  private async unboundInputRefusal(a: Agent, jobId: string): Promise<string | null> {
+    if (a.question) return 'The program is asking a person.';
+    if (!a.launch) return null;
+    const ok = await this.inputMayGo(a, { ...a.launch.job, input: { ...a.launch.job.input, jobId } });
+    return ok ? null : "The program's input holds words Hornhoof could not keep.";
+  }
+
+  private async restartUnbound(a: Agent, jobId: string): Promise<{ ok: boolean; reason: string | null } | null> {
+    if (!this.waitingBehindUnbound(a, jobId)) return null;
+    const refusal = await this.unboundInputRefusal(a, jobId);
+    if (refusal) return { ok: false, reason: refusal };
+    this.intentional(a, 'restart');
+    this.clearTurnCalls(a);
+    a.hash = null;
+    a.busy = false;
+    await this.opts.tmux.stop(a.name).catch(() => {});
+    this.log(`Agent ${a.key} (${a.program?.kind}): cleared unbound program state for job ${jobId}.`);
+    return { ok: true, reason: null };
   }
 
   /* The agent moved to another plan: its program here goes once it is idle, and first if it is already. A turn sent here before it
@@ -3243,6 +3501,7 @@ export class TerminalHost {
     /* A session that is gone took its program with it; the turn ends all the same. */
     a.cancelling = this.inputLane(a, () => this.opts.tmux.keys(a.name, 'Escape')).catch(() => {});
     await a.cancelling;
+    this.clearTurnCalls(a);
     a.busy = false;
   }
 
