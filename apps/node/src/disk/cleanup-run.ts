@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, statfs, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { keepReason, processPaths, treesOf, type CloneRun, type Holder, type KeptWhy } from '../task-copies.js';
-import { filesOf, GUARDS, STORE_MIN_COPIES, type Block, type CleanupKind, type CleanupObject, type CleanupPlan, type Guard, type Planned, type Skip, type SkipReason, type StoredCopy } from './cleanup-plan.js';
+import { CLEANUP_POLICY, filesOf, GUARDS, STORE_MIN_COPIES, type Block, type CleanupKind, type CleanupObject, type CleanupPlan, type CleanupPolicy, type Guard, type Planned, type Skip, type SkipReason, type StoredCopy } from './cleanup-plan.js';
 
 /* The folder in each area where a cleaning puts an object aside before it removes it, on the same disk, so an object is
    either whole where it was or out of every path anyone uses: never half gone where it lay. */
@@ -19,8 +19,9 @@ export type CleanupArea = { name: string; root: string };
    verified restore point, the only copy of what it holds, the line of backups it is in, or what the file store knows of it. */
 export type CleanupEntry = { area: string; path: string; kind: CleanupKind; owner: string; restorePoint?: boolean; onlyCopy?: boolean; series?: string; stored?: StoredCopy };
 /* What runs on the machine now. holders: the files processes hold open and the folders they work in, null where they
-   cannot be read; activeJobs: the folders jobs work in; unpublished: why a temporary copy holds work that is on no remote;
-   uids: the users whose files may go. */
+   cannot be read: by default as /proc shows them, which only root reads whole; activeJobs: the folders jobs work in;
+   unpublished: why a temporary copy holds work that is on no remote; uids: the users whose files may go, by default the
+   node's own user alone. */
 export type CleanupLive = {
   holders?: () => Promise<Holder[] | null>;
   activeJobs?: () => Iterable<string>;
@@ -56,6 +57,8 @@ export type CleanupResult = {
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const code = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code ?? '';
 const within = (path: string, folder: string) => path === folder || path.startsWith(folder + sep);
+/* The user the node runs as. */
+const self = () => process.geteuid?.() ?? -1;
 const idOf = (entry: Pick<CleanupEntry, 'area' | 'path'>) => `${entry.area}/${entry.path}`;
 const total = (released: Released[]) => released.reduce((sum, r) => sum + r.bytes, 0);
 
@@ -118,7 +121,10 @@ function plainPath(path: string): boolean {
 }
 
 type Place = { name: string; root: string; real: string };
-type Look = { areas: Map<string, Place>; holders: Holder[] | null; jobs: string[]; live: CleanupLive };
+/* What the parts of the node say must stay, by where it really is: a database, a restore point, the only copy, a file of
+   the store something refers to. What holds one, or lies in one, stays with it. */
+type Told = { real: string; guards: Guard[] };
+type Look = { areas: Map<string, Place>; holders: Holder[] | null; jobs: string[]; live: CleanupLive; told: Told[] };
 
 /* Where a path really is, through the deepest folder of it that is there: a job may name a folder it has not made yet. */
 async function realOf(path: string): Promise<string> {
@@ -133,15 +139,30 @@ async function realOf(path: string): Promise<string> {
 
 /* The machine as it is now: where each area really is, what processes hold and where jobs work, each job's folder both as
    it names it and as it really is, as an object's path is its real one. */
-async function lookNow(areas: CleanupArea[], live: CleanupLive): Promise<Look> {
+async function lookNow(areas: CleanupArea[], live: CleanupLive, entries: readonly CleanupEntry[] = []): Promise<Look> {
   const places = new Map<string, Place>();
   for (const area of areas) {
     const real = await realpath(area.root).catch(() => null);
     if (real) places.set(area.name, { ...area, real });
   }
-  const holders = await (live.holders ?? (() => processPaths()))().catch(() => null);
+  const holders = await heldNow(live);
   const named = [...(live.activeJobs?.() ?? [])].map(job => resolve(job));
-  return { areas: places, holders, jobs: [...new Set([...named, ...(await Promise.all(named.map(realOf)))])], live };
+  return { areas: places, holders, jobs: [...new Set([...named, ...(await Promise.all(named.map(realOf)))])], live, told: await toldOf(places, entries) };
+}
+
+/* What processes hold now; null where it cannot be told: /proc shows another user's files only to root. */
+const heldNow = (live: CleanupLive): Promise<Holder[] | null> => (live.holders ?? (self() === 0 ? () => processPaths() : async () => null))().catch(() => null);
+
+/* Where each object the parts of the node say must stay really is, of those named more than once by every name. */
+async function toldOf(places: Map<string, Place>, entries: readonly CleanupEntry[]): Promise<Told[]> {
+  const told: Told[] = [];
+  for (const entry of entries) {
+    const guards = toldGuards(entry).filter((guard): guard is Guard => guard !== null);
+    const place = guards.length ? places.get(entry.area) : undefined;
+    const real = place && plainPath(entry.path) ? await placeOf(place, entry.path) : null;
+    if (real && real !== 'gone') told.push({ real, guards });
+  }
+  return told;
 }
 
 /* Where an object really is; null when a folder on its way is a link, so the path leads elsewhere than into its area, or
@@ -152,8 +173,26 @@ async function placeOf(place: Place, path: string): Promise<string | null | 'gon
   return parent === join(place.real, dirname(path)) ? join(parent, basename(path)) : null;
 }
 
-/* Where an entry's object is: its area and real path, no_right where its path leads out of its area, or gone. */
-async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place; real: string } | 'no_right' | 'gone'> {
+/* A folder no one but the node can change: a real folder of root or of the node's user, which no group or other user may
+   write to, or only as /tmp lets them, where none may rename or remove what is not theirs. */
+const steadyFolder = (st: { uid: number; mode: number; isDirectory(): boolean }) =>
+  st.isDirectory() && [0, self()].includes(st.uid) && ((st.mode & 0o022) === 0 || (st.mode & 0o1000) !== 0);
+
+/* Whether no one but the node can change a real path to a folder, from the root of the disk down: none of its folders can
+   be renamed or put in place of another, so a path the cleaning looked at leads where it did when it moves or removes. A
+   move or a removal goes by path, as Node has no renameat, so where another user may change a folder on the way, the
+   object stays (#2373). */
+async function steady(real: string): Promise<boolean> {
+  for (let at = real; ; at = dirname(at)) {
+    const st = await lstat(at).catch(() => null);
+    if (!st || !steadyFolder(st)) return false;
+    if (dirname(at) === at) return true;
+  }
+}
+
+/* Where an entry's object is: its area and real path, and whether no one but the node can change the folders on its way;
+   no_right where its path leads out of its area, or gone. */
+async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place; real: string; steady: boolean } | 'no_right' | 'gone'> {
   const place = look.areas.get(entry.area);
   const real = place && plainPath(entry.path) ? await placeOf(place, entry.path) : null;
   if (!place || !real) return 'no_right';
@@ -162,7 +201,7 @@ async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place;
     () => true,
     (err: unknown) => code(err) !== 'ENOENT',
   );
-  return there ? { place, real } : 'gone';
+  return there ? { place, real, steady: await steady(dirname(real)) } : 'gone';
 }
 
 /* Whether an object holds another area, or lies in one nested deeper than its own or in the same folder by another path. */
@@ -207,8 +246,11 @@ function heldGuard(real: string, look: Look): Guard | null {
 /* Why a temporary copy holds work that is on no remote; where nothing can tell, it stays as unreadable. */
 const unpublishedGuard = (real: string, live: CleanupLive): Promise<Guard | null> => (live.unpublished ? live.unpublished(real) : Promise.resolve('unreadable'));
 
-/* Whether an entry of an object belongs to a user whose files may not go. */
-const foreign = (uids: Set<number>, live: CleanupLive) => Boolean(live.uids && [...uids].some(uid => !live.uids!.includes(uid)));
+/* Whether an entry of an object belongs to a user whose files may not go: any but the node's own, unless the caller names them. */
+const foreign = (uids: Set<number>, live: CleanupLive) => {
+  const allowed = live.uids ?? [self()];
+  return [...uids].some(uid => !allowed.includes(uid));
+};
 const jobIn = (real: string, look: Look) => look.jobs.some(job => within(job, real) || within(real, job));
 
 /* Why an object must stay, as the part of the node that keeps it says: a database, a verified restore point, the only
@@ -220,10 +262,16 @@ const toldGuards = (entry: CleanupEntry): (Guard | null)[] => [
   entry.stored?.referenced ? 'referenced' : null,
 ];
 
+/* What must stay that this object holds, or lies in, or is under another name. */
+const toldAround = (real: string, look: Look): Guard[] => look.told.filter(told => within(told.real, real) || within(real, told.real)).flatMap(told => told.guards);
+
 /* Why an object must stay now, as the machine is. */
-async function guardsOf(real: string, entry: CleanupEntry, own: Place, found: Walk, look: Look): Promise<Guard[]> {
+async function guardsOf(at: { real: string; place: Place; steady: boolean }, entry: CleanupEntry, found: Walk, look: Look): Promise<Guard[]> {
+  const { real, place: own } = at;
   const guards: (Guard | null)[] = [
     ...toldGuards(entry),
+    ...toldAround(real, look),
+    at.steady ? null : 'no_right',
     foreign(found.uids, look.live) ? 'no_right' : null,
     inOtherArea(real, own, look) ? 'other_area' : null,
     jobIn(real, look) ? 'active_job' : null,
@@ -251,14 +299,14 @@ async function lookAtOne(entry: CleanupEntry, look: Look): Promise<Seen | null> 
   if (at === 'no_right') return kept(entry, at);
   const found = await walk(at.real).catch(() => null);
   if (!found) return kept(entry, 'unreadable');
-  const guards = await guardsOf(at.real, entry, at.place, found, look);
+  const guards = await guardsOf(at, entry, found, look);
   const object = { id: idOf(entry), area: entry.area, kind: entry.kind, owner: entry.owner, changedAt: found.changedAt, blocks: blocksOf(found), guards, fingerprint: found.fingerprint, ...known(entry) };
   return { object, real: at.real, root: found.root };
 }
 
 /* A look at the objects the parts of the node name, as the plan of a cleaning takes them. One not there is left out. */
 export async function lookAt(areas: CleanupArea[], entries: CleanupEntry[], live: CleanupLive): Promise<CleanupObject[]> {
-  const look = await lookNow(areas, live);
+  const look = await lookNow(areas, live, entries);
   const seen: CleanupObject[] = [];
   for (const entry of entries) {
     const one = await lookAtOne(entry, look);
@@ -269,12 +317,18 @@ export async function lookAt(areas: CleanupArea[], entries: CleanupEntry[], live
 
 const removeFolder = (path: string) => rm(path, { recursive: true, force: true });
 
-/* The folder where cleanings put objects aside in an area, when it is a real folder there or not there yet: a link in its
-   place could lead the cleaning to move objects, or finish removing them, elsewhere. */
-async function asideFolder(place: Place): Promise<string | null> {
+/* A folder of the node's own that no one else may write to. */
+const ownFolder = (st: { uid: number; mode: number; isDirectory(): boolean }) => st.isDirectory() && st.uid === self() && (st.mode & 0o022) === 0;
+
+/* The folder where cleanings put objects aside in an area: the node's own, which no one else may change, on a way no one
+   else may change either, made where it is not there yet when asked. Another user's, a link in its place, or one others may
+   write to could lead the cleaning to move objects, or finish removing them, elsewhere (#2373). */
+async function asideFolder(place: Place, make: boolean): Promise<string | null> {
   const folder = join(place.real, CLEANUP_FOLDER);
-  const st = await lstat(folder).catch((err: unknown) => (code(err) === 'ENOENT' ? 'none' : null));
-  return st === 'none' || (st && st.isDirectory()) ? folder : null;
+  if (!(await steady(place.real))) return null;
+  if (make) await mkdir(folder, { mode: 0o700 }).catch(() => {});
+  const st = await lstat(folder).catch(() => null);
+  return st && ownFolder(st) ? folder : null;
 }
 
 /* What a move that failed means: the object went meanwhile, or lies on another disk than its area's folder aside. */
@@ -293,11 +347,17 @@ export async function putAside(from: string, to: string, root: string, move: typ
   }
   const st = await lstat(to, { bigint: true });
   if (`${st.dev}:${st.ino}` === root) return null;
-  await move(to, from);
+  /* Back only where nothing came in its place meanwhile, which it would replace; else it stays aside as changed, its note
+     beside it, and a finishing keeps it. */
+  const free = await lstat(from).then(
+    () => false,
+    (err: unknown) => code(err) === 'ENOENT',
+  );
+  if (free) await move(to, from).catch(() => {});
   return 'changed';
 }
 
-type Outcome = { released: Released } | { skip: SkipReason };
+type Outcome = { released: Released } | { skip: SkipReason; bytes?: number };
 
 /* The folders where one cleaning puts objects aside, one in each area, with a note beside each object naming it and the
    inode it looked at, written before the object moves, so a cleaning cut off can be finished, and only with that inode. */
@@ -308,26 +368,36 @@ class Aside {
 
   constructor(private readonly remove: (path: string) => Promise<void>) {}
 
-  /* Moves an object aside, counts what comes back as it lies there, and removes it. */
-  async take(id: string, seen: Seen, place: Place): Promise<Outcome> {
-    const aside = await asideFolder(place);
-    if (!aside) return { skip: 'no_right' };
+  /* The folder of this cleaning in an area's folder aside: the node's own, made by this cleaning alone. */
+  private async folderIn(aside: string): Promise<string | null> {
     const folder = join(aside, this.run);
-    await mkdir(folder, { recursive: true, mode: 0o700 });
+    if (!this.used.has(folder)) await mkdir(folder, { mode: 0o700 });
     this.used.add(folder);
+    const st = await lstat(folder);
+    return ownFolder(st) ? folder : null;
+  }
+
+  /* Moves an object aside, counts what comes back as it lies there, and removes it. One a process holds once it is aside,
+     as one may that had it open before, stays there with its note, for a finishing to take once it is free. */
+  async take(id: string, seen: Seen, place: Place, live: CleanupLive): Promise<Outcome> {
+    const aside = await asideFolder(place, true);
+    const folder = aside && (await this.folderIn(aside));
+    if (!folder) return { skip: 'no_right' };
     const target = join(folder, String(this.next++)), notePath = `${target}.json`;
-    await writeFile(notePath, JSON.stringify({ id, root: seen.root }), { mode: 0o600 });
+    await writeFile(notePath, JSON.stringify({ id, root: seen.root }), { mode: 0o600, flag: 'wx' });
     const stays = await putAside(seen.real!, target, seen.root!);
     if (stays) {
-      await unlink(notePath);
+      if (stays !== 'changed' || !(await lstat(target).catch(() => null))) await unlink(notePath).catch(() => {});
       return { skip: stays };
     }
+    const held = await heldNow(live);
+    if (!held || held.some(holder => within(holder.path, target))) return { skip: held ? 'in_use' : 'unreadable' };
     const bytes = await walk(target).then(
       found => freedOf(found.inodes.values()),
       () => freedOf(seen.object.blocks),
     );
     await this.remove(target);
-    await unlink(notePath);
+    await unlink(notePath).catch(() => {});
     return { released: { id, bytes } };
   }
 
@@ -350,6 +420,8 @@ type RunOptions = {
   mayClean?: (area: string) => boolean | Promise<boolean>;
   /* The fewest copies of a file of the store that stay on the machines. */
   minCopies?: number;
+  /* The terms the plan was made with: of a kind whose newest stay, they are counted again before one goes. */
+  policy?: CleanupPolicy;
   signal?: AbortSignal;
   measure?: () => Promise<DiskMeasure>;
   remove?: (path: string) => Promise<void>;
@@ -403,13 +475,30 @@ async function refused(item: Planned, entry: CleanupEntry | undefined, options: 
 async function cleanOne(item: Planned, entry: CleanupEntry | undefined, options: RunOptions, aside: Aside, store: Store): Promise<Outcome> {
   const no = await refused(item, entry, options, store);
   if (no || !entry) return { skip: no ?? 'gone' };
-  const look = await lookNow(options.areas, options.live);
+  const look = await lookNow(options.areas, options.live, options.entries);
   const seen = await lookAtOne(entry, look);
   if (!seen) return { skip: 'gone' };
   const guard = GUARDS.find(g => seen.object.guards.includes(g));
   if (guard) return { skip: guard };
   if (seen.object.fingerprint !== item.fingerprint) return { skip: 'changed' };
-  return aside.take(item.id, seen, look.areas.get(item.area)!);
+  if (await amongNewest(entry, seen.object, options, look)) return { skip: 'not_due' };
+  return aside.take(item.id, seen, look.areas.get(item.area)!, options.live);
+}
+
+/* Whether an object is still among the newest of its owner's in its kind and line, which stay: the others of them may have
+   gone since the plan, and then an older one is the newest left (#2373). Each is looked at again; as at the plan, one a
+   guard keeps takes no place among them. */
+async function amongNewest(entry: CleanupEntry, object: CleanupObject, options: RunOptions, look: Look): Promise<boolean> {
+  const keep = entry.kind === 'database' ? 0 : (options.policy ?? CLEANUP_POLICY)[entry.kind].keepNewest;
+  if (!keep) return false;
+  const line = (other: CleanupEntry) => other.area === entry.area && other.owner === entry.owner && other.kind === entry.kind && (other.series ?? null) === (entry.series ?? null);
+  const others = new Map(options.entries.filter(other => line(other) && idOf(other) !== idOf(entry)).map(other => [idOf(other), other]));
+  let newer = 0;
+  for (const other of others.values()) {
+    const one = await lookAtOne(other, look);
+    if (one && !one.object.guards.length && one.object.changedAt > object.changedAt) newer++;
+  }
+  return newer < keep;
 }
 
 type Done = { released: Released[]; skips: Skip[]; interrupted: boolean };
@@ -423,7 +512,7 @@ async function carryOut(plan: CleanupPlan, options: RunOptions, aside: Aside): P
     if (options.signal?.aborted) return { ...done, interrupted: true };
     const entry = byId.get(item.id);
     const outcome = await cleanOne(item, entry, options, aside, store);
-    if ('skip' in outcome) done.skips.push({ id: item.id, reason: outcome.skip });
+    if ('skip' in outcome) done.skips.push({ id: item.id, reason: outcome.skip, ...(outcome.skip === 'gone' ? {} : { bytes: item.bytes }) });
     else {
       done.released.push(outcome.released);
       took(store, entry);
@@ -477,7 +566,7 @@ async function finishOne(target: string, place: string, look: Look, remove: (pat
   const id = note?.id ?? place;
   const reason = keptAside(note, st, target, look) ?? (await removeAside(id, target, look, remove, into));
   if (reason) into.skips.push({ id, reason });
-  else await unlink(notePath);
+  else await unlink(notePath).catch(() => {});
 }
 
 /* Why an object put aside stays before it is looked through: its note cannot be read, another inode lies in its place,
@@ -502,11 +591,17 @@ async function removeAside(id: string, target: string, look: Look, remove: (path
   }
 }
 
-/* The folders of the cleanings cut off in an area, each a real folder, never one a link leads to. */
+/* The folders of the cleanings cut off in an area, each a real folder of the node's own, never one a link leads to or
+   another user made. */
 async function cutOff(place: Place): Promise<string[]> {
-  const folder = await asideFolder(place);
+  const folder = await asideFolder(place, false);
   const runs = folder ? await readdir(folder, { withFileTypes: true }).catch(() => []) : [];
-  return runs.filter(run => run.isDirectory()).map(run => join(folder!, run.name));
+  const own: string[] = [];
+  for (const run of runs) {
+    const st = run.isDirectory() ? await lstat(join(folder!, run.name)).catch(() => null) : null;
+    if (st && ownFolder(st)) own.push(join(folder!, run.name));
+  }
+  return own;
 }
 
 /* The objects a cleaning cut off left in its folder, by the notes beside them: each a file, never a link. */

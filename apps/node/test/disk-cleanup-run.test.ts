@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { open, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { planCleanup, type CleanupPlan } from '../src/disk/cleanup-plan.js';
 import { CLEANUP_FOLDER, finishCleanup, gitGuard, lookAt, occupiedBytes, putAside, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive } from '../src/disk/cleanup-run.js';
-import { agentGit } from '../src/task-copies.js';
+import { agentGit, processPaths } from '../src/task-copies.js';
 
 const DAY = 24 * 3600_000;
 const KIB = 1024;
@@ -157,7 +157,7 @@ describe('a cleaning on synthetic data: it checks again, removes, and says what 
     expect(plan.take).toHaveLength(2);
     const handle = await open(join(a, 'cache', 'data.bin'), 'r');
     try {
-      const result = await run(plan, areas, entries, { live: { activeJobs: () => [] } });
+      const result = await run(plan, areas, entries, { live: { activeJobs: () => [], holders: () => processPaths() } });
       expect(result.state).toBe('partial');
       expect(reasons(result.skips)).toEqual({ 'a/cache': 'in_use' });
       expect(result.released.map(r => r.id)).toEqual(['a/other']);
@@ -627,5 +627,137 @@ describe('putting an object aside before it goes', () => {
     fill(join(a, 'full', 'g.bin'), KIB);
     await expect(putAside(join(a, 'x'), join(a, 'full'), inodeOf(join(a, 'x')))).rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
     expect(existsSync(join(a, 'x', 'f.bin'))).toBe(true);
+  });
+});
+
+/* What a cleaning leaves where another user may change the way to an object, or names it otherwise, as the security gate
+   of #2373 found: by path, as Node has no renameat, a folder another user may rename could lead a move or a removal out of
+   the area, past every guard. */
+describe('a cleaning on a way only the node may change', () => {
+  const inodeAt = (path: string) => {
+    const st = lstatSync(path, { bigint: true });
+    return `${st.dev}:${st.ino}`;
+  };
+
+  it('takes nothing on a way another user may change, and says what it leaves there and its size', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'shared', 'old', 'x.bin'), 16 * KIB);
+    fill(join(a, 'mine', 'x.bin'), 16 * KIB);
+    const entries = [entry('a', 'shared/old'), entry('a', 'mine')];
+    const plan = await planned(areas, entries);
+    expect(plan.take.map(t => t.id).sort()).toEqual(['a/mine', 'a/shared/old']);
+    chmodSync(join(a, 'shared'), 0o777);
+
+    const later = await planned(areas, entries);
+    const result = await run(plan, areas, entries);
+
+    expect(later.skips).toEqual([{ id: 'a/shared/old', reason: 'no_right', bytes: blocksOf(join(a, 'shared', 'old', 'x.bin')) + blocksOf(join(a, 'shared', 'old')) }]);
+    expect(result.skips).toEqual([{ id: 'a/shared/old', reason: 'no_right', bytes: plan.take.find(t => t.id === 'a/shared/old')!.bytes }]);
+    expect(result.released.map(r => r.id)).toEqual(['a/mine']);
+    expect(existsSync(join(a, 'shared', 'old', 'x.bin'))).toBe(true);
+  });
+
+  it("puts nothing aside in a folder aside another user may change, and finishes nothing from it or from a run folder that is not the node's own", async () => {
+    const { areas, a, b } = machine();
+    fill(join(a, 'cache', 'x.bin'), 8 * KIB);
+    const entries = [entry('a', 'cache')];
+    const plan = await planned(areas, entries);
+    /* Cut-off cleanings by the look of them, each an object with a note naming its very inode. */
+    const planted = (aside: string) => {
+      fill(join(aside, 'r', '0', 'kept.bin'), 4 * KIB);
+      writeFileSync(join(aside, 'r', '0.json'), JSON.stringify({ id: 'a/planted', root: inodeAt(join(aside, 'r', '0')) }));
+    };
+    planted(join(a, CLEANUP_FOLDER));
+    chmodSync(join(a, CLEANUP_FOLDER), 0o777);
+    planted(join(b, CLEANUP_FOLDER));
+    chmodSync(join(b, CLEANUP_FOLDER, 'r'), 0o777);
+
+    const result = await run(plan, areas, entries);
+    const finished = await finishCleanup(areas, quiet);
+
+    expect(reasons(result.skips)).toEqual({ 'a/cache': 'no_right' });
+    expect(existsSync(join(a, 'cache', 'x.bin'))).toBe(true);
+    expect(finished).toEqual({ released: [], skips: [], actualBytes: 0 });
+    expect(existsSync(join(a, CLEANUP_FOLDER, 'r', '0', 'kept.bin'))).toBe(true);
+    expect(existsSync(join(b, CLEANUP_FOLDER, 'r', '0', 'kept.bin'))).toBe(true);
+  });
+
+  it('leaves aside, with its note, an object a process holds once it is moved, and finishes it once it is free', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'cache', 'x.bin'), 8 * KIB);
+    const entries = [entry('a', 'cache')];
+    const plan = await planned(areas, entries);
+    let looks = 0;
+    const holding: CleanupLive = {
+      ...quiet,
+      holders: async () => (looks++ === 0 ? [] : readdirSync(join(a, CLEANUP_FOLDER)).map(folder => ({ path: join(a, CLEANUP_FOLDER, folder, '0', 'x.bin'), pid: '7', name: 'reader' }))),
+    };
+
+    const result = await run(plan, areas, entries, { live: holding });
+
+    expect(result.skips).toEqual([{ id: 'a/cache', reason: 'in_use', bytes: plan.take[0]!.bytes }]);
+    expect(result.released).toEqual([]);
+    expect((await finishCleanup(areas, quiet)).released.map(r => r.id)).toEqual(['a/cache']);
+  });
+
+  it('keeps what holds a database, a restore point or the only copy, or lies in one, whatever kind the node names it', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'data', 'db', 'main.bin'), 16 * KIB, 90);
+    fill(join(a, 'data', 'db', 'cache', 'x.bin'), 8 * KIB, 90);
+    fill(join(a, 'data', 'tmp', 'x.bin'), 8 * KIB, 90);
+    fill(join(a, 'kept', 'b0.dump'), 8 * KIB, 90);
+    const entries = [
+      entry('a', 'data'),
+      entry('a', 'data/db', { kind: 'database' }),
+      entry('a', 'data/db/cache'),
+      entry('a', 'data/tmp'),
+      entry('a', 'kept', { kind: 'artifact' }),
+      entry('a', 'kept/b0.dump', { kind: 'backup', restorePoint: true }),
+    ];
+
+    const plan = await planned(areas, entries);
+    const blind = await planned(areas, [entry('a', 'data'), entry('a', 'kept', { kind: 'artifact' })]);
+    const result = await run(blind, areas, entries);
+
+    expect(plan.take.map(t => t.id)).toEqual(['a/data/tmp']);
+    expect(reasons(plan.skips)).toEqual({ 'a/data': 'database', 'a/data/db': 'database', 'a/data/db/cache': 'database', 'a/kept': 'restore_point', 'a/kept/b0.dump': 'restore_point' });
+    expect(reasons(result.skips)).toEqual({ 'a/data': 'database', 'a/kept': 'restore_point' });
+    expect(existsSync(join(a, 'data', 'db', 'main.bin'))).toBe(true);
+    expect(existsSync(join(a, 'kept', 'b0.dump'))).toBe(true);
+  });
+
+  it('keeps an object the node names twice by the stronger name at the cleaning, whichever name comes last', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'x', 'x.bin'), 8 * KIB);
+    const plan = await planned(areas, [entry('a', 'x')]);
+
+    const result = await run(plan, areas, [entry('a', 'x', { kind: 'database' }), entry('a', 'x')]);
+
+    expect(reasons(result.skips)).toEqual({ 'a/x': 'database' });
+    expect(existsSync(join(a, 'x', 'x.bin'))).toBe(true);
+  });
+
+  it('counts the newest backups again before one goes: an older one stays once the newer ones went since the plan', async () => {
+    const { areas, a } = machine();
+    const ages = [50, 40, 30, 20, 10];
+    ages.forEach((days, i) => fill(join(a, 'backups', `b${i}.dump`), 8 * KIB, days));
+    const entries = ages.map((_, i) => entry('a', `backups/b${i}.dump`, { kind: 'backup' }));
+    const plan = await planned(areas, entries);
+    expect(plan.take.map(t => t.id).sort()).toEqual(['a/backups/b0.dump', 'a/backups/b1.dump']);
+    for (const i of [2, 3, 4]) rmSync(join(a, 'backups', `b${i}.dump`));
+
+    const result = await run(plan, areas, entries);
+
+    expect(reasons(result.skips)).toEqual({ 'a/backups/b0.dump': 'not_due', 'a/backups/b1.dump': 'not_due', 'a/backups/b2.dump': 'not_due', 'a/backups/b3.dump': 'not_due', 'a/backups/b4.dump': 'not_due' });
+    expect(readdirSync(join(a, 'backups')).sort()).toEqual(['b0.dump', 'b1.dump']);
+  });
+
+  it.skipIf(process.geteuid?.() === 0)('keeps everything where it cannot read what other users hold open, as the node cannot without root', async () => {
+    const { areas, a } = machine();
+    fill(join(a, 'cache', 'x.bin'), 8 * KIB);
+
+    const plan = await planned(areas, [entry('a', 'cache')], { activeJobs: () => [] });
+
+    expect(reasons(plan.skips)).toEqual({ 'a/cache': 'unreadable' });
   });
 });
