@@ -123,14 +123,65 @@ describe('node machine check leases across a reconnect', () => {
     const client = new CheckClient(frame => { requests.push(frame); return true; });
     client.online(true);
     const { lease: held } = await lease(client, requests);
-    const waiting = expect(client.acquire({ label: 'part 2' })).rejects.toThrow('Machine check queue lease was lost.');
     client.online(false);
     await vi.advanceTimersByTimeAsync(89_999);
     expect(held.signal.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(held.signal.aborted).toBe(true);
     expect((held.signal.reason as Error).message).toBe('Machine check queue lease was lost.');
-    await waiting;
+  });
+
+  /* #2295: the server restarts for its update, for minutes. A place in its queue holds nothing on the machine, so it is not
+     lost with the server: it waits, and is claimed again as a new place once the server is back, as the server that
+     comes back knows no lease to resume. */
+  it('keeps a place in the queue through a server away for minutes, and claims it again as a new place', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const requests: CheckQueueRequest[] = [];
+    const client = new CheckClient(frame => { requests.push(frame); return true; });
+    client.online(true);
+    const outcome = { granted: false, failed: null as unknown };
+    const pending = client.acquire({ label: 'part 2' }).then(held => { outcome.granted = true; return held; }, error => { outcome.failed = error; });
+    const id = requests.at(-1)!.id;
+    client.receive({ type: 'check.state', id, state: 'queued', position: 3 });
+    client.online(false);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(outcome).toEqual({ granted: false, failed: null });
+    client.online(true);
+    expect(requests.at(-1)).toEqual({ type: 'check.acquire', id, label: 'part 2' });
+    client.receive({ type: 'check.state', id, state: 'running', position: 0 });
+    const held = await pending;
+    expect(outcome.granted).toBe(true);
+    (held as Awaited<ReturnType<CheckClient['acquire']>>).release();
+    expect(requests.at(-1)).toEqual({ type: 'check.release', id });
+  });
+
+  it('claims a place again under a new name when the server ended the one it claimed again', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const requests: CheckQueueRequest[] = [];
+    const client = new CheckClient(frame => { requests.push(frame); return true; });
+    client.online(true);
+    const outcome = { failed: null as unknown };
+    const pending = client.acquire({ label: 'part 2' }).catch(error => { outcome.failed = error; });
+    const id = requests.at(-1)!.id;
+    client.online(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    client.online(true);
+    expect(requests.at(-1)).toEqual({ type: 'check.acquire', id, label: 'part 2' });
+    /* The server had ended that place while the node was away. */
+    client.receive({ type: 'check.state', id, state: 'ended', position: 0 });
+    expect(outcome.failed).toBeNull();
+    const again = requests.at(-1)!;
+    expect(again).toMatchObject({ type: 'check.acquire', label: 'part 2' });
+    expect(again.id).not.toBe(id);
+    expect(client.leaseIds()).toEqual([again.id]);
+    client.receive({ type: 'check.state', id: again.id, state: 'running', position: 0 });
+    expect(await pending).toMatchObject({ id: again.id });
+    /* A place the server ends otherwise, as when its part ended, is lost as before. */
+    const other = client.acquire({ label: 'part 3' });
+    client.receive({ type: 'check.state', id: requests.at(-1)!.id, state: 'ended', position: 0 });
+    await expect(other).rejects.toThrow('Machine check queue lease was lost.');
   });
 
   it('loses the lease the server ends when the node claims it again', async () => {
@@ -223,4 +274,24 @@ it('retries a release on reconnect after its send failed and the offline grace e
     { type: 'check.release', id },
   ]);
   expect(client.leaseIds()).toEqual([]);
+});
+
+it('holds back heavy checks alone while only heavy work waits, and lets short checks of named files through (#2374)', async () => {
+  const requests: CheckQueueRequest[] = [];
+  const client = new CheckClient(frame => { requests.push(frame); return true; });
+  client.online(true);
+  const heavyQueued = client.acquire({ label: 'run_tests part' });
+  const lightQueued = client.acquire({ label: 'vitest', weight: 'light' });
+  const rejected = expect(heavyQueued).rejects.toThrow('budget on this machine is spent');
+  client.refuse(null, "Hornhoof's disk budget on this machine is spent.");
+  await rejected;
+  expect(client.refused()).toBe("Hornhoof's disk budget on this machine is spent.");
+  await expect(client.acquire()).rejects.toThrow('budget on this machine is spent');
+  const light = requests.filter(frame => frame.type === 'check.acquire').at(1)!;
+  client.receive({ type: 'check.state', id: light.id, state: 'running', position: 0 });
+  (await lightQueued).release();
+  client.refuse('The computer\'s own disk is short.', "Hornhoof's disk budget on this machine is spent.");
+  await expect(client.acquire({ weight: 'light' })).rejects.toThrow("computer's own disk is short");
+  client.refuse(null, null);
+  expect(client.refused()).toBeNull();
 });

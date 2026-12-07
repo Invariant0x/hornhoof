@@ -3,7 +3,7 @@ import { readerRole, REFUSED_NAME_PATTERN } from '../../db/agent-sql.js';
 import { APP_NAME, KEEPER_NAME, stripSettings } from '../../db/client.js';
 import { keepErrors } from '../../db/confirm.js';
 import { FENCE_TRIGGER, JOURNAL_TRIGGER, type LeaseKind, type LeaseSync, type Term } from '../../db/net.js';
-import { queryTimeoutMs, RENEWAL_MAX_MS } from './lease.js';
+import { LEASE_MS, queryTimeoutMs } from './lease.js';
 import type { RenewalAttempt } from './renew-trace.js';
 
 /* A time of its own for one statement: all of it from when the statement is asked, the wait for the one before, the
@@ -215,10 +215,11 @@ async function closeSessions(sql: ClosableSql, bg: ClosableSql, plain?: Closable
   }
 }
 
-/* A timeout that follows the disk can grow while a session stands, and a renewal may take longer than a statement: the
-   session's own limit is the longest either may get. */
+/* A timeout that follows the disk can grow while a session stands, and such a session renews the lease, whose renewal is
+   waited for as long as the lease stands: the session's own limit is a whole lease, so the server cancels nothing the
+   keeper still waits for. */
 const serverStatementTimeoutMs = (given: number | (() => number), currentMs: number): number =>
-  Math.max(1, Math.ceil(typeof given === 'function' ? Math.max(currentMs, RENEWAL_MAX_MS) : currentMs));
+  Math.max(1, Math.ceil(typeof given === 'function' ? Math.max(currentMs, LEASE_MS) : currentMs));
 
 type EndSessions = (by: number | null) => Promise<number>;
 

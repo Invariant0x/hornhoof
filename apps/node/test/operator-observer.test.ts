@@ -46,18 +46,20 @@ describe('program delivery evidence', () => {
   });
 
   it('does not call authenticated queue waiting missing activity, but detects a lost queue connection', async () => {
-    /* A connection lost past its lease, which here has no grace: the queue is lost as the connection drops. */
+    /* A connection lost past its lease, which here has no grace. The place waits on for the queue to come back (#2295),
+       but while the node is offline the agent's wait is no authenticated queue wait. */
     const client = new CheckClient(() => true, 0); client.online(true); setCheckClient(client);
     const pending = client.acquire({ agentId: agentKey, jobId });
     const rejected = pending.catch(() => {});
     const c = fixture(); c.attempt(); c.observer.receipt(deliveryId, 'taken');
     c.at(600000); c.observer.tick();
     expect(c.alarms()).toEqual([]);
-    client.online(false); await rejected;
+    client.online(false);
     c.observer.tick();
     expect(c.alarms()).toEqual([]);
     c.at(900000); c.observer.tick();
     expect(c.alarms()).toEqual([expect.objectContaining({ reason: 'recorded_no_activity' })]);
+    client.stop(); await rejected;
   });
   it('does not count queue time against the first-activity clock after a grant', async () => {
     let requestId = '';

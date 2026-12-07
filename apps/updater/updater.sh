@@ -142,6 +142,7 @@ while true; do
   start_unstarted || true
   watch_services || printf 'Could not look after the services.\n'
   catch_up_nodes || printf 'Could not look at the nodes.\n'
+  disk_host_measure || printf "Could not measure the computer's disk.\n"
   disk_care || printf 'Could not look after the Docker disk.\n'
   sleep 2
 done

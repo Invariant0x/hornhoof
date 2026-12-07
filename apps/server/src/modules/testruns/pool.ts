@@ -47,7 +47,7 @@ async function targetIn(ctx: Ctx, targets: Targets, run: Run) {
 }
 
 function whyNoRoom(places: Place[], need: PartNeed, memoryGb: number, limit?: number): string {
-  const reasons: Record<RunBlock, string[]> = { node: [], memory: [], cores: [], limit: [] };
+  const reasons: Record<RunBlock, string[]> = { node: [], heat: [], memory: [], cores: [], limit: [] };
   for (const place of places) {
     const block = runBlock(place, need, limit);
     if (block === null) return 'A machine is free for it: it goes out in a moment.';
@@ -55,6 +55,7 @@ function whyNoRoom(places: Place[], need: PartNeed, memoryGb: number, limit?: nu
   }
   return [
     reasons.node.length ? `The node's test user is busy: ${names(reasons.node)}.` : '',
+    reasons.heat.length ? `A disk is at the heat limit it names itself, until it cools: ${names(reasons.heat)}.` : '',
     reasons.memory.length ? `Short of the ${memoryGb} GB of free memory it needs: ${names(reasons.memory)}.` : '',
     reasons.cores.length ? `Short of free cores (needs ${need.cores}): ${names(reasons.cores)}.` : '',
     reasons.limit.length ? `At the configured limit of ${limit} parts: ${names(reasons.limit)}.` : '',

@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { COPY_STATE, CopyMaker, copyName, DISK_FULL, ENABLE_FOR_MS, SCHEMA_FILE, type CopyOrder } from '../src/modules/keeper/copy.js';
+import { COPY_STATE, CopyMaker, copyName, DISK_FULL, ENABLE_FOR_MS, mergeRecord, PARKED_MS, SCHEMA_FILE, type CopyOrder } from '../src/modules/keeper/copy.js';
 import type { Sql } from '../src/modules/keeper/lease-store.js';
+import { createTestSql } from './helpers.js';
 
 /* Every state file the maker writes, as written, and every report it gives: after each test, the schemas of every
    released build read them all (#2410). failing: the state file cannot be written, as on a full disk. */
@@ -98,6 +99,8 @@ const NAME = 'copy_99bb2233aabbccdd_1';
 const PASSWORD = 'the-replica-password';
 const MIB = 2 ** 20;
 const ORDER: CopyOrder = { slot: 'ok', leaderSize: 4 * MIB, migrations: 108, old: null, upload: null, lastAttempt: null };
+/* The moment the leader names an old database that stays after. */
+const STAMP = '20250102t030405';
 /* What the leader says of a machine that never kept a copy. */
 const FIRST: CopyOrder = { ...ORDER, slot: null };
 
@@ -121,7 +124,9 @@ function cluster() {
      stops at its first error, and its tables' slots stay. Dropped with its slot, a subscription drops all of them there. */
   /* hangs: the link takes a connection to the leader and never answers on it. Postgres then waits for as long as it
      holds, whatever the connection's own timeout says, and only a statement timeout of its session ends the wait. */
-  const leader = { live: false, migrations: 108, slots: new Set<string>(), reachable: true, breaks: false, hangs: false };
+  /* merge: the leader's own record of the merge of this machine's old database, as the copies it publishes to hold it:
+     how far it is, and the name of the moment it was merged under when it was merged from a working copy. */
+  const leader = { live: false, migrations: 108, slots: new Set<string>(), reachable: true, breaks: false, hangs: false, merge: { status: 'merged', keep: null } as { status: string; keep: string | null } | null };
   /* What Postgres still runs after the keeper stopped waiting for it. */
   const running: string[] = [];
   let oids = 16500;
@@ -157,6 +162,11 @@ function cluster() {
     if (text.includes('pg_stat_file')) return [{ there: db!.passfile }];
     if (text.includes('FROM pg_tables')) return [{ there: db!.tables }];
     if (text.includes('drizzle.__drizzle_migrations')) return [{ n: db!.migrations }];
+    if (text.includes("to_regclass('net.merges')")) return [{ there: db!.tables }];
+    if (text.includes('FROM net.merges')) {
+      if (!db!.tables) throw new Error('relation "net.merges" does not exist');
+      return leader.merge && params[0] === NETWORK_ID ? [leader.merge] : [];
+    }
     if (text.startsWith('DO $replica$')) return [];
     if (text.includes('FROM pg_subscription s')) {
       for (const sub of db!.subs.values()) {
@@ -235,6 +245,9 @@ function cluster() {
       target.mark = /IS '([^']*)'/.exec(text)?.[1] ?? null;
       return [];
     }
+    /* The databases whose names match a pattern of Postgres. */
+    const pattern = /datname ~ '([^']+)'/.exec(text)?.[1];
+    if (pattern) return [...databases.keys()].filter(name => new RegExp(pattern).test(name)).sort().map(name => ({ name }));
     if (text.includes('FROM pg_database WHERE datname')) return databases.has(String(params[0])) ? [{ there: 1 }] : [];
     if (text.startsWith('DROP DATABASE')) {
       databases.delete(nameIn(text));
@@ -375,7 +388,7 @@ describe('the maker of a copy', () => {
     await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
-    const statements = s.run.filter(line => !/: SELECT (to_regclass|EXISTS|count|at|1 AS|pg_catalog\.shobj_description)/.test(line) && !line.includes('FROM pg_subscription'));
+    const statements = s.run.filter(line => !/: SELECT (to_regclass|EXISTS|count|at|1 AS|pg_catalog\.shobj_description|datname AS name)/.test(line) && !line.includes('FROM pg_subscription'));
     expect(statements).toEqual([
       `postgres: COMMENT ON DATABASE "hornhoof" IS '${NAME}'`,
       'hornhoof: DO $replica$',
@@ -491,7 +504,8 @@ describe('the maker of a copy', () => {
     const maker = s.maker();
     for (let tries = 0; tries < 3; tries++) await maker.tick(ORDER);
     expect(maker.report()).toEqual({ state: 'stopped', progress: null, error: 'led', at: null, name: NAME, old: null });
-    expect(s.run.every(line => /: SELECT (to_regclass|EXISTS)/.test(line))).toBe(true);
+    /* It reads, and it looks for working copies of merges, which are no database that led. */
+    expect(s.run.every(line => /: SELECT (to_regclass|EXISTS|datname AS name FROM pg_database WHERE datname ~ '\^hornhoof_merge_)/.test(line))).toBe(true);
     expect(s.request()).toBeNull();
     expect(maker.mode()).toBe('off');
   });
@@ -550,6 +564,150 @@ describe('the maker of a copy', () => {
     /* The database that led went, with its merge and its bundle behind it, and nothing is left to remember of it. */
     expect(s.kept()).toMatchObject({ attempt: 2, database: 'hornhoof', phase: 'ready', old: null, swap: null });
     expect([[...s.databases.keys()], s.databases.get('hornhoof')!.led, s.saving.forgot]).toEqual([['hornhoof'], false, 1]);
+  });
+
+  /* A copy whose database that led waits beside its new one, which is whole. */
+  async function ledAndRemade() {
+    const s = stand();
+    s.saving.on = true;
+    s.saving.done = true;
+    Object.assign(s.databases.get('hornhoof')!, { tables: true, led: true });
+    const maker = s.maker();
+    await maker.tick(ORDER);
+    await remade(s, maker);
+    await maker.tick({ ...ORDER });
+    return { s, maker };
+  }
+
+  it('puts its new copy in place and keeps the database that led under the name the leader gives, when the leader says it stays', async () => {
+    const { s, maker } = await ledAndRemade();
+    const kept: CopyOrder = { ...ORDER, old: 'waiting', keepOld: '20250102t030405' };
+    await maker.tick(kept);
+    s.later(2000);
+    for (let ticks = 0; ticks < 8; ticks++) await maker.tick(kept);
+    expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
+    expect([...s.databases.keys()].sort()).toEqual(['hornhoof', 'hornhoof_old_20250102t030405']);
+    expect(s.databases.get('hornhoof_old_20250102t030405')!.led).toBe(true);
+    expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
+    expect(s.state.lines.filter(line => line.includes('hornhoof_old_20250102t030405'))).toEqual([
+      "This machine's old database of the company stays here as hornhoof_old_20250102t030405: the company server merged it after bringing it up to its own schema, and nothing removes it without a person.",
+    ]);
+    expect(await maker.keptDatabases()).toEqual([`hornhoof_old_${STAMP}`]);
+  });
+
+  /* The machine gives up its copy: no step of it is taken any more, so its old database may never get its new name. */
+  it('counts the old database the leader says stays as kept from the word on, before it goes by that name, also once its keeper starts again', async () => {
+    const { s, maker } = await ledAndRemade();
+    expect(await maker.keptDatabases()).toEqual([]);
+    maker.heardKeep({ ...ORDER, old: 'waiting', keepOld: STAMP, upload: 'waiting' });
+    expect(await maker.keptDatabases()).toEqual(['hornhoof']);
+    expect(await s.maker().keptDatabases()).toEqual(['hornhoof']);
+    expect(s.run.filter(line => /DROP DATABASE|ALTER DATABASE/.test(line))).toEqual([]);
+  });
+
+  /* A leader of a build before, as one a switch or an update hands the lead to, says of that merge only that it is merged. */
+  it('keeps the old database under the name it heard when a leader of a build before then says only that it is merged', async () => {
+    const { s, maker } = await ledAndRemade();
+    s.saving.done = false;
+    await maker.tick({ ...ORDER, old: 'waiting', keepOld: STAMP });
+    expect(s.kept().swap).toBe(null);
+    s.saving.done = true;
+    const merged: CopyOrder = { ...ORDER, old: 'merged' };
+    for (let ticks = 0; ticks < 8; ticks++) {
+      await maker.tick(merged);
+      s.later(2000);
+    }
+    expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
+    expect([...s.databases.keys()].sort()).toEqual(['hornhoof', `hornhoof_old_${STAMP}`]);
+    expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
+  });
+
+  /* The keeper never heard keepOld: it was off while the leader of this build merged its old database from a working
+     copy, and the lead passed to a server of a build before, which says of that merge only that it is merged. The copy,
+     which holds the leader's own record of the merge, says that the database stays, and under which name. */
+  it('keeps the old database the leader merged from a working copy though it never heard so, as its copy holds that merge', async () => {
+    const { s, maker } = await ledAndRemade();
+    s.leader.merge = { status: 'merged', keep: STAMP };
+    const merged: CopyOrder = { ...ORDER, old: 'merged' };
+    for (let ticks = 0; ticks < 8; ticks++) {
+      await maker.tick(merged);
+      s.later(2000);
+    }
+    expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
+    expect([...s.databases.keys()].sort()).toEqual(['hornhoof', `hornhoof_old_${STAMP}`]);
+    expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
+  });
+
+  it('starts no swap on a word that the old database is merged until its copy holds that the merge ended', async () => {
+    const { s, maker } = await ledAndRemade();
+    s.leader.merge = { status: 'applied', keep: null };
+    const merged: CopyOrder = { ...ORDER, old: 'merged' };
+    for (let ticks = 0; ticks < 4; ticks++) {
+      await maker.tick(merged);
+      s.later(2000);
+    }
+    expect(s.kept()).toMatchObject({ swap: null, old: { attempt: 1 } });
+    s.leader.merge = null;
+    await maker.tick(merged);
+    expect(s.kept()).toMatchObject({ swap: null, old: { attempt: 1 } });
+    /* A record of a merge from a working copy whose name is not one of a moment says nothing yet: the database goes nowhere. */
+    s.leader.merge = { status: 'merged', keep: 'not a moment' };
+    await maker.tick(merged);
+    expect(s.kept()).toMatchObject({ swap: null, old: { attempt: 1 }, keepOld: null });
+    s.leader.merge = { status: 'merged', keep: null };
+    await maker.tick(merged);
+    expect(s.kept().swap).toBe('off');
+  });
+
+  it('counts the old database its copy holds was merged from a working copy as kept, though the leader never said so', async () => {
+    const { s, maker } = await ledAndRemade();
+    s.leader.merge = { status: 'merged', keep: STAMP };
+    expect(await maker.keptDatabases()).toEqual(['hornhoof']);
+    s.leader.merge = { status: 'merged', keep: null };
+    expect(await maker.keptDatabases()).toEqual([]);
+    expect(s.run.filter(line => /DROP DATABASE|ALTER DATABASE/.test(line))).toEqual([]);
+  });
+
+  it('keeps the old database once the leader says it stays while its swap goes on, though the swap began as one that drops it', async () => {
+    const { s, maker } = await ledAndRemade();
+    await maker.tick({ ...ORDER, old: 'merged' });
+    expect(s.kept().swap).toBe('off');
+    const kept: CopyOrder = { ...ORDER, old: 'waiting', keepOld: STAMP };
+    for (let ticks = 0; ticks < 8; ticks++) {
+      await maker.tick(kept);
+      s.later(2000);
+    }
+    expect(s.kept()).toMatchObject({ database: 'hornhoof', phase: 'ready', old: null, swap: null });
+    expect([...s.databases.keys()].filter(name => name.startsWith('hornhoof_old_'))).toHaveLength(1);
+    expect(s.run.filter(line => line.includes('DROP DATABASE "hornhoof_old'))).toEqual([]);
+  });
+
+  it('removes the working copies of merges an app that led left on the machine, once, and no other database', async () => {
+    const s = stand();
+    const left = `hornhoof_merge_${'0a'.repeat(16)}`;
+    s.add(left);
+    s.add('hornhoof_merge_by_hand');
+    const maker = s.maker();
+    await maker.tick(ORDER);
+    await maker.tick(ORDER);
+    expect([...s.databases.keys()].filter(name => name.startsWith('hornhoof_merge_'))).toEqual(['hornhoof_merge_by_hand']);
+    expect(s.run.filter(line => line.includes('hornhoof_merge_'))).toEqual([
+      "postgres: SELECT datname AS name FROM pg_database WHERE datname ~ '^hornhoof_merge_[0-9a-f]{32}$'",
+      `postgres: DROP DATABASE IF EXISTS "${left}" WITH (FORCE)`,
+    ]);
+    expect(s.state.lines).toContain(`Removed ${left}, a working copy a merge of the company server left on this machine.`);
+  });
+
+  /* A keeper of a build before reads no keepOld: what reaches it of such an order is that the old database still waits. */
+  it('leaves everything as it is on a keeper that knows nothing of keeping an old database', async () => {
+    const { s, maker } = await ledAndRemade();
+    const before = [...s.databases.keys()].sort();
+    for (let ticks = 0; ticks < 8; ticks++) {
+      await maker.tick({ ...ORDER, old: 'waiting' });
+      s.later(2000);
+    }
+    expect([[...s.databases.keys()].sort(), s.kept().swap]).toEqual([before, null]);
+    expect(s.run.filter(line => /DROP DATABASE|ALTER DATABASE/.test(line))).toEqual([]);
   });
 
   it('skips saving immediately when the leader already holds everything, and reports why saving waits', async () => {
@@ -1179,13 +1337,15 @@ describe('the maker of a copy', () => {
     }
     expect(s.kept()).toMatchObject({ attempt: 1, phase: 'sync', given: 0 });
     expect(maker.report()).toMatchObject({ state: 'making', name: NAME });
-    /* Nothing more gets through: ten minutes stopped, and the attempt is given up, as one that breaks each time it starts. */
+    /* Nothing more gets through: the attempt is given up, as one that breaks each time it starts. Its thirtieth cut comes
+       before ten minutes stopped do. */
     for (let minute = 0; minute <= 10; minute++) {
       sub.enabled = false;
       await maker.tick({ ...ORDER });
       s.later(60_000);
     }
     expect(s.kept()).toMatchObject({ attempt: 2, given: 1 });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its subscription was stopped 30 times."]);
   });
 
   it('frees the origins of tables whose first copy was broken off before it starts its subscription again', async () => {
@@ -1247,7 +1407,7 @@ describe('the maker of a copy', () => {
     s.loaded();
     await until(s, maker, 'sync');
     /* Every start stops on its first error, which one look still finds it running before. */
-    const seen = await run(s, maker, 4 * 3600);
+    const seen = await run(s, maker, 4 * 3600, () => s.kept().phase === 'parked');
     /* Ten minutes stopped, then the wait before the next request: ten minutes, twice as long each time after. The
        fourth attempt given up in a row is the last: no fifth is asked for. */
     expect(seen.asked.map(({ attempt }) => attempt)).toEqual([2, 3, 4]);
@@ -1259,8 +1419,8 @@ describe('the maker of a copy', () => {
     expect([...s.databases.get('hornhoof')!.subs.keys()]).toEqual([]);
     expect(maker.report()).toMatchObject({ state: 'stopped', error: 'apply', gaveUp: { attempts: 4 } });
     expect(s.state.lines.filter(line => line.includes('gives up this copy'))).toHaveLength(1);
-    /* A parked copy asks for nothing, however long it stands, and holds no slot of the leader's. */
-    s.later(48 * 3600_000);
+    /* A parked copy asks for nothing while its pause lasts, and holds no slot of the leader's. */
+    s.later(PARKED_MS - 60_000);
     for (let n = 0; n < 20; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations });
     expect(s.request()).toBeNull();
     expect(s.kept()).toMatchObject({ attempt: 5, phase: 'parked', given: 4 });
@@ -1310,6 +1470,7 @@ describe('the maker of a copy', () => {
     s.later(60_000);
     await maker.tick({ ...ORDER });
     expect(s.kept()).toMatchObject({ attempt: 2, given: 1, cuts: 0 });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its subscription was stopped 30 times."]);
   });
 
   it('gives up an attempt that goes no further for two hours although nothing stops its subscription, and goes on with one that still grows', async () => {
@@ -1337,6 +1498,7 @@ describe('the maker of a copy', () => {
     s.later(21 * 60_000);
     await maker.tick({ ...ORDER });
     expect(s.kept()).toMatchObject({ attempt: 2, phase: 'drop', given: 1 });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its first copy got no further for two hours."]);
   });
 
   it('counts attempts given up in a row until the copy has been whole for an hour', async () => {
@@ -1397,7 +1559,7 @@ describe('the maker of a copy', () => {
     expect(stable.kept()).toMatchObject({ attempt: 2, phase: 'detach', given: 1, notBefore: null });
   });
 
-  it('makes a copy that was given up again only when the CEO asks for it by hand', async () => {
+  it('makes a copy that was given up again at once when the CEO asks for it by hand', async () => {
     const s = stand();
     s.leader.live = true;
     s.leader.breaks = true;
@@ -1407,9 +1569,9 @@ describe('the maker of a copy', () => {
     await until(s, maker, 'sync');
     await run(s, maker, 6 * 3600, () => s.kept().phase === 'parked');
     expect(s.kept()).toMatchObject({ attempt: 5, phase: 'parked', given: 4 });
-    /* Applies hold again; a copy given up still waits for the word, however long it has stood. */
+    /* Applies hold again; before its pause is over a copy given up waits for the word. */
     s.leader.breaks = false;
-    s.later(72 * 3600_000);
+    s.later(PARKED_MS / 2);
     for (let n = 0; n < 5; n++) await maker.tick({ ...ORDER, migrations: s.leader.migrations });
     expect(s.kept()).toMatchObject({ phase: 'parked' });
     expect(s.request()).toBeNull();
@@ -1637,5 +1799,175 @@ describe('the maker of a copy', () => {
     await maker.tick(ORDER);
     expect(s.kept()).toMatchObject({ made: [NAME] });
     expect(s.request()).toMatchObject({ attempt: 1, database: 'hornhoof' });
+  });
+
+  /* A copy that was made again and holds every table, while the old database waits for the leader to merge it: for a
+     merge that never passes, as of two databases of different versions, for as long as the machine runs. */
+  async function besideOld(s: ReturnType<typeof stand>, over: Record<string, unknown> = {}) {
+    const first = await following(s);
+    await first.tick({ ...ORDER, slot: 'lost' });
+    await remade(s, first);
+    await first.stop();
+    writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ ...s.kept(), ...over }));
+    return s.maker();
+  }
+  /* Its subscription stops, and no enabling holds, until the attempt is given up. */
+  async function stopsForGood(s: ReturnType<typeof stand>, maker: CopyMaker, order: CopyOrder) {
+    const sub = s.databases.get('hornhoof_next')!.subs.get(NEXT)!;
+    for (let minute = 0; minute <= 10; minute++) {
+      sub.enabled = false;
+      await maker.tick({ ...order });
+      s.later(60_000);
+    }
+  }
+  const WAITING: CopyOrder = { ...ORDER, old: 'waiting' };
+
+  it('starts the count of attempts over after an hour whole, also while the old database waits for its merge', async () => {
+    const s = stand();
+    const maker = await besideOld(s, { given: 3 });
+    s.later(2 * 3600_000 + 27 * 60_000);
+    await maker.tick({ ...WAITING });
+    expect(s.kept()).toMatchObject({ phase: 'ready', given: 0, old: { attempt: 1 } });
+    s.state.lines.length = 0;
+    await stopsForGood(s, maker, WAITING);
+    expect(s.kept()).toMatchObject({ attempt: 3, phase: 'drop', given: 1, parked: null, old: { attempt: 1 } });
+    expect(s.state.lines).toEqual(["This attempt at the copy of the company's database is given up: its changes stopped coming in and would not start again."]);
+  });
+
+  it('starts the count of attempts over only after an hour the copy followed with no stop, while the old database waits', async () => {
+    const s = stand();
+    const maker = await besideOld(s, { given: 3 });
+    /* Its changes stop as the hour whole ends: that hour clears nothing, and the attempt given up is the fourth. */
+    s.later(61 * 60_000);
+    await stopsForGood(s, maker, WAITING);
+    expect(s.kept()).toMatchObject({ given: 4, parked: { why: 'failed', attempts: 4 }, old: { attempt: 1 } });
+    /* A stop within the hour starts it again: the count clears an hour after the copy followed again. */
+    const t = stand();
+    const again = await besideOld(t, { given: 3 });
+    const sub = t.databases.get('hornhoof_next')!.subs.get(NEXT)!;
+    t.later(30 * 60_000);
+    sub.enabled = false;
+    await again.tick({ ...WAITING });
+    sub.enabled = true;
+    t.later(31 * 60_000);
+    await again.tick({ ...WAITING });
+    expect(t.kept()).toMatchObject({ phase: 'ready', given: 3 });
+    t.later(30 * 60_000);
+    await again.tick({ ...WAITING });
+    expect(t.kept()).toMatchObject({ phase: 'ready', given: 0, old: { attempt: 1 } });
+  });
+
+  it('counts no attempt a server update ended, whether the copy was whole beside an old one, alone, or being made', async () => {
+    const updated: CopyOrder = { ...ORDER, migrations: 109 };
+    const beside = stand();
+    const whole = await besideOld(beside, { given: 3 });
+    beside.state.lines.length = 0;
+    await whole.tick({ ...updated, old: 'waiting' });
+    expect(beside.kept()).toMatchObject({ attempt: 3, phase: 'drop', given: 3, parked: null, notBefore: null, old: { attempt: 1 } });
+    expect(beside.state.lines).toEqual(["The company server runs another version of the database now: this machine's copy is made again with it. This counts as no failed attempt."]);
+    /* A copy with no old database beside it is remade at once, and counts nothing either. */
+    const alone = stand();
+    await (await following(alone)).stop();
+    writeFileSync(join(alone.dir, COPY_STATE), JSON.stringify({ ...alone.kept(), given: 3, readyAt: alone.state.now.toISOString() }));
+    await alone.maker().tick(updated);
+    expect(alone.kept()).toMatchObject({ attempt: 2, phase: 'detach', given: 3, parked: null, notBefore: null });
+    /* One that was still being made. */
+    const making = stand();
+    const first = making.maker();
+    await first.tick(FIRST);
+    making.loaded();
+    await until(making, first, 'sync');
+    writeFileSync(join(making.dir, COPY_STATE), JSON.stringify({ ...making.kept(), given: 3 }));
+    await making.maker().tick(updated);
+    expect(making.kept()).toMatchObject({ attempt: 2, phase: 'drop', given: 3, parked: null, notBefore: null });
+  });
+
+  it('counts an attempt whose schema is still not the leader\'s after the update it was made again for', async () => {
+    const s = stand();
+    const updated: CopyOrder = { ...ORDER, migrations: 109 };
+    const maker = s.maker();
+    await maker.tick(FIRST);
+    s.loaded();
+    await until(s, maker, 'sync');
+    await maker.tick(updated);
+    expect(s.kept()).toMatchObject({ attempt: 2, given: 0 });
+    /* The schema loaded for the next attempt has the old count all the same: no update ends this one. */
+    await until(s, maker, 'schema', updated);
+    await maker.tick({ ...updated });
+    s.loaded(2);
+    for (let ticks = 0; ticks < 4 && s.kept().attempt === 2; ticks++) await maker.tick({ ...updated });
+    expect(s.kept()).toMatchObject({ attempt: 3, phase: 'drop', given: 1 });
+    expect(Date.parse(s.kept().notBefore as string) - s.state.now.getTime()).toBe(600_000);
+  });
+
+  it('tries a copy given up for failing again by itself, after a pause that doubles with each further attempt, a day at most', async () => {
+    const s = stand();
+    const maker = await besideOld(s, { given: 3 });
+    await stopsForGood(s, maker, WAITING);
+    await until(s, maker, 'parked', WAITING);
+    const since = Date.parse((s.kept().parked as { since: string }).since);
+    const at = (ms: number) => void (s.state.now = new Date(since + ms));
+    at(PARKED_MS - 1000);
+    await maker.tick({ ...WAITING });
+    /* Not without the leader's word, and not over a path it measures weak. */
+    at(PARKED_MS);
+    await maker.tick(null);
+    await maker.tick({ ...WAITING, weak: 'slow' });
+    expect(s.kept()).toMatchObject({ phase: 'parked', parked: { why: 'failed', attempts: 4 } });
+    s.state.lines.length = 0;
+    await maker.tick({ ...WAITING });
+    expect(s.kept()).toMatchObject({ attempt: 3, phase: 'schema', parked: null, given: 4, old: { attempt: 1 } });
+    expect(s.state.lines).toEqual(["This machine's copy of the company's database is tried again, after the pause since it was given up."]);
+    /* Given up once more, it waits twice as long. */
+    await maker.tick({ ...WAITING });
+    s.loaded(3, 'hornhoof_next');
+    await until(s, maker, 'sync', WAITING);
+    await maker.tick({ ...WAITING, slot: 'lost' });
+    await until(s, maker, 'parked', WAITING);
+    expect(s.kept()).toMatchObject({ parked: { attempts: 5 } });
+    expect(s.state.lines.at(-1)).toContain('tries again by itself in 2 h');
+    const again = Date.parse((s.kept().parked as { since: string }).since);
+    s.state.now = new Date(again + 2 * PARKED_MS - 1000);
+    await maker.tick({ ...WAITING });
+    expect(s.kept().phase).toBe('parked');
+    s.later(1000);
+    await maker.tick({ ...WAITING });
+    expect(s.kept().phase).toBe('schema');
+    /* However many attempts were given up, never longer than a day. */
+    const late = stand();
+    await (await following(late)).stop();
+    writeFileSync(join(late.dir, COPY_STATE), JSON.stringify({ ...late.kept(), phase: 'parked', given: 30, parked: { since: late.state.now.toISOString(), attempts: 30, why: 'failed' } }));
+    const kept = late.maker();
+    late.later(24 * 3600_000 - 1000);
+    await kept.tick({ ...ORDER });
+    expect(late.kept().phase).toBe('parked');
+    late.later(1000);
+    await kept.tick({ ...ORDER });
+    expect(late.kept()).toMatchObject({ phase: 'schema', given: 30 });
+  });
+});
+
+/* The leader publishes net and public to every copy, so a copy holds the leader's own record of its machine's merges. */
+describe("the leader's record of a machine's merge, as a copy holds it", () => {
+  it('says how far the merge of the old database is and, for one merged from a working copy, the moment it stays under', async () => {
+    const { sql: run } = await createTestSql();
+    /* Machines written past the checks that a company and a person stand behind them: one whose old database led, one
+       whose old database is a copy from before it was made again. */
+    await run.query(`BEGIN; SET LOCAL session_replication_role = replica;
+      INSERT INTO machines (company_id, person_id, machine_key, role, network_id, copy_old, copy_old_led)
+        VALUES (gen_random_uuid(), gen_random_uuid(), 'led', 'data', '${'ab'.repeat(32)}', 1, 7),
+               (gen_random_uuid(), gen_random_uuid(), 'copy', 'data', '${'cd'.repeat(32)}', 3, NULL); COMMIT`);
+    const id = async (key: string) => (await run.query<{ id: string }>('SELECT id FROM machines WHERE machine_key = $1', [key])).rows[0]!.id;
+    const led = await id('led'), copy = await id('copy');
+    expect(await mergeRecord(run, 'AB'.repeat(32))).toBeUndefined();
+    await run.query("INSERT INTO net.merges (source, label, status, machine) VALUES ($1, 'deb', 'applied', $2::uuid), ($3, 'mac', 'merged', $4::uuid)", [`machine:${led}:led-7`, led, `machine:${copy}:3`, copy]);
+    expect(await mergeRecord(run, 'AB'.repeat(32))).toEqual({ status: 'applied', keep: null });
+    expect(await mergeRecord(run, 'cd'.repeat(32))).toEqual({ status: 'merged', keep: null });
+    await run.query(`UPDATE net.merges SET status = 'merged', merged_at = '2026-11-12T03:04:05Z', counts = '{"upgraded": true}' WHERE machine = $1::uuid`, [led]);
+    expect(await mergeRecord(run, 'ab'.repeat(32))).toEqual({ status: 'merged', keep: '20261112t030405' });
+    /* A merge of the machine's database of before, under another attempt, is not the one its old database waits for. */
+    await run.query(`BEGIN; SET LOCAL session_replication_role = replica; UPDATE machines SET copy_old = 4 WHERE machine_key = 'copy'; COMMIT`);
+    expect(await mergeRecord(run, 'cd'.repeat(32))).toBeUndefined();
+    expect(await mergeRecord(run, 'ef'.repeat(32))).toBeUndefined();
   });
 });

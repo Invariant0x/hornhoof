@@ -42,7 +42,7 @@ export class DbDoor {
     await this.refresh();
     this.timer = setInterval(() => void this.refresh(), this.opts.refreshMs ?? REFRESH_MS);
     this.timer.unref();
-    const server = net.createServer(socket => void this.carry(socket));
+    const server = net.createServer({ noDelay: true }, socket => void this.carry(socket));
     this.server = server;
     return new Promise((resolve, reject) => {
       server.once('error', reject);

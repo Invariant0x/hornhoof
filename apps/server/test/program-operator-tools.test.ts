@@ -51,10 +51,11 @@ async function fixture() {
   return { ...c, callers, screen, snapshot, input, frames, journal };
 }
 
-/* The target on a personal plan of somebody none of the callers is. */
+/* The target on a personal plan of somebody none of the callers is, on that plan's node. */
 async function onAnotherOwnersPlan(c: Awaited<ReturnType<typeof fixture>>) {
   const [owner] = await c.db.insert(people).values({ companyId: c.companyId, name: 'Pia', email: `pia-${randomUUID()}@example.com`, status: 'active', scopeKind: 'company' }).returning();
   const [plan] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider: 'claude', kind: 'personal', label: 'Pia', ownerPersonId: owner!.id, status: 'ready' }).returning();
+  await c.db.update(nodes).set({ subscriptionId: plan!.id }).where(eq(nodes.id, c.identity.nodeId));
   await c.db.update(agents).set({ subscriptionId: plan!.id }).where(eq(agents.id, c.agent.id));
   await c.db.update(jobs).set({ subscriptionId: plan!.id }).where(eq(jobs.id, c.job.id));
 }

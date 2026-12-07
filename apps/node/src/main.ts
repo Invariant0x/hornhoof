@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:
 import { hostname, uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type ProviderId, type ServerMessage, type TaskStates } from '@hornhoof/protocol';
+import { isNumbered, LOAD_MS, NodeBuild, type AgentEvent, type ApiEndpoint, type CredKind, type Limits, type NodeLoad, type NodeMessage, type NodeStopReason, type PhoneServerMessage, type ProviderId, type ServerMessage, type TaskStates } from '@hornhoof/protocol';
 import { SIGNIN_ERRORS, type SigninStep } from '@hornhoof/protocol/signin';
 import { agentFs, ownFs, type AgentFs } from './agent-fs.js';
 import { bootFacts } from './boot.js';
@@ -17,10 +17,10 @@ import { nodeWorkError, programStartCheck } from './agy-files.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
 import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
-import { machineLoad, type MachineLoad } from './load.js';
+import { machineReader, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
 import { agentBusy } from './disk/agent-folders.js';
-import { startDiskCare } from './disk/care.js';
+import { isDiskWord, startDiskCare, takeDiskWord } from './disk/care.js';
 import { CallRoom } from './call-room.js';
 import { removalWatch } from './removal.js';
 import { clearOutbox, endId, helloIds, isEnd, Outbox, sendPending, type Entry } from './outbox.js';
@@ -228,7 +228,7 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
 const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
 
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
-export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = () => machineLoad({ dir }) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
+export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
   if (!builtin && isRemoved(dir)) {
     writeLog('This node was removed in Hornhoof.');
     return { stop() {} };
@@ -457,7 +457,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       send?.({ type: 'tasks.read' });
     });
   };
-  const diskCare = startDiskCare({ dir, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent), runningCalls: () => new Set(running.keys()) });
+  /* The node's persistent public key tells its own folders apart from the other nodes' in the machine's disk book (#2374). */
+  const diskCare = startDiskCare({ dir, node: keyPair.recipient, owner: { user: credUser, home: credHome }, checking: () => testing.size > 0 || checks.leaseIds().length > 0, log, disk: diskOfMachine, readTasks: askOpenTasks, busy: agent => agentBusy(running.values(), live, agent), runningCalls: () => new Set(running.keys()) });
   const load = (): NodeLoad => {
     const { oomKills, ...now } = machine();
     const disk = diskCare.report();
@@ -551,9 +552,11 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       for (const waiter of tasksWaiters.splice(0)) waiter(m.tasks);
       return;
     }
+    /* The machine's owner chose a disk budget, or asked for a new look at the disk (#2374). */
+    if (isDiskWord(m)) return void takeDiskWord(diskCare, m, log);
     if (m.type === 'jobs.check') return emit(heldJobs(m.jobIds, holds()));
     if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, log: life.tail() });
-    if (m.type === 'phone.probe' || m.type === 'phone.list' || m.type === 'phone.baseline' || m.type === 'phone.open' || m.type === 'phone.action' || m.type === 'phone.renew' || m.type === 'phone.revoke') return phones.handle(m);
+    if (isPhoneMessage(m)) return phones.handle(m);
     if (m.type === 'job.cancel') return stops.callOff(m.jobId);
     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check -- job.run is handled right after the switch
     switch (m.type) {
@@ -871,6 +874,10 @@ const machineOnly: ProviderAdapter = {
 };
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/* The messages of the company's phones, which the phone executor answers. */
+const PHONE_MESSAGES: ReadonlySet<string> = new Set<PhoneServerMessage['type']>(['phone.probe', 'phone.list', 'phone.baseline', 'phone.open', 'phone.action', 'phone.renew', 'phone.revoke']);
+const isPhoneMessage = (m: ProgramServerMessage): m is Extract<ProgramServerMessage, { type: PhoneServerMessage['type'] }> => PHONE_MESSAGES.has(m.type);
 
 /* Replayed status messages describe the current installation, never an earlier queued phase. */
 function withPrograms(message: NodeMessage, programs: ProgramUpdates): NodeMessage {

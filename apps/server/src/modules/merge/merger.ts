@@ -14,6 +14,7 @@ import { queryOf } from './leader.js';
 import { pendingChanged } from '../nodes/parked.js';
 import { KEPT_NAME, MACHINE_SOURCE, MACHINE_SOURCE_SQL, peerSource, setAside, UPLOAD_NAME, type MergeSource } from './source.js';
 import { taskFor } from './task.js';
+import { atThisVersion, postgresWorkbenches, type Workbenches } from './upgrade.js';
 import { timeWords } from './words.js';
 
 /* How often the merges are looked at while the app leads, and the longest a failed one waits for its next try. */
@@ -77,12 +78,25 @@ export class Merger {
   constructor(
     private readonly ctx: Ctx,
     private readonly kept: KeptDatabases,
-    private readonly opts: { everyMs?: number; now?: () => Date; peers?: PeerDatabases } = {},
+    private readonly opts: { everyMs?: number; now?: () => Date; peers?: PeerDatabases; workbenches?: Workbenches } = {},
   ) {}
 
   /* A copy's old database is read as the role that only reads, whose password every data machine can tell. */
   private peers(): PeerDatabases {
     return this.opts.peers ?? { open: (port, label) => peerSource(port, replicaPassword(this.ctx.config.secret), label) };
+  }
+
+  private workbenches(): Workbenches {
+    return this.opts.workbenches ?? postgresWorkbenches(this.ctx.db, this.ctx.config);
+  }
+
+  /* Working copies an app that stopped in the middle of a merge left: none is in use between two looks. */
+  private async sweep(): Promise<void> {
+    try {
+      await this.workbenches().sweep();
+    } catch (err) {
+      this.ctx.log.warn({ error: loggable(err) }, 'Could not remove a working copy a merge left. Trying again in a minute.');
+    }
   }
 
   /* The network ids of the machines whose old copy a merge still has to read: the keeper opens a door to each. */
@@ -252,6 +266,7 @@ export class Merger {
     try {
       await this.discover();
       await this.drops();
+      await this.sweep();
       await this.next();
       await this.tasks();
     } catch (err) {
@@ -280,6 +295,14 @@ export class Merger {
     const name = databaseOf(row.source);
     if (!name) throw new MergeRefused('This Hornhoof cannot read this source yet.');
     return this.kept.open(name, row.label);
+  }
+
+  /* The source a merge writes from and checks against: an old database of a machine that is of an older version than
+     this server's is read from a working copy brought to this one. upgraded: whether it is. */
+  private async readable(row: MergeRow, port?: number): Promise<{ source: MergeSource; upgraded: boolean }> {
+    const source = await this.open(row, port);
+    if (!MACHINE_SOURCE.test(row.source)) return { source, upgraded: false };
+    return atThisVersion(this.ctx, row.id, source, this.workbenches());
   }
 
   /* The machine a merge of a copy's old database reads, and the port of the keeper's door to it; no port while the
@@ -410,7 +433,7 @@ export class Merger {
   private async apply(row: MergeRow, port?: number): Promise<void> {
     const [company] = await queryOf(this.ctx.db)<{ id: string }>('SELECT id FROM public.companies LIMIT 1');
     if (!company) throw new MergeRefused('This Hornhoof has no company to bring anything back into.');
-    const source = await this.open(row, port);
+    const { source } = await this.readable(row, port);
     try {
       await runMerge(this.ctx.db, { id: row.id, label: row.label, kept: row.source.startsWith(KEPT), companyId: company.id }, source, { log: line => this.ctx.log.info(line), files: this.ctx.files });
     } finally {
@@ -422,14 +445,18 @@ export class Merger {
 
   private async check(row: MergeRow, port?: number): Promise<void> {
     const q = queryOf(this.ctx.db);
-    const source = await this.open(row, port);
+    const { source, upgraded } = await this.readable(row, port);
     let checked: Awaited<ReturnType<typeof complete>>;
     try {
       checked = await complete(this.ctx.db, row.id, source);
     } finally {
       await source.close();
     }
-    if (checked.ok) await q("UPDATE net.merges SET status = 'merged', merged_at = now(), error = NULL WHERE id = $1::uuid AND status = 'applied'", [row.id]);
+    /* A database merged from a working copy says so: its machine keeps it, as only a person may remove it. */
+    const done = `UPDATE net.merges SET status = 'merged', merged_at = now(), error = NULL,
+      counts = CASE WHEN $2::boolean THEN COALESCE(counts, '{}'::jsonb) || '{"upgraded": true}'::jsonb ELSE counts END
+      WHERE id = $1::uuid AND status = 'applied'`;
+    if (checked.ok) await q(done, [row.id, upgraded]);
     else await q('UPDATE net.merges SET error = $2 WHERE id = $1::uuid', [row.id, `Not complete yet: ${checked.missing.map(lost => `${lost.table} ${JSON.stringify(lost.key)}`).join(', ')}`]);
   }
 

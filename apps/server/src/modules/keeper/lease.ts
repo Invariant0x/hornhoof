@@ -13,8 +13,8 @@ export const LATE_MAX_MS = LEASE_MS - 1_000;
 export const TICK_MS = 1_000;
 /* What a tick keeps in hand for the timers that run it to fire late. */
 const TICK_SLACK_MS = 500;
-/* The longest any disk gives a renewal: with the pause between two ticks and the slack, as long as a tick may be late
-   at most. */
+/* The longest any disk gives a renewal of a lease kept past its time, or the wait for a take: with the pause between two
+   ticks and the slack, as long as a tick may be late at most. A renewal of a lease that stands waits as long as it stands. */
 export const RENEWAL_MAX_MS = LATE_MAX_MS - TICK_MS - TICK_SLACK_MS;
 /* The wall clock going back more than this. A smaller step is the clock being corrected, and a tick survives it. */
 export const BACK_MS = 1_000;
@@ -47,10 +47,11 @@ export function lateTickMs(fsyncP99Ms: number | null): number {
   return within(3 * queryTimeoutMs(fsyncP99Ms), LATE_MS, LATE_MAX_MS);
 }
 
-/* What a renewal may take on that disk, from when it is asked until it answers: the wait for a statement ahead of it,
-   a new connection and the commit itself, as long as the tick after it still comes in time, which is longer than one
-   statement may take. A commit that waits for a busy disk is waited for, not given up and started again: what the
-   renewal promises runs from when it was sent, however late it commits. */
+/* What a renewal of a lease kept past its time may take on that disk, from when it is asked until it answers: the wait
+   for a statement ahead of it, a new connection and the commit itself, as long as the tick after it still comes in time,
+   which is longer than one statement may take. A commit that waits for a busy disk is waited for, not given up and
+   started again: what the renewal promises runs from when it was sent, however late it commits. A renewal of a lease
+   that stands is waited for as long as the lease stands. */
 export function renewalTimeoutMs(fsyncP99Ms: number | null): number {
   return lateTickMs(fsyncP99Ms) - TICK_MS - TICK_SLACK_MS;
 }

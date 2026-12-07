@@ -1,14 +1,15 @@
 /* A computer's nodes reach their company's front over a Docker network of their own, whatever address either container
    has: only the front and those nodes are on it. */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { SERVER, SUB_A, SUB_B, install } from './install-script-helpers.js';
+import { SCRIPT, SERVER, SUB_A, SUB_B, install } from './install-script-helpers.js';
 import { cidrsOverlap, LAN_ADDR_A, LAN_ROUTE_A, makeComputer } from './multi-company-computers.js';
 
 const COMPOSE = fileURLToPath(new URL('../../../compose.yaml', import.meta.url));
 const WORKER_COMPOSE = fileURLToPath(new URL('../../../compose.worker.yaml', import.meta.url));
+const UPDATER_LIB = fileURLToPath(new URL('../../updater/lib/', import.meta.url));
 
 const COMPANY_A = '0a0a0a0a-0000-4000-8000-00000000000a';
 const COMPANY_B = '0b0b0b0b-0000-4000-8000-00000000000b';
@@ -18,7 +19,10 @@ const plan = (id: string, provider: string) => `${id} ${provider} node-key-aaaaa
 const body = (...lines: string[]) => lines.map(line => `${line}\\n`).join('');
 const NODE_A = `hornhoof-claude-${SUB_A.slice(0, 8)}`;
 const NODE_B = `hornhoof-codex-${SUB_B.slice(0, 8)}`;
+const SUB_C = '3a4b5c6d-0000-4000-8000-000000000003';
+const NODE_AG = `hornhoof-antigravity-${SUB_C.slice(0, 8)}`;
 const OLD_IMAGE = 'ghcr.io/invariant0x/hornhoof-node:before';
+const NEW_IMAGE = 'ghcr.io/invariant0x/hornhoof-node:after';
 
 /* The words that put a node on the network its computer's front shares with it. */
 const onNetwork = (project: string) => ` --network ${project}_nodes --label hornhoof.network=${project}_nodes -e HORNHOOF_FRONT_URL=http://front:8080 `;
@@ -60,6 +64,44 @@ function coreUpdate(computer: ReturnType<typeof makeComputer>, folder: string, e
       STUB_CONTAINERS: `${NODE_A}=${SERVER} ${NODE_B}=${SERVER}`,
       STUB_NODE_IMAGES: `${NODE_A}=${OLD_IMAGE} ${NODE_B}=${OLD_IMAGE}`,
       STUB_NODE_SERVERS: `${NODE_A}=http://host.docker.internal:8080 ${NODE_B}=http://host.docker.internal:8080`,
+      ...env,
+    },
+  });
+}
+
+/* After the updater has its turn, run its real installer dispatch against the same Docker stub as the original install. */
+function updateOn(computer: ReturnType<typeof makeComputer>, folder: string, env: Record<string, string>, copy = false) {
+  const work = join(computer.root, copy ? 'copy-update' : 'worker-update');
+  const build = join(work, 'after');
+  mkdirSync(build, { recursive: true });
+  copyFileSync(SCRIPT, join(build, 'install.sh'));
+  copyFileSync(COMPOSE, join(build, 'compose.yaml'));
+  copyFileSync(WORKER_COMPOSE, join(build, 'compose.worker.yaml'));
+  if (copy) writeFileSync(join(work, 'replica.json'), '{}');
+  const script = join(work, 'update');
+  writeFileSync(script, `#!/usr/bin/env bash
+set -eu
+. "$STUB_UPDATER_LIB/state.sh"
+. "$STUB_UPDATER_LIB/server.sh"
+. "$STUB_UPDATER_LIB/update.sh"
+WORK=$STUB_UPDATE_WORK
+CONTROL=$WORK
+SERVER_DIR=$HORNHOOF_SERVER_DIR
+ROLE=data
+UPDATER_REV=2
+installer_control() { mkdir -p "$1"; }
+read_kind
+status=0
+run_installer after ghcr.io/invariant0x/hornhoof:after "$STUB_UPDATE_NODE" ghcr.io/invariant0x/hornhoof-updater:after || status=$?
+cat "$WORK/install.log"
+exit "$status"
+`);
+  return install({
+    script, args: [], tty: '', env: {
+      HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+      STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_HOSTNAME: 'updater-cid',
+      STUB_UPDATER_LIB: UPDATER_LIB, STUB_UPDATE_WORK: work, STUB_UPDATE_NODE: NEW_IMAGE,
+      HORNHOOF_SERVER_DIR: folder, HORNHOOF_SERVER: '',
       ...env,
     },
   });
@@ -255,5 +297,403 @@ describe('the network a computer\'s nodes share with their front', () => {
     expect(run.code, run.out).toBe(0);
     expect(run.out).toContain(`so it goes on through ${SERVER}`);
     expect(startOf(run.calls, NODE_A)).not.toContain('--network');
+  });
+
+  it("reuses the company's data front network across IP changes when a separate worker updates on a multi-company machine", () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const otherHome = join(computer.root, 'data-owner');
+    mkdirSync(otherHome, { recursive: true });
+
+    /* Company A runs its front in a separate HORNHOOF_ROLE=data installation under another user's home, while Company B
+       runs its own server and worker beside them on the same physical host. */
+    const dataA = install({
+      args: ['server', '--name', 'alpha'],
+      tty: '\n',
+      env: {
+        HOME: otherHome, HORNHOOF_HOME: join(otherHome, '.hornhoof'), HORNHOOF_DIR: join(otherHome, 'hornhoof'),
+        STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_IP_ADDR: LAN_ADDR_A, STUB_IP_ROUTE: LAN_ROUTE_A,
+      },
+    });
+    expect(dataA.code, dataA.out).toBe(0);
+    const dataADir = join(otherHome, 'hornhoof-alpha');
+    expect(readFileSync(join(dataADir, '.env'), 'utf8')).toContain('PUBLIC_URL=http://localhost:8080');
+
+    const dataB = computer.runServer(['--name', 'beta']);
+    expect(dataB.code, dataB.out).toBe(0);
+    const dataBDir = computer.folder('hornhoof-beta');
+    writeFileSync(
+      join(dataBDir, '.env'),
+      `${readFileSync(join(dataBDir, '.env'), 'utf8').replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${SERVER_B}`)}HORNHOOF_ROLE=data\nHORNHOOF_COMPANY=${COMPANY_B}\n`,
+    );
+
+    const workerB = computer.runJoin(['--server', SERVER_B], {
+      STUB_JOIN_BODY: body(`core hornhoof-bwork ${'U'.repeat(43)} 8081 ${COMPANY_B}`, plan(SUB_B, 'codex')),
+    });
+    expect(workerB.code, workerB.out).toBe(0);
+
+    /* Company A's separate HORNHOOF_ROLE=worker installation on the same host has no front of its own running (or runs on
+       another port), and NODE_AG previously sat on docker0 at 172.17.0.2 with a pinned DOCKER-USER rule to 8080. */
+    const workerADir = computer.folder('hornhoof-awork');
+    mkdirSync(workerADir, { recursive: true });
+    writeFileSync(join(workerADir, '.env'), [
+      'COMPOSE_PROJECT_NAME=hornhoof-awork', 'COMPOSE_FILE=compose.yaml:compose.worker.yaml', `HORNHOOF_SERVER_DIR=${workerADir}`,
+      'HORNHOOF_ROLE=worker', `HORNHOOF_COMPANY=${COMPANY_A}`, `HORNHOOF_JOIN_SERVER=${SERVER}`, `HORNHOOF_SERVERS=${SERVER}`,
+      `HORNHOOF_MACHINE_ID=${'cd'.repeat(16)}`, 'HORNHOOF_PORT=8084', 'HORNHOOF_PEER_PORT=8184',
+      'HORNHOOF_SUBNET=10.200.20.0/24', 'HORNHOOF_INTERNAL_SUBNET=10.200.21.0/24', 'HORNHOOF_NODES_SUBNET=10.200.22.0/24',
+      `HORNHOOF_NODE_REF=${NEW_IMAGE}`, '',
+    ].join('\n'));
+    for (const file of [COMPOSE, WORKER_COMPOSE]) writeFileSync(join(workerADir, file.endsWith('worker.yaml') ? 'compose.worker.yaml' : 'compose.yaml'), readFileSync(file, 'utf8'));
+
+    const dockerDaemonEnv = {
+      STUB_SERVERS: `hornhoof-alpha:${dataADir}:8080 hornhoof-beta:${dataBDir}:8081`,
+      STUB_CORES: `hornhoof-bwork:${computer.folder('hornhoof-bwork')}:8082 hornhoof-awork:${workerADir}:8084`,
+      STUB_DATA_COMPANIES: `hornhoof-alpha=${COMPANY_A} hornhoof-beta=${COMPANY_B}`,
+      STUB_CONTAINERS: `${NODE_AG}=${SERVER} ${NODE_B}=${SERVER_B}`,
+      STUB_NODE_IMAGES: `${NODE_AG}=${OLD_IMAGE} ${NODE_B}=${NEW_IMAGE}`,
+      STUB_NODE_SERVERS: `${NODE_AG}=http://host.docker.internal:8080 ${NODE_B}=http://host.docker.internal:8081`,
+      STUB_EXTRA_HOSTS: `${NODE_AG}=host.docker.internal:host-gateway ${NODE_B}=host.docker.internal:host-gateway`,
+      STUB_INITIAL_ENDPOINTS: `${NODE_AG}|bridge|172.17.0.2|`,
+      STUB_DOCKER_USER_ALLOW: '172.17.0.2:8080',
+    };
+
+    const update = updateOn(computer, workerADir, dockerDaemonEnv);
+    expect(update.code, update.out).toBe(0);
+    expect(waitOf(update.calls, NODE_AG)).toContain(onNetwork('hornhoof-alpha'));
+    expect(startOf(update.calls, NODE_AG)).toContain(onNetwork('hornhoof-alpha'));
+    expect(update.calls.some(call => call.includes('hornhoof-beta_nodes') || call.includes('hornhoof-bwork_nodes'))).toBe(false);
+    expect(starts(update.calls).some(call => call.includes(` --name ${NODE_B} `))).toBe(false);
+
+    const endpoints = readFileSync(join(computer.portsDir, 'endpoints'), 'utf8').trim().split('\n');
+    const agEndpoint = endpoints.find(line => line.startsWith(`${NODE_AG}|`))!.split('|');
+    expect(agEndpoint[1]).toBe('hornhoof-alpha_nodes');
+    expect(agEndpoint[2]).not.toBe('172.17.0.2');
+    expect(agEndpoint[3]).toBe('http://front:8080');
+
+    const dataUpdate = updateOn(computer, dataADir, {
+      ...dockerDaemonEnv, STUB_INITIAL_ENDPOINTS: '', STUB_NODE_RUNNING: NEW_IMAGE,
+      STUB_NODE_IMAGES: `${NODE_AG}=${NEW_IMAGE} ${NODE_B}=${NEW_IMAGE}`,
+    }, true);
+    expect(dataUpdate.code, dataUpdate.out).toBe(0);
+    expect(starts(dataUpdate.calls)).toEqual([]);
+    expect(readFileSync(join(computer.portsDir, 'endpoints'), 'utf8')).toContain(agEndpoint.join('|'));
+
+    /* Even if a node was already replaced onto NEW_IMAGE while stranded on docker0, the worker's node check moves it
+       onto the company's data front network once and leaves it alone on the next pass. */
+    writeFileSync(join(computer.portsDir, 'attached'), `hornhoof-beta_nodes|${NODE_B}\n`);
+    writeFileSync(join(computer.portsDir, 'endpoints'), `${NODE_AG}|bridge|172.17.0.2|\n`);
+    const healEnv = {
+      HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+      STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_HOSTNAME: 'updater-awork',
+      HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_WORKER_NODES: '1',
+      HORNHOOF_SERVER_DIR: workerADir, HORNHOOF_PULLED: '1', HORNHOOF_NODE_REF: NEW_IMAGE, HORNHOOF_SERVER: '',
+      ...dockerDaemonEnv,
+      STUB_NODE_IMAGES: `${NODE_AG}=${NEW_IMAGE} ${NODE_B}=${NEW_IMAGE}`,
+      STUB_INITIAL_ENDPOINTS: '',
+    };
+    const healed = install({ args: ['worker'], tty: '', env: healEnv });
+    expect(healed.code, healed.out).toBe(0);
+    expect(startOf(healed.calls, NODE_AG)).toContain(onNetwork('hornhoof-alpha'));
+    const steady = install({ args: ['worker'], tty: '', env: healEnv });
+    expect(steady.code, steady.out).toBe(0);
+    expect(starts(steady.calls)).toEqual([]);
+  });
+
+  it("keeps plan nodes on the server's front network when the data server updates before the separate worker", () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    expect(computer.runServer(['--name', 'alpha']).code).toBe(0);
+    expect(computer.runServer(['--name', 'beta']).code).toBe(0);
+    const alphaDir = computer.folder('hornhoof-alpha');
+    const betaDir = computer.folder('hornhoof-beta');
+    const workerDir = computer.folder('hornhoof-awork');
+    const previousServer = 'https://old-alpha.example.test';
+    writeFileSync(join(alphaDir, '.env'), readFileSync(join(alphaDir, '.env'), 'utf8').replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${SERVER}`));
+    writeFileSync(join(betaDir, '.env'), readFileSync(join(betaDir, '.env'), 'utf8').replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${SERVER_B}`));
+
+    const workerA = computer.runJoin([], {
+      STUB_JOIN_BODY: body(`core hornhoof-awork ${'T'.repeat(43)} 8080 ${COMPANY_A}`, plan(SUB_C, 'antigravity')),
+      STUB_SERVERS: `hornhoof-alpha:${alphaDir}:8080 hornhoof-beta:${betaDir}:8081`,
+      STUB_DATA_COMPANIES: `hornhoof-alpha=${COMPANY_A} hornhoof-beta=${COMPANY_B}`,
+    });
+    expect(workerA.code, workerA.out).toBe(0);
+    /* Joining on a machine that already runs the company's data server puts the plan node on the data front network. */
+    expect(startOf(workerA.calls, NODE_AG)).toContain(onNetwork('hornhoof-alpha'));
+    const workerSettings = join(workerDir, '.env');
+    writeFileSync(workerSettings, readFileSync(workerSettings, 'utf8').replace(/^HORNHOOF_SERVERS=.*$/m, `HORNHOOF_SERVERS=${SERVER},${previousServer}`));
+
+    /* Simulate NODE_AG before #2355 sitting on bridge at 172.17.0.2 with a pinned DOCKER-USER rule when hornhoof-alpha updates first. */
+    writeFileSync(join(computer.portsDir, 'attached'), '');
+    writeFileSync(join(computer.portsDir, 'node-nets'), '');
+    writeFileSync(join(computer.portsDir, 'endpoints'), `${NODE_AG}|bridge|172.17.0.2|\n`);
+
+    const serverUpdate = updateOn(computer, alphaDir, {
+      STUB_NODE_RUNNING: NEW_IMAGE,
+      STUB_SERVERS: `hornhoof-alpha:${alphaDir}:8080 hornhoof-beta:${betaDir}:8081`,
+      STUB_CORES: `hornhoof-awork:${workerDir}:8082`,
+      STUB_DATA_COMPANIES: `hornhoof-alpha=${COMPANY_A} hornhoof-beta=${COMPANY_B}`,
+      STUB_CONTAINERS: `${NODE_AG}= ${NODE_A}=${previousServer} ${NODE_B}=${SERVER_B}`,
+      STUB_NODE_SERVERS: `${NODE_AG}=http://host.docker.internal:8082 ${NODE_A}=http://host.docker.internal:8082 ${NODE_B}=http://host.docker.internal:8081`,
+      STUB_EXTRA_HOSTS: `${NODE_AG}=host.docker.internal:host-gateway`,
+      STUB_DOCKER_USER_ALLOW: '172.17.0.2:8080',
+    }, true);
+    expect(serverUpdate.code, serverUpdate.out).toBe(0);
+    expect(startOf(serverUpdate.calls, NODE_AG)).toBeDefined();
+    expect(startOf(serverUpdate.calls, NODE_AG)).toContain(onNetwork('hornhoof-alpha'));
+    expect(startOf(serverUpdate.calls, NODE_A)).toContain(onNetwork('hornhoof-alpha'));
+    expect(serverUpdate.calls.some(call => call.includes('hornhoof-beta_nodes'))).toBe(false);
+    expect(starts(serverUpdate.calls).some(call => call.includes(` --name ${NODE_B} `))).toBe(false);
+    expect(serverUpdate.calls).not.toContain('docker compose up -d --no-build app node');
+
+    const endpoint = readFileSync(join(computer.portsDir, 'endpoints'), 'utf8').split('\n').find(line => line.startsWith(`${NODE_AG}|`));
+    expect(endpoint).toMatch(new RegExp(`^${NODE_AG}\\|hornhoof-alpha_nodes\\|[^|]+\\|http://front:8080$`));
+    const workerUpdate = updateOn(computer, workerDir, {
+      STUB_SERVERS: `hornhoof-alpha:${alphaDir}:8080 hornhoof-beta:${betaDir}:8081`,
+      STUB_DATA_COMPANIES: `hornhoof-alpha=${COMPANY_A} hornhoof-beta=${COMPANY_B}`,
+      STUB_CONTAINERS: `${NODE_AG}=${SERVER} ${NODE_A}=${previousServer} ${NODE_B}=${SERVER_B}`,
+      STUB_NODE_IMAGES: `${NODE_AG}=${NEW_IMAGE} ${NODE_A}=${NEW_IMAGE} ${NODE_B}=${NEW_IMAGE}`,
+      STUB_NODE_SERVERS: '',
+    });
+    expect(workerUpdate.code, workerUpdate.out).toBe(0);
+    expect(starts(workerUpdate.calls)).toEqual([]);
+  });
+
+  it('finds a promoted data core in node mode without removing it on uninstall, and refuses a foreign front port', () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const joined = computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });
+    expect(joined.code, joined.out).toBe(0);
+    const dataCore = computer.folder('hornhoof-qwerty');
+    writeFileSync(join(dataCore, '.env'), `${readFileSync(join(dataCore, '.env'), 'utf8').replace('HORNHOOF_ROLE=worker', 'HORNHOOF_ROLE=data')}COMPOSE_PROFILES=data,builtin\n`);
+
+    const second = computer.runServer(['--name', 'beta']);
+    expect(second.code, second.out).toBe(0);
+    const betaDir = computer.folder('hornhoof-beta');
+    writeFileSync(join(betaDir, '.env'), readFileSync(join(betaDir, '.env'), 'utf8').replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${SERVER_B}`));
+
+    const sharedEnv = {
+      HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+      STUB_PORTS_DIR: computer.portsDir,
+      STUB_CORES: `hornhoof-qwerty:${dataCore}:8080`,
+      STUB_SERVERS: `hornhoof-beta:${betaDir}:8081`,
+      STUB_CONTAINERS: `${NODE_A}=${SERVER} ${NODE_B}=${SERVER_B}`,
+      STUB_NODE_SERVERS: `${NODE_A}=http://host.docker.internal:8080 ${NODE_B}=http://host.docker.internal:8081`,
+    };
+    const updated = install({ args: [], env: { ...sharedEnv, STUB_INITIAL_ENDPOINTS: `${NODE_A}|bridge|172.17.0.2|`, STUB_DOCKER_USER_ALLOW: '172.17.0.2:8080' } });
+    expect(updated.code, updated.out).toBe(0);
+    expect(startOf(updated.calls, NODE_A)).toContain(onNetwork('hornhoof-qwerty'));
+    expect(updated.out).toContain(`Claude: ready (${NODE_A})`);
+
+    /* --uninstall removes the plan node alone and never wipes a promoted HORNHOOF_ROLE=data folder. */
+    const uninstalled = install({ args: ['--uninstall'], tty: 'y\nn\n', env: sharedEnv });
+    expect(uninstalled.code, uninstalled.out).toBe(0);
+    expect(uninstalled.calls).toContain(`docker rm -f ${NODE_A}`);
+    expect(uninstalled.calls.some(call => call.includes('compose down'))).toBe(false);
+    expect(readFileSync(join(dataCore, '.env'), 'utf8')).toContain('HORNHOOF_ROLE=data');
+    expect(uninstalled.calls).not.toContain(`docker rm -f ${NODE_B}`);
+
+    /* If port 8080 now belongs to Company B (hornhoof-beta), Company A's node never attaches to hornhoof-beta_nodes. */
+    writeFileSync(join(computer.portsDir, 'fronts'), 'hornhoof-beta|8080|hornhoof-beta_default hornhoof-beta_nodes\n');
+    writeFileSync(join(betaDir, '.env'), readFileSync(join(betaDir, '.env'), 'utf8').replace('HORNHOOF_PORT=8081', 'HORNHOOF_PORT=8080'));
+    rmSync(dataCore, { recursive: true, force: true });
+    const isolated = (servers: string) => install({
+      args: ['--join', 'Ab3_d-Ef'.repeat(5) + 'xyz'],
+      env: {
+        HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+        STUB_PORTS_DIR: computer.portsDir, HORNHOOF_SERVER: SERVER,
+        STUB_JOIN_BODY: body('core-here 8080', plan(SUB_A, 'claude')),
+        STUB_SERVERS: servers,
+      },
+    });
+    const identified = isolated(`hornhoof-beta:${betaDir}:8080`);
+    rmSync(join(betaDir, '.env'));
+    for (const result of [identified, isolated('')]) {
+      expect(result.code, result.out).toBe(0);
+      expect(result.calls).toContain(`stdin ${SERVER} ${SUB_A} claude node-key-aaaaaaaaaaaaaaaa`);
+      expect(startOf(result.calls, NODE_A)).not.toContain('hornhoof-beta_nodes');
+    }
+  });
+
+  /* A neighbour's data server under another user's home, which this run sees only through Docker. Its settings are the
+     neighbour's own word: they may name any company's address. */
+  function neighbourServer(computer: ReturnType<typeof makeComputer>, name: string, publicUrl: string) {
+    const home = join(computer.root, `home-${name}`);
+    mkdirSync(home, { recursive: true });
+    const made = install({
+      args: ['server', '--name', name],
+      tty: '\n',
+      env: {
+        HOME: home, HORNHOOF_HOME: join(home, '.hornhoof'), HORNHOOF_DIR: join(home, 'hornhoof'),
+        STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_IP_ADDR: LAN_ADDR_A, STUB_IP_ROUTE: LAN_ROUTE_A,
+      },
+    });
+    expect(made.code, made.out).toBe(0);
+    const dir = join(home, `hornhoof-${name}`);
+    writeFileSync(join(dir, '.env'), readFileSync(join(dir, '.env'), 'utf8').replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${publicUrl}`));
+    const port = readFileSync(join(computer.portsDir, 'fronts'), 'utf8').split('\n').find(line => line.startsWith(`hornhoof-${name}|`))!.split('|')[1];
+    return { dir, port, words: `hornhoof-${name}:${dir}:${port}` };
+  }
+
+  it.each([
+    ['a node update, which knows no company id', 'node', `hornhoof-beta=${COMPANY_B}`],
+    ['a node update, where the neighbour\'s id cannot be read', 'node', ''],
+    ['an update of the worker core, where the neighbour\'s id cannot be read', 'worker', ''],
+  ])("never puts the company's node on a neighbour's front that names the company's address, at %s", (_, mode, companies) => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const joined = computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });
+    expect(joined.code, joined.out).toBe(0);
+    const coreDir = computer.folder('hornhoof-qwerty');
+    const corePort = readFileSync(join(computer.portsDir, 'fronts'), 'utf8').split('\n').find(line => line.startsWith('hornhoof-qwerty|'))!.split('|')[1];
+    const beta = neighbourServer(computer, 'beta', SERVER);
+
+    const env = {
+      HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+      STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1',
+      STUB_CORES: `hornhoof-qwerty:${coreDir}:${corePort}`, STUB_SERVERS: beta.words, STUB_DATA_COMPANIES: companies,
+      STUB_CONTAINERS: `${NODE_A}=${SERVER}`, STUB_NODE_IMAGES: `${NODE_A}=${OLD_IMAGE}`, STUB_NODE_SERVERS: `${NODE_A}=${SERVER}`,
+      STUB_INITIAL_ENDPOINTS: `${NODE_A}|bridge|172.17.0.2|`,
+    };
+    const update = mode === 'node'
+      ? install({ args: [], env })
+      : install({
+        args: ['worker'], tty: '', env: {
+          ...env, STUB_HOSTNAME: 'updater-qwerty', HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_WORKER_NODES: '1',
+          HORNHOOF_SERVER_DIR: coreDir, HORNHOOF_PULLED: '1', HORNHOOF_NODE_REF: NEW_IMAGE, HORNHOOF_SERVER: '',
+        },
+      });
+    expect(update.code, update.out).toBe(0);
+    expect(startOf(update.calls, NODE_A)).toBeDefined();
+    expect(update.calls.some(call => call.includes('hornhoof-beta_nodes'))).toBe(false);
+    expect(update.calls).not.toContain(`stdin http://host.docker.internal:${beta.port}`);
+    expect(startOf(update.calls, NODE_A)).toContain(onNetwork('hornhoof-qwerty'));
+  });
+
+  it("chooses no front when two data servers on the computer both say they are the company's", () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const joined = computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });
+    expect(joined.code, joined.out).toBe(0);
+    const coreDir = computer.folder('hornhoof-qwerty');
+    const corePort = readFileSync(join(computer.portsDir, 'fronts'), 'utf8').split('\n').find(line => line.startsWith('hornhoof-qwerty|'))!.split('|')[1];
+    const beta = neighbourServer(computer, 'beta', SERVER_B);
+    const alpha = neighbourServer(computer, 'alpha', SERVER);
+
+    const update = install({
+      args: ['worker'], tty: '', env: {
+        HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+        STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_HOSTNAME: 'updater-qwerty',
+        HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_WORKER_NODES: '1',
+        HORNHOOF_SERVER_DIR: coreDir, HORNHOOF_PULLED: '1', HORNHOOF_NODE_REF: NEW_IMAGE, HORNHOOF_SERVER: '',
+        STUB_CORES: `hornhoof-qwerty:${coreDir}:${corePort}`, STUB_SERVERS: `${beta.words} ${alpha.words}`,
+        STUB_DATA_COMPANIES: `hornhoof-beta=${COMPANY_A} hornhoof-alpha=${COMPANY_A}`,
+        STUB_CONTAINERS: `${NODE_A}=${SERVER}`, STUB_NODE_IMAGES: `${NODE_A}=${OLD_IMAGE}`, STUB_NODE_SERVERS: `${NODE_A}=${SERVER}`,
+      },
+    });
+    expect(update.code, update.out).toBe(0);
+    expect(startOf(update.calls, NODE_A)).toBeDefined();
+    expect(update.calls.some(call => call.includes('hornhoof-beta_nodes') || call.includes('hornhoof-alpha_nodes'))).toBe(false);
+    expect(update.calls.some(call => call.includes(`host.docker.internal:${beta.port}`) || call.includes(`host.docker.internal:${alpha.port}`))).toBe(false);
+  });
+
+  it("chooses no front at a node update when the user's own installs that name the server know two different companies", () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const joined = computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });
+    expect(joined.code, joined.out).toBe(0);
+    const coreDir = computer.folder('hornhoof-qwerty');
+    const fronts = () => readFileSync(join(computer.portsDir, 'fronts'), 'utf8').split('\n');
+    const corePort = fronts().find(line => line.startsWith('hornhoof-qwerty|'))!.split('|')[1];
+    const own = { HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof') };
+    /* A data server in this user's own folders that also names the company's address, but knows another company. */
+    const made = install({
+      args: ['server', '--name', 'beta'], tty: '\n',
+      env: { ...own, STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_IP_ADDR: LAN_ADDR_A, STUB_IP_ROUTE: LAN_ROUTE_A },
+    });
+    expect(made.code, made.out).toBe(0);
+    const betaDir = join(computer.home, 'hornhoof-beta');
+    writeFileSync(join(betaDir, '.env'), readFileSync(join(betaDir, '.env'), 'utf8').replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${SERVER}`));
+    const betaPort = fronts().find(line => line.startsWith('hornhoof-beta|'))!.split('|')[1];
+
+    const update = install({
+      args: [], env: {
+        ...own, STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1',
+        STUB_CORES: `hornhoof-qwerty:${coreDir}:${corePort}`, STUB_SERVERS: `hornhoof-beta:${betaDir}:${betaPort}`,
+        STUB_DATA_COMPANIES: `hornhoof-beta=${COMPANY_B}`,
+        STUB_CONTAINERS: `${NODE_A}=${SERVER}`, STUB_NODE_IMAGES: `${NODE_A}=${OLD_IMAGE}`, STUB_NODE_SERVERS: `${NODE_A}=${SERVER}`,
+        STUB_INITIAL_ENDPOINTS: `${NODE_A}|bridge|172.17.0.2|`,
+      },
+    });
+    expect(update.code, update.out).toBe(0);
+    expect(startOf(update.calls, NODE_A)).toBeDefined();
+    expect(update.calls.some(call => call.includes('hornhoof-beta_nodes') || call.includes('hornhoof-qwerty_nodes'))).toBe(false);
+    expect(update.calls.some(call => call.includes(`host.docker.internal:${betaPort}`) || call.includes(`host.docker.internal:${corePort}`))).toBe(false);
+  });
+
+  it("keeps the company's own worker front when a neighbour's worker core says it is the same company", () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const joined = computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });
+    expect(joined.code, joined.out).toBe(0);
+    const home = join(computer.root, 'home-nwork');
+    mkdirSync(home, { recursive: true });
+    const neighbour = computer.runJoin([], {
+      HOME: home, HORNHOOF_HOME: join(home, '.hornhoof'), HORNHOOF_DIR: join(home, 'hornhoof'),
+      STUB_JOIN_BODY: body(`core hornhoof-nwork ${'N'.repeat(43)} 8080 ${COMPANY_A}`),
+    });
+    expect(neighbour.code, neighbour.out).toBe(0);
+    const fronts = readFileSync(join(computer.portsDir, 'fronts'), 'utf8').split('\n');
+    const portOf = (project: string) => fronts.find(line => line.startsWith(`${project}|`))!.split('|')[1];
+    const coreDir = computer.folder('hornhoof-qwerty');
+    const nworkDir = join(home, 'hornhoof-nwork');
+
+    const update = install({
+      args: ['worker'], tty: '', env: {
+        HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+        STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_HOSTNAME: 'updater-qwerty',
+        HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_WORKER_NODES: '1',
+        HORNHOOF_SERVER_DIR: coreDir, HORNHOOF_PULLED: '1', HORNHOOF_NODE_REF: NEW_IMAGE, HORNHOOF_SERVER: '',
+        STUB_CORES: `hornhoof-nwork:${nworkDir}:${portOf('hornhoof-nwork')} hornhoof-qwerty:${coreDir}:${portOf('hornhoof-qwerty')}`,
+        STUB_CONTAINERS: `${NODE_A}=${SERVER}`, STUB_NODE_IMAGES: `${NODE_A}=${OLD_IMAGE}`, STUB_NODE_SERVERS: `${NODE_A}=${SERVER}`,
+      },
+    });
+    expect(update.code, update.out).toBe(0);
+    expect(startOf(update.calls, NODE_A)).toContain(onNetwork('hornhoof-qwerty'));
+    expect(update.calls.some(call => call.includes('hornhoof-nwork_nodes'))).toBe(false);
+  });
+
+  it('keeps the company address when a local core is installed but its front is stopped', () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    olderCore(computer);
+    const update = install({
+      args: [],
+      env: {
+        HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof'),
+        STUB_PORTS_DIR: computer.portsDir, STUB_CONTAINERS: `${NODE_A}=${SERVER}`,
+        STUB_NODE_SERVERS: `${NODE_A}=${SERVER}`,
+      },
+    });
+    expect(update.code, update.out).toBe(0);
+    expect(startOf(update.calls, NODE_A)).toBeDefined();
+    expect(update.calls.filter(call => call.endsWith(' set-server'))).toEqual([]);
+  });
+
+  it('uses the registered company address for a worker node when no local front is running', () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const folder = olderCore(computer);
+    const update = coreUpdate(computer, folder, {
+      HORNHOOF_WORKER_NODES: '1', HORNHOOF_NODE_REF: NEW_IMAGE,
+      STUB_CONTAINERS: `${NODE_A}=${SERVER}`, STUB_NODE_SERVERS: `${NODE_A}=http://host.docker.internal:8080`,
+    });
+    expect(update.code, update.out).toBe(0);
+    expect(waitOf(update.calls, NODE_A)).toContain(`-e HORNHOOF_FRONT_URL=${SERVER}`);
+    expect(update.calls).toContain(`stdin ${SERVER}`);
+    expect(startOf(update.calls, NODE_A)).not.toContain('--network');
+  });
+
+  it('puts back the old node address if its replacement fails after moving to the local front', () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const folder = olderCore(computer);
+    const update = coreUpdate(computer, folder, {
+      STUB_CONTAINERS: `${NODE_A}=${SERVER}`, STUB_NODE_SERVERS: `${NODE_A}=${SERVER}`, STUB_NEW_NODE_STOPPED: NODE_A,
+    });
+    expect(update.code).not.toBe(0);
+    expect(update.calls).toContain('stdin http://host.docker.internal:8080');
+    const restoredAddress = update.calls.indexOf(`stdin ${SERVER}`);
+    expect(restoredAddress).toBeGreaterThan(update.calls.indexOf(startOf(update.calls, NODE_A)));
+    expect(update.calls.indexOf(`docker start ${NODE_A}`)).toBeGreaterThan(restoredAddress);
   });
 });

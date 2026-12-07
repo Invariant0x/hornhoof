@@ -216,6 +216,8 @@ services:
       HORNHOOF_HOST_MEMORY: ${HORNHOOF_HOST_MEMORY:-}
     volumes:
       - nodedata:/data
+      # The machine's shared disk book and the updater's measure of the computer's own disk (#2374).
+      - disk:/disk
     # Browsers that agents run for checks need more shared memory than Docker's 64 MB.
     shm_size: 2gb
     # Root inside this container only, to start each company key's jobs as a user of its own.
@@ -268,6 +270,8 @@ services:
       - control:/control
       - computer:/computer
       - ${HORNHOOF_SERVER_DIR:-.}:${HORNHOOF_SERVER_DIR:-/srv/hornhoof}
+      # Where it writes what the computer's own disk holds, read through the folder above, for the nodes (#2374).
+      - disk:/disk
     networks:
       - default
 
@@ -297,3 +301,7 @@ volumes:
   harness:
   files:
   keeper:
+  # One for the whole machine, whatever the compose project is called: the nodes and the updater of every installation on
+  # it keep one book of the machine's disk here (#2374).
+  disk:
+    name: hornhoof-disk
