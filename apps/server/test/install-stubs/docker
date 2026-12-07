@@ -58,6 +58,11 @@ container_line() {
   init_containers
   awk -F'|' -v want="$1" '$1 == want { print; exit }' "$CONTAINERS"
 }
+is_nodes_updater() {
+  local u
+  for u in ${STUB_NODES_UPDATER:-}; do [ "$u" = "$1" ] && return 0; done
+  return 1
+}
 # STUB_NODE_RUNNING is the image the server's built-in node runs now; STUB_IMAGE_IDS words are "ref=id" for tags that
 # point at the same image.
 id_of() {
@@ -370,9 +375,9 @@ compose_networks_down() {
 }
 case "$1" in
   info) echo "Server Version: 28.0.0" ;;
-  # STUB_PULL: "fail" for every image, "node" for the node's alone. A pull says how far it is, as Docker does.
+  # STUB_PULL: "fail" for every image, "node" for the node's alone, "updater" for the updater's alone. A pull says how far it is, as Docker does.
   pull)
-    case "${STUB_PULL:-ok}:$2" in fail:* | node:*hornhoof-node*) echo "pull access denied" >&2; exit 1 ;; esac
+    case "${STUB_PULL:-ok}:$2" in fail:* | node:*hornhoof-node* | updater:*hornhoof-updater*) echo "pull access denied" >&2; exit 1 ;; esac
     echo "4f4fb700ef54: Pulling fs layer" ;;
   create)
     case "$*" in
@@ -414,7 +419,7 @@ case "$1" in
   start)
     init_containers
     target=${!#}
-    [ -n "$(container_line "$target")" ] || exit 1
+    [ -n "$(container_line "$target")" ] || is_nodes_updater "$target" || exit 1
     rm -f "$STUB_STATE/stopped-$target"
     touch "$STUB_STATE/started-$target" ;;
   # STUB_NODES_UPDATER_TOP: what docker top shows in the updater of the server's nodes: "idle", "installer" while an installer
@@ -495,8 +500,11 @@ case "$1" in
         exit 0 ;;
     esac
     # STUB_NODES_UPDATER_MOUNTS: the folders the updater of the server's nodes mounts read-only, one a line.
+    # STUB_NODES_UPDATER_INSPECT=fail: Docker does not answer inspect on that updater.
     case "${3:-}" in
       *.Mounts*)
+        [ "${STUB_NODES_UPDATER_INSPECT:-}" != fail ] || { echo 'Error response from daemon: a fault of the fixture' >&2; exit 1; }
+        case "${3:-}" in *'(eq .Type "bind")'*'(not .RW)'*'.Destination'*) ;; *) echo "unexpected Mounts format: ${3:-}" >&2; exit 1 ;; esac
         [ "${!#}" = "${STUB_NODES_UPDATER:-}" ] || exit 1
         [ -z "${STUB_NODES_UPDATER_MOUNTS:-}" ] || printf '%s\n' "$STUB_NODES_UPDATER_MOUNTS"
         exit 0 ;;
@@ -668,7 +676,14 @@ case "$1" in
     # STUB_HOST_DISK_MOUNT=fail: Docker cannot give a container the folder the updater of the nodes measures the computer's disk
     # through. STUB_START_NODES=fail: the updater of the nodes does not start, for another reason.
     case " $* " in
-      *' --mount type=bind,source='*'/host-disk,'*) [ "${STUB_HOST_DISK_MOUNT:-}" != fail ] || { echo 'docker: Error response from daemon: invalid mount config for type "bind": bind source path does not exist' >&2; exit 125; } ;;
+      *' --mount type=bind,source='*'/host-disk,'*)
+        run_args=" $* "
+        bind_src=${run_args#* --mount type=bind,source=}
+        bind_src=${bind_src%%,*}
+        if [ "${STUB_HOST_DISK_MOUNT:-}" = fail ] || [ ! -d "$bind_src" ] || [ -L "$bind_src" ]; then
+          echo 'docker: Error response from daemon: invalid mount config for type "bind": bind source path does not exist' >&2
+          exit 125
+        fi ;;
       *' start-nodes '*) [ "${STUB_START_NODES:-}" != fail ] || { echo 'docker: Error response from daemon: Conflict. The container name is already in use.' >&2; exit 125; } ;;
     esac
     # STUB_WAIT_UPDATE is what the node's wait-update ends with. STUB_WAIT_BUSY names a node whose work ends late: its

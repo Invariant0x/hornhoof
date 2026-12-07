@@ -218,6 +218,8 @@ disk_space_of() {
 # Nothing is written into the folder, and nothing at all where no shared volume is mounted. At most once per
 # HORNHOOF_HOST_DISK_EVERY seconds (default 5 minutes), as a measure counts for 15. The updater of a server's nodes on a
 # machine with no server names the folder it measures through (#2413).
+disk_host_measure_due() { DISK_HOST_AT=0; }
+
 disk_host_measure() {
   local dir=${HORNHOOF_DISK_DIR:-/disk} folder=${1:-${SERVER_DIR:-/srv/hornhoof}} every now stamp tmp total='' free=''
   [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
@@ -228,7 +230,7 @@ disk_host_measure() {
   DISK_HOST_AT=$((now + every))
   stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   tmp=$(mktemp "$dir/.host-disk.XXXXXX" 2> /dev/null) || return 0
-  if [ -d "$folder" ]; then read -r total free <<< "$(disk_space_of "$folder" || true)" || true; fi
+  if [ -d "$folder" ] && [ ! -L "$folder" ]; then read -r total free <<< "$(disk_space_of "$folder" || true)" || true; fi
   if plain_number "$total" && plain_number "$free"; then
     jq -nc --arg at "$stamp" --argjson total "$total" --argjson free "$free" '{at: $at, total: $total, free: $free}' > "$tmp" 2> /dev/null
   else

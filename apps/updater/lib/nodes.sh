@@ -258,11 +258,44 @@ plain_host_folder() {
   [ "${#1}" -le 200 ]
 }
 
+# Whether NODES_HOST_DIR is a plain, existing, non-symlinked folder whose parent is not a symlink either.
+valid_nodes_host_dir() {
+  [ -n "$NODES_HOST_DIR" ] && plain_host_folder "$NODES_HOST_DIR" || return 1
+  [ -d "$NODES_HOST_DIR" ] && [ ! -L "$NODES_HOST_DIR" ] && [ ! -L "${NODES_HOST_DIR%/host-disk}" ]
+}
+
 # The computer's disk, measured into the shared volume for the nodes here through the folder this updater mounts, when it
 # has one.
 nodes_host_measure() {
-  [ -n "$NODES_HOST_DIR" ] && plain_host_folder "$NODES_HOST_DIR" || return 0
+  valid_nodes_host_dir || return 0
   disk_host_measure "$NODES_HOST_DIR" || printf "Could not measure the computer's disk.\n"
+}
+
+NODES_BEAT_PID=''
+
+# Keeps the 15-minute host-disk measurement fresh while waiting on long node drains or backoffs.
+start_nodes_measure_beat() {
+  stop_nodes_measure_beat
+  valid_nodes_host_dir || return 0
+  local beat=${HORNHOOF_MEASURE_BEAT_S:-$(disk_setting "${HORNHOOF_HOST_DISK_EVERY:-}" 3600 300)}
+  [ "$beat" != 0 ] || beat=300
+  local owner=$$
+  (
+    while kill -0 "$owner" 2> /dev/null; do
+      /bin/sleep "$beat" || break
+      kill -0 "$owner" 2> /dev/null || break
+      disk_host_measure_due
+      nodes_host_measure > /dev/null 2>&1 || true
+    done
+  ) &
+  NODES_BEAT_PID=$!
+}
+
+stop_nodes_measure_beat() {
+  [ -n "$NODES_BEAT_PID" ] || return 0
+  kill "$NODES_BEAT_PID" 2> /dev/null || true
+  wait "$NODES_BEAT_PID" 2> /dev/null || true
+  NODES_BEAT_PID=''
 }
 
 # served <name> <file>: what the installer a server serves says in that line of its own, read as data.
@@ -330,9 +363,11 @@ nodes_look() {
     return 0
   fi
   if [ "$updater" != "$2" ]; then
+    local -a move_folder=()
+    if valid_nodes_host_dir; then move_folder=("$NODES_HOST_DIR"); fi
     tell "Moving to $updater, the updater of the build $1 runs. That one moves the nodes."
     docker run -d --rm --name "$(updater_name "$1")-move" -v /var/run/docker.sock:/var/run/docker.sock "$updater" start-nodes "$1" "$updater" "$3" \
-      ${NODES_HOST_DIR:+"$NODES_HOST_DIR"} > /dev/null || {
+      ${move_folder[@]+"${move_folder[@]}"} > /dev/null || {
       tell "Could not start $updater, so the nodes here stay as they are for now."
       return 1
     }
@@ -347,7 +382,9 @@ nodes_look() {
     HORNHOOF_FROM_UPDATER=1 HORNHOOF_NODES_ONLY="$plan" HORNHOOF_TTY=/dev/null bash "$WORK/install.sh" > "$WORK/$plan.log" 2>&1 &
     pids="$pids $!"
   done
+  start_nodes_measure_beat
   for pid in $pids; do wait "$pid" || failed=1; done
+  stop_nodes_measure_beat
   for plan in $behind; do cat "$WORK/$plan.log"; done
   [ -z "$failed" ]
 }
@@ -361,7 +398,7 @@ nodes_mode() {
     printf 'Usage: updater.sh nodes <server address> <updater image by digest> <host hash> [--once]\n' >&2
     exit 2
   fi
-  trap '[ -z "${DISK_PRIVATE_DIR:-}" ] || rm -rf -- "${DISK_PRIVATE_DIR:?}" 2> /dev/null || true' EXIT
+  trap 'stop_nodes_measure_beat; [ -z "${DISK_PRIVATE_DIR:-}" ] || rm -rf -- "${DISK_PRIVATE_DIR:?}" 2> /dev/null || true' EXIT
   while true; do
     nodes_host_measure
     WORK=$(mktemp -d)
@@ -370,11 +407,17 @@ nodes_mode() {
     rm -rf "$WORK"
     if [ "${4:-}" = --once ]; then exit "$code"; fi
     disk_care || printf 'Could not look after the Docker disk.\n'
+    if [ "$code" -ne 0 ]; then
+      disk_host_measure_due
+      nodes_host_measure
+    fi
+    start_nodes_measure_beat
     case "$code" in
       0) sleep "$NODES_EVERY" ;;
       2) sleep "$NODES_UNREACHED" ;;
       *) sleep "$NODES_BACKOFF" ;;
     esac
+    stop_nodes_measure_beat
   done
 }
 
@@ -394,6 +437,9 @@ start_nodes() {
   name=$(updater_name "$1")
   [ "$(docker inspect --format '{{if .State.Running}}{{.Config.Image}}{{end}}' "$name" 2> /dev/null || true)" != "$2" ] || return 0
   docker image inspect "$2" > /dev/null 2>&1 || docker pull "$2" > /dev/null || return 1
+  if [ "${#measure[@]}" -gt 0 ]; then
+    docker run --rm --network none "${measure[@]}" --entrypoint true "$2" > /dev/null 2>&1 || return 1
+  fi
   for old in $(docker ps -aq --filter label=hornhoof.updater=nodes --filter "label=hornhoof.server=$1" 2> /dev/null || true); do
     docker rm -f "$old" > /dev/null 2>&1 || true
   done

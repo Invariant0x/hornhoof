@@ -1565,14 +1565,24 @@ nodes_updaters() {
   esac
 }
 
+empty_host_disk_dir() {
+  local entry
+  for entry in "$1"/* "$1"/.*; do
+    case "${entry##*/}" in '.' | '..') continue ;; esac
+    if [ -e "$entry" ] || [ -L "$entry" ]; then return 1; fi
+  done
+}
+
 # The folder the updater of these nodes measures the computer's disk through (#2413): an empty one in this script's own, which
 # it mounts read-only at the same path, so it sees nothing of the computer but the free space of the disk that folder is on.
 # An absolute path of plain characters with no . or .. in it, or none.
 host_disk_folder() {
-  local folder="$STATE_DIR/host-disk"
+  local folder="${STATE_DIR%/}/host-disk"
+  [ -n "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || return 1
+  case "$folder" in /?*/host-disk) ;; *) return 1 ;; esac
   [[ "$folder" =~ ^/[A-Za-z0-9._/-]{1,190}$ ]] || return 1
   case "$folder/" in */./* | */../* | *//*) return 1 ;; esac
-  mkdir -p "$folder" 2> /dev/null && [ -d "$folder" ] && [ ! -L "$folder" ] || return 1
+  mkdir -p "$folder" 2> /dev/null && [ -d "$folder" ] && [ ! -L "$folder" ] && [ ! -L "${STATE_DIR%/}" ] && empty_host_disk_dir "$folder" || return 1
   printf '%s\n' "$folder"
 }
 

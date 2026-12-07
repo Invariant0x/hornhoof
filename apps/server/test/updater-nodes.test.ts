@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -317,6 +317,7 @@ describe('updater of a server\'s nodes and the computer\'s own disk, on a machin
 
   it.each([
     '/',
+    '/host-disk',
     '/home/user/.hornhoof',
     'home/user/.hornhoof/host-disk',
     '/home/user/.hornhoof/host-disk/',
@@ -328,7 +329,7 @@ describe('updater of a server\'s nodes and the computer\'s own disk, on a machin
     `/${'a'.repeat(200)}/host-disk`,
   ])('starts nothing with a folder that is not one install.sh keeps for the measure: %s', async folder => {
     const r = await updater(['start-nodes', SERVER, NEXT, HOST, folder], { STUB_NODES_UPDATERS: 'old-1' });
-    expect(r.code).not.toBe(0);
+    expect(r.code).toBe(2);
     expect(r.calls.filter(c => c.startsWith('docker rm') || c.startsWith('docker run'))).toEqual([]);
   });
 
@@ -339,6 +340,117 @@ describe('updater of a server\'s nodes and the computer\'s own disk, on a machin
     expect(runs(r.calls)).toEqual([`${FIRST} ${NEXT} nodes ${SERVER} ${NEXT} ${HOST}`]);
     const moved = await look({}, { updater: NEXT });
     expect(moves(moved.calls)).toEqual([`docker run -d --rm --name ${name}-move -v /var/run/docker.sock:/var/run/docker.sock ${NEXT} start-nodes ${SERVER} ${NEXT} ${HOST}`]);
+  });
+
+  it('rejects symlinked HORNHOOF_HOST_DIR or symlinked parent folder without measuring the link target or clobbering host-disk.json', async () => {
+    const m = machine();
+    const prior = JSON.stringify({ at: '2026-12-07T08:00:00Z', total: 500_000_000_000, free: 100_000_000_000 });
+    writeFileSync(join(m.shared, 'host-disk.json'), prior);
+
+    /* Symlink directly at /host-disk pointing to / (container rootfs). */
+    rmSync(m.folder, { recursive: true, force: true });
+    symlinkSync('/', m.folder);
+    expect((await look({ ...current, ...m.env })).code).toBe(0);
+    expect(readFileSync(join(m.shared, 'host-disk.json'), 'utf8')).toBe(prior);
+
+    /* Dangling symlink at /host-disk must not overwrite host-disk.json with {at, why}. */
+    rmSync(m.folder, { force: true });
+    symlinkSync(join(m.shared, 'missing-target'), m.folder);
+    expect((await look({ ...current, ...m.env })).code).toBe(0);
+    expect(readFileSync(join(m.shared, 'host-disk.json'), 'utf8')).toBe(prior);
+
+    /* Symlinked parent directory containing a real host-disk subfolder. */
+    const realTarget = mkdtempSync(join(tmpdir(), 'hh-real-parent-'));
+    onTestFinished(() => rmSync(realTarget, { recursive: true, force: true }));
+    mkdirSync(join(realTarget, 'host-disk'));
+    const linkParent = join(dirname(m.folder), 'linked-home');
+    symlinkSync(realTarget, linkParent);
+    expect((await look({ ...current, ...m.env, HORNHOOF_HOST_DIR: join(linkParent, 'host-disk') })).code).toBe(0);
+    expect(readFileSync(join(m.shared, 'host-disk.json'), 'utf8')).toBe(prior);
+  });
+
+  it('self-upgrades cleanly without forwarding an invalid or symlinked HORNHOOF_HOST_DIR that would wedge start-nodes', async () => {
+    const m = machine();
+    rmSync(m.folder, { recursive: true, force: true });
+    symlinkSync('/', m.folder);
+    for (const bad of [`${m.folder}/../host-disk`, `${m.folder}/`, m.folder]) {
+      const r = await look({ ...m.env, HORNHOOF_HOST_DIR: bad }, { updater: NEXT });
+      expect(r.code).toBe(0);
+      expect(moves(r.calls)).toEqual([`docker run -d --rm --name ${name}-move -v /var/run/docker.sock:/var/run/docker.sock ${NEXT} start-nodes ${SERVER} ${NEXT} ${HOST}`]);
+    }
+  });
+
+  it('keeps the existing updater intact in start-nodes when the mount or volume pre-flight fails', async () => {
+    const stubDir = mkdtempSync(join(tmpdir(), 'hh-docker-wrap-'));
+    onTestFinished(() => rmSync(stubDir, { recursive: true, force: true }));
+    const realStubs = fileURLToPath(new URL('./updater-stubs', import.meta.url));
+    const toolsDir = mkdtempSync(join(tmpdir(), 'hh-jq-wrap-'));
+    onTestFinished(() => rmSync(toolsDir, { recursive: true, force: true }));
+    if (JQ) symlinkSync(JQ, join(toolsDir, 'jq'));
+    const wrap = join(stubDir, 'docker');
+    writeFileSync(
+      wrap,
+      [
+        '#!/usr/bin/env bash',
+        'if [ "${1:-}" = run ] && [[ " $* " == *" --mount type=bind,source="* ]]; then',
+        '  printf "docker %s\\n" "$*" >> "$STUB_LOG"',
+        '  echo "bind source path does not exist" >&2',
+        '  exit 125',
+        'fi',
+        `exec "${join(realStubs, 'docker')}" "$@"`,
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const r = await updater(
+      ['start-nodes', SERVER, NEXT, HOST, FOLDER],
+      { PATH: `${stubDir}:${realStubs}:${toolsDir}:/usr/bin:/bin`, STUB_NODES_UPDATERS: 'old-1', STUB_NODES_UPDATER_IMAGE: SELF },
+    );
+    expect(r.code).not.toBe(0);
+    expect(r.calls.filter(c => c.startsWith('docker rm'))).toEqual([]);
+  });
+
+  it('refreshes host-disk.json during a blocked node drain so the 15-minute measurement does not expire', async () => {
+    const m = machine();
+    const holdDir = mkdtempSync(join(tmpdir(), 'hh-drain-hold-'));
+    onTestFinished(() => rmSync(holdDir, { recursive: true, force: true }));
+    const holdInfo = join(holdDir, 'held');
+    const diskJson = join(m.shared, 'host-disk.json');
+
+    const child = spawn(
+      'bash',
+      [fileURLToPath(new URL('../../updater/updater.sh', import.meta.url)), 'nodes', SERVER, SELF, HOST, '--once'],
+      {
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: `${fileURLToPath(new URL('./updater-stubs', import.meta.url))}:${dirname(JQ)}:/usr/bin:/bin`,
+          TMPDIR: holdDir,
+          HOME: holdDir,
+          STUB_LOG: join(holdDir, 'stub.log'),
+          STUB_STATE: holdDir,
+          STUB_SERVED: serve(holdDir, {}),
+          HORNHOOF_INSTALLER: bundled(holdDir),
+          STUB_PLAN_NODES: `${CLAUDE}=${PLAN_A}=${OLD_NODE}`,
+          STUB_INSTALLER_HOLD: holdInfo,
+          ...m.env,
+          HORNHOOF_MEASURE_BEAT_S: '0.05',
+        },
+      },
+    );
+    onTestFinished(() => killProcessGroup(child.pid));
+
+    await eventually(() => existsSync(holdInfo) && existsSync(diskJson));
+    /* Overwrite host-disk.json with a marker while wait "$pid" is blocked, then verify the background beat refreshes it. */
+    writeFileSync(diskJson, JSON.stringify({ at: '2020-01-01T00:00:00Z', total: 1, free: 1 }));
+    await eventually(() => {
+      const refreshed = JSON.parse(readFileSync(diskJson, 'utf8')) as { at: string; total: number };
+      return refreshed.at !== '2020-01-01T00:00:00Z' && refreshed.total > 1;
+    });
+    /* Release the held installer FIFO and verify clean exit 0. */
+    writeFileSync(join(holdDir, 'installer-hold'), 'go\n');
+    const [exitCode] = (await once(child, 'exit')) as [number | null];
+    expect(exitCode).toBe(0);
   });
 });
 

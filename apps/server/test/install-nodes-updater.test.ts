@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -184,6 +184,8 @@ describe('install.sh and an updater of the nodes from before it measured the com
     const r = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_START_NODES: 'fail' });
     expect(r.code).toBe(0);
     expect(r.calls.filter(c => c.includes('updater-cid') && /^docker (stop|rm|kill|restart|start)\b/.test(c))).toEqual([STOP, 'docker start updater-cid']);
+    expect(existsSync(join(r.dir, 'started-updater-cid'))).toBe(true);
+    expect(existsSync(join(r.dir, 'stopped-updater-cid'))).toBe(false);
     expect(starts(r.calls)).toEqual([START(r.home)]);
     expect(r.out).toContain('Could not start the updater of these nodes');
     expect(r.out).not.toContain(UNMEASURED);
@@ -193,6 +195,7 @@ describe('install.sh and an updater of the nodes from before it measured the com
     const home = machine();
     const kept = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: join(home, 'host-disk') }, home);
     expect(kept.code).toBe(0);
+    expect(kept.calls).toContain('docker inspect --format {{range .Mounts}}{{if and (eq .Type "bind") (not .RW)}}{{println .Destination}}{{end}}{{end}} updater-cid');
     /* Each node this join starts gets a docker stop first, as any start of a node does; the updater gets none. */
     expect(kept.calls.some(c => c.startsWith('docker top') || c === STOP || c.includes('--entrypoint true'))).toBe(false);
     expect(starts(kept.calls)).toEqual([]);
@@ -200,6 +203,68 @@ describe('install.sh and an updater of the nodes from before it measured the com
     const replaced = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_MOUNTS: '/etc/hornhoof' });
     expect(replaced.calls).toContain(STOP);
     expect(starts(replaced.calls)).toEqual([START(replaced.home)]);
+  });
+
+  it('leaves the running updater alone when docker inspect fails or when more than one updater container is running', () => {
+    const unread = again({ STUB_NODES_UPDATER_TOP: 'idle', STUB_NODES_UPDATER_INSPECT: 'fail' });
+    expect(unread.code).toBe(0);
+    expect(unread.calls.some(c => c.startsWith('docker top') || c === STOP || c.includes('--entrypoint true'))).toBe(false);
+    expect(starts(unread.calls)).toEqual([]);
+
+    const multi = again({ STUB_NODES_UPDATER: 'updater-1\nupdater-2', STUB_NODES_UPDATER_TOP: 'idle' });
+    expect(multi.code).toBe(0);
+    expect(multi.calls.some(c => c.startsWith('docker top') || c.includes('--entrypoint true'))).toBe(false);
+    expect(starts(multi.calls)).toEqual([]);
+  });
+
+  it('skips the mount probe without printing UNMEASURED when STATE_DIR or host-disk is non-plain, symlinked, or non-empty, or when the updater image cannot be pulled', () => {
+    /* Non-plain HORNHOOF_HOME with spaces falls back to START_BEFORE on fresh install without probing or printing UNMEASURED. */
+    const base = machine();
+    const spacedHome = join(base, 'my home', '.hornhoof');
+    mkdirSync(spacedHome, { recursive: true });
+    writeFileSync(join(spacedHome, 'machine'), MACHINE);
+    const spaced = install({ script: served(), env: { HORNHOOF_HOME: spacedHome } });
+    expect(spaced.code).toBe(0);
+    expect(starts(spaced.calls)).toEqual([START_BEFORE]);
+    expect(spaced.calls.some(c => c.includes('--entrypoint true'))).toBe(false);
+    expect(spaced.out).not.toContain(UNMEASURED);
+
+    /* Symlinked host-disk is refused. */
+    const symLeafHome = machine();
+    symlinkSync('/', join(symLeafHome, 'host-disk'));
+    const symLeaf = again({ STUB_NODES_UPDATER_TOP: 'idle' }, symLeafHome);
+    expect(symLeaf.code).toBe(0);
+    expect(symLeaf.calls.some(c => c === STOP || c.includes('--entrypoint true'))).toBe(false);
+    expect(starts(symLeaf.calls)).toEqual([]);
+    expect(symLeaf.out).not.toContain(UNMEASURED);
+    rmSync(join(symLeafHome, 'host-disk'), { force: true });
+
+    /* Symlinked STATE_DIR is refused even when its target contains a real host-disk directory. */
+    const realTarget = machine();
+    mkdirSync(join(realTarget, 'host-disk'));
+    const symParentWrap = machine();
+    const symStateDir = join(symParentWrap, 'linked-state');
+    symlinkSync(realTarget, symStateDir);
+    const symState = again({ STUB_NODES_UPDATER_TOP: 'idle' }, symStateDir);
+    expect(symState.code).toBe(0);
+    expect(symState.calls.some(c => c === STOP || c.includes('--entrypoint true'))).toBe(false);
+    expect(starts(symState.calls)).toEqual([]);
+
+    /* Non-empty host-disk is refused so nothing inside STATE_DIR/host-disk is exposed to the updater container. */
+    const nonEmptyHome = machine();
+    mkdirSync(join(nonEmptyHome, 'host-disk'));
+    writeFileSync(join(nonEmptyHome, 'host-disk', 'secret.txt'), 'nope');
+    const nonEmpty = again({ STUB_NODES_UPDATER_TOP: 'idle' }, nonEmptyHome);
+    expect(nonEmpty.code).toBe(0);
+    expect(nonEmpty.calls.some(c => c === STOP || c.includes('--entrypoint true'))).toBe(false);
+    expect(starts(nonEmpty.calls)).toEqual([]);
+
+    /* Unpullable updater image does not print Docker file-sharing instructions. */
+    const unpullableHome = machine();
+    const unpullable = install({ script: served(), env: { HORNHOOF_HOME: unpullableHome, STUB_PULL: 'updater', STUB_START_NODES: 'fail' } });
+    expect(unpullable.code).toBe(0);
+    expect(unpullable.out).not.toContain(UNMEASURED);
+    expect(unpullable.out).toContain('Could not start the updater of these nodes');
   });
 });
 
