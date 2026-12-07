@@ -62,14 +62,7 @@ export class DiskKeeper {
     this.removed.add(removals, at);
     const disk = await this.options.disk();
     if (!disk) return (this.last = null);
-    const docker = this.options.docker
-      ? await Promise.resolve()
-          .then(() => this.options.docker!())
-          .catch((err: unknown) => {
-            log(`Could not read Docker disk figures: ${why(err)}`);
-            return null;
-          })
-      : null;
+    const docker = await this.dockerNow();
     const parts: DiskReport['parts'] = { ...(docker?.parts ?? {}) };
     for (const cleaner of cleaners) {
       try {
@@ -106,6 +99,32 @@ export class DiskKeeper {
     }
     this.last = report;
     return this.last;
+  }
+
+  /* The disk and Docker's figures read again without a walk, while another node of the machine walks its folders (#2393):
+     what each of this node's parts takes stays as its last pass found, and whether it is short counts from the disk now.
+     None before a first pass. */
+  async glance(): Promise<DiskReport | null> {
+    const last = this.last;
+    if (!last) return null;
+    const { settings, now = () => new Date() } = this.options;
+    const disk = await this.options.disk();
+    if (!disk) return (this.last = null);
+    const docker = await this.dockerNow();
+    const free = Math.min(disk.free, disk.total), threshold = diskThreshold(disk.total, settings);
+    const low = this.lowState.after([{ free, threshold }], now());
+    this.last = { ...last, total: disk.total, free, threshold, low, parts: { ...last.parts, ...(docker?.parts ?? {}) } };
+    return this.last;
+  }
+
+  private async dockerNow(): Promise<DockerDisk | null> {
+    if (!this.options.docker) return null;
+    return Promise.resolve()
+      .then(() => this.options.docker!())
+      .catch((err: unknown) => {
+        this.options.log?.(`Could not read Docker disk figures: ${why(err)}`);
+        return null;
+      });
   }
 
   /* What the last pass found, for the node's load report. */

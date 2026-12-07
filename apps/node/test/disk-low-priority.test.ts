@@ -63,7 +63,7 @@ describe('the commands of the disk care', () => {
   it("start dedupe's worker under ionice -c3 and nice -n 19", async () => {
     const tools = fakeTools(), store = folder('store'), tree = folder('tree');
     withTools(tools.bin);
-    await runDedupeForOwner({ store, targets: [{ root: tree }], isRoot: true, owner: { user: { uid: process.getuid!(), gid: process.getgid!() }, home: null } } as Parameters<typeof runDedupeForOwner>[0]);
+    await runDedupeForOwner({ store, targets: [{ rootDir: tree, nodeModulesDir: join(tree, 'node_modules') }], isRoot: true, owner: { user: { uid: process.getuid!(), gid: process.getgid!() }, home: null } });
     expect(tools.calls()[0]).toMatch(new RegExp(`^ionice -c3 ${join(tools.bin, 'nice')} -n 19 ${process.execPath} .*dedupe-worker`));
   });
 

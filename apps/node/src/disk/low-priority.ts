@@ -49,8 +49,9 @@ export class LowPriority {
 
   private tools(): { ionice: string | null; nice: string | null } {
     const path = (this.options.path ?? (() => process.env.PATH))();
-    if (this.found?.path !== path) this.found = { path, ionice: onPath('ionice', path), nice: onPath('nice', path) };
-    const { ionice, nice } = this.found;
+    const found = this.found && this.found.path === path ? this.found : { path, ionice: onPath('ionice', path), nice: onPath('nice', path) };
+    this.found = found;
+    const { ionice, nice } = found;
     if (!(ionice && nice) && !this.told) {
       this.told = true;
       const missing = [ionice ? null : 'ionice', nice ? null : 'nice'].filter(Boolean).join(' and ');

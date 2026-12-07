@@ -18,6 +18,13 @@ const STEP_MS = 5;
 const Bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const Weight = z.enum(['turn', 'light', 'heavy']);
 const Codes = z.array(z.string().max(40)).max(10);
+/* Whose turn it is to walk its folders on the machine (#2393): the node that holds the lease, until when by the machine's
+   clock, and whether its walk is over. */
+const PassLease = z.object({ node: z.string().min(1).max(160), until: z.iso.datetime(), done: z.boolean() });
+/* When each node last came to the book for its turn, and when it last took one. */
+const Passes = z
+  .record(z.string().min(1).max(160), z.object({ seen: z.iso.datetime(), walked: z.iso.datetime().nullable() }))
+  .refine(nodes => Object.keys(nodes).length <= 1_000);
 const Entry = z.object({
   id: z.string().min(1).max(64),
   installation: z.string().min(1).max(128),
@@ -35,10 +42,17 @@ const State = z.object({
   held: z.object({ turn: Codes, light: Codes, heavy: Codes }),
   /* What each node took of the budget at its last pass, and the Docker part all of them share once, under a lease. */
   usage: z.record(z.string().min(1).max(160), z.object({ bytes: Bytes, until: z.iso.datetime() })).refine(parts => Object.keys(parts).length <= 1_000).default({}),
+  /* The turn to walk, read on its own: one no one can read is free, and the book stays (#2393). A book of the release
+     before has neither, and that release reads this one, leaving out what it does not know (#86). */
+  pass: z.unknown().optional().transform(value => PassLease.safeParse(value).data ?? null),
+  passes: z.unknown().optional().transform(value => Passes.safeParse(value).data ?? {}),
 });
 
 export type LedgerEntry = z.infer<typeof Entry>;
-export type LedgerState = z.infer<typeof State>;
+export type LedgerState = z.output<typeof State>;
+/* Whether a node walks its folders now: its turn, the turn of another while this node reads the book, or, for a walk out
+   of turn, the walk of another that still runs. */
+export type PassClaim = 'walk' | 'read' | 'busy';
 /* What admission is asked with: the budget, the reserve the owner set (null: worked out from the host), what every node
    takes now and what is let in and not written yet, and what stopped the last write of the same weight. */
 export type Book = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: string[] };
@@ -54,7 +68,13 @@ type Options = { dir: string; now?: () => Date; leaseMs?: number; staleLockMs?: 
 type Step<T> = { next?: LedgerState; result: T };
 
 const DEFAULT_BUDGET = DISK_BUDGETS[1];
-const empty = (): LedgerState => ({ limitBytes: DEFAULT_BUDGET, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {} });
+const empty = (): LedgerState => ({ limitBytes: DEFAULT_BUDGET, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, pass: null, passes: {} });
+/* How long before the next tick of its holder a lease of an interval ends, so that tick finds it over. */
+const passSlack = (everyMs: number) => Math.min(everyMs / 10, 30_000);
+/* How long a node that came to the book for its turn counts as one that takes turns: one interval and a half. */
+const aliveFor = (everyMs: number) => everyMs * 1.5;
+/* How long the book keeps a node that came no more. */
+const FORGET_MS = 24 * 3600_000;
 const codeOf = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, STEP_MS));
 
@@ -106,6 +126,29 @@ export class DiskLedger {
       const held = Object.fromEntries((['turn', 'light', 'heavy'] as const).map(weight => [weight, admission[weight].reasons.filter(r => r.effect === 'stop').map(r => r.code)])) as Record<DiskWeight, string[]>;
       return { next: { ...state, usage: taken, held }, result: { book, admission } };
     });
+  }
+
+  /* Whether a node walks its folders now (#2393). In its turn: when no lease of another stands and of the nodes that came for
+     their turn within an interval and a half, it took its last longest ago; the lease lasts an interval, so the machine walks
+     once in each, and a node that stopped holds the queue no longer. Out of turn, as at its owner's word: once no walk of
+     another runs. Either way the turn is written as taken, so a node that stops in its walk goes to the back. */
+  claimPass(node: string, { everyMs, force }: { everyMs: number; force: boolean }): Promise<PassClaim> {
+    return this.locked(state => {
+      const now = this.now().getTime(), at = new Date(now).toISOString();
+      const passes = Object.fromEntries(Object.entries(state.passes).filter(([, seen]) => now - Date.parse(seen.seen) < FORGET_MS));
+      passes[node] = { seen: at, walked: passes[node]?.walked ?? null };
+      const lease = state.pass && Date.parse(state.pass.until) > now ? state.pass : null;
+      const read = (result: PassClaim) => ({ next: { ...state, passes }, result });
+      if (force && lease && lease.node !== node && !lease.done) return read('busy');
+      if (!force && (lease || stalestOf(passes, now, everyMs) !== node)) return read('read');
+      const until = new Date(now + everyMs - passSlack(everyMs)).toISOString();
+      return { next: { ...state, passes: { ...passes, [node]: { seen: at, walked: at } }, pass: { node, until, done: false } }, result: 'walk' as const };
+    });
+  }
+
+  /* The walk of a node is over: a walk out of turn of another may go, and the next in turn waits for the lease to end. */
+  finishPass(node: string): Promise<void> {
+    return this.locked(state => ({ next: state.pass?.node === node ? { ...state, pass: { ...state.pass, done: true } } : state, result: undefined }));
   }
 
   /* The write was done or given up: what it takes now shows in the next measure. */
@@ -235,4 +278,13 @@ export class DiskLedger {
     this.options.log?.('A lock of the disk book that a stopped process left was taken over.');
     return true;
   }
+}
+
+/* Of the nodes that came for their turn within an interval and a half, the one whose last turn is the oldest; one that never
+   took any first, and of two alike the first by name. */
+function stalestOf(passes: Record<string, { seen: string; walked: string | null }>, now: number, everyMs: number): string | undefined {
+  const order = (walked: string | null) => (walked === null ? -Infinity : Date.parse(walked));
+  return Object.entries(passes)
+    .filter(([, seen]) => now - Date.parse(seen.seen) <= aliveFor(everyMs))
+    .sort(([a, x], [b, y]) => order(x.walked) - order(y.walked) || a.localeCompare(b))[0]?.[0];
 }

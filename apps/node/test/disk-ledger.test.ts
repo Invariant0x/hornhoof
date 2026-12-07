@@ -29,7 +29,7 @@ const ask = (installation: string, bytes: number) => ({ installation, companyId:
 describe("a machine's book of disk allocations (#2374)", () => {
   it('starts with the 20 GB budget and the reserve worked out from the host, and nothing let in', async () => {
     const ledger = new DiskLedger({ dir: folder(), now: () => AT });
-    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {} });
+    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, pass: null, passes: {} });
   });
 
   it('keeps what it let in until it is written, under a lease, and counts it for the next write', async () => {

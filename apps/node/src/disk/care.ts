@@ -121,6 +121,10 @@ type Options = {
   runningCalls?: () => ReadonlySet<string>;
   everyMs?: number;
   firstMs?: number;
+  /* The machine's clock, which every node on it shares: the turns to walk the disk count by it. */
+  now?: () => Date;
+  /* How often a walk out of turn asks again while the walk of another node runs. */
+  passWaitMs?: number;
 };
 
 const readTasks = (file: string): TaskStates | null => {
@@ -154,7 +158,9 @@ const ownShareBook = (usage: { ownBytes: number; dockerBytes?: number }): PassBo
 
 const keepNothing = () => {};
 
-type BookOptions = Pick<Options, 'dir' | 'log' | 'shared' | 'node' | 'reserveRetryMs' | 'renewMs'> & { env: Record<string, string | undefined> };
+type BookOptions = Pick<Options, 'dir' | 'log' | 'shared' | 'node' | 'reserveRetryMs' | 'renewMs' | 'now' | 'passWaitMs'> & { env: Record<string, string | undefined>; everyMs: number };
+/* How often a walk out of turn asks again while another node walks. */
+const PASS_WAIT_MS = 5_000;
 
 /* The machine's disk as a whole, as this node sees it in the machine's book, which every installation on the computer
    shares (#2374): what each weight of work may start after a pass, the holds that puts on checks, and the room heavy
@@ -166,6 +172,9 @@ class MachineBook {
   private readonly node: string;
   private readonly retryMs: number;
   private readonly renewMs: number;
+  private readonly everyMs: number;
+  private readonly passWaitMs: number;
+  private readonly clock: () => Date;
   private readonly log: (line: string) => void;
   private lookedAt = 0;
   /* The leases of the room heavy checks keep, renewed while they run. */
@@ -173,11 +182,32 @@ class MachineBook {
 
   constructor(options: BookOptions) {
     this.shared = options.shared === undefined ? sharedDiskDir(options.env) : options.shared;
-    this.ledger = new DiskLedger({ dir: this.shared ?? options.dir, log: options.log });
+    this.clock = options.now ?? (() => new Date());
+    this.ledger = new DiskLedger({ dir: this.shared ?? options.dir, log: options.log, now: this.clock });
     this.node = options.node ?? 'node';
     this.retryMs = options.reserveRetryMs ?? RESERVE_RETRY_MS;
     this.renewMs = options.renewMs ?? RENEW_MS;
+    this.everyMs = options.everyMs;
+    this.passWaitMs = options.passWaitMs ?? PASS_WAIT_MS;
     this.log = options.log;
+  }
+
+  /* Whether this node walks its folders now, or reads the machine's book while another does (#2393): in its turn, or out of
+     it once no walk of another runs. Where the book cannot be read, the node walks, as before there was one. */
+  async claim(force: boolean): Promise<'walk' | 'read'> {
+    for (;;) {
+      const claim = await this.ledger.claimPass(this.node, { everyMs: this.everyMs, force }).catch((err: unknown) => {
+        this.log(`The machine's disk book could not say whose turn it is to walk the disk, so this node walks: ${errorText(err)}`);
+        return 'walk' as const;
+      });
+      if (claim !== 'busy') return claim;
+      await waitFor(this.passWaitMs);
+    }
+  }
+
+  /* This node's walk is over, whether it went well or not. */
+  async finish(): Promise<void> {
+    await this.ledger.finishPass(this.node).catch(() => {});
   }
 
   /* The machine's disk as a whole after a pass: the node's own folders and Docker's build cache go into the book, which
@@ -185,7 +215,7 @@ class MachineBook {
      turns wait for the disk is kept across passes while they do. */
   async look(report: DiskReport | null): Promise<void> {
     if (!report) return;
-    const now = new Date();
+    const now = this.clock();
     const host = readHostDisk(this.shared, now);
     const dockerVm = measured('dockerVm', 'node', { total: report.total, free: report.free }, now);
     const usage = usageOf(report);
@@ -270,7 +300,7 @@ class MachineBook {
     let waits = false;
     const allocated = await this.ledger
       .allocate({ installation: this.node, companyId: null, kind: 'checkTemp', ...request }, book => {
-        const at = new Date();
+        const at = this.clock();
         const host = readHostDisk(this.shared, at);
         const input: AdmitInput = { budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host, dockerVm: now.measures.dockerVm, hostReserveBytes: reserveOf(book, host), vmThresholdBytes: report.threshold, request, held: book.held, now: at };
         const admission = admitWrite(input);
@@ -302,7 +332,7 @@ class MachineBook {
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
 export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, ...rest }: Options) {
   lowPriority.logTo(log);
-  const book = new MachineBook({ dir, env, log, ...rest });
+  const book = new MachineBook({ dir, env, log, everyMs, ...rest });
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -332,13 +362,32 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   });
   const activeKeeper = keeper;
   let running: Promise<void> | null = null;
-  const pass = (): Promise<void> =>
-    (running ??= (async () => {
+  /* Whether this node walks its folders now, once the machine's book gives it the turn, or what a glance at its disk finds
+     while another node walks. A node that has not walked since it started, or whose glance finds it short, walks out of
+     turn, once no other walk runs. */
+  const turn = async (force: boolean): Promise<DiskReport | 'walk'> => {
+    if (!force && activeKeeper.report && (await book.claim(false)) === 'read') {
+      const glanced = await activeKeeper.glance();
+      if (glanced && !glanced.low) return glanced;
+    }
+    await book.claim(true);
+    return 'walk';
+  };
+  const walk = async (): Promise<DiskReport | null> => {
+    try {
       if (fetchTasks) {
         const fresh = await fetchTasks().catch(() => null);
         if (fresh) saveTasks(fresh);
       }
-      const report = await activeKeeper.pass();
+      return await activeKeeper.pass();
+    } finally {
+      await book.finish();
+    }
+  };
+  const look = (force: boolean): Promise<void> =>
+    (running ??= (async () => {
+      const now = await turn(force);
+      const report = now === 'walk' ? await walk() : now;
       await book.look(report);
       return report;
     })()
@@ -352,6 +401,10 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
       .finally(() => {
         running = null;
       }));
+  /* A look at the owner's word, as the disk runs short, or when asked: out of turn. */
+  const pass = () => look(true);
+  /* The look of each interval: in this node's turn, or a glance while another walks. */
+  const tick = () => look(false);
   setDiskRecheck(async () => {
     const previous = activeKeeper.report;
     await book.relook(previous);
@@ -361,12 +414,13 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   });
   const reserve = (signal?: AbortSignal): Promise<() => void> => book.reserve(() => activeKeeper.report, signal);
   setDiskReserve(reserve);
-  const first = setTimeout(() => void pass(), firstMs);
-  const timer = setInterval(() => void pass(), everyMs);
+  const first = setTimeout(() => void tick(), firstMs);
+  const timer = setInterval(() => void tick(), everyMs);
   first.unref();
   timer.unref();
   return {
     pass,
+    tick,
     reserve,
     report: (): DiskReport | undefined => book.said(activeKeeper.report),
     tasks: () => tasks,
