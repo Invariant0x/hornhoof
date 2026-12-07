@@ -912,7 +912,7 @@ export const ru: Messages = {
     keyShort: (provider, last4) => `${provider} ••••${last4}`,
     noMachine: 'Машины пока нет',
     builtin: 'Встроенная нода',
-    states: { waiting_machine: 'Нет машины', needs_login: 'Нужен вход', needs_setup: 'Нужна настройка', ready: 'В сети', offline: 'Не в сети' },
+    states: { waiting_machine: 'Нет машины', needs_login: 'Нужен вход', needs_setup: 'Нужна настройка', ready: 'В сети', offline: 'Не в сети', not_connected: 'Узел плана не на связи' },
     orchestrator: 'Оркестратор',
     limits: 'Лимиты',
     minutes: n => `${n} ${plural('ru', n, { one: 'минута', few: 'минуты', many: 'минут', other: 'минуты' })}`,

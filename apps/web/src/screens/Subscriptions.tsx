@@ -81,11 +81,18 @@ function accountEmail(s: SubView): string | null {
 /* The shares of a plan's limits tasks may be given. */
 const SHARES = [90, 80, 70, 60, 50];
 
-const STATUS_ORDER = ['offline', 'needs_login', 'needs_setup', 'waiting_machine', 'ready'];
+const STATUS_ORDER = ['offline', 'not_connected', 'needs_login', 'needs_setup', 'waiting_machine', 'ready'];
+
+/* A plan's state as this screen says it: an offline plan one of whose machines is on the line waits for its node there,
+   and says so in words of its own (#2161). */
+function planState(s: SubView) {
+  const state = stateOf(s);
+  return state === 'offline' && s.machines.some(m => m.hostOnline === true) ? 'not_connected' : state;
+}
 
 function SubscriptionStatus({ sub }: { sub: SubView }) {
   const t = useT();
-  const state = stateOf(sub);
+  const state = planState(sub);
   return <span className={`status ${state}`}>{t.subs.states[state]}</span>;
 }
 
@@ -121,7 +128,7 @@ function subscriptionColumns(t: Messages, now: number): TableColumn<SubView>[] {
   return [
     { key: 'name', label: t.subs.columns.subscription, direction: 1, value: s => [shortName(t, s), s.owner.name], cell: s => <SubscriptionName sub={s} /> },
     { key: 'owner', label: t.tables.owner, direction: 1, value: s => s.owner.name, cell: s => s.owner.name },
-    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(stateOf(s)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} /> },
+    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(planState(s)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} /> },
     { key: 'serves', label: t.tables.serves, direction: 1, value: s => [s.place.kind === 'company' ? 0 : 1, s.place.name], cell: s => s.place.kind === 'company' ? t.people.wholeCompany : s.place.name },
     { key: 'machines', label: t.subs.columns.machine, direction: -1, value: s => s.kind === 'api_key' ? null : s.machines.length, cell: s => <MachinesCell sub={s} /> },
     ...['five_hour', 'seven_day'].map(key => limitColumn(t, now, key)),
@@ -177,7 +184,7 @@ function subscriptionFilters(t: Messages, subs: SubView[]): FilterGroup<SubView>
     { key: 'pay', label: t.subs.payFilter, values: s => [s.kind], text: kind => t.subs.pay[kind as SubView['kind']] ?? kind, mark: kind => <PayIcon kind={kind as SubView['kind']} /> },
     providerFilter(t.tables.provider, s => [s.provider]),
     { key: 'owner', label: t.tables.owner, values: s => [s.owner.id], text: id => subs.find(s => s.owner.id === id)?.owner.name ?? id },
-    { key: 'status', label: t.tables.status, values: s => [stateOf(s)], text: value => labels[value] ?? value },
+    { key: 'status', label: t.tables.status, values: s => [planState(s)], text: value => labels[value] ?? value },
   ];
   /* Each group starts with All, as the Type one does. */
   return groups.map(group => ({ ...group, all: t.tables.all }));
@@ -545,7 +552,7 @@ function PlanFix(props: PlanProps) {
   const { language } = useLanguage();
   const { sub: s, me, controls: c } = props;
   const old = Boolean(c.note?.command);
-  const title = old || s.status === 'needs_login' ? t.cards.signInTitle : t.subs.states[stateOf(s)];
+  const title = old || s.status === 'needs_login' ? t.cards.signInTitle : t.subs.states[planState(s)];
   const actions = those(signInAction(t, props), keyAction(t, props));
   return (
     <Block wide title={title} actions={actions.length ? actions.map((a, i) => <ActionButton key={a.key} action={a} className={i ? 'act' : 'btn'} />) : undefined}>
@@ -591,7 +598,7 @@ function MachineOfPlan({ sub: s, machine: m }: { sub: SubView; machine: PlanMach
   const t = useT();
   const { language } = useLanguage();
   const online = m.online || m.hostOnline === true;
-  const state = m.online ? m.status : 'offline';
+  const state = m.online ? m.status : online ? 'not_connected' : 'offline';
   const heard = !online && m.hostLastSeenAt ? new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(m.hostLastSeenAt)) : null;
   return (
     <Block title={<bdi>{m.hostname}</bdi>}>
