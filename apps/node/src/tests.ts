@@ -187,8 +187,9 @@ function runIn(bin: string, args: string[], o: { cwd: string; env: NodeJS.Proces
 const SHARED = ['/tmp', '/var/tmp', '/dev/shm'];
 
 /* Removes what a user left in these folders and in the folders inside them every user may write to, so the next part,
-   of whatever department, finds none of it. A link goes, never what it points to. */
-export function clearShared(uid: number, places: string[]): void {
+   of whatever department, finds none of it. A link goes, never what it points to. What stays, and why. */
+export function clearShared(user: JobUser, places: readonly string[]): Promise<string[]> {
+  const uid = user.uid;
   const sweep = (folder: string) => {
     let names: string[] = [];
     try {
@@ -208,6 +209,15 @@ export function clearShared(uid: number, places: string[]): void {
     }
   };
   for (const place of places) sweep(place);
+  return Promise.resolve([]);
+}
+
+/* What the user of a part, a build or a sync left where every user writes, once their programs were stopped: only a user of
+   the node's own, never the node's or a person's. */
+async function clearSharedOf(user: JobUser, tell: (line: string) => void): Promise<void> {
+  if (user.uid < FIRST_UID) return;
+  const stays = await clearShared(user, SHARED);
+  if (stays.length) tell(`What the run left in the shared folders could not all be removed: ${stays.join('; ')}`);
 }
 
 /* Every program of the test runs' user that outlived its group: one part runs on a node at a time. */
@@ -634,8 +644,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
     error ??= 'failed';
   } finally {
     if (user) await stopTestUser(user, proc);
-    /* Only a user of the node's own, never the node's or a person's. */
-    if (user && user.uid >= FIRST_UID) clearShared(user.uid, SHARED);
+    if (user) await clearSharedOf(user, line => out.line(line));
     try {
       error = await sendMade({ msg, outbox, user, files, out, options, deadline, ran, error, exitCode });
     } catch (err) {
@@ -894,7 +903,7 @@ async function productBuilder(state: PreparationState, inputs: InputDigest[], de
 }
 async function closeBuilder(user: JobUser, root: string, state: PreparationState): Promise<void> {
   await stopTestUser(user, state.options.proc);
-  if (user.uid >= FIRST_UID) clearShared(user.uid, SHARED);
+  await clearSharedOf(user, line => state.out.line(line));
   await removeWorked(root, user, state.options, line => state.out.line(line));
 }
 /* A unit that failed tells what the build said last. */
@@ -1109,7 +1118,7 @@ const productSecrets = (msg: Pick<TestRun, 'repo'>, hidden: string[]): string[] 
 function failedProductSignal(state: ProductState | undefined, options: Options): AbortSignal { return state?.signal ?? options.signal ?? new AbortController().signal; }
 async function leaveNothing(state: PreparationState): Promise<void> {
   await stopTestUser(state.user, state.options.proc);
-  if (state.user.uid >= FIRST_UID) clearShared(state.user.uid, SHARED);
+  await clearSharedOf(state.user, line => state.out.line(line));
   await removeWorked(state.root, state.user, state.options, line => state.out.line(line));
 }
 async function cleanupProduct(state: ProductState | undefined, out: Output): Promise<TestError | null> {

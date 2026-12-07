@@ -790,7 +790,7 @@ describe("a part's files through Hornhoof", () => {
 });
 
 describe("the shared folders after a part", () => {
-  it("removes what the part's user left where every user writes, without following links, and nothing of others", () => {
+  it("removes what the part's user left where every user writes, without following links, and nothing of others", async () => {
     const shared = nodeDir();
     const elsewhere = nodeDir();
     writeFileSync(join(elsewhere, 'keep.txt'), 'keep\n');
@@ -800,10 +800,10 @@ describe("the shared folders after a part", () => {
     symlinkSync(elsewhere, join(shared, 'link'));
     const me = process.getuid!();
 
-    clearShared(me + 1, [shared]);
+    await clearShared({ uid: me + 1, gid: process.getgid!() }, [shared]);
     expect(readdirSync(shared).sort()).toEqual(['cache', 'left.txt', 'link']);
 
-    clearShared(me, [shared, join(shared, 'missing')]);
+    await clearShared({ uid: me, gid: process.getgid!() }, [shared, join(shared, 'missing')]);
     expect(readdirSync(shared)).toEqual([]);
     expect(existsSync(shared)).toBe(true);
     expect(readdirSync(elsewhere)).toEqual(['keep.txt']);

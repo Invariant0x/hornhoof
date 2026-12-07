@@ -7,6 +7,7 @@ import { prepareFolder, type JobUser } from './isolation.js';
 import { runProgram } from './providers/process.js';
 import type { TestPartUser } from './test-environment.js';
 import { authorComparison, checkoutCommit } from './test-mirror.js';
+import type { RunsOptions } from './disk/runs.js';
 import { partBase, stopTestUser } from './tests.js';
 
 const CHECK_MS = 30 * 60_000;
@@ -67,25 +68,37 @@ async function scoreAt(run: AuthorCheckRun, dir: string, user: JobUser, root: st
   return result.code === 0 && !result.timedOut && !signal.aborted ? authorCrap(records, run.pin) : null;
 }
 
-async function runAuthorCheck(run: AuthorCheckRun, dir: string, user: JobUser, signal: AbortSignal) {
+/* Where the machine's processes are read, how the folder of an author check goes once it has ended, and where the node logs
+   what of it stays. */
+export type AuthorOptions = { proc?: string; runs?: RunsOptions; log?: (line: string) => void };
+
+async function runAuthorCheck(run: AuthorCheckRun, dir: string, user: JobUser, signal: AbortSignal, options: AuthorOptions) {
   const context = { cacheRoot: join(dir, 'cache'), deadline: Date.now() + CHECK_MS, signal, log: () => {} };
   const cherryPick = await authorComparison(run, context);
   if (run.verifyCherryPick && !cherryPick) return { crap: null, cherryPick };
   const runs = join(dir, 'runs');
   await mkdir(runs, { recursive: true });
-  const root = await mkdtemp(join(runs, 'author-check-'));
-  try {
-    await chmod(root, 0o711);
+  return inAuthorFolder(runs, user, options, async root => {
     const repo = join(root, 'repo');
     await checkoutCommit(run.repo, run.repositoryScope, run.pin.commit, repo, context);
     for (const folder of [repo, join(root, 'home'), join(root, 'tmp')]) prepareFolder(folder, user);
-    await stopTestUser(user);
+    await stopTestUser(user, options.proc);
     const crap = await scoreAt(run, dir, user, root, repo, signal);
     if (crap === null) return { crap, cherryPick };
-    await stopTestUser(user);
+    await stopTestUser(user, options.proc);
     return { crap: await stillPinned(run, dir, user, root, repo, signal) ? crap : null, cherryPick };
+  });
+}
+
+/* A folder of its own in the folder of runs for one author check, which its user works in; once the check has ended, its
+   user's programs are stopped and the folder goes. */
+export async function inAuthorFolder<T>(runs: string, user: JobUser, options: AuthorOptions, work: (root: string) => Promise<T>): Promise<T> {
+  const root = await mkdtemp(join(runs, 'author-check-'));
+  try {
+    await chmod(root, 0o711);
+    return await work(root);
   } finally {
-    await stopTestUser(user);
+    await stopTestUser(user, options.proc);
     await rm(root, { recursive: true, force: true });
   }
 }
@@ -94,7 +107,8 @@ export class AuthorChecks {
   private readonly running = new Map<string, AbortController>();
 
   constructor(private readonly dir: string, private readonly user: JobUser | null,
-    private readonly partUser: TestPartUser, private readonly emit: (result: AuthorCheckDone) => void) {}
+    private readonly partUser: TestPartUser, private readonly emit: (result: AuthorCheckDone) => void,
+    private readonly options: AuthorOptions = {}) {}
 
   start(run: AuthorCheckRun): void {
     if (this.running.has(run.requestId)) return;
@@ -102,7 +116,7 @@ export class AuthorChecks {
     this.running.set(run.requestId, controller);
     const user = this.user;
     const checked = user && user.uid !== 0 && user.uid !== process.getuid?.()
-      ? withCheckSlot(signal => this.partUser.run(signal, () => runAuthorCheck(run, this.dir, user, signal), () => {}),
+      ? withCheckSlot(signal => this.partUser.run(signal, () => runAuthorCheck(run, this.dir, user, signal, this.options), () => {}),
         { signal: controller.signal, label: 'check:author receipt' }) : Promise.reject(new Error('No isolated check user.'));
     void checked.catch(() => ({ crap: null, cherryPick: null })).then(result => this.emit({
       ...result, type: 'author_check.done', requestId: run.requestId, taskId: run.pin.taskId, commit: run.pin.commit,
