@@ -503,6 +503,13 @@ describe('canonical world formulas (single source of truth)', () => {
     };
     expect(subscriptionShare(plan('opus-1', [pro, expiredFullest]), now)).toEqual({ group: 'opus', used: 0.4, reached: true, readAt: null });
     expect(nextSubscriptionResetAt(plan('opus-1', [pro, expiredFullest]), now)).toBe('2026-11-24T10:00:00.000Z');
+    /* Of two windows that stop it, the share is of the one the refusal waits on, the last to reset, in either order. */
+    const unknownFive = window('five_hour', null, '2026-11-22T14:00:00.000Z'), fullWeek = window('seven_day', 1, '2026-11-24T10:00:00.000Z');
+    for (const windows of [[unknownFive, fullWeek], [fullWeek, unknownFive]]) {
+      const twoStops = { ...opus, windows };
+      expect(subscriptionShare(plan('opus-1', [pro, twoStops]), now)).toEqual({ group: 'opus', used: 1, reached: true, readAt: null });
+      expect(nextSubscriptionResetAt(plan('opus-1', [pro, twoStops]), now)).toBe('2026-11-24T10:00:00.000Z');
+    }
 
     /* An old reading, or a window that started over since, keeps its share and says when it was read. */
     const later = Date.parse('2026-11-23T12:00:00.000Z');
