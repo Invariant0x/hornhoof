@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { CopyError, CopyState } from '../../db/schema.js';
@@ -113,6 +113,9 @@ type SchemaAttempt = z.infer<typeof SchemaAttempt>;
 
 const ParkedWhy = z.enum(['failed', 'slow', 'late']);
 type ParkedWhy = z.infer<typeof ParkedWhy>;
+/* How many of the marks this keeper put on databases it made are remembered: a database whose mark was forgotten is
+   kept under another name rather than dropped. */
+const MADE_MAX = 8;
 
 const Kept = z.object({
   attempt: z.number().int().min(1),
@@ -152,6 +155,9 @@ const Kept = z.object({
   readyAt: z.string().nullable().default(null),
   /* The copy was given up for good: since when, and after how many attempts. Nothing more is made until it is asked for. */
   parked: z.object({ since: z.string(), attempts: z.number().int().min(0), why: ParkedWhy.default('failed') }).nullable().default(null),
+  /* The marks this keeper put on the databases it made, each written down as it made one: only a database that carries
+     one of them is ever dropped. A build of before reads past them, and writes none. */
+  made: z.array(z.string().regex(/^copy_[0-9a-f]{16}_[0-9]{1,9}$/)).max(MADE_MAX).default([]),
 });
 type Kept = z.infer<typeof Kept>;
 type Subscription = { name: string; oid: number; enabled: boolean; slot: string | null };
@@ -198,8 +204,8 @@ const isMissingFile = (err: unknown): boolean => (err as NodeJS.ErrnoException |
 const readFailureWhy = (err: unknown): string => (err instanceof SyntaxError ? 'invalid JSON' : reasonOf(err));
 const schemaIssuesWhy = (issues: z.core.$ZodIssue[]): string =>
   issues.map(issue => `${issue.path.join('.') || 'state'}: ${issue.message}`).join('; ');
-const rollbackSafe = (kept: Kept): Kept =>
-  kept.parked ? { ...kept, parked: { ...kept.parked, attempts: Math.max(1, kept.parked.attempts) } } : kept;
+/* What every released build reads: one of 0.44 takes no count of attempts given up below 1. */
+const rollbackSafe = (kept: Kept): Kept => (kept.parked && kept.parked.attempts < 1 ? { ...kept, parked: { ...kept.parked, attempts: 1 } } : kept);
 
 /* Makes this machine's copy of the company's database and keeps it: the leader's schema, loaded by the updater, then a
    subscription to the leader's publication, which copies every row and follows every change from then on. A copy that
@@ -343,7 +349,7 @@ export class CopyMaker {
   private parseKeptJson(raw: string): Kept | null {
     try {
       const parsed = Kept.safeParse(JSON.parse(raw));
-      if (parsed.success) return parsed.data;
+      if (parsed.success) return this.rewrittenSafe(parsed.data);
       this.parkUnparsed(schemaIssuesWhy(parsed.error.issues));
     } catch (err) {
       this.parkUnparsed(readFailureWhy(err));
@@ -351,10 +357,40 @@ export class CopyMaker {
     return null;
   }
 
+  /* A file a build of before wrote with what a released build refuses is written again at once, as every build reads it. */
+  private rewrittenSafe(read: Kept): Kept {
+    const safe = rollbackSafe(read);
+    if (safe === read) return read;
+    try {
+      writePrivately(join(this.opts.dir, COPY_STATE), JSON.stringify(safe));
+    } catch (err) {
+      this.opts.log(`This machine's copy state file could not be written again for builds of before: ${reasonOf(err)}`);
+    }
+    return safe;
+  }
+
+  /* The file is neither reset nor written. */
   private parkUnparsed(why: string): void {
     this.fresh = false;
     this.unparsed = true;
-    this.opts.log(`This machine's copy state file could not be read (${why}), so the copy stays parked and its database is left untouched.`);
+    const aside = this.setAside();
+    this.opts.log(`This machine's copy state file could not be read (${why}), so the copy stays parked and its database is left untouched${aside ? `; the file is kept as ${aside}` : ''}.`);
+  }
+
+  /* A copy of the file that could not be read, beside it under the moment it was found so: one for each content it had,
+     however often it is read again. None of a file that cannot be read at all. */
+  private setAside(): string | null {
+    const { dir } = this.opts;
+    try {
+      const raw = readFileSync(join(dir, COPY_STATE));
+      const same = readdirSync(dir).find(name => name.startsWith(`${COPY_STATE}.unparsed-`) && readFileSync(join(dir, name)).equals(raw));
+      if (same) return same;
+      const aside = `${COPY_STATE}.unparsed-${stampOf(new Date(this.now()))}`;
+      copyFileSync(join(dir, COPY_STATE), join(dir, aside), constants.COPYFILE_EXCL);
+      return aside;
+    } catch {
+      return null;
+    }
   }
 
   private reloadOnRetry(order: CopyOrder): boolean {
@@ -574,13 +610,16 @@ export class CopyMaker {
      is one line, and the next attempt asks ten minutes later under the next number. */
   private async schema(sql: Sql): Promise<void> {
     this.said = this.making(0);
-    const tables = await this.one<{ there: boolean }>(sql, `SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public') AS there`);
+    /* A table in any schema a copy brings, its own net_local too, means the database is not empty. */
+    const tables = await this.one<{ there: boolean }>(sql, `SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname IN ('public', 'net', 'net_local')) AS there`);
     if (tables?.there) return this.claimLoadedSchema(sql);
     const { controlDir } = this.opts;
     const failed = join(controlDir, SCHEMA_DIR, `${this.kept.attempt}.failed`);
     const first = this.firstSchema();
     if (existsSync(failed)) return this.noteSchemaFailed(failed, first);
     if (this.kept.notBefore && this.now() < Date.parse(this.kept.notBefore)) return;
+    /* An empty database holds nothing yet: from here, only what this attempt brings, so it is marked as this keeper's. */
+    if (!(await this.madeHere(this.kept.database))) await this.markOwn(this.kept.database);
     const request = join(controlDir, SCHEMA_FILE);
     this.rememberSchema(first);
     if (existsSync(request)) return;
@@ -588,9 +627,13 @@ export class CopyMaker {
     writePrivately(request, JSON.stringify({ attempt: this.kept.attempt, database: this.kept.database, port, password: this.opts.password }));
   }
 
+  /* Tables in the database are this copy's schema only in one this keeper made, or marked while it was empty: any other
+     holds what no attempt of this keeper brought, and is kept under another name, with the schema asked for anew. */
   private async claimLoadedSchema(sql: Sql): Promise<void> {
-    if (this.kept.database === FIRST_DB && existsSync(join(this.opts.controlDir, SCHEMA_DIR, `${this.kept.attempt}.done`))) {
-      await this.markDatabase(FIRST_DB);
+    const { database } = this.kept;
+    if (!(await this.madeHere(database))) {
+      await this.preserveDb(database, sql);
+      return this.createMarkedDb(database);
     }
     const counted = await this.one<{ n: number }>(sql, `SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`).catch(() => undefined);
     this.keep({ phase: 'grant', migrations: counted?.n ?? null, notBefore: null, schema: null });
@@ -598,9 +641,6 @@ export class CopyMaker {
 
   private async noteSchemaFailed(failed: string, first: SchemaAttempt): Promise<void> {
     this.opts.log(`Could not load the company's schema for a copy: ${readFileSync(failed, 'utf8').trim() || 'no reason was given'}`);
-    if (this.kept.database === FIRST_DB && (await this.databaseMark(FIRST_DB)) === this.name()) {
-      await this.markDatabase(FIRST_DB, this.name(this.kept.attempt + 1));
-    }
     this.keep({ attempt: this.kept.attempt + 1, notBefore: new Date(this.now() + RETRY_MS).toISOString(), schema: first });
   }
 
@@ -970,13 +1010,22 @@ export class CopyMaker {
     return row?.mark ?? null;
   }
 
-  private async markDatabase(database: string, mark = this.name()): Promise<void> {
-    await this.opts.admin.query(`COMMENT ON DATABASE ${ident(database)} IS ${literal(mark)}`);
-  }
-
   private async createMarkedDb(database: string): Promise<void> {
     await this.opts.admin.query(`CREATE DATABASE ${ident(database)}`);
-    await this.markDatabase(database);
+    await this.markOwn(database);
+  }
+
+  /* A database this keeper makes, or takes empty, carries the attempt's name as its mark, written down with it. */
+  private async markOwn(database: string): Promise<void> {
+    const mark = this.name();
+    await this.opts.admin.query(`COMMENT ON DATABASE ${ident(database)} IS ${literal(mark)}`);
+    this.keep({ made: [...this.kept.made, mark].slice(-MADE_MAX) });
+  }
+
+  /* Whether the database carries a mark this keeper wrote down as it made it. */
+  private async madeHere(database: string): Promise<boolean> {
+    const mark = await this.databaseMark(database);
+    return mark !== null && this.kept.made.includes(mark);
   }
 
   private async oldSlotName(): Promise<string> {
@@ -984,30 +1033,26 @@ export class CopyMaker {
     return (await this.exists(base)) ? `${base}_${this.kept.attempt}` : base;
   }
 
-  private async preserveFirstDb(sql: Sql): Promise<void> {
+  /* A database this keeper did not make is never dropped: it is parted from its subscriptions, which stay, and kept under
+     another name, for a person to see and decide on. */
+  private async preserveDb(database: string, sql: Sql): Promise<void> {
     await this.release(sql, false);
     await this.close();
     const old = await this.oldSlotName();
-    await this.opts.admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [FIRST_DB]);
-    await this.opts.admin.query(`ALTER DATABASE ${ident(FIRST_DB)} RENAME TO ${ident(old)}`);
-    this.opts.log(`The database ${FIRST_DB} carries no mark of this copy's attempt, so it is kept as ${old} instead of being dropped.`);
-  }
-
-  private async mayDropDb(database: string): Promise<boolean> {
-    if (database !== FIRST_DB) return true;
-    if (this.kept.attempt <= 1) return false;
-    return (await this.databaseMark(FIRST_DB)) === this.name(this.kept.attempt - 1);
+    await this.opts.admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [database]);
+    await this.opts.admin.query(`ALTER DATABASE ${ident(database)} RENAME TO ${ident(old)}`);
+    this.opts.log(`The database ${database} carries no mark this keeper made it with, so it is kept as ${old} instead of being dropped.`);
   }
 
   private async clearDroppedDb(database: string, sql: Sql): Promise<void> {
-    if (!(await this.mayDropDb(database))) return this.preserveFirstDb(sql);
+    if (!(await this.madeHere(database))) return this.preserveDb(database, sql);
     await this.release(sql, true);
     await this.close();
     await this.opts.admin.query(`DROP DATABASE ${ident(database)} WITH (FORCE)`);
   }
 
   /* The database of an attempt that was given up goes, with its subscriptions, and is made anew and empty. Never one
-     that once led the company, and for FIRST_DB only when it carries the mark of this keeper's attempt. */
+     that once led the company, and only one that carries a mark this keeper made it with. */
   private async drop(): Promise<void> {
     const { database } = this.kept;
     this.said = this.kept.parked ? this.parkedReport() : this.making(0, this.said.at);

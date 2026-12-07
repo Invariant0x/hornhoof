@@ -1,9 +1,97 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { z } from 'zod';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { COPY_STATE, CopyMaker, copyName, DISK_FULL, ENABLE_FOR_MS, SCHEMA_FILE, type CopyOrder } from '../src/modules/keeper/copy.js';
 import type { Sql } from '../src/modules/keeper/lease-store.js';
+
+/* Every state file the maker writes, as written, and every report it gives: after each test, the schemas of every
+   released build read them all (#2410). failing: the state file cannot be written, as on a full disk. */
+const said = vi.hoisted(() => ({ states: [] as string[], reports: [] as unknown[], failing: false }));
+vi.mock('../src/modules/keeper/machine-keys.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../src/modules/keeper/machine-keys.js')>();
+  return {
+    ...real,
+    writePrivately: (path: string, text: string) => {
+      if (path.endsWith('/copy-state.json')) {
+        if (said.failing) throw new Error('no space left on device');
+        said.states.push(text);
+      }
+      real.writePrivately(path, text);
+    },
+  };
+});
+
+/* The schemas released builds read a copy's state file and its report with, copied as they were released: v0.44.0 to
+   v0.44.4 (copy.ts fb62e5f24, network/routes.ts), and v0.45.0 to v0.46.2 (copy.ts d43c4380d and f48262ab6, which read
+   the file alike). Nothing this build writes or says may be refused by one of them. */
+const ReleasedWhy = z.enum(['failed', 'slow', 'late']);
+const releasedKept = (parked: z.ZodObject) =>
+  z.object({
+    attempt: z.number().int().min(1),
+    database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+    phase: z.enum(['schema', 'grant', 'subscribe', 'sync', 'ready', 'detach', 'drop', 'join', 'parked']),
+    slot: z.string().regex(/^copy_[0-9a-f]{16}_[0-9]{1,9}$/).nullable().default(null),
+    leader: z.string().nullable().default(null),
+    moved: z.object({ leader: z.string(), views: z.number().int().min(1) }).nullable().default(null),
+    migrations: z.number().int().nullable().default(null),
+    notBefore: z.string().nullable().default(null),
+    schema: z.object({ attempt: z.number().int().min(1), since: z.iso.datetime() }).nullable().default(null),
+    old: z.object({ attempt: z.number().int().min(1), migrations: z.number().int().nullable(), led: z.number().int().min(0).optional() }).nullable().default(null),
+    seen: z.boolean().default(false),
+    missing: z.number().int().min(0).default(0),
+    swap: z.enum(['off', 'disable', 'rename', 'enable', 'drop_sub', 'drop_db', 'read']).nullable().default(null),
+    stamp: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
+    swapAt: z.string().nullable().default(null),
+    given: z.number().int().min(0).default(0),
+    cuts: z.number().int().min(0).default(0),
+    best: z.object({ ready: z.number().int().min(0), size: z.number().min(0), at: z.string() }).nullable().default(null),
+    readyAt: z.string().nullable().default(null),
+    parked: parked.nullable().default(null),
+  });
+const releasedReport = (gaveUp: z.ZodObject) =>
+  z.object({
+    state: z.enum(['making', 'remaking', 'ready', 'stopped', 'saving']),
+    progress: z.number().int().min(0).max(99).nullable(),
+    error: z.enum(['disk_full', 'apply', 'led', 'setup']).nullable(),
+    at: z.iso.datetime().nullable(),
+    name: z.string().regex(/^copy_[0-9a-f]{16}_[1-9][0-9]{0,8}$/).nullable(),
+    old: z.object({ attempt: z.number().int().min(1), led: z.number().int().min(0).optional() }).nullable(),
+    schema: z.object({ attempt: z.number().int().min(1).max(999_999_999), since: z.iso.datetime() }).nullable().optional(),
+    left: z.array(z.string().regex(/^pg_[0-9]+_sync_[0-9]+_[0-9]+$/)).max(200).optional(),
+    saving: z.object({ waiting: z.enum(['dump', 'seal', 'server', 'send', 'retry']), since: z.iso.datetime() }).optional(),
+    gaveUp: gaveUp.optional(),
+  });
+const RELEASED = {
+  'v0.44.0-v0.44.4': {
+    kept: releasedKept(z.object({ since: z.string(), attempts: z.number().int().min(1) })),
+    report: releasedReport(z.object({ since: z.iso.datetime(), attempts: z.number().int().min(1).max(999) })),
+  },
+  'v0.45.0-v0.46.2': {
+    kept: releasedKept(z.object({ since: z.string(), attempts: z.number().int().min(0), why: ReleasedWhy.default('failed') })),
+    report: releasedReport(z.object({ since: z.iso.datetime(), attempts: z.number().int().min(0).max(999), why: ReleasedWhy.default('failed') })),
+  },
+};
+
+beforeEach(() => {
+  const report = CopyMaker.prototype.report;
+  vi.spyOn(CopyMaker.prototype, 'report').mockImplementation(function (this: CopyMaker) {
+    const told = report.call(this);
+    if (told) said.reports.push(structuredClone(told));
+    return told;
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  const { states, reports } = said;
+  Object.assign(said, { states: [], reports: [], failing: false });
+  for (const [build, schemas] of Object.entries(RELEASED)) {
+    for (const text of states) expect(schemas.kept.safeParse(JSON.parse(text)).error, `${build} reads the state ${text}`).toBeUndefined();
+    for (const report of reports) expect(schemas.report.safeParse(report).error, `${build} reads the report ${JSON.stringify(report)}`).toBeUndefined();
+  }
+});
 
 const NETWORK_ID = `99BB2233aabbccdd${'2'.repeat(48)}`;
 const NAME = 'copy_99bb2233aabbccdd_1';
@@ -248,8 +336,10 @@ describe('the maker of a copy', () => {
     expect(statSync(join(s.controlDir, SCHEMA_FILE)).mtimeMs).toBe(written);
     expect(maker.report()).toMatchObject({ state: 'making', progress: 0, error: null, at: null, name: NAME, old: null });
     expect(maker.mode()).toBe('off');
-    /* Nothing but looks so far. */
-    expect(s.run.every(line => /: SELECT /.test(line))).toBe(true);
+    /* Nothing but looks so far, and the mark on the empty database the schema goes into, written down before it was
+       asked for. */
+    expect(s.run.filter(line => !/: SELECT /.test(line))).toEqual([`postgres: COMMENT ON DATABASE "hornhoof" IS '${NAME}'`]);
+    expect(s.kept()).toMatchObject({ made: [NAME] });
   });
 
   it('tries again with the next attempt', async () => {
@@ -282,7 +372,7 @@ describe('the maker of a copy', () => {
   it('subscribes with these options', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const statements = s.run.filter(line => !/: SELECT (to_regclass|EXISTS|count|at|1 AS|pg_catalog\.shobj_description)/.test(line) && !line.includes('FROM pg_subscription'));
@@ -308,7 +398,7 @@ describe('the maker of a copy', () => {
   it('counts its progress', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const db = s.databases.get('hornhoof')!;
@@ -327,7 +417,7 @@ describe('the maker of a copy', () => {
   it("names in its report the leader's slots of the tables whose first copy broke off, and no more once they start again", async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const sub = s.databases.get('hornhoof')!.subs.get(NAME)!;
@@ -344,7 +434,7 @@ describe('the maker of a copy', () => {
   it('finishes when every table is ready', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const db = s.databases.get('hornhoof')!;
@@ -364,7 +454,7 @@ describe('the maker of a copy', () => {
   it('tells a full disk from a broken apply', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const sub = s.databases.get('hornhoof')!.subs.get(NAME)!;
@@ -496,7 +586,7 @@ describe('the maker of a copy', () => {
   it('gives a failed attempt up whole', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const sub = s.databases.get('hornhoof')!.subs.get(NAME)!;
@@ -542,7 +632,7 @@ describe('the maker of a copy', () => {
   it('goes on with a giving up that was cut short, and gives up when its slot is lost', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     await maker.tick({ ...ORDER, slot: 'lost' });
@@ -561,7 +651,7 @@ describe('the maker of a copy', () => {
   /* A copy that follows: its first attempt, through every step. */
   async function following(s: ReturnType<typeof stand>) {
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const db = s.databases.get('hornhoof')!;
@@ -745,7 +835,8 @@ describe('the maker of a copy', () => {
   it('gives up an earlier side database whole', async () => {
     const s = stand();
     const maker = await following(s);
-    /* A side database an earlier try left, with a subscription of its own. */
+    /* A side database an earlier try left, with a subscription of its own and no mark this keeper wrote down: it is
+       kept under another name, parted from its slot, and a new one is made. */
     s.add('hornhoof_next', { tables: true }).subs.set('copy_99bb2233aabbccdd_7', { enabled: true, slot: 'copy_99bb2233aabbccdd_7', rels: ['d'] });
     const from = s.run.length;
     await maker.tick({ ...ORDER, slot: 'lost' });
@@ -754,10 +845,11 @@ describe('the maker of a copy', () => {
       `hornhoof: ALTER SUBSCRIPTION "${NAME}" DISABLE`,
       `hornhoof: ALTER SUBSCRIPTION "${NAME}" SET (slot_name = NONE)`,
       'hornhoof_next: ALTER SUBSCRIPTION "copy_99bb2233aabbccdd_7" DISABLE',
-      'hornhoof_next: DROP SUBSCRIPTION "copy_99bb2233aabbccdd_7"',
-      'postgres: DROP DATABASE "hornhoof_next" WITH (FORCE)',
+      'hornhoof_next: ALTER SUBSCRIPTION "copy_99bb2233aabbccdd_7" SET (slot_name = NONE)',
+      'postgres: ALTER DATABASE "hornhoof_next" RENAME TO "hornhoof_old_20261111t120000"',
       'postgres: CREATE DATABASE "hornhoof_next"',
     ]);
+    expect(s.databases.get('hornhoof_old_20261111t120000')!.subs.get('copy_99bb2233aabbccdd_7')).toMatchObject({ enabled: false, slot: null });
     /* The same when the new copy itself fails while the old one waits: the old database stays. */
     await maker.tick({ ...ORDER });
     s.loaded(2, 'hornhoof_next');
@@ -861,7 +953,7 @@ describe('the maker of a copy', () => {
   it('halts every subscription of its databases, and drops none', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     /* A copy that is being made again has a second database, with a subscription of its own. */
@@ -885,7 +977,7 @@ describe('the maker of a copy', () => {
   /* A copy made on A, as the views of A named it. */
   async function followingA(s: ReturnType<typeof stand>) {
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync', FROM_A);
     const db = s.databases.get('hornhoof')!;
@@ -993,10 +1085,15 @@ describe('the maker of a copy', () => {
     const maker = s.maker();
     for (let tries = 0; tries < 3; tries++) await maker.tick(ORDER);
     expect(maker.report()?.error).not.toBe('led');
+    /* Its tables are not this keeper's schema: it is kept under another name, and the copy is made in a new one. */
+    expect(s.databases.get('hornhoof_old_20261111t120000')).toMatchObject({ tables: true, led: true, handed: true });
     /* One that led and handed nothing over stays untouched, as before. */
-    s.databases.get('hornhoof')!.handed = false;
-    for (let tries = 0; tries < 3; tries++) await maker.tick(ORDER);
-    expect(maker.report()).toMatchObject({ state: 'stopped', error: 'led' });
+    const led = stand();
+    Object.assign(led.databases.get('hornhoof')!, { tables: true, led: true, handed: false });
+    const kept = led.maker();
+    for (let tries = 0; tries < 3; tries++) await kept.tick(ORDER);
+    expect(kept.report()).toMatchObject({ state: 'stopped', error: 'led' });
+    expect(changes(led)).toEqual([]);
   });
 
   it('keeps a database that led', async () => {
@@ -1067,7 +1164,7 @@ describe('the maker of a copy', () => {
   it('goes on with a first copy that its link cuts again and again while its tables get through, and gives up one that gets nothing more through', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const sub = s.databases.get('hornhoof')!.subs.get(NAME)!;
@@ -1094,7 +1191,7 @@ describe('the maker of a copy', () => {
   it('frees the origins of tables whose first copy was broken off before it starts its subscription again', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const db = s.databases.get('hornhoof')!;
@@ -1193,7 +1290,7 @@ describe('the maker of a copy', () => {
   it('ends an attempt whose subscription is cut thirty times, however many tables got through between the cuts', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const sub = s.databases.get('hornhoof')!.subs.get(NAME)!;
@@ -1218,7 +1315,7 @@ describe('the maker of a copy', () => {
   it('gives up an attempt that goes no further for two hours although nothing stops its subscription, and goes on with one that still grows', async () => {
     const s = stand();
     const maker = s.maker();
-    await maker.tick(null);
+    await maker.tick(ORDER);
     s.loaded();
     await until(s, maker, 'sync');
     const db = s.databases.get('hornhoof')!;
@@ -1383,95 +1480,162 @@ describe('the maker of a copy', () => {
     expect(maker.report()?.gaveUp).toBeUndefined();
   });
 
-  it('parks on an unparsable state file without resetting it or touching the database, even when manual retry is asked', async () => {
-    for (const bad of ['{"attempt":2,"broken"', JSON.stringify({ attempt: 2, database: 'hornhoof', phase: 'parked', parked: { since: '2026-11-11T12:00:00.000Z', attempts: -1 } })]) {
+  const OLD = 'hornhoof_old_20261111t120000';
+  const ASIDE = `${COPY_STATE}.unparsed-20261111t120000`;
+  const asides = (s: ReturnType<typeof stand>) => readdirSync(s.dir).filter(name => name.startsWith(`${COPY_STATE}.unparsed-`));
+  const touching = (s: ReturnType<typeof stand>) => s.run.filter(line => /DROP DATABASE|ALTER DATABASE|CREATE DATABASE|COMMENT ON|CREATE SUBSCRIPTION/.test(line));
+  const UNREAD = /^This machine's copy state file could not be read \((.+)\), so the copy stays parked and its database is left untouched; the file is kept as copy-state\.json\.unparsed-20261111t120000\.$/;
+
+  it('parks on a state file it cannot read, keeps the file as it is with one copy beside it, and touches no database', async () => {
+    const cases: [string, RegExp][] = [
+      ['{"attempt":2,"broken"', /^invalid JSON$/],
+      ['', /^invalid JSON$/],
+      [JSON.stringify({ attempt: 2, database: 'hornhoof', phase: 'merging' }), /^phase: /],
+      [JSON.stringify({ attempt: 2, database: 'hornhoof', phase: 'parked', parked: { since: '2026-11-11T12:00:00.000Z', attempts: -1 } }), /^parked\.attempts: /],
+    ];
+    for (const [bad, why] of cases) {
       const s = stand();
-      /* An older unmerged database sits in hornhoof when the state file cannot be parsed. */
+      /* An older copy the leader has not merged sits in hornhoof. */
       Object.assign(s.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:55:00.000Z' });
       writeFileSync(join(s.dir, COPY_STATE), bad);
       const maker = s.maker();
       expect(maker.mode()).toBe('off');
-      expect(maker.report()).toEqual({ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null });
+      expect([maker.report(), maker.leader(), maker.migrations()]).toEqual([{ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null }, null, null]);
       expect(s.state.lines).toHaveLength(1);
-      expect(s.state.lines[0]).toContain('copy state file could not be read');
-      expect(s.state.lines[0]).not.toContain('"broken"');
+      expect(UNREAD.exec(s.state.lines[0]!)?.[1]).toMatch(why);
 
-      /* Ticks under weak paths, lost slots and manual retry re-read the file, never reset it, and drop nothing. */
+      /* Weak paths, a lost or missing slot and a retry by hand reset nothing, write nothing and drop nothing. */
+      s.later(60_000);
       await maker.tick({ ...ORDER, weak: 'slow' });
       await maker.tick({ ...ORDER, slot: 'lost' });
+      await maker.tick({ ...ORDER, slot: 'missing', lastAttempt: 1 });
       await maker.tick({ ...ORDER, retry: true });
+      /* A keeper that starts again stands as still, and sets no second copy beside it. */
+      const again = s.maker();
+      await again.tick(ORDER);
+      expect([again.mode(), again.report()]).toEqual(['off', { state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null }]);
       expect(readFileSync(join(s.dir, COPY_STATE), 'utf8')).toBe(bad);
-      expect(maker.mode()).toBe('off');
-      expect(maker.report()).toEqual({ state: 'stopped', progress: null, error: 'setup', at: null, name: null, old: null });
-      expect(s.state.lines).toHaveLength(2);
+      expect(asides(s)).toEqual([ASIDE]);
+      expect(readFileSync(join(s.dir, ASIDE), 'utf8')).toBe(bad);
+      expect(s.state.lines.every(line => UNREAD.test(line))).toBe(true);
       expect(s.request()).toBeNull();
-      expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+      expect(touching(s)).toEqual([]);
       expect(s.databases.get('hornhoof')).toMatchObject({ tables: true, pulse: '2026-11-11T11:55:00.000Z' });
-
-      /* Once the state file is readable again, manual retry resumes from it without dropping the old database. */
-      writeFileSync(
-        join(s.dir, COPY_STATE),
-        JSON.stringify({ attempt: 3, database: 'hornhoof_next', phase: 'parked', old: { attempt: 1, migrations: 108 }, given: 4, parked: { since: '2026-11-11T12:00:00.000Z', attempts: 4, why: 'failed' } }),
-      );
-      await maker.tick({ ...ORDER, retry: true });
-      expect(s.kept()).toMatchObject({ attempt: 3, database: 'hornhoof_next', phase: 'schema', parked: null, old: { attempt: 1 } });
-      expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
     }
   });
 
-  it('accepts parked.attempts = 0 from an earlier state file without dropping the old database, and writes at least 1 for rollback', async () => {
+  it('goes on from a state file that was mended, once asked again by hand', async () => {
+    const s = stand();
+    writeFileSync(join(s.dir, COPY_STATE), '{"attempt":2,"broken"');
+    const maker = s.maker();
+    writeFileSync(
+      join(s.dir, COPY_STATE),
+      JSON.stringify({ attempt: 3, database: 'hornhoof_next', phase: 'parked', old: { attempt: 1, migrations: 108 }, given: 4, parked: { since: '2026-11-11T12:00:00.000Z', attempts: 4, why: 'failed' } }),
+    );
+    await maker.tick({ ...ORDER, retry: true });
+    expect(s.kept()).toMatchObject({ attempt: 3, database: 'hornhoof_next', phase: 'schema', parked: null, old: { attempt: 1 } });
+    expect(touching(s)).toEqual([]);
+  });
+
+  it('writes a file left with no attempts counted again at once with 1, as 0.44 reads it, though the leader stays the same', async () => {
     const s = stand();
     Object.assign(s.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:50:00.000Z' });
     s.add('hornhoof_next');
+    const leader = 'a0'.repeat(32);
     writeFileSync(
       join(s.dir, COPY_STATE),
-      JSON.stringify({ attempt: 2, database: 'hornhoof_next', phase: 'parked', old: { attempt: 1, migrations: 108 }, given: 0, parked: { since: '2026-11-11T11:59:00.000Z', attempts: 0, why: 'slow' } }),
+      JSON.stringify({ attempt: 2, database: 'hornhoof_next', phase: 'parked', old: { attempt: 1, migrations: 108 }, leader, given: 0, parked: { since: '2026-11-11T11:59:00.000Z', attempts: 0, why: 'slow' } }),
     );
     const maker = s.maker();
-    await maker.tick({ ...ORDER, weak: 'slow', leader: 'a0'.repeat(32) });
-    expect(maker.report()).toMatchObject({ state: 'stopped', error: 'apply', old: { attempt: 1 }, gaveUp: { why: 'slow' } });
-    expect(s.kept()).toMatchObject({ phase: 'parked', old: { attempt: 1 }, parked: { why: 'slow', attempts: 1 } });
-    /* An older 0.44 schema requiring min(1) on parked.attempts parses what keep() wrote. */
-    expect((s.kept().parked as { attempts: number }).attempts).toBeGreaterThanOrEqual(1);
-    expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
+    /* Before any tick: the file is read and written again. */
+    expect(s.kept()).toMatchObject({ phase: 'parked', leader, parked: { attempts: 1, why: 'slow' } });
+    expect(RELEASED['v0.44.0-v0.44.4'].kept.safeParse(s.kept()).error).toBeUndefined();
+    await maker.tick({ ...ORDER, weak: 'slow', leader });
+    expect(s.kept()).toMatchObject({ parked: { attempts: 1, why: 'slow' } });
+    expect(maker.report()).toMatchObject({ state: 'stopped', error: 'apply', old: { attempt: 1 }, gaveUp: { why: 'slow', attempts: 1 } });
+    expect(touching(s)).toEqual([]);
     expect(s.databases.get('hornhoof')).toMatchObject({ tables: true, pulse: '2026-11-11T11:50:00.000Z' });
   });
 
-  it('renames an unmarked or differently marked FIRST_DB to hornhoof_old_<stamp> instead of dropping it', async () => {
-    /* Direct drop() on an unmarked FIRST_DB preserves it under hornhoof_old_<stamp>. */
+  it('drops a database given up by the mark written down as it was made, though the attempt moved on, and keeps any other under another name', async () => {
+    const MADE = 'copy_99bb2233aabbccdd_3';
     const s = stand();
-    const oldDb = s.databases.get('hornhoof')!;
-    Object.assign(oldDb, { tables: true, pulse: '2026-11-11T11:45:00.000Z' });
-    oldDb.subs.set('copy_99bb2233aabbccdd_3', { enabled: true, slot: 'copy_99bb2233aabbccdd_3', rels: ['r'] });
-    writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ attempt: 5, database: 'hornhoof', phase: 'drop', given: 1 }));
+    Object.assign(s.databases.get('hornhoof')!, { tables: true, mark: MADE });
+    s.databases.get('hornhoof')!.subs.set(MADE, { enabled: true, slot: MADE, rels: ['r'] });
+    writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ attempt: 5, database: 'hornhoof', phase: 'drop', given: 2, made: [MADE] }));
+    await s.maker().tick(ORDER);
+    expect(s.run.filter(line => /ALTER SUBSCRIPTION|DROP |ALTER DATABASE|CREATE DATABASE|COMMENT ON/.test(line))).toEqual([
+      `hornhoof: ALTER SUBSCRIPTION "${MADE}" DISABLE`,
+      `hornhoof: DROP SUBSCRIPTION "${MADE}"`,
+      'postgres: DROP DATABASE "hornhoof" WITH (FORCE)',
+      'postgres: CREATE DATABASE "hornhoof"',
+      `postgres: COMMENT ON DATABASE "hornhoof" IS 'copy_99bb2233aabbccdd_5'`,
+    ]);
+    expect(s.kept()).toMatchObject({ attempt: 5, phase: 'schema', made: [MADE, 'copy_99bb2233aabbccdd_5'] });
+
+    /* One with no mark, or a mark that was never written down: parted from its slot and kept, with all it holds. */
+    for (const mark of [undefined, 'copy_99bb2233aabbccdd_4']) {
+      const t = stand();
+      Object.assign(t.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:45:00.000Z', mark });
+      t.databases.get('hornhoof')!.subs.set('copy_99bb2233aabbccdd_4', { enabled: true, slot: 'copy_99bb2233aabbccdd_4', rels: ['r'] });
+      writeFileSync(join(t.dir, COPY_STATE), JSON.stringify({ attempt: 5, database: 'hornhoof', phase: 'drop', given: 2, made: [MADE] }));
+      await t.maker().tick(ORDER);
+      expect(t.run.filter(line => /ALTER SUBSCRIPTION|DROP |ALTER DATABASE|CREATE DATABASE|COMMENT ON/.test(line))).toEqual([
+        'hornhoof: ALTER SUBSCRIPTION "copy_99bb2233aabbccdd_4" DISABLE',
+        'hornhoof: ALTER SUBSCRIPTION "copy_99bb2233aabbccdd_4" SET (slot_name = NONE)',
+        `postgres: ALTER DATABASE "hornhoof" RENAME TO "${OLD}"`,
+        'postgres: CREATE DATABASE "hornhoof"',
+        `postgres: COMMENT ON DATABASE "hornhoof" IS 'copy_99bb2233aabbccdd_5'`,
+      ]);
+      expect(t.databases.get(OLD)).toMatchObject({ tables: true, pulse: '2026-11-11T11:45:00.000Z', mark });
+      expect(t.state.lines).toEqual([`The database hornhoof carries no mark this keeper made it with, so it is kept as ${OLD} instead of being dropped.`]);
+    }
+  });
+
+  it('never takes tables it did not bring for its schema: a fresh start keeps them under another name before any subscription', async () => {
+    const s = stand();
+    Object.assign(s.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:35:00.000Z' });
     const maker = s.maker();
-    await maker.tick(ORDER);
+    const order: CopyOrder = { ...ORDER, slot: 'missing', lastAttempt: 1 };
+    await maker.tick(order);
+    await maker.tick(order);
+    expect(s.request()).toMatchObject({ attempt: 2, database: 'hornhoof' });
+    s.loaded(2);
+    await until(s, maker, 'sync', order);
+    const lines = touching(s);
+    expect(lines.slice(0, 3)).toEqual([`postgres: ALTER DATABASE "hornhoof" RENAME TO "${OLD}"`, 'postgres: CREATE DATABASE "hornhoof"', `postgres: COMMENT ON DATABASE "hornhoof" IS 'copy_99bb2233aabbccdd_2'`]);
+    expect(lines.filter(line => line.includes('CREATE SUBSCRIPTION')).map(line => line.split(':')[0])).toEqual(['hornhoof']);
+    expect(s.databases.get(OLD)).toMatchObject({ tables: true, pulse: '2026-11-11T11:35:00.000Z' });
+    expect(s.databases.get(OLD)!.mark).toBeUndefined();
+    expect(s.databases.get(OLD)!.subs.size).toBe(0);
     expect(s.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
-    expect(s.databases.get('hornhoof_old_20261111t120000')).toMatchObject({ tables: true, pulse: '2026-11-11T11:45:00.000Z' });
-    expect(s.databases.get('hornhoof_old_20261111t120000')!.subs.get('copy_99bb2233aabbccdd_3')).toMatchObject({ enabled: false, slot: null });
-    expect(s.databases.get('hornhoof')).toMatchObject({ tables: false, mark: 'copy_99bb2233aabbccdd_5' });
-    expect(s.kept()).toMatchObject({ attempt: 5, phase: 'schema' });
+  });
 
-    /* Starting fresh over a pre-existing unmarked FIRST_DB moves it to hornhoof_old_<stamp> instead of subscribing into or dropping it. */
-    const wiped = stand();
-    Object.assign(wiped.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:40:00.000Z', mark: 'copy_99bb2233aabbccdd_2' });
-    const freshMaker = wiped.maker();
-    await freshMaker.tick({ ...ORDER, slot: 'missing', lastAttempt: 2, weak: 'slow' });
-    await freshMaker.tick({ ...ORDER, slot: 'missing', lastAttempt: 2, weak: 'slow' });
-    expect(wiped.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
-    expect(wiped.databases.get('hornhoof_old_20261111t120000')).toMatchObject({ tables: true, pulse: '2026-11-11T11:40:00.000Z' });
-    expect(wiped.databases.get('hornhoof')).toMatchObject({ tables: false, mark: 'copy_99bb2233aabbccdd_4' });
+  it('marks no database that holds a table in any schema a copy brings, and only renames it when its attempt is given up', async () => {
+    const s = stand();
+    /* As a database with a table in net_local alone: the fake knows no schemas, the statement names them. */
+    Object.assign(s.databases.get('hornhoof')!, { tables: true });
+    writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ attempt: 3, database: 'hornhoof', phase: 'schema' }));
+    await s.maker().tick(ORDER);
+    expect(s.run).toContain("hornhoof: SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname IN ('public', 'net', 'net_local')) AS there");
+    expect(s.databases.get(OLD)).toMatchObject({ tables: true });
+    expect(s.databases.get(OLD)!.mark).toBeUndefined();
+    expect(s.run.filter(line => line.startsWith('postgres: COMMENT ON'))).toEqual([`postgres: COMMENT ON DATABASE "hornhoof" IS 'copy_99bb2233aabbccdd_3'`]);
+    expect(s.databases.get('hornhoof')).toMatchObject({ tables: false, mark: 'copy_99bb2233aabbccdd_3' });
+  });
 
-    /* Starting fresh on a strong path over an unmarked populated FIRST_DB never stamps a mark on it, so giveUp -> drop() renames it. */
-    const strong = stand();
-    Object.assign(strong.databases.get('hornhoof')!, { tables: true, pulse: '2026-11-11T11:35:00.000Z' });
-    const strongMaker = strong.maker();
-    await until(strong, strongMaker, 'sync', { ...ORDER, slot: 'missing', lastAttempt: 1 });
-    expect(strong.databases.get('hornhoof')!.mark).toBeUndefined();
-    await strongMaker.tick({ ...ORDER, slot: 'lost' });
-    await strongMaker.tick({ ...ORDER });
-    expect(strong.run.some(line => line.includes('DROP DATABASE'))).toBe(false);
-    expect(strong.databases.get('hornhoof_old_20261111t120000')).toMatchObject({ tables: true, pulse: '2026-11-11T11:35:00.000Z' });
-    expect(strong.databases.get('hornhoof')).toMatchObject({ tables: false, mark: 'copy_99bb2233aabbccdd_3' });
+  it('asks for no schema before the mark of the empty database is written down', async () => {
+    const s = stand();
+    writeFileSync(join(s.dir, COPY_STATE), JSON.stringify({ attempt: 1, database: 'hornhoof', phase: 'schema' }));
+    const maker = s.maker();
+    said.failing = true;
+    await maker.tick(ORDER);
+    said.failing = false;
+    expect(s.request()).toBeNull();
+    expect(s.kept()).not.toHaveProperty('made');
+    expect(s.state.lines).toEqual(["The copy of the company's database could not go on: no space left on device"]);
+    await maker.tick(ORDER);
+    expect(s.kept()).toMatchObject({ made: [NAME] });
+    expect(s.request()).toMatchObject({ attempt: 1, database: 'hornhoof' });
   });
 });
