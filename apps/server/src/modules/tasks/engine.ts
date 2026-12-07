@@ -37,7 +37,7 @@ import type { Db } from '../../db/client.js';
 import { agentEvents, agents, attachments, companies, jobs, people, requests, taskEvents, tasks, type DecisionTopic, type RequestOption, type SubtaskReason } from '../../db/schema.js';
 import { canCiteFor, clearlyAnswered, flat, holds } from './direct-words.js';
 import { ApiError, type ErrorReason } from '../../errors.js';
-import { propagateUrgentUnder, refuseNotUrgent, requireUrgentChange, setUrgent, urgencyOfNew } from './urgency.js';
+import { propagateUrgentUnder, refuseHeldUrgentWork, refuseNotUrgent, requireUrgentChange, setUrgent, urgencyOfNew } from './urgency.js';
 import { canDecide } from '../../auth/decisions.js';
 import { checkDelegation, contextMissing, requireDecider, type Delegation } from '../conversation/decision-context.js';
 import { incomingWords } from '../conversation/turn-words.js';
@@ -777,10 +777,15 @@ function updatedMoveData(c: TaskChange, declaration: IndependentDeclaration | nu
   };
 }
 
-async function applyUrgentRevision(tx: Tx, task: Task, row: Task, c: TaskChange, jumpedTo: string | null): Promise<Task[]> {
+/* In the move's own transaction: who may say so is asked again of the task as it stands, the move past the queue is
+   written in the name of who made it urgent, and clearing is refused while a team that takes urgent work only has any. */
+async function applyUrgentRevision(tx: Tx, agentId: string, row: Task, c: TaskChange, jumpedTo: string | null): Promise<Task[]> {
   if (c.urgent === undefined) return [];
-  if (jumpedTo) await noteQueueJump(tx, row, task.createdByAgentId, jumpedTo);
-  return propagateUrgentUnder(tx, task.id, c.urgent);
+  await requireUrgentChange(tx, row, { agentId });
+  if (jumpedTo) await noteQueueJump(tx, row, { agentId }, jumpedTo);
+  const below = await propagateUrgentUnder(tx, row.id, c.urgent);
+  if (!c.urgent) await refuseHeldUrgentWork(tx, { agentId }, row.companyId, [row, ...below]);
+  return below;
 }
 
 /* tracker: an edit of what the tracker keeps that goes with the change, written in the same move or not at all. */
@@ -815,7 +820,7 @@ export async function updateTask(ctx: Ctx, agentId: string, taskId: string, c: T
   let edited: Task | null = null;
   const row = await move(ctx, task, set, { kind: 'updated', actor: { agentId }, data: updatedMoveData(c, declaration, policy) }, async (tx, row) => {
     await requireChangeUrgency(ctx, agentId, task, set, independentChange.partOwner, tx, row.urgent);
-    below = await applyUrgentRevision(tx, task, row, c, jumpedTo);
+    below = await applyUrgentRevision(tx, agentId, row, c, jumpedTo);
     if (policy) changed = await applyTurnCleanup(tx, task, policy.turnId, agentId, c.cleanup!, wakes);
     await applyRouteChange(tx, task, route, revised);
     if (set.after) await rebindAfter(tx, row, await checkAfter(tx, task.companyId, set.after), c.afterPlans, { agentId });

@@ -3,7 +3,7 @@ import type { Db } from '../../db/client.js';
 import { agents, departments, tasks, turns } from '../../db/schema.js';
 import { note, published } from './events.js';
 import { keepWakes } from './outbox.js';
-import { CLOSED, type Task, type Tx, type Wake } from './state.js';
+import { CLOSED, type Actor, type Task, type Tx, type Wake } from './state.js';
 import { releasesWork } from './turn-department.js';
 
 /* A development department runs its turn in slots, one per developer and five at most: a slot holds one task, and one small
@@ -115,15 +115,16 @@ export async function holderOf(tx: Db_, task: Task): Promise<string | null> {
 /* The tasks the turn opened took in, told to everyone who watches. */
 export const publishLoaded = (ctx: Parameters<typeof published>[0], loaded: { task: Task }[]): void => loaded.forEach(l => published(ctx, l.task));
 
-export const noteQueueJump = (tx: Tx, row: Task, createdByAgentId: string | null, holder: string) =>
-  note(tx, row, { kind: 'assigned', actor: { agentId: createdByAgentId ?? holder }, text: 'It is urgent, so it goes past the queue.', data: { assignee: holder } });
+/* actor: whoever made the work urgent, as that is what moved it. */
+export const noteQueueJump = (tx: Tx, row: Task, actor: Actor, holder: string) =>
+  note(tx, row, { kind: 'assigned', actor, text: 'It is urgent, so it goes past the queue.', data: { assignee: holder } });
 
 /* Work made urgent while it waits goes past the queue at once: to its named holder or the head, who is woken for it. */
-export async function jumpQueue(tx: Tx, task: Task): Promise<{ task: Task; wakes: Wake[] }> {
+export async function jumpQueue(tx: Tx, task: Task, actor: Actor): Promise<{ task: Task; wakes: Wake[] }> {
   const holder = task.queuedAt ? await holderOf(tx, task) : null;
   if (!holder) return { task, wakes: [] };
   const [row] = await tx.update(tasks).set({ assigneeAgentId: holder, queuedAt: null, updatedAt: new Date() }).where(eq(tasks.id, task.id)).returning();
-  await noteQueueJump(tx, row!, task.createdByAgentId, holder);
+  await noteQueueJump(tx, row!, actor, holder);
   const wakes: Wake[] = [{ agentId: holder, taskId: row!.id, why: 'assigned' }];
   await keepWakes(tx, task.companyId, wakes);
   return { task: row!, wakes };

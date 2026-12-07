@@ -736,13 +736,44 @@ describe('work for someone in a team that takes only urgent work', () => {
       expect(routeSnapshot(await routeOf(c.db, planned.task), c.robin.id)).toMatchObject({ stage: 'development', phase: 'active', ownerAgentId: c.robin.id });
     });
 
-    it('when the work stopped being urgent', async () => {
+    it('and refuses to stop the work being urgent while they hold it, until it is handed on', async () => {
       const c = await only();
       const top = await c.root({ urgent: true });
       const held = await c.under(top.id, toRobin(c));
+      const refused = await refusal(setUrgent(c.ctx, c.CEO, top.id, false));
+      expect(refused).toMatchObject({ reason: 'urgent_only_team' });
+      expect(refused.message).toContain(`Robin is in Quick, which ${TAKES_ONLY_URGENT}, and holds #${held.number} of this tree.`);
+      expect(refused.message).toContain('Give that work to someone else first, then clear urgent.');
+      expect((await Promise.all([top, held].map(t => c.read(t.id)))).map(t => t.urgent)).toEqual([true, true]);
+      await updateTask(c.ctx, c.head.id, held.id, { executor: c.bruno.id });
       await setUrgent(c.ctx, c.CEO, top.id, false);
-      await updateTask(c.ctx, c.head.id, held.id, { body: 'Now this.' });
-      expect(await c.read(held.id)).toMatchObject({ urgent: false, body: 'Now this.', assigneeAgentId: c.robin.id });
+      expect(await c.read(held.id)).toMatchObject({ urgent: false, assigneeAgentId: c.bruno.id });
+    });
+
+    it('and refuses to stop the work being urgent while they own a stage of it still to run, closed work aside', async () => {
+      const c = await only();
+      const top = await c.root({ urgent: true });
+      const checked = await c.under(top.id, { reviewerAgentId: c.robin.id });
+      const done = await c.under(top.id, toRobin(c));
+      await cancel(c.ctx, { agentId: c.head.id }, done.id, 'Not needed.');
+      expect(await reason(setUrgent(c.ctx, c.CEO, top.id, false))).toBe('urgent_only_team');
+      expect((await c.read(checked.id)).urgent).toBe(true);
+      await cancel(c.ctx, { agentId: c.head.id }, checked.id, 'Not needed.');
+      await setUrgent(c.ctx, c.CEO, top.id, false);
+      expect((await Promise.all([top, checked, done].map(t => c.read(t.id)))).map(t => t.urgent)).toEqual([false, false, false]);
+    });
+
+    it('and tells a person who does not see everyone only to hand the work on first', async () => {
+      const c = await only();
+      const top = await c.root({ urgent: true });
+      await c.under(top.id, toRobin(c));
+      const lee = await invitePerson(c.app, c.ceoToken, { name: 'Lee', email: 'lee@acme.com', access: { departments: [c.dev.id] } });
+      const refused = await c.app.inject({ method: 'PUT', url: `/api/tasks/${top.id}/urgent`, payload: { urgent: false }, ...as(lee) });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error.reason).toBe('urgent_only_team');
+      expect(refused.body).not.toContain('Robin');
+      expect(refused.json().error.message).toContain('Give that work to someone else first, then clear urgent.');
+      expect((await c.read(top.id)).urgent).toBe(true);
     });
 
     it('and gives a team without that mark any work', async () => {
@@ -783,13 +814,22 @@ describe('work for someone in a team that takes only urgent work', () => {
       const heldByRobin = await c.under(top.id, { title: 'Robin child', ...toRobin(c) });
       expect(heldByRobin.urgent).toBe(true);
 
-      /* Clearing urgent on a child task is refused; clearing it on the root clears the whole tree while keeping current holders. */
+      /* Clearing urgent on a child task is refused. On the root it is refused while a member of an urgent-only team holds
+         work of the tree, and once that work is handed on it clears the whole tree, keeping current holders. */
       const childRefused = await call(headTools, 'update_task', { task: child.number, urgent: false });
       expect(childRefused.isError, text(childRefused)).toBe(true);
       expect(text(childRefused)).toContain('top of its tree');
-      expect((await call(headTools, 'update_task', { task: top.number, urgent: false, body: 'Calm now.' })).isError).toBeFalsy();
+      const heldRefused = await call(headTools, 'update_task', { task: top.number, urgent: false, body: 'Calm now.' });
+      expect(heldRefused.isError, text(heldRefused)).toBe(true);
+      expect(text(heldRefused)).toContain(`Robin is in Quick, which ${TAKES_ONLY_URGENT}, and holds #${heldByRobin.number} of this tree.`);
+      expect(text(heldRefused)).toContain('Give that work to someone else first, then clear urgent.');
+      expect(await Promise.all([top, child, inner, heldByRobin].map(async t => (await c.read(t.id)).urgent))).toEqual([true, true, true, true]);
+      expect((await c.read(top.id)).body).not.toBe('Calm now.');
+      const handedOn = await call(headTools, 'update_task', { task: heldByRobin.number, executor: c.bruno.id });
+      expect(handedOn.isError, text(handedOn)).toBeFalsy();
+      expect((await call(headTools, 'update_task', { task: top.number, urgent: false })).isError).toBeFalsy();
       expect(await Promise.all([top, child, inner, heldByRobin].map(async t => (await c.read(t.id)).urgent))).toEqual([false, false, false, false]);
-      expect((await c.read(heldByRobin.id)).assigneeAgentId).toBe(c.robin.id);
+      expect((await c.read(heldByRobin.id)).assigneeAgentId).toBe(c.bruno.id);
 
       const events = await c.db.select().from(taskEvents).where(eq(taskEvents.taskId, top.id)).orderBy(taskEvents.id);
       expect(events.filter(e => e.kind === 'updated').map(e => ({ agentId: e.agentId, urgent: e.data.urgent }))).toEqual([
@@ -803,6 +843,27 @@ describe('work for someone in a team that takes only urgent work', () => {
       expect(clearToRobin.isError, text(clearToRobin)).toBe(true);
       expect(text(clearToRobin)).toContain(TAKES_ONLY_URGENT);
       expect(await c.read(urgentCode.id)).toMatchObject({ urgent: true, assigneeAgentId: c.bruno.id });
+    });
+
+    it('writes the move past the queue in the name of whoever made the work urgent', async () => {
+      const c = await only();
+      await c.db.update(departments).set({ repoUrl: 'https://github.com/acme/shop.git', slotCap: 1 }).where(eq(departments.id, c.dev.id));
+      await makeTurn(c.db, c.companyId, c.dev.id);
+      const headTools = await c.tools(c.head);
+      await call(headTools, 'add_tasks', { tasks: [{ title: 'Busy slot', brief: 'x', body: '' }] });
+      await call(headTools, 'add_tasks', { tasks: [{ title: 'Queued one', brief: 'x', body: '' }, { title: 'Queued two', brief: 'x', body: '' }] });
+      const q1 = (await made(c, 'Queued one'))!;
+      const q2 = (await made(c, 'Queued two'))!;
+      expect([q1.createdByAgentId, q2.createdByAgentId]).toEqual([c.head.id, c.head.id]);
+      const byOrchestrator = await call(await c.tools(c.orchestrator), 'update_task', { task: q1.number, urgent: true, body: 'Now.' });
+      expect(byOrchestrator.isError, text(byOrchestrator)).toBeFalsy();
+      await setUrgent(c.ctx, c.CEO, q2.id, true);
+      const jumps = async (id: string) =>
+        (await c.db.select().from(taskEvents).where(and(eq(taskEvents.taskId, id), eq(taskEvents.kind, 'assigned'))))
+          .filter(e => e.text === 'It is urgent, so it goes past the queue.')
+          .map(e => ({ agentId: e.agentId, personId: e.personId }));
+      expect(await jumps(q1.id)).toEqual([{ agentId: c.orchestrator.id, personId: null }]);
+      expect(await jumps(q2.id)).toEqual([{ agentId: null, personId: c.ceo.id }]);
     });
 
     it('refuses workers and heads of other departments from setting or clearing urgent', async () => {

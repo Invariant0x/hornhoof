@@ -3,7 +3,7 @@ import type { Ctx } from '../../app.js';
 import { actsAsCeo } from '../../auth/decisions.js';
 import { runsDepartment } from '../../auth/departments.js';
 import type { Db } from '../../db/client.js';
-import { agents, companies, people, tasks, teams } from '../../db/schema.js';
+import { agents, companies, people, taskRoutes, tasks, teams } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { CLOSED, loadTask, refuse, type Actor, type Moved, type Task, type Tx } from './state.js';
@@ -36,7 +36,8 @@ async function seesEveryone(db: Db | Tx, companyId: string, actor: Actor): Promi
   return Boolean(person && actsAsCeo(person));
 }
 
-const NOT_URGENT = 'takes only urgent work, and this work is not urgent';
+const TAKES_ONLY_URGENT = 'takes only urgent work';
+const NOT_URGENT = `${TAKES_ONLY_URGENT}, and this work is not urgent`;
 
 async function notForThem(ctx: Ctx, actor: Actor, companyId: string, work: Work, agentId: string): Promise<ApiError> {
   if (!(await seesEveryone(ctx.db, companyId, actor))) return new ApiError(409, 'conflict', `The team of this employee ${NOT_URGENT}.`, 'urgent_only_team');
@@ -53,6 +54,37 @@ export async function refuseNotUrgent(ctx: Ctx, actor: Actor, companyId: string,
   const only = await urgentOnlyAgents(db, companyId, takers);
   const who = takers.find(id => !mayHoldTask(work, { urgentOnly: only.has(id) }));
   if (who) throw await notForThem(ctx, actor, companyId, work, who);
+}
+
+/* Stages a task still has to run: their owners hold its work as much as its holder does. */
+const STILL_TO_RUN: ReadonlySet<string> = new Set(['pending', 'active']);
+
+type Held = { agentId: string; number: number };
+
+/* Who has open work of these tasks: its holder, its executor and the owners of its stages still to run. */
+async function holdersOf(tx: Tx, companyId: string, rows: readonly Task[]): Promise<Held[]> {
+  const open = rows.filter(row => !CLOSED.includes(row.status));
+  if (!open.length) return [];
+  const routes = await tx.select({ taskId: taskRoutes.taskId, state: taskRoutes.state }).from(taskRoutes).where(and(eq(taskRoutes.companyId, companyId), inArray(taskRoutes.taskId, open.map(row => row.id))));
+  const owners = new Map(routes.map(route => [route.taskId, route.state.stages.filter(stage => STILL_TO_RUN.has(stage.status)).map(stage => stage.ownerAgentId)]));
+  return open.flatMap(row => [row.assigneeAgentId, row.executorAgentId, ...(owners.get(row.id) ?? [])].filter((id): id is string => Boolean(id)).map(agentId => ({ agentId, number: row.number })));
+}
+
+const HAND_ON = 'Give that work to someone else first, then clear urgent. Nothing was changed.';
+
+async function stillHeld(tx: Tx, actor: Actor, companyId: string, held: Held): Promise<ApiError> {
+  if (!(await seesEveryone(tx, companyId, actor))) return new ApiError(409, 'conflict', `Someone in a team that ${TAKES_ONLY_URGENT} has work of this tree. ${HAND_ON}`, 'urgent_only_team');
+  const [found] = await tx.select({ name: agents.name, team: teams.name }).from(agents).innerJoin(teams, eq(teams.id, agents.teamId)).where(eq(agents.id, held.agentId));
+  return new ApiError(409, 'conflict', `${found!.name} is in ${found!.team}, which ${TAKES_ONLY_URGENT}, and holds #${held.number} of this tree. ${HAND_ON}`, 'urgent_only_team');
+}
+
+/* Work stops being urgent only once nobody in a team that takes urgent work only has any of it: they hand it on first, so
+   that team never keeps ordinary work unseen. rows: the tree as the change wrote it, rows locked by this transaction. */
+export async function refuseHeldUrgentWork(tx: Tx, actor: Actor, companyId: string, rows: readonly Task[]): Promise<void> {
+  const held = await holdersOf(tx, companyId, rows);
+  const only = await urgentOnlyAgents(tx, companyId, held.map(h => h.agentId));
+  const first = held.find(h => only.has(h.agentId));
+  if (first) throw await stillHeld(tx, actor, companyId, first);
 }
 
 const notAllowed = () => refuse(403, 'urgent_not_allowed', 'Only the CEO, the CEO delegate, the department\'s owner, its head or the orchestrator says that work is urgent. Nothing was changed.');
@@ -97,7 +129,8 @@ export async function propagateUrgentUnder(tx: Tx, taskId: string, urgent: boole
 }
 
 /* All that is under a task goes with it, closed work too: a tree has one urgency. Tasks are made one at a time in a company,
-   so with the company held none comes up under it meanwhile. Nobody is woken, as it changes nothing of the work. */
+   so with the company held none comes up under it meanwhile. Nobody is woken, as it changes nothing of the work. Who may say
+   so is asked again in the transaction that writes it, of the task as it stands then. */
 export async function setUrgent(ctx: Pick<Ctx, 'db' | 'bus'>, actor: Actor, taskId: string, urgent: boolean): Promise<Moved> {
   const task = await loadTask(ctx.db, taskId);
   await requireUrgentChange(ctx.db, task, actor);
@@ -105,9 +138,11 @@ export async function setUrgent(ctx: Pick<Ctx, 'db' | 'bus'>, actor: Actor, task
   const row = await ctx.db.transaction(async tx => {
     await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, task.companyId)).for('no key update');
     const [changed] = await tx.update(tasks).set({ urgent, updatedAt: new Date() }).where(eq(tasks.id, task.id)).returning();
+    await requireUrgentChange(tx, changed!, actor);
     const below = await propagateUrgentUnder(tx, task.id, urgent);
+    if (!urgent) await refuseHeldUrgentWork(tx, actor, task.companyId, [changed!, ...below]);
     await note(tx, changed!, { kind: 'updated', actor, data: { fields: ['urgent'], urgent } });
-    const moved = urgent ? await jumpQueue(tx, changed!) : { task: changed!, wakes: [] };
+    const moved = urgent ? await jumpQueue(tx, changed!, actor) : { task: changed!, wakes: [] };
     return { ...moved, below };
   });
   published(ctx, row.task);
