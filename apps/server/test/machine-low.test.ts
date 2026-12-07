@@ -4,7 +4,9 @@ import type { FastifyInstance } from 'fastify';
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { agents, companies, departments, jobs, subscriptions, tasks } from '../src/db/schema.js';
+import { orchestratorHeaders } from '../src/auth/internal.js';
 import { minuteRound } from '../src/modules/agents/timers.js';
+import { budgetUse } from '../src/modules/nodes/machine-disk.js';
 import { createTask } from '../src/modules/tasks/engine.js';
 import { as, connectNode, listen, nextOf, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 import { invitePerson } from './helpers-company.js';
@@ -323,6 +325,24 @@ describe("a machine whose computer's own disk holds new turns back (#2374)", () 
     expect(await shown(bob)).toEqual([use]);
     expect(await shown(carol), 'one who sees one department sees no machine of another person').toEqual([]);
   });
+
+  it("credits the viewer's company only with what its own nodes take: the built-in node runs every company of the server", () => {
+    /* The machine's word comes from the built-in node, whose 19 GB of folders hold the turns of every company on the server. */
+    const said = onMachine(false, 45 * GB);
+    expect(budgetUse(said, 'company-a', [])).toEqual({ usedBytes: 45 * GB, reservedBytes: GB, sharedBytes: 20 * GB, unattributedBytes: 25 * GB, byCompany: [] });
+    /* With a plan node of the company beside it, that node's own folders are the company's, and the rest stays nameless. */
+    const plan: DiskReport = { ...ROOMY, parts: { workingCopies: 4 * GB, checkTemp: GB } };
+    expect(budgetUse(said, 'company-a', [plan, undefined])).toEqual({
+      usedBytes: 45 * GB,
+      reservedBytes: GB,
+      sharedBytes: 20 * GB,
+      unattributedBytes: 20 * GB,
+      byCompany: [
+        { companyId: 'company-a', kind: 'workingCopies', bytes: 4 * GB },
+        { companyId: 'company-a', kind: 'checkTemp', bytes: GB },
+      ],
+    });
+  });
 });
 
 describe("the owner's word on a machine's disk (#2374)", () => {
@@ -330,14 +350,42 @@ describe("the owner's word on a machine's disk (#2374)", () => {
     const { app, ceo, bob, carol, node, machine } = await bobsMachine();
     const set = (token: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(token) });
     const told = nextOf(node, 'disk.budget');
-    expect((await set(bob, { limitBytes: 10 * GB })).statusCode).toBe(202);
-    expect(await told).toEqual({ type: 'disk.budget', limitBytes: 10 * GB, hostReserveBytes: null });
-    const again = nextOf(node, 'disk.budget');
     expect((await set(ceo, { limitBytes: 20 * GB, hostReserveBytes: 30 * GB })).statusCode).toBe(202);
-    expect(await again).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
+    expect(await told).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
     expect((await set(carol, { limitBytes: 10 * GB })).statusCode).toBe(403);
     expect((await set(bob, { limitBytes: 15 * GB })).statusCode).toBe(400);
     expect((await set(bob, { limitBytes: 10 * GB, hostReserveBytes: 5 * GB })).statusCode).toBe(400);
+  });
+
+  it("takes the word of the machine's owner or the CEO alone: not of another who sees the whole company, nor of a head for the owner", async () => {
+    const { app, db, ceo, bob, machine, bobId } = await bobsMachine();
+    const dana = await invitePerson(app, ceo, { name: 'Dana', email: 'dana@example.com', access: { whole: true } });
+    const [acme] = await db.select().from(companies);
+    const [plan] = await db.select().from(subscriptions);
+    const [sales] = await db.select().from(departments).where(eq(departments.templateKey, 'sales'));
+    const [head] = await db.insert(agents).values({ companyId: acme!.id, subscriptionId: plan!.id, model: '', kind: 'head', name: 'Sasha', roleKey: 'SAL-HEAD', departmentId: sales!.id }).returning();
+    const budget = { method: 'PATCH' as const, url: `/api/machines/${machine}/disk-budget`, payload: { limitBytes: 10 * GB } };
+    const measure = { method: 'POST' as const, url: `/api/machines/${machine}/disk-measure` };
+    for (const call of [budget, measure]) {
+      expect((await app.inject({ ...call, ...as(dana) })).statusCode, `${call.method} from one who sees the whole company`).toBe(403);
+      expect((await app.inject({ ...call, headers: orchestratorHeaders(bobId, head!.id) })).statusCode, `${call.method} from a head for the owner`).toBe(403);
+      expect((await app.inject({ ...call, ...as(bob) })).statusCode, `${call.method} from the owner`).toBe(202);
+      expect((await app.inject({ ...call, ...as(ceo) })).statusCode, `${call.method} from the CEO`).toBe(202);
+    }
+  });
+
+  it('changes only what the owner names: a missing field stays as it is, null puts it back to the default', async () => {
+    const { app, bob, node, machine } = await bobsMachine();
+    const set = async (payload: object) => {
+      const told = nextOf(node, 'disk.budget');
+      expect((await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(bob) })).statusCode).toBe(202);
+      return told;
+    };
+    expect(await set({ limitBytes: 10 * GB }), "the machine card sends the budget alone, which keeps the reserve set before").toEqual({ type: 'disk.budget', limitBytes: 10 * GB });
+    expect(await set({ hostReserveBytes: 30 * GB })).toEqual({ type: 'disk.budget', hostReserveBytes: 30 * GB });
+    expect(await set({ limitBytes: null, hostReserveBytes: null })).toEqual({ type: 'disk.budget', limitBytes: null, hostReserveBytes: null });
+    const unchanged = await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload: {}, ...as(bob) });
+    expect(unchanged.statusCode, 'a word that changes nothing').toBe(400);
   });
 
   it('asks a node of the machine to look at its disk again, and says so while none is on the line', async () => {
