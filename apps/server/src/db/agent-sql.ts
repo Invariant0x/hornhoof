@@ -137,8 +137,9 @@ ${readVisible(READER_SECRET, name)}
 );
 
 /* Where the app is fenced, the orchestrator signs in as a login of its own. It holds every right of the app's role, which it
-   inherits, and may never become that role (SET FALSE): it is no superuser, so the fence holds its writes whatever its text
-   sets for itself. Made again at each start: no attribute, setting or membership of it stays but these. */
+   inherits, but writing net_local (NET_LOCAL_GUARD), and may never become that role (SET FALSE): it is no superuser, so the
+   fence holds its writes whatever its text sets for itself. Made again at each start: no attribute, setting or membership
+   of it stays but these. */
 const orchestratorGrantsFor = (name: string) => `DO $grants$
 DECLARE m record;
 BEGIN
@@ -151,6 +152,43 @@ BEGIN
   END LOOP;
   EXECUTE format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', session_user, '${name}');
 END $grants$`;
+
+/* net.assert_lease decides from the rows of net_local alone, so one row of the lease written by hand would take any write
+   past the fence. Each table of net_local refuses a change from a session whose own login, session_user, which SET ROLE
+   does not move, is neither the table's owner nor a superuser, as the orchestrator's, which holds the owner's rights only
+   by inheriting them. The keeper and the app sign in as Hornhoof itself and write as before, and the orchestrator still
+   reads them. TRUNCATE fires no trigger of INSERT, UPDATE or DELETE, so it has one of its own. The function is made again at
+   each start and given to Hornhoof's role; a trigger is made only where it is not there as made, so a start takes no lock on
+   the lease the keeper renews. tgtype 30 is BEFORE, each statement, INSERT, DELETE and UPDATE; 34 is BEFORE, each statement,
+   TRUNCATE. */
+export const NET_LOCAL_GUARD = `DO $guard$
+DECLARE
+  t regclass;
+  k record;
+BEGIN
+  IF to_regnamespace('net_local') IS NULL THEN RETURN; END IF;
+  CREATE OR REPLACE FUNCTION net_local.owner_writes_only() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+  BEGIN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
+        AND (r.rolsuper OR r.oid = (SELECT c.relowner FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID))) THEN
+      RAISE EXCEPTION 'Only Hornhoof itself changes %.%, so nothing was changed.', TG_TABLE_SCHEMA, TG_TABLE_NAME USING ERRCODE = '42501';
+    END IF;
+    RETURN NULL;
+  END
+  $fn$;
+  EXECUTE format('ALTER FUNCTION net_local.owner_writes_only() OWNER TO %I', session_user);
+  REVOKE ALL ON FUNCTION net_local.owner_writes_only() FROM PUBLIC;
+  FOR t IN SELECT c.oid::regclass FROM pg_class c WHERE c.relnamespace = 'net_local'::regnamespace AND c.relkind IN ('r', 'p') LOOP
+    FOR k IN SELECT * FROM (VALUES ('net_local_owner_writes', 30, 'INSERT OR UPDATE OR DELETE'), ('net_local_owner_truncate', 34, 'TRUNCATE')) AS v (name, type, events) LOOP
+      IF NOT EXISTS (SELECT FROM pg_trigger g WHERE g.tgrelid = t AND g.tgname = k.name AND g.tgtype = k.type AND g.tgenabled = 'O'
+          AND g.tgfoid = 'net_local.owner_writes_only()'::regprocedure AND g.tgqual IS NULL AND g.tgattr::text = '' AND g.tgnargs = 0) THEN
+        EXECUTE format('CREATE OR REPLACE TRIGGER %I BEFORE %s ON %s FOR EACH STATEMENT EXECUTE FUNCTION net_local.owner_writes_only()', k.name, k.events, t);
+        EXECUTE format('ALTER TABLE %s ENABLE TRIGGER %I', t, k.name);
+      END IF;
+    END LOOP;
+  END LOOP;
+END $guard$`;
 
 const answersOf = (result: pg.QueryResult | pg.QueryResult[]): SqlAnswer[] =>
   (Array.isArray(result) ? result : [result]).map(r => ({ rows: r.rows ?? [], changed: WRITES.has(r.command) ? (r.rowCount ?? 0) : 0 }));
@@ -215,11 +253,12 @@ async function inOwnTransaction(pool: pg.Pool, text: string, mode: SqlMode, call
 const orchestratorDropped = (err: Error): void => console.warn(`Lost the orchestrator's database connection, will open another: ${err.message}`);
 
 /* The orchestrator's pool goes as the app's, with its name and settings, so the keeper ends its sessions with the app's when
-   the lease goes. Where the app is fenced it signs in as its own login, with no session limit, as Hornhoof's own has none;
-   a single machine's signs in as Hornhoof itself. */
+   the lease goes. Where the app is fenced it signs in as its own login, with no session limit, as Hornhoof's own has none,
+   once net_local is guarded from it; a single machine's signs in as Hornhoof itself. */
 async function orchestratorPool(admin: pg.Client, url: string, database: string, fenced: boolean): Promise<pg.Pool> {
   if (!fenced) return openPool(url, orchestratorDropped, APP_NAME, { fenced });
   const name = orchestratorRole(database);
+  await admin.query(NET_LOCAL_GUARD);
   return openPool(await loginOf(admin, url, name, orchestratorGrantsFor(name), -1), orchestratorDropped, APP_NAME, { fenced });
 }
 

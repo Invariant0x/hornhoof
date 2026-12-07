@@ -1,13 +1,22 @@
 import { expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { formerAgentRole, HIDDEN, openAgentSql, readerRole, SECRET, type AgentSql, type SqlMode } from '../../src/db/agent-sql.js';
+import { formerAgentRole, HIDDEN, openAgentSql, orchestratorRole, readerRole, SECRET, type AgentSql, type SqlMode } from '../../src/db/agent-sql.js';
+import { APP_NAME, openPool } from '../../src/db/client.js';
 import { LEASE_REFUSED } from '../../src/db/net.js';
 import { agents, companies, people } from '../../src/db/schema.js';
+import { keeperSql, leaseStore } from '../../src/modules/keeper/lease-store.js';
 import { privatePostgres } from './helpers.js';
 
 /* Secret columns a migration dropped, which no one can read any more: attachments.bytes went to the file store (0167). */
 const DROPPED = new Set(['attachments.bytes']);
+
+/* The triggers on the tables of net_local, but Postgres's own. */
+const GUARDS = "SELECT c.relname AS table, t.tgname AS trigger FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'net_local'::regnamespace AND NOT t.tgisinternal ORDER BY 1, 2";
+const NET_LOCAL = ['lease', 'maintenance', 'state'];
+/* What net_local holds, as the keeper sees it. */
+const netLocal = async (admin: pg.Pool): Promise<unknown> =>
+  (await admin.query(`SELECT ${NET_LOCAL.map(table => `(SELECT jsonb_agg(t) FROM net_local.${table} t) AS ${table}`).join(', ')}`)).rows;
 
 /* Operations reads no hidden table and no secret column; the orchestrator, as Hornhoof itself, reads every table and column, the keys too. */
 async function secretReads(sql: AgentSql, mode: SqlMode): Promise<void> {
@@ -59,8 +68,11 @@ it("authenticates Operations' role with SCRAM, keeps its reads, and runs the orc
   if (!sql) throw new Error('Production openAgentSql returned no SQL access');
   fixture.cleanup(() => sql.close());
   expect((await fixture.admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [formerAgentRole(fixture.name)])).rows).toEqual([]);
-  /* A single machine, whose app is not fenced, makes no login for the orchestrator. */
-  expect((await fixture.admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [`${fixture.name}_orchestrator`])).rows).toEqual([]);
+  /* A single machine, whose app is not fenced, makes no login for the orchestrator and puts no guard on net_local: the
+     orchestrator writes there as Hornhoof itself, as before. */
+  expect((await fixture.admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [orchestratorRole(fixture.name)])).rows).toEqual([]);
+  expect((await fixture.admin.query(GUARDS)).rows).toEqual([]);
+  await expect(sql.run('UPDATE net_local.lease SET until = until', 'write')).resolves.toBeDefined();
   const reader = readerRole(fixture.name);
   const password = (await fixture.admin.query<{ scram: boolean }>('SELECT rolpassword LIKE $1 AS scram FROM pg_authid WHERE rolname = $2', ['SCRAM-SHA-256$%', reader])).rows;
   expect(password).toEqual([{ scram: true }]);
@@ -82,11 +94,12 @@ it("authenticates Operations' role with SCRAM, keeps its reads, and runs the orc
 
 /* Where the app is fenced, the orchestrator's writes come under the fence as the app's do: its own login, no superuser, with
    every right of the app's role inherited and never that role itself, so nothing its text sets lets a write commit without
-   the lease. Its sessions keep the app's name, by which the keeper ends them when the lease goes. */
+   the lease. It reads net_local and changes none of it, so it cannot write itself a lease either; the keeper and the app
+   go on as before. Its sessions keep the app's name, by which the keeper ends them when the lease goes. */
 it('signs the orchestrator in under a login of its own where the app is fenced, which nothing its text sets takes past the fence', async () => {
   const fixture = await privatePostgres();
   const app = decodeURIComponent(new URL(fixture.url).username);
-  const login = `${fixture.name}_orchestrator`;
+  const login = orchestratorRole(fixture.name);
   const [company] = await fixture.db.insert(companies).values({ name: 'Role fixture' }).returning();
   await fixture.db.insert(people).values({ companyId: company!.id, name: 'Role fixture owner', email: 'roles@example.test', status: 'active', scopeKind: 'company', passwordHash: 'fixture-only-password-hash' });
   await fixture.db.insert(agents).values({ companyId: company!.id, kind: 'assistant', name: 'Role fixture assistant', model: '' });
@@ -111,12 +124,42 @@ it('signs the orchestrator in under a login of its own where the app is fenced, 
     'DELETE FROM net.pulse WHERE false',
     'CREATE TABLE orchestrator_scratch (id int); DROP TABLE orchestrator_scratch',
   ]) await expect(sql.run(statement, 'write'), statement).resolves.toBeDefined();
+  /* Each table of net_local has its guard once, however many starts made it, and refuses every kind of change, under the
+     lease too and whatever role the text sets. */
+  expect((await fixture.admin.query(GUARDS)).rows).toEqual(
+    NET_LOCAL.flatMap(table => ['net_local_owner_truncate', 'net_local_owner_writes'].map(trigger => ({ table, trigger }))),
+  );
+  const held = await netLocal(fixture.admin);
+  for (const table of NET_LOCAL) {
+    for (const statement of [
+      `INSERT INTO net_local.${table} SELECT * FROM net_local.${table} ON CONFLICT DO NOTHING`,
+      `UPDATE net_local.${table} SET id = id`,
+      `DELETE FROM net_local.${table} WHERE NOT id`,
+      `TRUNCATE net_local.${table}`,
+      `SET LOCAL ROLE "${login}"; UPDATE net_local.${table} SET id = id`,
+      `SET LOCAL ROLE NONE; DELETE FROM net_local.${table}`,
+    ]) await expect(sql.run(statement, 'write'), statement).rejects.toMatchObject({ code: '42501', message: expect.stringContaining(`net_local.${table}`) });
+  }
+  expect(await netLocal(fixture.admin)).toEqual(held);
+  /* The keeper takes and renews the lease, and the app writes under it, as before. */
+  const keeper = keeperSql(fixture.url);
+  fixture.cleanup(() => keeper.close());
+  const store = leaseStore(keeper, { machineId: 'role-fixture-machine' });
+  const term = await store.take('normal', new Date(Date.now() + 60_000), 'alone');
+  expect(await store.renew(term, 'normal', new Date(Date.now() + 120_000), false, 'alone')).toBe(true);
+  const appPool = openPool(fixture.url, () => undefined, APP_NAME, { fenced: true });
+  fixture.cleanup(() => appPool.end());
+  expect((await appPool.query("UPDATE companies SET name = 'Role fixture'")).rowCount).toBe(1);
   /* Without the lease nothing commits, whatever the text sets for itself first. */
   await fixture.admin.query("UPDATE net_local.lease SET until = '-infinity'");
   for (const setting of ['SET LOCAL hornhoof.fenced = off', 'RESET hornhoof.fenced', "SET hornhoof.fenced = ''", "SET LOCAL application_name = 'role fixture'"]) {
     await expect(sql.run(`${setting}; UPDATE companies SET name = 'Unleased write'`, 'write'), setting).rejects.toMatchObject({ code: LEASE_REFUSED });
   }
   await expect(sql.run("SET LOCAL session_replication_role = replica; UPDATE companies SET name = 'Unleased write'", 'write')).rejects.toMatchObject({ code: '42501' });
+  /* Nor after a lease of its own making: the row stays the keeper's. */
+  await expect(sql.run("UPDATE net_local.lease SET until = 'infinity', kind = 'normal', sync = 'alone'; UPDATE companies SET name = 'Unleased write'", 'write'))
+    .rejects.toMatchObject({ code: '42501', message: expect.stringContaining('net_local.lease') });
+  expect((await fixture.admin.query("SELECT until = '-infinity' AS fenced FROM net_local.lease")).rows).toEqual([{ fenced: true }]);
   expect((await fixture.admin.query('SELECT name FROM companies')).rows).toEqual([{ name: 'Role fixture' }]);
   /* Last, as a cluster that trusts its socket, as the machine's warm one does, lets any password in. */
   await rejectsWrongPassword(fixture.url, login);
