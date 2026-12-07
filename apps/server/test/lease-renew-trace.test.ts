@@ -44,6 +44,17 @@ function after<T>(ms: number, value: T): Promise<T> {
 
 const clocks = (): Clocks => ({ wall: Date.now(), mono: performance.now() });
 
+/* Moves the fake clock on by ms and gives what the work came to by then. Nothing moves the clock after, so work still
+   running then fails the test here with what it waited for, instead of keeping the run waiting. */
+async function settledAfter<T>(work: Promise<T>, ms: number): Promise<T> {
+  let settled = false;
+  work.then(() => { settled = true; }, () => { settled = true; });
+  await vi.advanceTimersByTimeAsync(ms);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  if (!settled) throw new Error(`the work still runs ${ms} ms on, and the fake clock moves no further`);
+  return work;
+}
+
 async function stand(renewTraceTerm?: number) {
   const sql = keeperSql('postgres://fixture.invalid/db');
   onTestFinished(() => sql.close());
@@ -200,45 +211,41 @@ describe('keeper renewal trace', () => {
   it('keeps the DB outcome unknown at a timeout and correlates a later driver acknowledgement without renewing the holder', async () => {
     const s = await stand(7);
     await s.prove();
-    s.state.responseMs = 5000;
-    const before = s.holder.standing();
-    const renewal = s.holder.tick();
-    await vi.advanceTimersByTimeAsync(4500);
-    await renewal;
+    s.state.responseMs = 9500;
+    const before = s.holder.standing()!;
+    await settledAfter(s.holder.tick(), 9000);
     const events = await s.events();
-    const atTimeout = s.holder.standing();
+    const atTimeout = [s.holder.standing(), Date.now()];
     await vi.advanceTimersByTimeAsync(500);
     expect(events).toMatchObject([
       { event: 'lease.renew_decision', decision: 'renew' },
       { event: 'lease.renew_sql_sent', backend_pid: 7001 },
-      { event: 'lease.renew_result', stage: 'update', outcome: 'timeout', timeout_source: 'keeper_deadline', sql_outcome: 'unanswered', db_outcome: 'unknown', sql_elapsed_ms: 4500 },
+      { event: 'lease.renew_result', stage: 'update', outcome: 'timeout', timeout_source: 'keeper_deadline', sql_outcome: 'unanswered', db_outcome: 'unknown', sql_elapsed_ms: 9000 },
     ]);
-    expect(atTimeout).toEqual(before);
+    /* The keeper's deadline is the end of the lease it renews: unrenewed, that lease ends with it. */
+    expect(atTimeout).toEqual([null, before.until]);
     expect((await s.events()).at(-1)).toMatchObject({
-      event: 'lease.renew_result', attempt_id: events[0]!.attempt_id, scope: 'sql', sql_outcome: 'ack', db_outcome: 'updated', rows: 1, sql_elapsed_ms: 5000,
+      event: 'lease.renew_result', attempt_id: events[0]!.attempt_id, scope: 'sql', sql_outcome: 'ack', db_outcome: 'updated', rows: 1, sql_elapsed_ms: 9500,
     });
-    expect(s.holder.standing()).toEqual(before);
+    expect(s.holder.standing()).toBeNull();
   });
 
   it('keeps the outcome unknown after the driver promise has timed out', async () => {
     const s = await stand(7);
     await s.prove();
     s.state.enforceDriverTimeout = true;
-    s.state.responseMs = 5000;
-    const before = s.holder.standing();
-    const renewal = s.holder.tick();
-    await vi.advanceTimersByTimeAsync(5000);
-    await renewal;
+    s.state.responseMs = 9500;
+    await settledAfter(s.holder.tick(), 9500);
     const events = await s.events();
     expect(events).toHaveLength(4);
     expect(events[2]).toMatchObject({
       scope: 'attempt', timeout_source: 'keeper_deadline', sql_outcome: 'unanswered', db_outcome: 'unknown',
     });
     expect(events[3]).toMatchObject({
-      scope: 'sql', sql_timeout_source: 'driver', sql_outcome: 'error', db_outcome: 'unknown', sql_elapsed_ms: 4500,
+      scope: 'sql', sql_timeout_source: 'driver', sql_outcome: 'error', db_outcome: 'unknown', sql_elapsed_ms: 9000,
     });
     expect(events[3]?.attempt_id).toBe(events[2]?.attempt_id);
-    expect(s.holder.standing()).toEqual(before);
+    expect(s.holder.standing()).toBeNull();
   });
 
   it('attributes a PostgreSQL cancellation to UPDATE', async () => {
@@ -258,18 +265,15 @@ describe('keeper renewal trace', () => {
     const s = await stand(7);
     await s.prove();
     await s.sql.close();
-    driver.connect.mockImplementationOnce(() => after(4501, undefined));
-    const before = s.holder.standing();
-    const renewal = s.holder.tick();
-    await vi.advanceTimersByTimeAsync(4501);
-    await renewal;
+    driver.connect.mockImplementationOnce(() => after(9001, undefined));
+    await settledAfter(s.holder.tick(), 9001);
     expect(await s.events()).toMatchObject([
       { event: 'lease.renew_decision', attempt_id: 1 },
       { event: 'lease.renew_result', attempt_id: 1, stage: 'connect', timeout_source: 'keeper_deadline', db_outcome: 'unknown' },
-      { event: 'lease.renew_sql_sent', attempt_id: 1, mono_ms: 5501, budget_ms: 1, backend_pid: 7001 },
+      { event: 'lease.renew_sql_sent', attempt_id: 1, mono_ms: 10001, budget_ms: 1, backend_pid: 7001 },
       { event: 'lease.renew_result', attempt_id: 1, scope: 'sql', sql_outcome: 'ack', db_outcome: 'updated' },
     ]);
-    expect(s.holder.standing()).toEqual(before);
+    expect(s.holder.standing()).toBeNull();
   });
 
   it('keeps the UPDATE acknowledgement when ending sessions fails, with only the SQLSTATE in the trace', async () => {
@@ -297,26 +301,21 @@ describe('keeper renewal trace', () => {
     await s.prove();
     s.state.maintenance = true;
     s.state.responseMs = 100;
-    s.state.sessionMs = 4500;
-    const before = s.holder.standing();
-    const renewal = s.holder.tick();
-    await vi.advanceTimersByTimeAsync(4600);
-    await renewal;
+    s.state.sessionMs = 9000;
+    await settledAfter(s.holder.tick(), 9100);
     expect((await s.events()).at(-1)).toMatchObject({
       stage: 'end_sessions', outcome: 'timeout', timeout_source: 'keeper_deadline',
-      sql_outcome: 'ack', db_outcome: 'updated', sql_elapsed_ms: 100, sql_mono_ms: 1100, mono_ms: 5500,
+      sql_outcome: 'ack', db_outcome: 'updated', sql_elapsed_ms: 100, sql_mono_ms: 1100, mono_ms: 10000,
     });
-    expect(s.holder.standing()).toEqual(before);
+    expect(s.holder.standing()).toBeNull();
   });
 
   it('keeps queue timeouts separate from connection errors and sends neither UPDATE', async () => {
     const queued = await stand(7);
     await queued.prove();
-    queued.state.queueMs = 5000;
+    queued.state.queueMs = 9500;
     const ahead = queued.sql.query('SELECT 42');
-    const renewal = queued.holder.tick();
-    await vi.advanceTimersByTimeAsync(5000);
-    await Promise.all([ahead, renewal]);
+    await settledAfter(Promise.all([ahead, queued.holder.tick()]), 9500);
     expect(await queued.events()).toMatchObject([
       { event: 'lease.renew_decision', decision: 'renew' },
       { event: 'lease.renew_result', stage: 'queue', outcome: 'timeout', db_outcome: 'unknown' },

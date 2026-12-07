@@ -11,13 +11,14 @@ import type { Db } from '../../db/client.js';
 import { agents, jobs, machines, nodes, subscriptions } from '../../db/schema.js';
 import { builtinOf, nodeIdentity, ownMachine, type NodeHub, type NodeIdentity, type SaidLoad } from '../nodes/hub.js';
 import { hostResources, latestReport } from '../nodes/host-load.js';
-import { isBuiltinHost } from '../nodes/nodes.js';
+import { isBuiltinHost, planNodes } from '../nodes/nodes.js';
 import { roomFor } from '../nodes/program-room.js';
 import { lookRoom, placement, type PlacedAgent, type Placement } from './placement.js';
+import { modelName, runsModel, turnModel } from './model-nodes.js';
 
 type Reader = Pick<Db, 'select'>;
 type Locker = Pick<Db, 'select' | 'execute'>;
-type Plan = Pick<typeof subscriptions.$inferSelect, 'id' | 'kind' | 'label' | 'turnLimit'>;
+type Plan = Pick<typeof subscriptions.$inferSelect, 'id' | 'kind' | 'label' | 'turnLimit' | 'provider' | 'models'>;
 type MachineRoom = (node: NodeIdentity, machineId: string) => boolean;
 /* What tells the computers of a server apart: the machine it runs on and its host. */
 type Server = { machineId: string | null; hostId: string | null };
@@ -30,6 +31,9 @@ type Counted = PlacedAgent & { departmentId: string | null };
 /* machine: the turn waits for the machine's ceiling, counted over all its plans and departments, not for its department's.
    disk: what of the machine's disk holds new turns back there, which makes its ceiling none (#2374). */
 export type SubscriptionWait = { label: string; running: number; limit: number; machine?: true; disk?: AdmitReason[] };
+/* The turn waits for a machine of its plan whose account runs its model: how many of the plan's machines said they run it,
+   0 while the plan keeps it from a node that has said nothing since the server started, and the model's name. */
+export type ModelWait = { model: string; name: string; machines: number };
 
 const pressureStates = new WeakMap<object, Map<string, PressureState>>();
 const dispatchedCeilings = new WeakMap<object, Map<string, number>>();
@@ -223,6 +227,21 @@ export async function subscriptionWait(ctx: Ctx, agent: Counted, plan: Plan): Pr
   if (n >= plan.turnLimit) return { label: plan.label, running: n, limit: plan.turnLimit };
   const cap = await machineCap(ctx.db, ctx.hub, ctx.config, place.node, place.machineId, ctx.clock());
   return cap === null ? null : { label: plan.label, running: await cap.running(ctx.db), limit: cap.ceiling, machine: true, ...(cap.disk ? { disk: cap.disk } : {}) };
+}
+
+/* Why the agent's turn waits for its model: some machines of its plan cannot run it, none of those that can takes the turn
+   now, and one of the others could have (#2146). */
+export async function modelWait(ctx: Ctx, agent: Counted, plan: Plan): Promise<ModelWait | null> {
+  const model = plan.kind === 'personal' ? turnModel(plan, agent.model) : null;
+  if (!model) return null;
+  const all = await planNodes(ctx.db, [plan.id]);
+  const machines = all.filter(runsModel(ctx, all, model)).length;
+  if (machines === all.length) return null;
+  const roomy = lookRoom(ctx, agent);
+  const room = await roomOn(ctx, agent, plan);
+  if (await placement(ctx, agent, plan, roomy, room)) return null;
+  if (!(await placement(ctx, { ...agent, model: '' }, plan, roomy, room))) return null;
+  return { model, name: modelName(plan, model), machines };
 }
 
 /* The subscription row serializes concurrent claims, terminal turn records and changes to the ceiling. */

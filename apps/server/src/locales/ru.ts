@@ -67,6 +67,7 @@ export const ru: ServerWords = {
     oldDatabaseKept: machine => `${machine}: после слияния там остается старая база компании`,
     silentMachine: machine => `${machine}: нет отчета`,
     nodeNotBack: machine => `${machine}: узел не вернулся после обновления`,
+    noTakeover: machines => `${machines}: связь слишком медленная, чтобы подхватить сервер`,
     nodeBehind: (machine, version) => `${machine}: узел еще на ${version}, и его никто не обновляет`,
     keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
     marked: { read: 'прочитано', done: 'разобрано' },

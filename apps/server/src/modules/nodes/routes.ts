@@ -32,6 +32,7 @@ import { machineNodes, machineState, together } from '../testruns/load.js';
 import { pumpTests } from '../testruns/runs.js';
 import { createInstallCommand } from './command.js';
 import { nodeCommandRoutes } from './command-routes.js';
+import { restoreNodeRoutes } from './restore-node.js';
 import { connectionRoutes } from './connection-routes.js';
 import { disconnectMachines, refuseLeader } from './disconnect.js';
 import { machineTurns } from '../conversation/subscription-room.js';
@@ -356,6 +357,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
   });
 
   nodeCommandRoutes(app, ctx);
+  restoreNodeRoutes(app, ctx);
   connectionRoutes(app, ctx);
 
   app.get('/api/machines', async req => {

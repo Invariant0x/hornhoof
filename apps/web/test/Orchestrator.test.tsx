@@ -278,6 +278,33 @@ describe('AgentWindow', () => {
     }
   });
 
+  /* #2146: a turn waits for a machine of its plan whose account runs its model. */
+  it.each([
+    [{ model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines: 1 }, 'Waiting for a machine that runs GPT-6.2 Astra: 1 machine of the plan runs it. The turn goes out by itself.'],
+    [{ model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines: 2 }, 'Waiting for a machine that runs GPT-6.2 Astra: 2 machines of the plan run it. The turn goes out by itself.'],
+    [{ model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines: 0 }, 'Waiting for a machine that runs GPT-6.2 Astra: no machine of the plan runs it now. The turn goes out by itself once one does.'],
+  ])('says which model his turn waits for a machine of (%j)', async (modelWait, text) => {
+    open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, modelWait } }] });
+    /* The line any build shows once the state is in, so an older one fails at once rather than waiting. */
+    await screen.findByRole('textbox');
+    expect(screen.getByText(/^Waiting for a machine that runs/).textContent).toBe(text);
+  });
+
+  it.each([
+    [1, 'Ждет машину с моделью GPT-6.2 Astra: она есть на 1 машине подписки. Ход уйдет сам.'],
+    [3, 'Ждет машину с моделью GPT-6.2 Astra: она есть на 3 машинах подписки. Ход уйдет сам.'],
+    [0, 'Ждет машину с моделью GPT-6.2 Astra: сейчас ее не запускает ни одна машина подписки. Ход уйдет сам, когда такая появится.'],
+  ])('says in Russian that his turn waits for a machine that runs his model, on %i of them', async (machines, text) => {
+    localStorage.setItem('hh-lang', 'ru');
+    try {
+      open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, queued: 1, modelWait: { model: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', machines } } }] });
+      await screen.findByRole('textbox');
+      expect(screen.getByText(/^Ждет машину с моделью/).textContent).toBe(text);
+    } finally {
+      localStorage.removeItem('hh-lang');
+    }
+  });
+
   it('says that his plan is at its limit and that his turns wait until it starts over', async () => {
     open({ [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, limitUntil: '2026-10-31T19:20:00Z' } }] });
     expect(await screen.findByText(/^The plan is at its limit\. Turns wait until .+ and go on by themselves then\.$/)).toBeInTheDocument();

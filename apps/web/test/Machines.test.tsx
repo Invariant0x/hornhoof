@@ -579,6 +579,67 @@ describe('Machines', () => {
     expect(screen.queryByText(commandCode(withKey(COMMAND)))).not.toBeInTheDocument();
   });
 
+  /* #2403: the person's own plan on their own machine, whose node there is not connected. */
+  const lostCodex = () => ({ ...MACHINES[0]!, plans: [MACHINES[0]!.plans[0]!, { id: 's-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false }] });
+
+  it("installs a plan of the person's own again on their machine where its node is not connected, after a confirm (#2403)", async () => {
+    const id = 'b'.repeat(64);
+    const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+    const calls = lists({
+      'GET /api/machines': [200, { machines: [lostCodex(), ...MACHINES.slice(1)], builtin: BUILTIN }],
+      'POST /api/machines/m1/plans/s-codex/restore': [201, { id, command: COMMAND, expiresAt }],
+    });
+    const user = userEvent.setup();
+    render(<Machines me={ME} />);
+    const mac = inTab(await openCard('dev-laptop'), 'plans');
+    expect(within(mac).queryByRole('button', { name: 'Install Claude again on dev-laptop' })).not.toBeInTheDocument();
+    await user.click(within(mac).getByRole('button', { name: 'Install Codex again on dev-laptop' }));
+    expect(within(mac).getByText("Install Codex again on dev-laptop? The node's old key stops working at once, and the node keeps its id. Then run the command on dev-laptop.")).toBeInTheDocument();
+    await user.click(within(mac).getByRole('button', { name: 'Cancel' }));
+    expect(calls.some(c => c.method === 'POST')).toBe(false);
+    await user.click(within(mac).getByRole('button', { name: 'Install Codex again on dev-laptop' }));
+    await user.click(within(mac).getByRole('button', { name: 'Install again' }));
+    expect(calls.find(c => c.method === 'POST')).toEqual({ method: 'POST', path: '/api/machines/m1/plans/s-codex/restore', body: undefined });
+    expect(await screen.findByText(commandCode(withKey(COMMAND)))).toBeInTheDocument();
+    expect(within(mac).queryByRole('button', { name: 'Install Codex again on dev-laptop' })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Run this in a terminal on dev-laptop\./)).toBeInTheDocument();
+  });
+
+  it('asks in Russian before installing a plan again, and offers it on no machine of another person (#2403)', async () => {
+    localStorage.setItem('hh-lang', 'ru');
+    const maria = { ...MACHINES[1]!, plans: [{ id: 's-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false }] };
+    lists({ 'GET /api/machines': [200, { machines: [lostCodex(), maria, ...MACHINES.slice(2)], builtin: BUILTIN }] });
+    const user = userEvent.setup();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(within(inTab(await openCard('build-box'), 'plans')).queryByRole('button', { name: /заново/ })).not.toBeInTheDocument();
+    const mac = inTab(card('dev-laptop'), 'plans');
+    await user.click(within(mac).getByRole('button', { name: 'Установить Codex заново на dev-laptop' }));
+    expect(within(mac).getByText('Установить Codex заново на dev-laptop? Старый ключ ноды сразу перестанет работать, а нода сохранит свой ID. Затем выполните команду на dev-laptop.')).toBeInTheDocument();
+  });
+
+  it("offers Install again on an offline machine of the owner even when the plan row was online, and never for an API key, another owner's plan or an unknown plan (#2403)", async () => {
+    const mariasPlan = { ...SUBS[1]!, id: 's-marias-codex', label: 'Maria Codex', owner: { id: 'p2', name: 'Maria' } };
+    const offlineOwn = {
+      ...MACHINES[0]!,
+      online: false,
+      plans: [
+        { id: 's-claude', provider: 'claude' as const, status: 'ready' as const, online: true },
+        { id: 's-key', provider: 'anthropic_api' as const, status: 'ready' as const, online: false },
+        { id: 's-marias-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false },
+        { id: 's-gone', provider: 'kimi' as const, status: 'needs_login' as const, online: false },
+      ],
+    };
+    mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: [...SUBS, mariasPlan] }],
+      'GET /api/machines': [200, { machines: [offlineOwn, ...MACHINES.slice(1)], builtin: BUILTIN }],
+    });
+    render(<Machines me={ME} />);
+    const mac = inTab(await openCard('dev-laptop'), 'plans');
+    expect(within(mac).getAllByRole('button', { name: /Install .* again on dev-laptop/ })).toEqual([
+      within(mac).getByRole('button', { name: 'Install Claude again on dev-laptop' }),
+    ]);
+  });
+
   it('keeps machine and add-plan commands visible across tab switches and reloads with expiry, Copy and Cancel, and removes them on join, expiry or Cancel', async () => {
     const expiresAt = new Date(Date.now() + 3600_000).toISOString();
     const machineCmd = { id: '1'.repeat(64), kind: 'machine' as const, plans: [], machineId: null, machine: null, command: `${COMMAND}-MACHINE`, expiresAt };
@@ -950,13 +1011,27 @@ describe('Machines', () => {
   });
 
   it.each([
-    ['en', (attempts: number, since: string) => `Copy: given up after ${attempts} failed attempts in a row (${since}). Nothing more is copied to this machine until it is asked for.`],
-    ['ru', (attempts: number, since: string) => `Копия: оставлена после ${attempts} неудачных попыток подряд (${since}). На эту машину больше ничего не копируется, пока об этом не попросят.`],
+    ['en', (attempts: number, since: string) => `Copy: given up after ${attempts} failed attempts in a row (${since}). It is tried again by itself later.`],
+    ['ru', (attempts: number, since: string) => `Копия: оставлена после ${attempts} неудачных попыток подряд (${since}). Позже она начнется снова сама.`],
   ] as const)('says a copy was given up, after how many attempts and since when, in %s', async (language, words) => {
     const iso = '2026-11-24T19:30:00.000Z';
     shown(language, [{ ...MACHINES[0]!, id: 'g0', hostname: 'given-up', data: held({ number: 2, copy: { line: 'stopped', why: 'gave_up', attempts: 4, since: iso } }) }]);
     await shownTable();
     expect(within(settings('given-up')).getByText(words(4, clock(language, iso)!))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'Up to date', 'Will not take over the server by itself: slow connection'],
+    ['ru', 'Актуальна', 'Не подхватит сервер сама: медленная связь'],
+  ] as const)('says under its line that a copy over a slow path will not take the server by itself, in %s', async (language, ready, words) => {
+    shown(language, [
+      { ...MACHINES[0]!, id: 'w0', hostname: 'far', data: { ...held({ number: 2, copy: { line: 'ready' } }), slowPath: true } },
+      { ...MACHINES[0]!, id: 'w1', hostname: 'near', data: held({ number: 3, copy: { line: 'ready' } }) },
+    ]);
+    await shownTable();
+    expect(within(settings('far')).getByText(words)).toBeInTheDocument();
+    expect(within(settings('far')).getByText(ready)).toBeInTheDocument();
+    expect(within(settings('near')).queryByText(words)).not.toBeInTheDocument();
   });
 
   it('lets the CEO ask for a copy again once it was given up, and offers that for no other stop', async () => {
@@ -1339,6 +1414,23 @@ describe('Machines', () => {
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     expect(await screen.findByText(two)).toBeInTheDocument();
     expect(screen.getByText(only(clock(language as 'en' | 'ru', since)!))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'rack-01 leads. Copies: far. If rack-01 stops, none takes over by itself: slow connection.', 'rack-01 leads. far and near keep copies; near takes over if rack-01 stops.'],
+    ['ru', 'rack-01 ведет компанию. Копии: far. Если rack-01 остановится, ни одна не возьмет сервер сама: медленная связь.', 'rack-01 ведет компанию. far и near хранят копии; near возьмет сервер, если rack-01 остановится.'],
+  ])('names no copy over a slow path as the one that takes over, in %s', async (language, none, other) => {
+    localStorage.setItem('hh-lang', language);
+    const far = { hostname: 'far', sync: false, slowPath: true };
+    /* A wait here has no limit, so the line is waited for by how it starts and then read: other words fail. */
+    const line = async () => (await screen.findByText(/^rack-01 (leads\.|ведет компанию\.)/)).textContent;
+    lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far], onlySince: null } }] });
+    const view = render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(await line()).toBe(none);
+    view.unmount();
+    lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far, { hostname: 'near', sync: false }], onlySince: null } }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(await line()).toBe(other);
   });
 
   it('says nothing of copies where the server tells none', async () => {

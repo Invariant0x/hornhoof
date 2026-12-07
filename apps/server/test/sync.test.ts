@@ -10,7 +10,7 @@ const C = { machine: 'c', networkId: 'c0c0c0c0'.repeat(8), number: 2, copyName: 
 /* The leader's Postgres as far as the controller asks it, as a test sets it, with what was done to it, in order. */
 function catalogOf() {
   const state = {
-    machines: [C] as { machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean }[],
+    machines: [C] as { machine: string; networkId: string; number: number | null; copyName: string | null; ready: boolean; linkMbps?: number | null; linkRttMs?: number | null }[],
     replication: [{ name: C.copyName, confirmed: '0/3000000', pid: 41 as number | null, replyTime: 't0' as string | null, syncState: 'async' as string | null }],
     setting: null as string | null,
     position: '0/3000000',
@@ -109,6 +109,26 @@ describe('the sync controller', () => {
     expect(s.state.pulses).toBe(0);
     expect(s.relay.calls.filter(call => call.includes('/route'))).toHaveLength(1);
     expect(s.relay.calls.some(call => call.includes('/sync'))).toBe(false);
+  });
+
+  it('waits for a copy over a weak path while no copy over a strong path keeps pace, and lets it go once one does', async () => {
+    const s = await stand();
+    const long = Math.ceil(PACE_FOR_MS / 1000) + 5;
+    const D = { machine: 'd', networkId: 'd0d0d0d0'.repeat(8), number: 3, copyName: 'copy_d0d0d0d0d0d0d0d0_1', ready: true };
+    /* Alone, a copy over a slow path is the one commits wait for, so a confirmed change lies on two machines. */
+    s.state.machines = [{ ...C, linkMbps: 1, linkRttMs: 20 }];
+    await s.looks(long, 1000);
+    expect(s.state.setting).toBe(C.copyName);
+    expect(s.lines).toEqual([]);
+    /* Late rather than slow, beside a copy over a strong path that has not kept pace long enough yet: it stays. */
+    s.state.machines = [{ ...C, linkMbps: 40, linkRttMs: 2000 }, { ...D, linkMbps: 40, linkRttMs: 20 }];
+    s.state.replication.push({ ...s.state.replication[0]!, name: D.copyName });
+    await s.looks(3, 1000);
+    expect(s.state.setting).toBe(C.copyName);
+    /* Once that one kept pace, the weak one is let go, said once, and the strong one named. */
+    await s.looks(long, 1000);
+    expect(s.state.setting).toBe(D.copyName);
+    expect(s.lines).toEqual([`Stopping synchronous wait on ${C.copyName}: its path is measured too slow or too late for commits to wait on it.`]);
   });
 
   it('names the copy, then says so at the relay', async () => {

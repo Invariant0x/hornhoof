@@ -413,6 +413,8 @@ type MachineControls = {
   setPicking: (machineId: string | null) => void;
   setConfirm: (id: string | null) => void;
   addPlan: (machine: MachineView, sub: SubView) => unknown;
+  /* Installs a plan's node again on the machine after its install was lost (#2403); asked first, as it ends the old key. */
+  restorePlan: (machine: MachineView, planId: string) => unknown;
   cancelAdd: (machineId: string, id: string) => unknown;
   lend: (machine: MachineView, value: boolean) => unknown;
   keepBackups: (machine: MachineView, value: boolean) => unknown;
@@ -578,7 +580,7 @@ function PlanAsk({ machine, addable, controls }: { machine: MachineView; addable
 
 /* The Plans tab: the plans on the machine as the rows of one block, with Add my plan in its title while the person has one
    to add and no command stands open. */
-function PlansPanel({ row, subs, addable, busy, controls }: { row: MachineRow; subs: SubView[]; addable: SubView[]; busy: boolean; controls: MachineControls }) {
+function PlansPanel({ row, subs, addable, busy, personId, controls }: { row: MachineRow; subs: SubView[]; addable: SubView[]; busy: boolean; personId: string; controls: MachineControls }) {
   const t = useT();
   const now = useNow();
   const m = row.source;
@@ -590,12 +592,52 @@ function PlansPanel({ row, subs, addable, busy, controls }: { row: MachineRow; s
     <Blocks>
       <Block wide title={t.cards.plansOn} actions={add}>
         {row.plans.length
-          ? <Rows rows={row.plans.map(plan => planRow(t, plan, subs.find(s => s.id === plan.id), row.online, now))} />
+          ? <Rows rows={plansOf(t, row, subs, now, busy ? null : personId, controls)} />
           : <p className="cb-note cb-row">{t.cards.noPlans}</p>}
         {picking && <PlanAsk machine={m!} addable={addable} controls={controls} />}
+        <RestoreAsk row={row} subs={subs} controls={controls} />
       </Block>
     </Blocks>
   );
+}
+
+/* The plans' rows of the machine; personId: the person who may install a plan of theirs there again, none while a command
+   or a question stands open. */
+function plansOf(t: Messages, row: MachineRow, subs: SubView[], now: number, personId: string | null, controls: MachineControls): Row[] {
+  return row.plans.map(plan => {
+    const sub = subs.find(s => s.id === plan.id);
+    return planRowOf(t, row, plan, sub, now, personId !== null && restorable(row.source, plan, sub, personId, row.online) ? controls : null);
+  });
+}
+
+/* The key of the question whether to install a plan's node on a machine again. */
+const restoreKey = (machineId: string, planId: string): string => `restore:${machineId}:${planId}`;
+
+/* A personal plan of the person's own whose node on their own machine is not connected: its install there may be lost,
+   and the person may install it there again (#2403). */
+function restorable(m: MachineView | null, plan: RowPlan, sub: SubView | undefined, personId: string, online: boolean): boolean {
+  if (!m || m.owner.id !== personId || !sub || sub.kind !== 'personal' || sub.owner.id !== personId) return false;
+  return !(online && plan.online);
+}
+
+/* A plan's row, with Install again beside its state while the person may install it on this machine again. */
+function planRowOf(t: Messages, row: MachineRow, plan: RowPlan, sub: SubView | undefined, now: number, controls: MachineControls | null): Row {
+  const [key, label, value] = planRow(t, plan, sub, row.online, now);
+  if (!controls || !row.source) return [key, label, value];
+  const m = row.source;
+  const name = sub ? subName(t, sub) : PROVIDER_NAMES[plan.provider];
+  return [key, label, <>{value}<button className="act" type="button" aria-label={t.machines.restorePlanLabel(name, m.hostname)} onClick={() => controls.setConfirm(restoreKey(m.id, plan.id))}>{t.machines.restorePlan}</button></>];
+}
+
+/* Asked before a plan's node is installed again: the press ends the node's old key at once. */
+function RestoreAsk({ row, subs, controls }: { row: MachineRow; subs: SubView[]; controls: MachineControls }) {
+  const t = useT();
+  const m = row.source;
+  const plan = m ? row.plans.find(one => controls.confirm === restoreKey(m.id, one.id)) : undefined;
+  if (!m || !plan) return null;
+  const sub = subs.find(s => s.id === plan.id);
+  const name = sub ? subName(t, sub) : PROVIDER_NAMES[plan.provider];
+  return <Ask text={t.machines.restorePlanAsk(name, m.hostname)} yes={t.machines.restorePlan} onYes={() => controls.restorePlan(m, plan.id)} onNo={() => controls.setConfirm(null)} />;
 }
 
 /* The command that brings the company's core to a machine joined before machines had one. */
@@ -918,9 +960,15 @@ function copyLines(t: Messages, language: Language, row: MachineRow, order: Orde
   if (!order.shown || !data) return [];
   return [
     data.copy && placeOf(row) !== 1 ? copyText(t, language, data.copy) : null,
+    data.slowPath ? t.machines.copy.noTakeoverSlow : null,
     data.leftAt ? t.machines.copy.left(new Date(data.leftAt).toLocaleDateString(language)) : null,
-    data.upload ? t.machines.copy.unloaded(t.machines.unloadedWhy[data.upload.why] ?? t.machines.unloadedWhy.other, clock(language, data.upload.since) ?? '') : null,
+    data.upload ? unloadedLine(t, language, data.upload) : null,
   ].filter((line): line is string => line !== null);
+}
+
+/* Why the company server could not load what the machine gave back, and since when. */
+function unloadedLine(t: Messages, language: Language, upload: NonNullable<DataView['upload']>): string {
+  return t.machines.copy.unloaded(t.machines.unloadedWhy[upload.why] ?? t.machines.unloadedWhy.other, clock(language, upload.since) ?? '');
 }
 
 /* The machine's place in the server order in a row: its number and why it has it, or a dash and why it has none; the
@@ -989,17 +1037,18 @@ function ServerBlock(props: ServerProps) {
 }
 
 /* Who holds the company, under the tab's intro: the leader, the machines that keep a copy and the one that takes over,
-   and since when only the leader holds the changes. */
+   none over a path too slow for that, and since when only the leader holds the changes. */
 function CopiesLine({ copies }: { copies: CopiesView }) {
   const t = useT();
   const { language } = useLanguage();
   const c = t.machines.copy;
   const names = copies.copies.map(copy => copy.hostname);
-  const next = copies.copies.find(copy => copy.sync)?.hostname ?? names[0];
-  if (next === undefined) return null;
+  if (names.length === 0) return null;
+  const next = (copies.copies.find(copy => copy.sync) ?? copies.copies.find(copy => !copy.slowPath))?.hostname;
+  const all = new Intl.ListFormat(language, { type: 'conjunction' }).format(names);
   const since = clock(language, copies.onlySince);
   return <>
-    <p className="muted">{names.length === 1 ? c.one(copies.leader, next) : c.many(copies.leader, new Intl.ListFormat(language, { type: 'conjunction' }).format(names), next)}</p>
+    <p className="muted">{next === undefined ? c.noneByItself(copies.leader, all) : names.length === 1 ? c.one(copies.leader, next) : c.many(copies.leader, all, next)}</p>
     {since && <p className="muted">{c.onlySince(copies.leader, since)}</p>}
   </>;
 }
@@ -1066,7 +1115,7 @@ function MachineDetails({ row, subs, me, now, order, controls }: DetailsProps) {
   const panels: Record<MachineTab, () => ReactNode> = {
     people: () => <EmployeesPanel row={row} me={me} />,
     resources: () => <ResourcesPanel row={row} subs={subs} />,
-    plans: () => <PlansPanel row={row} subs={subs} addable={addable} busy={busy} controls={controls} />,
+    plans: () => <PlansPanel row={row} subs={subs} addable={addable} busy={busy} personId={me.person.id} controls={controls} />,
     settings: () => (
       <Blocks>
         <MachineBlock row={row} editable={editable} busy={busy} controls={controls} />
@@ -1214,6 +1263,14 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       });
     });
 
+  const restorePlan = (m: MachineView, planId: string) =>
+    run(async () => {
+      const res = await api.post<{ id?: string; command: string; expiresAt?: string }>(`/api/machines/${m.id}/plans/${planId}/restore`);
+      setConfirm(null);
+      commandsChanged();
+      setAddCommands(all => ({ ...all, [m.id]: toActiveCommand(res) }));
+    });
+
   const cancelAdd = (machineId: string, id: string) =>
     run(async () => {
       await hideShownCommand(id);
@@ -1320,7 +1377,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
           search={search}
           filters={machineFilters(t)}
           card={row => <MachineDetails row={row} subs={subs} me={me} now={now} order={{ shown: priority, last: Math.max(1, ...rows.map(one => placeOf(one) ?? 0)), moving }} controls={{
-            picking, addCommands, coreCommands, confirm, setPicking, setConfirm, addPlan, cancelAdd, makeCore, cancelCore, lend, keepBackups, setArea, departments: departments.tickable, setDepartments, disconnect, refresh: load, fail: setFailure, tabs, openTab,
+            picking, addCommands, coreCommands, confirm, setPicking, setConfirm, addPlan, restorePlan, cancelAdd, makeCore, cancelCore, lend, keepBackups, setArea, departments: departments.tickable, setDepartments, disconnect, refresh: load, fail: setFailure, tabs, openTab,
           }} />}
         />
       )} />

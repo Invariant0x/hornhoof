@@ -24,3 +24,7 @@ export function weakPath(path: { linkMbps?: number | null; linkRttMs?: number | 
   if (databaseBytes !== null && databaseBytes * 8 > mbps * 1e6 * COPY_HOURS * 3600) return 'slow';
   return null;
 }
+
+/* Whether a path is too weak for each commit to wait on a copy over it, whatever the database's size. Such a copy is not
+   the one commits wait for, so it cannot take the server by itself. */
+export const weakForCommits = (path: { linkMbps?: number | null; linkRttMs?: number | null }): boolean => weakPath(path, null) !== null;
