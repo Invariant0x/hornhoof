@@ -757,6 +757,84 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     expect(gotB).toBe(true);
   });
 
+  /* Two installations ask at one measure of the computer's disk, 17 GB free over a reserve of 15 GB (#2429). */
+  const nearReserve = (free: number, at = new Date()) => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: at.toISOString(), total: 100 * GB, free }));
+    return shared;
+  };
+  const reserving = (disk: ReturnType<typeof care>) => {
+    const ask = { got: false, refused: null as string | null, release: Promise.resolve(() => {}) };
+    ask.release = disk.reserve().then(
+      release => { ask.got = true; return release; },
+      (err: unknown) => { ask.refused = err instanceof Error ? err.message : String(err); return () => {}; },
+    );
+    return ask;
+  };
+
+  it("lets two installations in at one measure of the computer's disk no further than its reserve: the second waits for the first, and a measure taken after it ended counts it once (#2429)", async () => {
+    useControlledTimers();
+    const shared = nearReserve(17 * GB);
+    const lines: string[] = [];
+    const a = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    const b = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c', log: line => lines.push(line) });
+    await a.pass();
+    await b.pass();
+    const giveBack = await a.reserve();
+    const second = reserving(b);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(second.got, "17 GB less node-a's 2 GB and these 2 GB leave 13 GB, under the reserve").toBe(false);
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    expect(lines.find(line => line.includes('waits for room'))).toContain("13 GB free after this write, and Hornhoof keeps 15 GB free there");
+
+    /* node-a's check writes its 2 GB and ends, and node-a measures its folders: the computer's disk is not measured again,
+       so the write still counts against that measure. */
+    giveBack();
+    await eventually(() => writesEnded(shared));
+    await a.pass();
+    expect((await bookNow(shared)).entries).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(second.got).toBe(false);
+    expect(second.refused).toBeNull();
+
+    /* The updater measures again after the write, finding room it freed meanwhile: the write is in that measure, and is not
+       taken from it twice. */
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() + 1_000).toISOString(), total: 100 * GB, free: 17 * GB }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await eventually(() => second.got);
+    (await second.release)();
+  });
+
+  it("refuses the second installation once a fresh measure shows the first write took the room, and keeps Docker's disk to its line the same way (#2429)", async () => {
+    useControlledTimers();
+    const shared = nearReserve(17 * GB);
+    const a = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    const b = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c' });
+    await a.pass();
+    await b.pass();
+    const giveBack = await a.reserve();
+    const second = reserving(b);
+    giveBack();
+    await eventually(() => writesEnded(shared));
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() + 1_000).toISOString(), total: 100 * GB, free: 15 * GB }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await eventually(() => second.refused !== null);
+    expect(second.refused).toContain("13 GB free after this write, and Hornhoof keeps 15 GB free there");
+    expect(second.got).toBe(false);
+
+    /* Docker's disk, measured by each node at its pass, 23 GB free over a line of 20 GB: one 2 GB write fits, two do not. */
+    const roomy = nearReserve(200 * GB);
+    const c = care(node(), () => 23 * GB, { total: 960 * GB, shared: roomy, node: 'node-d' });
+    const d = care(node(), () => 23 * GB, { total: 960 * GB, shared: roomy, node: 'node-e' });
+    await c.pass();
+    await d.pass();
+    const keptC = await c.reserve();
+    const third = reserving(d);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(third.got, "23 GB less node-d's 2 GB and these 2 GB leave 19 GB, under Docker's line of 20 GB").toBe(false);
+    keptC();
+  });
+
   it("starts a heavy check that waits for the room another node's check took no later than an interval after that check ends, measuring that node's folders out of turn without cleaning them or moving its place among the walks (#2393, F2)", async () => {
     useControlledTimers(true);
     const shared = await tight();

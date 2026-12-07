@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Admission } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DISK_LEDGER_FILE, DiskLedger, type Book, type PassBook } from '../src/disk/ledger.js';
+import { DISK_LEDGER_FILE, DiskLedger, type Book, type PassBook, type Write } from '../src/disk/ledger.js';
 
 const GB = 1_000_000_000;
 const AT = new Date('2026-12-06T12:00:00.000Z');
@@ -29,7 +29,7 @@ const ask = (installation: string, bytes: number) => ({ installation, companyId:
 describe("a machine's book of disk allocations (#2374)", () => {
   it('starts with the 20 GB budget and the reserve worked out from the host, and nothing let in', async () => {
     const ledger = new DiskLedger({ dir: folder(), now: () => AT });
-    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, pass: null, passes: {} });
+    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, pass: null, passes: {}, ended: [] });
   });
 
   it('keeps what it let in until it is written, under a lease, and counts it for the next write', async () => {
@@ -242,3 +242,39 @@ describe('a finished write until its node measures it', () => {
     expect((await at(dir, 56).read()).entries).toEqual([]);
   });
 });
+
+describe("the writes a measure of a disk may not see yet (#2429)", () => {
+  const ALLOWED: Admission = { status: 'allowed', reasons: [] };
+  const allowAll = () => ({ turn: ALLOWED, light: ALLOWED, heavy: ALLOWED });
+  const at = (dir: string, minutes: number) => new DiskLedger({ dir, now: later(minutes) });
+  /* The writes a request is asked with, as the book hands them to admission. */
+  const writesAt = async (dir: string, minutes: number) => {
+    let seen: Write[] | undefined;
+    await at(dir, minutes).allocate(ask('node-b', 0), (_book, _bytes, writes) => {
+      seen = writes;
+      return { status: 'stopped', reasons: [] };
+    });
+    return seen!;
+  };
+
+  it("names every write of every installation, going or ended, and one its node measured until no measure from before it counts", async () => {
+    const dir = folder();
+    const going = await at(dir, 0).allocate(ask('node-a', 2 * GB), () => ALLOWED);
+    const ended = await at(dir, 0).allocate(ask('node-c', 3 * GB), () => ALLOWED);
+    await at(dir, 1).release(ended.id!);
+    expect(going.id).not.toBeNull();
+    expect(await writesAt(dir, 2)).toEqual([{ bytes: 2 * GB, doneAt: null }, { bytes: 3 * GB, doneAt: later(1)().toISOString() }]);
+
+    /* node-c measures its folders: the budget counts its 3 GB in its share, no more as let in, and a measure of a disk taken
+       before the write ended still does not see them. */
+    const measured = await at(dir, 3).pass('node-c', { ownBytes: 3 * GB, measuredFrom: later(2)() }, allowAll);
+    expect(measured.book).toMatchObject({ usedBytes: 3 * GB, reservedBytes: 2 * GB });
+    expect((await at(dir, 3).read()).entries.map(entry => entry.installation)).toEqual(['node-a']);
+    expect(await writesAt(dir, 4)).toEqual([{ bytes: 2 * GB, doneAt: null }, { bytes: 3 * GB, doneAt: later(1)().toISOString() }]);
+
+    /* A measure counts for 15 minutes: one from before the write ended counts no more by then, and the write leaves. */
+    expect(await writesAt(dir, 15.9)).toContainEqual({ bytes: 3 * GB, doneAt: later(1)().toISOString() });
+    expect(await writesAt(dir, 16.1)).toEqual([{ bytes: 2 * GB, doneAt: null }]);
+  });
+});
+

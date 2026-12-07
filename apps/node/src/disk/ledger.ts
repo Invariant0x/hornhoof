@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
 import { basename, join } from 'node:path';
-import { DISK_BUDGETS, type Admission, type DiskWeight } from '@hornhoof/protocol';
+import { DISK_BUDGETS, DISK_MEASURE_VALID_MS, type Admission, type DiskWeight } from '@hornhoof/protocol';
 import { z } from 'zod';
 
 /* The machine's one book of disk allocations (#2374), in the hornhoof-disk volume every node and updater of every
@@ -37,6 +37,11 @@ const Entry = z.object({
   /* When the write ended: its bytes stay until a pass of its node, begun after, measures its folders (#2393, F2). */
   doneAt: z.iso.datetime().optional(),
 });
+/* A write that ended and that a pass of its node measured: the budget counts it no more, as the node's share holds it now,
+   but a measure of the computer's or Docker's disk taken before it ended does not see it, so it is kept for as long as such
+   a measure counts (#2429). */
+const Ended = z.object({ bytes: Bytes, doneAt: z.iso.datetime() });
+const EndedList = z.array(Ended).max(10_000);
 const State = z.object({
   limitBytes: Bytes.refine(bytes => (DISK_BUDGETS as readonly number[]).includes(bytes)),
   hostReserveBytes: Bytes.nullable(),
@@ -48,6 +53,8 @@ const State = z.object({
      before has neither, and that release reads this one, leaving out what it does not know (#86). */
   pass: z.unknown().optional().transform(value => PassLease.safeParse(value).data ?? null),
   passes: z.unknown().optional().transform(value => Passes.safeParse(value).data ?? {}),
+  /* Read on its own as well: a book of the release before has none, and one no one can read keeps none. */
+  ended: z.unknown().optional().transform(value => EndedList.safeParse(value).data ?? []),
 });
 
 export type LedgerEntry = z.infer<typeof Entry>;
@@ -55,6 +62,8 @@ export type LedgerState = z.output<typeof State>;
 /* Whether a node walks its folders now: its turn, the turn of another while this node reads the book, or, for a walk out
    of turn, the walk of another that still runs. */
 export type PassClaim = 'walk' | 'read' | 'busy';
+/* A write the book let in, whatever installation it is of: its bytes, and when it ended, null while it goes on. */
+export type Write = { bytes: number; doneAt: string | null };
 /* What admission is asked with: the budget, the reserve the owner set (null: worked out from the host), what every node
    takes now and what is let in and not written yet, and what stopped the last write of the same weight. */
 export type Book = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: string[] };
@@ -73,7 +82,7 @@ type Options = { dir: string; now?: () => Date; leaseMs?: number; staleLockMs?: 
 type Step<T> = { next?: LedgerState; result: T };
 
 const DEFAULT_BUDGET = DISK_BUDGETS[1];
-const empty = (): LedgerState => ({ limitBytes: DEFAULT_BUDGET, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, pass: null, passes: {} });
+const empty = (): LedgerState => ({ limitBytes: DEFAULT_BUDGET, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, pass: null, passes: {}, ended: [] });
 /* How long before the next tick of its holder a lease of an interval ends, so that tick finds it over. */
 const passSlack = (everyMs: number) => Math.min(everyMs / 10, 30_000);
 /* How long a node that came to the book for its turn counts as one that takes turns: one interval, so a stopped node
@@ -102,12 +111,13 @@ export class DiskLedger {
 
   /* Lets a write in when admission does, given what is let in already and what the last pass held, and keeps it under a
      lease. A write that does not fit only waits: what holds the machine's work, the passes alone say, so one check's room
-     never holds back every heavy check. */
-  allocate(ask: Ask, admit: (book: Book, bytes: number) => Admission | Promise<Admission>): Promise<{ id: string | null; admission: Admission }> {
+     never holds back every heavy check. Admission is also told every write a measure of a disk taken before it may not see
+     yet (#2429), all under the lock, so two writes asked at once never both count on the same room. */
+  allocate(ask: Ask, admit: (book: Book, bytes: number, writes: Write[]) => Admission | Promise<Admission>): Promise<{ id: string | null; admission: Admission }> {
     return this.locked<{ id: string | null; admission: Admission }>(async state => {
       const reservedBytes = state.entries.reduce((sum, entry) => sum + entry.bytes, 0);
       const usedBytes = Object.values(state.usage).reduce((sum, part) => sum + part.bytes, 0);
-      const admission = await admit({ limitBytes: state.limitBytes, hostReserveBytes: state.hostReserveBytes, usedBytes, reservedBytes, held: state.held[ask.weight] }, ask.bytes);
+      const admission = await admit({ limitBytes: state.limitBytes, hostReserveBytes: state.hostReserveBytes, usedBytes, reservedBytes, held: state.held[ask.weight] }, ask.bytes, writesOf(state));
       if (admission.status === 'stopped') return { result: { id: null, admission } };
       const now = this.now();
       const entry: LedgerEntry = { ...ask, id: randomUUID(), at: now.toISOString(), leaseUntil: this.leaseFrom(now) };
@@ -122,6 +132,7 @@ export class DiskLedger {
       const until = this.leaseFrom(this.now());
       const taken = { ...state.usage, [`node:${node}`]: { bytes: usage.ownBytes, until }, ...(usage.dockerBytes === undefined ? {} : { [DOCKER_USAGE]: { bytes: usage.dockerBytes, until } }) };
       const entries = heldAfter(state.entries, node, usage.measuredFrom, until);
+      const ended = [...state.ended, ...measuredNow(state.entries, entries)];
       const book: PassBook = {
         limitBytes: state.limitBytes,
         hostReserveBytes: state.hostReserveBytes,
@@ -131,7 +142,7 @@ export class DiskLedger {
       };
       const admission = decide(book);
       const held = Object.fromEntries((['turn', 'light', 'heavy'] as const).map(weight => [weight, admission[weight].reasons.filter(r => r.effect === 'stop').map(r => r.code)])) as Record<DiskWeight, string[]>;
-      return { next: { ...state, entries, usage: taken, held }, result: { book, admission } };
+      return { next: { ...state, entries, usage: taken, held, ended }, result: { book, admission } };
     });
   }
 
@@ -246,9 +257,7 @@ export class DiskLedger {
       this.options.log?.(`The disk book could not be read; it starts again with nothing let in, and the broken one stays as ${basename(aside)}.`);
       return empty();
     }
-    const now = this.now().getTime();
-    const usage = Object.fromEntries(Object.entries(parsed.data.usage).filter(([, part]) => Date.parse(part.until) > now));
-    return { ...parsed.data, usage, entries: parsed.data.entries.filter(entry => Date.parse(entry.leaseUntil) > now) };
+    return current(parsed.data, this.now().getTime());
   }
 
   private save(state: LedgerState): void {
@@ -304,6 +313,24 @@ export class DiskLedger {
 }
 
 type Walks = LedgerState['passes'];
+
+/* The book without what a lease no longer holds, nor the writes that ended so long ago that no measure from before them
+   counts any more (#2429). */
+function current(state: LedgerState, now: number): LedgerState {
+  const usage = Object.fromEntries(Object.entries(state.usage).filter(([, part]) => Date.parse(part.until) > now));
+  const ended = state.ended.filter(write => Date.parse(write.doneAt) + DISK_MEASURE_VALID_MS > now);
+  return { ...state, usage, ended, entries: state.entries.filter(entry => Date.parse(entry.leaseUntil) > now) };
+}
+
+/* Every write the book let in that a measure of a disk may not see yet: those it holds, going or ended, and those their
+   nodes measured, which ended a while ago (#2429). */
+const writesOf = (state: LedgerState): Write[] => [...state.entries.map(entry => ({ bytes: entry.bytes, doneAt: entry.doneAt ?? null })), ...state.ended];
+
+/* The ended writes a pass just measured, which leave the book's entries for the list of ended ones (#2429). */
+function measuredNow(before: LedgerEntry[], after: LedgerEntry[]): LedgerState['ended'] {
+  const kept = new Set(after.map(entry => entry.id));
+  return before.flatMap(entry => (entry.doneAt && !kept.has(entry.id) ? [{ bytes: entry.bytes, doneAt: entry.doneAt }] : []));
+}
 
 /* The writes of a node that are over without those a pass that began after them measured; the others live as long as the
    node goes on passing. */

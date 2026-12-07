@@ -15,7 +15,7 @@ import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
 import { readHostDisk, sharedDiskDir } from './host.js';
 import { DiskKeeper, type Disk, type LightRoom } from './keeper.js';
-import { DiskLedger, type Admissions, type BudgetChange, type PassBook } from './ledger.js';
+import { DiskLedger, type Admissions, type BudgetChange, type PassBook, type Write } from './ledger.js';
 import { testLeftovers } from './leftovers.js';
 import { lowPriority } from './low-priority.js';
 import { recordings } from './recordings.js';
@@ -68,11 +68,25 @@ const stopWords = (admission: Admission): string =>
 const lookMends = (got: { waits: boolean; admission: Admission }): boolean =>
   !got.waits && got.admission.reasons.some(r => r.effect === 'stop' && r.code === 'vm_threshold');
 
-/* A stopped heavy check waits only when active reservations caused the stop and releasing them would let its 2 GB fit. */
-const waitsForReserved = (input: AdmitInput, admission: Admission): boolean =>
+/* A stopped heavy check waits only when what others were let in caused the stop and their end would let its 2 GB fit: it
+   fits with nothing reserved in the budget and with the disks as they were measured, without the writes the book let in
+   since (#2429). */
+const waitsForReserved = (input: AdmitInput, measured: Pick<AdmitInput, 'host' | 'dockerVm'>, admission: Admission): boolean =>
   admission.status === 'stopped' &&
-  input.budget.reservedBytes > 0 &&
-  admitWrite({ ...input, budget: { ...input.budget, reservedBytes: 0 } }).status !== 'stopped';
+  (input.budget.reservedBytes > 0 || input.host !== measured.host || input.dockerVm !== measured.dockerVm) &&
+  admitWrite({ ...input, ...measured, budget: { ...input.budget, reservedBytes: 0 } }).status !== 'stopped';
+
+/* A disk as a write may count on it: its measure less what the book let in that the measure cannot see yet (#2429). That is
+   every write still going, whenever it was let in, as a measure sees at most what it wrote so far, and every write that
+   ended after the measure was taken; one that ended before, the measure holds already. Several writes let in after one
+   measure so add up, and none of them goes past the line that measure leaves. The same measure comes back where the book
+   let in nothing it cannot see. */
+export function unseenBy(measure: DiskMeasure, writes: readonly Write[]): DiskMeasure {
+  if (measure.state !== 'measured' || measure.freeBytes === null || measure.measuredAt === null) return measure;
+  const taken = Date.parse(measure.measuredAt);
+  const unseen = writes.reduce((sum, write) => (write.doneAt === null || Date.parse(write.doneAt) > taken ? sum + write.bytes : sum), 0);
+  return unseen > 0 ? { ...measure, freeBytes: Math.max(0, measure.freeBytes - unseen) } : measure;
+}
 
 /* Bytes as decimal GB with one decimal, without the unit, which the words that use them say once: what is free rounded down,
    what is needed rounded up. */
@@ -401,12 +415,13 @@ class MachineBook {
     const request = { bytes: CHECK_DISK_RESERVE_BYTES, weight: 'heavy' as const };
     let waits = false;
     const allocated = await this.ledger
-      .allocate({ installation: this.node, companyId: null, kind: 'checkTemp', ...request }, book => {
+      .allocate({ installation: this.node, companyId: null, kind: 'checkTemp', ...request }, (book, _bytes, writes) => {
         const at = this.clock();
-        const host = readHostDisk(this.shared, at);
-        const input: AdmitInput = { budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host, dockerVm: now.measures.dockerVm, hostReserveBytes: reserveOf(book, host), vmThresholdBytes: report.threshold, request, held: book.held, now: at };
+        const seen = { host: readHostDisk(this.shared, at), dockerVm: now.measures.dockerVm };
+        const host = unseenBy(seen.host, writes), dockerVm = unseenBy(seen.dockerVm, writes);
+        const input: AdmitInput = { budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host, dockerVm, hostReserveBytes: reserveOf(book, host), vmThresholdBytes: report.threshold, request, held: book.held, now: at };
         const admission = admitWrite(input);
-        waits = waitsForReserved(input, admission);
+        waits = waitsForReserved(input, seen, admission);
         return admission;
       })
       .catch((err: unknown) => {
