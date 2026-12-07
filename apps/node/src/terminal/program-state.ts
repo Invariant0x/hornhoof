@@ -130,6 +130,10 @@ export class ProgramWatch {
   private screen: string | null = null;
   private screenAt = 0;
   private signAt: number | undefined;
+  /* Whether the turn's words went into the program (#2300); undefined while the host does not say. */
+  private entered: boolean | undefined;
+  /* The turn no longer waits for the program: this watch says no more whether its words went in. */
+  private left = false;
   private retry: ProgramRetry | null = null;
   private state: ProgramState | null = null;
   private tool: string | undefined;
@@ -152,16 +156,27 @@ export class ProgramWatch {
     this.tell(now);
   }
 
-  look(now: number, screen: string | null, pending: Pending | null, running: boolean, signAt?: number, retry: ProgramRetry | null = null): ProgramState {
+  /* took: the job of the turn whose words the program took, null when it took none of a turn of Hornhoof's, undefined when
+     the host does not say. */
+  look(now: number, screen: string | null, pending: Pending | null, running: boolean, signAt?: number, retry: ProgramRetry | null = null, took?: string | null): ProgramState {
     if (screen !== this.screen) Object.assign(this, { screen, screenAt: now });
     const retryChanged = JSON.stringify(this.retry) !== JSON.stringify(retry);
+    const enteredChanged = this.enters(took);
     this.signAt = signAt;
     this.retry = retry;
     const state = programState(screen, pending, running, retry);
     /* Only a tool or a question has a call to tell. */
     const call = state === 'tool' || state === 'asking' ? pending : null;
-    if (this.changed(now, state, call) || retryChanged || this.due(now)) this.tell(now);
+    if (this.changed(now, state, call) || retryChanged || enteredChanged || this.due(now)) this.tell(now);
     return state;
+  }
+
+  /* Takes whether the turn's words went in, as took says (#2300), and whether that changed. */
+  private enters(took: string | null | undefined): boolean {
+    const entered = took === undefined || this.left ? undefined : took === this.jobId;
+    const changed = entered !== this.entered;
+    this.entered = entered;
+    return changed;
   }
 
   /* Takes what the program does now, and whether it changed: a tool's state began when the program called it. */
@@ -182,6 +197,15 @@ export class ProgramWatch {
     this.tell(now);
   }
 
+  /* The turn waits for the program no more: Hornhoof hears at once that this watch no longer says its words did not go in,
+     and a look still on its way says it no more either (#2300). */
+  leave(now: number): void {
+    this.left = true;
+    if (this.entered === undefined) return;
+    this.entered = undefined;
+    this.tell(now);
+  }
+
   /* Hornhoof is due to hear again what the program does, once it heard it first. */
   due(now: number): boolean {
     return this.state !== null && now - this.toldAt >= this.reportMs;
@@ -191,6 +215,6 @@ export class ProgramWatch {
     this.toldAt = now;
     if (!this.jobId || !this.state) return;
     const detail = diagnostics({ ...(this.tool ? { tool: this.tool } : {}), ...this.ended }, this.secrets(), this.values);
-    this.send({ type: 'job.program', jobId: this.jobId, state: this.state, since: this.since, screenAt: this.screenAt, ...(this.signAt !== undefined ? { signAt: this.signAt } : {}), ...(this.state === 'retrying' && this.retry ? { retry: this.retry } : {}), ...detail });
+    this.send({ type: 'job.program', jobId: this.jobId, state: this.state, since: this.since, screenAt: this.screenAt, ...(this.signAt !== undefined ? { signAt: this.signAt } : {}), ...(this.state === 'retrying' && this.retry ? { retry: this.retry } : {}), ...(this.entered !== undefined ? { entered: this.entered } : {}), ...detail });
   }
 }

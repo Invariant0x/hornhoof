@@ -31,3 +31,11 @@ export function pathInScope(path: string, patterns: readonly string[]): boolean 
   if (!RepoPath.safeParse(path).success || !patterns.length) return false;
   return isTestPath(path) || patterns.some(pattern => matchesScopePattern(path, pattern));
 }
+
+/* The paths the approved scope does not cover, the first ten by name, so that their holder asks for exactly them; null
+   when the scope covers every one. */
+export function outOfScope(paths: readonly string[], patterns: readonly string[]): string | null {
+  const out = paths.filter(path => !pathInScope(path, patterns));
+  if (!out.length) return null;
+  return out.length > 10 ? `${out.slice(0, 10).join(', ')} and ${out.length - 10} more` : out.join(', ');
+}

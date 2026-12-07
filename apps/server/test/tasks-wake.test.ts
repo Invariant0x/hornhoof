@@ -7,7 +7,7 @@ import { hashToken } from '../src/crypto/tokens.js';
 import { agentEvents, agents, companies, departments, jobs, machines, nodes, pendingWakes, people, personAccess, requests, subscriptions, taskEvents, tasks, teams } from '../src/db/schema.js';
 import { agentState, enqueueTurn } from '../src/modules/conversation/queue.js';
 import { said } from '../src/modules/conversation/live.js';
-import { identityOf, type NodeIdentity } from '../src/modules/nodes/hub.js';
+import { identityOf, MACHINE_AWAY_MS, type NodeIdentity } from '../src/modules/nodes/hub.js';
 import { ask, blocked, cancel, comment, createTask, GOING_ON_TURNS, report, SILENT_TURNS, startWork, submit, updateTask, verdict, type NewTask } from '../src/modules/tasks/engine.js';
 import { afterJob, typedTurn, wakeAll, wakeLeftBehind, wakePrompt } from '../src/modules/tasks/wake.js';
 import { routeOf, routeSnapshot } from '../src/modules/tasks/echelons-store.js';
@@ -279,6 +279,28 @@ describe('the turns a task move needs', () => {
     expect(await wakeLeftBehind(c.ctx, later())).toBe(0);
   });
 
+  /* The timers sweep with no time of their own: the 30 s count on the server's clock, never on the machine's, which a
+     loaded run moves on. */
+  it("are left behind by the server's clock when the sweep is given no time", async () => {
+    const c = await company();
+    const task = await c.memberTask();
+    const [kept] = await c.db.update(pendingWakes).set({ createdAt: new Date(Date.now() - 60_000) }).where(eq(pendingWakes.taskId, task.id)).returning({ at: pendingWakes.createdAt });
+    c.ctx.clock = () => kept!.at.getTime() + 10_000;
+    expect(await wakeLeftBehind(c.ctx)).toBe(0);
+    c.ctx.clock = () => kept!.at.getTime() + 31_000;
+    expect(await wakeLeftBehind(c.ctx)).toBe(1);
+    expect((await c.turnsOf(c.bruno.id)).map(j => j.taskId)).toEqual([task.id]);
+  });
+
+  it("are left behind by the server's clock when it runs ahead of the machine's", async () => {
+    const c = await company();
+    const task = await c.memberTask();
+    const [kept] = await c.db.select({ at: pendingWakes.createdAt }).from(pendingWakes).where(eq(pendingWakes.taskId, task.id));
+    c.ctx.clock = () => kept!.at.getTime() + 31_000;
+    expect(await wakeLeftBehind(c.ctx)).toBe(1);
+    expect((await c.turnsOf(c.bruno.id)).map(j => j.taskId)).toEqual([task.id]);
+  });
+
   it('are forgotten once they are queued', async () => {
     const c = await company();
     const task = await c.memberTask();
@@ -338,75 +360,111 @@ describe('the turns a task move needs', () => {
 });
 
 describe('a task handed to another executor', () => {
-  it('moves unstarted work queued to a busy worker to a free worker of the same role', async () => {
+  /* Kai of Bruno's role is free: on a ready machine with nothing running or waiting. */
+  async function withKai() {
     const c = await company();
-    const started = await c.memberTask();
-    await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: started.id, why: 'assigned' }]);
-    await c.db.update(jobs).set({ status: 'running', startedAt: new Date() }).where(eq(jobs.taskId, started.id));
-    await c.db.update(tasks).set({ status: 'working' }).where(eq(tasks.id, started.id));
     await c.db.update(subscriptions).set({ status: 'ready' }).where(eq(subscriptions.id, c.sub.id));
     vi.spyOn(c.ctx.hub, 'isReady').mockReturnValue(true);
     vi.spyOn(c.ctx.hub, 'isOnline').mockReturnValue(true);
     vi.spyOn(c.ctx.hub, 'hasTerminals').mockReturnValue(true);
-    const [kai] = await c.db.insert(agents).values({ companyId: c.dev.companyId, kind: 'worker', name: 'Kai', roleKey: 'DEV-BE', departmentId: c.dev.id, model: '', subscriptionId: c.sub.id }).returning();
-    expect(await agentState(c.ctx, kai!.id)).toMatchObject({ ready: true, busy: false, queued: 0, limitUntil: null, budgetUntil: null, machineDrain: null });
+    const worker = async (name: string, teamId: string | null = null) => (await c.db.insert(agents).values({ companyId: c.dev.companyId, kind: 'worker', name, roleKey: 'DEV-BE', departmentId: c.dev.id, teamId, model: '', subscriptionId: c.sub.id }).returning())[0]!;
+    const kai = await worker('Kai');
+    expect(await agentState(c.ctx, kai.id)).toMatchObject({ ready: true, busy: false, queued: 0, limitUntil: null, budgetUntil: null, machineDrain: null });
+    return { ...c, worker, kai };
+  }
+  type WithKai = Awaited<ReturnType<typeof withKai>>;
 
-    const unstarted = await c.memberTask();
-    await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: unstarted.id, why: 'assigned' }]);
+  const holderOf = async (c: WithKai, taskId: string) => (await c.db.select().from(tasks).where(eq(tasks.id, taskId)))[0]!;
+  const busy = (c: WithKai, agentId: string) =>
+    c.db.insert(jobs).values({ companyId: c.dev.companyId, subscriptionId: c.sub.id, agentId, kind: 'conversation', prompt: 'Other work', timeoutMs: 1000, status: 'running', startedAt: new Date() });
+  const switchOff = (c: WithKai) => c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.bruno.id));
+  /* Bruno alone on a plan of its own, as the change makes it. */
+  async function ownPlan(c: WithKai, change: Partial<typeof subscriptions.$inferInsert>) {
+    const [own] = await c.db.insert(subscriptions).values({ ...c.sub, id: randomUUID(), status: 'ready', ...change }).returning();
+    await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.bruno.id));
+  }
+  const atLimit = { status: 'rejected' as const, windows: [{ name: 'five_hour' as const, utilization: 1, resetsAt: new Date(Date.now() + 3_600_000).toISOString() }] };
+  const removedPlan = (c: WithKai) => ownPlan(c, { removedAt: new Date() });
+  /* Bruno alone on a personal plan with one machine, which has been away that long when that is given. */
+  async function onMachine(c: WithKai, status: 'ready' | 'needs_login', awayMs?: number) {
+    const [own] = await c.db.insert(subscriptions).values({ companyId: c.dev.companyId, provider: 'codex', kind: 'personal', label: 'Own', ownerPersonId: c.ceo.id, status }).returning();
+    const [box] = await c.db.insert(machines).values({ companyId: c.dev.companyId, personId: c.ceo.id, machineKey: 'own-0001-abcd', hostname: 'own-box' }).returning();
+    await c.db.insert(nodes).values({ id: own!.id, companyId: c.dev.companyId, machineId: box!.id, subscriptionId: own!.id, keyHash: 'own-key-hash', status, version: '0.5.0' });
+    await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.bruno.id));
+    if (awayMs === undefined) return;
+    const his = (id: NodeIdentity) => id.kind === 'node' && id.nodeId === own!.id;
+    vi.mocked(c.ctx.hub.isReady).mockImplementation(id => !his(id));
+    vi.mocked(c.ctx.hub.isOnline).mockImplementation(id => !his(id));
+    /* The machine goes away now, and the server's clock stands that long after it: no real time passes in between. */
+    const since = Date.now();
+    c.ctx.clock = () => since + awayMs;
+    vi.spyOn(c.ctx.hub, 'awaySince').mockImplementation(id => (his(id) ? since : null));
+  }
+  /* A personal plan nobody connected a machine to. */
+  const noMachine = async (c: WithKai) => {
+    const [own] = await c.db.insert(subscriptions).values({ companyId: c.dev.companyId, provider: 'codex', kind: 'personal', label: 'Own', ownerPersonId: c.ceo.id, status: 'ready' }).returning();
+    await c.db.update(agents).set({ subscriptionId: own!.id }).where(eq(agents.id, c.bruno.id));
+  };
 
-    expect((await c.db.select().from(tasks).where(eq(tasks.id, unstarted.id)))[0]).toMatchObject({ assigneeAgentId: kai!.id, executorAgentId: kai!.id, status: 'open' });
-    expect((await c.turnsOf(kai!.id)).map(j => j.taskId)).toEqual([unstarted.id]);
-    expect((await c.db.select().from(tasks).where(eq(tasks.id, started.id)))[0]).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'working' });
-  });
-
-  /* Bruno is at work, and Kai of his role is free but in a team that takes only urgent work. */
-  async function withKaiOfQuick() {
-    const c = await company();
-    const started = await c.memberTask();
-    await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: started.id, why: 'assigned' }]);
-    await c.db.update(jobs).set({ status: 'running', startedAt: new Date() }).where(eq(jobs.taskId, started.id));
-    await c.db.update(subscriptions).set({ status: 'ready' }).where(eq(subscriptions.id, c.sub.id));
-    vi.spyOn(c.ctx.hub, 'isReady').mockReturnValue(true);
-    vi.spyOn(c.ctx.hub, 'isOnline').mockReturnValue(true);
-    vi.spyOn(c.ctx.hub, 'hasTerminals').mockReturnValue(true);
-    const [quick] = await c.db.insert(teams).values({ companyId: c.dev.companyId, departmentId: c.dev.id, name: 'Quick', urgentOnly: true }).returning();
-    const worker = async (name: string, teamId: string | null) => (await c.db.insert(agents).values({ companyId: c.dev.companyId, kind: 'worker', name, roleKey: 'DEV-BE', departmentId: c.dev.id, teamId, model: '', subscriptionId: c.sub.id }).returning())[0]!;
-    return { ...c, worker, kai: await worker('Kai', quick!.id) };
+  /* The task is given while Bruno can start it, and its wake comes once he cannot. */
+  async function giveBruno(c: WithKai, unable: (c: WithKai) => PromiseLike<unknown>) {
+    const task = await c.memberTask();
+    await unable(c);
+    await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: task.id, why: 'assigned' }]);
+    return task;
   }
 
-  it('passes over a free worker of a team that takes only urgent work', async () => {
-    const c = await withKaiOfQuick();
-    const unstarted = await c.memberTask();
-    await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: unstarted.id, why: 'assigned' }]);
-    expect((await c.db.select().from(tasks).where(eq(tasks.id, unstarted.id)))[0]).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'open' });
+  it('keeps unstarted work with its busy worker though another of the role is free', async () => {
+    const c = await withKai();
+    const unstarted = await giveBruno(c, () => busy(c, c.bruno.id));
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'open' });
     expect(await c.turnsOf(c.kai.id)).toEqual([]);
   });
 
-  it('gives the work to the free worker after one of a team that takes only urgent work', async () => {
-    const c = await withKaiOfQuick();
-    const dora = await c.worker('Dora', null);
-    const unstarted = await c.memberTask();
-    await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: unstarted.id, why: 'assigned' }]);
-    expect((await c.db.select().from(tasks).where(eq(tasks.id, unstarted.id)))[0]).toMatchObject({ assigneeAgentId: dora.id, executorAgentId: dora.id });
+  it.each<[string, (c: WithKai) => PromiseLike<unknown>]>([
+    ['on a removed plan', removedPlan],
+    ['on a plan with no machine', noMachine],
+    ['at the limit of its plan', c => ownPlan(c, { limits: atLimit, limitsUpdatedAt: new Date() })],
+    ['on a plan to sign in', c => onMachine(c, 'needs_login')],
+    ['whose machine has been away for long', c => onMachine(c, 'ready', MACHINE_AWAY_MS + 60_000)],
+  ])('moves unstarted work of a worker %s to a free worker of the same role', async (_name, unable) => {
+    const c = await withKai();
+    const unstarted = await giveBruno(c, unable);
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.kai.id, executorAgentId: c.kai.id, status: 'open' });
+    expect((await c.turnsOf(c.kai.id)).map(j => j.taskId)).toEqual([unstarted.id]);
+  });
+
+  it('keeps unstarted work with a worker whose machine went away a moment ago', async () => {
+    const c = await withKai();
+    const unstarted = await giveBruno(c, () => onMachine(c, 'ready', 1000));
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'open' });
     expect(await c.turnsOf(c.kai.id)).toEqual([]);
   });
 
-  it('keeps unstarted work queued when the worker of the same role is busy too', async () => {
-    const c = await company();
-    const started = await c.memberTask();
-    await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: started.id, why: 'assigned' }]);
-    await c.db.update(jobs).set({ status: 'running', startedAt: new Date() }).where(eq(jobs.taskId, started.id));
-    await c.db.update(subscriptions).set({ status: 'ready' }).where(eq(subscriptions.id, c.sub.id));
-    vi.spyOn(c.ctx.hub, 'isReady').mockReturnValue(true);
-    vi.spyOn(c.ctx.hub, 'isOnline').mockReturnValue(true);
-    vi.spyOn(c.ctx.hub, 'hasTerminals').mockReturnValue(true);
-    const [kai] = await c.db.insert(agents).values({ companyId: c.dev.companyId, kind: 'worker', name: 'Kai', roleKey: 'DEV-BE', departmentId: c.dev.id, model: '', subscriptionId: c.sub.id }).returning();
-    await c.db.insert(jobs).values({ companyId: c.dev.companyId, subscriptionId: c.sub.id, agentId: kai!.id, kind: 'conversation', prompt: 'Other work', timeoutMs: 1000, status: 'running', startedAt: new Date() });
+  it("leaves a switched-off worker's work to the switch-off, which gives it back to the head", async () => {
+    const c = await withKai();
+    const unstarted = await giveBruno(c, switchOff);
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id });
+    expect(await c.turnsOf(c.kai.id)).toEqual([]);
+  });
 
-    const unstarted = await c.memberTask();
+  it('passes over a free worker of a team, which works outside the pipeline', async () => {
+    const c = await withKai();
+    const [quick] = await c.db.insert(teams).values({ companyId: c.dev.companyId, departmentId: c.dev.id, name: 'Quick', urgentOnly: true }).returning();
+    await c.db.update(agents).set({ teamId: quick!.id }).where(eq(agents.id, c.kai.id));
+    const unstarted = await giveBruno(c, removedPlan);
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id });
+    const dora = await c.worker('Dora');
     await wakeAll(c.ctx, [{ agentId: c.bruno.id, taskId: unstarted.id, why: 'assigned' }]);
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: dora.id, executorAgentId: dora.id });
+    expect(await c.turnsOf(c.kai.id)).toEqual([]);
+  });
 
-    expect((await c.db.select().from(tasks).where(eq(tasks.id, unstarted.id)))[0]).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'open' });
+  it('keeps unstarted work with a worker who cannot start it when the other of the role is busy', async () => {
+    const c = await withKai();
+    await busy(c, c.kai.id);
+    const unstarted = await giveBruno(c, removedPlan);
+    expect(await holderOf(c, unstarted.id)).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id, status: 'open' });
   });
 
   it('keeps started work with its worker when another free worker is available', async () => {

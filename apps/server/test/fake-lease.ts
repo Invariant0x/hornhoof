@@ -32,7 +32,8 @@ export function fakeLease(opts: Options = {}): LeaseStore & { calls: { method: s
     othersHold: now => { others = now; },
     commitIs: setting => { commit = { ...commit, setting }; },
     take: (kind, until, sync?: LeaseSync, term?: Term) => said('take', term ? [kind, until, sync, term] : [kind, until, sync], opts.take ? opts.take(kind) : term ? Promise.resolve((taken = term.number, term)) : Promise.resolve({ number: ++taken, machine: 'machine-a', split: false })),
-    renew: (term, kind, until, endSessions, sync?: LeaseSync, allowedMs?: number) => said('renew', [term, kind, until, endSessions, sync], opts.renew ? opts.renew(allowedMs) : Promise.resolve(true)),
+    /* A renewal of a lease kept past its time lists that as a sixth argument; any other lists five. */
+    renew: (term, kind, until, endSessions, sync?: LeaseSync, allowedMs?: number, kept?: boolean) => said('renew', [term, kind, until, endSessions, sync, ...(kept ? ['kept'] : [])], opts.renew ? opts.renew(allowedMs) : Promise.resolve(true)),
     fence: () => said('fence', [], Promise.resolve()),
     endSessions: () => said('endSessions', [], Promise.resolve(0)),
     problems: () => said('problems', [], Promise.resolve(problems)),

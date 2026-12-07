@@ -19,6 +19,7 @@ import {
   outfitTierFromLevel,
   residenceStageFromAcceptedTasks,
   subscriptionFullness,
+  subscriptionShare,
   type WorldLiveActiveCall,
   type WorldLiveAgent,
   type WorldLiveChildGoal,
@@ -51,6 +52,7 @@ import {
   worldLayouts,
 } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
+import { runningAgents } from '../agents/running.js';
 import { agentWork } from '../agents/work.js';
 import { runningCalls } from '../calls/calls.js';
 import { deptName } from '../departments/templates.js';
@@ -115,6 +117,7 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
     workState,
     liveRunningCalls,
     deptReworkMap,
+    placed,
   ] = await Promise.all([
     db
       .select({
@@ -223,6 +226,7 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
     agentWork(db, companyId),
     runningCalls(ctx, companyId),
     reworkTimes(db, companyId, new Date(now), access),
+    runningAgents(ctx, me),
   ]);
 
   /* Map products to their top-level department so accepted tasks aggregate cleanly at department level. */
@@ -261,10 +265,11 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
 
   /* Subscriptions & remaining limits fullness. */
   const liveSubscriptions: WorldLiveSubscription[] = subRows.map(s => {
-    const full = subscriptionFullness(
-      { status: s.status, limits: s.limits, limitsUpdatedAt: s.limitsUpdatedAt },
-      now,
-    );
+    /* The employees the plan's card lists: the map lists them too, and reads the plan's limit by their models where it
+       keeps it by model group. */
+    const onPlan = placed.filter(a => a.subscriptionId === s.id).map(a => a.view);
+    const plan = { ...s, agents: onPlan };
+    const full = subscriptionFullness(plan, now);
     return {
       id: s.id,
       label: s.label,
@@ -274,7 +279,9 @@ export async function readWorldLiveState(ctx: Ctx, me: Person): Promise<WorldLiv
       fullness: full.fullness,
       exhausted: full.exhausted,
       active: full.active,
-      resetsAt: nextSubscriptionResetAt(s.limits, s.limitsUpdatedAt, now),
+      resetsAt: nextSubscriptionResetAt(plan, now),
+      share: subscriptionShare(plan, now),
+      agents: onPlan.map(a => ({ id: a.id, name: a.name })),
     };
   });
   const subById = new Map(liveSubscriptions.map(s => [s.id, s]));

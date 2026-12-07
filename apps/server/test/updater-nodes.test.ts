@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { eventually } from '../../../test-support/eventually.mjs';
 import { JQ, killProcessGroup, pidAlive, runUpdater, tempUpdaterDir, updaterSource } from './updater-fixture.js';
 
@@ -188,9 +188,21 @@ describe('updater of a server\'s nodes on another computer', () => {
 
   it('looks again later after the server did not answer', async () => {
     const r = await look({ STUB_SERVED_DOWN: '1' });
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(2);
     expect(installers(r.calls)).toEqual([]);
     expect(r.out).toContain(`Could not reach ${SERVER}`);
+  });
+
+  /* A server it cannot reach is most often one that restarts for its own update, after which its nodes are behind. */
+  it.each([
+    ['the server did not answer', { STUB_SERVED_DOWN: '1' }, '60'],
+    ['an installer failed', { STUB_INSTALLER_FAILS: '1' }, '900'],
+    ['it moved the nodes', {}, '300'],
+  ])('waits for its next look after %s as long as that asks', async (_, env: Record<string, string>, wait) => {
+    const sleeps = join(mkdtempSync(join(tmpdir(), 'hh-updater-sleeps-')), 'sleeps');
+    onTestFinished(() => rmSync(dirname(sleeps), { recursive: true, force: true }));
+    await updater(['nodes', SERVER, SELF, HOST], { STUB_PLAN_NODES: BEHIND, STUB_SLEEPS: sleeps, ...env });
+    expect(readFileSync(sleeps, 'utf8')).toBe(`${wait}\n`);
   });
 
   it('looks again later after an installer failed, and says what it said', async () => {

@@ -159,6 +159,8 @@ const Copy = z.object({
      another shape is no word, and takes nothing else of the order away. */
   retry: z.literal(true).optional().catch(undefined),
   weak: z.enum(['slow', 'late']).optional().catch(undefined),
+  /* The moment an old database that stays here is named after; it goes into a database's name, so nothing else reads. */
+  keepOld: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).optional().catch(undefined),
 });
 /* dataSecret: a server of the build before says none, which reads as none. hidden: one from before hidden names says
    nothing of it. */
@@ -188,6 +190,20 @@ export function viewIn(answer: unknown): Partial<KeeperView> | null {
 /* The server's build and this machine's turn to install it, as the leader's view names them; none when it names none. */
 const Build = z.object({ version: z.string(), tag: z.string(), digest: z.string(), nodeDigest: z.string(), updaterDigest: z.string(), commit: z.string() });
 const Follow = z.object({ build: Build.nullable().catch(null).default(null), go: z.object({ commit: z.string(), until: z.string(), leftMs: z.number().min(0) }).nullable().catch(null).default(null) });
+/* What one view confirms of the leader's schema: the count of its migrations and the digest of its build, both of it
+   or nothing (#2277). */
+function schemaIn(answer: unknown): { migrations: number; digest: string } | null {
+  const build = Follow.safeParse(answer).data?.build;
+  const migrations = viewIn(answer)?.copy?.migrations;
+  return build && typeof migrations === 'number' ? { migrations, digest: build.digest } : null;
+}
+
+/* What one view confirms of the leader's schema, as the word of the leader it was asked of: none when another leads by
+   the time it answers, or none did when it was asked, as whose word it is cannot be told then. */
+export function confirmedSchema(answer: unknown, asked: string | undefined, leading: string | undefined): { from: string; migrations: number; digest: string } | null {
+  const said = schemaIn(answer);
+  return said && asked !== undefined && asked === leading ? { from: asked, ...said } : null;
+}
 const SignedShape = z.object({ payload: z.string(), signature: z.string() });
 const Renewed = z.object({ authorityPem: z.string(), role: z.enum(MACHINE_ROLES), certPem: z.string().nullable(), until: z.string().nullable(), view: z.unknown() });
 
@@ -235,6 +251,9 @@ export class WorkerKeeper {
   private front: http.Server | null = null;
   private timers: NodeJS.Timeout[] = [];
   private view: View | null = null;
+  /* The company server's schema as the last view of the leader in reach confirmed it: the count of its migrations and
+     the digest of the build it runs, both of that one view, and the leader it came from (#2277). */
+  private confirmed: { from: string; migrations: number; digest: string } | null = null;
   private readonly revoked = new Set<string>();
   private disconnected = false;
   private stopped = false;
@@ -262,6 +281,8 @@ export class WorkerKeeper {
   private becoming: Becoming | null = null;
   private stepping = false;
   private ageTimer: NodeJS.Timeout | null = null;
+  /* The backup key being taken, which is written into the folder. */
+  private takingAgeKey: Promise<void> = Promise.resolve();
   private ageSaid = false;
   /* The ticket that let this machine in and whose owner's key is not kept yet. */
   private owed: string | null = null;
@@ -269,7 +290,7 @@ export class WorkerKeeper {
   private readonly stopping = new AbortController();
 
   constructor(private readonly opts: WorkerKeeperOptions) {
-    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir });
+    this.measures = new Measures({ dir: opts.config.dir, sampleMs: opts.sampleMs, internet: opts.internet, busy: opts.copying, probe: opts.probe, filesDir: opts.config.filesDir, log: opts.log });
     this.following = new Following({ dir: opts.config.dir, controlDir: opts.config.controlDir, commit: opts.config.commit, now: opts.now, log: opts.log });
     this.carrier = new ComputerCarrier({
       dir: opts.config.dir,
@@ -347,7 +368,7 @@ export class WorkerKeeper {
     this.carrier.start();
     this.holder.start();
     this.files?.start();
-    void this.takeAgeKey();
+    this.takingAgeKey = this.takeAgeKey();
     this.every(this.opts.lookEveryMs ?? LOOK_EVERY_MS, () => this.look());
     this.every(this.opts.viewEveryMs ?? VIEW_EVERY_MS, () => void this.readView());
     this.every(this.opts.reportEveryMs ?? REPORT_EVERY_MS, () => this.reportUnlessBusy());
@@ -358,6 +379,13 @@ export class WorkerKeeper {
      it started. */
   known(): KeeperView | null {
     return this.view;
+  }
+
+  /* The schema the leader in reach confirmed in its last view; none while that view named either part not, and none
+     once another machine leads or none is in reach, as what one leader said is no word of another. */
+  leaderSchema(): { migrations: number; digest: string } | null {
+    const said = this.confirmed;
+    return said && said.from === this.leader()?.machine ? { migrations: said.migrations, digest: said.digest } : null;
   }
 
   status(): WorkerStatus {
@@ -380,8 +408,7 @@ export class WorkerKeeper {
     for (const timer of this.timers.splice(0)) clearInterval(timer);
     if (this.ageTimer) clearTimeout(this.ageTimer);
     this.certificates?.stop();
-    this.measures.stop();
-    await Promise.all([this.reporting, this.holder.stop(), this.files?.stop(), this.carrier.stop(), this.tunnel?.stop(), this.sessions?.close(), this.door.stop(), this.front ? closeWithin(this.front, STOP_GRACE_MS) : null]);
+    await Promise.all([this.measures.stop(), this.takingAgeKey, this.reporting, this.holder.stop(), this.files?.stop(), this.carrier.stop(), this.tunnel?.stop(), this.sessions?.close(), this.door.stop(), this.front ? closeWithin(this.front, STOP_GRACE_MS) : null]);
   }
 
   /* The machine's own key for backups, which the company seals to once this machine holds its data. A folder that
@@ -393,7 +420,7 @@ export class WorkerKeeper {
     } catch (err) {
       if (!this.ageSaid) this.opts.log(`The keeper cannot keep this machine's key for backups in ${this.opts.config.dir}: ${reasonOf(err)}. It tries again each minute.`);
       this.ageSaid = true;
-      this.ageTimer = setTimeout(() => void this.takeAgeKey(), this.opts.backupKeyRetryMs ?? BACKUP_KEY_RETRY_MS);
+      this.ageTimer = setTimeout(() => { this.takingAgeKey = this.takeAgeKey(); }, this.opts.backupKeyRetryMs ?? BACKUP_KEY_RETRY_MS);
       this.ageTimer.unref();
     }
   }
@@ -410,6 +437,11 @@ export class WorkerKeeper {
 
   private leader(): ReturnType<PeerSessions['leader']> {
     return this.disconnected ? null : (this.sessions?.leader() ?? null);
+  }
+
+  /* The machine that leads now, by its row's id; none while none is in reach. */
+  private leaderMachine(): string | undefined {
+    return this.leader()?.machine;
   }
 
   private own(): string[] {
@@ -563,24 +595,37 @@ export class WorkerKeeper {
   private look(): void {
     if (this.stopped) return;
     const now = this.clock();
-    const leads = this.leader();
-    const has = Boolean(leads);
-    if (leads) this.lastLed = { leader: leads.machine, sync: leads.hello.sync ?? null };
-    /* A machine that was disconnected, or that waits for the leader's update, lost no leader: nothing moves then. */
-    const quiet = this.disconnected || this.opts.updating?.() === true;
-    this.lostAt = leads || !this.lastLed || quiet ? null : (this.lostAt ?? Date.now());
-    this.noLeaderSince = has || this.opts.updating?.() ? null : (this.noLeaderSince ?? now);
+    const has = this.noteLeader(now);
     this.setDoor(has);
     this.aimFront();
-    /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. It
-       is said, too, so a line from before it came, that no machine of the company answered, does not stand alone. */
-    if (has && !this.hadLeader) {
-      this.opts.log(`The company's server is in reach ${this.sessions.state().path === 'relay' ? 'through hornhoof.org' : 'directly'}.`);
-      void this.doorWork.then(() => this.readView()).then(() => this.report());
-    }
+    if (has && !this.hadLeader) this.leaderFound();
     this.hadLeader = has;
     if (this.renewDue(now)) void this.renew();
     if (this.owed) this.settle(this.owed);
+  }
+
+  /* Which machine leads, as the sessions say: who led last, since when none is in reach, and whether one is. */
+  private noteLeader(now: number): boolean {
+    const leads = this.leader();
+    const has = Boolean(leads);
+    if (leads) this.lastLed = { leader: leads.machine, sync: leads.hello.sync ?? null };
+    this.lostAt = this.lostSince(has);
+    this.noLeaderSince = has || this.opts.updating?.() ? null : (this.noLeaderSince ?? now);
+    return has;
+  }
+
+  /* Since when the leader that led last is lost, by the wall clock. A machine that was disconnected, or that waits for
+     the leader's update, lost no leader: nothing moves then. */
+  private lostSince(has: boolean): number | null {
+    const quiet = this.disconnected || this.opts.updating?.() === true;
+    return has || !this.lastLed || quiet ? null : (this.lostAt ?? Date.now());
+  }
+
+  /* A leader just found is asked at once for the view and told where this machine is, once the door to it is open. It is
+     said, too, so a line from before it came, that no machine of the company answered, does not stand alone. */
+  private leaderFound(): void {
+    this.opts.log(`The company's server is in reach ${this.sessions.state().path === 'relay' ? 'through hornhoof.org' : 'directly'}.`);
+    void this.doorWork.then(() => this.readView()).then(() => this.report());
   }
 
   /* The front door leads to the leader; on a machine with an app of its own, to that app once no leader was in reach
@@ -732,19 +777,26 @@ export class WorkerKeeper {
 
   private async readView(): Promise<void> {
     try {
+      /* Whose view it is: the leader it was asked of, which has to lead still once it answers. */
+      const asked = this.leaderMachine();
       const res = await this.askLeader('GET', '/api/network/peers');
-      if (res?.ok) this.takeView(res.json());
-      else if (res && !this.disconnected) throw new Error(`the company server answered ${res.status}`);
+      if (res?.ok) return this.takeView(res.json(), asked);
+      /* A view not read confirms nothing: the leader may be starting again on another build. */
+      this.confirmed = null;
+      if (res && !this.disconnected) throw new Error(`the company server answered ${res.status}`);
     } catch (err) {
+      this.confirmed = null;
       if (!this.stopped) this.sayHourly('view', `Could not read the network's state from the company server: ${reasonOf(err)}`);
     }
   }
 
-  /* The leader's view, which alone also says what build the server runs and whether this machine may install it now. */
-  private takeView(answer: unknown): void {
+  /* The leader's view, which alone also says what build the server runs and whether this machine may install it now.
+     asked: the leader it was asked of. */
+  private takeView(answer: unknown, asked: string | undefined): void {
     this.mergeView(answer);
     const follow = Follow.safeParse(answer);
     if (follow.success) this.following.heard(follow.data.build, follow.data.go);
+    this.confirmed = confirmedSchema(answer, asked, this.leaderMachine());
     if (this.view) this.opts.onView?.(this.view);
     if ((this.opts.role ?? 'worker') === 'worker') void this.become();
     /* A keeper that keeps a copy needs the certificate that says so: with a worker's, no data machine opens its

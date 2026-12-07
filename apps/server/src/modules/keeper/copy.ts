@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { CopyError, CopyState } from '../../db/schema.js';
 import { DB_DOOR_PORT } from '../../net/db-door.js';
+import { KEEP_STAMP_SQL, MACHINE_SOURCE_SQL } from '../merge/source.js';
 import type { AppliedLed, SavingWait } from './led.js';
 import type { Sql } from './lease-store.js';
 import { reasonOf, writePrivately } from './machine-keys.js';
@@ -22,6 +23,8 @@ export const ENABLE_FOR_MS = 600_000;
 export const DISK_FULL = 2 ** 30;
 /* The database a copy is made again in, beside the one that is still read. */
 export const NEXT_DB = 'hornhoof_next';
+/* The name of a working copy a merge makes on the leader's own Postgres, one for each merge, as a pattern of Postgres. */
+export const MERGE_COPY_NAME = '^hornhoof_merge_[0-9a-f]{32}$';
 /* A slot the leader does not list any more counts as gone after this many views in a row said so. */
 export const MISSING_VIEWS = 2;
 /* After this many views in a row of a new leader that name no slot for it, a copy is made again from that leader. */
@@ -112,7 +115,28 @@ export type CopyOrder = {
   retry?: true;
   /* The path from the leader to this machine is measured too weak for a copy that is not whole: slow or late. */
   weak?: 'slow' | 'late';
+  /* The leader merged the old database from a working copy, as its version was older: it stays on this machine, under
+     the name of this moment, and only a person removes it. */
+  keepOld?: string;
 };
+/* Whether the leader merged the old database, as its word says. */
+const mergedThere = (order: CopyOrder | null): boolean => order !== null && (order.keepOld !== undefined || order.old === 'merged' || order.old === 'done');
+/* The leader's own record of the merge of this machine's old database, as a copy that follows it holds it: how far it is,
+   and the name of the moment it was merged under when it was merged from a working copy, as the leader says it. */
+const MERGE_OF = `SELECT g.status, CASE WHEN g.counts ->> 'upgraded' = 'true' THEN ${KEEP_STAMP_SQL} END AS keep
+  FROM net.merges g JOIN public.machines m ON g.source = ${MACHINE_SOURCE_SQL} WHERE lower(m.network_id) = lower($1)`;
+const KEEP_STAMP = /^[0-9]{8}t[0-9]{6}$/;
+export type MergeRecord = { status: string; keep: string | null };
+/* That record, read on a database that follows the leader, of the machine of this network id; none while it has none. */
+export async function mergeRecord(sql: Sql, networkId: string): Promise<MergeRecord | undefined> {
+  return (await sql.query<MergeRecord>(MERGE_OF, [networkId])).rows[0];
+}
+/* Whether the merge that record tells of ended, and the name the old database stays under when it was merged from a
+   working copy. One merged so whose name is not one of a moment has not ended yet: its database goes nowhere. */
+function mergeEnd(merge: MergeRecord | undefined): { ended: boolean; keep: string | null } {
+  if (merge?.keep) return KEEP_STAMP.test(merge.keep) ? { ended: true, keep: merge.keep } : { ended: false, keep: null };
+  return { ended: merge?.status === 'merged' || merge?.status === 'done', keep: null };
+}
 
 type Closable = Sql & { close(): Promise<void> };
 const SchemaAttempt = z.object({ attempt: z.number().int().min(1), since: z.iso.datetime() });
@@ -146,6 +170,11 @@ const Kept = z.object({
   /* The step of the swap that runs, the stamp the old database goes by, and when the app was told to stand still. */
   swap: z.enum(['off', 'disable', 'rename', 'enable', 'drop_sub', 'drop_db', 'read']).nullable().default(null),
   stamp: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
+  /* The old database of this swap stays on the machine. */
+  stays: z.boolean().default(false),
+  /* The name of a moment the leader said the old database stays under, written down when it is first heard: before the
+     swap gives it that name, nothing wipes it either. */
+  keepOld: z.string().regex(/^[0-9]{8}t[0-9]{6}$/).nullable().default(null),
   swapAt: z.string().nullable().default(null),
   /* How many attempts in a row were given up since the copy was last whole for an hour, those an update of the server
      ended left out: the next waits the longer, and the one at the limit parks the copy. */
@@ -232,6 +261,8 @@ export class CopyMaker {
   private lastOrder: CopyOrder | null = null;
   /* How many tables of which subscription had got through their first copy at the last look. */
   private through: { oid: number; ready: number } | null = null;
+  /* Whether the working copies of merges left on this machine were looked for since this keeper started. */
+  private swept = false;
 
   constructor(private readonly opts: CopyMakerOptions) {
     this.kept = this.read();
@@ -293,6 +324,7 @@ export class CopyMaker {
         this.said = this.making(null);
       }
       this.heard(order);
+      this.heardKeep(order);
       /* While this machine waits for the leader's update, the copy stays as it is: nothing of it is made, made again,
          swapped or started, and a subscription that stands still counts toward nothing. What the leader's views said
          meanwhile is kept, and the first step after the wait acts on it. */
@@ -300,6 +332,7 @@ export class CopyMaker {
         this.disabledSince = null;
         return;
       }
+      await this.sweepMergeCopies();
       await this.step(order);
       this.failing = false;
     } catch (err) {
@@ -811,11 +844,75 @@ export class CopyMaker {
     }
     const { led } = this.kept.old;
     this.said = { state: 'ready', progress: null, error: null, at, name: this.name(), old: { attempt: this.kept.old.attempt, ...(led === undefined ? {} : { led }) } };
-    /* A database that led goes only once its bundle is recorded too. */
-    if ((order?.old === 'merged' || order?.old === 'done') && (led === undefined || this.opts.saver?.done() === true)) {
-      const now = new Date(this.now());
-      this.keep({ swap: 'off', stamp: stampOf(now), swapAt: now.toISOString() });
+    await this.startSwap(sql, order, led);
+  }
+
+  /* Whether the copy, which follows the leader, holds that the merge of the old database ended, as the leader says it
+     did. A leader of a build before says only that it is merged, also of one it merged from a working copy, which stays:
+     the leader's own record of that merge, which the copy holds too, says so and under which name, and that is written
+     down as if the leader had said it. Until the copy holds that the merge ended, no swap starts. */
+  private async mergeHeld(sql: Sql, order: CopyOrder): Promise<boolean> {
+    if (order.keepOld !== undefined || this.kept.keepOld !== null) return true;
+    const { ended, keep } = mergeEnd(await mergeRecord(sql, this.opts.networkId));
+    if (keep) this.keep({ keepOld: keep });
+    return ended;
+  }
+
+  /* The name the leader's record of the merge, as the new copy holds it, gives the old database to stay under, or null.
+     Read on a connection of its own, as the wipe asks while the copy goes on. */
+  private async keepHeld(): Promise<string | null> {
+    if (!(await this.exists(NEXT_DB))) return null;
+    const sql = this.opts.db(NEXT_DB);
+    try {
+      if (!(await this.one<{ there: boolean }>(sql, "SELECT to_regclass('net.merges') IS NOT NULL AS there"))?.there) return null;
+      return mergeEnd(await mergeRecord(sql, this.opts.networkId)).keep;
+    } finally {
+      await sql.close().catch(() => undefined);
     }
+  }
+
+  private saved(): boolean {
+    return this.opts.saver?.done() === true;
+  }
+
+  /* The old database makes way once the leader merged it: it goes then, unless the leader said to keep it, under the
+     name it gave. A name once heard stays its name, though a leader of a build before says only that it is merged. A
+     database that led makes way only once its bundle is recorded too. */
+  private async startSwap(sql: Sql, order: CopyOrder | null, led: number | undefined): Promise<void> {
+    if (!mergedThere(order) || (led !== undefined && !this.saved()) || !(await this.mergeHeld(sql, order!))) return;
+    const now = new Date(this.now());
+    const keepOld = order!.keepOld ?? this.kept.keepOld ?? undefined;
+    this.keep({ swap: 'off', stamp: keepOld ?? stampOf(now), stays: keepOld !== undefined, swapAt: now.toISOString() });
+  }
+
+  /* The leader said the old database stays on this machine: that is written down as soon as it is heard, also while the
+     machine gives up its copy and takes no step of it. */
+  heardKeep(order: CopyOrder | null): void {
+    if (order?.keepOld && this.kept.old && this.kept.keepOld !== order.keepOld) this.keep({ keepOld: order.keepOld });
+  }
+
+  /* The old databases of the company this machine keeps: those under a name of a moment, and the one the leader said
+     stays while it still goes by the name of the copy it was, or that its record of the merge, as the new copy holds it,
+     says stays. */
+  async keptDatabases(): Promise<string[]> {
+    const { rows } = await this.opts.admin.query<{ name: string }>("SELECT datname AS name FROM pg_database WHERE datname ~ '^hornhoof_old_[0-9]{8}t[0-9]{6}$' ORDER BY datname");
+    const names = rows.map(row => row.name);
+    const { old } = this.kept;
+    const keepOld = this.kept.keepOld ?? (old ? await this.keepHeld() : null);
+    if (old && keepOld && !names.includes(`hornhoof_old_${keepOld}`) && (await this.exists(FIRST_DB))) names.unshift(FIRST_DB);
+    return names;
+  }
+
+  /* Working copies of merges an app left on this machine when it stopped in the middle of one, as it led: nothing on a
+     machine that follows works in one, so they go once its keeper runs. */
+  private async sweepMergeCopies(): Promise<void> {
+    if (this.swept) return;
+    const { rows } = await this.opts.admin.query<{ name: string }>(`SELECT datname AS name FROM pg_database WHERE datname ~ ${literal(MERGE_COPY_NAME)}`);
+    for (const { name } of rows) {
+      await this.opts.admin.query(`DROP DATABASE IF EXISTS ${ident(name)} WITH (FORCE)`);
+      this.opts.log(`Removed ${name}, a working copy a merge of the company server left on this machine.`);
+    }
+    this.swept = true;
   }
 
   /* How long the next attempt waits after the ones given up in a row: ten minutes, twice as long after each, two hours at
@@ -1010,23 +1107,31 @@ export class CopyMaker {
       if (await this.exists(old)) await this.release(this.on(old), true);
       return this.keep({ swap: 'drop_db' });
     }
-    if (step === 'drop_db') {
-      if (await this.exists(old)) {
-        /* A database that once led the company stays, and the copy says so. */
-        /* A database that led goes only as the old one of a remake whose bundle is recorded and whose merge the leader made. */
-        const saved = this.kept.old?.led !== undefined && this.opts.saver?.done() === true;
-        if (!saved && (await this.led(this.on(old)))) {
-          this.said = this.stopped('led', this.said.at);
-          return;
-        }
-        await this.close();
-        await admin.query(`DROP DATABASE ${ident(old)} WITH (FORCE)`);
-      }
-      return this.keep({ swap: 'read' });
-    }
+    if (step === 'drop_db') return this.dropOld(old);
     /* The role's rights are per database, so they are made in full on the one that is read now. */
     await ensureReplica(() => this.opts.db(FIRST_DB), this.opts.password);
     if (this.kept.old?.led !== undefined) this.opts.saver?.forget();
-    this.keep({ swap: null, stamp: null, swapAt: null, old: null, database: FIRST_DB, phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0 });
+    this.keep({ swap: null, stamp: null, stays: false, keepOld: null, swapAt: null, old: null, database: FIRST_DB, phase: 'ready', readyAt: new Date(this.now()).toISOString(), cuts: 0 });
+  }
+
+  /* The old database goes, once the new copy took its place, unless it is one that stays, as the leader may say only
+     while its swap goes on. */
+  private async dropOld(old: string): Promise<void> {
+    if (this.kept.stays || this.kept.keepOld !== null) {
+      /* No connection of this keeper's stands in the way of whoever removes it later. */
+      await this.close();
+      this.opts.log(`This machine's old database of the company stays here as ${old}: the company server merged it after bringing it up to its own schema, and nothing removes it without a person.`);
+    } else if (await this.exists(old)) {
+      /* A database that led goes only as the old one of a remake whose bundle is recorded and whose merge the leader
+         made; any other that once led the company stays, and the copy says so. */
+      const saved = this.kept.old?.led !== undefined && this.saved();
+      if (!saved && (await this.led(this.on(old)))) {
+        this.said = this.stopped('led', this.said.at);
+        return;
+      }
+      await this.close();
+      await this.opts.admin.query(`DROP DATABASE ${ident(old)} WITH (FORCE)`);
+    }
+    this.keep({ swap: 'read' });
   }
 }

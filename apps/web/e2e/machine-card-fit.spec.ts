@@ -7,9 +7,10 @@ import { openCardTab } from './machine-card-tabs';
 /* The open card on Machines of a computer that joined before machines had the
    company's core. Its button Make ... a full machine of the company ran past the card's right edge at 32 px, and the
    command it showed widened the table until the whole table stood as entries under Sort by. Its buttons now stay inside
-   the card at a touch's height, the command wraps inside the card, and the table stays a table before and after; at the
-   width of a phone the table stands as entries as before, its buttons inside the card. The long button stands in the
-   card's Settings tab, Add my plan in its Plans tab (#2190): each tab, and the buttons of each, inside the card. */
+   the card, from 32 px with a mouse and 44 px on a phone (#2223), the command wraps inside the card, and the table stays
+   a table before and after; at the width of a phone the table stands as entries as before, its buttons inside the card.
+   The long button stands in the title of the Machine block of the card's Settings tab, Add my plan in the title of its
+   Plans tab (#2249): each tab, and the buttons of each, inside the card. */
 test.describe.configure({ timeout: 0 });
 
 const NOW = Date.parse('2026-11-15T12:00:00.000Z');
@@ -89,10 +90,10 @@ async function expectTable(page: Page, place: string) {
   expect(await tableState(page), place).toEqual({ fit: null, table: true, head: true, fits: true });
 }
 
-async function expectInside(card: Locator, element: Locator, place: string, tall = false) {
+async function expectInside(card: Locator, element: Locator, place: string, least = 0) {
   const { past, height } = await placeIn(card, element);
   expect(past, `${place}: past the card`).toBeLessThanOrEqual(0.5);
-  if (tall) expect(height, `${place}: height`).toBeGreaterThanOrEqual(44);
+  expect(Math.round(height), `${place}: height`).toBeGreaterThanOrEqual(least);
 }
 
 /* The card is open, the long button shown and pressed, the command shown. before: what is done with the card before the
@@ -104,13 +105,13 @@ async function makeCore(page: Page, t: Messages, wide: boolean, before?: (card: 
   await page.getByRole('button', { name: t.tables.openCard(HOST), exact: true }).click();
   await expect(card).toBeVisible();
   if (wide) await expectTable(page, `${where}: card open`);
-  for (const tab of await card.getByRole('tab').all()) await expectInside(card, tab, `${where}: tab ${await tab.innerText()}`, true);
+  for (const tab of await card.getByRole('tab').all()) await expectInside(card, tab, `${where}: tab ${await tab.innerText()}`, 44);
   /* Add my plan in the Plans tab, then the long button and Disconnect in the Settings tab, where it is pressed. */
   for (const [tab, first] of [['plans', t.machines.addPlan], ['settings', t.machines.makeCore(HOST)]] as const) {
     const panel = await openCardTab(card, t, tab);
-    const acts = panel.locator('.machine-actions .act');
-    await expect(acts.first()).toHaveText(first);
-    for (const act of await acts.all()) await expectInside(card, act, `${where}: ${tab}: ${await act.innerText()}`, true);
+    const acts = panel.locator('.cb-acts > .act');
+    await expect(acts.filter({ hasText: first })).toHaveCount(1);
+    for (const act of await acts.all()) await expectInside(card, act, `${where}: ${tab}: ${await act.innerText()}`, wide ? 32 : 44);
   }
   await expect(button).toBeVisible();
   await before?.(card);

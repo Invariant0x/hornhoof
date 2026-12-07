@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, uti
 import { availableParallelism, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
+import { rowsOf } from '../src/db/result-rows.js';
 import { certificates, machines } from '../src/db/schema.js';
 import { bundleRows } from '../src/modules/backups/records.js';
 import { checkHead } from '../src/modules/backups/bundle.js';
@@ -15,7 +16,7 @@ import { machineKey, writePrivately } from '../src/modules/keeper/machine-keys.j
 import { PIN_FILE, readPin } from '../src/modules/keeper/owner-pin.js';
 import { keyPrint } from '../src/modules/computer/owner-key.js';
 import type { CopyOrder } from '../src/modules/keeper/copy.js';
-import { PEERS_FILE, TICKET_FILE, viewIn, type KeeperView } from '../src/modules/keeper/worker.js';
+import { confirmedSchema, PEERS_FILE, TICKET_FILE, viewIn, type KeeperView } from '../src/modules/keeper/worker.js';
 import type { WorkerView } from '../src/modules/network/join.js';
 import { WIPE_FILE, WIPED_FILE } from '../src/modules/keeper/uploads.js';
 import type { WorkerConfig } from '../src/modules/keeper/worker-config.js';
@@ -168,10 +169,34 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
 
   it("drops no word of the leader's copy order, the CEO's retry and a path measured weak included", () => {
     /* Every field there is: one the keeper's reading does not name never reaches the maker of the copy. */
-    const copy: Required<CopyOrder> = { slot: 'missing', leaderSize: 1, migrations: 2, old: 'waiting', upload: null, uploadWhy: 'ranked', lastAttempt: 3, leader: 'leader', join: null, applied: null, retry: true, weak: 'late' };
+    const copy: Required<CopyOrder> = { slot: 'missing', leaderSize: 1, migrations: 2, old: 'waiting', upload: null, uploadWhy: 'ranked', lastAttempt: 3, leader: 'leader', join: null, applied: null, retry: true, weak: 'late', keepOld: '20250102t030405' };
     expect(viewIn({ copy })).toEqual({ copy });
     /* A word of another shape, as a newer server might say, takes nothing else of the order away. */
     expect(viewIn({ copy: { ...copy, retry: 'later', weak: 'narrow' } })?.copy).toEqual({ ...copy, retry: undefined, weak: undefined });
+  });
+
+  it('keeps the time an old database is to stay under, and takes nothing else for one', () => {
+    const copy = (keepOld: unknown) => viewIn({ copy: { slot: 'ok', leaderSize: 1, migrations: 1, old: 'waiting', keepOld } })?.copy;
+    expect(copy('20250102t030405')).toMatchObject({ old: 'waiting', keepOld: '20250102t030405' });
+    for (const other of [true, '', 'x"; DROP DATABASE hornhoof', '20250102t0304050']) {
+      expect(copy(other)).toMatchObject({ old: 'waiting' });
+      expect(copy(other)?.keepOld).toBeUndefined();
+    }
+  });
+
+  /* #2277: what one leader's view says of its schema is never the word of another. */
+  it("takes the leader's schema from a view only as the word of the leader it was asked of, while that one leads", () => {
+    const [first, second] = ['0b0f6c7e-3a43-4d0e-8a57-6f4f6f0a2b22', '6f0e2c1a-0d7b-4a53-9c58-2f1c7c0f6d11'];
+    const build = { version: '0.4.0', tag: 'v0.4.0', digest: `sha256:${'a'.repeat(64)}`, nodeDigest: 'sha256:node', updaterDigest: 'sha256:updater', commit: 'c0ffee' };
+    const answer = { build, go: null, copy: { slot: null, leaderSize: null, migrations: 179 } };
+    expect(confirmedSchema(answer, first, first)).toEqual({ from: first, migrations: 179, digest: build.digest });
+    /* Asked of one, answered once another leads, or asked with none in reach. */
+    expect(confirmedSchema(answer, first, second)).toBeNull();
+    expect(confirmedSchema(answer, undefined, first)).toBeNull();
+    expect(confirmedSchema(answer, first, undefined)).toBeNull();
+    /* A view that names no build, or no count, confirms nothing. */
+    expect(confirmedSchema({ ...answer, build: null }, first, first)).toBeNull();
+    expect(confirmedSchema({ build, copy: null }, first, first)).toBeNull();
   });
 
   it('says when it could not become a data machine', async () => {
@@ -531,6 +556,23 @@ describe("a worker's keeper", { timeout: 60_000 }, () => {
     expect(go.until! * 1000 - Date.now()).toBeGreaterThan(14 * 60_000);
     expect((await c.rowOf(w.machine)).goCommit).toBe(build.tag);
     expect(read('request.json').id).toBe(request.id);
+    /* A machine that owes what it held hears the leader's schema too: its count of migrations and that build, of one
+       view, which it packs what it held at (#2277). The view of a worker that owes nothing confirms none. */
+    expect(w.keeper.leaderSchema()).toBeNull();
+    await c.db.update(machines).set({ uploadState: 'waiting' }).where(eq(machines.id, w.machine));
+    await until(() => w.keeper.leaderSchema() !== null);
+    const [counted] = rowsOf<{ n: number }>(await c.db.execute(sql`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`));
+    expect(w.keeper.leaderSchema()).toEqual({ migrations: counted!.n, digest: 'sha256:app' });
+    /* A view the leader in reach does not give, as while it starts again on another build, leaves nothing confirmed. */
+    const reader = w.keeper as unknown as { askLeader: () => Promise<unknown>; readView: () => Promise<void> };
+    const refused = vi.spyOn(reader, 'askLeader').mockResolvedValue({ ok: false, status: 503 });
+    await reader.readView();
+    expect(w.keeper.leaderSchema()).toBeNull();
+    refused.mockRestore();
+    /* With the leader gone, what it confirmed is no word of the company server's any more. */
+    await c.stop();
+    await until(() => w.status().leader === null);
+    expect(w.keeper.leaderSchema()).toBeNull();
   });
 
   it("pins its owner's key only from a ticket that let it in, and reports the pin's print", async () => {

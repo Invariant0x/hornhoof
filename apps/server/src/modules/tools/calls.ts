@@ -67,6 +67,10 @@ const clock = (at: Date): string => at.toISOString().slice(11, 16);
 export const PENDING = (startedAt: Date): string => `This call started at ${clock(startedAt)} UTC and its result is not in yet. Do not run it again; look at its result first.`;
 export const ALREADY_RAN = 'This call already ran, but its answer was not kept. Look at its result before you repeat it.';
 export const MAY_HAVE_RUN = 'Hornhoof could not confirm this change. The call may have run; look at its result before you repeat it.';
+export const READ_BROKE_OFF = 'The database broke off before this read finished. Nothing was changed: call it again.';
+/* The reading tools through which no call changes anything: told that their change may have run, an agent would doubt a
+   change it never asked for. */
+const ONLY_READS: ReadonlySet<string> = new Set([...READ_TOOLS].filter(name => !['api', 'database', 'execute'].includes(name)));
 export const TOO_LARGE = 'This call ran, but its answer was too large to keep. Look at its result again.';
 export const ID_TAKEN = 'This call id belongs to another job, so the call did not run. Send it again.';
 
@@ -130,7 +134,8 @@ async function passing(call: Call, err: unknown, startsFirst: boolean): Promise<
   const refused = isLeaseRefused(err);
   if (!refused && !notConfirmed(err)) throw err;
   if (startsFirst) await outsideSources(() => keep(call, say(MAY_HAVE_RUN))).catch(() => undefined);
-  return say(refused ? READ_ONLY_MESSAGE : MAY_HAVE_RUN);
+  if (refused) return say(READ_ONLY_MESSAGE);
+  return say(ONLY_READS.has(call.name) ? READ_BROKE_OFF : MAY_HAVE_RUN);
 }
 
 async function once(call: Call, run: () => Promise<Answer>): Promise<Answer> {

@@ -922,6 +922,40 @@ describe('Antigravity CLI', () => {
     expect(long.groups?.[0]).toMatchObject({ name: 'G'.repeat(80), about: 'd'.repeat(300) });
   });
 
+  it('draws no window for a bucket agy switched off without a reset, and keeps the refusal on its group', () => {
+    /* Made-up numbers. A bucket agy switches off may name when it starts over, or say nothing at all (#2339). */
+    const usage = (groups: unknown[]) => ({ status: 'SUCCESS', command: { name: 'usage', data: { groups } } });
+    const week = { window: 'weekly', remaining_fraction: 0.4, reset_time: '2026-11-22T08:00:00Z' };
+    const gemini = { name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.96, reset_time: '2026-11-24T10:00:00Z' }, { window: '5h', remaining_fraction: 0.99, reset_time: '2026-11-19T22:00:00Z' }] };
+    const others = (five: object) => ({ name: 'Claude and GPT models', buckets: [week, { window: '5h', disabled: true, ...five }] });
+    const weekWindow = { name: 'seven_day', utilization: 0.6, resetsAt: '2026-11-22T08:00:00.000Z' };
+    const geminiFive = { name: 'five_hour', utilization: 1 - 0.99, resetsAt: '2026-11-19T22:00:00.000Z' };
+
+    const timed = agyUsageLimits(usage([gemini, others({ reset_time: '2026-11-19T23:00:00Z' })]))!;
+    expect(timed.groups![1]).toMatchObject({ status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: '2026-11-19T23:00:00.000Z' }, weekWindow] });
+
+    for (const said of [{}, { remaining_fraction: 0 }, { remaining_fraction: 0.5, reset_time: 'not-a-date' }]) {
+      const limits = agyUsageLimits(usage([gemini, others(said)]))!;
+      expect(limits.groups![1]).toMatchObject({ status: 'rejected', windows: [{ name: 'five_hour', utilization: null, resetsAt: null }, weekWindow], complete: true });
+      expect(limits.groups![0]).toMatchObject({ status: 'allowed' });
+      /* The plan as a whole shows the window the other group tells of, and is refused with the group. */
+      expect(limits).toMatchObject({ status: 'rejected', complete: true });
+      expect(limits.windows[0]).toEqual(geminiFive);
+    }
+
+    /* In one group a bucket switched off speaks for its window over an open one of the same name, whichever comes first: the
+       window refuses, and takes neither the open one's share nor its reset. One switched off that names its reset keeps it. */
+    const open = { window: '5h', remaining_fraction: 1, reset_time: '2026-11-19T22:00:00Z' };
+    const silent = { window: '5h', disabled: true };
+    for (const buckets of [[open, silent], [silent, open]]) {
+      expect(agyUsageLimits(usage([{ buckets }]))).toEqual({ status: 'rejected', windows: [{ name: 'five_hour', utilization: null, resetsAt: null }], complete: true });
+    }
+    const timedOff = { ...silent, reset_time: '2026-11-19T23:00:00Z' };
+    for (const buckets of [[open, silent, timedOff], [timedOff, silent, open]]) {
+      expect(agyUsageLimits(usage([{ buckets }]))!.windows).toEqual([{ name: 'five_hour', utilization: 1, resetsAt: '2026-11-19T23:00:00.000Z' }]);
+    }
+  });
+
   it("asks agy for the plan's limits with no turn, and gives nothing when signed out or when agy fails", async () => {
     const a = adapter('antigravity');
     expect(await a.limits!()).toEqual(AGY_FIXTURE_LIMITS);

@@ -17,6 +17,7 @@ import { tellOfCopySchemaFailures } from '../copies/schema-failures.js';
 import { tellOfNoTakeover } from '../copies/takeover-signal.js';
 import { tellOfMachinesAway } from '../nodes/machine-away.js';
 import { tellOfMachinesLow } from '../nodes/machine-low-signal.js';
+import { tellOfNodesBehind } from '../nodes/behind-signal.js';
 import { tellOfStuckMerges } from '../merge/stuck.js';
 import { tellOfSilentMachines } from '../nodes/machine-silent.js';
 import { tellOfNodesNotBack } from '../nodes/not-back-signal.js';
@@ -173,6 +174,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => tellOfSilentMachines(ctx).catch(failed('telling of machines whose reports stopped failed')),
     () => tellOfNodesNotBack(ctx).catch(failed('telling of nodes not back from an update failed')),
     () => tellOfNoTakeover(ctx).catch(failed('telling of copies none of which can take the server failed')),
+    () => tellOfNodesBehind(ctx).catch(failed('telling of nodes behind the server\'s version failed')),
   ], MINUTE_ROUND_CONCURRENCY);
 }
 
