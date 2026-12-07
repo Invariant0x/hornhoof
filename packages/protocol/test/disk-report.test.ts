@@ -131,4 +131,10 @@ describe("the server's word to a node of its machine's disk (#2374)", () => {
     expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 5 * GB }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ type: 'disk.measure' }))).toEqual({ type: 'disk.measure' });
   });
+
+  it('leaves out what stays as it is, and says null to put the default back', () => {
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 10 * GB }))).toEqual({ type: 'disk.budget', limitBytes: 10 * GB });
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', hostReserveBytes: 30 * GB }))).toEqual({ type: 'disk.budget', hostReserveBytes: 30 * GB });
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: null }))).toEqual({ type: 'disk.budget', limitBytes: null });
+  });
 });

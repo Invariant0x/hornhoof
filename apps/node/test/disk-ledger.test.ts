@@ -49,13 +49,20 @@ describe("a machine's book of disk allocations (#2374)", () => {
     });
   });
 
-  it('lets nothing in that admission stops, and remembers what stopped it for the next time', async () => {
+  it('lets nothing in that admission stops, and leaves what holds the machine to its passes', async () => {
     const ledger = new DiskLedger({ dir: folder(), now: () => AT });
     const refused = await ledger.allocate(ask('install-a', 21 * GB), byBudget(0));
     expect(refused).toMatchObject({ id: null, admission: { status: 'stopped' } });
-    expect(await ledger.read()).toMatchObject({ entries: [], held: { turn: [], light: [], heavy: ['budget_exhausted'] } });
-    await ledger.allocate(ask('install-a', GB), byBudget(0));
-    expect((await ledger.read()).held.heavy).toEqual([]);
+    expect(await ledger.read(), 'one write that does not fit waits; it does not hold all heavy work').toMatchObject({ entries: [], held: { turn: [], light: [], heavy: [] } });
+    const ALLOWED: Admission = { status: 'allowed', reasons: [] };
+    await ledger.pass('node-a', { ownBytes: 21 * GB }, book => ({ turn: ALLOWED, light: ALLOWED, heavy: byBudget(book.usedBytes)({ ...book, held: book.held.heavy }, 0) }));
+    const seen: string[][] = [];
+    await ledger.allocate(ask('install-a', GB), (book, bytes) => {
+      seen.push(book.held);
+      return byBudget(0)(book, bytes);
+    });
+    expect(seen, 'a write asks with what the last pass held').toEqual([['budget_exhausted']]);
+    expect((await ledger.read()).held.heavy).toEqual(['budget_exhausted']);
   });
 
   it('is one book for two installations on the same machine', async () => {
@@ -120,9 +127,24 @@ describe("a machine's book of disk allocations (#2374)", () => {
 
   it('takes a budget of 10 or 20 GB only, and keeps it for every installation', async () => {
     const dir = folder();
-    await new DiskLedger({ dir, now: () => AT }).setBudget(10 * GB, 30 * GB);
+    await new DiskLedger({ dir, now: () => AT }).setBudget({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
     expect(await new DiskLedger({ dir, now: () => AT }).read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
-    await expect(new DiskLedger({ dir, now: () => AT }).setBudget(15 * GB, null)).rejects.toThrow('10 or 20 GB');
+    await expect(new DiskLedger({ dir, now: () => AT }).setBudget({ limitBytes: 15 * GB })).rejects.toThrow('10 or 20 GB');
+  });
+
+  it('changes only what the owner names, and puts the default back for a null', async () => {
+    const dir = folder();
+    const ledger = new DiskLedger({ dir, now: () => AT });
+    await ledger.setBudget({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
+    await ledger.setBudget({ limitBytes: 20 * GB });
+    expect(await ledger.read(), 'a budget alone keeps the reserve').toMatchObject({ limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
+    await ledger.setBudget({ limitBytes: 10 * GB });
+    await ledger.setBudget({ hostReserveBytes: 40 * GB });
+    expect(await ledger.read(), 'a reserve alone keeps the budget').toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 40 * GB });
+    await ledger.setBudget({ hostReserveBytes: null });
+    expect(await ledger.read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: null });
+    await ledger.setBudget({ limitBytes: null });
+    expect(await ledger.read()).toMatchObject({ limitBytes: 20 * GB, hostReserveBytes: null });
   });
 });
 

@@ -10,7 +10,7 @@ import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
 import { readHostDisk, sharedDiskDir } from './host.js';
 import { DiskKeeper, type Disk } from './keeper.js';
-import { DiskLedger, type Admissions, type PassBook } from './ledger.js';
+import { DiskLedger, type Admissions, type BudgetChange, type PassBook } from './ledger.js';
 import { recordings } from './recordings.js';
 import { DISK_GB, diskRequired, diskResume, diskSettings } from './state.js';
 import { storeDir } from './store.js';
@@ -274,8 +274,8 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     tasks: () => tasks,
     /* The budget and the reserve the machine's owner chose, kept in the machine's book for every installation, and a
        look at the disk with them (#2374). */
-    async setBudget(limitBytes: number, hostReserveBytes: number | null): Promise<void> {
-      await ledger.setBudget(limitBytes, hostReserveBytes);
+    async setBudget(change: BudgetChange): Promise<void> {
+      await ledger.setBudget(change);
       await pass();
     },
     /* The company's open tasks as a turn names them. */

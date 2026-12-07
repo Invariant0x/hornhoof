@@ -897,9 +897,10 @@ const ServerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tools.checking'), agentKey: Id, ref: z.string().min(1).max(64), jobId: Id.nullable(), refused: z.string().max(500).optional() }),
   /* The company's open, paused, and blocked task numbers and the highest task number issued so far, for node disk care. */
   z.object({ type: z.literal('tasks.open'), tasks: TaskStates.nullable() }),
-  /* The budget the machine's owner chose for Hornhoof's share of its disk, and the reserve of its computer's own disk (null:
-     a twentieth of it, at least 15 GB), which the node keeps in the machine's book for every installation (#2374). */
-  z.object({ type: z.literal('disk.budget'), limitBytes: z.union([z.literal(DISK_BUDGETS[0]), z.literal(DISK_BUDGETS[1])]), hostReserveBytes: z.number().int().min(HOST_RESERVE_MIN_BYTES).max(Number.MAX_SAFE_INTEGER).nullable() }),
+  /* The budget the machine's owner chose for Hornhoof's share of its disk, and the reserve of its computer's own disk, which
+     the node keeps in the machine's book for every installation (#2374). A field left out stays as it is; null puts its
+     default back: the budget of 20 GB, the reserve of a twentieth of the disk, at least 15 GB. */
+  z.object({ type: z.literal('disk.budget'), limitBytes: z.union([z.literal(DISK_BUDGETS[0]), z.literal(DISK_BUDGETS[1])]).nullable().optional(), hostReserveBytes: z.number().int().min(HOST_RESERVE_MIN_BYTES).max(Number.MAX_SAFE_INTEGER).nullable().optional() }),
   /* Look at the disk again now, as a person asked. */
   z.object({ type: z.literal('disk.measure') }),
 ]);

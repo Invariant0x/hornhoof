@@ -46,12 +46,15 @@ export type Ask = Omit<LedgerEntry, 'id' | 'at' | 'leaseUntil'>;
 /* What a pass decides from: the budget, what every node takes now and what is let in, and what stopped each weight last. */
 export type PassBook = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: Record<DiskWeight, string[]> };
 export type Admissions = Record<DiskWeight, Admission>;
+/* The owner's word on the machine's budget and reserve: a field left out stays as it is, null puts its default back. */
+export type BudgetChange = { limitBytes?: number | null | undefined; hostReserveBytes?: number | null | undefined };
 /* The key of the part of the budget Docker's build cache takes, which every node of the machine sees the same. */
 const DOCKER_USAGE = 'docker';
 type Options = { dir: string; now?: () => Date; leaseMs?: number; staleLockMs?: number; waitMs?: number; log?: (line: string) => void };
 type Step<T> = { next?: LedgerState; result: T };
 
-const empty = (): LedgerState => ({ limitBytes: DISK_BUDGETS[1], hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {} });
+const DEFAULT_BUDGET = DISK_BUDGETS[1];
+const empty = (): LedgerState => ({ limitBytes: DEFAULT_BUDGET, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {} });
 const codeOf = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, STEP_MS));
 
@@ -71,19 +74,18 @@ export class DiskLedger {
     return this.locked(state => ({ result: state }));
   }
 
-  /* Lets a write in when admission does, given what is let in already, and keeps it under a lease; what stopped it, or
-     nothing once it goes, is kept for the next write of its weight. */
+  /* Lets a write in when admission does, given what is let in already and what the last pass held, and keeps it under a
+     lease. A write that does not fit only waits: what holds the machine's work, the passes alone say, so one check's room
+     never holds back every heavy check. */
   allocate(ask: Ask, admit: (book: Book, bytes: number) => Admission | Promise<Admission>): Promise<{ id: string | null; admission: Admission }> {
     return this.locked<{ id: string | null; admission: Admission }>(async state => {
       const reservedBytes = state.entries.reduce((sum, entry) => sum + entry.bytes, 0);
       const usedBytes = Object.values(state.usage).reduce((sum, part) => sum + part.bytes, 0);
       const admission = await admit({ limitBytes: state.limitBytes, hostReserveBytes: state.hostReserveBytes, usedBytes, reservedBytes, held: state.held[ask.weight] }, ask.bytes);
-      const stopped = admission.status === 'stopped';
-      const held = { ...state.held, [ask.weight]: stopped ? admission.reasons.filter(r => r.effect === 'stop').map(r => r.code) : [] };
-      if (stopped) return { next: { ...state, held }, result: { id: null, admission } };
+      if (admission.status === 'stopped') return { result: { id: null, admission } };
       const now = this.now();
       const entry: LedgerEntry = { ...ask, id: randomUUID(), at: now.toISOString(), leaseUntil: this.leaseFrom(now) };
-      return { next: { ...state, held, entries: [...state.entries, entry] }, result: { id: entry.id, admission } };
+      return { next: { ...state, entries: [...state.entries, entry] }, result: { id: entry.id, admission } };
     });
   }
 
@@ -120,11 +122,19 @@ export class DiskLedger {
     });
   }
 
-  /* The owner's choice for the whole machine, which every installation reads from here. */
-  async setBudget(limitBytes: number, hostReserveBytes: number | null): Promise<void> {
-    if (!(DISK_BUDGETS as readonly number[]).includes(limitBytes)) throw new Error('A disk budget is 10 or 20 GB.');
-    if (hostReserveBytes !== null && !Bytes.safeParse(hostReserveBytes).success) throw new Error('A host reserve is a whole number of bytes.');
-    await this.locked(state => ({ next: { ...state, limitBytes, hostReserveBytes }, result: undefined }));
+  /* The owner's choice for the whole machine, which every installation reads from here: only what the owner named changes,
+     read and written under the lock, so a reserve set from one installation outlives a budget set from another. */
+  async setBudget({ limitBytes, hostReserveBytes }: BudgetChange): Promise<void> {
+    if (typeof limitBytes === 'number' && !(DISK_BUDGETS as readonly number[]).includes(limitBytes)) throw new Error('A disk budget is 10 or 20 GB.');
+    if (typeof hostReserveBytes === 'number' && !Bytes.safeParse(hostReserveBytes).success) throw new Error('A host reserve is a whole number of bytes.');
+    await this.locked(state => ({
+      next: {
+        ...state,
+        ...(limitBytes === undefined ? {} : { limitBytes: limitBytes ?? DEFAULT_BUDGET }),
+        ...(hostReserveBytes === undefined ? {} : { hostReserveBytes }),
+      },
+      result: undefined,
+    }));
   }
 
   private now(): Date {

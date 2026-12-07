@@ -225,7 +225,7 @@ describe("a node's care of the machine's disk as a whole (#2374)", () => {
   it('holds back only heavy work while the shared budget is spent, counting what the other nodes of the machine take', async () => {
     const checks = connected();
     const shared = sharedWith({ total: 500 * GB, free: 200 * GB });
-    await new DiskLedger({ dir: shared }).setBudget(10 * GB, null);
+    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 10 * GB });
     await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 11 * GB }, () => ({ turn: { status: 'allowed', reasons: [] }, light: { status: 'allowed', reasons: [] }, heavy: { status: 'allowed', reasons: [] } }));
     const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
     await disk.pass();
@@ -267,7 +267,7 @@ describe("the owner's choice of a machine's disk budget (#2374)", () => {
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
     const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
-    await disk.setBudget(10 * GB, 30 * GB);
+    await disk.setBudget({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
     expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 10 * GB }, hostReserveBytes: 30 * GB, heldSince: null });
     expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
   });
@@ -294,7 +294,7 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
   const tight = async () => {
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
-    await new DiskLedger({ dir: shared }).setBudget(10 * GB, null);
+    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 10 * GB });
     await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 6.5 * GB }, allowedAll);
     return shared;
   };
@@ -348,6 +348,41 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     await two;
     expect(started).toEqual(['one', 'light', 'two']);
     expect(await reserved(shared)).toEqual([]);
+  });
+
+  it('keeps a second heavy check waiting through a pass of the node, which does not take its wait for a spent budget', async () => {
+    connected();
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 10 * GB });
+    /* Another installation's node takes 7.5 GB: with one heavy check's 2 GB the book holds 9.5 GB, inside the budget of 10
+       but over the 9 that would let a held budget go. */
+    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 7.5 * GB }, allowedAll);
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a', reserveRetryMs: 10 });
+    await disk.pass();
+    const first = gate();
+    const started: string[] = [];
+    const one = withCheckSlot(async () => {
+      started.push('one');
+      await first.shut;
+    }, { label: 'part one' });
+    await soon(() => started.includes('one'));
+    let refused: unknown = null;
+    const two = withCheckSlot(async () => {
+      started.push('two');
+    }, { label: 'part two' }).catch((err: unknown) => {
+      refused = err;
+    });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await disk.pass();
+    expect(disk.report()?.machine?.admission.heavy.status, 'the budget is not spent: 9.5 of 10 GB').toBe('allowed');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    first.open();
+    await one;
+    await two;
+    expect(refused, 'the second heavy check waited for room').toBeNull();
+    expect(started).toEqual(['one', 'two']);
+    disk.stop();
   });
 
   it("sees what a node of another installation on the same book keeps, and waits for it", async () => {
