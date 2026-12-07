@@ -27,7 +27,7 @@ import { clearOutbox, endId, helloIds, isEnd, Outbox, sendPending, type Entry } 
 import { adapterFor, builtinAdapters, programFor } from './providers/index.js';
 import { runJob, type ProviderAdapter, type RunInput, type RunResult } from './runner.js';
 import { workFolderError } from './work-folder.js';
-import { applyCredential, giveUpLease, heldCredential, holdsLease, isSpare, takeLease } from './credentials.js';
+import { applyCredential, giveUpLease, heldCredential, holdsLease, isSpare, keepRefusedSignIn, refusedSignIn, takeLease } from './credentials.js';
 import { builtinKey, nodeIdentity, seal, unseal } from './keys.js';
 import { PhoneAdb, privateAdb } from './phones/adb.js';
 import { PhoneExecutor } from './phones/executor.js';
@@ -287,14 +287,15 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   const checks = startCheckClient(dir, terminal, () => send, writeLog);
   /* The kind of sign-in Hornhoof hands this plan, and what that sign-in was when the plan's program refused it, empty when
      Hornhoof gave it none: until it changes, the node stays signed out, so turns do not go round on a sign-in that no
-     longer works, each in a terminal, while the program itself still says it is signed in. */
+     longer works, each in a terminal, while the program itself still says it is signed in. The mark outlives a restart
+     of the node (#2424). */
   const planProvider = builtin ? null : (state as NodeState).provider;
   const credKind: CredKind | null = holdsSignIn && planProvider ? (CRED_KINDS[planProvider] ?? null) : null;
   const signInNow = (): string => {
     const held = credKind ? heldCredential(credHome, credKind) : null;
     return held ? digestOf(held) : '';
   };
-  let refused: string | null = null;
+  let refused: string | null = refusedSignIn(dir);
   const signedInHere = async (): Promise<boolean> => {
     if (!single) return true;
     /* Only a Codex plan's machines are told they are spare. */
@@ -302,6 +303,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     if (refused !== null) {
       if (signInNow() === refused) return false;
       refused = null;
+      keepRefusedSignIn(dir, null);
     }
     return single.loggedIn();
   };
@@ -732,7 +734,10 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     /* The program may end on the sign-in or fail on it: either way its provider refused it. */
     if (done.error === 'not_logged_in' || done.failure?.kind === 'auth') {
       loggedIn = false;
-      if (credKind) refused = signInNow();
+      if (credKind) {
+        refused = signInNow();
+        keepRefusedSignIn(dir, refused);
+      }
       void status();
     }
   }

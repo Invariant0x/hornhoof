@@ -13,6 +13,11 @@ const LEASE_FILE = 'codex-lease';
 /* A machine of a Codex plan that another machine runs: it is signed out of Codex here, whatever file a Codex that still
    runs on it writes, until it holds the plan again. */
 const SPARE_FILE = 'codex-spare';
+/* The SHA-256 of the sign-in the plan's program refused, empty when Hornhoof gave the node none, kept with the node's state:
+   a node that starts again, as after an update, stays signed out on that sign-in, with no turn and no question to the
+   provider, until another one comes (#2424). */
+const REFUSED_FILE = 'signin-refused';
+const REFUSED = /^([0-9a-f]{64})?$/;
 
 /* A token or key is one word, so it cannot break the settings it goes into. */
 const WORD = /^[A-Za-z0-9._~+/=-]{8,4096}$/;
@@ -31,6 +36,18 @@ export function giveUpLease(dir: string, home: string, user: JobUser | null = nu
   rmSync(join(dir, LEASE_FILE), { force: true });
   writePrivate(join(dir, SPARE_FILE), '', null);
   dropCredential(home, 'codex_auth', user);
+}
+
+/* The sign-in the plan's program refused last, as its SHA-256, or null where none was refused or the mark is unreadable. */
+export function refusedSignIn(dir: string): string | null {
+  const value = readPrivate(join(dir, REFUSED_FILE))?.trim() ?? null;
+  return value !== null && REFUSED.test(value) ? value : null;
+}
+
+/* Marks the sign-in the plan's program refused, by its SHA-256, or takes the mark away with null. */
+export function keepRefusedSignIn(dir: string, digest: string | null): void {
+  if (digest === null) rmSync(join(dir, REFUSED_FILE), { force: true });
+  else writePrivate(join(dir, REFUSED_FILE), `${digest}\n`, null);
 }
 
 /* The agents own the plan's home, so the node reads nothing there through a link. */

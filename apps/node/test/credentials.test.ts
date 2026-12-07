@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { applyCredential, credentialSecrets, dropCredential, heldCredential } from '../src/credentials.js';
+import { applyCredential, credentialSecrets, dropCredential, heldCredential, keepRefusedSignIn, refusedSignIn } from '../src/credentials.js';
 import { nodeIdentity, seal, unseal } from '../src/keys.js';
 import { runNode } from '../src/main.js';
 import { kimiModels } from '../src/providers/kimi.js';
@@ -209,6 +209,65 @@ describe('a sign-in its program refused', () => {
     expect(server.received.filter(m => m.type === 'status').at(-1)).toMatchObject({ loggedIn: false });
     server.send({ type: 'cred.put', kind: 'claude_token', version: 1, sealed: await seal(bytes(TOKEN), [me.recipient]) });
     await server.wait(() => server.received.filter(m => m.type === 'status').at(-1)?.loggedIn === true);
+  });
+});
+
+describe('a sign-in its program refused, when the node starts again (#2424)', () => {
+  const lastStatus = (received: { type: string; [k: string]: unknown }[]) => received.filter(m => m.type === 'status').at(-1);
+  const revoked: ProviderAdapter = { ...adapter, run: async () => ({ ok: false, sessionId: null, result: '', output: 'OAuth token revoked', error: 'not_logged_in', limits: null }) };
+  const job = { type: 'job.run', jobId: 'j1', provider: 'claude', secret: null, subscriptionId: 's1', sessionId: null, model: null, timeoutMs: 2_147_483_647 - 30_000, prompt: 'hi', instructions: null, toolToken: null };
+
+  it('stays signed out with the same sign-in, so it gets no turn, and is ready at once on a new sign-in from Hornhoof', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-cred-'));
+    fakeLooks();
+    /* The node before the update: the provider revoked the plan's sign-in, and its program said so on a turn. */
+    const before = await fakeServer();
+    writeState(dir, { server: before.url, subscriptionId: 's1', provider: 'claude', key: 'node-key-1234567890' });
+    const first = await runNode({ dir, adapter: revoked, log: () => {}, loginCheckMs: 30 });
+    let firstStopped = false;
+    onTestFinished(() => { if (!firstStopped) first.stop(); });
+    await before.wait(() => before.received.some(m => m.type === 'hello'));
+    const me = await nodeIdentity(dir);
+    const put = async (to: { send: (m: object) => void }, version: number, token: string) =>
+      to.send({ type: 'cred.put', kind: 'claude_token', version, sealed: await seal(bytes(token), [me.recipient]) });
+    await put(before, 1, TOKEN);
+    await before.wait(() => existsSync(join(dir, 'home', 'claude-oauth-token')));
+    before.send(job);
+    await before.wait(() => lastStatus(before.received)?.loggedIn === false);
+    first.stop();
+    firstStopped = true;
+
+    /* It starts again on its volume with the same sign-in in its home, which its program takes for a good one, and Hornhoof
+       hands it that sign-in again. */
+    const { server } = await node({ loginCheckMs: 30 }, dir);
+    expect(server.received.find(m => m.type === 'hello')).toMatchObject({ loggedIn: false });
+    await put(server, 1, TOKEN);
+    await vi.advanceTimersByTimeAsync(90);
+    await server.marked();
+    expect(server.received.filter(m => (m.type === 'status' || m.type === 'hello') && m.loggedIn === true)).toEqual([]);
+    /* A new sign-in, as its owner gives once in Hornhoof, is tried at once. */
+    await put(server, 2, TOKEN.replace('a', 'b'));
+    await server.wait(() => lastStatus(server.received)?.loggedIn === true);
+    expect(refusedSignIn(dir)).toBeNull();
+  });
+
+  it('keeps only the SHA-256 of the sign-in, readable by the node alone, and takes nothing else for a mark', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-cred-'));
+    const file = join(dir, 'signin-refused');
+    expect(refusedSignIn(dir)).toBeNull();
+    keepRefusedSignIn(dir, 'f'.repeat(64));
+    expect(refusedSignIn(dir)).toBe('f'.repeat(64));
+    expect(readFileSync(file, 'utf8')).toBe(`${'f'.repeat(64)}\n`);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    /* Refused while Hornhoof had given the node no sign-in. */
+    keepRefusedSignIn(dir, '');
+    expect(refusedSignIn(dir)).toBe('');
+    for (const text of ['not a hash\n', TOKEN, 'F'.repeat(64)]) {
+      writeFileSync(file, text);
+      expect(refusedSignIn(dir)).toBeNull();
+    }
+    keepRefusedSignIn(dir, null);
+    expect(existsSync(file)).toBe(false);
   });
 });
 
