@@ -1,0 +1,51 @@
+name: bench-2369
+# One workflow for branch bench/2369: job stand (#2371) and job scenarios-2372 (#2372). Two disposable runners in parallel.
+# No secrets; public logs: no machine names, addresses or company data.
+on:
+  push:
+    branches: [bench/2369]
+permissions:
+  contents: read
+jobs:
+  stand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      LOOP_GB: "45"          # Docker-level disk (loop file under Docker data-root and containerd root); 12 GiB was too small for the node image build (run 47797884120)
+      HOST_RESERVE_GB: "2"   # host free space that must stay untouched
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stand
+        run: bash bench/stand-2371/stand.sh
+      - name: Upload protocol
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-2369-stand-protocol
+          path: out/
+          if-no-files-found: warn
+  scenarios-2372:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the scenarios on the bounded filesystem
+        env:
+          LOOP_BYTES: '8589934592'
+          STAND_ID: gh-hosted-${{ github.run_id }}
+          # STAND_ENV: set by the stand's own steps (file with the variables of its runbook) to add the DOCKER scenario
+        run: bash bench/run-bench.sh
+      - name: Keep the receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-2369-scenarios-${{ github.sha }}
+          path: /mnt/bench/evidence-*.tar.gz
+          if-no-files-found: warn

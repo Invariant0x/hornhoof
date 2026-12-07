@@ -1,0 +1,30 @@
+# The scenarios' job of №2372, to be put by the owner of the stand (#2371) into ITS ONE workflow file of branch bench/2369.
+# I ship no workflow file of my own: a file of the same name would overwrite theirs. The trigger is the stand's:
+#   on: { push: { branches: [bench/2369] } }      (workflow_dispatch starts only from main, which the stand never goes to)
+# The candidate is bench/candidate.sha (written by the Orchestrator), else HEAD^ of the branch; run-bench.sh refuses to run
+# when the tree differs from the candidate's anywhere but bench/ and .github/. Synthetic data only; the logs are public.
+  scenarios-2372:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the scenarios on the bounded filesystem
+        env:
+          LOOP_BYTES: '8589934592'
+          STAND_ID: gh-hosted-${{ github.run_id }}
+          # STAND_ENV: set by the stand's own steps (file with the variables of its runbook) to add the DOCKER scenario
+        run: bash bench/run-bench.sh
+      - name: Keep the receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-2369-scenarios-${{ github.sha }}
+          path: /mnt/bench/evidence-*.tar.gz
+          if-no-files-found: warn
