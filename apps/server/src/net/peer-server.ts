@@ -109,6 +109,15 @@ const OVER_LIMIT_SESSION_MS = 250;
    of that machine's. It is longer than any silence a machine keeps a session through: its bulk session waits up to four
    minutes behind a window of data on the slowest link (#2416). */
 const SILENT_SESSION_MS = 5 * MINUTE_MS;
+const PEER_LIMIT_DEFAULTS: Required<PeerLimits> = {
+  maxSessionsPerMachine: MAX_SESSIONS_PER_MACHINE,
+  maxStreamsPerSession: MAX_STREAMS_PER_SESSION,
+  maxUnreadBytesPerMachine: MAX_UNREAD_BYTES_PER_MACHINE,
+  episodeQuietMs: EPISODE_QUIET_MS,
+  silentSessionMs: SILENT_SESSION_MS,
+};
+/* A limit as given, or its default where none is. */
+const limitOf = (limits: PeerLimits | undefined, name: keyof PeerLimits): number => limits?.[name] ?? PEER_LIMIT_DEFAULTS[name];
 const RAW_STREAM_SLACK = 16;
 const LIMIT_HEADER = 'x-hornhoof-limit';
 const ANY_ADDRESS = '0.0.0.0';
@@ -387,11 +396,11 @@ export class PeerLimiter {
     private readonly now: () => Date,
     private readonly say: (machine: string, kind: PeerLimitKind) => void,
   ) {
-    this.maxSessions = limits?.maxSessionsPerMachine ?? MAX_SESSIONS_PER_MACHINE;
-    this.maxStreams = limits?.maxStreamsPerSession ?? MAX_STREAMS_PER_SESSION;
-    this.maxUnread = limits?.maxUnreadBytesPerMachine ?? MAX_UNREAD_BYTES_PER_MACHINE;
-    this.quietMs = limits?.episodeQuietMs ?? EPISODE_QUIET_MS;
-    this.silentMs = limits?.silentSessionMs ?? SILENT_SESSION_MS;
+    this.maxSessions = limitOf(limits, 'maxSessionsPerMachine');
+    this.maxStreams = limitOf(limits, 'maxStreamsPerSession');
+    this.maxUnread = limitOf(limits, 'maxUnreadBytesPerMachine');
+    this.quietMs = limitOf(limits, 'episodeQuietMs');
+    this.silentMs = limitOf(limits, 'silentSessionMs');
   }
 
   /* A session counts until it is gone: one its client closed with GOAWAY keeps its streams and its socket until they end. */
