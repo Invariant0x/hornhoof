@@ -5,12 +5,12 @@ import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError } from '../src/errors.js';
 import { hashToken } from '../src/crypto/tokens.js';
-import { NotConfirmed } from '../src/db/confirm.js';
+import { NotConfirmed, noteDatabaseFailure } from '../src/db/confirm.js';
 import { FENCED } from '../src/db/net.js';
 import { agents, jobs, subscriptions, taskRoutes, tasks, taskWaits, teams } from '../src/db/schema.js';
 import { minuteRound } from '../src/modules/agents/timers.js';
 import { inboxView } from '../src/modules/conversation/inbox.js';
-import { deliverPendingMessages, PENDING_MESSAGE_DEADLINE_MS } from '../src/modules/conversation/pending-messages.js';
+import { brokeOff, deliverPendingMessages, messageKey, PENDING_MESSAGE_DEADLINE_MS } from '../src/modules/conversation/pending-messages.js';
 import { listEvents } from '../src/modules/events/store.js';
 import { said } from '../src/modules/conversation/live.js';
 import { BUILTIN } from './builtin.js';
@@ -772,5 +772,37 @@ describe('task messages reach their recipient', () => {
     await waitFor(c.ctx, c.agent.id, task.id, input);
     await wakeAll(c.ctx, (await comment(c.ctx, { agentId: c.head.id }, task.id, 'Submit the work now.')).wakes);
     await expect(waitFor(c.ctx, c.agent.id, task.id, input)).rejects.toMatchObject({ reason: 'task_invalid' });
+  });
+});
+
+describe('when a database write broke off and may be retried idempotently', () => {
+  const BRUNO = '3e101124-2c20-4550-ae9a-2ecf1fe5b834';
+
+  it('recognizes unconfirmed commits, lost leases, transient Postgres codes and database socket breaks', () => {
+    const dbReset = Object.assign(new Error('socket reset'), { code: 'ECONNRESET' });
+    try {
+      noteDatabaseFailure(dbReset);
+    } catch {
+      /* noteDatabaseFailure marks and rethrows. */
+    }
+    for (const err of [
+      new NotConfirmed(new Error('warning')),
+      Object.assign(new Error('no lease'), { code: 'HHF01' }),
+      Object.assign(new Error('timeout'), { code: '25P04' }),
+      Object.assign(new Error('conflict'), { code: '40001' }),
+      Object.assign(new Error('connect'), { cause: Object.assign(new Error('down'), { code: '08006' }) }),
+      dbReset,
+    ]) {
+      expect(brokeOff(err)).toBe(true);
+    }
+    expect(brokeOff(Object.assign(new Error('outside socket'), { code: 'ECONNRESET' }))).toBe(false);
+    expect(brokeOff(new ApiError(409, 'conflict', 'Paused.', 'task_paused'))).toBe(false);
+  });
+
+  it('gives the same key to the same turn, recipient, normalized task and words', () => {
+    const first = messageKey('turn-1', BRUNO, '#12', 'Ship it.');
+    expect(messageKey('turn-1', BRUNO, 12, 'Ship it.')).toBe(first);
+    expect(messageKey('turn-1', BRUNO, undefined, 'Ship it.')).not.toBe(first);
+    expect(messageKey('turn-2', BRUNO, 12, 'Ship it.')).not.toBe(first);
   });
 });
