@@ -272,6 +272,14 @@ describe("the owner's choice of a machine's disk budget (#2374)", () => {
     expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
   });
 
+  it("never keeps more than half the computer's disk free for the reserve the owner set, so no word holds every installation for good", async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 300 * GB }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.setBudget({ hostReserveBytes: 9_007_199_254_740_991 });
+    expect(disk.report()?.machine).toMatchObject({ hostReserveBytes: 250 * GB, admission: { turn: { status: 'allowed' }, heavy: { status: 'allowed' } } });
+  });
+
   it('says since when new turns wait, the same while they do', async () => {
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 10 * GB }));

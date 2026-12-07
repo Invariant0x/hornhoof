@@ -1,10 +1,13 @@
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
 import { configureCheckCommands, serveCheckCommand, type CheckCommandGuard } from '../src/check-command-runner.js';
 import { setCheckClient } from '../src/check-queue.js';
-import type { AgentCommandVerdict } from '../src/command-guard.js';
+import { classifyAgentCommand, type AgentCommandVerdict } from '../src/command-guard.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 
 /* What an agent's own check weighs on the machine's disk budget (#2374): a spent budget holds back every check but one of
@@ -74,4 +77,37 @@ it('holds back what waits in the shell unless it names its test files', async ()
   await eventually(() => named.frames.some(frame => frame.type === 'slot'));
   stop.abort();
   expect(await served).toBe(true);
+});
+
+/* The real guard on a synthetic workspace: a test file named beside an install, a build, a program it cannot read or a
+   download makes the whole command heavy, so it waits for the budget like the heavy step alone would. */
+it.each([
+  ['an install', 'vitest run test/a.test.ts && npm ci'],
+  ['a build', 'vitest run test/a.test.ts; vite build'],
+  ['a program the guard cannot read', 'vitest run test/a.test.ts | ./tools/program'],
+  ['a download of a test runner', 'vitest run test/a.test.ts && npx vitest@1 run test/a.test.ts'],
+])('holds back named test files sent with %s while the budget is spent', async (_what, script) => {
+  const root = mkdtempSync(join(tmpdir(), 'hh-weight-'));
+  try {
+    for (const [path, text] of [['package.json', '{}'], ['test/a.test.ts', ''], ['node_modules/.bin/vitest', '#!/bin/sh\n'], ['tools/program', '#!/usr/bin/env python3\n']]) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    configureCheckCommands({ uid: 20000, gid: 20000 }, (_key, input) => classifyAgentCommand({ ...input, workspaceRoot: root }));
+    spentBudget();
+    /* The first answer the check gets, a slot or a refusal; a slot is given up again at once. */
+    const answer = async (line: string) => {
+      const s = shell(), stop = new AbortController();
+      const ask = Buffer.from(JSON.stringify({ command: ['bash', '-c', line], cwd: root, env: {}, wait: true, group: GROUP }));
+      const served = serveCheckCommand(KEY, ask, stop.signal, s.res);
+      await eventually(() => s.frames.some(frame => frame.type === 'slot' || frame.type === 'error'));
+      stop.abort();
+      await served;
+      return s.frames.find(frame => frame.type === 'slot' || frame.type === 'error');
+    };
+    expect(await answer(script)).toEqual({ type: 'error', message: SPENT });
+    expect((await answer('vitest run test/a.test.ts'))?.type, 'named test files alone stay light').toBe('slot');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

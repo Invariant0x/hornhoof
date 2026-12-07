@@ -51,9 +51,16 @@ export function diskReason(report: DiskReport | null): string | null {
   return `This machine is short of disk space: ${gbFree(report.free)} free, and it needs ${gbNeed(diskRequired(report))} for checks and builds. It takes none until it has room again; turns go on.`;
 }
 
+/* The reserve the computer's own disk keeps: the owner's, never more than half the disk, so no word in the shared book holds
+   every installation on the computer back for good (#2374); else a twentieth of the disk, at least 15 GB. */
+function reserveOf(book: PassBook, host: DiskMeasure): number {
+  if (book.hostReserveBytes === null) return host.totalBytes ? hostReserve(host.totalBytes) : HOST_RESERVE_MIN_BYTES;
+  return host.totalBytes ? Math.min(book.hostReserveBytes, Math.floor(host.totalBytes / 2)) : book.hostReserveBytes;
+}
+
 /* What each weight of work may start, from the machine's book, both measured areas and the threshold of Docker's disk. */
 function decide(book: PassBook, host: DiskMeasure, dockerVm: DiskMeasure, vmThresholdBytes: number, now: Date): { admission: Admissions; hostReserveBytes: number } {
-  const hostReserveBytes = book.hostReserveBytes ?? (host.totalBytes ? hostReserve(host.totalBytes) : HOST_RESERVE_MIN_BYTES);
+  const hostReserveBytes = reserveOf(book, host);
   const admit = (weight: DiskWeight): Admission =>
     admitWrite({ budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host, dockerVm, hostReserveBytes, vmThresholdBytes, request: { bytes: 0, weight }, held: book.held[weight], now });
   return { admission: Object.fromEntries(WEIGHTS.map(weight => [weight, admit(weight)])) as Admissions, hostReserveBytes };

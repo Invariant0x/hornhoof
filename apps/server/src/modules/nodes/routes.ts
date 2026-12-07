@@ -83,11 +83,19 @@ const buildLine = (image: string, build: LeaderBuild): string => `build ${build.
 
 const IdParams = z.object({ id: z.uuid() });
 
-/* A machine's disk is its owner's to decide, or the CEO's, by themselves or through the orchestrator: not another who sees
-   the whole company, and never through a head (#2374). A machine of another company does not exist for the person. */
+/* A machine's disk is looked at again at the word of its owner or the CEO, by themselves or through the orchestrator: not
+   another who sees the whole company, and never through a head (#2374). A machine of another company does not exist for
+   the person. */
 function assertDecidesDisk(me: { id: string; companyId: string; isOwner: boolean; viaHead?: true }, machine: { companyId: string; personId: string }): void {
   if (machine.companyId !== me.companyId) throw new ApiError(404, 'not_found', 'This machine does not exist.', 'machine_unknown');
   if (me.viaHead || (machine.personId !== me.id && !me.isOwner)) throw new ApiError(403, 'forbidden', "Only the machine's owner or the CEO does this, by themselves or through the orchestrator.", 'not_owner');
+}
+
+/* The budget and the reserve are kept once for the whole computer, for every company whose nodes run on it: only the one who
+   joined the computer sets them, by themselves or through the orchestrator, and not the CEO of a computer that is not theirs
+   (#2374). */
+function assertSetsBudget(me: { id: string; viaHead?: true }, machine: { personId: string }): void {
+  if (me.viaHead || machine.personId !== me.id) throw new ApiError(403, 'forbidden', "Only the one who joined this computer sets its disk budget and reserve, by themselves or through the orchestrator.", 'not_owner');
 }
 
 /* The budget of Hornhoof's share of a machine's disk, 10 or 20 GB, and the reserve its computer's own disk keeps (#2374). A
@@ -516,16 +524,21 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   /* The nodes on a machine of the person's company that are on the line now, its computer's built-in node with them where
      the server runs on it: each keeps the machine's disk book, so any of them carries the owner's word (#2374). */
-  async function diskNodes(me: Awaited<ReturnType<typeof requirePerson>>, id: string): Promise<NodeIdentity[]> {
-    assertDecidesDisk(me, await ownMachine(me, id));
+  async function diskNodes(me: Awaited<ReturnType<typeof requirePerson>>, id: string, budget: boolean): Promise<NodeIdentity[]> {
+    const machine = await ownMachine(me, id);
+    assertDecidesDisk(me, machine);
+    if (budget) assertSetsBudget(me, machine);
     const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === id).map(n => nodeIdentity(n.id));
     const server = await builtinMachine(db, config.hostId, me.companyId, config.machineId);
+    /* The server's own computer keeps the book of its built-in node, which runs every company of the server: no company's
+       word sets its budget, through the built-in node or a plan node beside it on the same disk. */
+    if (budget && server?.id === id) throw new ApiError(403, 'forbidden', "The server's own computer runs every company of the server, so no company sets its disk budget or reserve.", 'not_owner');
     const own = server?.id === id ? [ownBuiltin(config)] : [];
     return [...served, ...own].filter(node => hub.isOnline(node));
   }
   /* Tells the machine's nodes on the line, and answers 202, or 409 while none of them is. */
   const tellDisk = async (me: Awaited<ReturnType<typeof requirePerson>>, id: string, reply: FastifyReply, message: ServerMessage) => {
-    const told = (await diskNodes(me, id)).filter(node => hub.send(node, message));
+    const told = (await diskNodes(me, id, message.type === 'disk.budget')).filter(node => hub.send(node, message));
     if (!told.length) throw new ApiError(409, 'conflict', 'No node of this machine is on the line now, so its disk cannot be changed or measured. Try again once it is.', 'machine_offline');
     return reply.code(202).send({ told: told.length });
   };

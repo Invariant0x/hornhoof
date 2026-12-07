@@ -1,6 +1,7 @@
 import type { DiskReport } from '@hornhoof/protocol';
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { agents, companies, departments, jobs, subscriptions, tasks } from '../src/db/schema.js';
@@ -30,8 +31,8 @@ const load = (disk?: DiskReport) => ({ type: 'load' as const, cpus: 8, load: 1, 
 type Card = { id: string; hostname: string | null; owner: { id: string; name: string } | null; since: string; disk: DiskReport; names: Record<string, string> };
 
 /* Bob's machine worker-1, joined with his own plan and connected, and Carol, who sees one department only. */
-async function bobsMachine() {
-  const { app, db } = await testApp({ NODE_PING_MS });
+async function bobsMachine(env: Record<string, string> = {}) {
+  const { app, db } = await testApp({ NODE_PING_MS, ...env });
   onTestFinished(() => app.close());
   const url = await listen(app);
   const ceo = await setUpCompany(app);
@@ -346,18 +347,21 @@ describe("a machine whose computer's own disk holds new turns back (#2374)", () 
 });
 
 describe("the owner's word on a machine's disk (#2374)", () => {
-  it('sets the budget and the reserve through a node of the machine, from its owner or the CEO, and from nobody else', async () => {
+  it("sets the budget and the reserve through a node of the machine, from the computer's owner alone: every company on it shares them", async () => {
     const { app, ceo, bob, carol, node, machine } = await bobsMachine();
     const set = (token: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(token) });
     const told = nextOf(node, 'disk.budget');
-    expect((await set(ceo, { limitBytes: 20 * GB, hostReserveBytes: 30 * GB })).statusCode).toBe(202);
+    expect((await set(bob, { limitBytes: 20 * GB, hostReserveBytes: 30 * GB })).statusCode).toBe(202);
     expect(await told).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
+    const refused = await set(ceo, { hostReserveBytes: 900 * GB });
+    expect(refused.statusCode, "the CEO of a computer that is not the CEO's").toBe(403);
+    expect(refused.json().error).toMatchObject({ reason: 'not_owner', message: expect.stringContaining('Only the one who joined this computer') });
     expect((await set(carol, { limitBytes: 10 * GB })).statusCode).toBe(403);
     expect((await set(bob, { limitBytes: 15 * GB })).statusCode).toBe(400);
     expect((await set(bob, { limitBytes: 10 * GB, hostReserveBytes: 5 * GB })).statusCode).toBe(400);
   });
 
-  it("takes the word of the machine's owner or the CEO alone: not of another who sees the whole company, nor of a head for the owner", async () => {
+  it("measures at the word of the machine's owner or the CEO, and takes the budget of its owner alone: not of another who sees the whole company, nor of a head for the owner", async () => {
     const { app, db, ceo, bob, machine, bobId } = await bobsMachine();
     const dana = await invitePerson(app, ceo, { name: 'Dana', email: 'dana@example.com', access: { whole: true } });
     const [acme] = await db.select().from(companies);
@@ -370,8 +374,20 @@ describe("the owner's word on a machine's disk (#2374)", () => {
       expect((await app.inject({ ...call, ...as(dana) })).statusCode, `${call.method} from one who sees the whole company`).toBe(403);
       expect((await app.inject({ ...call, headers: orchestratorHeaders(bobId, head!.id) })).statusCode, `${call.method} from a head for the owner`).toBe(403);
       expect((await app.inject({ ...call, ...as(bob) })).statusCode, `${call.method} from the owner`).toBe(202);
-      expect((await app.inject({ ...call, ...as(ceo) })).statusCode, `${call.method} from the CEO`).toBe(202);
+      expect((await app.inject({ ...call, ...as(ceo) })).statusCode, `${call.method} from the CEO`).toBe(call === budget ? 403 : 202);
     }
+  });
+
+  it("keeps the budget of the server's own computer, whose built-in node runs every company of the server, even from its owner", async () => {
+    const own = createHash('sha256').update('hornhoof-host:linux-0001-abcd').digest('hex');
+    const { app, bob, node, machine } = await bobsMachine({ HORNHOOF_HOST_ID: own });
+    const refused = await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload: { hostReserveBytes: 900 * GB }, ...as(bob) });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error).toMatchObject({ reason: 'not_owner', message: expect.stringContaining("The server's own computer") });
+    expect((await app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-measure`, ...as(bob) })).statusCode, 'a look at the disk still goes').toBe(202);
+    const heard: string[] = [];
+    for (let message = await node.next(); message.type !== 'disk.measure'; message = await node.next()) heard.push(message.type);
+    expect(heard, 'no node of the server computer heard a budget').not.toContain('disk.budget');
   });
 
   it('changes only what the owner names: a missing field stays as it is, null puts it back to the default', async () => {
