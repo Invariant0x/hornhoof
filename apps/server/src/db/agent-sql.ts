@@ -136,30 +136,51 @@ ${readVisible(READER_SECRET, name)}
   CREATE POLICY "${name}_agents" ON agents FOR SELECT TO "${name}" USING (kind <> 'assistant');`,
 );
 
-/* Where the app is fenced, the orchestrator signs in as a login of its own. It holds every right of the app's role, which it
-   inherits, but writing net_local (NET_LOCAL_GUARD), and may never become that role (SET FALSE): it is no superuser, so the
-   fence holds its writes whatever its text sets for itself. Made again at each start: no attribute, setting or membership
-   of it stays but these. */
-const orchestratorGrantsFor = (name: string) => `DO $grants$
-DECLARE m record;
+/* Where the app is fenced, the orchestrator signs in as a plain login of its own: no superuser, a member of no role and the
+   owner of nothing. An owner's right, even one inherited from Hornhoof's role, would let its text take a guard or a trigger
+   of the fence off, or put a body of its own in a function of the fence, which runs as Hornhoof's role, a superuser. So its
+   rights are given to it one by one: it reads every table, its rows in full past any policy, and adds, changes and removes
+   the rows of public and net, which the fence holds to the lease; it reads net_local and the migrations; and of the fence's
+   functions it calls only the lease's own check, which runs before its commit. It makes, changes, drops and empties
+   nothing: an emptied table writes no journal row, and the copies get no change of shape. Made again at each start from
+   none, so tables later updates added are covered, and nothing an earlier build left it stays: its memberships go, what it
+   owns goes to Hornhoof's role, and every right it held. */
+export const orchestratorGrantsFor = (name: string) => `DO $grants$
+DECLARE
+  m record;
+  s text;
+  f regprocedure;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${name}') THEN CREATE ROLE "${name}" NOLOGIN; END IF;
-  ALTER ROLE "${name}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT;
+  ALTER ROLE "${name}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS NOINHERIT;
   ALTER ROLE "${name}" RESET ALL;
   FOR m IN SELECT g.rolname AS granted, b.rolname AS grantor FROM pg_auth_members a
     JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles b ON b.oid = a.grantor WHERE a.member = '${name}'::regrole LOOP
     EXECUTE format('REVOKE %I FROM %I GRANTED BY %I', m.granted, '${name}', m.grantor);
   END LOOP;
-  EXECUTE format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', session_user, '${name}');
+  EXECUTE format('REASSIGN OWNED BY %I TO %I', '${name}', session_user);
+  EXECUTE format('DROP OWNED BY %I', '${name}');
+  FOR s IN SELECT nspname FROM pg_namespace WHERE nspname IN ('public', 'net', 'net_local', 'drizzle') LOOP
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', s, '${name}');
+    IF s IN ('public', 'net') THEN
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I', s, '${name}');
+      EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO %I', s, '${name}');
+    ELSE
+      EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO %I', s, '${name}');
+    END IF;
+  END LOOP;
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'net' AND p.proname = 'assert_lease' LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', f, '${name}');
+  END LOOP;
 END $grants$`;
 
 /* net.assert_lease decides from the rows of net_local alone, so one row of the lease written by hand would take any write
    past the fence. Each table of net_local refuses a change from a session whose own login, session_user, which SET ROLE
-   does not move, is neither the table's owner nor a superuser, as the orchestrator's, which holds the owner's rights only
-   by inheriting them. The keeper and the app sign in as Hornhoof itself and write as before, and the orchestrator still
-   reads them. TRUNCATE fires no trigger of INSERT, UPDATE or DELETE, so it has one of its own. The function is made again at
-   each start and given to Hornhoof's role; a trigger is made only where it is not there as made, so a start takes no lock on
-   the lease the keeper renews. tgtype 30 is BEFORE, each statement, INSERT, DELETE and UPDATE; 34 is BEFORE, each statement,
+   does not move, is neither the table's owner nor a superuser, as the orchestrator's: a second wall behind the rights it
+   is given, which write none of net_local. The keeper and the app sign in as Hornhoof itself and write as before, and the
+   orchestrator still reads them. Emptying a table fires no trigger of INSERT, UPDATE or DELETE, so it has one of its own.
+   The function is made again at each start and given to Hornhoof's role; a trigger is made only where it is not there as
+   made, so a start takes no lock on the lease the keeper renews. tgtype 30 is BEFORE, each statement, INSERT, DELETE and UPDATE; 34 is BEFORE, each statement,
    TRUNCATE. */
 export const NET_LOCAL_GUARD = `DO $guard$
 DECLARE
