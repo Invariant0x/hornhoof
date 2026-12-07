@@ -17,7 +17,7 @@ import { Beats, type Beat } from './beats.js';
 import { CopyMaker, NEXT_DB, type CopyMakerOptions, type CopyReport } from './copy.js';
 import { KEEPER_PORTS } from './doors.js';
 import type { FollowConfig } from './follow-config.js';
-import { Leaving, type LeavingOptions } from './leave.js';
+import { Leaving, type LeaderSchema, type LeavingOptions } from './leave.js';
 import { LedSaver, type LedSaverOptions } from './led.js';
 import type { Clocks } from './lease.js';
 import type { Sql } from './lease-store.js';
@@ -104,6 +104,9 @@ export type FollowKeeperOptions = {
 /* Whether the copy keeps the machine's disk busy by itself: it is poured in, made or made again, or not begun yet, as
    the leader says of a copy that said nothing; or what a database of this machine that led held is saved. */
 export const copyBusy = (copy: CopyReport | null): boolean => copy === null || copy.state === 'making' || copy.state === 'remaking' || copy.state === 'saving';
+
+/* The leader's count of migrations with no build confirmed with it. */
+const countOnly = (migrations: number | null | undefined): LeaderSchema | null => (typeof migrations === 'number' ? { migrations, digest: null } : null);
 
 /* The keeper of a machine that keeps a copy of the company's data and does not lead. It is a worker's keeper with a
    database: it reaches the leader as a worker does and serves the company on its own address, and besides that it
@@ -220,6 +223,7 @@ export class FollowKeeper {
       controlDir: config.controlDir,
       dir: config.dir,
       halt: () => this.maker.halt(),
+      kept: () => this.maker.keptDatabases(),
       put: (id, file, length) => this.put(id, file, length),
       server: () => this.linkOrigin(),
       log,
@@ -527,6 +531,8 @@ export class FollowKeeper {
        the leader's to read, and nobody else's. */
     const owed = this.view?.copy?.upload ?? null;
     if (owed) {
+      /* An old database the leader said stays is not wiped with the rest, whatever name it goes by yet. */
+      this.maker.heardKeep(this.view!.copy!);
       this.giveWord('off', 'leaving');
       this.leave(owed);
       return;
@@ -546,13 +552,19 @@ export class FollowKeeper {
     await this.keepReplica();
   }
 
+  /* The schema the leader in reach confirmed: the count of its migrations and the build they are of. Without that, only
+     the count its view says, which the updater packs nothing at. */
+  private leaderSchema(): LeaderSchema | null {
+    return this.worker.leaderSchema() ?? countOnly(this.view?.copy?.migrations);
+  }
+
   /* One step of giving up the data at a time, beside the looks: what the machine held may take an hour to reach the
      leader over the relay, and meanwhile the keeper goes on giving its app its word. A step that fails is said once an
      outage, and the next look takes another. */
   private leave(owed: 'waiting' | 'received' | 'wipe'): void {
     if (this.leavingNow) return;
     this.leavingNow = this.leaving
-      .step(owed, this.view?.copy?.uploadWhy)
+      .step(owed, this.view?.copy?.uploadWhy, this.leaderSchema())
       .then(
         () => void (this.leavingFails = false),
         (err: unknown) => {

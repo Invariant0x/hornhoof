@@ -6,7 +6,7 @@ import type { RepoAddress } from '../testruns/refs.js';
 import { checkingIdentity, heldCheckingIdentity } from './echelons-assign.js';
 import { currentCandidate, producedCandidate } from './echelons-candidates.js';
 import type { Submission, submissionOperation } from './echelons-operations.js';
-import { sameChecker, type CheckerIdentity } from './echelons-policy.js';
+import type { CheckerIdentity } from './echelons-policy.js';
 import { changeRoute, skippedAuthorReview, type Route } from './route-records.js';
 import { reviewReplacement } from './echelons-handoff.js';
 import { move } from './transitions.js';
@@ -106,6 +106,78 @@ function unreleasedBase(at: Repository, base: string, heads: Heads) {
   return refuse(409, 'task_invalid', `Neither ${at.repo.branch} at ${heads.main}${turn} holds the base ${base}, or that could not be read. Review, Security and Tests see only the change after the base, so the commits between ${lines} and ${base} would join the turn with this candidate unchecked. Name as review.baseCommit the commit of ${lines} the branch starts from: commits of the branch's own under it are part of the change.`);
 }
 
+type ComparedNode = { sha: string; parents: string[] };
+
+const noMergedLine = () => refuse(409, 'task_changed', 'A repair must keep the assigned branch and original candidate base, or merge a newer main or turn commit into the candidate.');
+
+function validRepairCommit(
+  commit: ComparedNode,
+  ownAdded: ReadonlySet<string>,
+  overSet: ReadonlySet<string>,
+  newBase: string,
+  line: string,
+): boolean {
+  const [first, second] = commit.parents;
+  if (!first || commit.parents.length > 2 || !ownAdded.has(first)) {
+    throw refuse(409, 'task_invalid', `The repair includes unreviewed commit ${commit.sha} outside the candidate and ${line}.`);
+  }
+  if (!second) return false;
+  if (overSet.has(second)) {
+    throw refuse(409, 'task_invalid', `The repair merges unreviewed commit ${second} that ${newBase} on ${line} does not hold.`);
+  }
+  return true;
+}
+
+function verifyMergedRepairChain(
+  priorCommit: string,
+  afterPrior: ComparedNode[] | undefined,
+  overNewBase: ComparedNode[] | undefined,
+  newBase: string,
+  line: string,
+): void {
+  if (!afterPrior?.length || !overNewBase) throw noMergedLine();
+  const overSet = new Set(overNewBase.map(commit => commit.sha));
+  const ownAdded = new Set<string>([priorCommit]);
+  let mergedLine = false;
+  for (const commit of afterPrior.filter(node => overSet.has(node.sha))) {
+    if (validRepairCommit(commit, ownAdded, overSet, newBase, line)) mergedLine = true;
+    ownAdded.add(commit.sha);
+  }
+  if (!mergedLine) throw noMergedLine();
+}
+
+async function readLineage(at: Repository, base: string, head: string) {
+  try {
+    const compared = await at.readCompare(at.repo, { base, head }, 10_000);
+    return heldLineage(compared, base, head);
+  } catch {
+    return null;
+  }
+}
+
+/* A repair that merged a newer main or open-turn commit advances its base to that commit once the line holds it, it holds
+   the prior base, and every added commit outside the new base extends the prior candidate with only merges from that base. */
+export async function requireAdvancedRepairBase(
+  ctx: Reader,
+  task: Task,
+  parent: EchelonCandidate,
+  candidate: EchelonCandidate,
+  afterPrior: ComparedNode[] | undefined,
+): Promise<Record<string, unknown>> {
+  if (candidate.baseCommit === parent.commit) throw noMergedLine();
+  const at = await repository(ctx, task);
+  const line = await lineHolding(at, candidate.baseCommit);
+  if (!('branch' in line)) throw unreleasedBase(at, candidate.baseCommit, line);
+  if (!(await holds(at, parent.baseCommit, candidate.baseCommit))) {
+    throw refuse(409, 'task_changed', `${candidate.baseCommit} does not hold the original candidate base ${parent.baseCommit}.`);
+  }
+  const overLineage = await readLineage(at, candidate.baseCommit, candidate.commit);
+  if (!overLineage) throw refuse(409, 'task_changed', `The change from ${candidate.baseCommit} to ${candidate.commit} could not be verified.`);
+  verifyMergedRepairChain(parent.commit, afterPrior, overLineage.commits, candidate.baseCommit, line.branch);
+  const moved = { from: parent.baseCommit, to: candidate.baseCommit };
+  return line.turn ? { tookTurn: { branch: line.branch, ...moved } } : { tookMain: moved };
+}
+
 /* A candidate starts from a line its department releases: the head of the main line or of the open turn of the task's
    department, or a commit one of them holds. Its checks see only what comes after the base. */
 export async function requireBaseOnLine(ctx: Reader, task: Task, base: string): Promise<void> {
@@ -165,8 +237,8 @@ export async function keepCandidateAtTests(
     kind: 'submitted', actor: { agentId }, text: input.summary,
     data: { evidence: input.evidence, candidate, ...detail, ...(operation ? { operation } : {}), routeRevision: route.revision, review },
   }, async tx => {
-    if (!sameChecker(await heldCheckingIdentity(tx, task, route, parent), identity)) throw refuse(409, 'task_changed', 'The checking assignment changed. Ask the head to assign it again.');
-    await changeRoute(tx, route, reviewAgain?.state ?? { ...route.state, candidateId: candidate.id });
+    await heldCheckingIdentity(tx, task, route, parent, identity);
+    await changeRoute(tx, route, reviewAgain?.state ?? { ...route.state, candidateId: candidate.id, assignment: identity });
   }, reviewAgain?.wakes);
   return { task: row, wakes: reviewAgain?.wakes ?? [] };
 }

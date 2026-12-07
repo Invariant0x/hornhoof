@@ -1,12 +1,22 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { nextSubscriptionResetAt, subscriptionFullness, subscriptionShare } from '@hornhoof/protocol/world';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LANGUAGES, type ShippedLanguage } from '../src/i18n';
 import { DICTIONARIES } from '../src/i18n/dictionaries';
 import { BUILTIN_SKINS, type BuiltinSkinId } from '../src/skins/registry';
 import type { Limits, RunningAgent, SubView } from '../src/types';
+import { createHornhoofLiveFixture } from '../src/world/live-sync';
 import { SUB } from './agent-window-api';
-import { serveApi } from './api';
+import { ME, serveApi } from './api';
+
+const SHOTS_DIR = process.env.HH_LIMIT_2351_SHOTS;
+function saveShot(srcPath: string, name: string) {
+  if (!SHOTS_DIR) return;
+  mkdirSync(SHOTS_DIR, { recursive: true });
+  copyFileSync(srcPath, join(SHOTS_DIR, name));
+}
 
 /* The card of a plan that keeps its limits by model group (#1589): Antigravity's Claude and GPT models used their week while
    its Gemini models have most of theirs, so the head of the card shows each window of each group under the group's name
@@ -266,18 +276,30 @@ const painted = (page: Page, tokens: string[]) => page.evaluate(tokens => tokens
 
 const FULL_WEEK = ['Claude and GPT models: 100%', 'Claude and GPT models: 100%'] as const;
 
-for (const look of LOOKS.filter(look => look.lang === 'en' && !look.dir)) {
-  test(`draws a limit at its end one way in the list, on the card and on its machine, in ${lookName(look)}`, async ({ page }) => {
+for (const look of LOOKS.filter(look => !look.dir)) {
+  test(`draws a limit at its end one way in the list, on the card and on its machine, in ${lookName(look)}`, async ({ page }, info) => {
     const t = DICTIONARIES[look.lang];
-    const { weekCell, errors } = await opened(page, look, waiting(1), FULL_WEEK);
+    const { row, weekCell, errors } = await opened(page, look, waiting(1), FULL_WEEK);
     const [ink, pink, pinkInk] = await painted(page, ['--ink', '--pink', '--pink-ink']);
+    const words = weekCell.locator('.limit-held');
+    expect(await row.locator('.limit-held').count()).toBe(1);
     await expect(weekCell.locator('.bar.max i')).toHaveCSS('background-color', pink!);
+    await expect(words).toHaveCSS('color', pinkInk!);
+    await expect(words.locator('bdi')).toHaveCSS('color', pinkInk!);
+    expect(await whole(row, 'td')).toEqual([]);
+    if (SHOTS_DIR) {
+      const rowFile = `row-100-${look.skin}-${look.lang}-${look.width}.png`;
+      await shoot(page, row, info.outputPath(rowFile));
+      saveShot(info.outputPath(rowFile), rowFile);
+    }
+    const said = (await words.textContent())!;
     /* The head of the card: the list's pink bar, the share in the ink of words, that it is reached in pink ink. */
     const card = await openCard(page, look, 3);
     const spent = card.locator('.pl-limit.full');
     await expect(spent.locator('.bar.max i')).toHaveCSS('background-color', pink!);
     await expect(spent.locator('.pl-value')).toHaveCSS('color', ink!);
     await expect(spent.locator('.pl-reset')).toHaveCSS('color', pinkInk!);
+    expect((await spent.locator('.pl-reset').textContent())!.toLowerCase()).toBe(said.toLowerCase());
     await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.machines, exact: true }).click();
     await page.getByRole('button', { name: t.tables.openCard(MACHINE.hostname), exact: true }).click();
     const machine = page.getByRole('article', { name: MACHINE.hostname });
@@ -285,6 +307,120 @@ for (const look of LOOKS.filter(look => look.lang === 'en' && !look.dir)) {
     await expect(machine.locator('.pl-line > span')).toHaveCSS('color', pinkInk!);
     expect(errors).toEqual([]);
   });
+}
+
+/* The waiting plan refused on its week after an earlier fuller five-hour window already started over (#2351). */
+const expiredFullest = (now: number): SubView => {
+  const plan = waiting(0.4)(now);
+  const [gemini, others] = plan.limits!.groups!;
+  const windows = [
+    { name: 'five_hour', utilization: 0.85, resetsAt: new Date(now - 60_000).toISOString() },
+    others!.windows[1]!,
+  ];
+  return {
+    ...plan,
+    limitsUpdatedAt: new Date(now - 120_000).toISOString(),
+    limits: { ...plan.limits!, windows, groups: [gemini!, { ...others!, windows }] },
+  };
+};
+
+async function openMapSupply(page: Page, lang: ShippedLanguage, width: number, makePlan: (now: number) => SubView) {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
+  await page.setViewportSize({ width, height: 900 });
+  await page.addInitScript(chosenLang => {
+    localStorage.setItem('hh-lang', chosenLang);
+    localStorage.setItem('hh-theme', 'egypt');
+  }, lang);
+  await page.clock.setFixedTime(NOW);
+  const raw = makePlan(NOW);
+  const sub = { ...raw, limitsUpdatedAt: raw.limitsUpdatedAt ?? null };
+  const full = subscriptionFullness(sub, NOW);
+  const baseWorld = createHornhoofLiveFixture();
+  const worldState = {
+    ...baseWorld,
+    subscriptions: baseWorld.subscriptions.map((entry, idx) =>
+      idx === 0
+        ? {
+            ...entry,
+            label: sub.label,
+            provider: sub.provider,
+            kind: sub.kind,
+            status: sub.status,
+            fullness: full.fullness,
+            exhausted: full.exhausted,
+            active: full.active,
+            resetsAt: nextSubscriptionResetAt(sub, NOW),
+            share: subscriptionShare(sub, NOW),
+          }
+        : entry,
+    ),
+  };
+  await serveApi(page);
+  await page.route('**/api/me', route => route.fulfill({ json: { ...ME, company: { ...ME.company, theme: 'egypt' } } }));
+  await page.route('**/api/world/state', route => route.fulfill({ json: worldState }));
+  await page.goto('/');
+  await expect(page.locator('[data-world-canvas="egypt"]')).toBeVisible();
+  await page.waitForFunction(() => {
+    const h = (window as unknown as { __WORLD_PRODUCT__?: { getBuildings: () => unknown[] } }).__WORLD_PRODUCT__;
+    return Boolean(h && h.getBuildings().length > 0);
+  });
+  await page.evaluate(() => {
+    const h = (window as unknown as { __WORLD_PRODUCT__: { flushVisibleBakes: () => void; selectBuildingByKind: (kind: string, index?: number) => unknown } }).__WORLD_PRODUCT__;
+    h.flushVisibleBakes();
+    h.selectBuildingByKind('supply', 0);
+  });
+  const card = page.getByTestId('world-side-card');
+  await expect(card).toHaveAttribute('data-card-kind', 'subscription');
+  await page.evaluate(async () => { await document.fonts.ready; });
+  return { card, errors };
+}
+
+for (const lang of LANGUAGES.map(l => l.id)) {
+  for (const width of [375, 1440] as const) {
+    test(`shows 100% refusal words in pink ink and drives the map card bar from the refusal window in ${lang}, ${width}px (#2351)`, async ({ page }, info) => {
+      const t = DICTIONARIES[lang];
+      const [reached] = t.subs.limitReached('x').split('x');
+
+      const fullRun = await openMapSupply(page, lang, width, waiting(1));
+      const [pink, pinkInk] = await painted(page, ['--pink', '--pink-ink']);
+      await expect(page.getByTestId('world-sub-remaining')).toContainText('100%');
+      await expect(page.getByTestId('world-sub-bar')).toHaveClass(/max/);
+      await expect(page.getByTestId('world-sub-bar').locator('i')).toHaveAttribute('style', 'width: 100%;');
+      await expect(page.getByTestId('world-sub-bar').locator('i')).toHaveCSS('background-color', pink!);
+      const fullHeld = fullRun.card.locator('p.limit-held');
+      expect(await fullHeld.count()).toBe(1);
+      await expect(fullHeld).toContainText(reached!.trim());
+      await expect(fullHeld).toHaveCSS('color', pinkInk!);
+      expect(await whole(fullRun.card, '.world-card-section')).toEqual([]);
+      if (SHOTS_DIR) {
+        const file100 = `map-card-100-egypt-${lang}-${width}.png`;
+        await shoot(page, fullRun.card, info.outputPath(file100));
+        saveShot(info.outputPath(file100), file100);
+      }
+      expect(fullRun.errors).toEqual([]);
+
+      const refRun = await openMapSupply(page, lang, width, expiredFullest);
+      await expect(page.getByTestId('world-sub-remaining')).toContainText('40%');
+      await expect(page.getByTestId('world-sub-remaining')).not.toContainText('85%');
+      await expect(page.getByTestId('world-sub-bar')).toHaveClass(/max/);
+      await expect(page.getByTestId('world-sub-bar').locator('i')).toHaveAttribute('style', 'width: 40%;');
+      await expect(page.getByTestId('world-sub-bar').locator('i')).toHaveCSS('background-color', pink!);
+      const refHeld = refRun.card.locator('p.limit-held');
+      await expect(refHeld).toContainText(reached!.trim());
+      await expect(refHeld).toHaveCSS('color', pinkInk!);
+      const resetDigits = (await page.getByTestId('world-sub-reset').textContent())!.match(/\d+/g);
+      expect((await refHeld.textContent())!.match(/\d+/g)).toEqual(resetDigits);
+      expect(await whole(refRun.card, '.world-card-section')).toEqual([]);
+      if (SHOTS_DIR) {
+        const fileRef = `map-card-refusal-window-egypt-${lang}-${width}.png`;
+        await shoot(page, refRun.card, info.outputPath(fileRef));
+        saveShot(info.outputPath(fileRef), fileRef);
+      }
+      expect(refRun.errors).toEqual([]);
+    });
+  }
 }
 
 /* The waiting plan refused with room in both of its windows (#2347). */
@@ -301,10 +437,10 @@ for (const look of LOOKS.filter(look => !look.dir)) {
     const { row, weekCell, errors } = await opened(page, look, roomy, ['Claude and GPT models: 40%', 'Claude and GPT models: 75%']);
     const [pink, pinkInk] = await painted(page, ['--pink', '--pink-ink']);
     const words = weekCell.locator('.limit-held');
+    expect(await row.locator('.limit-held').count()).toBe(1);
     await expect(weekCell.locator('.bar.max i')).toHaveCSS('background-color', pink!);
     await expect(words).toHaveCSS('color', pinkInk!);
     await expect(words.locator('bdi')).toHaveCSS('color', pinkInk!);
-    await expect(row.locator('.limit-held')).toHaveCount(1);
     expect(await whole(row, 'td')).toEqual([]);
     const said = (await words.textContent())!;
     const card = await openCard(page, look);
