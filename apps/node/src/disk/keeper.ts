@@ -45,7 +45,7 @@ export class DiskKeeper {
   constructor(private readonly options: Options) {}
 
   async pass(): Promise<DiskReport | null> {
-    const { cleaners, settings, now = () => new Date(), log = () => {} } = this.options;
+    const { cleaners, now = () => new Date(), log = () => {} } = this.options;
     const removals: Removal[] = [];
     for (const cleaner of cleaners) {
       try {
@@ -60,44 +60,29 @@ export class DiskKeeper {
     }
     const at = now();
     this.removed.add(removals, at);
+    return this.measureAt(at);
+  }
+
+  /* The node's parts and its disk measured again, nothing cleaned: no rm, no dedupe, du alone, last in line for the disk.
+     What a finished write of the node holds in the machine's book is measured so, out of the node's turn (#2393, F2). */
+  measure(): Promise<DiskReport | null> {
+    return this.measureAt((this.options.now ?? (() => new Date()))());
+  }
+
+  private async measureAt(at: Date): Promise<DiskReport | null> {
+    const { cleaners, settings, log = () => {} } = this.options;
     const disk = await this.options.disk();
     if (!disk) return (this.last = null);
     const docker = await this.dockerNow();
-    const parts: DiskReport['parts'] = { ...(docker?.parts ?? {}) };
-    for (const cleaner of cleaners) {
-      try {
-        parts[cleaner.part] = await cleaner.size();
-      } catch (err) {
-        log(`Could not measure ${cleaner.part}: ${why(err)}`);
-      }
-    }
+    const parts = await partsOf(cleaners, docker, log);
     const free = Math.min(disk.free, disk.total), threshold = diskThreshold(disk.total, settings);
     const low = this.lowState.after([{ free, threshold }], at);
     const cleaned = [...this.removed.list(at), ...(docker?.cleaned ?? [])]
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
       .slice(0, DISK_CLEANED_MAX);
-    const kept = cleaners
-      .flatMap(c => (c.kept?.() ?? []).flatMap(stay => {
-        const fit = fitted(stay);
-        return fit ? [{ part: c.part, ...fit }] : [];
-      }))
-      .sort((a, b) => b.bytes - a.bytes)
-      .slice(0, DISK_KEPT_MAX);
-    const copies = cleaners
-      .flatMap(c => (c.copies?.() ?? []).flatMap(copy => {
-        const fit = fittedCopy(copy);
-        return fit ? [fit] : [];
-      }))
-      .sort((a, b) => b.bytes - a.bytes)
-      .slice(0, DISK_COPIES_MAX);
+    const kept = keptOf(cleaners), copies = copiesOf(cleaners);
     const report: DiskReport = { total: disk.total, free, threshold, parts, low, cleaned, kept, ...(copies.length ? { copies } : {}) };
-    /* The server drops a report it cannot read whole, and with it low and what went: what stays goes first instead. */
-    if (!DiskReport.safeParse(report).success) {
-      log('The disk report could not carry what stays; it goes without it.');
-      delete report.kept;
-      delete report.copies;
-    }
-    this.last = report;
+    this.last = carried(report, log);
     return this.last;
   }
 
@@ -136,4 +121,48 @@ export class DiskKeeper {
   get low(): boolean {
     return Boolean(this.last?.low);
   }
+}
+
+/* What each part takes now, with Docker's parts as the updater read them; a part that cannot be measured is left out. */
+async function partsOf(cleaners: Cleaner[], docker: DockerDisk | null, log: (line: string) => void): Promise<DiskReport['parts']> {
+  const parts: DiskReport['parts'] = { ...(docker?.parts ?? {}) };
+  for (const cleaner of cleaners) {
+    try {
+      parts[cleaner.part] = await cleaner.size();
+    } catch (err) {
+      log(`Could not measure ${cleaner.part}: ${why(err)}`);
+    }
+  }
+  return parts;
+}
+
+/* What stays and why, the biggest first, as much as the report carries. */
+function keptOf(cleaners: Cleaner[]): NonNullable<DiskReport['kept']> {
+  return cleaners
+    .flatMap(c => (c.kept?.() ?? []).flatMap(stay => {
+      const fit = fitted(stay);
+      return fit ? [{ part: c.part, ...fit }] : [];
+    }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, DISK_KEPT_MAX);
+}
+
+/* The copies only this node holds, the biggest first, as many as the report carries. */
+function copiesOf(cleaners: Cleaner[]): ListedCopy[] {
+  return cleaners
+    .flatMap(c => (c.copies?.() ?? []).flatMap(copy => {
+      const fit = fittedCopy(copy);
+      return fit ? [fit] : [];
+    }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, DISK_COPIES_MAX);
+}
+
+/* The server drops a report it cannot read whole, and with it low and what went: what stays goes first instead. */
+function carried(report: DiskReport, log: (line: string) => void): DiskReport {
+  if (DiskReport.safeParse(report).success) return report;
+  log('The disk report could not carry what stays; it goes without it.');
+  delete report.kept;
+  delete report.copies;
+  return report;
 }

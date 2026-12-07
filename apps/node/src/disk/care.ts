@@ -181,6 +181,10 @@ class MachineBook {
   private readonly passWaitMs: number;
   private readonly clock: () => Date;
   private readonly log: (line: string) => void;
+  /* When the last walk or measure of this node's folders began: what of its writes ended before is in them (#2393, F2). */
+  private measuredFrom: Date | undefined;
+  /* When this node last measured its folders out of turn: no more than once an interval. */
+  private measuredOutOfTurn = -Infinity;
   private lookedAt = 0;
   /* The leases of the room heavy checks keep, renewed while they run. */
   private readonly renewing = new Set<NodeJS.Timeout>();
@@ -215,6 +219,25 @@ class MachineBook {
     await this.ledger.finishPass(this.node).catch(() => {});
   }
 
+  /* A walk or a measure of this node's folders begins now. */
+  measuring(): void {
+    this.measuredFrom = this.clock();
+  }
+
+  /* Whether this node measures its folders out of turn now (#2393, F2): a write of its own is over and holds its bytes in the
+     book until a measure, which comes no more than once an interval, so a check of another that waits for that room waits an
+     interval at most. Where the book cannot be read, nothing waits on it. */
+  async measureDue(): Promise<boolean> {
+    if (this.clock().getTime() - this.measuredOutOfTurn < this.everyMs * 0.9) return false;
+    return (await this.ledger.heldBy(this.node).catch(() => 0)) > 0;
+  }
+
+  /* The lease to measure this node's folders out of turn, once no walk of another runs. */
+  async claimMeasure(): Promise<void> {
+    while ((await this.ledger.claimMeasure(this.node, this.everyMs).catch(() => 'walk' as const)) === 'busy') await waitFor(this.passWaitMs);
+    this.measuredOutOfTurn = this.clock().getTime();
+  }
+
   /* The machine's disk as a whole after a pass: the node's own folders and Docker's build cache go into the book, which
      says what each weight may start; with no book to read, the node decides from its own share alone. Since when new
      turns wait for the disk is kept across passes while they do. */
@@ -230,7 +253,7 @@ class MachineBook {
       reserve = made.hostReserveBytes;
       return made.admission;
     };
-    const decided = await this.ledger.pass(this.node, usage, decideBy).catch((err: unknown) => {
+    const decided = await this.ledger.pass(this.node, { ...usage, measuredFrom: this.measuredFrom }, decideBy).catch((err: unknown) => {
       this.log(`The machine's disk book could not be read, so this node decides from its own share alone: ${errorText(err)}`);
       const book = ownShareBook(usage);
       return { book, admission: decideBy(book) };
@@ -375,6 +398,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
         if (fresh) saveTasks(fresh);
       }
       await cleaning.pass();
+      book.measuring();
       return await activeKeeper.pass();
     } finally {
       await book.finish();
@@ -457,11 +481,29 @@ export type DiskCare = ReturnType<typeof startDiskCare>;
 async function turnOf(force: boolean, keeper: DiskKeeper, book: MachineBook, walk: () => Promise<DiskReport | null>): Promise<DiskReport | null> {
   if (!force && keeper.report) {
     if ((await book.claim(false)) === 'walk') return walk();
-    const glanced = await keeper.glance();
-    if (glanced && !glanced.low) return glanced;
+    const between = await betweenWalks(keeper, book);
+    if (between && !between.low) return between;
   }
   await book.claim(true);
   return walk();
+}
+
+/* What this node finds of its disk while another walks: a measure of its own folders when a write of its own waits for one
+   (#2393, F2), else a glance. */
+async function betweenWalks(keeper: DiskKeeper, book: MachineBook): Promise<DiskReport | null> {
+  return (await book.measureDue()) ? measureOwn(keeper, book) : keeper.glance();
+}
+
+/* A measure of this node's folders out of turn, under the lease of a walk and without cleaning anything: du alone, last in
+   line for the disk. The node's place in the queue of walks stays as it was. */
+async function measureOwn(keeper: DiskKeeper, book: MachineBook): Promise<DiskReport | null> {
+  await book.claimMeasure();
+  try {
+    book.measuring();
+    return await keeper.measure();
+  } finally {
+    await book.finish();
+  }
 }
 
 /* The cleaning of the node's own folders (#2393), one at a time: what a cleaning a stop cut off left aside goes first, as

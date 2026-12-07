@@ -11,7 +11,7 @@ import { CheckClient } from '../src/check-client.js';
 import { setCheckClient, withCheckSlot } from '../src/check-queue.js';
 import { CHECK_DISK_RESERVE_BYTES, DISK_PASS_MS, diskReason, isDiskWord, startDiskCare, takeDiskWord, type DiskWord } from '../src/disk/care.js';
 import { HOST_DISK_FILE } from '../src/disk/host.js';
-import { DiskLedger, type BudgetChange } from '../src/disk/ledger.js';
+import { DiskLedger, type BudgetChange, type LedgerState } from '../src/disk/ledger.js';
 import { nodeIdentity } from '../src/keys.js';
 import { runNode } from '../src/main.js';
 import type { ProviderAdapter } from '../src/runner.js';
@@ -353,6 +353,22 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     });
   };
   const reserved = async (shared: string) => (await new DiskLedger({ dir: shared }).read()).entries.map(e => e.bytes);
+  /* The book read while the clock is the test's: a lock a write that ends holds is waited for in the steps of the clock the
+     test moves. */
+  const bookNow = async (shared: string) => {
+    let read: LedgerState | undefined;
+    let failed: unknown;
+    const reading = new DiskLedger({ dir: shared }).read().then(
+      state => (read = state),
+      (err: unknown) => (failed = err ?? new Error('unreadable')),
+    );
+    while (!read && !failed) await vi.advanceTimersByTimeAsync(5);
+    await reading;
+    if (failed) throw failed;
+    return read!;
+  };
+  /* Every write the book let in is over and waits for its node to measure it (#2393, F2). */
+  const writesEnded = async (shared: string) => (await bookNow(shared)).entries.every(entry => entry.doneAt);
   const connected = () => {
     const checks = new CheckClient(frame => {
       if (frame.type === 'check.acquire') queueMicrotask(() => checks.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
@@ -390,10 +406,16 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     expect(started).toEqual(['one', 'light']);
     first.open();
     await one;
+    await eventually(() => writesEnded(shared));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(started, 'what the first wrote stays in the book until the node measures its folders (#2393, F2)').toEqual(['one', 'light']);
+    await disk.pass();
     await vi.advanceTimersByTimeAsync(5_000);
     await two;
     expect(started).toEqual(['one', 'light', 'two']);
-    expect(await reserved(shared)).toEqual([]);
+    await eventually(() => writesEnded(shared));
+    await disk.pass();
+    expect((await bookNow(shared)).entries).toEqual([]);
   });
 
   it('keeps a second heavy check waiting through a pass of the node, which does not take its wait for a spent budget', async () => {
@@ -429,6 +451,10 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     expect(started).toEqual(['one']);
     first.open();
     await one;
+    await eventually(() => writesEnded(shared));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(started, 'what the first wrote stays in the book until the node measures its folders (#2393, F2)').toEqual(['one']);
+    await disk.pass();
     await vi.advanceTimersByTimeAsync(5_000);
     await two;
     expect(refused, 'the second heavy check waited for room').toBeNull();
@@ -454,9 +480,46 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(gotB).toBe(false);
     giveBack();
+    await eventually(() => writesEnded(shared));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(gotB, "what node-a's check wrote stays in the book until node-a measures its folders (#2393, F2)").toBe(false);
+    await a.pass();
     await vi.advanceTimersByTimeAsync(5_000);
     (await waiting)();
     expect(gotB).toBe(true);
+  });
+
+  it("starts a heavy check that waits for the room another node's check took no later than an interval after that check ends, measuring that node's folders out of turn without cleaning them or moving its place among the walks (#2393, F2)", async () => {
+    useControlledTimers(true);
+    const shared = await tight();
+    const lines: string[] = [];
+    const dirA = node();
+    const a = care(dirA, () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    const c = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c', log: line => lines.push(line) });
+    await c.pass();
+    await a.pass();
+    const walkedA = (await bookNow(shared)).passes['node-a']!.walked;
+    const giveBack = await a.reserve();
+    let gotC = false;
+    const waiting = c.reserve().then(release => {
+      gotC = true;
+      return release;
+    });
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    /* What node-a's check left in its run folder, which a walk of node-a would clean and a measure leaves. */
+    mkdirSync(join(dirA, 'runs', 'left'), { recursive: true });
+    writeFileSync(join(dirA, 'runs', 'left', 'out.log'), 'x');
+    giveBack();
+    await eventually(() => writesEnded(shared));
+    const ended = Date.now();
+    while (!gotC && Date.now() - ended < 2 * DISK_PASS_MS) await vi.advanceTimersByTimeAsync(5_000);
+    expect(gotC).toBe(true);
+    expect(Date.now() - ended, 'within an interval, and the five seconds of its next ask').toBeLessThanOrEqual(DISK_PASS_MS + 5_000);
+    expect(existsSync(join(dirA, 'runs', 'left', 'out.log')), 'the measure cleaned nothing').toBe(true);
+    expect((await bookNow(shared)).passes['node-a']!.walked, "node-a's place among the walks stays").toBe(walkedA);
+    (await waiting)();
+    a.stop();
+    c.stop();
   });
 
   it('keeps the room under a lease it renews while the check runs, which gives it back half an hour after a check that was cut off', async () => {
@@ -517,12 +580,15 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
       expect(removed.mock.calls.length).toBe(retry);
     }
     held();
-    await new Promise(resolve => setImmediate(resolve));
-    await eventually(async () => (await reserved(shared)).length === 0);
+    /* What the check wrote stays in the book until the node measures its folders (#2393, F2). */
+    await eventually(() => writesEnded(shared));
+    await disk.pass();
+    expect((await bookNow(shared)).entries).toEqual([]);
     await vi.advanceTimersByTimeAsync(5_000);
     (await waiting)();
-    await new Promise(resolve => setImmediate(resolve));
-    await eventually(async () => (await reserved(shared)).length === 0);
+    await eventually(() => writesEnded(shared));
+    await disk.pass();
+    expect((await bookNow(shared)).entries).toEqual([]);
     expect(removed.mock.calls.length).toBe(added.mock.calls.length);
 
     const heldAgain = await disk.reserve();
@@ -533,8 +599,9 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     aborting.abort(new Error('check cancelled'));
     await expect(doomed).rejects.toThrow('check cancelled');
     heldAgain();
-    await new Promise(resolve => setImmediate(resolve));
-    await eventually(async () => (await reserved(shared)).length === 0);
+    await eventually(() => writesEnded(shared));
+    await disk.pass();
+    expect((await bookNow(shared)).entries).toEqual([]);
   });
 
   it("keys a node's share in the machine's book by its persistent node identity rather than the container hostname, keeping two nodes on one host apart and a restarted node uncounted twice", async () => {

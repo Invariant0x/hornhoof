@@ -34,6 +34,8 @@ const Entry = z.object({
   weight: Weight,
   at: z.iso.datetime(),
   leaseUntil: z.iso.datetime(),
+  /* When the write ended: its bytes stay until a pass of its node, begun after, measures its folders (#2393, F2). */
+  doneAt: z.iso.datetime().optional(),
 });
 const State = z.object({
   limitBytes: Bytes.refine(bytes => (DISK_BUDGETS as readonly number[]).includes(bytes)),
@@ -56,7 +58,10 @@ export type PassClaim = 'walk' | 'read' | 'busy';
 /* What admission is asked with: the budget, the reserve the owner set (null: worked out from the host), what every node
    takes now and what is let in and not written yet, and what stopped the last write of the same weight. */
 export type Book = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: string[] };
-export type Ask = Omit<LedgerEntry, 'id' | 'at' | 'leaseUntil'>;
+export type Ask = Omit<LedgerEntry, 'id' | 'at' | 'leaseUntil' | 'doneAt'>;
+/* What a node took of the budget at a pass, and when the pass began to measure its folders; a look that measured none of
+   them names no time. */
+export type Usage = { ownBytes: number; dockerBytes?: number; measuredFrom?: Date | undefined };
 /* What a pass decides from: the budget, what every node takes now and what is let in, and what stopped each weight last. */
 export type PassBook = { limitBytes: number; hostReserveBytes: number | null; usedBytes: number; reservedBytes: number; held: Record<DiskWeight, string[]> };
 export type Admissions = Record<DiskWeight, Admission>;
@@ -111,20 +116,21 @@ export class DiskLedger {
 
   /* A pass of a node's disk care: what the node takes of the budget now, and Docker's build cache, kept under a lease; what
      each weight of work may start, given what all nodes take and have let in; and what stopped each, kept for the next. */
-  pass(node: string, usage: { ownBytes: number; dockerBytes?: number }, decide: (book: PassBook) => Admissions): Promise<{ book: PassBook; admission: Admissions }> {
+  pass(node: string, usage: Usage, decide: (book: PassBook) => Admissions): Promise<{ book: PassBook; admission: Admissions }> {
     return this.locked(state => {
       const until = this.leaseFrom(this.now());
       const taken = { ...state.usage, [`node:${node}`]: { bytes: usage.ownBytes, until }, ...(usage.dockerBytes === undefined ? {} : { [DOCKER_USAGE]: { bytes: usage.dockerBytes, until } }) };
+      const entries = heldAfter(state.entries, node, usage.measuredFrom, until);
       const book: PassBook = {
         limitBytes: state.limitBytes,
         hostReserveBytes: state.hostReserveBytes,
         usedBytes: Object.values(taken).reduce((sum, part) => sum + part.bytes, 0),
-        reservedBytes: state.entries.reduce((sum, entry) => sum + entry.bytes, 0),
+        reservedBytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
         held: state.held,
       };
       const admission = decide(book);
       const held = Object.fromEntries((['turn', 'light', 'heavy'] as const).map(weight => [weight, admission[weight].reasons.filter(r => r.effect === 'stop').map(r => r.code)])) as Record<DiskWeight, string[]>;
-      return { next: { ...state, usage: taken, held }, result: { book, admission } };
+      return { next: { ...state, entries, usage: taken, held }, result: { book, admission } };
     });
   }
 
@@ -134,13 +140,27 @@ export class DiskLedger {
      another runs. Either way the turn is written as taken, so a node that stops in its walk goes to the back. */
   claimPass(node: string, { everyMs, force }: { everyMs: number; force: boolean }): Promise<PassClaim> {
     return this.locked(state => {
-      const now = this.now().getTime(), passes = cameNow(state.passes, node, now);
-      const lease = state.pass && Date.parse(state.pass.until) > now ? state.pass : null;
+      const now = this.now().getTime(), passes = cameNow(state.passes, node, now), lease = liveLease(state.pass, now);
       const waits = force ? othersWalk(lease, node) && 'busy' : notMyTurn(lease, passes, node, now, everyMs) && 'read';
       if (waits) return { next: { ...state, passes }, result: waits };
-      const at = new Date(now).toISOString(), until = new Date(now + everyMs - passSlack(everyMs)).toISOString();
-      return { next: { ...state, passes: { ...passes, [node]: { seen: at, walked: at } }, pass: { node, until, done: false } }, result: 'walk' as const };
+      const at = new Date(now).toISOString();
+      return { next: { ...state, passes: { ...passes, [node]: { seen: at, walked: at } }, pass: leaseOf(node, now, everyMs) }, result: 'walk' as const };
     });
+  }
+
+  /* A measure of a node's own folders out of turn, once no walk of another runs (#2393, F2): it holds the lease while it
+     measures, as a walk does, and leaves the node's place in the queue of walks as it was. */
+  claimMeasure(node: string, everyMs: number): Promise<'walk' | 'busy'> {
+    return this.locked(state => {
+      const now = this.now().getTime(), passes = cameNow(state.passes, node, now);
+      if (othersWalk(liveLease(state.pass, now), node)) return { next: { ...state, passes }, result: 'busy' as const };
+      return { next: { ...state, passes, pass: leaseOf(node, now, everyMs) }, result: 'walk' as const };
+    });
+  }
+
+  /* How many writes of a node are over and wait for a pass of it to measure them. */
+  heldBy(node: string): Promise<number> {
+    return this.locked(state => ({ result: state.entries.filter(entry => entry.installation === node && entry.doneAt).length }));
   }
 
   /* The walk of a node is over: a walk out of turn of another may go, and the next in turn waits for the lease to end. */
@@ -148,9 +168,14 @@ export class DiskLedger {
     return this.locked(state => ({ next: state.pass?.node === node ? { ...state, pass: { ...state.pass, done: true } } : state, result: undefined }));
   }
 
-  /* The write was done or given up: what it takes now shows in the next measure. */
-  release(id: string): Promise<void> {
-    return this.locked(state => ({ next: { ...state, entries: state.entries.filter(entry => entry.id !== id) }, result: undefined }));
+  /* The write was done or given up: what it took, or what it wrote where it knows, stays in the book until a pass of its node
+     measures it (#2393, F2), so no other write is let in on room that is gone; a write ended once stays as it ended. */
+  release(id: string, writtenBytes?: number): Promise<void> {
+    return this.locked(state => {
+      const doneAt = this.now().toISOString(), leaseUntil = this.leaseFrom(this.now());
+      const ended = (entry: LedgerEntry): LedgerEntry => (entry.id !== id || entry.doneAt ? entry : { ...entry, bytes: writtenBytes ?? entry.bytes, doneAt, leaseUntil });
+      return { next: { ...state, entries: state.entries.map(ended) }, result: undefined };
+    });
   }
 
   /* A write still going keeps its bytes for another lease; false once the lease ran out or it was let go. */
@@ -278,6 +303,22 @@ export class DiskLedger {
 }
 
 type Walks = LedgerState['passes'];
+
+/* The writes of a node that are over without those a pass that began after them measured; the others live as long as the
+   node goes on passing. */
+function heldAfter(entries: LedgerEntry[], node: string, measuredFrom: Date | undefined, until: string): LedgerEntry[] {
+  const from = measuredFrom?.getTime() ?? -Infinity;
+  return entries.flatMap(entry => {
+    if (entry.installation !== node || !entry.doneAt) return [entry];
+    return Date.parse(entry.doneAt) <= from ? [] : [{ ...entry, leaseUntil: until }];
+  });
+}
+
+/* The lease of a walk that has not run out. */
+const liveLease = (lease: Lease, now: number): Lease => (lease && Date.parse(lease.until) > now ? lease : null);
+
+/* A lease of an interval, ending a little before the next tick of its holder. */
+const leaseOf = (node: string, now: number, everyMs: number) => ({ node, until: new Date(now + everyMs - passSlack(everyMs)).toISOString(), done: false });
 type Lease = LedgerState['pass'];
 
 /* The nodes that came for their turn within a day, with this one as it comes now. */
