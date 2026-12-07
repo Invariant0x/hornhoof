@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, isNotNull, isNull, notLike } from 'drizzle-orm';
-import type { HandedCandidate } from '@hornhoof/protocol/echelons';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, notLike } from 'drizzle-orm';
+import type { EchelonStage, HandedCandidate } from '@hornhoof/protocol/echelons';
 import type { Ctx } from '../../app.js';
-import { agents, departments, subscriptions, turnTokens } from '../../db/schema.js';
+import { agentChanges, agentFallbacks, agents, departments, subscriptions, turnTokens } from '../../db/schema.js';
 import { idOnly, only } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import type { Task, Tx } from './state.js';
@@ -128,18 +128,119 @@ export async function populateSecurityOwner(db: Reader['db'], task: Task, state:
   return ownerAgentId ? { ...state, stages: state.stages.map(item => item.stage === 'security' ? { ...item, ownerAgentId } : item) } : state;
 }
 
-/* A verdict and a repair use the same live assignment, including its ability and subscription. */
+const CHANGED_ASSIGNMENT = 'The checking assignment changed. Ask the head to assign it again.';
+
+function pinnedChecker(task: Task, route: Route): { identity: CheckerIdentity; ability: string } {
+  const { stage, phase, assignment } = route.state;
+  const ability = stage ? route.state.abilities[stage] : undefined;
+  const step = route.state.stages.find(item => item.stage === stage);
+  if (!assignment || !ability || phase !== 'active' || step?.status !== 'active'
+    || step.ownerAgentId !== assignment.agentId || task.assigneeAgentId !== assignment.agentId) {
+    throw new ApiError(409, 'conflict', CHANGED_ASSIGNMENT, 'task_changed');
+  }
+  return { identity: assignment, ability };
+}
+
+/* Only card changes from the current fallback episode can connect a previous pin to the live plan. */
+async function fellBack(db: Reader['db'], task: Task, pinned: CheckerIdentity, live: CheckerIdentity, model: string): Promise<boolean> {
+  if (pinned.subscriptionId === live.subscriptionId) return false;
+  const changes = await db.select({
+    field: agentChanges.field, before: agentChanges.before, after: agentChanges.after,
+    personId: agentChanges.personId, actingAgentId: agentChanges.actingAgentId, byOrchestrator: agentChanges.byOrchestrator,
+  }).from(agentChanges)
+    .innerJoin(agentFallbacks, and(eq(agentFallbacks.agentId, agentChanges.agentId), eq(agentFallbacks.companyId, agentChanges.companyId),
+      gte(agentChanges.createdAt, agentFallbacks.createdAt)))
+    .where(and(eq(agentChanges.companyId, task.companyId), eq(agentChanges.agentId, pinned.agentId),
+      eq(agentFallbacks.subscriptionId, live.subscriptionId), inArray(agentChanges.field, ['subscription', 'model'])))
+    .orderBy(desc(agentChanges.createdAt), asc(agentChanges.field));
+  return automaticPathToPin(changes, pinned, { subscription: live.subscriptionId, model });
+}
+
+type FallbackChange = Pick<typeof agentChanges.$inferSelect, 'field' | 'before' | 'after' | 'personId' | 'actingAgentId' | 'byOrchestrator'>;
+
+type CardSetting = { subscription: string; model: string };
+
+const byHand = (change: FallbackChange): boolean => Boolean(change.personId || change.actingAgentId || change.byOrchestrator);
+
+/* Takes one automatic change of this field back off the setting. False for a change made by hand or one that did not lead here. */
+function walkedBack(setting: CardSetting, change: FallbackChange, field: keyof CardSetting): boolean {
+  if (byHand(change) || change.after !== setting[field] || typeof change.before !== 'string') return false;
+  setting[field] = change.before;
+  return true;
+}
+
+/* Default is stored as an empty setting. The pin holds the model reported by its previous turn. */
+const atPin = (setting: CardSetting, pinned: CheckerIdentity): boolean =>
+  setting.subscription === pinned.subscriptionId && (setting.model === '' || setting.model === pinned.model);
+
+/* A move writes its plan and any model change in one transaction. Read the model before its plan as we walk back. */
+function automaticPathToPin(changes: FallbackChange[], pinned: CheckerIdentity, setting: CardSetting): boolean {
+  for (const change of changes) {
+    const field = change.field === 'model' ? 'model' : 'subscription';
+    if (!walkedBack(setting, change, field)) return false;
+    if (field === 'subscription' && atPin(setting, pinned)) return true;
+  }
+  return false;
+}
+
+const CHECKING_STAGES: ReadonlySet<EchelonStage> = new Set(['review', 'cleanup', 'security', 'tests']);
+
+/* The owners of the checking stages before this one that are over, or that this write completes. */
+function earlierCheckers(steps: Route['state']['stages'], stage: EchelonStage, completing: EchelonStage | null): string[] {
+  const at = steps.findIndex(step => step.stage === stage);
+  return steps.slice(0, Math.max(0, at)).flatMap(step => {
+    const checked = step.status === 'complete' || (step.stage === completing && step.status === 'active');
+    return checked && step.ownerAgentId && CHECKING_STAGES.has(step.stage) ? [step.ownerAgentId] : [];
+  });
+}
+
+function excludedCheckingOwners(task: Task, state: Route['state'], stage: EchelonStage | null, completing: EchelonStage | null = null): Set<string> {
+  if (!stage || !CHECKING_STAGES.has(stage)) return new Set();
+  const excluded = new Set(earlierCheckers(state.stages, stage, completing));
+  if (task.executorAgentId) excluded.add(task.executorAgentId);
+  return excluded;
+}
+
+/* Everyone a checking stage of this candidate may not go to: the producer, earlier checkers and, for Review, whoever
+   produced any candidate of its lineage. */
+export async function barredFromStage(db: Reader['db'], task: Task, state: Route['state'], stage: EchelonStage | null, candidate: HandedCandidate | null, completing: EchelonStage | null = null): Promise<Set<string>> {
+  const barred = excludedCheckingOwners(task, state, stage, completing);
+  for (const producer of await keptFromReview(db, task, stage, candidate)) barred.add(producer);
+  return barred;
+}
+
+export function requireIndependentChecker(task: Task, state: Route['state'], stage: EchelonStage | null, agentId: string): void {
+  if (!excludedCheckingOwners(task, state, stage).has(agentId)) return;
+  if (agentId === task.executorAgentId) throw new ApiError(409, 'conflict', 'The original producer cannot check this task.', 'task_invalid');
+  throw new ApiError(409, 'conflict', 'This employee already checked an earlier stage of the task. The head must assign another checker.', 'task_invalid');
+}
+
+async function requireEligiblePlan(db: Reader['db'], task: Task, pinned: CheckerIdentity, live: CheckerIdentity, producer: CheckerIdentity, model: string): Promise<void> {
+  const rule = reviewEligibility(producer, live);
+  if (!rule && sameChecker(live, pinned)) return;
+  if (!(await fellBack(db, task, pinned, live, model))) throw new ApiError(409, 'conflict', CHANGED_ASSIGNMENT, 'task_changed');
+  if (rule === 'weaker_model') throw new ApiError(409, 'conflict', 'The checker fell back to a weaker model than the producer. The head must assign another checker.', 'task_changed');
+  if (rule) throw new ApiError(409, 'conflict', CHANGED_ASSIGNMENT, 'task_changed');
+}
+
+/* A verdict and a repair use the live identity of the same checking owner. A saved automatic fallback may outlive its pin. */
 export async function checkingIdentity(ctx: Reader, task: Task, route: Route, candidate: HandedCandidate): Promise<CheckerIdentity> {
-  const ability = route.state.stage ? route.state.abilities[route.state.stage] : undefined;
-  if (task.assigneeAgentId && (await keptFromReview(ctx.db, task, route.state.stage, candidate)).has(task.assigneeAgentId)) throw new ApiError(409, 'conflict', PRODUCER_REVIEW, 'task_invalid');
-  const identity = ability ? await checkerFor(ctx, task, await checkedProducer(ctx.db, task, route, candidate), ability, task.assigneeAgentId) : null;
-  if (!identity || !sameChecker(identity, route.state.assignment)) throw new ApiError(409, 'conflict', 'The checking assignment changed. Ask the head to assign it again.', 'task_changed');
+  const { identity: assignment, ability } = pinnedChecker(task, route);
+  const owner = assignment.agentId;
+  if ((await keptFromReview(ctx.db, task, route.state.stage, candidate)).has(owner)) throw new ApiError(409, 'conflict', PRODUCER_REVIEW, 'task_invalid');
+  requireIndependentChecker(task, route.state, route.state.stage, owner);
+  const [member] = await stageStaff(ctx.db, task, owner);
+  if (!member || !canCheckTask(member, task, ability, owner)) throw new ApiError(409, 'conflict', CHANGED_ASSIGNMENT, 'task_changed');
+  const identity = await agentIdentity(ctx.db, task.companyId, owner);
+  if (!identity) throw new ApiError(409, 'conflict', CHANGED_ASSIGNMENT, 'task_changed');
+  await requireEligiblePlan(ctx.db, task, assignment, identity, await checkedProducer(ctx.db, task, route, candidate), member.model);
   return identity;
 }
 
-/* Inside the transaction that commits a checker's result: the card is held until it commits, so a model, subscription
-   or ability change either lands before this read and refuses the result, or waits until the result is in. */
-export async function heldCheckingIdentity(tx: Tx, task: Task, route: Route, candidate: HandedCandidate): Promise<CheckerIdentity> {
+/* Hold the card until the result commits, so a concurrent change cannot invalidate the checked identity. */
+export async function heldCheckingIdentity(tx: Tx, task: Task, route: Route, candidate: HandedCandidate, expected: CheckerIdentity): Promise<CheckerIdentity> {
   if (task.assigneeAgentId) await tx.select(idOnly(agents)).from(agents).where(and(eq(agents.id, task.assigneeAgentId), eq(agents.companyId, task.companyId))).for('share');
-  return checkingIdentity({ db: tx }, task, route, candidate);
+  const live = await checkingIdentity({ db: tx }, task, route, candidate);
+  if (!sameChecker(live, expected)) throw new ApiError(409, 'conflict', CHANGED_ASSIGNMENT, 'task_changed');
+  return live;
 }

@@ -278,20 +278,21 @@ export class LeaseHolder {
     }
   }
 
-  /* A renewal is waited for as long as the disk gives it and the lease still stands, so a commit that waits for a busy
-     disk is not given up for one more that waits as long. One that runs out of that time changes nothing, and the next
-     tick asks again while the lease stands or is kept, or fences it: the wait itself makes that tick no late one. */
+  /* A renewal is waited for as long as the lease it renews still stands, on either clock, however long the disk keeps its
+     commit: one given up and sent again would wait behind the first one's commit for the row and then for its own, and
+     its first answer would be lost. The tick waits for it, so no other UPDATE goes while it waits. One that gets no answer
+     in that time changes nothing: its outcome is unknown, and only a renewal whose answer came counts, from when it was
+     sent. The next tick fences the lease that ended, or asks again while one is kept past its time: the wait itself makes
+     that tick no late one. */
   private async renew(lease: LeaseStore, step: Extract<LeaseStep, { do: 'renew' }>, flag: LeaseSync, since: Clocks, trace?: RenewalAttempt): Promise<void> {
     const held = this.held!;
-    const disk = renewalTimeoutMs(this.opts.fsyncP99?.() ?? null);
     const asked = this.now();
-    /* No longer than the lease it renews still stands, on either clock: a renewal that lands after that keeps nothing,
-       and would only put off the fence of the next tick. None at all once it ended. A lease kept past its time has the
-       disk's own, and its renewal says it is a kept one. */
+    /* A renewal that lands after the lease ended keeps nothing, and would only put off the fence of the next tick. None at
+       all once it ended. A lease kept past its time has the disk's own time, and its renewal says it is a kept one. */
     const left = Math.min(held.sent.wall + LEASE_MS - asked.wall, held.sent.mono + LEASE_MS - asked.mono);
     const past = !(left > 0);
     if (past && this.whyKept() === null) return trace?.skip('lease_expired');
-    const within = past ? disk : Math.min(disk, left);
+    const within = past ? renewalTimeoutMs(this.opts.fsyncP99?.() ?? null) : left;
     trace?.renew(within, past);
     const renewed = await this.answered(() => lease.renew(held.term, step.kind, new Date(step.sent.wall + LEASE_MS), step.endSessions, flag, within, past, trace), trace);
     this.last = waitedUntil(since, asked, this.now(), within);

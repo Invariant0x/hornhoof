@@ -5,6 +5,13 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.46.2] - 2026-12-07
+
+### Fixed
+
+- Agents on Antigravity CLI 1.5.19 no longer fail their turns at the start: the node closes the startup banners, takes the dimmed mode hint in the input line as an empty prompt, and waits for Hornhoof's tools to load before typing.
+- A plan's node keeps its company's data connection across an update when the machine's IP address changes or one machine serves two companies; a node update never takes another company's server for its own.
+
 ## [0.46.1] - 2026-12-06
 
 ### Fixed
