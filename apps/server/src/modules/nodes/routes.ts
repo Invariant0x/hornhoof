@@ -92,10 +92,13 @@ function assertDecidesDisk(me: { id: string; companyId: string; isOwner: boolean
 }
 
 /* The budget and the reserve are kept once for the whole computer, for every company whose nodes run on it: only the one who
-   joined the computer sets them, by themselves or through the orchestrator, and not the CEO of a computer that is not theirs
-   (#2374). */
-function assertSetsBudget(me: { id: string; viaHead?: true }, machine: { personId: string }): void {
+   joined the computer sets them, by themselves or through the orchestrator, and not the CEO of a computer that is not theirs.
+   The server's own computer keeps the book of its built-in node, which runs every company of the server: no company's word
+   sets its budget, through the built-in node or a plan node beside it on the same disk (#2374). */
+function assertSetsBudget(budget: boolean, me: { id: string; viaHead?: true }, machine: { id: string; personId: string }, server: { id: string } | null): void {
+  if (!budget) return;
   if (me.viaHead || machine.personId !== me.id) throw new ApiError(403, 'forbidden', "Only the one who joined this computer sets its disk budget and reserve, by themselves or through the orchestrator.", 'not_owner');
+  if (server?.id === machine.id) throw new ApiError(403, 'forbidden', "The server's own computer runs every company of the server, so no company sets its disk budget or reserve.", 'not_owner');
 }
 
 /* The budget of Hornhoof's share of a machine's disk, 10 or 20 GB, and the reserve its computer's own disk keeps (#2374). A
@@ -527,12 +530,9 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
   async function diskNodes(me: Awaited<ReturnType<typeof requirePerson>>, id: string, budget: boolean): Promise<NodeIdentity[]> {
     const machine = await ownMachine(me, id);
     assertDecidesDisk(me, machine);
-    if (budget) assertSetsBudget(me, machine);
-    const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === id).map(n => nodeIdentity(n.id));
     const server = await builtinMachine(db, config.hostId, me.companyId, config.machineId);
-    /* The server's own computer keeps the book of its built-in node, which runs every company of the server: no company's
-       word sets its budget, through the built-in node or a plan node beside it on the same disk. */
-    if (budget && server?.id === id) throw new ApiError(403, 'forbidden', "The server's own computer runs every company of the server, so no company sets its disk budget or reserve.", 'not_owner');
+    assertSetsBudget(budget, me, machine, server);
+    const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === id).map(n => nodeIdentity(n.id));
     const own = server?.id === id ? [ownBuiltin(config)] : [];
     return [...served, ...own].filter(node => hub.isOnline(node));
   }
