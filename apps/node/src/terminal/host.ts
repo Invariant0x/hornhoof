@@ -996,9 +996,12 @@ export class TerminalHost {
     await a.cancelling;
   }
 
+  /* A busy pane with no turn is let go once agy waits at an empty prompt. A card over it is no reason to wait on: no
+     Escape goes to a card while the pane is busy, so one that is the reply's own would hold the slot for ever. Delivery
+     after the release deals with it, through agyBannerUp's few Escapes. */
   private agyUnboundReady(a: Agent, screen: string): boolean {
     if (a.program?.kind !== 'antigravity' || a.turn || a.settling) return false;
-    return !a.unopened.length && agyWaits(a, screen);
+    return !a.unopened.length && READY.antigravity(screen) && inputOf('antigravity', screen) === '';
   }
 
   private releaseUnboundAgy(a: Agent, screen: string): boolean {

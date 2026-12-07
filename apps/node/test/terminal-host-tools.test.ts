@@ -465,6 +465,90 @@ describe("a program's connection to Hornhoof's tools", () => {
     expect(panelEscapes).toHaveLength(1);
   });
 
+  it("opens Antigravity's MCP panel and delivers on a resumed session whose last reply ends in a card that Escape does not take off", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    const home = mkdtempSync(join(tmpdir(), 'hh-agy-mcp-card-'));
+    const workDir = join(home, 'work');
+    mkdirSync(workDir, { recursive: true });
+    /* The resumed session shows its last reply, which ends in a card of its own words above the input. */
+    const resumed = readFileSync(new URL('./fixtures/agy-tui/screen-done.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19')
+      .replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, '\n  \x1b[90m│\x1b[39m Tip · esc to dismiss\n');
+    const mainId = 'agy-mcp-card';
+    let panel = false;
+    let input = '';
+    let transit = 0;
+    const submitted: string[] = [];
+    const escapes: boolean[] = [];
+    const tmux = new Tmux({ env: { HOME: home } });
+    vi.spyOn(tmux, 'run').mockResolvedValue('120 40');
+    vi.spyOn(tmux, 'scratch').mockReturnValue(home);
+    vi.spyOn(tmux, 'alive').mockResolvedValue(true);
+    vi.spyOn(tmux, 'stop').mockResolvedValue();
+    vi.spyOn(tmux, 'stopAll').mockResolvedValue();
+    vi.spyOn(tmux, 'exitSnapshot').mockResolvedValue(null);
+    vi.spyOn(tmux, 'launch').mockResolvedValue();
+    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
+      const raw = panel
+        ? '\n\n  \x1b[1mManage MCP servers\x1b[0m\n\n  hornhoof  \x1b[90mconnected (2 tools)\x1b[39m\n\n  \x1b[90mesc to close\x1b[39m'
+        : resumed.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m${input ? ` ${input}` : ''}\n`);
+      return styled ? raw : raw.replace(/\x1b\[[0-9;]*m/g, '');
+    });
+    vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => {
+      input += text;
+    });
+    const host = new TerminalHost({
+      tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' }, pollMs: 50,
+    });
+    await host.start();
+    vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...pressed) => {
+      if (pressed[0] === '-l') {
+        input += pressed.slice(1).join('');
+        return;
+      }
+      for (const key of pressed) {
+        if (key === 'Escape') {
+          escapes.push(panel);
+          panel = false;
+          continue;
+        }
+        if (key !== 'Enter' || !input) continue;
+        const line = input;
+        input = '';
+        if (line === '/mcp') {
+          /* The panel lists Hornhoof's tools as it opens. */
+          panel = true;
+          host['bridge']['heardList']('agy-mcp-card', host['agent']('agy-mcp-card').startedAt);
+          continue;
+        }
+        submitted.push(line);
+        transit++;
+        try {
+          await host['hook']('agy-mcp-card', 'invocation', { conversationId: mainId, invocationNum: 0, lastUserInput: line });
+          const file = agyTranscript(home, mainId)!;
+          mkdirSync(dirname(file), { recursive: true });
+          appendFileSync(file, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 1, status: 'DONE', content: 'Resumed.' }) + '\n');
+          await host['hook']('agy-mcp-card', 'stop', { conversationId: mainId, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
+        } finally {
+          transit--;
+        }
+      }
+    });
+    cleanups.push(async () => {
+      await host.stop();
+      vi.useRealTimers();
+      rmSync(home, { recursive: true, force: true });
+    });
+    const running = host.run({
+      key: 'agy-mcp-card', program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+      input: { jobId: 'job-agy-mcp-card', prompt: 'Deliver after the card', workDir, sessionId: mainId, model: null, secret: null, instructions: null, tools: { url: 'http://x/mcp', token: 'tok-agy' }, timeoutMs: 60_000 },
+    });
+    const result = await onClock(running, { held: () => transit > 0 });
+    expect(result).toMatchObject({ ok: true, sessionId: mainId, result: 'Resumed.' });
+    expect(submitted).toEqual(['Deliver after the card']);
+    /* Its Escapes at the card are three, and the one closing the panel is the last. */
+    expect(escapes).toEqual([false, false, false, true]);
+  });
+
   it("closes Antigravity's MCP panel and fails with tools when hornhoof initializing... never finishes within the turn's startup limit", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
     const home = mkdtempSync(join(tmpdir(), 'hh-agy-mcp-timeout-'));

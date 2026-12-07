@@ -85,6 +85,71 @@ afterEach(async () => {
   }
 });
 
+/* An Antigravity pane whose screen can end in a card above its input, as its startup cards and the words of a reply do. Escape
+   takes a card off, unless pane.sticky says its words are the reply's own, which stay. A turn ends as it is delivered, and
+   the screen it leaves is the one of a finished reply. onScreen runs as each screen is read. */
+function cardPane() {
+  vi.useFakeTimers();
+  const home = mkdtempSync(join(tmpdir(), 'hh-agy-card-'));
+  folders.push(home);
+  const workDir = join(home, 'work');
+  mkdirSync(workDir);
+  const agentKey = randomUUID();
+  const mainId = 'session-card';
+  const [idleBase, busyBase, doneBase] = ['screen-idle', 'screen-busy', 'screen-done'].map(name => readFileSync(new URL(`./fixtures/agy-tui/${name}.ansi`, import.meta.url), 'utf8').replace('1.4.12', '1.5.19'));
+  const tmux = standInTmux(home);
+  const host = new TerminalHost({
+    tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
+    pollMs: 50, lookMs: 50, readyMs: 5000, toolsMs: 2000, typingQuietMs: 500,
+  });
+  stops.push(() => host.stop());
+  const pane = {
+    card: '', sticky: false, typed: '', working: false, completed: false, alive: false, onScreen: () => {},
+    escapes: [] as { card: string; at: number }[], pastedOver: [] as string[], submitted: [] as string[],
+  };
+  const transcript = agyTranscript(home, mainId)!;
+  mkdirSync(join(transcript, '..'), { recursive: true });
+  writeFileSync(transcript, '');
+  vi.spyOn(tmux, 'alive').mockImplementation(async () => pane.alive);
+  vi.spyOn(tmux, 'launch').mockImplementation(async () => {
+    Object.assign(pane, { alive: true, completed: false });
+  });
+  vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
+    pane.onScreen();
+    const shown = pane.working ? busyBase : pane.completed ? doneBase : idleBase;
+    const rows = pane.card ? pane.card.split('\n').map(row => `\n  \x1b[90m│\x1b[39m ${row}`).join('') + '\n' : '';
+    const full = pane.working ? shown : shown.replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, rows).replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m${pane.typed ? ` ${pane.typed}` : ''}\n`);
+    return styled ? full : full.replace(/\x1b\[[0-9;]*m/g, '');
+  });
+  vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => {
+    pane.pastedOver.push(pane.card);
+    pane.typed += text;
+  });
+  vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...keys) => {
+    for (const key of keys) {
+      if (key === 'Escape') {
+        pane.escapes.push({ card: pane.card, at: Date.now() });
+        if (!pane.sticky && !pane.typed && !pane.working) pane.card = '';
+      }
+      if (key !== 'Enter' || !pane.typed) continue;
+      const prompt = pane.typed;
+      pane.typed = '';
+      pane.working = true;
+      pane.submitted.push(prompt);
+      await host['hook'](agentKey, 'invocation', { conversationId: mainId, invocationNum: 0, lastUserInput: prompt });
+      appendFileSync(transcript, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: pane.submitted.length, status: 'DONE', content: `Turn ${pane.submitted.length} complete.` }) + '\n');
+      pane.working = false;
+      pane.completed = true;
+      await host['hook'](agentKey, 'stop', { conversationId: mainId, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
+    }
+  });
+  const turn = (prompt: string, sessionId: string | null, limitTicks?: number) => untilSettled(host.run({
+    key: agentKey, program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
+    input: { jobId: randomUUID(), prompt, workDir, sessionId, model: null, secret: null, instructions: null, tools: null, timeoutMs: 60_000 },
+  }), limitTicks);
+  return { host, agentKey, mainId, pane, turn };
+}
+
 describe('the fake clock of these tests', () => {
   it('keeps moving while work waits on real time and then on the fake clock, as a turn reading a transcript does', async () => {
     vi.useFakeTimers();
@@ -647,6 +712,61 @@ describe('Antigravity subagent conversations', () => {
     expect(c.agent.calls.size).toBe(0);
   });
 
+  it('releases a stale unbound busy state over a reply that ends in a card asking for Escape and delivers the queued turn', async () => {
+    vi.useFakeTimers();
+    const c = fixture(true);
+    const stop = new AbortController();
+    let running: Promise<unknown> | null = null;
+    stops.unshift(async () => {
+      stop.abort();
+      if (running) {
+        for (let i = 0; i < 140; i++) await vi.advanceTimersByTimeAsync(50);
+        await Promise.allSettled([running]);
+      }
+    });
+    const done = readFileSync(new URL('./fixtures/agy-tui/screen-done.ansi', import.meta.url), 'utf8').replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, '\n  \x1b[90m│\x1b[39m Tip · esc to dismiss\n');
+    const delivered: string[] = [];
+    c.agent.instance = 'instance-1';
+    c.agent.hash = null;
+    c.agent.turn = null;
+    c.agent.busy = true;
+    c.agent.took = true;
+    c.agent.calls.set('1:0', { name: 'call_mcp_tool', at: 1000 });
+    vi.spyOn(c.tmux, 'alive').mockResolvedValue(true);
+    vi.spyOn(c.tmux, 'stop').mockResolvedValue();
+    vi.spyOn(c.tmux, 'screen').mockResolvedValue(done);
+    vi.spyOn(c.tmux, 'launch').mockResolvedValue();
+    vi.spyOn(c.tmux, 'programCursor').mockResolvedValue(null);
+    vi.spyOn(c.tmux, 'paste').mockImplementation(async (_name, text) => {
+      delivered.push(text);
+    });
+    vi.spyOn(c.tmux, 'keys').mockImplementation(async (_name, ...keys) => {
+      if (!keys.includes('Enter')) return;
+      await c.host['hook']('agy', 'invocation', { conversationId: 'session', invocationNum: 0, lastUserInput: delivered.at(-1) });
+      appendFileSync(
+        agyTranscript(c.agent.home, 'session')!,
+        JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 9, status: 'DONE', content: 'Delivered.' }) + '\n',
+      );
+      await c.host['hook']('agy', 'stop', { conversationId: 'session', fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
+    });
+
+    /* A lost Stop hook left the pane busy with no turn; no Escape goes while it is busy, so the card stays on the screen. */
+    const run = c.host.run({
+      key: 'agy',
+      program: agyProgram,
+      bin: 'agy',
+      home: c.agent.home,
+      signedOut: /signed out/,
+      input: { jobId: 'queued-turn', prompt: 'Resume queued work', workDir: c.agent.home, sessionId: 'session', model: null, secret: null, instructions: null, tools: null, timeoutMs: 60_000, signal: stop.signal },
+    });
+    running = run;
+    /* The card gets its Escapes, a second apart, before the reply's words count as the conversation's. */
+    for (let i = 0; i < 200 && delivered.length === 0; i++) await vi.advanceTimersByTimeAsync(50);
+    expect(delivered).toEqual(['Resume queued work']);
+    expect(await untilSettled(run)).toMatchObject({ ok: true, result: 'Delivered.' });
+    expect(c.agent.calls.size).toBe(0);
+  });
+
   it('clears pending tool calls on cancel and lets restart recover a turn waiting behind job=null', async () => {
     vi.useFakeTimers();
     const c = fixture();
@@ -765,73 +885,73 @@ describe('Antigravity subagent conversations', () => {
   });
 
   it.each([
-    ['one row', '\n  \x1b[90m│\x1b[39m Tip · esc to dismiss\n'],
-    ['two rows', '\n  \x1b[90m│\x1b[39m Heads up\n  \x1b[90m│\x1b[39m esc to dismiss\n'],
+    ['one row', 'Tip · esc to dismiss'],
+    ['two rows', 'Heads up\nesc to dismiss'],
   ])('delivers the next turn after a reply that ends in a card of %s asking for Escape, pressing it no more than three times', async (_shape, card) => {
-    vi.useFakeTimers();
-    const home = mkdtempSync(join(tmpdir(), 'hh-agy-prose-'));
-    folders.push(home);
-    const workDir = join(home, 'work');
-    mkdirSync(workDir);
-    const agentKey = randomUUID();
-    const idleBase = readFileSync(new URL('./fixtures/agy-tui/screen-idle.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
-    const busyBase = readFileSync(new URL('./fixtures/agy-tui/screen-busy.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
-    const doneBase = readFileSync(new URL('./fixtures/agy-tui/screen-done.ansi', import.meta.url), 'utf8').replace('1.4.12', '1.5.19');
+    const { pane, mainId, turn } = cardPane();
+    expect(await turn('First assignment', null)).toMatchObject({ ok: true, result: 'Turn 1 complete.' });
+    expect(pane.escapes).toEqual([]);
     /* The reply itself ends in the card's words, so no Escape takes them off the screen. */
-    const replied = doneBase.replace(/\n(?=\x1b\[90m─{20,}\n\x1b\[94m>)/, card);
-    const tmux = standInTmux(home);
-    const host = new TerminalHost({
-      tmux, hornhoof: 'http://127.0.0.1:9', send: () => {}, secrets: () => [], env: { VITEST_MAX_WORKERS: '2' },
-      pollMs: 50, lookMs: 50, readyMs: 5000, toolsMs: 2000,
-    });
-    stops.push(() => host.stop());
-    let typed = '';
-    let working = false;
-    let completed = false;
-    let escapes = 0;
-    const submitted: string[] = [];
-    const mainId = 'session-prose';
-    const transcript = agyTranscript(home, mainId)!;
-    mkdirSync(join(transcript, '..'), { recursive: true });
-    writeFileSync(transcript, '');
-    vi.spyOn(tmux, 'launch').mockImplementation(async () => {
-      vi.spyOn(tmux, 'alive').mockResolvedValue(true);
-    });
-    vi.spyOn(tmux, 'screen').mockImplementation(async (_name, _history, styled = false) => {
-      const shown = working ? busyBase : completed ? replied : idleBase;
-      const full = working ? shown : shown.replace(/\x1b\[94m>\x1b\[39m\n/, `\x1b[94m>\x1b[39m${typed ? ` ${typed}` : ''}\n`);
-      return styled ? full : full.replace(/\x1b\[[0-9;]*m/g, '');
-    });
-    vi.spyOn(tmux, 'paste').mockImplementation(async (_name, text) => {
-      typed += text;
-    });
-    vi.spyOn(tmux, 'keys').mockImplementation(async (_name, ...keys) => {
-      for (const key of keys) {
-        if (key === 'Escape') escapes++;
-        if (key !== 'Enter' || !typed) continue;
-        const prompt = typed;
-        typed = '';
-        working = true;
-        submitted.push(prompt);
-        await host['hook'](agentKey, 'invocation', { conversationId: mainId, invocationNum: 0, lastUserInput: prompt });
-        const step = submitted.length;
-        appendFileSync(transcript, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: step, status: 'DONE', content: `Turn ${step} complete.` }) + '\n');
-        working = false;
-        completed = true;
-        await host['hook'](agentKey, 'stop', { conversationId: mainId, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', error: '' });
-      }
-    });
-    const job = (jobId: string, prompt: string, sessionId: string | null) => ({
-      key: agentKey, program: agyProgram, bin: 'agy', home, signedOut: /signed out/,
-      input: { jobId, prompt, workDir, sessionId, model: null, secret: null, instructions: null, tools: null, timeoutMs: 60_000 },
-    });
+    Object.assign(pane, { card, sticky: true });
+    expect(await turn('Second assignment', mainId, 400)).toMatchObject({ ok: true, result: 'Turn 2 complete.' });
+    expect(pane.submitted).toEqual(['First assignment', 'Second assignment']);
+    expect(pane.escapes.length).toBeGreaterThan(0);
+    expect(pane.escapes.length).toBeLessThanOrEqual(3);
+  });
 
-    expect(await untilSettled(host.run(job(randomUUID(), 'First assignment', null)))).toMatchObject({ ok: true, result: 'Turn 1 complete.' });
-    expect(escapes).toBe(0);
-    expect(await untilSettled(host.run(job(randomUUID(), 'Second assignment', mainId)), 400)).toMatchObject({ ok: true, result: 'Turn 2 complete.' });
-    expect(submitted).toEqual(['First assignment', 'Second assignment']);
-    expect(escapes).toBeGreaterThan(0);
-    expect(escapes).toBeLessThanOrEqual(3);
+  it('presses Escape on a startup card of other words after the words of a reply stayed through their Escapes', async () => {
+    const { pane, mainId, turn } = cardPane();
+    await turn('First assignment', null);
+    Object.assign(pane, { card: 'Tip · esc to dismiss', sticky: true });
+    await turn('Second assignment', mainId);
+    expect(pane.escapes).toHaveLength(3);
+    /* A card of other words comes up next, and goes with its Escape: the reply's words hide no other card. */
+    const startup = 'Introducing Gemini 4 Neon\nesc to dismiss';
+    Object.assign(pane, { card: startup, sticky: false });
+    expect(await turn('Third assignment', mainId)).toMatchObject({ ok: true, result: 'Turn 3 complete.' });
+    expect(pane.escapes.at(-1)).toMatchObject({ card: startup });
+    expect(pane.pastedOver).toEqual(['', 'Tip · esc to dismiss', '']);
+  });
+
+  it('presses Escape again on the same words of a startup card once the program starts anew, after they stayed as the words of a reply', async () => {
+    const { pane, mainId, turn } = cardPane();
+    await turn('First assignment', null);
+    const words = 'Tip · esc to dismiss';
+    Object.assign(pane, { card: words, sticky: true });
+    await turn('Second assignment', mainId);
+    expect(pane.escapes).toHaveLength(3);
+    /* Its pane is gone: the program that starts anew shows the card as one of its own start, which an Escape takes off. */
+    Object.assign(pane, { alive: false, sticky: false });
+    expect(await turn('Third assignment', mainId)).toMatchObject({ ok: true, result: 'Turn 3 complete.' });
+    expect(pane.escapes).toHaveLength(4);
+    expect(pane.pastedOver.at(-1)).toBe('');
+  });
+
+  it('presses no Escape on a startup card while someone starts typing as its screen is read, and presses it once they are quiet', async () => {
+    const { host, agentKey, pane, turn } = cardPane();
+    pane.card = 'Introducing Gemini 4 Neon\nesc to dismiss';
+    /* No one typed when the node checked, and someone does as the screen it reads in its input lane comes back. */
+    const lane = host['inputLane'].bind(host);
+    let reading = false;
+    vi.spyOn(host as unknown as { inputLane: typeof lane }, 'inputLane').mockImplementation((a, run) => lane(a, async () => {
+      reading = true;
+      try {
+        return await run();
+      } finally {
+        reading = false;
+      }
+    }));
+    const person = { typedAt: null as number | null };
+    pane.onScreen = () => {
+      if (!reading || person.typedAt !== null) return;
+      person.typedAt = Date.now();
+      host['agent'](agentKey).typedAt = person.typedAt;
+    };
+    expect(await turn('First assignment', null)).toMatchObject({ ok: true, result: 'Turn 1 complete.' });
+    expect(person.typedAt).not.toBeNull();
+    expect(pane.escapes.length).toBeGreaterThan(0);
+    for (const press of pane.escapes) expect(press.at - person.typedAt!).toBeGreaterThanOrEqual(500);
+    expect(pane.pastedOver).toEqual(['']);
   });
 
   it('never presses Escape over an unkept person draft, dismisses the banner once kept, and dismisses banners after an unbound pane died', async () => {
