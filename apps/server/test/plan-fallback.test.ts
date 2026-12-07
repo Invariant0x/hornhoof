@@ -305,6 +305,107 @@ describe('a plan at its limit', () => {
     expect(await c.agentOf(c.watcher.id)).toMatchObject({ subscriptionId: picked.id });
     expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: c.sub.id });
   });
+
+  it('moves waiting work onto an eligible fallback when a plan loses its sign-in, and brings everyone home once signed in again', async () => {
+    const c = await atWork();
+    const home = await c.personal('Primary Claude', 'claude');
+    const [homeNode] = await c.db.select().from(nodes).where(eq(nodes.subscriptionId, home.id));
+    await c.done(c.first.id);
+    for (const id of [c.agent.id, c.head.id]) {
+      await c.db.update(agents).set({ subscriptionId: home.id, nodeId: homeNode!.id }).where(eq(agents.id, id));
+    }
+    await c.db.update(subscriptions).set({ fallbacks: [{ subscription: c.spare.id, model: null }] }).where(eq(subscriptions.id, home.id));
+
+    await wakeAll(c.ctx, [{ agentId: c.agent.id, taskId: c.task.id, why: 'assigned' }]);
+    const turn = (await c.runningOf(c.agent.id))!;
+    expect(turn.subscriptionId).toBe(home.id);
+
+    /* Provider auth blip flips the node and plan to needs_login: everyone moves to Spare and the turn continues there. */
+    await handleNodeMessage(
+      c.ctx,
+      nodeIdentity(homeNode!.id),
+      { type: 'job.done', jobId: turn.id, ok: false, sessionId: 's1', error: 'agent_failed', result: '', tail: 'Expired', failure: { kind: 'auth', text: 'oauth_org_not_allowed', retryable: false } },
+      new Date(),
+    );
+
+    expect((await c.db.select().from(subscriptions).where(eq(subscriptions.id, home.id)))[0]!.status).toBe('needs_login');
+    expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: c.spare.id });
+    expect(await c.agentOf(c.head.id)).toMatchObject({ subscriptionId: c.spare.id });
+    const continued = (await c.runningOf(c.agent.id))!;
+    expect(continued).toMatchObject({ subscriptionId: c.spare.id, continueOf: turn.id });
+    expect(await c.card(c.agent.id)).toMatchObject({ subscription: { id: c.spare.id }, fallback: { home: { id: home.id }, until: null } });
+
+    /* Home node signs back in: idle Hana returns home at once, Bruno returns home as soon as his running turn ends. */
+    await handleNodeMessage(c.ctx, nodeIdentity(homeNode!.id), { type: 'status', loggedIn: true, limits: null }, new Date());
+    expect(await c.agentOf(c.head.id)).toMatchObject({ subscriptionId: home.id });
+    expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: c.spare.id });
+    await c.done(continued.id);
+    expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: home.id, model: 'claude-opus-5-5', effort: 'high' });
+    expect((await c.card(c.agent.id)).fallback).toBeNull();
+  });
+
+  it('moves onto a configured fallback when the home machine is offline, and returns home when it reconnects', async () => {
+    const c = await atWork();
+    const home = await c.personal('Home Plan', 'claude');
+    const [homeNode] = await c.db.select().from(nodes).where(eq(nodes.subscriptionId, home.id));
+    await c.db.update(nodes).set({ lastSeenAt: new Date(Date.now() - 10 * MIN) }).where(eq(nodes.id, homeNode!.id));
+    await c.done(c.first.id);
+    await c.db.update(agents).set({ subscriptionId: home.id, nodeId: homeNode!.id }).where(eq(agents.id, c.head.id));
+    await c.db.update(subscriptions).set({ fallbacks: [{ subscription: c.spare.id, model: null }] }).where(eq(subscriptions.id, home.id));
+
+    /* Home node goes offline; Spare remains online. */
+    const readySpy = vi.spyOn(c.ctx.hub, 'isReady').mockImplementation(id => !(id.kind === 'node' && id.nodeId === homeNode!.id));
+    const onlineSpy = vi.spyOn(c.ctx.hub, 'isOnline').mockImplementation(id => !(id.kind === 'node' && id.nodeId === homeNode!.id));
+
+    /* Writing to Hana moves her to Spare instead of refusing with machine_offline. */
+    const sent = await c.app.inject({ method: 'POST', url: `/api/agents/${c.head.id}/messages`, payload: { text: 'Coordinate the release.' }, ...c.as(c.ceo) });
+    expect(sent.statusCode).toBeLessThan(300);
+    expect(await c.agentOf(c.head.id)).toMatchObject({ subscriptionId: c.spare.id });
+    const onSpare = (await c.runningOf(c.head.id))!;
+    expect(onSpare.subscriptionId).toBe(c.spare.id);
+    await c.done(onSpare.id);
+
+    /* Home machine reconnects and says hello: Hana returns home. */
+    readySpy.mockReturnValue(true);
+    onlineSpy.mockReturnValue(true);
+    await handleNodeMessage(c.ctx, nodeIdentity(homeNode!.id), { type: 'hello', version: '0.29.2', loggedIn: true, running: [] }, new Date());
+    expect(await c.agentOf(c.head.id)).toMatchObject({ subscriptionId: home.id });
+  });
+
+  it('tells the orchestrator once with waiting turn count and sign-in action when needs_login has no fallback with room', async () => {
+    const c = await atWork();
+    const home = await c.personal('Team Claude', 'claude');
+    const [homeNode] = await c.db.select().from(nodes).where(eq(nodes.subscriptionId, home.id));
+    const budgeted = await c.personal('Budgeted Plan', 'antigravity');
+    await c.done(c.first.id);
+
+    /* Orchestrator runs on its own ready key; Spare is at 100%, Budgeted Plan is past its 80% task budget. */
+    await c.db.update(agents).set({ subscriptionId: (await c.plan('Orchestrator key')).id }).where(eq(agents.id, c.orchestrator.id));
+    await c.limits(c.spare.id, c.full());
+    await c.db.update(subscriptions).set({ budget: 80 }).where(eq(subscriptions.id, budgeted.id));
+    await c.limits(budgeted.id, { status: 'allowed', windows: [{ name: 'seven_day', utilization: 0.86, resetsAt: c.resetsAt() }] });
+    await c.db.update(subscriptions).set({ fallbacks: [{ subscription: c.spare.id, model: null }, { subscription: budgeted.id, model: null }] }).where(eq(subscriptions.id, home.id));
+
+    await c.db.update(agents).set({ subscriptionId: home.id, nodeId: homeNode!.id }).where(eq(agents.id, c.agent.id));
+    await wakeAll(c.ctx, [{ agentId: c.agent.id, taskId: c.task.id, why: 'assigned' }]);
+    const turn = (await c.runningOf(c.agent.id))!;
+
+    await handleNodeMessage(
+      c.ctx,
+      nodeIdentity(homeNode!.id),
+      { type: 'job.done', jobId: turn.id, ok: false, sessionId: 's1', error: 'not_logged_in', result: '', tail: 'Not logged in' },
+      new Date(),
+    );
+    for (let i = 0; i < 3; i++) await pump(c.ctx, c.agent.id);
+
+    expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: home.id });
+    const told = (await c.turnsOf(c.orchestrator.id)).filter(j => j.prompt.includes('needs a sign-in'));
+    expect(told).toHaveLength(1);
+    expect(told[0]!.prompt).toContain('Team Claude');
+    expect(told[0]!.prompt).toContain('1 waiting turn cannot run');
+    expect(told[0]!.prompt).toContain('their work waits: Bruno.');
+    expect(told[0]!.prompt).toContain('Sign in to Team Claude on the Subscriptions screen');
+  });
 });
 
 describe('the fallbacks of a plan', () => {
