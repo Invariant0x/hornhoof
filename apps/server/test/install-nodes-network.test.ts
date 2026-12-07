@@ -591,6 +591,39 @@ describe('the network a computer\'s nodes share with their front', () => {
     expect(update.calls.some(call => call.includes(`host.docker.internal:${beta.port}`) || call.includes(`host.docker.internal:${alpha.port}`))).toBe(false);
   });
 
+  it("chooses no front at a node update when the user's own installs that name the server know two different companies", () => {
+    const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const joined = computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });
+    expect(joined.code, joined.out).toBe(0);
+    const coreDir = computer.folder('hornhoof-qwerty');
+    const fronts = () => readFileSync(join(computer.portsDir, 'fronts'), 'utf8').split('\n');
+    const corePort = fronts().find(line => line.startsWith('hornhoof-qwerty|'))!.split('|')[1];
+    const own = { HOME: computer.home, HORNHOOF_HOME: join(computer.home, '.hornhoof'), HORNHOOF_DIR: join(computer.home, 'hornhoof') };
+    /* A data server in this user's own folders that also names the company's address, but knows another company. */
+    const made = install({
+      args: ['server', '--name', 'beta'], tty: '\n',
+      env: { ...own, STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1', STUB_IP_ADDR: LAN_ADDR_A, STUB_IP_ROUTE: LAN_ROUTE_A },
+    });
+    expect(made.code, made.out).toBe(0);
+    const betaDir = join(computer.home, 'hornhoof-beta');
+    writeFileSync(join(betaDir, '.env'), readFileSync(join(betaDir, '.env'), 'utf8').replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${SERVER}`));
+    const betaPort = fronts().find(line => line.startsWith('hornhoof-beta|'))!.split('|')[1];
+
+    const update = install({
+      args: [], env: {
+        ...own, STUB_PORTS_DIR: computer.portsDir, STUB_REAL_COMPOSE: '1',
+        STUB_CORES: `hornhoof-qwerty:${coreDir}:${corePort}`, STUB_SERVERS: `hornhoof-beta:${betaDir}:${betaPort}`,
+        STUB_DATA_COMPANIES: `hornhoof-beta=${COMPANY_B}`,
+        STUB_CONTAINERS: `${NODE_A}=${SERVER}`, STUB_NODE_IMAGES: `${NODE_A}=${OLD_IMAGE}`, STUB_NODE_SERVERS: `${NODE_A}=${SERVER}`,
+        STUB_INITIAL_ENDPOINTS: `${NODE_A}|bridge|172.17.0.2|`,
+      },
+    });
+    expect(update.code, update.out).toBe(0);
+    expect(startOf(update.calls, NODE_A)).toBeDefined();
+    expect(update.calls.some(call => call.includes('hornhoof-beta_nodes') || call.includes('hornhoof-qwerty_nodes'))).toBe(false);
+    expect(update.calls.some(call => call.includes(`host.docker.internal:${betaPort}`) || call.includes(`host.docker.internal:${corePort}`))).toBe(false);
+  });
+
   it("keeps the company's own worker front when a neighbour's worker core says it is the same company", () => {
     const computer = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
     const joined = computer.runJoin([], { STUB_JOIN_BODY: body(core(COMPANY_A), plan(SUB_A, 'claude')) });
