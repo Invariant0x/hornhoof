@@ -579,6 +579,43 @@ describe('Machines', () => {
     expect(screen.queryByText(commandCode(withKey(COMMAND)))).not.toBeInTheDocument();
   });
 
+  /* #2403: the person's own plan on their own machine, whose node there is not connected. */
+  const lostCodex = () => ({ ...MACHINES[0]!, plans: [MACHINES[0]!.plans[0]!, { id: 's-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false }] });
+
+  it("installs a plan of the person's own again on their machine where its node is not connected, after a confirm (#2403)", async () => {
+    const id = 'b'.repeat(64);
+    const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+    const calls = lists({
+      'GET /api/machines': [200, { machines: [lostCodex(), ...MACHINES.slice(1)], builtin: BUILTIN }],
+      'POST /api/machines/m1/plans/s-codex/restore': [201, { id, command: COMMAND, expiresAt }],
+    });
+    const user = userEvent.setup();
+    render(<Machines me={ME} />);
+    const mac = inTab(await openCard('dev-laptop'), 'plans');
+    expect(within(mac).queryByRole('button', { name: 'Install Claude again on dev-laptop' })).not.toBeInTheDocument();
+    await user.click(within(mac).getByRole('button', { name: 'Install Codex again on dev-laptop' }));
+    expect(within(mac).getByText("Install Codex again on dev-laptop? The node's old key stops working at once, and the node keeps its id. Then run the command on dev-laptop.")).toBeInTheDocument();
+    await user.click(within(mac).getByRole('button', { name: 'Cancel' }));
+    expect(calls.some(c => c.method === 'POST')).toBe(false);
+    await user.click(within(mac).getByRole('button', { name: 'Install Codex again on dev-laptop' }));
+    await user.click(within(mac).getByRole('button', { name: 'Install again' }));
+    expect(calls.find(c => c.method === 'POST')).toEqual({ method: 'POST', path: '/api/machines/m1/plans/s-codex/restore', body: undefined });
+    expect(await screen.findByText(commandCode(withKey(COMMAND)))).toBeInTheDocument();
+    expect(screen.getByText(/^Run this in a terminal on dev-laptop\./)).toBeInTheDocument();
+  });
+
+  it('asks in Russian before installing a plan again, and offers it on no machine of another person (#2403)', async () => {
+    localStorage.setItem('hh-lang', 'ru');
+    const maria = { ...MACHINES[1]!, plans: [{ id: 's-codex', provider: 'codex' as const, status: 'needs_login' as const, online: false }] };
+    lists({ 'GET /api/machines': [200, { machines: [lostCodex(), maria, ...MACHINES.slice(2)], builtin: BUILTIN }] });
+    const user = userEvent.setup();
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(within(inTab(await openCard('build-box'), 'plans')).queryByRole('button', { name: /заново/ })).not.toBeInTheDocument();
+    const mac = inTab(card('dev-laptop'), 'plans');
+    await user.click(within(mac).getByRole('button', { name: 'Установить Codex заново на dev-laptop' }));
+    expect(within(mac).getByText('Установить Codex заново на dev-laptop? Старый ключ узла сразу перестанет работать, а узел сохранит свой ID. Затем выполните команду на dev-laptop.')).toBeInTheDocument();
+  });
+
   it('keeps machine and add-plan commands visible across tab switches and reloads with expiry, Copy and Cancel, and removes them on join, expiry or Cancel', async () => {
     const expiresAt = new Date(Date.now() + 3600_000).toISOString();
     const machineCmd = { id: '1'.repeat(64), kind: 'machine' as const, plans: [], machineId: null, machine: null, command: `${COMMAND}-MACHINE`, expiresAt };
