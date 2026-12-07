@@ -91,7 +91,7 @@ function executorInScope(owner: typeof agents.$inferSelect | undefined, task: Ta
   return Boolean(owner?.subscriptionId && owner.kind !== 'assistant' && owner.departmentId === task.departmentId && (!owner.productId || owner.productId === task.productId));
 }
 
-async function availableExecutor(db: Reader['db'], task: Task): Promise<string | null> {
+export async function availableExecutor(db: Reader['db'], task: Task): Promise<string | null> {
   if (!task.executorAgentId) return null;
   const [owner] = await db.select().from(agents).where(and(eq(agents.id, task.executorAgentId), eq(agents.companyId, task.companyId), isNull(agents.removedAt), isNull(agents.switchedOffAt)));
   return executorInScope(owner, task) && !(await turnkeyTeamOf(db, task.companyId, owner.id)) ? owner.id : null;

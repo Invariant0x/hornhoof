@@ -16,7 +16,7 @@ import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isola
 import { nodeWorkError, programStartCheck } from './agy-files.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
-import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
+import { NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
 import { machineReader, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
 import { agentBusy } from './disk/agent-folders.js';
@@ -39,7 +39,8 @@ import { atFront, dataDir, isRemoved, markRemoved, readState, rememberSession, w
 import { waitUpdate } from './wait-update.js';
 import { SETUP_CHECK_MS, SetupWait } from './setup-wait.js';
 import { harnessRemote } from './test-harness.js';
-import { partFiles, removeOldParts, runTests, syncHarness, worktreeHarness, type Worktree } from './tests.js';
+import { partFiles, PartsAfterStart, removeOldParts, runTests, syncHarness, worktreeHarness, type Worktree } from './tests.js';
+import type { RunsOptions } from './disk/runs.js';
 import { SIGNED_OUT as AGY_SIGNED_OUT } from './providers/antigravity.js';
 import { SIGNED_OUT as CLAUDE_SIGNED_OUT } from './providers/claude.js';
 import { SIGNED_OUT as CODEX_SIGNED_OUT } from './providers/codex.js';
@@ -133,6 +134,8 @@ type RunOptions = {
   testUser?: JobUser | null;
   /* Runs a part of a test run; tests pass a fake. */
   runPart?: typeof runTests;
+  /* What the start sees of what a restart left in the folders of parts, and how it removes another user's; tests pass fakes. */
+  oldRuns?: RunsOptions;
   describeEnvironment?: typeof readTestEnvironment;
   /* The node build it says in its hello; none from a node built by hand. */
   build?: string;
@@ -228,7 +231,7 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
 const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
 
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
-export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
+export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, oldRuns, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
   if (!builtin && isRemoved(dir)) {
     writeLog('This node was removed in Hornhoof.');
     return { stop() {} };
@@ -252,7 +255,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* For a program's own words, which may hold what Hornhoof must not keep: the machine's output only, secrets hidden,
      never the log the node gives Hornhoof. */
   const onMachine = (line: string) => writeLog(nodeLog(line, [...known]));
-  removeOldParts(dir, log);
+  /* What a restart left in the folders of parts goes while the node connects and its agents take turns; the parts, harness
+     syncs, author checks and worktree builds that work there wait for it (#2420). */
+  const oldParts = removeOldParts(dir, log, oldRuns);
   const toolsUrl = `${state.server}/mcp`;
   /* The task's files a part of work takes in and puts back. */
   const files = partFiles(state.server, state.key);
@@ -403,7 +408,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   let workError: string | null | undefined = workAtStart === null ? null : undefined;
   /* A list of runtimes the start left incomplete is completed later, and Hornhoof hears of it with the status. */
   const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser, () => tellStatus()).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
-  const partUser = new TestPartUser();
+  const partUser = new PartsAfterStart(oldParts);
   const authorChecks = new AuthorChecks(dir, testUser, partUser, emit);
   const testMessages = new NodeTestMessages({ dir, describe: describeEnvironment, capabilities: testCapabilities, stopped: () => stopped, testing, unconfirmed: { has: partId => outbox.doneParts().includes(partId) }, run: testOne, harness: syncOne, emit });
   const noRunsNow = () => checks.refused() ?? noRunsBecause(testUser, browserError);
@@ -708,7 +713,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* An agent's worktree gets its commit's dependencies from the company's harness, on a node that builds apart from its agents.
      A build takes the machine's turn for heavy work, as the agent's own install would. */
   const worktreeDependencies = testUser && testCapabilities.testHarness
-    ? (tree: Worktree, signal?: AbortSignal) => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) })
+    ? (tree: Worktree, signal?: AbortSignal) => oldParts.then(() => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) }))
     : undefined;
 
   async function runOne(m: JobRun, signal: AbortSignal) {

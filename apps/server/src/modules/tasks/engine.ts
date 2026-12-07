@@ -12,6 +12,7 @@ import { holdPlace } from '../tracker/pipelines.js';
 import { responsibleRoute } from '../tracker/responsible-requests.js';
 import { submitAtTests, testsReport, type Verification } from './echelons-tests.js';
 import { requireBaseOnLine } from './echelons-main.js';
+import { maySubmitReadyTakeIn, submitReadyTakeIn } from './echelons-ready.js';
 import { acceptCandidate, type AcceptanceInput } from './echelons-accept.js';
 import { architectureReport, coordinationReport } from './echelons-report.js';
 import { replayedSubmission, submissionOperation, type Submission } from './echelons-operations.js';
@@ -399,13 +400,21 @@ export async function createTask(ctx: Ctx, actor: Actor, input: NewTask): Promis
   return { task, wakes };
 }
 
+const isReadyCodeRoute = (route: Route): boolean => route.state.resultKind === 'code' && route.state.phase === 'ready';
+
+async function maySubmitOnTask(ctx: Live, task: Task, route: Route, agentId: string): Promise<boolean> {
+  if (isReadyCodeRoute(route)) return maySubmitReadyTakeIn(ctx, task, agentId);
+  return task.assigneeAgentId === agentId;
+}
+
 export async function submissionTask(ctx: Live, agentId: string, taskId: string): Promise<Task> {
   const task = await loadTask(ctx.db, taskId);
   stillOpen(task);
-  const kind = (await routeOf(ctx.db, task)).state.resultKind;
+  const route = await routeOf(ctx.db, task);
+  const kind = route.state.resultKind;
   if (kind === 'turnkey') throw turnkeyWork(task);
   if (!isStaged(kind)) throw refuse(400, 'task_invalid', `#${task.number} has a coordination result. Report its checked child results.`);
-  if (task.assigneeAgentId !== agentId) throw notYours(task, 'is not waiting for your work');
+  if (!(await maySubmitOnTask(ctx, task, route, agentId))) throw notYours(task, 'is not waiting for your work');
   refusePaused(task);
   if (task.status === 'waiting' && (await waitsForPerson(ctx.db, task.id))) throw refuse(409, 'task_invalid', `#${task.number} waits for a person's answer first.`);
   await refuseWaiting(ctx.db, task);
@@ -464,6 +473,7 @@ async function commitHandIn(ctx: Live, agentId: string, task: Task, route: Route
 async function submitCandidate(ctx: Live, agentId: string, taskId: string, r: Submission, operation: ReturnType<typeof submissionOperation>): Promise<Moved> {
   const task = await submissionTask(ctx, agentId, taskId);
   const route = await routeOf(ctx.db, task);
+  if (isReadyCodeRoute(route)) return submitReadyTakeIn(ctx, agentId, task, route, r, operation);
   requireSubmissionStage(task, route);
   if (route.state.stage === 'tests') return submitAtTests(ctx, agentId, task, route, r, operation);
   const { input, candidate, review, recorded, baseMoved } = route.state.resultKind === 'document'
