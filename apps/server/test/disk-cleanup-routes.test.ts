@@ -5,9 +5,10 @@
    computer. A fake node answers with made-up objects. */
 import { createHash } from 'node:crypto';
 import { DISK_CLEANUP_AREAS, type ServerMessage } from '@hornhoof/protocol';
+import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { orchestratorHeaders } from '../src/auth/internal.js';
-import { agents, companies, departments, nodes, subscriptions } from '../src/db/schema.js';
+import { agents, companies, departments, machines, nodes, subscriptions } from '../src/db/schema.js';
 import { as, connectNode, listen, nextOf, setUpCompany, testApp, until, type FakeNode } from './helpers.js';
 import { invitePerson } from './helpers-company.js';
 
@@ -29,7 +30,7 @@ async function bobsMachine(env: Record<string, string> = {}) {
   node.send({ type: 'hello', version: '0.47.0', loggedIn: true, running: [], load: { cpus: 8, load: 1, memFree: 8e9, memTotal: 16e9, tests: 0, jobs: 0 } });
   const me = (await app.inject({ url: '/api/me', ...as(bob) })).json();
   const [row] = await db.select({ id: nodes.id }).from(nodes);
-  return { app, db, ceo, bob, node, machine: joined.machine.id as string, bobId: (me.person?.id ?? me.id) as string, label: row!.id.slice(0, 8) };
+  return { app, db, url, ceo, bob, node, key: joined.nodes[0].key as string, machine: joined.machine.id as string, bobId: (me.person?.id ?? me.id) as string, label: row!.id.slice(0, 8) };
 }
 
 /* Bob's machine worker-2 with his Claude and Codex plans, each with its node connected. */
@@ -59,9 +60,9 @@ async function plans(node: FakeNode) {
 }
 
 /* The node cleans the plan it was asked to: the cache went, the test folder changed since. */
-async function cleans(node: FakeNode): Promise<Extract<ServerMessage, { type: 'disk.cleanup.run' }>> {
+async function cleans(node: FakeNode, afterAt: string = AT): Promise<Extract<ServerMessage, { type: 'disk.cleanup.run' }>> {
   const asked = await nextOf(node, 'disk.cleanup.run');
-  node.send({ type: 'disk.cleanup.done', requestId: asked.requestId, result: { state: 'complete', scope: 'dockerVm', expectedBytes: 4096, actualBytes: 4096, released: [{ id: 'cache/dependencies/aa', bytes: 4096 }], skips: [{ id: 'tests/part-1', reason: 'changed' }], before: measure, after: { ...measure, freeBytes: 100e9 + 4096 } } });
+  node.send({ type: 'disk.cleanup.done', requestId: asked.requestId, result: { state: 'complete', scope: 'dockerVm', expectedBytes: 4096, actualBytes: 4096, released: [{ id: 'cache/dependencies/aa', kind: 'cache', bytes: 4096 }], skips: [{ id: 'tests/part-1', reason: 'changed' }], before: measure, after: { ...measure, freeBytes: 100e9 + 4096, measuredAt: afterAt, validUntil: afterAt } } });
   return asked;
 }
 
@@ -84,11 +85,19 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     expect(word).toMatchObject({ planAt: AT, areas: [...DISK_CLEANUP_AREAS] });
     const done = await cleaned;
     expect(done.statusCode).toBe(200);
-    expect(done.json().result).toMatchObject({ state: 'complete', expectedBytes: 4096, actualBytes: 4096, released: [{ id: `${label}/cache/dependencies/aa`, bytes: 4096 }], skips: [{ id: `${label}/tests/part-1`, reason: 'changed' }], before: { freeBytes: 100e9 }, after: { freeBytes: 100e9 + 4096 } });
+    expect(done.json().result).toMatchObject({ state: 'complete', expectedBytes: 4096, actualBytes: 4096, released: [{ id: `${label}/cache/dependencies/aa`, kind: 'cache', bytes: 4096 }], skips: [{ id: `${label}/tests/part-1`, reason: 'changed' }], before: { freeBytes: 100e9 }, after: { freeBytes: 100e9 + 4096 } });
   });
 
-  it('carries out no plan but the last one shown, and that one once', async () => {
+  it('carries out no plan but the last one shown, and that one once, or before 30 minutes pass on ctx.clock', async () => {
     const { app, bob, node, machine } = await bobsMachine();
+    let nowMs = Date.parse(AT);
+    app.ctx.clock = () => nowMs;
+    const expiredPlan = app.inject({ ...preview(machine), ...as(bob) });
+    await plans(node);
+    const { plan: firstPlan } = (await expiredPlan).json();
+    nowMs += 30 * 60_000 + 1;
+    expect((await app.inject({ ...run(machine, firstPlan.at), ...as(bob) })).statusCode, 'expired past 30 minutes').toBe(409);
+
     const planned = app.inject({ ...preview(machine), ...as(bob) });
     await plans(node);
     const { plan } = (await planned).json();
@@ -100,34 +109,79 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     expect((await app.inject({ ...run(machine, plan.at), ...as(bob) })).statusCode, 'the same plan again').toBe(409);
   });
 
-  it('refuses a head for the owner, another person, the CEO of a computer that is not theirs, and asks no node', async () => {
-    const { app, db, ceo, node, machine, bobId } = await bobsMachine();
+  it('refuses a head for the owner, another person, the CEO or orchestrator on a computer that is not theirs, re-checks rights on run, and lets the orchestrator act on the owner computer', async () => {
+    const { app, db, url, ceo, bob, node, machine, bobId } = await bobsMachine();
+    onTestFinished(() => node.close());
     const dana = await invitePerson(app, ceo, { name: 'Dana', email: 'dana@example.com', access: { whole: true } });
     const [acme] = await db.select().from(companies);
     const [plan] = await db.select().from(subscriptions);
+    const [orchestrator] = await db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    const ceoMe = (await app.inject({ url: '/api/me', ...as(ceo) })).json();
+    const ceoId = (ceoMe.person?.id ?? ceoMe.id) as string;
     const [sales] = await db.insert(departments).values({ companyId: acme!.id, templateKey: 'sales', roleCode: 'SAL' }).returning();
     const [head] = await db.insert(agents).values({ companyId: acme!.id, subscriptionId: plan!.id, model: '', kind: 'head', name: 'Sasha', roleKey: 'SAL-HEAD', departmentId: sales!.id }).returning();
-    const heard: string[] = [];
-    void (async () => {
-      for (;;) heard.push((await node.next()).type);
-    })().catch(() => {});
     for (const call of [preview(machine), run(machine, AT)]) {
       expect((await app.inject({ ...call, headers: orchestratorHeaders(bobId, head!.id) })).statusCode, `${call.url} from a head for the owner`).toBe(403);
+      expect((await app.inject({ ...call, headers: orchestratorHeaders(ceoId, orchestrator!.id) })).statusCode, `${call.url} from the orchestrator on Bob computer`).toBe(403);
       expect((await app.inject({ ...call, ...as(dana) })).statusCode, `${call.url} from another person`).toBe(403);
       expect((await app.inject({ ...call, ...as(ceo) })).statusCode, `${call.url} from the CEO`).toBe(403);
     }
-    expect(heard.filter(type => type.startsWith('disk.cleanup'))).toEqual([]);
+
+    /* Run-time permission recheck: Bob plans (and no earlier 403 sent any disk.cleanup message), then loses ownership before run -> 403. */
+    const bobPlanned = app.inject({ ...preview(machine), ...as(bob) });
+    const seenTypes: string[] = [];
+    for (;;) {
+      const m = await node.next();
+      seenTypes.push(m.type);
+      if (m.type === 'disk.cleanup.plan') {
+        node.send({ type: 'disk.cleanup.planned', requestId: m.requestId, plan: { at: AT, expectedBytes: 4096, take: [], skips: [] } });
+        break;
+      }
+    }
+    expect(seenTypes.filter(type => type.startsWith('disk.cleanup'))).toEqual(['disk.cleanup.plan']);
+    const bobShown = await bobPlanned;
+    expect(bobShown.statusCode).toBe(200);
+    await db.update(machines).set({ personId: ceoId }).where(eq(machines.id, machine));
+    expect((await app.inject({ ...run(machine, bobShown.json().plan.at as string), ...as(bob) })).statusCode, 'right lost before run').toBe(403);
+
+    /* Orchestrator acting for the CEO on the CEO's own non-server computer succeeds. */
+    const ceoConn = (await app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['claude'] }, ...as(ceo) })).json();
+    const ceoJoin = (await app.inject({ method: 'POST', url: '/api/nodes/join', payload: { code: (ceoConn.command as string).split('--join ')[1], machineId: 'linux-0099-ceoo', hostname: 'ceo-mac', os: 'darwin', arch: 'arm64' } })).json();
+    const ceoNode = await connectNode(url, ceoJoin.nodes[0].key as string);
+    onTestFinished(() => ceoNode.close());
+    ceoNode.send({ type: 'hello', version: '0.47.0', loggedIn: true, running: [], load: { cpus: 8, load: 1, memFree: 8e9, memTotal: 16e9, tests: 0, jobs: 0 } });
+    const orchPreview = app.inject({ ...preview(ceoJoin.machine.id as string), headers: orchestratorHeaders(ceoId, orchestrator!.id) });
+    await plans(ceoNode);
+    const orchShown = await orchPreview;
+    expect(orchShown.statusCode).toBe(200);
+    const orchClean = app.inject({ ...run(ceoJoin.machine.id as string, orchShown.json().plan.at as string), headers: orchestratorHeaders(ceoId, orchestrator!.id) });
+    await cleans(ceoNode);
+    expect((await orchClean).statusCode).toBe(200);
   });
 
-  it("refuses a cleaning of the server's own computer, whose built-in node runs every company of the server, even to its owner", async () => {
+  it("refuses a cleaning of the server's own computer to every joiner on that host and to the orchestrator", async () => {
     const own = createHash('sha256').update('hornhoof-host:linux-0001-abcd').digest('hex');
-    const { app, bob, machine } = await bobsMachine({ HORNHOOF_HOST_ID: own });
-    const refused = await app.inject({ ...preview(machine), ...as(bob) });
-    expect(refused.statusCode).toBe(403);
-    expect((await app.inject({ ...run(machine, AT), ...as(bob) })).statusCode).toBe(403);
+    const { app, db, ceo, bob } = await bobsMachine({ HORNHOOF_HOST_ID: own });
+    /* CEO joins the same physical server host first/beside Bob, so two machine rows share linux-0001-abcd. */
+    const ceoConn = (await app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['claude'] }, ...as(ceo) })).json();
+    const ceoJoined = (await app.inject({ method: 'POST', url: '/api/nodes/join', payload: { code: (ceoConn.command as string).split('--join ')[1], machineId: 'linux-0001-abcd', hostname: 'server-host', os: 'linux', arch: 'x86_64' } })).json();
+    const ceoMachine = ceoJoined.machine.id as string;
+    const bobConn = (await app.inject({ method: 'POST', url: '/api/subscriptions/connect', payload: { providers: ['codex'] }, ...as(bob) })).json();
+    const bobSecond = (await app.inject({ method: 'POST', url: '/api/nodes/join', payload: { code: (bobConn.command as string).split('--join ')[1], machineId: 'linux-0001-abcd', hostname: 'server-host', os: 'linux', arch: 'x86_64' } })).json();
+    const bobMachine = bobSecond.machine.id as string;
+    /* Make CEO's row earlier in createdAt so builtinMachine() returns CEO's row while Bob queries Bob's row. */
+    await db.update(machines).set({ createdAt: new Date('2026-01-01T00:00:00.000Z') }).where(eq(machines.id, ceoMachine));
+    const [orchestrator] = await db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    const ceoMe = (await app.inject({ url: '/api/me', ...as(ceo) })).json();
+    const ceoId = (ceoMe.person?.id ?? ceoMe.id) as string;
+
+    expect((await app.inject({ ...preview(ceoMachine), ...as(ceo) })).statusCode).toBe(403);
+    expect((await app.inject({ ...preview(ceoMachine), headers: orchestratorHeaders(ceoId, orchestrator!.id) })).statusCode).toBe(403);
+    expect((await app.inject({ ...preview(bobMachine), ...as(bob) })).statusCode, 'second joiner on server host').toBe(403);
+    expect((await app.inject({ ...run(bobMachine, AT), ...as(bob) })).statusCode, 'second joiner run on server host').toBe(403);
   });
 
-  it('puts the plans and the results of every node of the machine together, and shows a node that could not as all of it staying', async () => {
+  it('puts the plans and the results of every node together, picking the newest after measurement and showing silent nodes as staying', async () => {
     const { app, bob, machine, nodes: [one, two], labels } = await twoNodes();
     const planned = app.inject({ ...preview(machine), ...as(bob) });
     await Promise.all([plans(one!), plans(two!)]);
@@ -136,9 +190,20 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     expect(plan.take.map((item: { id: string }) => item.id).sort()).toEqual(labels.map(label => `${label}/cache/dependencies/aa`).sort());
 
     const cleaned = app.inject({ ...run(machine, plan.at), ...as(bob) });
+    /* Node one reports a newer measuredAt than node two: result.after must pick the newest measurement, not array order. */
+    const newerAt = '2026-12-07T09:05:00.000Z';
+    const olderAt = '2026-12-07T09:01:00.000Z';
+    await Promise.all([cleans(one!, newerAt), cleans(two!, olderAt)]);
+    const both = (await cleaned).json().result;
+    expect(both.after.measuredAt).toBe(newerAt);
+
+    const againPlan = app.inject({ ...preview(machine), ...as(bob) });
+    await Promise.all([plans(one!), plans(two!)]);
+    const nextPlan = (await againPlan).json().plan;
+    const partialClean = app.inject({ ...run(machine, nextPlan.at), ...as(bob) });
     const [, refused] = await Promise.all([cleans(one!), nextOf(two!, 'disk.cleanup.run')]);
     two!.send({ type: 'disk.cleanup.done', requestId: refused.requestId, error: 'the disk could not be read' });
-    const { result } = (await cleaned).json();
+    const { result } = (await partialClean).json();
     expect(result).toMatchObject({ state: 'partial', expectedBytes: 4096, actualBytes: 4096 });
     expect(result.released).toHaveLength(1);
     const silent = result.skips.filter((skip: { reason: string }) => skip.reason === 'unreadable');
@@ -146,8 +211,8 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     expect(silent[0].id).toMatch(/^[0-9a-f-]{8}\/\*$/);
   });
 
-  it('says the plan is stale when the node made another since', async () => {
-    const { app, bob, node, machine } = await bobsMachine();
+  it('says the plan is stale when the node made another since, keeps a valid preview across transient offline, and distinguishes online cleanup errors from offline', async () => {
+    const { app, url, bob, node, key, machine } = await bobsMachine();
     const planned = app.inject({ ...preview(machine), ...as(bob) });
     await plans(node);
     const { plan } = (await planned).json();
@@ -157,9 +222,39 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     const stale = await cleaned;
     expect(stale.statusCode).toBe(409);
     expect(stale.json().error.message).toContain('not the last plan');
+
+    /* Online node failure during run reports the node error without claiming machine_offline. */
+    const secondPreview = app.inject({ ...preview(machine), ...as(bob) });
+    await plans(node);
+    const secondPlan = (await secondPreview).json().plan;
+    const failedClean = app.inject({ ...run(machine, secondPlan.at), ...as(bob) });
+    const failedAsk = await nextOf(node, 'disk.cleanup.run');
+    node.send({ type: 'disk.cleanup.done', requestId: failedAsk.requestId, error: 'permission table unreadable' });
+    const failedRes = await failedClean;
+    expect(failedRes.statusCode).toBe(409);
+    expect(failedRes.json().error.message).toContain('permission table unreadable');
+    expect(failedRes.json().error.reason).not.toBe('machine_offline');
+
+    /* Transient offline before run returns 409 machine_offline WITHOUT consuming the valid preview. */
+    const thirdPreview = app.inject({ ...preview(machine), ...as(bob) });
+    await plans(node);
+    const thirdPlan = (await thirdPreview).json().plan;
+    node.close();
+    await until(async () => (await app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-measure`, ...as(bob) })).statusCode === 409);
+    const whileOff = await app.inject({ ...run(machine, thirdPlan.at), ...as(bob) });
+    expect(whileOff.statusCode).toBe(409);
+    expect(whileOff.json().error).toMatchObject({ reason: 'machine_offline' });
+
+    const back = await connectNode(url, key);
+    onTestFinished(() => back.close());
+    back.send({ type: 'hello', version: '0.47.0', loggedIn: true, running: [], load: { cpus: 8, load: 1, memFree: 8e9, memTotal: 16e9, tests: 0, jobs: 0 } });
+    await until(async () => (await app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-measure`, ...as(bob) })).statusCode === 202);
+    const retried = app.inject({ ...run(machine, thirdPlan.at), ...as(bob) });
+    await cleans(back);
+    expect((await retried).statusCode).toBe(200);
   });
 
-  it('says so while no node of the machine is on the line, or none can plan', async () => {
+  it('says so while no node of the machine is on the line, or disconnects mid-plan without hanging', { timeout: 10_000 }, async () => {
     const { app, bob, node, machine } = await bobsMachine();
     const planned = app.inject({ ...preview(machine), ...as(bob) });
     const asked = await nextOf(node, 'disk.cleanup.plan');
@@ -167,9 +262,14 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     const failed = await planned;
     expect(failed.statusCode).toBe(409);
     expect(failed.json().error.message).toContain('the disk could not be read');
+
+    const cutPlan = app.inject({ ...preview(machine), ...as(bob) });
+    await nextOf(node, 'disk.cleanup.plan');
     node.close();
-    /* Once the server knows the node is off the line, which a word to it says at once. */
-    await until(async () => (await app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-measure`, ...as(bob) })).statusCode === 409);
+    const cut = await cutPlan;
+    expect(cut.statusCode).toBe(409);
+    expect(cut.json().error).toMatchObject({ reason: 'machine_offline' });
+
     const off = await app.inject({ ...preview(machine), ...as(bob) });
     expect(off.statusCode).toBe(409);
     expect(off.json().error).toMatchObject({ reason: 'machine_offline' });

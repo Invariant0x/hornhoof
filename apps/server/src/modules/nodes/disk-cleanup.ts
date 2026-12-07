@@ -9,21 +9,36 @@ import { keyOf, type NodeIdentity } from './hub.js';
    plan the owner last saw, for a while, in memory. */
 
 type Answer = Extract<NodeMessage, { type: 'disk.cleanup.planned' | 'disk.cleanup.done' }>;
+type PendingAsk = { node: string; type: Answer['type']; done(answer: Answer | null): void };
 
-/* The asks of a node that wait for its answer, by their id. */
-const asked = new Map<string, { node: string; type: Answer['type']; done(answer: Answer | null): void }>();
+/* The asks of a node that wait for its answer, by their id, scoped to each server instance. */
+const askedByCtx = new WeakMap<Ctx, Map<string, PendingAsk>>();
+function askedOf(ctx: Ctx): Map<string, PendingAsk> {
+  const known = askedByCtx.get(ctx) ?? new Map<string, PendingAsk>();
+  askedByCtx.set(ctx, known);
+  return known;
+}
 
 /* A node's plan or result as it was asked for; true when the message was one of them. */
-export function diskCleanupArrived(id: NodeIdentity, msg: NodeMessage): boolean {
+export function diskCleanupArrived(ctx: Ctx, id: NodeIdentity, msg: NodeMessage): boolean {
   if (msg.type !== 'disk.cleanup.planned' && msg.type !== 'disk.cleanup.done') return false;
-  const ask = asked.get(msg.requestId);
+  const ask = askedOf(ctx).get(msg.requestId);
   if (ask?.node === keyOf(id) && ask.type === msg.type) ask.done(msg);
   return true;
 }
 
-/* Asks a node and waits for its answer: null when it cannot be told, or says nothing in time. */
+/* Settles open cleanup requests at once when their node leaves the line. */
+export function diskCleanupNodeGone(ctx: Ctx, id: NodeIdentity): void {
+  const gone = keyOf(id);
+  for (const pending of [...askedOf(ctx).values()]) {
+    if (pending.node === gone) pending.done(null);
+  }
+}
+
+/* Asks a node and waits for its answer: null when it cannot be told, disconnects, or says nothing in time. */
 function ask<T extends Answer['type']>(ctx: Ctx, node: NodeIdentity, type: T, word: (requestId: string) => ServerMessage, waitMs: number): Promise<Extract<Answer, { type: T }> | null> {
   const requestId = randomUUID();
+  const asked = askedOf(ctx);
   return new Promise(resolve => {
     const done = (answer: Answer | null) => {
       clearTimeout(timer);
@@ -31,6 +46,7 @@ function ask<T extends Answer['type']>(ctx: Ctx, node: NodeIdentity, type: T, wo
       resolve(answer as Extract<Answer, { type: T }> | null);
     };
     const timer = setTimeout(() => done(null), waitMs);
+    timer.unref();
     asked.set(requestId, { node: keyOf(node), type, done });
     if (!ctx.hub.send(node, word(requestId))) done(null);
   });
@@ -43,8 +59,16 @@ export const CLEAN_WAIT_MS = 2 * 60_000;
 const PREVIEW_MS = 30 * 60_000;
 
 /* The plan the owner last saw of each machine: when, by whom, and which plan of each node it is made of. */
-type Preview = { at: string; personId: string; nodes: { node: NodeIdentity; planAt: string }[] };
-const previews = new Map<string, Preview>();
+export type Preview = { at: string; personId: string; nodes: { node: NodeIdentity; planAt: string }[] };
+const previewsByCtx = new WeakMap<Ctx, Map<string, Preview>>();
+function previewsOf(ctx: Ctx, now = ctx.clock()): Map<string, Preview> {
+  const known = previewsByCtx.get(ctx) ?? new Map<string, Preview>();
+  previewsByCtx.set(ctx, known);
+  for (const [machineId, preview] of known) {
+    if (now - Date.parse(preview.at) > PREVIEW_MS) known.delete(machineId);
+  }
+  return known;
+}
 
 /* A node's name in the objects the owner sees: the first part of its id, or the server's own. */
 const nameOf = (node: NodeIdentity) => (node.kind === 'builtin' ? 'server' : node.nodeId.slice(0, 8));
@@ -63,8 +87,9 @@ export async function planMachine(ctx: Ctx, machineId: string, personId: string,
     if (why) throw new ApiError(409, 'conflict', `The machine could not plan a cleaning of its disk: ${why}`);
     throw none();
   }
-  const at = new Date().toISOString();
-  previews.set(machineId, { at, personId, nodes: planned.map(({ node, plan }) => ({ node, planAt: plan.at })) });
+  const now = ctx.clock();
+  const at = new Date(now).toISOString();
+  previewsOf(ctx, now).set(machineId, { at, personId, nodes: planned.map(({ node, plan }) => ({ node, planAt: plan.at })) });
   const missed = answers.filter(({ answer }) => !answer?.plan).map(({ node }) => silent(node));
   return {
     at,
@@ -74,13 +99,25 @@ export async function planMachine(ctx: Ctx, machineId: string, personId: string,
   };
 }
 
-/* The plan the owner saw at previewAt, taken once: null when it is not the last one this person saw of the machine, or too old. */
-export function takePreview(machineId: string, personId: string, previewAt: string, now = Date.now()): Preview | null {
-  const preview = previews.get(machineId);
+/* Looks up the plan the owner saw at previewAt without consuming it: null when superseded, another person's, or expired. */
+export function peekPreview(ctx: Ctx, machineId: string, personId: string, previewAt: string): Preview | null {
+  const now = ctx.clock();
+  const preview = previewsOf(ctx, now).get(machineId);
   if (!preview || preview.at !== previewAt || preview.personId !== personId || now - Date.parse(preview.at) > PREVIEW_MS) return null;
-  previews.delete(machineId);
   return preview;
 }
+
+/* Consumes the plan the owner saw at previewAt once at least one planned node is on the line to run it. */
+export function takePreview(ctx: Ctx, machineId: string, personId: string, previewAt: string): Preview | null {
+  const preview = peekPreview(ctx, machineId, personId, previewAt);
+  if (!preview) return null;
+  previewsOf(ctx).delete(machineId);
+  return preview;
+}
+
+/* Whether any node that participated in the preview is online now. */
+export const hasOnlinePreviewNode = (preview: Preview, online: NodeIdentity[]): boolean =>
+  preview.nodes.some(({ node }) => online.some(live => keyOf(live) === keyOf(node)));
 
 const STATES: CleanupResultWire['state'][] = ['complete', 'partial', 'interrupted'];
 
@@ -93,12 +130,17 @@ function askToClean(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: E
   return Promise.all(asking.map(async ({ node, planAt }) => ({ node, answer: await ask(ctx, node, 'disk.cleanup.done', requestId => ({ type: 'disk.cleanup.run', requestId, planAt, areas }), CLEAN_WAIT_MS) })));
 }
 
+function newestAfter(done: Done[]): CleanupResultWire['after'] {
+  const stamp = (m: CleanupResultWire['after']) => (m.measuredAt ? Date.parse(m.measuredAt) : -Infinity);
+  return done.reduce((best, { result }) => (stamp(result.after) >= stamp(best) ? result.after : best), done[0]!.result.after);
+}
+
 /* What the nodes did, as one: the worst of their states, partial too while a node of the plan did nothing; the sums of
-   their bytes; what went and what stayed, a node that did nothing as all of it; the disk before the first and after the last. */
+   their bytes; what went and what stayed, a node that did nothing as all of it; the disk before the first and newest after. */
 function together(preview: Preview, done: Done[]): MachineResult {
   const idle = preview.nodes.filter(({ node }) => !done.some(one => keyOf(one.node) === keyOf(node))).map(({ node }) => node);
   const states = [...done.map(({ result }) => result.state), ...(idle.length ? ['partial' as const] : [])];
-  const first = done[0]!.result, last = done.at(-1)!.result;
+  const first = done[0]!.result;
   return {
     state: STATES[Math.max(...states.map(state => STATES.indexOf(state)))]!,
     scope: first.scope,
@@ -107,15 +149,18 @@ function together(preview: Preview, done: Done[]): MachineResult {
     released: done.flatMap(({ node, result }) => named(node, result.released)),
     skips: [...done.flatMap(({ node, result }) => named(node, result.skips)), ...idle.map(silent)],
     before: first.before,
-    after: last.after,
+    after: newestAfter(done),
   };
 }
 
-/* Has the nodes of the plan carry it out and puts their results together: null when none did, stale when every node that
-   answered had another plan by then. */
+/* Has the nodes of the plan carry it out and puts their results together: throws 409 on a reported node error, returns
+   stale_plan when every answering node had another plan, or null when none answered. */
 export async function cleanMachine(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas']): Promise<MachineResult | 'stale_plan' | null> {
   const answers = await askToClean(ctx, preview, online, areas);
   const done = answers.flatMap(({ node, answer }) => (answer?.result ? [{ node, result: answer.result }] : []));
   if (done.length) return together(preview, done);
-  return answers.some(({ answer }) => answer?.error === 'stale_plan') ? 'stale_plan' : null;
+  if (answers.some(({ answer }) => answer?.error === 'stale_plan')) return 'stale_plan';
+  const why = answers.map(({ answer }) => answer?.error).find(Boolean);
+  if (why) throw new ApiError(409, 'conflict', `The machine could not clean its disk: ${why}`);
+  return null;
 }

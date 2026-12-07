@@ -34,7 +34,7 @@ import { harnessGreeted, harnessSynced } from '../testruns/harness.js';
 import { partDone, partStarted, pumpTests, testsHello } from '../testruns/runs.js';
 import { alertSilentPart } from '../testruns/part-silence.js';
 import { nodeIdentity, ownMachine, sameNode, type NodeIdentity, type NodeTransport } from './hub.js';
-import { diskCleanupArrived } from './disk-cleanup.js';
+import { diskCleanupArrived, diskCleanupNodeGone } from './disk-cleanup.js';
 import { connectionSettled, connectionStep } from '../subscriptions/connecting.js';
 import { deliver, pushCredentials, signedIn, storeEnvelopes } from '../subscriptions/credentials.js';
 import { hasCurrentKey, liveNode, settlePlans } from './nodes.js';
@@ -346,7 +346,7 @@ async function privateIncoming(ctx: Pick<Ctx, 'db'>, msg: NodeMessage): Promise<
 
 /* A plan or a result of a cleaning of the node's disk that its machine's owner asked for (#2393), or a message the server
    keeps for later. */
-const answeredOrParked = async (ctx: Ctx, id: NodeIdentity, msg: NodeMessage): Promise<boolean> => diskCleanupArrived(id, msg) || (await parkUnknown(ctx, id, msg));
+const answeredOrParked = async (ctx: Ctx, id: NodeIdentity, msg: NodeMessage): Promise<boolean> => diskCleanupArrived(ctx, id, msg) || (await parkUnknown(ctx, id, msg));
 
 export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMessage, now = new Date(), transport?: NodeTransport): Promise<void> {
   if (!(await hasCurrentKey(ctx, id))) return;
@@ -523,7 +523,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
 /* Jobs keep running on the node while it is away and report after it reconnects, so only the time is kept. */
 export async function handleNodeClose(ctx: Ctx, id: NodeIdentity): Promise<void> {
   /* A newer connection of the same node keeps the views. */
-  if (!ctx.hub.isOnline(id)) { ctx.terminals.nodeGone(id); nodeCheckQueueAway(ctx, id); }
+  if (!ctx.hub.isOnline(id)) { ctx.terminals.nodeGone(id); nodeCheckQueueAway(ctx, id); diskCleanupNodeGone(ctx, id); }
   phoneNodeGone(ctx, id);
   if (id.kind !== 'node') return;
   await ctx.db.update(nodes).set({ lastSeenAt: new Date() }).where(eq(nodes.id, id.nodeId));

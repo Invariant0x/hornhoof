@@ -28,7 +28,13 @@ describe('the words of a cleaning of a node disk', () => {
     expect(parseNodeMessage(JSON.stringify({ type: 'disk.cleanup.planned', requestId: REQUEST, error: 'it failed' }))).toMatchObject({ error: 'it failed' });
   });
 
-  it('carries the result back: what went, the bytes that came back, what stayed and why, and the disk before and after', () => {
+  it('carries the result back: what went with its kind, the bytes that came back, what stayed with card skip codes, and the disk before and after', () => {
+    const rich = {
+      ...result,
+      released: [{ id: 'cache/dependencies/aa', kind: 'cache' as const, bytes: 1024 }],
+      skips: [{ id: 'tests/old', reason: 'live_consumer' as const }, { id: 'cache/keep', reason: 'protected_recovery_point' as const }],
+    };
+    expect(parseNodeMessage(JSON.stringify({ type: 'disk.cleanup.done', requestId: REQUEST, result: rich }))).toEqual({ type: 'disk.cleanup.done', requestId: REQUEST, result: rich });
     expect(parseNodeMessage(JSON.stringify({ type: 'disk.cleanup.done', requestId: REQUEST, result }))).toEqual({ type: 'disk.cleanup.done', requestId: REQUEST, result });
     expect(parseNodeMessage(JSON.stringify({ type: 'disk.cleanup.done', requestId: REQUEST, error: 'stale_plan' }))).toMatchObject({ error: 'stale_plan' });
   });

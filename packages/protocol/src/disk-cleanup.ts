@@ -13,7 +13,9 @@ export const CLEANUP_KINDS = ['cache', 'temporaryCopy', 'log', 'artifact', 'back
 export const CLEANUP_SKIP_REASONS = [
   'database',
   'restore_point',
+  'protected_recovery_point',
   'only_copy',
+  'live_consumer',
   'referenced',
   'uncommitted',
   'unpushed',
@@ -53,7 +55,7 @@ export const CleanupResultWire = z.object({
   scope: DiskScope,
   expectedBytes: Bytes,
   actualBytes: Bytes,
-  released: z.array(z.object({ id: ObjectId, bytes: Bytes })).max(CLEANUP_LIST_MAX),
+  released: z.array(z.object({ id: ObjectId, kind: z.enum(CLEANUP_KINDS).optional(), bytes: Bytes })).max(CLEANUP_LIST_MAX),
   skips: z.array(Skip).max(CLEANUP_LIST_MAX),
   before: DiskMeasure,
   after: DiskMeasure,

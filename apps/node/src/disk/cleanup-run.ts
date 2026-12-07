@@ -121,7 +121,7 @@ function plainPath(path: string): boolean {
   return !parts.includes('..') && !parts.includes('.') && parts[0] !== CLEANUP_FOLDER;
 }
 
-type Place = { name: string; root: string; real: string };
+type Place = { name: string; root: string; real: string; waySteady: boolean };
 /* What the parts of the node say must stay, by where it really is: a database, a restore point, the only copy, a file of
    the store something refers to. What holds one, or lies in one, stays with it. */
 type Told = { real: string; guards: Guard[] };
@@ -144,7 +144,7 @@ async function lookNow(areas: CleanupArea[], live: CleanupLive, entries: readonl
   const places = new Map<string, Place>();
   for (const area of areas) {
     const real = await realpath(area.root).catch(() => null);
-    if (real) places.set(area.name, { ...area, real });
+    if (real) places.set(area.name, { ...area, real, waySteady: await steadyWay(area.root) });
   }
   const holders = await heldNow(live);
   const named = [...(live.activeJobs?.() ?? [])].map(job => resolve(job));
@@ -191,6 +191,22 @@ async function steady(real: string): Promise<boolean> {
   }
 }
 
+/* Whether no other user can redirect the unresolved path to an area's root: every folder on its lexical path must be steady,
+   and any link along it must belong to root or the node's user and lead to a steady target (#2393). */
+async function steadyWay(root: string): Promise<boolean> {
+  for (let at = resolve(root); ; at = dirname(at)) {
+    const st = await lstat(at).catch(() => null);
+    if (!st) return false;
+    if (st.isSymbolicLink()) {
+      const target = await realpath(at).catch(() => null);
+      if (!target || ![0, self()].includes(st.uid) || !(await steady(target))) return false;
+    } else if (!steadyFolder(st)) {
+      return false;
+    }
+    if (dirname(at) === at) return true;
+  }
+}
+
 /* Where an entry's object is: its area and real path, and whether no one but the node can change the folders on its way;
    no_right where its path leads out of its area, or the object is a link that does, or leads nowhere (#2393), or gone. */
 async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place; real: string; steady: boolean } | 'no_right' | 'gone'> {
@@ -198,7 +214,7 @@ async function whereIs(entry: CleanupEntry, look: Look): Promise<{ place: Place;
   const real = place && plainPath(entry.path) ? await placeOf(place, entry.path) : null;
   if (!place || !real) return 'no_right';
   if (real === 'gone') return real;
-  return (await objectAt(real, place)) ?? { place, real, steady: await steady(dirname(real)) };
+  return (await objectAt(real, place)) ?? { place, real, steady: place.waySteady && (await steady(dirname(real))) };
 }
 
 /* Whether the object itself keeps the cleaning out: gone when it is not there, no_right when it is a link that leads out of
@@ -337,7 +353,7 @@ const ownFolder = (st: { uid: number; mode: number; isDirectory(): boolean }) =>
    write to could lead the cleaning to move objects, or finish removing them, elsewhere (#2373). */
 async function asideFolder(place: Place, make: boolean): Promise<string | null> {
   const folder = join(place.real, CLEANUP_FOLDER);
-  if (!(await steady(place.real))) return null;
+  if (!place.waySteady || !(await steady(place.real))) return null;
   if (make) await mkdir(folder, { mode: 0o700 }).catch(() => {});
   const st = await lstat(folder).catch(() => null);
   return st && ownFolder(st) ? folder : null;
@@ -654,6 +670,7 @@ export async function finishCleanup(areas: CleanupArea[], live: CleanupLive, rem
   const look = await lookNow(areas, live);
   const finished: Finished = { released: [], skips: [] };
   for (const place of look.areas.values()) {
+    if (!place.waySteady) continue;
     for (const run of await cutOff(place)) {
       for (const name of await notedIn(run)) await finishOne(join(run, name), `${place.name}/${CLEANUP_FOLDER}/${basename(run)}/${name}`, look, remove, finished);
       await rmdir(run).catch(() => {});

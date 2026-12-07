@@ -5,11 +5,14 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { CleanupPlanWire, CleanupResultWire, type NodeMessage } from '@hornhoof/protocol';
+import type { CheckClient } from '../src/check-client.js';
+import { setCheckClient } from '../src/check-queue.js';
 import { startDiskCare, takeNodeDiskWord, type CleanupWord } from '../src/disk/care.js';
 import { NodeCleanup, SEEN_FILE } from '../src/disk/cleanup-care.js';
 import { CLEANUP_FOLDER, type CleanupLive } from '../src/disk/cleanup-run.js';
+import { HOST_DISK_FILE } from '../src/disk/host.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 
 const MINUTE = 60_000;
@@ -19,15 +22,16 @@ const STORED_AT = new Date('2001-01-01T00:00:00.000Z');
 const KEY = (n: number) => n.toString(16).padStart(64, '0');
 const REQUEST = '6f1c2a10-0000-4000-8000-000000000002';
 
-const made: string[] = [];
+const cares: { stop(): void }[] = [];
 afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const care of cares.splice(0)) care.stop();
+  setCheckClient(null);
 });
-const folder = () => {
+function folder(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hh-node-cleanup-')));
-  made.push(dir);
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
-};
+}
 
 /* A file of some bytes with the time given. */
 const fill = (path: string, at: Date, bytes = 16 * KIB) => {
@@ -110,18 +114,46 @@ describe("the cleaning of a node's own folder", () => {
     expect([existsSync(mirror), existsSync(recentMirror), existsSync(run), existsSync(oldRecording), existsSync(newRecording)]).toEqual([false, true, false, false, true]);
   });
 
-  it('never goes past a cache folder that is a link out of the cache, and keeps what it leads to', async () => {
-    const dir = folder(), outside = folder(), clock = { at: Date.now() };
+  it('never goes past a cache folder or cache entry that is a link out of the cache, reports no_right at once without recording seenSince, and ignores a linked mirror root', async () => {
+    const dir = folder(), outside = folder(), rootTarget = folder(), clock = { at: Date.now() };
     fill(join(outside, KEY(5), 'payload', 'precious.bin'), STORED_AT);
-    mkdirSync(join(dir, 'cache'), { recursive: true });
+    fill(join(outside, 'linked-entry', 'USED'), new Date(clock.at), 0);
+    fill(join(outside, 'linked-entry', 'payload', 'secret.bin'), STORED_AT);
+    fill(join(rootTarget, 'node.json'), daysBefore(clock.at, 10), 1024);
+    mkdirSync(join(dir, 'cache', 'environments'), { recursive: true });
     symlinkSync(outside, join(dir, 'cache', 'dependencies'));
-    await cleanup(dir, clock).plan();
+    symlinkSync(join(outside, 'linked-entry'), join(dir, 'cache', 'environments', KEY(6)));
+    mkdirSync(join(dir, 'work'), { recursive: true });
+    symlinkSync(rootTarget, join(dir, 'work', '.git-mirrors'));
+
+    const firstPlan = (await cleanup(dir, clock).plan()).plan;
+    expect(firstPlan.take).toEqual([]);
+    expect(reasons(firstPlan.skips)).toEqual({
+      [`cache/dependencies/${KEY(5)}`]: 'no_right',
+      [`cache/environments/${KEY(6)}`]: 'no_right',
+    });
+    expect(JSON.parse(readFileSync(join(dir, SEEN_FILE), 'utf8'))).toEqual({});
+
     clock.at += 30 * DAY;
     const result = await cleanup(dir, clock).pass();
     expect(result.released).toEqual([]);
-    expect(reasons(result.skips)).toEqual({ [`cache/dependencies/${KEY(5)}`]: 'no_right' });
+    expect(reasons(result.skips)).toEqual({
+      [`cache/dependencies/${KEY(5)}`]: 'no_right',
+      [`cache/environments/${KEY(6)}`]: 'no_right',
+    });
     expect(existsSync(join(outside, KEY(5), 'payload', 'precious.bin'))).toBe(true);
+    expect(existsSync(join(outside, 'linked-entry', 'payload', 'secret.bin'))).toBe(true);
+    expect(existsSync(join(rootTarget, 'node.json'))).toBe(true);
     expect(lstatSync(join(dir, 'cache', 'dependencies')).isSymbolicLink()).toBe(true);
+  });
+
+  it('measures the node folder before and after cleaning even when the cache folder was never created', async () => {
+    const dir = folder(), clock = { at: Date.now() };
+    fill(join(dir, 'tests', 'part-only', 'out.log'), daysBefore(clock.at, 3), 16 * KIB);
+    const result = await cleanup(dir, clock).pass();
+    expect(result.released.map(r => r.id)).toEqual(['tests/part-only']);
+    expect(result.before.state).toBe('measured');
+    expect(result.after.state).toBe('measured');
   });
 
   it('takes nothing from an area the word does not let it clean, or that the node uses now', async () => {
@@ -190,10 +222,6 @@ function careOf(dir: string) {
   cares.push(started);
   return started;
 }
-const cares: { stop(): void }[] = [];
-afterEach(() => {
-  for (const care of cares.splice(0)) care.stop();
-});
 
 /* What a cleaning a stop cut off leaves aside in the tests area of a node. */
 async function cutOff(dir: string) {
@@ -244,8 +272,67 @@ describe("the node's disk care with its cleaning", () => {
     const done = await word({ type: 'disk.cleanup.run', requestId: REQUEST, planAt: plan.at, areas: ['tests', 'recordings'] });
     const result = (done as Extract<NodeMessage, { type: 'disk.cleanup.done' }>).result!;
     expect(CleanupResultWire.safeParse(result).success).toBe(true);
-    expect(result.released.map(r => r.id), 'the biggest first').toEqual(['tests/part-1', 'recordings/socket-a']);
+    expect(result.released.map(r => ({ id: r.id, kind: r.kind })), 'the biggest first, with kinds').toEqual([
+      { id: 'tests/part-1', kind: 'temporaryCopy' },
+      { id: 'recordings/socket-a', kind: 'log' },
+    ]);
     expect(result.actualBytes).toBeGreaterThanOrEqual(32 * KIB);
     expect(existsSync(join(dir, 'tests', 'part-1'))).toBe(false);
+  });
+
+  it('skips caches and tests while a check runs and mirrors while a call runs, recalculates machine admission weights, and leaves no check-slot holds after stop()', async () => {
+    const dir = folder(), shared = folder();
+    const now = Date.now();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date(now).toISOString(), total: 1000 * 1e9, free: 500 * 1e9 }));
+    const oldCache = cache(dir, 'dependencies', KEY(7), { used: daysBefore(now, 10) });
+    fill(join(dir, 'tests', 'part-active', 'out.log'), daysBefore(now, 3), 16 * KIB);
+    fill(join(dir, 'work', '.git-mirrors', 'repo-active', 'objects', 'pack.pack'), daysBefore(now, 5), 16 * KIB);
+    fill(join(dir, 'work', '.git-mirrors', 'repo-active', 'hh-used'), daysBefore(now, 3), 0);
+    fill(join(dir, '.hh-recordings', 'socket-old', 'cast.log'), daysBefore(now, 20), 16 * KIB);
+
+    let checkingNow = true;
+    const calls = new Set<string>(['call-1']);
+    let refused: { all: string | null; heavy: string | null } = { all: null, heavy: null };
+    setCheckClient({
+      refuse: (all: string | null, heavy: string | null) => {
+        refused = { all, heavy };
+      },
+      isOnline: () => false,
+      waiting: () => false,
+      acquire: () => Promise.reject(new Error('offline')),
+    } as unknown as CheckClient);
+
+    let diskFree = 300 * 1e9;
+    const care = startDiskCare({
+      dir,
+      shared,
+      node: 'node-active',
+      owner: { user: null, home: null },
+      env: { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' },
+      checking: () => checkingNow,
+      runningCalls: () => calls,
+      log: () => {},
+      disk: () => ({ total: 500 * 1e9, free: diskFree }),
+      firstMs: 3600_000,
+      cleanupLive: quiet,
+    });
+    cares.push(care);
+
+    await care.pass();
+    expect(existsSync(oldCache)).toBe(true);
+    expect(existsSync(join(dir, 'tests', 'part-active'))).toBe(true);
+    expect(existsSync(join(dir, 'work', '.git-mirrors', 'repo-active'))).toBe(true);
+    expect(existsSync(join(dir, '.hh-recordings', 'socket-old'))).toBe(false);
+    expect(care.report()?.machine?.budget.limitBytes).toBe(20 * 1e9);
+    expect(care.report()?.machine?.admission.heavy.status).toBe('allowed');
+
+    checkingNow = false;
+    calls.clear();
+    diskFree = 5 * 1e9;
+    const planned = await care.planCleanup();
+    await care.cleanNow(planned.at, ['cache', 'tests', 'mirrors']);
+    expect(care.report()?.low).not.toBeNull();
+    care.stop();
+    expect(refused).toEqual({ all: null, heavy: null });
   });
 });

@@ -2,13 +2,15 @@
    lease in the machine's book, taken and renewed only under the book's lock, by the clock of the machine they share; the
    others read the book meanwhile. A node that stopped holds the queue no longer than one interval, and a lease that cannot
    be read is free without the book going. Made-up nodes on synthetic folders. */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DISK_BUDGETS, type TaskStates } from '@hornhoof/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { z } from 'zod';
 import { startDiskCare } from '../src/disk/care.js';
+import type { Disk } from '../src/disk/keeper.js';
+import { DOCKER_DISK_FILE } from '../src/disk/docker.js';
 import { HOST_DISK_FILE } from '../src/disk/host.js';
 import { DISK_LEDGER_FILE, DiskLedger } from '../src/disk/ledger.js';
 
@@ -17,16 +19,15 @@ const MIN = 60_000;
 const EVERY = 10 * MIN;
 const AT = new Date('2026-12-07T09:00:00.000Z').getTime();
 
-const folders: string[] = [];
 const stops: (() => void)[] = [];
-const folder = () => {
-  const made = realpathSync(mkdtempSync(join(tmpdir(), 'disk-pass-lease-')));
-  folders.push(made);
-  return made;
+const folder = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'disk-pass-lease-'));
+  const resolved = realpathSync(dir);
+  onTestFinished(() => rmSync(resolved, { recursive: true, force: true }));
+  return resolved;
 };
 afterEach(() => {
   for (const stop of stops.splice(0)) stop();
-  for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true });
 });
 
 /* A clock the test moves, as every node on one machine reads the same one. */
@@ -68,6 +69,27 @@ describe('the turn to walk the disk in the machine book', () => {
     expect(await walk(dir, time, 'node-b'), 'its lease still stands').toBe('read');
     time.move(EVERY / 2);
     expect(await walk(dir, time, 'node-b'), 'one interval on, the lease of a stopped node is over and it is out of the queue').toBe('walk');
+  });
+
+  it('never lets a stopped node that only came to read stall the queue past one interval, nor a future seen timestamp pin it', async () => {
+    const dir = folder(), time = clock();
+    expect(await walk(dir, time, 'node-b')).toBe('walk');
+    await book(dir, time).finishPass('node-b');
+    time.move(EVERY / 2);
+    expect(await walk(dir, time, 'node-a'), 'node-a checks in mid-interval and then dies before ever walking').toBe('read');
+    time.move(EVERY / 2);
+    /* At t = 10m (5m after node-a was seen), node-a is still within one interval; by t = 20m (15m > 1 interval after 5m), node-b must walk. */
+    await walk(dir, time, 'node-b');
+    time.move(EVERY);
+    expect(await walk(dir, time, 'node-b'), 'dead node-a expired within 1 interval').toBe('walk');
+    await book(dir, time).finishPass('node-b');
+
+    const file = join(dir, DISK_LEDGER_FILE);
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as { passes: Record<string, { seen: string; walked: string | null }> };
+    raw.passes['node-future'] = { seen: new Date(time.at() + 10 * EVERY).toISOString(), walked: null };
+    writeFileSync(file, JSON.stringify(raw));
+    time.move(EVERY);
+    expect(await walk(dir, time, 'node-b'), 'far-future seen timestamp cannot starve live nodes').toBe('walk');
   });
 
   it('takes a lease no one can read for a free one, and keeps the rest of the book', async () => {
@@ -120,7 +142,7 @@ describe('the book between releases (#86)', () => {
 });
 
 /* A node's disk care on the machine's shared volume, with the computer measured, by the clock of the test. */
-function care(shared: string, node: string, time: ReturnType<typeof clock>) {
+function care(shared: string, node: string, time: ReturnType<typeof clock>, disk: () => Disk | null = () => ({ total: 500 * GB, free: 300 * GB })) {
   const dir = folder();
   const started = startDiskCare({
     dir,
@@ -131,14 +153,15 @@ function care(shared: string, node: string, time: ReturnType<typeof clock>) {
     env: { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' },
     checking: () => false,
     log: () => {},
-    disk: () => ({ total: 500 * GB, free: 300 * GB }),
+    disk,
     readTasks: async (): Promise<TaskStates | null> => null,
+    cleanupLive: { holders: async () => [] },
     /* The interval the turns count by; the test moves the clock itself and calls each tick, long before a timer would. */
     everyMs: EVERY,
     firstMs: EVERY,
   });
   stops.push(() => started.stop());
-  return started;
+  return Object.assign(started, { dir });
 }
 
 describe('the disk care of two nodes on one machine', () => {
@@ -165,5 +188,64 @@ describe('the disk care of two nodes on one machine', () => {
     const third = await walked();
     expect(['node-a', 'node-b'].filter(node => third[node]!.walked !== second[node]!.walked)).toEqual(['node-b']);
     expect(existsSync(join(shared, DISK_LEDGER_FILE))).toBe(true);
+  });
+
+  it('skips cleaning and drops stale Docker buildCache on a non-holder glance, then escalates out of turn on low or unreadable disk without wedging hysteresis', async () => {
+    const shared = folder(), time = clock();
+    const keepHostFresh = () => writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: time.now().toISOString(), total: 1000 * GB, free: 500 * GB }));
+    keepHostFresh();
+
+    let freeBytes: number | null = 100 * GB;
+    const a = care(shared, 'node-a', time, () => (freeBytes === null ? null : { total: 100 * GB, free: freeBytes }));
+    const b = care(shared, 'node-b', time, () => ({ total: 100 * GB, free: 100 * GB }));
+
+    writeFileSync(join(b.dir, DOCKER_DISK_FILE), JSON.stringify({ at: time.now().toISOString(), parts: { buildCache: 3 * GB }, cleaned: [] }));
+    await a.pass();
+    time.move(MIN);
+    await b.pass();
+    expect(b.report()?.parts.buildCache).toBe(3 * GB);
+    const initialDockerUntil = (await new DiskLedger({ dir: shared, now: time.now }).read()).usage.docker?.until;
+    expect(initialDockerUntil).toBeDefined();
+
+    /* Next interval: node-a wins the periodic walk; node-b only glances (does not clean runs/ and drops pruned buildCache). */
+    time.move(EVERY);
+    keepHostFresh();
+    mkdirSync(join(b.dir, 'runs', 'leftover'), { recursive: true });
+    writeFileSync(join(b.dir, 'runs', 'leftover', 'out.txt'), 'temp');
+    writeFileSync(join(b.dir, DOCKER_DISK_FILE), JSON.stringify({ at: time.now().toISOString(), parts: {}, cleaned: [] }));
+    await a.tick();
+    await b.tick();
+    expect(existsSync(join(b.dir, 'runs', 'leftover')), 'glance runs no rm or du').toBe(true);
+    expect(b.report()?.parts.buildCache, 'glance drops absent Docker buildCache').toBeUndefined();
+    expect((await new DiskLedger({ dir: shared, now: time.now }).read()).usage.docker?.until, 'glance does not renew stale docker lease').toBe(initialDockerUntil);
+
+    /* Next interval: node-b holds the walk lease; node-e sees low disk (19.5 GB < 20 GB threshold), escalates out of turn, cleans runs/ recovering to 21 GB (< 22 GB resume), and must NOT stay wedged in low. */
+    time.move(EVERY);
+    keepHostFresh();
+    await b.tick();
+    let started = false;
+    const e = care(shared, 'node-e', time, () => {
+      if (!started) return { total: 100 * GB, free: 30 * GB };
+      return { total: 100 * GB, free: existsSync(join(e.dir, 'runs', 'reclaim')) ? 19.5 * GB : 21 * GB };
+    });
+    await e.pass();
+    expect(e.report()?.low).toBeNull();
+    mkdirSync(join(e.dir, 'runs', 'reclaim'), { recursive: true });
+    writeFileSync(join(e.dir, 'runs', 'reclaim', 'big.bin'), Buffer.alloc(4096, 1));
+    started = true;
+    await e.tick();
+    expect(existsSync(join(e.dir, 'runs', 'reclaim'))).toBe(false);
+    expect(e.report()?.free).toBe(21 * GB);
+    expect(e.report()?.low, 'not wedged in low when cleanup restores free space above 20 GB threshold').toBeNull();
+
+    /* Unreadable disk (null) on glance also escalates to an out-of-turn walk. */
+    let unreadable = false;
+    const u = care(shared, 'node-u', time, () => (unreadable ? null : { total: 100 * GB, free: 30 * GB }));
+    await u.pass();
+    mkdirSync(join(u.dir, 'runs', 'unreadable-clean'), { recursive: true });
+    writeFileSync(join(u.dir, 'runs', 'unreadable-clean', 'x'), '1');
+    unreadable = true;
+    await u.tick();
+    expect(existsSync(join(u.dir, 'runs', 'unreadable-clean')), 'unreadable glance escalated to walk and cleaned runs').toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { requirePerson } from '../../auth/session.js';
 import { ApiError } from '../../errors.js';
-import { cleanMachine, planMachine, takePreview } from './disk-cleanup.js';
+import { cleanMachine, hasOnlinePreviewNode, peekPreview, planMachine, takePreview } from './disk-cleanup.js';
 import type { NodeIdentity } from './hub.js';
 
 type Person = Awaited<ReturnType<typeof requirePerson>>;
@@ -46,7 +46,10 @@ export function diskCleanupRoutes<M extends { id: string }>(app: FastifyInstance
     const { previewAt } = CleanBody.parse(req.body ?? {});
     const machine = await right.machine(me, id);
     const nodes = await right.nodes(me, machine);
-    const preview = takePreview(machine.id, me.id, previewAt);
+    const checked = peekPreview(ctx, machine.id, me.id, previewAt);
+    if (!checked) throw stale();
+    if (!nodes.length || !hasOnlinePreviewNode(checked, nodes)) throw offline();
+    const preview = takePreview(ctx, machine.id, me.id, previewAt);
     if (!preview) throw stale();
     const result = await cleanMachine(ctx, preview, nodes, areasNow());
     if (result === 'stale_plan') throw stale();

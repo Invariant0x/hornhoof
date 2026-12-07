@@ -1,7 +1,7 @@
 import { DISK_CLEANED_MAX, DISK_COPIES_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DiskReport } from '@hornhoof/protocol';
 import type { Cleaner, ListedCopy, Stay } from './clean.js';
 import type { DockerDisk } from './docker.js';
-import { DiskCleaned, DiskLow, diskThreshold, type DiskSettings, type Removal } from './state.js';
+import { DiskCleaned, DiskLow, diskResume, diskThreshold, type DiskSettings, type Removal } from './state.js';
 
 export type Disk = { total: number; free: number };
 
@@ -77,9 +77,7 @@ export class DiskKeeper {
     const parts = await partsOf(cleaners, docker, log);
     const free = Math.min(disk.free, disk.total), threshold = diskThreshold(disk.total, settings);
     const low = this.lowState.after([{ free, threshold }], at);
-    const cleaned = [...this.removed.list(at), ...(docker?.cleaned ?? [])]
-      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-      .slice(0, DISK_CLEANED_MAX);
+    const cleaned = cleanedOf(this.removed, at, docker);
     const kept = keptOf(cleaners), copies = copiesOf(cleaners);
     const report: DiskReport = { total: disk.total, free, threshold, parts, low, cleaned, kept, ...(copies.length ? { copies } : {}) };
     this.last = carried(report, log);
@@ -87,19 +85,26 @@ export class DiskKeeper {
   }
 
   /* The disk and Docker's figures read again without a walk, while another node of the machine walks its folders (#2393):
-     what each of this node's parts takes stays as its last pass found, and whether it is short counts from the disk now.
-     None before a first pass. */
+     what each of this node's parts takes stays as its last pass found, and whether it is short counts from the disk now
+     without tripping low-space hysteresis before a cleaning has run. None before a first pass, or while short. */
   async glance(): Promise<DiskReport | null> {
     const last = this.last;
     if (!last) return null;
-    const { settings, now = () => new Date() } = this.options;
     const disk = await this.options.disk();
     if (!disk) return (this.last = null);
+    const free = Math.min(disk.free, disk.total), threshold = diskThreshold(disk.total, this.options.settings);
+    if (needsFullPass(free, threshold, Boolean(last.low))) return null;
+    const at = this.nowAt();
     const docker = await this.dockerNow();
-    const free = Math.min(disk.free, disk.total), threshold = diskThreshold(disk.total, settings);
-    const low = this.lowState.after([{ free, threshold }], now());
-    this.last = { ...last, total: disk.total, free, threshold, low, parts: { ...last.parts, ...(docker?.parts ?? {}) } };
+    const low = this.lowState.after([{ free, threshold }], at);
+    const cleaned = cleanedOf(this.removed, at, docker);
+    const parts = glancedParts(this.options.cleaners, last.parts, docker);
+    this.last = { ...last, total: disk.total, free, threshold, low, cleaned, parts };
     return this.last;
+  }
+
+  private nowAt(): Date {
+    return (this.options.now ?? (() => new Date()))();
   }
 
   private async dockerNow(): Promise<DockerDisk | null> {
@@ -124,6 +129,20 @@ export class DiskKeeper {
 }
 
 /* What each part takes now, with Docker's parts as the updater read them; a part that cannot be measured is left out. */
+function cleanedOf(removed: DiskCleaned, at: Date, docker: DockerDisk | null): DiskReport['cleaned'] {
+  return [...removed.list(at), ...(docker?.cleaned ?? [])]
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, DISK_CLEANED_MAX);
+}
+
+const needsFullPass = (free: number, threshold: number, wasLow: boolean): boolean =>
+  free < (wasLow ? diskResume(threshold) : threshold);
+
+function glancedParts(cleaners: Cleaner[], previous: DiskReport['parts'], docker: DockerDisk | null): DiskReport['parts'] {
+  const own = Object.fromEntries(cleaners.flatMap(c => (previous[c.part] === undefined ? [] : [[c.part, previous[c.part]]])));
+  return { ...own, ...(docker?.parts ?? {}) };
+}
+
 async function partsOf(cleaners: Cleaner[], docker: DockerDisk | null, log: (line: string) => void): Promise<DiskReport['parts']> {
   const parts: DiskReport['parts'] = { ...(docker?.parts ?? {}) };
   for (const cleaner of cleaners) {

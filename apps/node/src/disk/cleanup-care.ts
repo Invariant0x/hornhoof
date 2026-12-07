@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { CLEANUP_POLICY, planCleanup, type CleanupKind, type CleanupObject, type CleanupPlan, type Skip } from './cleanup-plan.js';
-import { CLEANUP_FOLDER, finishCleanup, lookAt, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive, type CleanupResult } from './cleanup-run.js';
+import { CLEANUP_FOLDER, finishCleanup, lookAt, measureDisk, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive, type CleanupResult } from './cleanup-run.js';
 import { removeLowly } from './low-priority.js';
 
 /* The parts of a node's own folder a cleaning takes from (#2393), with the kind of what lies in each and how its objects are
@@ -14,6 +14,26 @@ const KEYED = /^[a-f0-9]{64}$/;
 const names = async (root: string): Promise<string[]> => (await readdir(root).catch(() => [] as string[])).filter(name => name !== CLEANUP_FOLDER);
 const keyed = (folders: string[]) => async (root: string): Promise<string[]> =>
   (await Promise.all(folders.map(async folder => (await names(join(root, folder))).filter(name => KEYED.test(name)).map(name => `${folder}/${name}`)))).flat();
+const isLink = (target: string): Promise<boolean> => lstat(target).then(st => st.isSymbolicLink(), () => false);
+const why = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const sayUnkept = (log: Options['log'], err: unknown): void =>
+  log?.(`When the disk's cleaning first saw each object could not be kept: ${why(err)}`);
+
+async function plainAreaRoot(base: string, segments: string[]): Promise<boolean> {
+  let at = base;
+  for (const segment of segments) {
+    at = join(at, segment);
+    const st = await lstat(at).catch(() => null);
+    if (!st?.isDirectory()) return false;
+  }
+  return true;
+}
+
+async function linkedInArea(areaRoot: string, path: string): Promise<boolean> {
+  const sub = dirname(path);
+  if (sub !== '.' && (await isLink(join(areaRoot, sub)))) return true;
+  return isLink(join(areaRoot, path));
+}
 
 export const NODE_AREAS: readonly AreaKind[] = [
   /* A cache says when it was last used in USED, or else when it was made in READY.json: its files keep the time they were
@@ -97,6 +117,7 @@ export class NodeCleanup {
       entries,
       live: this.live(),
       scope: 'dockerVm',
+      measure: () => measureDisk('dockerVm', this.options.dir, this.now()),
       mayClean: area => mayClean(area) && !busy(area),
       remove: this.remove,
       ...(signal ? { signal } : {}),
@@ -136,10 +157,13 @@ export class NodeCleanup {
     const seen = await this.readSeen(), kept = new Map<string, number>();
     const entries: CleanupEntry[] = [];
     for (const area of NODE_AREAS) {
-      for (const path of await area.objects(join(this.options.dir, ...area.at))) {
+      if (!(await plainAreaRoot(this.options.dir, area.at))) continue;
+      const root = join(this.options.dir, ...area.at);
+      for (const path of await area.objects(root)) {
         const entry: CleanupEntry = { area: area.name, path, kind: area.kind, owner: 'node' };
         const id = `${area.name}/${path}`;
-        if (area.firstSeen && !(await this.marks(area, path)).some(Boolean)) kept.set(id, seen.get(id) ?? now);
+        const linked = await linkedInArea(root, path);
+        if (!linked && area.firstSeen && !(await this.marks(area, path)).some(Boolean)) kept.set(id, seen.get(id) ?? now);
         entries.push(kept.has(id) ? { ...entry, seenSince: kept.get(id)! } : entry);
       }
     }
@@ -157,6 +181,7 @@ export class NodeCleanup {
      it. A mark only ever keeps an object; whether one may go, a walk of all of it says, by the times of its files. */
   private async notDueYet(entry: CleanupEntry, now: number): Promise<boolean> {
     const area = NODE_AREAS.find(one => one.name === entry.area)!;
+    if (await linkedInArea(join(this.options.dir, ...area.at), entry.path)) return false;
     return now - Math.max(entry.seenSince ?? 0, ...(await this.marks(area, entry.path))) < CLEANUP_POLICY[area.kind].maxAgeMs;
   }
 
@@ -176,7 +201,7 @@ export class NodeCleanup {
       await writeFile(`${file}.next`, JSON.stringify(Object.fromEntries(seen)), { mode: 0o600 });
       await rename(`${file}.next`, file);
     } catch (err) {
-      this.options.log?.(`When the disk's cleaning first saw each object could not be kept: ${err instanceof Error ? err.message : String(err)}`);
+      sayUnkept(this.options.log, err);
     }
   }
 }

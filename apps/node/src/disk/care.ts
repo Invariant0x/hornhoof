@@ -7,8 +7,8 @@ import type { JobUser } from '../isolation.js';
 import { agentGit } from '../task-copies.js';
 import { AgentTurns, copiesRoom, IdleFolders } from './agent-folders.js';
 import { checkTemp } from './clean.js';
-import { NodeCleanup, type NodePlan } from './cleanup-care.js';
-import type { CleanupPlan, Skip } from './cleanup-plan.js';
+import { NODE_AREAS, NodeCleanup, type NodePlan } from './cleanup-care.js';
+import type { CleanupPlan, Skip, SkipReason } from './cleanup-plan.js';
 import type { CleanupLive, CleanupResult } from './cleanup-run.js';
 import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
@@ -163,7 +163,7 @@ const ownShareBook = (usage: { ownBytes: number; dockerBytes?: number }): PassBo
 
 const keepNothing = () => {};
 
-type BookOptions = Pick<Options, 'dir' | 'log' | 'shared' | 'node' | 'reserveRetryMs' | 'renewMs' | 'now' | 'passWaitMs'> & { env: Record<string, string | undefined>; everyMs: number };
+type BookOptions = Pick<Options, 'dir' | 'log' | 'shared' | 'node' | 'reserveRetryMs' | 'renewMs' | 'now' | 'passWaitMs'> & { env: Record<string, string | undefined>; everyMs: number; signal?: AbortSignal };
 /* How often a walk out of turn asks again while another node walks. */
 const PASS_WAIT_MS = 5_000;
 
@@ -181,6 +181,7 @@ class MachineBook {
   private readonly passWaitMs: number;
   private readonly clock: () => Date;
   private readonly log: (line: string) => void;
+  private readonly signal: AbortSignal | undefined;
   /* When the last walk or measure of this node's folders began: what of its writes ended before is in them (#2393, F2). */
   private measuredFrom: Date | undefined;
   /* When this node last measured its folders out of turn: no more than once an interval. */
@@ -199,18 +200,20 @@ class MachineBook {
     this.everyMs = options.everyMs;
     this.passWaitMs = options.passWaitMs ?? PASS_WAIT_MS;
     this.log = options.log;
+    this.signal = options.signal;
   }
 
   /* Whether this node walks its folders now, or reads the machine's book while another does (#2393): in its turn, or out of
      it once no walk of another runs. Where the book cannot be read, the node walks, as before there was one. */
   async claim(force: boolean): Promise<'walk' | 'read'> {
     for (;;) {
+      this.signal?.throwIfAborted();
       const claim = await this.ledger.claimPass(this.node, { everyMs: this.everyMs, force }).catch((err: unknown) => {
         this.log(`The machine's disk book could not say whose turn it is to walk the disk, so this node walks: ${errorText(err)}`);
         return 'walk' as const;
       });
       if (claim !== 'busy') return claim;
-      await waitFor(this.passWaitMs);
+      await waitFor(this.passWaitMs, this.signal);
     }
   }
 
@@ -234,7 +237,9 @@ class MachineBook {
 
   /* The lease to measure this node's folders out of turn, once no walk of another runs. */
   async claimMeasure(): Promise<void> {
-    while ((await this.ledger.claimMeasure(this.node, this.everyMs).catch(() => 'walk' as const)) === 'busy') await waitFor(this.passWaitMs);
+    while ((await this.ledger.claimMeasure(this.node, this.everyMs).catch(() => 'walk' as const)) === 'busy') {
+      await waitFor(this.passWaitMs, this.signal);
+    }
     this.measuredOutOfTurn = this.clock().getTime();
   }
 
@@ -242,7 +247,7 @@ class MachineBook {
      says what each weight may start; with no book to read, the node decides from its own share alone. Since when new
      turns wait for the disk is kept across passes while they do. */
   async look(report: DiskReport | null): Promise<void> {
-    if (!report) return;
+    if (!report || this.signal?.aborted) return;
     const now = this.clock();
     const host = readHostDisk(this.shared, now);
     const dockerVm = measured('dockerVm', 'node', { total: report.total, free: report.free }, now);
@@ -265,6 +270,7 @@ class MachineBook {
 
   /* Holds checks back by what the machine's disk says, apart from Docker's own, which its own hold says. */
   hold(): void {
+    if (this.signal?.aborted) return;
     const held = holds(this.machine);
     suspendCheckSlots(HOST_HOLD, held.every);
     suspendCheckSlots(BUDGET_HOLD, held.heavy, 'heavy');
@@ -273,6 +279,7 @@ class MachineBook {
   /* A check asked while the machine holds it back: the computer's measure and the book are read again, without the walk of
      a whole pass, at most twice a minute. */
   async relook(previous: DiskReport | null): Promise<void> {
+    if (this.signal?.aborted) return;
     const held = holds(this.machine);
     if (!(held.every || held.heavy) || !previous || Date.now() - this.lookedAt < RELOOK_MS) return;
     this.lookedAt = Date.now();
@@ -355,25 +362,131 @@ class MachineBook {
   }
 }
 
+class TaskStore {
+  private current: TaskStates | null;
+
+  constructor(private readonly file: string, private readonly log: (line: string) => void) {
+    this.current = readTasks(file);
+  }
+
+  readonly get = (): TaskStates | null => this.current;
+
+  readonly save = (next: TaskStates | undefined): void => {
+    if (!next) return;
+    this.current = next;
+    try {
+      writeFileSync(`${this.file}.next`, JSON.stringify(next), { mode: 0o600 });
+      renameSync(`${this.file}.next`, this.file);
+    } catch (err) {
+      this.log(`The open tasks could not be kept for the disk's care: ${errorText(err)}`);
+    }
+  };
+}
+
+async function refreshOpenTasks(fetchTasks: Options['readTasks'], save: (next: TaskStates | undefined) => void): Promise<void> {
+  if (!fetchTasks) return;
+  const fresh = await fetchTasks().catch(() => null);
+  if (fresh) save(fresh);
+}
+
+async function walkNodeDisk(
+  fetchTasks: Options['readTasks'],
+  save: (next: TaskStates | undefined) => void,
+  cleaning: ReturnType<typeof nodeCleaning>,
+  book: MachineBook,
+  keeper: DiskKeeper,
+): Promise<DiskReport | null> {
+  try {
+    await refreshOpenTasks(fetchTasks, save);
+    await cleaning.pass();
+    book.measuring();
+    return await keeper.pass();
+  } finally {
+    await book.finish();
+  }
+}
+
+async function applyLookReport(book: MachineBook, report: DiskReport | null, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  await book.look(report);
+  if (signal.aborted) return;
+  suspendCheckSlots(DISK_HOLD, diskReason(report));
+  book.hold();
+}
+
+function logLookFailure(err: unknown, signal: AbortSignal, log: (line: string) => void): void {
+  if (!signal.aborted) log(`The disk's care failed this time: ${errorText(err)}`);
+}
+
+class LookQueue {
+  private running: Promise<void> | null = null;
+  private runningForced = false;
+  private forcedPending: Promise<void> | null = null;
+
+  constructor(
+    private readonly keeper: DiskKeeper,
+    private readonly book: MachineBook,
+    private readonly walk: () => Promise<DiskReport | null>,
+    private readonly signal: AbortSignal,
+    private readonly log: (line: string) => void,
+  ) {}
+
+  look(force: boolean): Promise<void> {
+    if (this.signal.aborted) return Promise.resolve();
+    if (!this.running) return this.start(force);
+    if (!force || this.runningForced) return this.running;
+    return this.queueForced(this.running);
+  }
+
+  private queueForced(after: Promise<void>): Promise<void> {
+    return (this.forcedPending ??= after.then(() => {
+      this.forcedPending = null;
+      return this.signal.aborted ? undefined : this.start(true);
+    }));
+  }
+
+  private start(force: boolean): Promise<void> {
+    this.runningForced = force;
+    const job = turnOf(force, this.keeper, this.book, this.walk)
+      .then(report => applyLookReport(this.book, report, this.signal))
+      .catch((err: unknown) => logLookFailure(err, this.signal, this.log))
+      .finally(() => this.clear(job));
+    this.running = job;
+    return job;
+  }
+
+  private clear(job: Promise<void>): void {
+    if (this.running === job) {
+      this.running = null;
+      this.runningForced = false;
+    }
+  }
+}
+
+async function recheckHeldDisk(
+  keeper: DiskKeeper,
+  book: MachineBook,
+  disk: Options['disk'],
+  pass: () => Promise<void>,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) return;
+  const previous = keeper.report;
+  await book.relook(previous);
+  if (!previous?.low || signal.aborted) return;
+  const live = await Promise.resolve().then(() => disk()).catch(() => null);
+  if (!signal.aborted && live && Math.min(live.free, live.total) >= diskResume(previous.threshold)) await pass();
+}
+
 /* A node's care of its disk: a pass soon after it starts and every ten minutes, one at a time. While a pass finds the disk
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
 export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, cleanupLive, ...rest }: Options) {
   lowPriority.logTo(log);
-  const book = new MachineBook({ dir, env, log, everyMs, ...rest });
-  const cleaning = nodeCleaning(dir, owner, checking, log, rest.now, cleanupLive);
-  const file = join(dir, 'disk-tasks.json');
-  let tasks = readTasks(file);
-  const saveTasks = (next: TaskStates | undefined) => {
-    if (!next) return;
-    tasks = next;
-    try {
-      writeFileSync(`${file}.next`, JSON.stringify(next), { mode: 0o600 });
-      renameSync(`${file}.next`, file);
-    } catch (err) {
-      log(`The open tasks could not be kept for the disk's care: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+  const life = new AbortController();
+  const book = new MachineBook({ dir, env, log, everyMs, signal: life.signal, ...rest });
+  const cleaning = nodeCleaning(dir, owner, checking, runningCalls, log, rest.now, cleanupLive, life.signal);
+  const storedTasks = new TaskStore(join(dir, 'disk-tasks.json'), log);
   let keeper: DiskKeeper | null = null;
   /* When each agent last had a turn here, in the node's own folder, so the folders of agents who work here no more go. */
   const turns = new AgentTurns(join(dir, 'disk-agents.json'), log);
@@ -383,54 +496,21 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     settings: diskSettings(env),
     cleaners: [
       checkTemp(dir, checking),
-      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: () => tasks, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
+      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: storedTasks.get, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
       recordings(dir),
     ],
-    docker: () => readDockerDisk(dir),
+    docker: () => readDockerDisk(dir, rest.now?.()),
+    ...(rest.now ? { now: rest.now } : {}),
     log,
   });
   const activeKeeper = keeper;
-  let running: Promise<void> | null = null;
-  const walk = async (): Promise<DiskReport | null> => {
-    try {
-      if (fetchTasks) {
-        const fresh = await fetchTasks().catch(() => null);
-        if (fresh) saveTasks(fresh);
-      }
-      await cleaning.pass();
-      book.measuring();
-      return await activeKeeper.pass();
-    } finally {
-      await book.finish();
-    }
-  };
-  const look = (force: boolean): Promise<void> =>
-    (running ??= (async () => {
-      const report = await turnOf(force, activeKeeper, book, walk);
-      await book.look(report);
-      return report;
-    })()
-      .then(
-        report => {
-          suspendCheckSlots(DISK_HOLD, diskReason(report));
-          book.hold();
-        },
-        (err: unknown) => log(`The disk's care failed this time: ${err instanceof Error ? err.message : String(err)}`),
-      )
-      .finally(() => {
-        running = null;
-      }));
+  const walk = () => walkNodeDisk(fetchTasks, storedTasks.save, cleaning, book, activeKeeper);
+  const looks = new LookQueue(activeKeeper, book, walk, life.signal, log);
   /* A look at the owner's word, as the disk runs short, or when asked: out of turn. */
-  const pass = () => look(true);
+  const pass = () => looks.look(true);
   /* The look of each interval: in this node's turn, or a glance while another walks. */
-  const tick = () => look(false);
-  setDiskRecheck(async () => {
-    const previous = activeKeeper.report;
-    await book.relook(previous);
-    if (!previous?.low) return;
-    const live = await Promise.resolve().then(() => disk()).catch(() => null);
-    if (live && Math.min(live.free, live.total) >= diskResume(previous.threshold)) await pass();
-  });
+  const tick = () => looks.look(false);
+  setDiskRecheck(() => recheckHeldDisk(activeKeeper, book, disk, pass, life.signal));
   const reserve = (signal?: AbortSignal): Promise<() => void> => book.reserve(() => activeKeeper.report, signal);
   setDiskReserve(reserve);
   const first = setTimeout(() => void tick(), firstMs);
@@ -442,7 +522,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     tick,
     reserve,
     report: (): DiskReport | undefined => book.said(activeKeeper.report),
-    tasks: () => tasks,
+    tasks: storedTasks.get,
     /* The budget and the reserve the machine's owner chose, kept in the machine's book for every installation, and a
        look at the disk with them (#2374). */
     async setBudget(change: BudgetChange): Promise<void> {
@@ -453,16 +533,19 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     planCleanup: (): Promise<CleanupPlan> => cleaning.plan(),
     /* Carries out the plan the owner looked at, made at planAt, in the areas the owner may clean, and looks at the disk
        again; a plan that is not the last one made is stale, and nothing goes. */
-    cleanNow: (planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> => cleaning.clean(planAt, areas, () => void pass()),
-    /* The company's open tasks as a turn names them. */
-    noteTasks(next: TaskStates | undefined): void {
-      saveTasks(next);
+    async cleanNow(planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> {
+      const result = await cleaning.clean(planAt, areas);
+      if (result !== 'stale_plan' && result.released.length && !life.signal.aborted) await pass();
+      return result;
     },
+    /* The company's open tasks as a turn names them. */
+    noteTasks: storedTasks.save,
     /* An agent had a turn here, or a person opened its terminal, now; a job of no agent names none. */
     noteTurn(agent: string | null): void {
       turns.note(agent);
     },
     stop(): void {
+      life.abort(new Error('Disk care stopped.'));
       clearTimeout(first);
       clearInterval(timer);
       setDiskRecheck(null);
@@ -506,18 +589,60 @@ async function measureOwn(keeper: DiskKeeper, book: MachineBook): Promise<DiskRe
   }
 }
 
+function isCleanupAreaBusy(area: string, checking: () => boolean, runningCalls: Options['runningCalls']): boolean {
+  if (area === 'cache' || area === 'tests') return checking();
+  return area === 'mirrors' && (runningCalls?.().size ?? 0) > 0;
+}
+
+function finishInterruptedCleanup(cleanup: NodeCleanup, signal: AbortSignal, log: (line: string) => void): Promise<unknown> {
+  if (signal.aborted) return Promise.resolve({ actualBytes: 0 });
+  return cleanup.finish().catch((err: unknown) => {
+    log(`A cleaning the node's stop cut off could not be finished now, so the next cleaning tries again: ${errorText(err)}`);
+  });
+}
+
+async function runNodeCleaningPass(cleanup: NodeCleanup, signal: AbortSignal, log: (line: string) => void): Promise<void> {
+  if (signal.aborted) return;
+  await finishInterruptedCleanup(cleanup, signal, log);
+  if (!signal.aborted) await cleanup.pass();
+}
+
+async function runPlannedNodeClean(
+  cleanup: NodeCleanup,
+  planAt: string,
+  areas: readonly string[],
+  signal: AbortSignal,
+  log: (line: string) => void,
+): Promise<CleanupResult | 'stale_plan'> {
+  const planned: NodePlan | null = cleanup.planned;
+  if (planned?.plan.at !== planAt) return 'stale_plan';
+  await finishInterruptedCleanup(cleanup, signal, log);
+  return cleanup.clean(planned, area => areas.includes(area), signal);
+}
+
 /* The cleaning of the node's own folders (#2393), one at a time: what a cleaning a stop cut off left aside goes first, as
    the node starts and before each cleaning after; then the care's walk takes what is due, or the owner's word what the plan
    the owner looked at named. Caches and test folders stay while a check runs, which uses them. The files of the node's own
    user and of the user its agents run as may go; another's stay. */
-function nodeCleaning(dir: string, owner: Options['owner'], checking: () => boolean, log: (line: string) => void, now: Options['now'], live: CleanupLive | undefined) {
+function nodeCleaning(
+  dir: string,
+  owner: Options['owner'],
+  checking: () => boolean,
+  runningCalls: Options['runningCalls'],
+  log: (line: string) => void,
+  now: Options['now'],
+  live: CleanupLive | undefined,
+  signal: AbortSignal,
+) {
   const uids = [process.getuid?.(), owner.user?.uid].filter((uid): uid is number => uid !== undefined);
-  const cleanup = new NodeCleanup({ dir, log, now: () => (now ? now().getTime() : Date.now()), live: { uids, ...live }, busy: area => (area === 'cache' || area === 'tests') && checking() });
-  const finish = () =>
-    cleanup.finish().catch((err: unknown) => {
-      log(`A cleaning the node's stop cut off could not be finished now, so the next cleaning tries again: ${errorText(err)}`);
-    });
-  let last: Promise<unknown> = finish();
+  const cleanup = new NodeCleanup({
+    dir,
+    log,
+    now: () => (now ? now().getTime() : Date.now()),
+    live: { uids, ...live },
+    busy: area => isCleanupAreaBusy(area, checking, runningCalls),
+  });
+  let last: Promise<unknown> = finishInterruptedCleanup(cleanup, signal, log);
   const oneAtATime = <T>(work: () => Promise<T>): Promise<T> => {
     const next = last.then(work, work);
     last = next.catch(() => {});
@@ -525,35 +650,38 @@ function nodeCleaning(dir: string, owner: Options['owner'], checking: () => bool
   };
   return {
     pass: (): Promise<void> =>
-      oneAtATime(async () => {
-        await finish();
-        await cleanup.pass();
-      }).catch((err: unknown) => log(`The disk's cleaning failed this time: ${errorText(err)}`)),
-    plan: (): Promise<CleanupPlan> => oneAtATime(() => cleanup.plan()).then(planned => planned.plan),
-    /* After a cleaning that took something, the disk is looked at again. */
-    clean: (planAt: string, areas: readonly string[], after: () => void): Promise<CleanupResult | 'stale_plan'> =>
-      oneAtATime(async () => {
-        const planned: NodePlan | null = cleanup.planned;
-        if (planned?.plan.at !== planAt) return 'stale_plan' as const;
-        await finish();
-        const result = await cleanup.clean(planned, area => areas.includes(area));
-        if (result.released.length) after();
-        return result;
+      oneAtATime(() => runNodeCleaningPass(cleanup, signal, log)).catch((err: unknown) => {
+        if (!signal.aborted) log(`The disk's cleaning failed this time: ${errorText(err)}`);
       }),
+    plan: (): Promise<CleanupPlan> => oneAtATime(() => cleanup.plan()).then(planned => planned.plan),
+    clean: (planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> =>
+      oneAtATime(() => runPlannedNodeClean(cleanup, planAt, areas, signal, log)),
   };
 }
+
+const KIND_BY_AREA = new Map<string, CleanupPlanWire['take'][number]['kind']>(NODE_AREAS.map(area => [area.name, area.kind]));
+const WIRE_SKIP_REASONS: Partial<Record<SkipReason, CleanupPlanWire['skips'][number]['reason']>> = {
+  referenced: 'live_consumer',
+  too_few_copies: 'only_copy',
+};
 
 /* The biggest objects of a list, as many as a word carries; one whose size is not known counts as none. */
 const sizeOf = ({ bytes }: { bytes?: number }) => bytes ?? 0;
 const biggest = <T extends { bytes?: number }>(list: T[]): T[] => [...list].sort((a, b) => sizeOf(b) - sizeOf(a)).slice(0, CLEANUP_LIST_MAX);
-const skipsWire = (skips: Skip[]) => biggest(skips).map(({ id, reason, bytes }) => ({ id, reason, ...(bytes === undefined ? {} : { bytes }) }));
+const skipsWire = (skips: Skip[]) =>
+  biggest(skips).map(({ id, reason, bytes }) => ({ id, reason: WIRE_SKIP_REASONS[reason] ?? reason, ...(bytes === undefined ? {} : { bytes }) }));
 const planWire = (plan: CleanupPlan): CleanupPlanWire => ({
   at: plan.at,
   expectedBytes: plan.expectedBytes,
   take: biggest(plan.take).map(({ id, area, kind, owner, bytes }) => ({ id, area: area as CleanupPlanWire['take'][number]['area'], kind, owner, bytes })),
   skips: skipsWire(plan.skips),
 });
-const resultWire = (result: CleanupResult): CleanupResultWire => ({ ...result, released: biggest(result.released), skips: skipsWire(result.skips) });
+const releasedWire = (list: CleanupResult['released']): CleanupResultWire['released'] =>
+  biggest(list).map(({ id, bytes }) => {
+    const kind = KIND_BY_AREA.get(id.split('/')[0] ?? '');
+    return kind ? { id, kind, bytes } : { id, bytes };
+  });
+const resultWire = (result: CleanupResult): CleanupResultWire => ({ ...result, released: releasedWire(result.released), skips: skipsWire(result.skips) });
 
 /* The owner's word of a cleaning of the node's disk (#2393): a plan to look at first, or the cleaning of that plan. */
 export type CleanupWord = Extract<ProgramServerMessage, { type: 'disk.cleanup.plan' | 'disk.cleanup.run' }>;

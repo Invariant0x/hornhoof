@@ -674,6 +674,31 @@ describe('a cleaning on a way only the node may change', () => {
     expect(existsSync(join(a, 'shared', 'old', 'x.bin'))).toBe(true);
   });
 
+  it('takes nothing from an area whose root is a link inside a folder another user may change, even when the target folder itself is steady', async () => {
+    const { top, a } = machine();
+    fill(join(a, 'precious', 'x.bin'), 16 * KIB);
+    const work = join(top, 'work');
+    mkdirSync(work, { mode: 0o700 });
+    const linked = join(work, '.git-mirrors');
+    symlinkSync(a, linked);
+    const areas: CleanupArea[] = [{ name: 'mirrors', root: linked }];
+    const entries = [entry('mirrors', 'precious', { kind: 'temporaryCopy' })];
+    const live: CleanupLive = { ...quiet, unpublished: async () => null };
+    const before = await planned(areas, entries, live, ['mirrors']);
+    expect(before.take.map(t => t.id)).toEqual(['mirrors/precious']);
+    chmodSync(work, 0o777);
+
+    const plan = await planned(areas, entries, live, ['mirrors']);
+    const result = await run(before, areas, entries, { live, mayClean: () => true });
+
+    expect(reasons(plan.skips)).toEqual({ 'mirrors/precious': 'no_right' });
+    expect(plan.take).toEqual([]);
+    expect(reasons(result.skips)).toEqual({ 'mirrors/precious': 'no_right' });
+    expect(result.released).toEqual([]);
+    expect(existsSync(join(a, 'precious', 'x.bin'))).toBe(true);
+    expect(existsSync(join(a, CLEANUP_FOLDER))).toBe(false);
+  });
+
   it("puts nothing aside in a folder aside another user may change, and finishes nothing from it or from a run folder that is not the node's own", async () => {
     const { areas, a, b } = machine();
     fill(join(a, 'cache', 'x.bin'), 8 * KIB);

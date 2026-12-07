@@ -42,7 +42,7 @@ import { machineContact } from './machine-contact.js';
 import { silenceOnCards } from './machine-silent.js';
 import { diskCleanupRoutes } from './disk-cleanup-routes.js';
 import { diskUseOf, machineFolders } from './machine-disk.js';
-import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
+import { builtinMachine, isBuiltinHost, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
 import { nodesNotBack, type NotBack } from './not-back.js';
 import { machineProgramNodes, machineProgramState, machineProgramRoutes, programsFor } from './programs.js';
 import { machineDrain, nodeDrain } from '../updates/drain.js';
@@ -97,10 +97,18 @@ function assertDecidesDisk(me: { id: string; companyId: string; isOwner: boolean
    joined the computer sets them, by themselves or through the orchestrator, and not the CEO of a computer that is not theirs.
    The server's own computer keeps the book of its built-in node, which runs every company of the server: no company's word
    sets its budget, through the built-in node or a plan node beside it on the same disk (#2374). */
-function assertSetsBudget(budget: boolean, me: { id: string; viaHead?: true }, machine: { id: string; personId: string }, server: { id: string } | null): void {
+function onServerHost(
+  machine: { id: string; machineKey: string; networkId: string | null },
+  server: { id: string } | null,
+  config: { hostId: string | null; machineId: string | null },
+): boolean {
+  return server?.id === machine.id || isServerInstall(machine.machineKey) || isBuiltinHost({ key: machine.machineKey, networkId: machine.networkId }, config.hostId, config.machineId);
+}
+
+function assertSetsBudget(budget: boolean, me: { id: string; viaHead?: true }, machine: { personId: string }, isServer: boolean): void {
   if (!budget) return;
   if (me.viaHead || machine.personId !== me.id) throw new ApiError(403, 'forbidden', "Only the one who joined this computer sets its disk budget and reserve, by themselves or through the orchestrator.", 'not_owner');
-  if (server?.id === machine.id) throw new ApiError(403, 'forbidden', "The server's own computer runs every company of the server, so no company sets its disk budget or reserve.", 'not_owner');
+  if (isServer) throw new ApiError(403, 'forbidden', "The server's own computer runs every company of the server, so no company sets its disk budget or reserve.", 'not_owner');
 }
 
 /* The budget of Hornhoof's share of a machine's disk, 10 or 20 GB, and the reserve its computer's own disk keeps (#2374). A
@@ -130,9 +138,10 @@ type MachineRow = typeof machines.$inferSelect;
 async function diskNodes({ db, config, hub }: Ctx, me: Person, machine: MachineRow, budget: boolean): Promise<NodeIdentity[]> {
   assertDecidesDisk(me, machine);
   const server = await builtinMachine(db, config.hostId, me.companyId, config.machineId);
-  assertSetsBudget(budget, me, machine, server);
+  const isServer = onServerHost(machine, server, config);
+  assertSetsBudget(budget, me, machine, isServer);
   const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === machine.id).map(n => nodeIdentity(n.id));
-  const own = server?.id === machine.id ? [ownBuiltin(config)] : [];
+  const own = isServer ? [ownBuiltin(config)] : [];
   return [...served, ...own].filter(node => hub.isOnline(node));
 }
 
