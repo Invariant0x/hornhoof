@@ -21,6 +21,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRootUser } from '../isolation.js';
 import type { StoreOwner } from './store.js';
+import { lowPriority } from './low-priority.js';
 
 export const MIN_DEDUPE_BYTES = 4096;
 export const MAX_DEDUPE_FILE_BYTES = 64 * 1024 * 1024;
@@ -441,7 +442,9 @@ export async function runDedupeForOwner(opts: OwnerDedupeOptions): Promise<Owner
   });
 
   return new Promise<OwnerDedupeResult>(resolvePromise => {
-    const child = spawn(process.execPath, [WORKER_PATH], {
+    /* Hashing every file of the copies reads much of the disk: last in line for it and the processor (#2393). */
+    const worker = lowPriority.command(process.execPath, [WORKER_PATH]);
+    const child = spawn(worker.program, worker.args, {
       uid: opts.owner.user!.uid,
       gid: opts.owner.user!.gid,
       env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin' },

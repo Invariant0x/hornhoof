@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readdir, rm } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DiskPart, DiskReport } from '@hornhoof/protocol';
+import { lowPriority, removeLowly } from './low-priority.js';
 
 /* What a cleaning leaves because it cannot come back, as the disk report names it, without its part. */
 export type Stay = Omit<NonNullable<DiskReport['kept']>[number], 'part'>;
@@ -16,10 +17,12 @@ export const DU_TIMEOUT_MS = 5 * 60_000;
 
 /* What a folder takes on its disk, in bytes, as du counts it: the blocks of its files, on that disk alone, never following
    a link. A folder that is not there takes nothing. du runs apart, so a folder of a million files never holds the node up,
-   and one that does not finish in time fails, so the part stays unmeasured and the next pass still comes. */
+   and one that does not finish in time fails, so the part stays unmeasured and the next pass still comes. It runs last in
+   line for the disk and the processor (#2393). */
 export function folderBytes(path: string, timeoutMs = DU_TIMEOUT_MS): Promise<number> {
+  const du = lowPriority.command('du', ['-skx', '--', path]);
   return new Promise((resolve, reject) => {
-    execFile('du', ['-skx', '--', path], { encoding: 'utf8', maxBuffer: 1 << 20, timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => {
+    execFile(du.program, du.args, { encoding: 'utf8', maxBuffer: 1 << 20, timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => {
       if (err?.killed) {
         reject(new Error(`du did not finish in ${Math.ceil(timeoutMs / 1000)} s`));
         return;
@@ -44,7 +47,7 @@ export function checkTemp(dir: string, checking: () => boolean): Cleaner {
       const names = await readdir(runs).catch(() => [] as string[]);
       for (const name of names) {
         if (checking()) break;
-        await rm(join(runs, name), { recursive: true, force: true });
+        await removeLowly(join(runs, name));
       }
       return Math.max(0, before - (await folderBytes(runs)));
     },

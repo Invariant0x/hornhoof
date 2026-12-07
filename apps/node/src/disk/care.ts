@@ -12,6 +12,7 @@ import { readDockerDisk } from './docker.js';
 import { readHostDisk, sharedDiskDir } from './host.js';
 import { DiskKeeper, type Disk } from './keeper.js';
 import { DiskLedger, type Admissions, type BudgetChange, type PassBook } from './ledger.js';
+import { lowPriority } from './low-priority.js';
 import { recordings } from './recordings.js';
 import { DISK_GB, diskRequired, diskResume, diskSettings } from './state.js';
 import { storeDir } from './store.js';
@@ -300,6 +301,7 @@ class MachineBook {
    still short after cleaning, new checks and builds wait, with the reason, and turns go on. The open tasks a turn named stay
    in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
 export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, ...rest }: Options) {
+  lowPriority.logTo(log);
   const book = new MachineBook({ dir, env, log, ...rest });
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
