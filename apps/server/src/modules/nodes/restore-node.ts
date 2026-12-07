@@ -1,4 +1,4 @@
-import { and, arrayContains, eq, gt, isNull } from 'drizzle-orm';
+import { and, arrayContains, eq, gt, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
@@ -30,10 +30,12 @@ async function ownPair(db: Db, config: Ctx['config'], me: Person, machineId: str
   return { machine, plan };
 }
 
-/* A command given before to install this plan on this machine ends: only the newest one works. */
+/* A command given before to install this plan on this machine ends: only the newest one works. So does one for the plan
+   that names no machine: such a command takes only a plan with no node that has a key, and the press may end the plan's
+   last key, which would bring it alive on any computer it is run on. */
 async function endEarlierCommands(tx: Db, personId: string, machineId: string, planId: string): Promise<void> {
   await tx.update(nodeCodes).set({ commandEnc: null, usedAt: new Date() }).where(and(
-    eq(nodeCodes.personId, personId), eq(nodeCodes.machineId, machineId), eq(nodeCodes.core, false),
+    eq(nodeCodes.personId, personId), or(eq(nodeCodes.machineId, machineId), isNull(nodeCodes.machineId)), eq(nodeCodes.core, false),
     arrayContains(nodeCodes.subscriptionIds, [planId]), isNull(nodeCodes.usedAt), gt(nodeCodes.expiresAt, new Date()),
   ));
 }
