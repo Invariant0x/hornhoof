@@ -7,10 +7,10 @@ const GIB = 1024 ** 3;
 export const SIZES = [[1440, 900], [375, 2600]] as const;
 export const WORDS = {
   en: {
-    tab: 'Machines', open: 'Open the card of', priority: 'Priority', settings: 'Settings',
+    tab: 'Machines', open: 'Open the card of', priority: 'Server order', settings: 'Settings',
     best: 'Always online, best connection to machine 1', pinned: 'Number set by hand', out: 'Never takes the server: set by hand',
     scope: "Cannot take the server: the company's data stays only on machines of people who see the whole company, and Marat sees 2 departments.",
-    line: 'If machine 1 goes away, machine 2 takes the server, then 3.', outChoice: 'Does not take the server', pick: (host: string) => `Priority of ${host}`,
+    line: 'If machine 1 goes away, machine 2 takes the server, then 3.', outChoice: 'Keep out', pick: (host: string) => `Priority of ${host}`,
     onlyCopy: (host: string) => `${host} holds the only up-to-date copy; give another machine a place first.`,
     here: 'Move the server here', yes: 'Move the server', cancel: 'Cancel', stop: 'Cancel the move',
     ask: (host: string) => `Move the company server to ${host}? Hornhoof stops for a short while as it moves; your work is kept.`,
@@ -20,10 +20,10 @@ export const WORDS = {
     updating: 'Hornhoof is updating. Move the server once the update ended.',
   },
   ru: {
-    tab: 'Машины', open: 'Открыть карточку', priority: 'Приоритет', settings: 'Настройки',
+    tab: 'Машины', open: 'Открыть карточку', priority: 'Порядок сервера', settings: 'Настройки',
     best: 'Всегда в сети, лучшая связь с машиной 1', pinned: 'Номер задан вручную', out: 'Никогда не берет сервер: так задано вручную',
     scope: 'Не может взять сервер: данные компании хранятся только на машинах тех, кто видит всю компанию, а Marat видит 2 отдела.',
-    line: 'Если машина 1 пропадет, сервер возьмет машина 2, за ней 3.', outChoice: 'Не берет сервер', pick: (host: string) => `Приоритет ${host}`,
+    line: 'Если машина 1 пропадет, сервер возьмет машина 2, за ней 3.', outChoice: 'Не брать', pick: (host: string) => `Приоритет ${host}`,
     onlyCopy: (host: string) => `${host} хранит единственную актуальную копию; сначала дайте место другой машине.`,
     here: 'Перенести сервер сюда', yes: 'Перенести сервер', cancel: 'Отмена', stop: 'Отменить перенос',
     ask: (host: string) => `Перенести сервер компании на ${host}? Пока он переезжает, Hornhoof ненадолго остановится; ваша работа сохранится.`,

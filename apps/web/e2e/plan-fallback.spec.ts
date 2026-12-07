@@ -75,18 +75,19 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
     await press(page.getByRole('button', { name: words.tab, exact: true }), browserName);
     await press(page.getByRole('button', { name: `${words.open}Antigravity` }), browserName);
     const card = page.getByRole('article', { name: 'Antigravity, Ivan' });
-    await expect(card.getByText(t.subs.fallbacks, { exact: true })).toBeVisible();
+    await press(card.getByRole('tab', { name: new RegExp(`^${t.tables.settings}`) }), browserName);
+    await expect(card.getByRole('heading', { name: t.subs.fallbacks, exact: true })).toBeVisible();
     const list = card.locator('.fallback-list li');
     await expect(list).toHaveCount(2);
     await expect(list.nth(0)).toContainText('Codex, Maximilian Konstantinopolsky');
     await expect(list.nth(1).getByRole('combobox')).toHaveValue('qwen/qwen3-coder-480b-a35b-instruct');
-    /* The fallback plans are a band of the card of their own since #1444. */
+    /* The fallback plans are a block of the card's Settings tab (#2249). */
     const part = card.locator('.plan-fallbacks');
     await part.scrollIntoViewIfNeeded();
     await part.screenshot({ path: info.outputPath(`fallbacks-${lang}-${theme}-${width}.png`) });
     await page.screenshot({ path: info.outputPath(`fallbacks-page-${lang}-${theme}-${width}.png`), fullPage: true });
     await inside(card, card.locator('.plan-fallbacks, .fallback-list li, .fallback-moves button, .plan-fallbacks select'));
-    /* The moves of a fallback wrap below its name as one group, all on one row. */
+    /* The moves of a fallback stand as one group, all on one row. */
     const moves = await Promise.all((await list.nth(0).locator('.fallback-moves button').all()).map(box));
     expect(new Set(moves.map(b => Math.round(b.y))).size).toBe(1);
     await noSideScroll(page);

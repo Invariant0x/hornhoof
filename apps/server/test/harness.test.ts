@@ -16,12 +16,13 @@ vi.mock('node:fs/promises', async original => {
 });
 import { encryptSecret } from '../src/crypto/secrets.js';
 import { hashToken } from '../src/crypto/tokens.js';
-import { departments, harnessBuilds, harnessProducts, jobs, machines, personAccess, subscriptions } from '../src/db/schema.js';
+import { departments, harnessBuilds, harnessProducts, jobs, machines, people, personAccess, subscriptions } from '../src/db/schema.js';
 import { harnessGreeted, harnessRound, harnessSynced } from '../src/modules/testruns/harness.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
 import { hostIdOf } from '../src/modules/network/join.js';
 import { nextOf, until, type FakeNode } from './helpers.js';
 import { company, gets, NODE_KEY } from './test-runs-company.js';
+import { overPeerLink } from './builtin.js';
 
 const folders: string[] = [];
 afterEach(async () => { await Promise.all(folders.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
@@ -34,9 +35,11 @@ async function shared(env: NodeJS.ProcessEnv = {}) {
   const c = await company({ HARNESS_DIR: dir, ...env });
   const unit = (over: Partial<HarnessUnit> = {}): HarnessUnit => ({ fencing: 1, repositoryScope: { companyId: c.dev.companyId, repositoryOwnerId: c.dev.id, repoUrlHash: hashToken(REPO) }, key: KEY, version: 'f'.repeat(64), unit: 'dependencies', commitSha: COMMIT, platform: 'linux-arm64', ...over });
   const leases = new Map<string, { companyId: string; attempt: string }>();
+  /* What the keeper writes on the requests of a key, as a peer link does. */
+  const links = new Map<string, Record<string, string>>();
   const as = (key: string, build = KEY) => {
     const lease = leases.get(key + ':' + build) ?? leases.get(build);
-    return { authorization: 'Bearer ' + key, 'x-harness-company': c.dev.companyId, 'x-harness-attempt': lease?.attempt ?? '11111111-1111-4111-8111-111111111111' };
+    return { ...links.get(key), authorization: 'Bearer ' + key, 'x-harness-company': c.dev.companyId, 'x-harness-attempt': lease?.attempt ?? '11111111-1111-4111-8111-111111111111' };
   };
   const claim = async (key: string, over: Partial<HarnessUnit> = {}) => {
     const response = await c.app.inject({ method: 'POST', url: '/api/harness/claim', headers: as(key), payload: unit(over) });
@@ -52,7 +55,7 @@ async function shared(env: NodeJS.ProcessEnv = {}) {
   const failed = (key: string, error: string | null, build = KEY) => c.app.inject({ method: 'POST', url: '/api/harness/' + build + '/failed', headers: as(key, build), payload: { error } });
   const bundle = (key: string, range: string, build = KEY) => c.app.inject({ method: 'GET', url: '/api/harness/' + build + '/bundle', headers: { ...as(key, build), range } });
   const uploaded = async (key: string, bytes: Buffer, build = KEY) => { await part(key, 0, bytes, build); return finish(key, bytes, build); };
-  return { ...c, dir, unit, claim, part, finish, failed, bundle, uploaded };
+  return { ...c, dir, links, unit, claim, part, finish, failed, bundle, uploaded };
 }
 type Shared = Awaited<ReturnType<typeof shared>>;
 
@@ -362,13 +365,15 @@ describe('who may share a build', () => {
     },
     'another machine’s': async c => {
       const MACHINE = 'd0'.repeat(16);
-      const [row] = await c.db.select({ companyId: machines.companyId, personId: machines.personId }).from(machines).limit(1);
+      const [row] = await c.db.select({ companyId: people.companyId, personId: people.id }).from(people).where(eq(people.isOwner, true));
       const [box] = await c.db.insert(machines).values({ ...row!, machineKey: 'mac-box-0001', hostname: 'mac-box', role: 'worker', networkId: MACHINE }).returning();
-      return { key: `builtin.${MACHINE}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${MACHINE}`).digest('hex')}`, computer: box!.id };
+      const key = `builtin.${MACHINE}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${MACHINE}`).digest('hex')}`;
+      c.links.set(key, overPeerLink(box!.id));
+      return { key, computer: box!.id };
     },
   };
   it.each(Object.keys(builtinOn))('takes no build back from %s built-in node once its computer is taken off checks', async whose => {
-    const c = await shared({ HORNHOOF_HOST_ID: hostIdOf('home-box-0001-abcd') }), lender = await c.machine(c.ann, 'lender');
+    const c = await shared({ HORNHOOF_HOST_ID: hostIdOf('home-box-0001-abcd'), TUNNEL_HOST: 'localhost' }), lender = await c.machine(c.ann, 'lender');
     const { key, computer } = await builtinOn[whose]!(c), lends = (lendsTests: boolean) => c.db.update(machines).set({ lendsTests }).where(eq(machines.id, computer));
     const begun = Buffer.from('begun on the built-in node'), done = Buffer.from('built by the lender');
     expect((await c.claim(key)).json()).toMatchObject({ state: 'build' });

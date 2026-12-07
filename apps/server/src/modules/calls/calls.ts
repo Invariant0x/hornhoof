@@ -9,6 +9,7 @@ import { loggable } from '../../errors.js';
 import { quote } from '../conversation/prompt.js';
 import { repoAt } from '../departments/repository.js';
 import { dispatchJob } from '../jobs/dispatch.js';
+import { KEY_NOT_HELD, mayHoldKey } from '../nodes/builtin.js';
 import { identityOf, nodeIdentity, ownBuiltin } from '../nodes/hub.js';
 import { planNodes } from '../nodes/nodes.js';
 import { CLOSED, refuse, type Task, type Wake } from '../tasks/state.js';
@@ -26,7 +27,7 @@ type Repo = NonNullable<Workspace['repo']>;
 /* How much of each answer the caller's wake and the task's history carry; calls gives it whole. */
 const SHOWN_CHARS = 6000;
 
-export type CallsInput = { task?: number | string; brief: string; inputs?: string[]; count?: number; branch?: string; verdict?: boolean; judge?: string; minutes?: number; wait?: boolean };
+export type CallsInput = { task?: number | string; brief: string; inputs?: string[]; count?: number; branch?: string; read?: boolean; verdict?: boolean; judge?: string; minutes?: number; wait?: boolean };
 
 /* Callers that wait in their tool call for their batch to end, by batch. One whose call goes away is woken instead. */
 const waiting = new Map<string, (account: string) => 'delivered' | 'gone'>();
@@ -42,15 +43,19 @@ async function placeOf(ctx: Ctx, job: ToolJob): Promise<Place> {
   if (!row || row.sub.removedAt) throw refuse(409, 'machine_offline', NO_MACHINE);
   const { sub } = row;
   const at = (nodeId: string | null, builtinMachine: string | null): Place => ({ subscriptionId: sub.id, nodeId, builtinMachine });
-  if (sub.kind === 'api_key') {
-    const node = identityOf(sub, null, row.job.builtinMachine, ownBuiltin(ctx.config));
-    if (!node || !ctx.hub.isOnline(node)) throw refuse(409, 'machine_offline', NO_MACHINE);
-    return at(null, row.job.builtinMachine);
-  }
+  if (sub.kind === 'api_key') return at(null, await keyMachine(ctx, sub, row.job.builtinMachine));
   const online = (await planNodes(ctx.db, [sub.id])).filter(n => n.status === 'ready' && ctx.hub.isOnline(nodeIdentity(n.id)));
   const node = online.find(n => n.id === row.job.nodeId) ?? online[0];
   if (!node) throw refuse(409, 'machine_offline', NO_MACHINE);
   return at(node.id, null);
+}
+
+/* The machine an API key's calls run on, the one of the caller's turn: online, and one that may hold the key. */
+async function keyMachine(ctx: Ctx, sub: { kind: 'api_key' | 'personal'; companyId: string }, machine: string | null): Promise<string | null> {
+  const node = identityOf(sub, null, machine, ownBuiltin(ctx.config));
+  if (!node || !ctx.hub.isOnline(node)) throw refuse(409, 'machine_offline', NO_MACHINE);
+  if (!(await mayHoldKey(ctx, ctx.db, sub.companyId, machine))) throw refuse(409, 'machine_offline', KEY_NOT_HELD);
+  return machine;
 }
 
 /* The stage of the task's echelons it is at now, if any, and how its route runs it as one-shot calls when the caller holds it. */
@@ -78,12 +83,16 @@ export function oneShotStageNote(task: Pick<Task, 'number'>, state: Pick<Echelon
 
 const VERDICT_ASK = 'End your answer with one line of its own: VERDICT: {"pass": true or false, "reason": "<one sentence>"}';
 
+/* What a reading call is told of its clone (#2332). */
+const READING = "The clone may hold only the folders the branch changed against the repository's default branch. Read the diff with git diff $(git merge-base origin/HEAD HEAD)..HEAD, and any other file of any revision with git show <revision>:<path>. Install nothing: this call reads the code and the diff only.";
+
 /* What a call is sent: who it is and how it works, the brief, its own input, and the verdict when one is asked for. */
-export function callPrompt(c: Pick<Call, 'brief' | 'input' | 'wantsVerdict'>, repo: Pick<Repo, 'url' | 'branch'> | null): string {
+export function callPrompt(c: Pick<Call, 'brief' | 'input' | 'wantsVerdict'>, repo: Pick<Repo, 'url' | 'branch'> | null, read = false): string {
   const parts = [
     'You are a one-shot worker: you get one brief, do it in this run and answer once. Nobody answers questions while you work, and nothing of this run is kept for a next one, so decide on your own and say in your answer what you assumed.',
     OUTSIDE_MATERIAL,
     ...(repo ? [`Your folder holds a fresh clone of ${repo.url} at branch ${repo.branch}, in ./${repoFolder(repo.url)}. Keep the input branch intact. If the brief calls for a push, use a separate branch assigned to this call.`] : []),
+    ...(repo && read ? [READING] : []),
     `Brief:\n${c.brief}`,
     ...(c.input ? [`Input of this call:\n${quote(c.input)}`] : []),
     ...(c.wantsVerdict ? [VERDICT_ASK] : []),
@@ -128,7 +137,7 @@ async function modelOf(ctx: Ctx, agentId: string, subscriptionId: string): Promi
   return row?.model && modelsFor(row.provider, row.models).some(m => m.id === row.model) ? row.model : null;
 }
 
-type Sending = { call: Call; job: Job; place: Pick<Place, 'subscriptionId' | 'nodeId' | 'builtinMachine'>; repo: Repo | null };
+type Sending = { call: Call; job: Job; place: Pick<Place, 'subscriptionId' | 'nodeId' | 'builtinMachine'>; repo: Repo | null; read?: boolean };
 type Sent = 'sent' | 'waits' | 'failed';
 
 /* As long as an update may hold a node: its wait for the work on it, then its restart. */
@@ -136,7 +145,7 @@ const machineWaitMs = (ctx: Ctx): number => ctx.config.nodeUpdateWaitMs + RESTAR
 
 /* Each call goes to its node. One whose node is held for an update waits for it to come back, from since on; one that
    cannot go out otherwise ends at once, and its batch hears of it as of any end. */
-async function send(ctx: Ctx, { call, job, place, repo }: Sending, since = new Date()): Promise<Sent> {
+async function send(ctx: Ctx, { call, job, place, repo, read = false }: Sending, since = new Date()): Promise<Sent> {
   const sent = await dispatchJob(ctx, {
     id: job.id,
     ...place,
@@ -148,11 +157,17 @@ async function send(ctx: Ctx, { call, job, place, repo }: Sending, since = new D
     toolToken: null,
     call: true,
     withTurn: await turnRunsThere(ctx, call, place),
-    ...(repo ? { workspace: { key: job.id, repo } } : {}),
+    ...(repo ? { workspace: { key: job.id, repo, ...(read ? { read: true } : {}) } } : {}),
   });
   if (sent) {
     await calledOffMeanwhile(ctx, job, place);
     return 'sent';
+  }
+  /* A judge goes where its calls ran, and a call that waited where it was to go: either may have come to be a machine that
+     may not hold the key, which no wait mends. */
+  if (place.builtinMachine && !(await mayHoldKey(ctx, ctx.db, call.companyId, place.builtinMachine))) {
+    await endCall(ctx, job, KEY_NOT_HELD);
+    return 'failed';
   }
   if (await waitsForUpdate(ctx, job, place, since)) return 'waits';
   await endCall(ctx, job, NO_MACHINE);
@@ -196,6 +211,10 @@ async function waitsForUpdate(ctx: Ctx, job: Job, place: Sending['place'], since
   return held !== undefined;
 }
 
+/* Whether a call that waited only reads its clone (#2332): its prompt, written as it was made, says so, and its clone is the
+   one the prompt describes. */
+const readsOnly = (job: Pick<Job, 'prompt'>): boolean => job.prompt.includes(READING);
+
 /* The fresh clone a call that waited goes out with: the branch it named, of its task's repository as it is now. */
 async function repoOfCall(ctx: Ctx, call: Call): Promise<Repo | null> {
   if (!call.branch) return null;
@@ -214,7 +233,7 @@ async function sendWaiting(ctx: Ctx, call: Call, job: Job): Promise<void> {
   const repo = await repoOfCall(ctx, call);
   if (call.branch && !repo) return endCall(ctx, job, `Its task's repository, to clone ${call.branch} from, is not set any more.`);
   const [claimed] = await ctx.db.update(jobs).set({ waitsForMachine: null }).where(and(eq(jobs.id, job.id), eq(jobs.status, 'queued'), eq(jobs.waitsForMachine, since))).returning({ id: jobs.id });
-  if (claimed) await send(ctx, { call, job, place, repo }, since);
+  if (claimed) await send(ctx, { call, job, place, repo, read: readsOnly(job) }, since);
 }
 
 /* Calls that wait for their machine to come back from an update: as a node says hello, as one stops waiting for its update,
@@ -244,7 +263,7 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
   const task = await taskFor(ctx, job, input.task, 'work');
   if (CLOSED.includes(task.status)) throw refuse(409, 'task_invalid', `#${task.number} is closed.`);
   const place = await placeOf(ctx, job);
-  const repo = await cloneOf(ctx, task, input.branch);
+  const repo = await cloneOf(ctx, task, input.branch), read = input.read === true;
   /* At a one-shot stage its owner holds, the route says how many calls run it and what the judge reads them for. */
   const { stage, oneShot } = await stageOf(ctx, task, job.agentId);
   const judgeBrief = input.judge ?? oneShot?.judge ?? null;
@@ -257,13 +276,13 @@ export async function startCalls(ctx: Ctx, job: ToolJob, input: CallsInput, sign
       const values = { brief: input.brief, input: text, wantsVerdict: input.verdict === true };
       const [row] = await tx
         .insert(jobs)
-        .values({ companyId: job.companyId, subscriptionId: place.subscriptionId, nodeId: place.nodeId, builtinMachine: place.builtinMachine, kind: 'call', prompt: callPrompt(values, repo), timeoutMs })
+        .values({ companyId: job.companyId, subscriptionId: place.subscriptionId, nodeId: place.nodeId, builtinMachine: place.builtinMachine, kind: 'call', prompt: callPrompt(values, repo, read), timeoutMs })
         .returning();
       const [call] = await tx
         .insert(oneShotCalls)
         .values({ companyId: job.companyId, batch, number: i + 1, jobId: row!.id, callerAgentId: job.agentId, callerJobId: job.id, taskId: task.id, departmentId: task.productId ?? task.departmentId, stage, ...values, branch: repo?.branch ?? null, judgeBrief })
         .returning();
-      out.push({ call: call!, job: row!, place, repo });
+      out.push({ call: call!, job: row!, place, repo, read });
     }
     return out;
   });

@@ -41,11 +41,13 @@ function answer(node: FakeNode, run: JobRun, result: string) {
   node.send({ type: 'job.done', jobId: run.jobId, ok: true, sessionId: null, result, tail: '', error: null });
 }
 
-/* A batch with a judge whose one call runs on the machine; the turn that started it ended, and the machine waits for its
-   update, held by that call. Once the call answers, its judge is due while the machine waits. */
+/* A batch with a judge whose one call runs on the machine, which counts it among its jobs; the turn that started it ended,
+   and the machine waits for its update, held by that call. Once the call answers, its judge is due while the machine
+   waits. */
 async function judgeDue(s: Awaited<ReturnType<typeof stand>>) {
   await s.call('start_calls', { brief: 'Check the links.', judge: 'Keep only the broken links that are real.' });
   const run = await nextOf(s.mac.node, 'job.run');
+  s.mac.node.send({ type: 'load', ...idle({ jobs: 1 }) });
   s.mac.node.send({ type: 'job.started', jobId: run.jobId });
   await until(async () => (await s.callJobs(false))[0]?.status === 'running');
   await s.c.db.update(jobs).set({ status: 'done', finishedAt: new Date() }).where(eq(jobs.id, s.turn.id));
@@ -130,6 +132,27 @@ describe('one-shot calls and a machine that updates', () => {
     const run = await nextOf(back, 'job.run');
     expect(run).toMatchObject({ call: true, workspace: { repo: { url: 'https://github.com/acme/shop.git', branch: 'task-1' } } });
     expect(run.prompt).toContain('a fresh clone of https://github.com/acme/shop.git at branch task-1');
+  });
+
+  it('go out, once their machine is back, still only reading the branch they were started to read (#2332)', async () => {
+    const s = await stand();
+    await restarting(s);
+    expect(await s.call('start_calls', { brief: 'Read the diff and list what it breaks.', branch: 'task-1', read: true })).toMatchObject({ error: false });
+    expect(await s.callJobs(false)).toEqual([expect.objectContaining({ status: 'queued', waitsForMachine: expect.any(Date) })]);
+    const back = await backFromUpdate(s);
+    const run = await nextOf(back, 'job.run');
+    expect(run).toMatchObject({ call: true, workspace: { repo: { branch: 'task-1' }, read: true } });
+    expect(run.prompt).toContain('Install nothing: this call reads the code and the diff only.');
+  });
+
+  it('go out, once their machine is back, with a clone to work in when they were not started to read', async () => {
+    const s = await stand();
+    await restarting(s);
+    expect(await s.call('start_calls', { brief: 'Fix the README.', branch: 'task-1' })).toMatchObject({ error: false });
+    const back = await backFromUpdate(s);
+    const run = await nextOf(back, 'job.run');
+    expect(run.workspace).toMatchObject({ repo: { branch: 'task-1' } });
+    expect(run.workspace).not.toHaveProperty('read');
   });
 
   it('are dropped by their node when a stop comes as they go out after the wait, its word to the node before them', async () => {

@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* All product tables (Machines, Backlog, People) in the three browser engines on prepared browser executables and a Vite
    server of this checkout: 44px touch targets on SortTable headers and row buttons, focus rings, RTL and cross-engine size
@@ -16,6 +17,7 @@ export default defineConfig({
   outputDir: 'results/sort-tables',
   globalTeardown: './sort-tables-sizes.ts',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',
   timeout: 0,

@@ -28,7 +28,7 @@ import { PhoneProbe, PhoneList, PhoneBaseline, PhoneOpen, PhoneAction, PhoneRene
 import { CheckAcquire, CheckRelease, CheckQueueReply } from './check-queue.js';
 import { API_PROTOCOLS, PROVIDER_IDS, type ProviderId } from './providers.js';
 import { SIGNIN_STEPS } from './signin.js';
-export { CHECK_LEASE_MS, checkCapacity, fitsCheck, freeCores, CheckSlotQueue, CheckQueueRequest, CheckQueueReply, type CheckOptions } from './check-queue.js';
+export { CHECK_LEASE_MS, checkCapacity, fitsCheck, freeCores, machineTurnCeiling, CheckSlotQueue, CheckQueueRequest, CheckQueueReply, type CheckOptions } from './check-queue.js';
 export { TEST_WORKER_BYTES, vitestMemoryWorkers } from './test-workers.js';
 
 export { NODE_LOG_BYTES, NODE_LOG_LINES, NodeExit, NodeLog, NodeStopReason } from './node-exit.js';
@@ -179,6 +179,75 @@ export function limitsForModel(limits: Limits | null, model: string | null | und
   const group = limits ? modelGroup(limits.groups, model) : null;
   if (!group) return limits;
   return { status: group.status, windows: group.windows, ...(group.complete !== undefined ? { complete: group.complete } : {}) };
+}
+
+/* Each plan provider's own model family, matched against the group names and descriptions reported for the plan. */
+const PROVIDER_OWN_MODELS: Partial<Record<ProviderId, string>> = {
+  antigravity: 'gemini',
+  claude: 'claude',
+  codex: 'gpt codex',
+  kimi: 'kimi',
+  glm: 'glm',
+};
+
+/* A plan as its limit is read: its last reading and, where a view names them, its provider and the employees on it. */
+export type PlanReading = { limits: Limits | null; limitsUpdatedAt?: string | Date | null; provider?: ProviderId; agents?: readonly { model?: string }[] };
+export type PlanLimit = { group: LimitGroup | null; reached: boolean; resetsAt: string | null };
+
+const resetTime = (resetsAt: string | null) => (resetsAt ? Date.parse(resetsAt) : Infinity);
+const takenAt = (plan: PlanReading, now: number) => (plan.limitsUpdatedAt === undefined ? new Date(now) : plan.limitsUpdatedAt);
+
+/* The window whose reset ends a refusal: the last of the blocking ones to reset, as unknown shares can block too, else
+   the fullest. A window with neither share nor reset tells nothing: where no other window blocks, it may be the one that
+   refuses, so none is known. */
+function endingWindow(windows: Limits['windows']): Limits['windows'][number] | undefined {
+  const told = windows.filter(w => w.utilization !== null || w.resetsAt !== null);
+  const blocking = told.filter(blockingWindow).sort((a, b) => resetTime(b.resetsAt) - resetTime(a.resetsAt))[0];
+  if (blocking || told.length < windows.length) return blocking;
+  return told.sort((a, b) => (b.utilization ?? -1) - (a.utilization ?? -1))[0];
+}
+
+/* Whether these limits, of a plan or of one of its groups, stop the turns that go by them, and until when. */
+function partLimit(part: Pick<Limits, 'status' | 'windows'> | null | undefined): Omit<PlanLimit, 'group'> {
+  return { reached: part?.status === 'rejected', resetsAt: endingWindow(part?.windows ?? [])?.resetsAt ?? null };
+}
+
+/* The groups of a plan that its employees run on, the one most of them run on first, else in the provider's order. One on
+   a model of no group goes by the plan's own limits, which speak for its fullest group, as limitsForModel reads them: it
+   waits on every group, so it counts on each. */
+function usedGroups(groups: readonly LimitGroup[], agents: PlanReading['agents']): LimitGroup[] {
+  const on = (agents ?? []).map(agent => modelGroup(groups, agent.model));
+  const count = (group: LimitGroup) => on.filter(g => g === group || g === null).length;
+  return groups.filter(group => count(group) > 0).sort((a, b) => count(b) - count(a));
+}
+
+/* What speaks for a plan with nobody on it: while every group is at its limit, the first to start over; else of the groups
+   with room the provider's own or the first, so the group shown is never one at its limit that holds nobody back. */
+function idleGroup(states: PlanLimit[], provider: ProviderId | undefined): PlanLimit {
+  if (states.every(s => s.reached)) return [...states].sort((a, b) => resetTime(a.resetsAt) - resetTime(b.resetsAt))[0]!;
+  const open = states.filter(s => !s.reached);
+  const own = modelGroup(open.map(s => s.group!), provider && PROVIDER_OWN_MODELS[provider]);
+  return open.find(s => s.group === own) ?? open[0]!;
+}
+
+/* The group that speaks for a plan with model groups, of the groups its employees run on. */
+function shownGroup(states: PlanLimit[], used: LimitGroup[], provider: ProviderId | undefined): PlanLimit {
+  const on = used.map(group => states.find(s => s.group === group)!);
+  return on.find(s => s.reached) ?? on[0] ?? idleGroup(states, provider);
+}
+
+/* The state of a plan's limit, the one every view of it shows: the list, the card, the plan on a machine and the map. A
+   plan that keeps its limits by model group is shown by one group, which comes with its numbers as reported: of those its
+   employees run on, one at its limit, the one most run on where several are, else the one most run on. With nobody on it,
+   it is at its limit only while every group is. Only a reading still current stops a plan; one with no time,
+   from an older server, counts as just taken. */
+export function limitState(plan: PlanReading, now = Date.now()): PlanLimit {
+  const current = currentLimits(plan.limits, takenAt(plan, now), now);
+  const groups = plan.limits?.groups ?? [];
+  if (!groups.length) return { group: null, ...partLimit(current) };
+  const states = groups.map((group, i): PlanLimit => ({ group, ...partLimit(current?.groups?.[i]) }));
+  const shown = shownGroup(states, usedGroups(groups, plan.agents), plan.provider);
+  return shown.reached ? shown : { ...shown, resetsAt: null };
 }
 
 /* How hard a model thinks, as its program names the level: low, high, max and the like. */
@@ -584,7 +653,9 @@ const NodeMessage = z.discriminatedUnion('type', [
      program last gave any sign of life, a hook call or a line in its log; retry: its own retry while retrying. Older
      nodes send neither signAt nor retry. screenAt: when its screen last changed, now only for people to see. Times are
      the node's, in milliseconds since 1970. A program that is gone says how it ended, its exit code or the signal that
-     ended it, null both when its session went whole, and its last screen. */
+     ended it, null both when its session went whole, and its last screen. entered: whether the turn's words went into the
+     program (#2300): false while the node holds the turn, not yet opened, behind other work of the program, so calling
+     it off stops nothing the program does; true once the program took them; not said otherwise, nor by older nodes. */
   z.object({
     type: z.literal('job.program'),
     jobId: z.string(),
@@ -599,6 +670,7 @@ const NodeMessage = z.discriminatedUnion('type', [
     exitCode: ProgramExit.shape.code.optional(),
     signal: ProgramExit.shape.signal.optional(),
     screen: z.string().max(PROGRAM_SCREEN_MAX).optional(),
+    entered: z.boolean().optional(),
     n: MessageNumber,
   }),
   z.object({ type: z.literal('removed'), n: MessageNumber }),
@@ -679,7 +751,9 @@ export const Repo = z.object({
 export const MAX_OPEN_TASKS = 10_000;
 export const TaskStates = z.object({ open: z.array(z.number().int().positive()).max(MAX_OPEN_TASKS), upTo: z.number().int().min(0) });
 export type TaskStates = z.infer<typeof TaskStates>;
-const Workspace = z.object({ key: Id, repo: Repo.nullable(), repositoryScope: RepositoryScope.optional(), tasks: TaskStates.optional() });
+/* read: a one-shot call that only reads the code and the diff of its branch. Its copy holds only the folders the branch
+   changed against the repository's default branch, the rest readable through git, and the node installs nothing there. */
+const Workspace = z.object({ key: Id, repo: Repo.nullable(), repositoryScope: RepositoryScope.optional(), tasks: TaskStates.optional(), read: z.boolean().optional() });
 const SkillFile = z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), description: z.string().min(1), body: z.string() });
 export type SkillFile = z.infer<typeof SkillFile>;
 export type Workspace = z.infer<typeof Workspace>;
