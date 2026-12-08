@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, opendir, readdir, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DU_TIMEOUT_MS, folderBytes } from './clean.js';
+import type { LowPriority } from './low-priority.js';
 
 /* The test helpers of this repository make folders in the machine's temporary folder: the database a run starts from, the
    installs a migration test replays, and the copies of migrations. Their runs remove them as they end. A run that is killed
@@ -272,13 +273,15 @@ export function removalRights(owner: Rights, node = process.getuid?.()): Partial
 }
 
 /* A program run with a folder owner's rights, and whether it ended well in time. Its owner may stop it, which only a kill ends,
-   so one that has not ended in time is killed and counts as failed at once, whether or not it ends after. */
-export function runAs(file: string, args: readonly string[], as: Rights, timeoutMs: number): Promise<boolean> {
+   so one that has not ended in time is killed and counts as failed at once, whether or not it ends after. With a priority it
+   runs as that says, as the disk's care runs its commands last in line (#2393). */
+export function runAs(file: string, args: readonly string[], as: Rights, timeoutMs: number, priority: LowPriority | null = null): Promise<boolean> {
+  const command = priority ? priority.command(file, [...args]) : { program: file, args: [...args] };
   return new Promise(resolve => {
     let timer: NodeJS.Timeout | undefined;
     const done = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
     try {
-      const child = execFile(file, args, { ...removalRights(as), env: { PATH: '/usr/bin:/bin' } }, error => done(!error));
+      const child = execFile(command.program, command.args, { ...removalRights(as), env: { PATH: '/usr/bin:/bin' } }, error => done(!error));
       timer = setTimeout(() => { child.kill('SIGKILL'); done(false); }, timeoutMs);
       timer.unref();
     } catch {
@@ -289,8 +292,8 @@ export function runAs(file: string, args: readonly string[], as: Rights, timeout
 
 /* rm with the owner's rights alone, which walks the folder by what it has open and stays on its file system; a node that may not
    take those rights, which spawning refuses at once, removes nothing. */
-export const removeAs = (path: string, as: Rights, timeoutMs = REMOVE_TIMEOUT_MS): Promise<boolean> =>
-  runAs('rm', ['-rf', '--one-file-system', '--', path], as, timeoutMs);
+export const removeAs = (path: string, as: Rights, timeoutMs = REMOVE_TIMEOUT_MS, priority: LowPriority | null = null): Promise<boolean> =>
+  runAs('rm', ['-rf', '--one-file-system', '--', path], as, timeoutMs, priority);
 
 /* The folder is still the one that was judged, not taken again by another name since; then it goes, as its owner, and its
    bytes are freed. Its measure and its removal end by the time given. */
