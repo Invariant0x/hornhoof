@@ -1,18 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, notInArray, sql } from 'drizzle-orm';
-import { departments, divisionLinks, divisionPipelines, divisionStages, tasks } from '../../db/schema.js';
+import { and, asc, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
+import { departments, divisionLinks, divisionPipelines, divisionStages, taskEvents, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { departmentHead, divisionManager, recipientFor } from '../routing/recipients.js';
 import { createCoordinationRoute } from '../tasks/echelons-store.js';
-import { note } from '../tasks/events.js';
+import { note, published } from '../tasks/events.js';
 import { recordCause } from '../tasks/notification-cause.js';
 import { lastTaskNumber } from '../tasks/numbers.js';
+import { keepWakes } from '../tasks/outbox.js';
+import { lockCompany } from '../tasks/releases.js';
 import { CLOSED, refuse, type Actor, type Live, type Task, type Tx, type Wake } from '../tasks/state.js';
 import { move } from '../tasks/transitions.js';
 
 /* A division's pipeline carries its work from department to department (#2470): a task that carries a stage is handed on
    when it is accepted, to the next stage's department, and sent back along a return link when the stage finds what it got
-   not good enough. Each stage task goes to the head of its department, who breaks it down there. */
+   not good enough. Each stage task goes to the head of its department, who breaks it down there. A routine hand-off wakes
+   that head once and nobody else: the result goes with the task, and the manager reads hand-offs in the tracker. Only a
+   fork, which needs a choice, wakes the manager (Ivan's word of 08.12, #2484). */
 
 type Stage = typeof divisionStages.$inferSelect;
 type StageAt = { stage: Stage; pipeline: typeof divisionPipelines.$inferSelect; divisionId: string };
@@ -81,30 +85,89 @@ async function workName(tx: Pick<Tx, 'select'>, task: Task): Promise<string> {
   return parent?.title ?? task.title;
 }
 
+/* What an accepted stage handed in: its last report or acceptance with words, for the next stage to go on from. */
+async function resultOf(tx: Pick<Tx, 'select'>, done: Task): Promise<string> {
+  const [said] = await tx.select({ text: taskEvents.text }).from(taskEvents)
+    .where(and(eq(taskEvents.taskId, done.id), inArray(taskEvents.kind, ['report', 'done']), ne(taskEvents.text, '')))
+    .orderBy(desc(taskEvents.createdAt)).limit(1);
+  return said?.text?.trim().slice(0, 2000) ?? '';
+}
+
+/* The next stage's task, with what the stage before handed in on it, so its head needs no letter to go on. */
+async function handTo(tx: Tx, done: Task, at: StageAt, next: Stage, actor: Actor): Promise<{ task: Task; wake: Wake } | null> {
+  const name = await workName(tx, done);
+  const result = await resultOf(tx, done);
+  const after = `The stage ${next.name} of ${at.pipeline.name}, after #${done.number} (${at.stage.name}) was accepted.`;
+  return giveStage(tx, done, at, next, actor, {
+    title: `${next.name}: ${name}`.slice(0, 120),
+    brief: result ? `${after} Its result: ${result}` : `${after} Read its result there first and go on from it.`,
+  });
+}
+
 /* A task of a stage was accepted: its work goes on to the next stage, the one its pipeline links it to. At a fork the
    division's manager chooses, and after the last stage nothing more goes on. Work a task waits for, which a return sent,
    goes back to that task and no further. */
 export async function handOnStage(tx: Tx, done: Task, actor: Actor): Promise<{ wakes: Wake[]; rows: Task[] }> {
-  if (done.status !== 'done' || !done.divisionStageId) return { wakes: [], rows: [] };
+  const none = { wakes: [], rows: [] };
+  if (done.status !== 'done' || !done.divisionStageId) return none;
   const at = await stageAt(tx, done.divisionStageId);
-  if (!at) return { wakes: [], rows: [] };
+  if (!at || (await sentBackFor(tx, done))) return none;
+  const next = await linkedFrom(tx, at.stage.id, 'next');
+  if (next.length > 1) return { wakes: await askToChoose(tx, done, at, next), rows: [] };
+  const given = next.length ? await handTo(tx, done, at, next[0]!, actor) : null;
+  return given ? { wakes: [given.wake], rows: [given.task] } : none;
+}
+
+/* Work a return sent goes back to the task that waits for it, not down the pipeline. */
+async function sentBackFor(tx: Pick<Tx, 'select'>, done: Task): Promise<boolean> {
   const [waiting] = await tx.select(idOnly(tasks)).from(tasks)
     .where(and(eq(tasks.companyId, done.companyId), sql`${tasks.after} @> ${JSON.stringify([done.id])}::jsonb`, notInArray(tasks.status, [...CLOSED]))).limit(1);
-  if (waiting) return { wakes: [], rows: [] };
-  const next = await linkedFrom(tx, at.stage.id, 'next');
-  if (!next.length) return { wakes: [], rows: [] };
-  if (next.length > 1) {
-    const chooser = await recipientFor({ db: tx }, { kind: 'task', companyId: done.companyId, departmentId: null, divisionId: at.divisionId });
-    if (!chooser) return { wakes: [], rows: [] };
-    const options = next.map(s => s.name).join(' or ');
-    return { wakes: [{ agentId: chooser.id, taskId: done.parentId ?? done.id, why: 'done', note: `#${done.number} finished the stage ${at.stage.name} of ${at.pipeline.name}. It goes on to ${options}: choose one and give it to that department's head with its stage.` }], rows: [] };
-  }
-  const name = await workName(tx, done);
-  const given = await giveStage(tx, done, at, next[0]!, actor, {
-    title: `${next[0]!.name}: ${name}`.slice(0, 120),
-    brief: `The stage ${next[0]!.name} of ${at.pipeline.name}, after #${done.number} (${at.stage.name}) was accepted. Read its result first and go on from it.`,
+  return Boolean(waiting);
+}
+
+/* At a fork the division's manager chooses the way on, once, with next_stage; Hornhoof then hands the work over. */
+async function askToChoose(tx: Pick<Tx, 'select'>, done: Task, at: StageAt, next: Stage[]): Promise<Wake[]> {
+  const chooser = await recipientFor({ db: tx }, { kind: 'task', companyId: done.companyId, departmentId: null, divisionId: at.divisionId });
+  if (!chooser) return [];
+  const options = next.map(s => s.name).join(' or ');
+  return [{ agentId: chooser.id, taskId: done.parentId ?? done.id, why: 'done', note: `#${done.number} finished the stage ${at.stage.name} of ${at.pipeline.name}. It goes on to ${options}: choose one with next_stage on #${done.number}, and Hornhoof gives it to that department's head.` }];
+}
+
+/* The task a stage's accepted work went on to already, if it did. */
+async function wentOnAs(tx: Pick<Tx, 'select'>, done: Task): Promise<number | null> {
+  const [given] = await tx.select({ number: tasks.number }).from(taskEvents).innerJoin(tasks, eq(tasks.id, taskEvents.taskId))
+    .where(and(eq(taskEvents.kind, 'created'), sql`${taskEvents.data}->>'from' = ${done.id}`, sql`${taskEvents.data} ? 'divisionStage'`)).limit(1);
+  return given?.number ?? null;
+}
+
+/* An accepted task of a stage, and its place, that the actor may choose the way on for: only the division's manager. */
+async function forkAt(db: Live['db'], actor: Actor, taskId: string): Promise<{ done: Task; at: StageAt }> {
+  const [done] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+  const at = done?.status === 'done' && done.divisionStageId ? await stageAt(db, done.divisionStageId) : undefined;
+  if (!done || !at) throw refuse(409, 'task_invalid', "Only an accepted task of a division's pipeline stage goes on to a next stage.");
+  const manager = await divisionManager({ db }, at.divisionId);
+  if (!manager || manager.id !== actor.agentId) throw refuse(403, 'task_not_yours', `Where #${done.number} goes on is the division's project manager's to choose.`);
+  return { done, at };
+}
+
+/* The manager's choice at a fork: the stage named among those the accepted stage leads to gets the work, held by its
+   department's head, and only that head is woken. Once: a stage's work goes on one way. */
+export async function chooseNextStage(ctx: Live, actor: Actor, taskId: string, to: string): Promise<{ task: Task; given: Task; wakes: Wake[] }> {
+  const { done, at } = await forkAt(ctx.db, actor, taskId);
+  const next = await linkedFrom(ctx.db, at.stage.id, 'next');
+  const target = next.find(s => s.name.toLowerCase() === to.trim().toLowerCase());
+  if (!target) throw refuse(400, 'task_invalid', `#${done.number} (${at.stage.name}) goes on to ${next.map(s => s.name).join(' or ') || 'no further stage'}.`);
+  const given = await ctx.db.transaction(async tx => {
+    await lockCompany(tx, done.companyId);
+    const went = await wentOnAs(tx, done);
+    if (went !== null) throw refuse(409, 'task_invalid', `#${done.number} went on already, as #${went}.`);
+    const handed = await handTo(tx, done, at, target, actor);
+    if (!handed) throw refuse(409, 'task_invalid', `Nobody takes work of ${target.name} now: its department has no head and the company no orchestrator.`);
+    await keepWakes(tx, done.companyId, [handed.wake]);
+    return handed;
   });
-  return given ? { wakes: [given.wake], rows: [given.task] } : { wakes: [], rows: [] };
+  published(ctx, given.task);
+  return { task: done, given: given.task, wakes: [given.wake] };
 }
 
 /* Who may send a stage's work back: its holder, the head of its department or the division's manager, and nobody who would
@@ -145,7 +208,7 @@ export async function returnStage(ctx: Live, actor: Actor, taskId: string, reaso
       title: `${target.name} again: ${name}`.slice(0, 120),
       brief: `#${task.number} (${at.stage.name}) sent this back: ${reason}`,
     }, id);
-    if (!given) throw refuse(409, 'task_invalid', `Nobody takes work of ${target.name} now: its department has no head and the division no manager.`);
+    if (!given) throw refuse(409, 'task_invalid', `Nobody takes work of ${target.name} now: its department has no head and the company no orchestrator.`);
     returned = given.task;
     wakes.push(given.wake);
   }, wakes);
