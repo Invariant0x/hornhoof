@@ -153,8 +153,11 @@ export type SheetPassport = Readonly<{
   /* People, sleep: where the Z-z-z loop stands over the head, inside one frame. */
   headAnchor?: ArtPoint;
   /* People, walking sheets: the master px the figure moves on in one cycle, as the E row draws it; without it
-     WALK_STRIDE_PX. The engine walks a resident one stride per cycle, so its feet never slide. */
+     WALK_STRIDE_PX. The engine walks a resident one stride per cycle, at the figure's scale, so its feet never slide. */
   stride?: number;
+  /* People: the figure's height in master px, from the feet to the top of the head. A sheet that names it is drawn as
+     it is; a sheet made before the field takes the pack's people.unmeasuredSheetScale. */
+  figureHeight?: number;
 }>;
 
 export type ArtPassport = BuildingPicturePassport | AnchorPassport | SheetPassport;
@@ -208,6 +211,9 @@ export type WorldArtCatalog = Readonly<{
     /* Sheets accepted before a rule of order v3 4.4 changed, by path, each naming its set: the check warns about them
        instead of rejecting them, until a delivery that meets the rule replaces them. */
     acceptedSheets?: Readonly<Record<string, string>>;
+    /* A sheet with no figureHeight in its passport was drawn before the pack's figure height was set: the engine scales
+       it by this from the feet. 1 without it. */
+    unmeasuredSheetScale?: number;
   }>;
   loops?: readonly BuildingLoopKind[];
   /* Kinds whose stage pictures carry their own scaffolds and ramps: no kit module, crane or hoist goes over them. */
@@ -636,6 +642,7 @@ function checkHeldItem(path: string, entry: ArtIndexEntry, rule: HeldItemRule, e
 /* The rows a person's sheet must hold: one per drawn direction it names, five without the field; its stride checked too. */
 function personRows(path: string, entry: ArtIndexEntry, errors: string[]): number {
   checkStride(path, entry, errors);
+  checkFigureHeight(path, entry, errors);
   const directions = (entry.passport as SheetPassport | undefined)?.directions;
   if (directions === undefined) return DIRECTION_ROWS.length;
   const list = Array.isArray(directions) ? (directions as readonly string[]) : [];
@@ -650,6 +657,15 @@ function personRows(path: string, entry: ArtIndexEntry, errors: string[]): numbe
 function checkStride(path: string, entry: ArtIndexEntry, errors: string[]): void {
   const stride = (entry.passport as SheetPassport | undefined)?.stride;
   if (stride !== undefined && (!isFiniteNum(stride) || stride <= 0)) errors.push(`${path}: stride must be a number of px above zero`);
+}
+
+function checkFigureHeight(path: string, entry: ArtIndexEntry, errors: string[]): void {
+  const s = entry.passport as SheetPassport | undefined;
+  const height = s?.figureHeight;
+  if (height === undefined || !isPoint(s?.anchor)) return;
+  if (!isFiniteNum(height) || height <= 0 || height > s.anchor.y) {
+    errors.push(`${path}: figureHeight must be a number of px above the feet, more than 0 and at most ${s.anchor.y}`);
+  }
 }
 
 function checkSheet(path: string, entry: ArtIndexEntry, rows: number | null, errors: string[]): void {
@@ -1321,6 +1337,8 @@ export type ResidentArtLayer = Readonly<{
 export type ResidentArt = Readonly<{
   layers: readonly ResidentArtLayer[];
   mirror: boolean;
+  /* The figure's size against the pack's master scale, from the feet: 1 for a sheet that names its figureHeight. */
+  scale: number;
 }>;
 
 const FACE_ANGLE: Readonly<Record<string, number>> = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
@@ -1405,7 +1423,7 @@ type FoundSheet = Readonly<{
 }>;
 
 /* The frame of a found sheet to show now, in the row of the resident's facing, with its cloak and the sleeper's Z. */
-function sheetArt(index: ArtIndex, found: FoundSheet, resident: ResidentEntity, timeSec: number): ResidentArt {
+function sheetArt(index: ArtIndex, found: FoundSheet, resident: ResidentEntity, timeSec: number, scale: number): ResidentArt {
   const s = found.entry.passport;
   const { row, mirror } = sheetRowFor(s.directions, resident.facing, FACING_ANIMATIONS.has(found.anim), found.mirrors);
   /* The cycle runs on time alone, each resident from its own frame; the walking speed comes from the stride. */
@@ -1419,7 +1437,12 @@ function sheetArt(index: ArtIndex, found: FoundSheet, resident: ResidentEntity, 
   }
   const z = found.anim === 'sleep' ? sleepLoopLayer(index, s, timeSec) : null;
   if (z) layers.push(z);
-  return { layers, mirror };
+  return { layers, mirror, scale };
+}
+
+/* How much larger than its pixels a sheet's figure is drawn: a sheet without figureHeight takes the pack's scale. */
+function figureScale(pack: WorldPackManifest, s: SheetPassport): number {
+  return s.figureHeight === undefined ? pack.art?.people?.unmeasuredSheetScale ?? 1 : 1;
 }
 
 /* Chooses a resident's sheet (look, outfit tier, animation, body) and the frame to show, falling back to lower
@@ -1431,7 +1454,7 @@ export function resolveResidentArt(
   timeSec: number,
 ): ResidentArt | null {
   const found = residentSheet(pack, index, resident);
-  return found && index ? sheetArt(index, found, resident, timeSec) : null;
+  return found && index ? sheetArt(index, found, resident, timeSec, figureScale(pack, found.entry.passport)) : null;
 }
 
 /* The sheet a resident shows from the pack's art: its own look first, then the look standing in for one with no sheet
@@ -1490,6 +1513,6 @@ export function residentWalkSpeed(pack: WorldPackManifest, index: ArtIndex | nul
   const found = residentSheet(pack, index, resident);
   if (!found || !MOVING_ANIMATIONS.has(found.anim)) return null;
   const s = found.entry.passport;
-  const strideTiles = ((s.stride ?? WALK_STRIDE_PX) * Math.SQRT2) / masterTileW(pack);
+  const strideTiles = ((s.stride ?? WALK_STRIDE_PX) * figureScale(pack, s) * Math.SQRT2) / masterTileW(pack);
   return (strideTiles * s.fps) / Math.max(1, s.frames);
 }

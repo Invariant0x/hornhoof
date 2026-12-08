@@ -3,6 +3,7 @@ import {
   declaredArtFiles,
   residentBody,
   residentLayerPlacement,
+  residentWalkSpeed,
   resolveResidentArt,
   sheetRowFor,
   validateArtIndex,
@@ -265,5 +266,35 @@ describe('Held items keep their hand: sheets drawn in the directions of 4.4 (#19
     const fresh = validateArtIndex(EGYPT_WORLD_PACK, index({ [carry]: sheet(8, WALKED) }));
     expect(fresh.warnings.filter(w => w.startsWith(carry))).toEqual([]);
     expect(about(errorsOf({ 'people/egypt-mason/tier_2/carry.png': sheet(8) }), 'people/egypt-mason/tier_2/carry.png')).toHaveLength(1);
+  });
+});
+
+describe('The height of a figure on its sheet (#2034, Design 08.12)', () => {
+  const walk = 'people/egypt-architect/tier_3/walk.png';
+
+  it('draws a sheet that names its figure height as it is, and an earlier one without it at the pack’s scale, from the feet', () => {
+    expect(EGYPT_WORLD_PACK.art!.people!.unmeasuredSheetScale).toBe(1.084);
+    for (const figureHeight of [136, 125]) {
+      const art = resolveResidentArt(EGYPT_WORLD_PACK, index({ [walk]: sheet(8, undefined, { figureHeight }) }), resident({}), 0)!;
+      expect(art.scale, `figureHeight ${figureHeight}`).toBe(1);
+    }
+    const earlier = resolveResidentArt(EGYPT_WORLD_PACK, index({ [walk]: sheet(8) }), resident({}), 0)!;
+    expect(earlier.scale).toBe(1.084);
+    /* The feet stay where they stand: only the figure above them grows. */
+    expect(residentLayerPlacement(earlier.layers[0]!, false, 0.5 * earlier.scale, 300, 400)).toMatchObject({ x: 300, y: 400 });
+    /* Its steps are as much longer, so its feet do not slide. */
+    const measured = residentWalkSpeed(EGYPT_WORLD_PACK, index({ [walk]: sheet(8, undefined, { figureHeight: 136 }) }), resident({}))!;
+    expect(residentWalkSpeed(EGYPT_WORLD_PACK, index({ [walk]: sheet(8) }), resident({}))).toBeCloseTo(measured * 1.084, 9);
+    const plain = { ...EGYPT_WORLD_PACK, art: { ...EGYPT_WORLD_PACK.art!, people: { ...EGYPT_WORLD_PACK.art!.people!, unmeasuredSheetScale: undefined } } };
+    expect(resolveResidentArt(plain, index({ [walk]: sheet(8) }), resident({}), 0)!.scale).toBe(1);
+  });
+
+  it('refuses a figure height that is not a positive number or does not fit above the feet', () => {
+    for (const figureHeight of [0, -5, Number.NaN, 237]) {
+      const report = validateArtIndex(EGYPT_WORLD_PACK, index({ [walk]: sheet(8, undefined, { figureHeight }) }));
+      expect(report.errors, `figureHeight ${figureHeight}`).toContain(`${walk}: figureHeight must be a number of px above the feet, more than 0 and at most ${236}`);
+    }
+    const fine = validateArtIndex(EGYPT_WORLD_PACK, index({ [walk]: sheet(8, undefined, { figureHeight: 136 }) }));
+    expect(fine.errors.filter(e => e.includes('figureHeight'))).toEqual([]);
   });
 });

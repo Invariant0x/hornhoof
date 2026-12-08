@@ -81,6 +81,10 @@ A delivered picture stays out of the art folder while the art check refuses it o
 | every sheet of `egypt-machine-keeper` | 24.11.2026 | Withdrawn by the art pipeline: drawn with a metal spanner, which ancient Egypt did not have. The look keeps what it had. | The look drawn again with a wooden mallet |
 | house `mudbrick` v02 and `painted` v06 | 24.11.2026 | Sent for redraw by Design's review: mudbrick v02 finished too smooth, painted v06 with oriental carpets. Their houses take the next delivered variant. (Mudbrick v10 and v13 and painted v07 and v12 came redrawn on 07.12.2026.) | The redrawn variants |
 
+### Figure height
+
+Design's sheets name their figure's height in the passport: `"figureHeight": 136` for the men, 125 for the women (Design, 08.12.2026). The engine draws them as they are. Sheets made before the field are about 8% short of that and are drawn 1.084 times larger from the feet (`unmeasuredSheetScale` in `art.ts` of the pack), steps included. A new sheet laid over an old one by the same path brings its field with it, so it needs no other change.
+
 ### Stand-in looks
 
 A look with no sheet of its own yet is drawn as another look, so its agent stays seen and can be clicked (Design and Ivan AI, 07.12.2026). The list is `standInLooks` in `art.ts` of the pack; a line goes when the look's own sheets come.

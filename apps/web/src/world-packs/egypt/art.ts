@@ -67,6 +67,9 @@ export function egyptArtCatalog(roleLooks: Readonly<Record<string, PackRoleLookS
         'egypt-day-laborer': 'egypt-mason',
         'egypt-gate-guard': 'egypt-mason',
       },
+      /* Sheets from before the figure height of 136 px (125 for the women) was set are drawn 1.084 times larger from the
+         feet; Design's new sheets name their figureHeight and are drawn as they are (Design, 08.12). */
+      unmeasuredSheetScale: 1.084,
     },
     loops: ['crane', 'hoist_block', 'dust', 'smoke', 'water', 'awning', 'celebration'],
     /* Statues and pyramids carry their scaffolds and ramps in their own stages (order v3, 3.10). */

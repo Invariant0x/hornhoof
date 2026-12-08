@@ -144,7 +144,7 @@ function drawResidentArtPixi(
     fillOctagon(g, x, y + 1, 18, 9, 0xfff5c2, 0.34);
   }
   fillOctagon(g, x + 2, y + 2, 13, 6.2, 0x100c08, 0.28);
-  const s = tileW / masterTileW(pack);
+  const s = (tileW / masterTileW(pack)) * art.scale;
   art.layers.forEach((layer, i) => {
     const sprite = ctx.pool.sprite(textures[i]!);
     const place = residentLayerPlacement(layer, art.mirror, s, x, y);

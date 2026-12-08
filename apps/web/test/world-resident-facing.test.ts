@@ -174,14 +174,18 @@ describe('Residents cover one drawn stride per walk cycle (#1983)', () => {
   }
 
   it('walking east covers the default stride of the pilot sheets in one cycle, back on its first frame', () => {
-    const { screenX, sameFrame } = oneCycle({}, 1, -1);
+    const { screenX, sameFrame } = oneCycle({ figureHeight: 136 }, 1, -1);
     expect(screenX).toBeCloseTo(WALK_STRIDE_PX, 0);
     expect(sameFrame).toBe(true);
   });
 
-  it('takes the stride and the cycle from the passport when the sheet carries them', () => {
-    const { screenX, sameFrame } = oneCycle({ stride: 120, frames: 6, fps: 12 }, 1, -1);
+  it('takes the stride and the cycle from the passport when the sheet carries them, at the figure\'s drawn scale', () => {
+    const { screenX, sameFrame } = oneCycle({ stride: 120, frames: 6, fps: 12, figureHeight: 136 }, 1, -1);
     expect(screenX).toBeCloseTo(120, 0);
+    expect(sameFrame).toBe(true);
+    /* A sheet from before figureHeight is drawn larger from the feet (#2034), and its steps with it. */
+    const earlier = oneCycle({ stride: 120, frames: 6, fps: 12 }, 1, -1);
+    expect(earlier.screenX).toBeCloseTo(120 * EGYPT_WORLD_PACK.art!.people!.unmeasuredSheetScale!, 0);
     expect(sameFrame).toBe(true);
   });
 
