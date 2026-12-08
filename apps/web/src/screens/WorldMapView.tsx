@@ -36,7 +36,7 @@ import { generateWorldTerrain, type GeneratedWorldMap } from '../world/terrain-e
 import { useShellTop } from '../ui/shellBars';
 import { orchestratorStatus, useMapRoom } from './Map';
 import { clock } from './Subscriptions';
-import { WorldLoadingScreen, type WorldLoadProgress } from './WorldLoadingScreen';
+import { bakeBehindScreen, WorldLoadingScreen, type WorldLoadProgress } from './WorldLoadingScreen';
 import { useWorldState } from './world-state';
 import { WorldSideCards, type WorldSelection } from './WorldSideCards';
 
@@ -93,9 +93,6 @@ declare global {
     __WORLD_PRODUCT__?: ProductWorldDebugHandle;
   }
 }
-
-/* How long one frame may bake ground behind the loading screen, so its progress keeps moving. */
-const BAKE_SLICE_MS = 12;
 
 const orchestratorWorks = (o: NonNullable<Org['orchestrator']>, limitAt: string | null) =>
   !!o.planned && !limitAt && !o.alarm && !!o.program && o.program.state !== 'gone';
@@ -253,25 +250,22 @@ export function WorldMapView({
     const host = hostRef.current;
     if (!host) return;
     let alive = true;
-    let bakeFrame = 0;
+    let stopBake = (): void => undefined;
     /* Whether this mount shows the loading screen: only when some picture has to be downloaded first. */
     let screened = false;
 
-    /* Counts the visible ground pieces as they bake, a slice per frame, then lets the map show. */
-    const bakeBehindScreen = (engine: IsometricWorldEngine) => {
-      const step = () => {
-        if (!alive) return;
-        const { done, total } = engine.bakeVisibleStep(BAKE_SLICE_MS);
-        if (done < total) {
-          setLoading(l => l && { ...l, step: 'bake', bakedChunks: done, totalChunks: total });
-          bakeFrame = requestAnimationFrame(step);
-          return;
-        }
-        engine.flushVisibleBakes();
-        setLoading(null);
-      };
+    /* Counts the ground pieces in and around the view as they bake behind the screen, then lets the map show. */
+    const bakeGround = (engine: IsometricWorldEngine) => {
       setLoading(l => l && { ...l, step: 'bake' });
-      bakeFrame = requestAnimationFrame(step);
+      stopBake = bakeBehindScreen(engine, {
+        resumePaused: () => parkedRef.current,
+        onProgress: (done, total) => {
+          if (alive) setLoading(l => l && { ...l, step: 'bake', bakedChunks: done, totalChunks: total });
+        },
+        onDone: () => {
+          if (alive) setLoading(null);
+        },
+      });
     };
 
     const mountWorld = () => {
@@ -356,7 +350,7 @@ export function WorldMapView({
         engine.setResidentSimulation(sim);
         engine.setConstructionSimulation(constructionSim);
         engine.setPaused(parkedRef.current);
-        if (screened) bakeBehindScreen(engine);
+        if (screened) bakeGround(engine);
         else engine.flushVisibleBakes();
         setZoom(engine.getStats().zoom);
 
@@ -439,7 +433,7 @@ export function WorldMapView({
 
     return () => {
       alive = false;
-      cancelAnimationFrame(bakeFrame);
+      stopBake();
       setLoading(null);
       delete window.__WORLD_PRODUCT__;
       engineRef.current?.destroy();

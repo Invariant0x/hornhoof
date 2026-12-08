@@ -14,6 +14,58 @@ export type WorldLoadProgress = Readonly<{
   totalChunks: number;
 }>;
 
+/* The engine as the ground step uses it. */
+export type ScreenBakeEngine = Readonly<{
+  bakeVisibleStep(budgetMs: number): { done: number; total: number };
+  flushVisibleBakes(): void;
+  setPaused(paused: boolean): void;
+}>;
+
+/* How long the ground bakes in one go behind the screen, between tasks that let the screen paint its progress. */
+export const SCREEN_BAKE_SLICE_MS = 40;
+
+const nextTask = (run: () => void): (() => void) => {
+  const id = setTimeout(run, 0);
+  return () => clearTimeout(id);
+};
+
+/* Bakes the ground pieces in and around the view behind the loading screen. The map is hidden there, so it is paused
+   and draws nothing, and the pieces bake in slices of SCREEN_BAKE_SLICE_MS between tasks, not one small slice per drawn
+   frame: with a slow GPU's frames half a second apart, the ground step took 83 s for 176 pieces that bake in about 3 s
+   (#2455, v7 on 5539e311c). Then the map takes the pause state it should have (parked behind another tab or not), the
+   view is baked whole and onDone runs. Returns a stop, for an unmount. */
+export function bakeBehindScreen(
+  engine: ScreenBakeEngine,
+  opts: Readonly<{
+    resumePaused: () => boolean;
+    onProgress: (done: number, total: number) => void;
+    onDone: () => void;
+    schedule?: (run: () => void) => () => void;
+  }>,
+): () => void {
+  const schedule = opts.schedule ?? nextTask;
+  let stopped = false;
+  let cancel = (): void => undefined;
+  const step = () => {
+    if (stopped) return;
+    const { done, total } = engine.bakeVisibleStep(SCREEN_BAKE_SLICE_MS);
+    if (done < total) {
+      opts.onProgress(done, total);
+      cancel = schedule(step);
+      return;
+    }
+    engine.setPaused(opts.resumePaused());
+    engine.flushVisibleBakes();
+    opts.onDone();
+  };
+  engine.setPaused(true);
+  cancel = schedule(step);
+  return () => {
+    stopped = true;
+    cancel();
+  };
+}
+
 const ORDER: readonly WorldLoadStep[] = ['art', 'map', 'bake'];
 const MB = 1024 * 1024;
 
