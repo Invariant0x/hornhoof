@@ -19,6 +19,8 @@ export const LEASE_ENDS = {
   node_restarted: 'The node started again, so the leases of its process before end.',
   part_ended: 'The run part it was for ended.',
   turn_ended: 'The node claimed it again, but the turn it was for is not running.',
+  not_listed: "The node's report of what it holds no longer listed it.",
+  swept: 'Operations freed the slots of the node, and the node no longer held it.',
 } as const;
 export type LeaseEnd = { lease: string; node: string; label: string; state: 'queued' | 'running'; reason: keyof typeof LEASE_ENDS };
 export const leaseEndLine = (reason: LeaseEnd['reason']): string => `A machine check lease was ended: ${LEASE_ENDS[reason]}`;
@@ -72,8 +74,10 @@ export class CheckCoordinator {
 
   private settle(entry: Entry, held: ReadonlySet<string>, cutoff: number): void {
     if (entry.stop.signal.aborted || (entry.startedAt ?? entry.queuedAt) >= cutoff) return;
-    if (!held.has(entry.request.id)) this.releaseEntry(entry);
-    else if (entry.state === 'running' && !entry.retired) this.tell(entry);
+    if (!held.has(entry.request.id)) {
+      this.ending(entry, 'not_listed');
+      this.releaseEntry(entry);
+    } else if (entry.state === 'running' && !entry.retired) this.tell(entry);
   }
 
   acquire(node: string, request: Acquire, cores = 0): void {
@@ -117,6 +121,7 @@ export class CheckCoordinator {
     let dropped = 0;
     for (const entry of [...this.entries.values()]) {
       if (entry.node !== node || entry.stop.signal.aborted || held.has(entry.request.id) || (entry.startedAt ?? entry.queuedAt) >= asked) continue;
+      this.ending(entry, 'swept');
       this.releaseEntry(entry);
       dropped++;
     }

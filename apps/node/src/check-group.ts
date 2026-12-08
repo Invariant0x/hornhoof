@@ -103,9 +103,9 @@ type Cleanup = {
 };
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 25));
 
-/* The node owns the group even when its wrapper is gone. A stuck group keeps its slot and holds new admissions back: they
-   wait, none is refused (#2450). The hold clears by itself when the group disappears, or when the node frees the group's
-   slot as its processes rest. Only process identity and controlled elapsed time matter. */
+/* The node owns the group even when its wrapper is gone. A stuck group keeps its slot and stops new admissions. The
+   refusal clears by itself when the group disappears, or when the node frees the group's slot as its processes are gone
+   or rest (#2450). Only process identity and controlled elapsed time matter. */
 export async function cleanCheckGroup(group: CheckGroup, uid: number, cleanup: Cleanup): Promise<void> {
   const began = Date.now();
   let term = false, killed = false, blocked = false;

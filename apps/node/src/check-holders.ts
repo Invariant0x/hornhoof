@@ -16,16 +16,38 @@ const GONE_LOOKS = 2;
    process table cannot be read. */
 export type GroupUsage = (group: CheckGroup) => Promise<Map<string, number> | null>;
 type Sample = { at: number; cpu: Map<string, number> };
-type Holder = { group: CheckGroup; free(why: string): void; empty: number; samples: Sample[] };
+/* groups: the owner's own, and those of commands that run in its slot, each in a session of its own (#2450). */
+type Holder = { groups: CheckGroup[]; free(why: string): void; empty: number; samples: Sample[] };
 
 const holders = new Map<string, Holder>();
 
 /* Watches the slot a command took for itself (#2450): its processes, by their process group or session, hold it, and free
    says why the slot goes once they are gone or rest. A command that runs in the slot of another holds none of its own. */
 export function holdSlot(lease: string, group: CheckGroup, free: (why: string) => void): () => void {
-  const holder: Holder = { group, free, empty: 0, samples: [] };
+  const holder: Holder = { groups: [group], free, empty: 0, samples: [] };
   holders.set(lease, holder);
   return () => { if (holders.get(lease) === holder) holders.delete(lease); };
+}
+
+/* A command that runs in the slot of another, in a session of its own, works for that slot: its processes count with the
+   owner's, so a slot whose owner waits while the command computes is neither gone nor resting. None for a slot no command
+   watches, as the node's own work. */
+export function joinSlot(lease: string, group: CheckGroup): () => void {
+  const holder = holders.get(lease);
+  if (!holder) return () => {};
+  holder.groups.push(group);
+  return () => { holder.groups = holder.groups.filter(member => member !== group); };
+}
+
+/* What a look finds of all the processes of a slot, by every group that works for it; null when one cannot be read. */
+async function usageOfHolder(holder: Holder, usage: GroupUsage): Promise<Map<string, number> | null> {
+  const all = new Map<string, number>();
+  for (const group of holder.groups) {
+    const cpu = await usage(group).catch(() => null);
+    if (!cpu) return null;
+    for (const [process, ticks] of cpu) all.set(process, ticks);
+  }
+  return all;
 }
 
 const GONE = 'The processes that held this machine check slot are gone, so the slot goes to the next check.';
@@ -59,7 +81,7 @@ function verdict(holder: Holder, at: number, cpu: Map<string, number>): string |
 export async function lookAtHolders(at = Date.now(), usage: GroupUsage = checkGroupUsage): Promise<{ lease: string; why: string }[]> {
   const freed: { lease: string; why: string }[] = [];
   for (const [lease, holder] of [...holders]) {
-    const cpu = await usage(holder.group).catch(() => null);
+    const cpu = await usageOfHolder(holder, usage);
     if (!cpu || holders.get(lease) !== holder) continue;
     const why = verdict(holder, at, cpu);
     if (!why) continue;
@@ -79,7 +101,7 @@ export function lookAndSay(log: (line: string) => void, usage: GroupUsage = chec
    apart, as one look may fall between two processes of a check; a slot whose processes live stays, whether or not they
    rest. Watched slots only: one a command runs in, never the node's own work. */
 export async function sweepHolders(pauseMs = 2000, usage: GroupUsage = checkGroupUsage): Promise<{ freed: string[]; alive: string[] }> {
-  const gone = async (holder: Holder) => (await usage(holder.group).catch(() => null))?.size === 0;
+  const gone = async (holder: Holder) => (await usageOfHolder(holder, usage))?.size === 0;
   const first = new Set<string>();
   for (const [lease, holder] of [...holders]) if (await gone(holder)) first.add(lease);
   if (first.size) await new Promise(resolve => setTimeout(resolve, pauseMs));

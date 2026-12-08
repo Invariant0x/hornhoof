@@ -7,8 +7,8 @@ import type { Readable } from 'node:stream';
 import { z } from 'zod';
 import type { JobUser } from './isolation.js';
 import { SlotFreed } from './check-client.js';
-import { holdSlot } from './check-holders.js';
-import { checkQueueOffline, currentCheckLease, freeCheckLease, pauseCheckSlots, reuseCheckLease, withCheckSlot } from './check-queue.js';
+import { holdSlot, joinSlot } from './check-holders.js';
+import { checkQueueOffline, currentCheckLease, freeCheckLease, reuseCheckLease, suspendCheckSlots, withCheckSlot } from './check-queue.js';
 import { assertCheckGroup, checkGroupMembers, checkGroupProcess, cleanCheckGroup, signalCheckGroup, type CheckGroup } from './check-group.js';
 import { lightCheck } from './check-weight.js';
 import { trackCheckProcess } from './check-processes.js';
@@ -92,18 +92,25 @@ const STOP = 'The machine check slot ended.';
 /* Why the slot of a command ended, in its words: the reason the node freed it for, as its processes are gone or rest (#2450). */
 const stopWords = (reason: unknown): string => (reason instanceof SlotFreed ? reason.message : STOP);
 
-/* Watches the slot a command took for itself, freed once the processes of its group are gone or rest (#2450); after that,
-   the stop of a group that will not end holds new checks back no more. A command in another's slot watches none. */
-function watchSlot(own: boolean, group: CheckGroup): { forget(): void; block(reason: string | null): void } {
-  const lease = own ? currentCheckLease() : undefined;
-  if (!lease) return { forget: () => {}, block: reason => pauseCheckSlots(group.pid, reason) };
+type SlotWatch = { forget(): void; block(reason: string | null): void };
+/* A group no watch frees: the stop of one that will not end refuses new checks, with why, until it is gone. */
+const unwatched = (group: CheckGroup): SlotWatch => ({ forget: () => {}, block: reason => suspendCheckSlots(group.pid, reason) });
+
+/* Watches the slot a command took for itself, freed once the processes of its group, and of the commands that run in it,
+   are gone or rest (#2450); after that, the stop of a group that will not end refuses new checks no more. A command in
+   another's slot works for that slot: its group joins the owner's watch. */
+function watchSlot(own: boolean, group: CheckGroup): SlotWatch {
+  const lease = currentCheckLease();
+  const refuse = unwatched(group).block;
+  if (!lease) return unwatched(group);
+  if (!own) return { forget: joinSlot(lease, group), block: refuse };
   let freed = false;
   const forget = holdSlot(lease, group, why => {
     freed = true;
     freeCheckLease(lease, why);
-    pauseCheckSlots(group.pid, null);
+    refuse(null);
   });
-  return { forget, block: reason => { if (!freed || reason === null) pauseCheckSlots(group.pid, reason); } };
+  return { forget, block: reason => { if (!freed || reason === null) refuse(reason); } };
 }
 
 /* The waiting groups that hold a slot now, by their leader's PID, with the lease and the agent whose it is (#2063). A check
@@ -143,11 +150,13 @@ async function slotPieces(lease: string | undefined, input: Command, signal: Abo
 const held = (res: ServerResponse, group: CheckGroup, uid: number, key: string, input: Command, own: boolean) => async (signal: AbortSignal): Promise<boolean> => {
   const lease = currentCheckLease();
   if (lease) holding.set(group.pid, { lease, key });
-  const watched = watchSlot(own, group);
+  let watched = unwatched(group);
   let stop: (() => void) | undefined;
   let pieces: Awaited<ReturnType<typeof slotPieces>> | undefined;
   try {
     pieces = await slotPieces(lease, input, signal);
+    /* Watched once what it runs in is ready: a first build of a warm service may take minutes, while the group only waits. */
+    watched = watchSlot(own, group);
     const { env } = pieces;
     await new Promise<void>(resolve => {
       stop = () => { send(res, { type: 'stop', message: stopWords(signal.reason) }); resolve(); };
@@ -228,13 +237,16 @@ async function runCommand(key: string, input: Command, signal: AbortSignal, res:
   finally { await pieces.drop().catch(() => {}); }
 }
 
-/* Watches the slot a command took for itself by the group it runs in, once the node knows that group's birth (#2450). */
+/* Watches the slot a command took for itself by the group it runs in, once the node knows that group's birth (#2450); a
+   command in another's slot joins the owner's watch, as it works for that slot. */
 function watchChild(own: boolean, pid: number | undefined): () => void {
   let forget = () => {}, done = false;
-  const lease = own ? currentCheckLease() : undefined;
+  const lease = currentCheckLease();
   if (lease && pid) {
     void checkGroupProcess(pid).then(found => {
-      if (found && !done) forget = holdSlot(lease, { pid, started: found.started }, why => freeCheckLease(lease, why));
+      if (!found || done) return;
+      const group = { pid, started: found.started };
+      forget = own ? holdSlot(lease, group, why => freeCheckLease(lease, why)) : joinSlot(lease, group);
     }, () => {});
   }
   return () => { done = true; forget(); };

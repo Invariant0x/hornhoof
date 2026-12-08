@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
 import { configureCheckCommands, serveCheckCommand } from '../src/check-command-runner.js';
 import { CHECK_IDLE, holdSlot, lookAndSay, lookAtHolders, sweepHolders, type GroupUsage } from '../src/check-holders.js';
-import { setCheckClient } from '../src/check-queue.js';
+import { setCheckClient, withCheckSlot } from '../src/check-queue.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 
 const { assertGroup, clean, processOf, usage } = vi.hoisted(() => ({ assertGroup: vi.fn(), clean: vi.fn(), processOf: vi.fn(), usage: vi.fn() }));
@@ -104,32 +104,35 @@ describe('a hung check does not keep its slot: under 1% of one core for ten minu
   });
 });
 
+/* The answer an hh-check caller reads, frame by frame, and how it lets go. */
+function shell() {
+  const frames: { type: string; message?: string; lease?: string }[] = [];
+  const res = Object.assign(new EventEmitter(), {
+    destroyed: false, writableEnded: false,
+    writeHead() { return res; },
+    write(text: string) { frames.push(JSON.parse(text) as { type: string }); return true; },
+    end() { res.writableEnded = true; },
+  });
+  return { res: res as unknown as ServerResponse, frames, letGo: () => { res.destroyed = true; res.emit('close'); } };
+}
+/* A machine whose queue grants each check at once. */
+function machine() {
+  const told: string[] = [];
+  const client = new CheckClient(frame => {
+    told.push(frame.type);
+    if (frame.type === 'check.acquire') queueMicrotask(() => client.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
+    return true;
+  });
+  client.online(true); setCheckClient(client);
+  return { told, client };
+}
+
 describe("a held command's slot, freed while its cleanup still hangs (#2450)", () => {
   const KEY = '10000000-0000-4000-8000-000000000021';
   const WAIT = Buffer.from(JSON.stringify({ command: ['recorded-tool'], cwd: '/tmp', env: {}, wait: true, group: GROUP }));
   beforeEach(() => { configureCheckCommands({ uid: 20000, gid: 20000 }); assertGroup.mockResolvedValue(undefined); processOf.mockResolvedValue(null); });
   afterEach(() => { setCheckClient(null); configureCheckCommands(null); vi.resetAllMocks(); });
 
-  function shell() {
-    const frames: { type: string; message?: string; lease?: string }[] = [];
-    const res = Object.assign(new EventEmitter(), {
-      destroyed: false, writableEnded: false,
-      writeHead() { return res; },
-      write(text: string) { frames.push(JSON.parse(text) as { type: string }); return true; },
-      end() { res.writableEnded = true; },
-    });
-    return { res: res as unknown as ServerResponse, frames, letGo: () => { res.destroyed = true; res.emit('close'); } };
-  }
-  function machine() {
-    const told: string[] = [];
-    const client = new CheckClient(frame => {
-      told.push(frame.type);
-      if (frame.type === 'check.acquire') queueMicrotask(() => client.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
-      return true;
-    });
-    client.online(true); setCheckClient(client);
-    return { told };
-  }
 
   it('gives the slot back to the server once the command and its processes are gone, though removing what it left goes on', async () => {
     clean.mockImplementation(() => new Promise<void>(() => {}));
@@ -158,7 +161,7 @@ describe("a held command's slot, freed while its cleanup still hangs (#2450)", (
     expect(m.told).toEqual(['check.acquire', 'check.release']);
   });
 
-  it('watches no slot a command only borrows from the check it runs inside', async () => {
+  it('frees no slot when only a command that borrows it from the check it runs inside is gone', async () => {
     const m = machine(), s = shell();
     clean.mockResolvedValue(undefined);
     const parent = serveCheckCommand(KEY, WAIT, new AbortController().signal, s.res, undefined, 42);
@@ -177,6 +180,74 @@ describe("a held command's slot, freed while its cleanup still hangs (#2450)", (
     s.letGo();
     await parent;
     expect(m.told).toEqual(['check.acquire', 'check.release']);
+  });
+});
+
+describe('a slot is watched for the work done in it, and only once that work can begin (#2450)', () => {
+  const KEY = '10000000-0000-4000-8000-000000000022';
+  const WAIT = Buffer.from(JSON.stringify({ command: ['recorded-tool'], cwd: '/tmp', env: {}, wait: true, group: GROUP }));
+  beforeEach(() => { configureCheckCommands({ uid: 20000, gid: 20000 }); assertGroup.mockResolvedValue(undefined); processOf.mockResolvedValue(null); clean.mockResolvedValue(undefined); });
+  afterEach(() => { setCheckClient(null); configureCheckCommands(null); vi.resetAllMocks(); });
+
+  /* A look every 20 s from one minute to another, each finding what at(group, ms) says of each group. */
+  async function looksBy(from: number, to: number, at: (group: { pid: number }, ms: number) => Map<string, number>): Promise<void> {
+    for (let ms = from * MINUTE; ms <= to * MINUTE; ms += 20_000) await lookAtHolders(ms, async group => at(group, ms));
+  }
+
+  it('keeps the slot of a held check while the service it runs in is built for longer than ten minutes, its group only waiting', async () => {
+    let ready: ((piece: { env: Record<string, string>; drop(): Promise<void> }) => void) | undefined;
+    configureCheckCommands({ uid: 20000, gid: 20000 }, undefined, { pieceFor: () => new Promise(resolve => { ready = resolve; }) });
+    const m = machine(), s = shell();
+    const served = serveCheckCommand(KEY, WAIT, new AbortController().signal, s.res, undefined, 42);
+    await eventually(() => ready !== undefined);
+    await looksBy(0, 12, () => found({ '4242:100': 1000 }));
+    expect(m.told, 'a first build of a warm service is no rest').toEqual(['check.acquire']);
+    ready!({ env: {}, drop: async () => {} });
+    await eventually(() => s.frames.some(frame => frame.type === 'slot'));
+    s.letGo();
+    expect(await served).toBe(true);
+    expect(m.told).toEqual(['check.acquire', 'check.release']);
+  });
+
+  it('keeps the slot of a check that waits while a command in its slot computes in a session of its own, and frees it once both rest', async () => {
+    const m = machine(), s = shell();
+    const parent = serveCheckCommand(KEY, WAIT, new AbortController().signal, s.res, undefined, 42);
+    await eventually(() => s.frames.some(frame => frame.type === 'slot'));
+    const lease = s.frames.find(frame => frame.type === 'slot')!.lease!;
+    const inner = shell();
+    const nested = Buffer.from(JSON.stringify({ command: ['recorded-tool'], cwd: '/tmp', env: {}, wait: true, group: { pid: 5151, started: '300' }, lease }));
+    const borrowed = serveCheckCommand(KEY, nested, new AbortController().signal, inner.res, undefined, 43);
+    await eventually(() => inner.frames.some(frame => frame.type === 'slot'));
+    /* The parent only waits on the command in its slot, which uses a second of CPU every 20 s. */
+    const work = (group: { pid: number }, ms: number) => (group.pid === 5151 ? found({ '5151:300': Math.min(ms, 15 * MINUTE) / 200 }) : found({ '4242:100': 1000 }));
+    await looksBy(0, 15, work);
+    expect(m.told, 'the work in the slot is the slot\'s work').toEqual(['check.acquire']);
+    expect(inner.frames.some(frame => frame.type === 'stop')).toBe(false);
+    /* Then both rest for ten minutes: the slot goes as hung, and the command in it hears why. */
+    await looksBy(15, 26, work);
+    await eventually(() => inner.frames.some(frame => frame.type === 'stop'));
+    expect(inner.frames.find(frame => frame.type === 'stop')?.message).toMatch(/is taken as hung/);
+    expect(m.told).toEqual(['check.acquire', 'check.release']);
+    s.letGo(); inner.letGo();
+    await Promise.all([parent, borrowed]);
+  });
+
+  it('refuses new checks, saying why, while a check group will not stop, and lets them in once its slot is freed', async () => {
+    const stuck = 'Check group 4242 has not stopped. New checks wait until its processes are gone.';
+    clean.mockImplementation((_group: unknown, _uid: unknown, cleanup: { block(reason: string | null): void }) => { cleanup.block(stuck); return new Promise<void>(() => {}); });
+    const m = machine(), s = shell();
+    void serveCheckCommand(KEY, WAIT, new AbortController().signal, s.res, undefined, 42);
+    await eventually(() => s.frames.some(frame => frame.type === 'slot'));
+    s.letGo();
+    await eventually(() => clean.mock.calls.length === 1);
+    expect(m.client.refused(), 'a new check hears why, and does not wait without a word').toBe(stuck);
+    await expect(withCheckSlot(async () => 'ran', { label: 'next' })).rejects.toThrow(stuck);
+    /* Its processes are gone in two looks: the slot is freed and the refusal goes with it, though removing them hangs. */
+    usage.mockResolvedValue(found({}));
+    await lookAtHolders(0);
+    await lookAtHolders(20_000);
+    expect(m.client.refused()).toBeNull();
+    expect(await withCheckSlot(async () => 'ran', { label: 'next' })).toBe('ran');
   });
 });
 

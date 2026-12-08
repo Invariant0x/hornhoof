@@ -368,6 +368,21 @@ describe('the server log says which lease it ended, on which node, and why (#245
     expect(lines.map(({ end }) => `${end.lease} ${end.reason}`)).toEqual([`${b} part_ended`]);
   });
 
+  it("names a lease its node's report no longer lists, and one Operations freed that the node no longer held", async () => {
+    const { lines, queue } = await setup();
+    queue.acquire('home', { type: 'check.acquire', id: a, label: 'eslint' });
+    queue.acquire('home', { type: 'check.acquire', id: b, label: 'tsc' });
+    await tick();
+    await vi.advanceTimersByTimeAsync(LOAD_MS + 1);
+    queue.node('home', 'host-A', { cpus: 10, load: 0, at: Date.now(), checkLeases: { sequence: 1, ids: [b], receivedAt: Date.now() } });
+    expect(queue.dropUnheld('home', new Set(), Date.now())).toBe(1);
+    await tick();
+    expect(lines).toEqual([
+      { end: { lease: a, node: 'home', label: 'eslint', state: 'running', reason: 'not_listed' }, line: "A machine check lease was ended: The node's report of what it holds no longer listed it." },
+      { end: { lease: b, node: 'home', label: 'tsc', state: 'running', reason: 'swept' }, line: 'A machine check lease was ended: Operations freed the slots of the node, and the node no longer held it.' },
+    ]);
+  });
+
   /* The acceptance of (3) within one live server: a lease whose node is heard keeps it for hours, through a drop of its
      connection shorter than a lease. A restart of the server still ends it, as it is meant to, and its log now says so. */
   it('keeps the lease of a check that runs for three hours while its node is heard, through a drop of a minute, and says nothing', async () => {

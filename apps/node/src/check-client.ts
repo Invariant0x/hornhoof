@@ -13,11 +13,10 @@ export class SlotFreed extends Error {}
 export type SlotOptions = CheckOptions & { label?: string; agentId?: string; jobId?: string; light?: boolean; weight?: 'light' | 'heavy' };
 /* What holds checks back: every check; heavy work alone, which a light check goes on through (#2083); or the work that keeps
    room in the machine's disk budget, which a check of light weight keeps none of (#2374). */
-export type CheckHold = { reason: string; holds: 'all' | 'heavy' | 'budget'; wait?: boolean };
+export type CheckHold = { reason: string; holds: 'all' | 'heavy' | 'budget' };
 export type CheckLease = { id: string; signal: AbortSignal; release(): void };
 /* again: a place in the queue claimed again once the node was back, which the server may have ended while it was away. */
-/* begun: what the slot runs has started; a slot granted while a hold that waits held it back starts once that hold goes. */
-type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortController; state: 'queued' | 'running'; begun?: boolean; again?: boolean; resolve(lease: CheckLease): void; reject(reason: unknown): void; detach(): void };
+type Pending = { options: SlotOptions; frame: CheckQueueRequest; stop: AbortController; state: 'queued' | 'running'; again?: boolean; resolve(lease: CheckLease): void; reject(reason: unknown): void; detach(): void };
 
 /* Whether a check is light, as a check of types, style or named test files is (#2083). */
 export const lightCheckOf = (options: Pick<SlotOptions, 'light' | 'weight'>): boolean => options.light ?? options.weight === 'light';
@@ -29,7 +28,7 @@ function holdsBack(hold: CheckHold, options: SlotOptions): boolean {
 }
 
 const sameHolds = (a: readonly CheckHold[], b: readonly CheckHold[]): boolean =>
-  a.length === b.length && a.every((hold, at) => hold.reason === b[at]!.reason && hold.holds === b[at]!.holds && Boolean(hold.wait) === Boolean(b[at]!.wait));
+  a.length === b.length && a.every((hold, at) => hold.reason === b[at]!.reason && hold.holds === b[at]!.holds);
 
 /* How long a refused check waits for the disk's look again. A full pass under way may take longer; the check is then refused
    as things stand. */
@@ -66,35 +65,9 @@ export class CheckClient {
       const why = entry.state === 'queued' ? this.refusalOf(entry.options) : null;
       if (why) { this.release(id); entry.reject(new Error(why)); }
     }
-    for (const go of [...this.lifted]) go();
     this.refusalChanged?.();
   }
-  /* What refuses a check now; a hold that waits refuses none: a check group still being stopped holds checks back, in line
-     and new, until it is gone or its slot was freed (#2450). */
-  private refusalOf(options: SlotOptions): string | null { return this.holds.find(hold => !hold.wait && holdsBack(hold, options))?.reason ?? null; }
-  private waits(options: SlotOptions): boolean { return this.holds.some(hold => hold.wait && holdsBack(hold, options)); }
-  /* What goes on once the holds change: checks that waited for a hold that waits. */
-  private readonly lifted = new Set<() => void>();
-
-  private holdsBack(options: SlotOptions): boolean { return this.holds.some(hold => holdsBack(hold, options)); }
-  /* What a check held back goes through before it joins the line: a look at the disk that may lift a refusal, then the wait
-     for a hold that waits (#2450). */
-  private async beforeLine(options: SlotOptions): Promise<void> {
-    if (this.refusalOf(options)) await this.lookAgain(options.signal);
-    await this.untilLifted(options);
-  }
-
-  /* Waits while a hold that waits holds the check back, as long as the check is not called off. */
-  private async untilLifted(options: SlotOptions): Promise<void> {
-    while (this.waits(options)) {
-      options.signal?.throwIfAborted();
-      await new Promise<void>(resolve => {
-        const go = () => { this.lifted.delete(go); options.signal?.removeEventListener('abort', go); resolve(); };
-        this.lifted.add(go);
-        options.signal?.addEventListener('abort', go, { once: true });
-      });
-    }
-  }
+  private refusalOf(options: SlotOptions): string | null { return this.holds.find(hold => holdsBack(hold, options))?.reason ?? null; }
   private readonly entries = new Map<string, Pending>();
   /* Releases that did not reach the server, retried when the socket reopens. */
   private readonly letGo = new Set<string>();
@@ -161,7 +134,7 @@ export class CheckClient {
 
   async acquire(options: SlotOptions = {}): Promise<CheckLease> {
     options.signal?.throwIfAborted();
-    if (this.holdsBack(options)) await this.beforeLine(options);
+    if (this.refusalOf(options)) await this.lookAgain(options.signal);
     options.signal?.throwIfAborted();
     const refusal = this.refusalOf(options);
     if (refusal) throw new Error(refusal);
@@ -197,28 +170,13 @@ export class CheckClient {
     entry.again = false;
     if (entry.state === 'running') return;
     if (reply.state === 'queued') { this.position(reply.id, entry, reply.position); return; }
-    entry.state = 'running';
-    this.begin(reply.id, entry);
-  }
-
-  /* Starts what a granted slot runs, once no hold that waits holds it back: the slot stays the check's meanwhile (#2450). */
-  private begin(id: string, entry: Pending): void {
-    if (this.waits(entry.options)) {
-      const go = () => {
-        if (this.entries.get(id) === entry && this.waits(entry.options)) return;
-        this.lifted.delete(go);
-        if (this.entries.get(id) === entry) this.begin(id, entry);
-      };
-      this.lifted.add(go);
-      return;
-    }
-    entry.begun = true; entry.detach();
+    entry.state = 'running'; entry.detach();
     const signals = [entry.stop.signal, ...(entry.options.signal ? [entry.options.signal] : [])];
-    entry.resolve({ id, signal: AbortSignal.any(signals), release: () => this.release(id) });
+    entry.resolve({ id: reply.id, signal: AbortSignal.any(signals), release: () => this.release(reply.id) });
   }
 
   waiting(agentId: string, jobId?: string | null): boolean {
-    return this.connected && [...this.entries.values()].some(entry => !entry.begun && entry.options.agentId === agentId && (!jobId || !entry.options.jobId || entry.options.jobId === jobId));
+    return this.connected && [...this.entries.values()].some(entry => entry.state === 'queued' && entry.options.agentId === agentId && (!jobId || !entry.options.jobId || entry.options.jobId === jobId));
   }
 
   private position(id: string, entry: Pending, position: number): void {
@@ -238,7 +196,7 @@ export class CheckClient {
     const before = new Map([...this.entries.keys()].map(id => [id, labelOf(id)]));
     const { freed, alive } = await sweep();
     const watched = new Set([...freed, ...alive]);
-    const own = [...this.entries].filter(([id, entry]) => entry.begun && !watched.has(id)).map(([id]) => labelOf(id));
+    const own = [...this.entries].filter(([id, entry]) => entry.state === 'running' && !watched.has(id)).map(([id]) => labelOf(id));
     try { this.answerer()?.({ type: 'check.swept', request, freed: freed.map(id => before.get(id) ?? 'Heavy check'), alive: alive.filter(id => this.entries.has(id)).map(labelOf), own, ids: this.leaseIds() }); }
     catch { /* The ask finds no answer, and frees nothing more on the server. */ }
   }
@@ -267,6 +225,6 @@ export class CheckClient {
 
   private lost(id: string, entry: Pending, reason: unknown = new Error('Machine check queue lease was lost.')): void {
     entry.stop.abort(reason); entry.detach();
-    if (!entry.begun) { this.entries.delete(id); entry.reject(reason); }
+    if (entry.state === 'queued') { this.entries.delete(id); entry.reject(reason); }
   }
 }
