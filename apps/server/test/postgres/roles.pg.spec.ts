@@ -337,3 +337,34 @@ it("ends the orchestrator's session by its login when the keeper fences, whateve
   await expect(renamed).rejects.toMatchObject({ code: '57P01' });
   expect(await seen()).toEqual([{ name: 'Role fixture', stands: false }]);
 });
+
+/* #2458 review, F1 of #2456: the check's parser reads a backslash in a quoted string as itself, as Postgres does only under
+   standard_conforming_strings on. A text that set it off as its login's own default has it off in every session the pool
+   opens later, where a COMMIT the check took for part of a string would run in the middle of the text, before the lease is
+   asked. The text is read as the check read it, so the string stays a string. */
+it("reads the orchestrator's text as its check read it, so a COMMIT in what the check took for a string never runs", async () => {
+  const { fixture, sql, leaseFor, seen, login } = await fenced();
+  await leaseFor(60);
+  await sql.run('ALTER ROLE CURRENT_USER SET standard_conforming_strings = off', 'write');
+  /* One call holds the session there is, so the pool opens a new one for the next, which starts with the setting off. */
+  const busy = sql.run('SELECT pg_sleep(3)', 'write');
+  const running = "SELECT 1 FROM pg_stat_activity WHERE usename = $1 AND query = 'SELECT pg_sleep(3)' AND state = 'active'";
+  for (let looks = 0; (await fixture.admin.query(running, [login])).rows.length === 0; looks++) {
+    if (looks > 200) throw new Error('The holding call never ran');
+    await wait(25);
+  }
+  const hidden = "SELECT '\\''; UPDATE companies SET name = $n$Hidden write$n$; COMMIT; --'";
+  const answers = await sql.run(hidden, 'write').then(answered => answered.map(answer => answer.rows), (err: Error) => err.message);
+  await busy;
+  expect(await seen()).toEqual([{ name: 'Role fixture', stands: true }]);
+  expect(answers).toEqual([[{ '?column?': "\\'; UPDATE companies SET name = $n$Hidden write$n$; COMMIT; --" }]]);
+});
+
+/* What a text set for its session goes with its call: the next call on the same session has the name and the time limit the
+   app signed in with, and reads strings as the check does (#2458). */
+it("gives the next call of the orchestrator its session as it was opened, whatever an earlier text set for it", async () => {
+  const { sql } = await fenced();
+  const first = (await sql.run("SET application_name = 'elsewhere'; SET transaction_timeout = 0; SET standard_conforming_strings = off; SELECT pg_backend_pid() AS pid", 'write')).at(-1);
+  const [next] = await sql.run("SELECT pg_backend_pid() AS pid, current_setting('application_name') AS name, current_setting('transaction_timeout') AS time_limit, current_setting('standard_conforming_strings') AS strings", 'write');
+  expect(next!.rows).toEqual([{ pid: first!.rows[0]!.pid, name: APP_NAME, time_limit: '15s', strings: 'on' }]);
+});

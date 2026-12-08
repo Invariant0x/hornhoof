@@ -288,15 +288,24 @@ async function runOn(pool: pg.Pool, text: string, mode: SqlMode, call?: SqlCall)
   return gated(mode, () => inOwnTransaction(pool, text, mode, call));
 }
 
+/* The database reads the text as its check read it. The parser takes a backslash in a quoted string for itself, as Postgres
+   does only under standard_conforming_strings on, and an agent's earlier text could have set it off for its session, or as
+   its login's own default for the sessions to come, so that what the check took for a string runs as statements, a COMMIT
+   among them (#2458). It is set on for the session before the text, which is read whole before any of it runs. The
+   connection goes back to the pool as it was opened: DISCARD ALL drops what a text set for the session, its name and its
+   time limit among them, and the settings it signed in with come back. One that cannot be put back is closed. */
+const READ_AS_CHECKED = 'SET standard_conforming_strings = on';
+
 async function inOwnTransaction(pool: pg.Pool, text: string, mode: SqlMode, call?: SqlCall): Promise<SqlAnswer[]> {
   const client = await pool.connect();
   try {
+    await client.query(READ_AS_CHECKED);
     return await inOneTransaction(client, text, mode, call);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
   } finally {
-    client.release();
+    client.release(await client.query('DISCARD ALL').then(() => undefined, (err: Error) => err));
   }
 }
 
