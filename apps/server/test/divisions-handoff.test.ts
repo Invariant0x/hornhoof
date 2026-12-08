@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
 import { returnStage } from '../src/modules/divisions/handoff.js';
@@ -106,5 +106,9 @@ describe("a stage sends its work back along its pipeline's return link (#2484)",
     const content = await c.headOf('Content');
     await expect(returnStage(c.app.ctx, { agentId: content.id }, video.id, 'Again')).rejects.toMatchObject({ status: 403 });
     await expect(returnStage(c.app.ctx, { personId: c.division.ownerPersonId ?? '00000000-0000-4000-8000-0000000000f1' }, video.id, 'Again')).rejects.toMatchObject({ status: 403 });
+    /* With no head and no manager there, the orchestrator would get the stage's task, but it does not send work back. */
+    const [orchestrator] = await c.db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    await c.db.update(agents).set({ removedAt: new Date() }).where(inArray(agents.id, [(await c.headOf('Video production')).id, c.manager.id]));
+    await expect(returnStage(c.app.ctx, { agentId: orchestrator!.id }, video.id, 'Again')).rejects.toMatchObject({ status: 403 });
   });
 });

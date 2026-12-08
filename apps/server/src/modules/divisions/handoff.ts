@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, eq, notInArray, sql } from 'drizzle-orm';
 import { departments, divisionLinks, divisionPipelines, divisionStages, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
-import { recipientFor } from '../routing/recipients.js';
+import { departmentHead, divisionManager, recipientFor } from '../routing/recipients.js';
 import { createCoordinationRoute } from '../tasks/echelons-store.js';
 import { note } from '../tasks/events.js';
 import { recordCause } from '../tasks/notification-cause.js';
@@ -107,12 +107,13 @@ export async function handOnStage(tx: Tx, done: Task, actor: Actor): Promise<{ w
   return given ? { wakes: [given.wake], rows: [given.task] } : { wakes: [], rows: [] };
 }
 
-/* Who may send a stage's work back: its holder, or the one its task is the next step of, the stage's head or the manager. */
+/* Who may send a stage's work back: its holder, the head of its department or the division's manager, and nobody who would
+   only get the stage's task for want of them. */
 async function mayReturn(tx: Pick<Tx, 'select'>, task: Task, at: StageAt, actor: Actor): Promise<boolean> {
   if (actor.personId) return false;
   if (task.assigneeAgentId === actor.agentId) return true;
-  const head = await recipientFor({ db: tx }, { kind: 'task', companyId: task.companyId, departmentId: task.departmentId, divisionId: at.divisionId });
-  const manager = await recipientFor({ db: tx }, { kind: 'task', companyId: task.companyId, departmentId: null, divisionId: at.divisionId });
+  const head = task.departmentId ? await departmentHead({ db: tx }, task.departmentId) : null;
+  const manager = await divisionManager({ db: tx }, at.divisionId);
   return [head?.id, manager?.id].includes(actor.agentId);
 }
 
