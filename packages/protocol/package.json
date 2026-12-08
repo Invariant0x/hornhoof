@@ -70,6 +70,10 @@
     "./world": {
       "types": "./dist/world.d.ts",
       "default": "./dist/world.js"
+    },
+    "./divisions": {
+      "types": "./dist/divisions.d.ts",
+      "default": "./dist/divisions.js"
     }
   },
   "types": "./dist/index.d.ts",
