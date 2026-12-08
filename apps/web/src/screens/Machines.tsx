@@ -1110,6 +1110,14 @@ function MachineTop({ row }: { row: MachineRow }) {
 
 type DetailsProps = { row: MachineRow; subs: SubView[]; me: Me; now: number; order: Order; controls: MachineControls };
 
+/* The server install on the computer has computer access of its own, to that very computer: the one card shows it and
+   changes it on the install's record, so the pairing hides no open access (Security #2162). */
+function InstallAccessBlock({ row, controls }: { row: MachineRow; controls: MachineControls }) {
+  const t = useT();
+  const access = row.install?.access;
+  return access ? <MachineAccessBlock title={t.machines.installAccess} view={access} onChanged={() => void controls.refresh()} /> : null;
+}
+
 /* A machine's card (#2223): its head, then its tabs, one open at a time. A command that adds a plan or brings the core
    stands under them until it is run or called off. */
 function MachineDetails({ row, subs, me, now, order, controls }: DetailsProps) {
@@ -1132,9 +1140,7 @@ function MachineDetails({ row, subs, me, now, order, controls }: DetailsProps) {
       <Blocks>
         <MachineBlock row={row} editable={editable} busy={busy} controls={controls} />
         {row.access && <MachineAccessBlock view={row.access} onChanged={() => void controls.refresh()} />}
-        {/* The server install on the computer has computer access of its own, to that very computer: the one card shows it and
-            changes it on the install's record, so the pairing hides no open access (Security #2162). */}
-        {row.install?.access && <MachineAccessBlock title={t.machines.installAccess} view={row.install.access} onChanged={() => void controls.refresh()} />}
+        <InstallAccessBlock row={row} controls={controls} />
         <ProgramVersions id={row.id} online={row.programsOnline ?? row.online} programs={row.programs} canUpdate={editable} onUpdated={controls.refresh} />
         <CompanyUseBlock row={row} me={me} editable={editable} controls={controls} />
         {m && <MachineDepartments machine={m} editable={editable} controls={controls} />}

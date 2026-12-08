@@ -70,6 +70,9 @@ function useAccess(given: ComputerAccessView, onChanged: () => void) {
   return { view, busy, failed, change };
 }
 
+/* The block's title: the machine's own access unless the card names another record's (#2162). */
+const blockTitle = (t: Messages, title: string | undefined) => title ?? t.machines.access;
+
 /* The Computer access block of a machine's Settings tab (#2223): its state, to whom it is open and with what rights, and
    the owner's button to close or open it in the title row. title: where one card shows the access of two records of one
    computer, the one that is not the machine's own (#2162). */
@@ -84,7 +87,7 @@ export function MachineAccessBlock({ view: given, onChanged, title }: { view: Co
     </button>
   );
   return (
-    <Block title={title ?? t.machines.access} actions={button || undefined}>
+    <Block title={blockTitle(t, title)} actions={button || undefined}>
       <AccessFacts view={view} state={stateOf(view)} />
       {!view.open && !view.canOpen && <DecidedByNote by={{ kind: 'machine_owner', department: null }} />}
       {failed && (

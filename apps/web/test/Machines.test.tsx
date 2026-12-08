@@ -1450,7 +1450,7 @@ describe('Machines', () => {
      no open access. */
   it.each([
     ['en', 'Computer access of the server install on this computer', 'Close access'],
-    ['ru', 'Доступ к машине у установки сервера на этом компьютере', 'Закрыть доступ'],
+    ['ru', 'Доступ к машине у установки сервера на этой же машине', 'Закрыть доступ'],
   ] as const)("shows in %s the server install's own computer access on the one card beside the machine's, and closes each on its record (#2162)", async (language, title, close) => {
     const words = { en, ru }[language].machines;
     const ofInstall = accessView('twin-box', { machine: { id: 'd1', role: 'data', data: true } }), ofMachine = accessView('twin-box', { machine: { id: 'w1' } });
