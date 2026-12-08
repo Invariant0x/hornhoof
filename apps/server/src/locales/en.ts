@@ -71,6 +71,7 @@ export const en = {
   notices: {
     lowDisk: (machine: string) => `${machine}: low on disk space`,
     diskPressure: (machine: string) => `${machine}: turn ceiling lowered for disk load`,
+    peerLimit: (machine: string) => `${machine}: hit peer HTTP/2 limits`,
     serviceTrouble: (machine: string, service: string) => `${machine}: the ${service} service stopped working`,
     mergeHoldsPrune: (merge: string) => `The merge of ${merge} keeps the database's history from being cleaned`,
     journalGrown: "The database's history has grown too large while merges hold it",

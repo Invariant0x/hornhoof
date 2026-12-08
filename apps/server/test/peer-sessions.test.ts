@@ -912,4 +912,61 @@ describe('the bulk connection beside a session', () => {
       `The relay session to data machine ${MACHINE} ended: nothing came on it for 30 s.`,
     ]);
   });
+
+  it('caps concurrent client streams per session at 64 and pauses with bounded backoff on excess or refused streams instead of spinning', async () => {
+    const s = relaySession();
+    /* Open 64 active streams on the control session that stay open without closing. */
+    let answeredCount = 0;
+    s.control.request = (() => {
+      const stream: EventEmitter & { end(): void; close(): void } = Object.assign(new EventEmitter(), {
+        end: () => undefined,
+        close: () => void stream.emit('close'),
+      });
+      queueMicrotask(() => {
+        answeredCount++;
+        stream.emit('response', { ':status': 200 });
+      });
+      return stream;
+    }) as typeof s.control.request;
+
+    const live = await Promise.all(Array.from({ length: 64 }, () => s.sessions.connectApp()));
+    expect(live).toHaveLength(64);
+    expect(answeredCount).toBe(64);
+
+    /* A retry loop opening excess 65th streams must wait for backoff rather than spinning immediately. */
+    let attemptsCompleted = 0;
+    let tries = 0;
+    let keepRetrying = true;
+    const retryLoop = (async () => {
+      while (keepRetrying && tries < 20) {
+        tries++;
+        try {
+          await s.sessions.connectApp();
+        } catch {
+          attemptsCompleted++;
+        }
+        if (attemptsCompleted >= 10) break;
+      }
+    })();
+
+    /* Before the first backoff window (250 ms) elapses, zero excess attempts may complete or hit the server. */
+    await vi.advanceTimersByTimeAsync(100);
+    expect(attemptsCompleted).toBe(0);
+    expect(answeredCount).toBe(64);
+
+    /* Across 2 seconds of virtual time, exponential backoff allows only a few bounded retries (< 5), never a tight loop. */
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(attemptsCompleted).toBeGreaterThanOrEqual(1);
+    expect(attemptsCompleted).toBeLessThan(5);
+    expect(answeredCount).toBe(64);
+
+    /* Once one stream closes, the next attempt goes through cleanly and resets the backoff. */
+    keepRetrying = false;
+    (live[0] as unknown as { close(): void }).close();
+    await vi.advanceTimersByTimeAsync(5000);
+    await retryLoop;
+    const recovered = await s.sessions.connectApp();
+    expect(recovered).toBeDefined();
+    expect(answeredCount).toBe(65);
+  });
 });
