@@ -1,8 +1,10 @@
 /* Builds the levels of every picture of a pack's art folder that the engine draws as a texture (#2455, art-levels.ts):
      npx tsx apps/web/scripts/world-art-levels.ts <art folder> --pack <id>
    then writes art-index.json, as world-art-index.ts --write does; world-art-slice.ts runs it for every slice it takes.
-   Each level is a lossless WebP of the picture at 1/1, 1/2 and 1/4 of its size (only where that parts it evenly), made
-   with sharp from the picture's own bytes; level 1 is kept only where it is smaller than the PNG. A level made before
+   Each level is a lossless WebP of the picture at 1/1, 1/2 and 1/4 of its size (only where that parts it evenly); level
+   1 is kept only where it is smaller than the PNG. A smaller level is the average of each block of the picture's pixels
+   with the alpha premultiplied, the way the GPU makes the mipmaps it drew the picture from at that zoom before levels,
+   so a level shows the city as it was shown (a sharper filter rings at hard edges). sharp decodes and encodes. A level made before
    for these bytes is kept, and the levels of an older version of the picture are removed with it. The ground, liquid,
    street and plant files the pack names get none: the ground is baked from them on the CPU at full size. sharp is a
    development dependency of the web app for this command alone and reaches neither the browser nor the server image
@@ -31,9 +33,41 @@ function levelFilesBeside(folder: string, rel: string): string[] {
   return readdirSync(dir).filter(name => pattern.test(name)).map(name => join(dirname(rel), name).split('\\').join('/'));
 }
 
+/* The picture's RGBA pixels at 1/div: each div x div block averaged with the alpha premultiplied, then straight again. */
+export function boxLevel(rgba: Buffer, w: number, h: number, div: number): Buffer {
+  const W = w / div;
+  const H = h / div;
+  const out = Buffer.alloc(W * H * 4);
+  const n = div * div;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let dy = 0; dy < div; dy++) {
+        for (let dx = 0; dx < div; dx++) {
+          const i = ((y * div + dy) * w + x * div + dx) * 4;
+          const alpha = rgba[i + 3]!;
+          r += rgba[i]! * alpha;
+          g += rgba[i + 1]! * alpha;
+          b += rgba[i + 2]! * alpha;
+          a += alpha;
+        }
+      }
+      if (a > 0) out.set([Math.round(r / a), Math.round(g / a), Math.round(b / a), Math.round(a / n)], (y * W + x) * 4);
+    }
+  }
+  return out;
+}
+
 async function encodeLevel(data: Buffer, w: number, h: number, div: ArtLevelDiv): Promise<Buffer> {
-  const image = div === 1 ? sharp(data) : sharp(data).resize(w / div, h / div, { kernel: 'lanczos3' });
-  return image.webp({ lossless: true, effort: 4 }).toBuffer();
+  if (div === 1) return sharp(data).webp({ lossless: true, effort: 4 }).toBuffer();
+  const { data: rgba, info } = await sharp(data).toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (info.channels !== 4) throw new Error(`decoded to ${info.channels} channels, not RGBA`);
+  return sharp(boxLevel(rgba, w, h, div), { raw: { width: w / div, height: h / div, channels: 4 } })
+    .webp({ lossless: true, effort: 4 })
+    .toBuffer();
 }
 
 /* Whether a level made before is the one these bytes give: there, and at its size. */
