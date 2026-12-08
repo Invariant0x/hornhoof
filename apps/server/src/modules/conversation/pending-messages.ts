@@ -13,8 +13,9 @@ import { ApiError, loggable } from '../../errors.js';
 import { appendEvent, deliveredMessage, type WithEvent } from '../events/store.js';
 import { returnAlongLine } from '../org/map-state.js';
 import { deliveredAgentReceipt, sendTaskMessage, type SentMessage } from '../tasks/external-wait.js';
-import { enqueueTurn } from './queue.js';
-import { keepUndelivered, taskNamed } from './undelivered.js';
+import { enqueueTurn, liveSaidTo, rememberLiveSaid } from './queue.js';
+import { NoSubscription } from './turn-records.js';
+import { keptRefusal, taskNamed, undeliveredRecord } from './undelivered.js';
 
 /* How long Hornhoof keeps trying an employee message whose database write was not confirmed before telling the sender. */
 export const PENDING_MESSAGE_DEADLINE_MS = 10 * 60_000;
@@ -41,6 +42,8 @@ const PendingMessageShape = z.object({
   note: z.string(),
   queuedAt: z.number(),
   deadlineAt: z.number(),
+  /* The running turn its words went into when the database then did not keep their record: they are not said again. */
+  saidTo: z.string().nullable().optional(),
 });
 
 export type PendingMessage = z.infer<typeof PendingMessageShape>;
@@ -186,11 +189,20 @@ const pendingEventMatch = (companyId: string, senderId: string, key: string) =>
     sql`${agentEvents.data}->'pendingMessage'->>'key' = ${key}`,
   );
 
+/* The sender's row of a message, while it waits or once it is settled. */
+const ownRowMatch = (item: PendingMessage) =>
+  and(
+    eq(agentEvents.companyId, item.companyId),
+    eq(agentEvents.agentId, item.senderId),
+    eq(agentEvents.kind, 'tool_result'),
+    sql`(${agentEvents.data}->'pendingMessage'->>'key' = ${item.key} or ${agentEvents.data}->>'pendingMessageSettled' = ${item.key})`,
+  );
+
 const queuedReply = (recipientName: string, note: string): string =>
   cleanDiagnostic(`Queued for ${recipientName}: the database did not confirm the write yet, so Hornhoof will deliver this message once without another call and tell you if it cannot.${note}`);
 
 async function keepPendingEvent(ctx: Ctx, item: PendingMessage): Promise<void> {
-  const [found] = await ctx.db.select(idOnly(agentEvents)).from(agentEvents).where(pendingEventMatch(item.companyId, item.senderId, item.key)).limit(1);
+  const [found] = await ctx.db.select(idOnly(agentEvents)).from(agentEvents).where(ownRowMatch(item)).limit(1);
   if (found) return;
   const summary = queuedReply(item.recipientName, item.note);
   await appendEvent(ctx, { companyId: item.companyId, agentId: item.senderId, jobId: item.senderJobId, kind: 'tool_result', data: { ok: true, summary, pendingMessage: item } });
@@ -231,6 +243,7 @@ function buildPending(ctx: Ctx, msg: OutgoingEmployeeMessage, key: string): Pend
     note: msg.letter.note,
     queuedAt: now,
     deadlineAt: now + PENDING_MESSAGE_DEADLINE_MS,
+    saidTo: null,
   };
 }
 
@@ -268,16 +281,12 @@ async function retryOrQueue(ctx: Ctx, item: PendingMessage, back: ReturnType<typ
     if (error instanceof ApiError) return { status: 'refused', text: error.message };
     if (!brokeOff(error)) throw error;
     ctx.log.warn({ error: loggable(error) }, 'The database broke off a message an agent sent; Hornhoof queued it for delivery.');
-    await queuePendingMessage(ctx, item);
+    await queuePendingMessage(ctx, { ...item, saidTo: liveSaidTo(ctx, item.key) });
     return { status: 'queued', text: queuedReply(item.recipientName, item.note) };
   }
 }
 
-/* Sends an employee's message, retrying once on an unconfirmed commit and queueing durable delivery when the outage holds. */
-export async function sendOrQueueEmployeeMessage(ctx: Ctx, msg: OutgoingEmployeeMessage): Promise<DeliveryAttempt> {
-  const key = messageKey(msg.senderJobId, msg.target.id, msg.letter.task, msg.letter.text);
-  const item = buildPending(ctx, msg, key);
-  const back = givingBack(ctx, item.companyId, item.senderId, item.recipientId);
+async function sendThenRetry(ctx: Ctx, item: PendingMessage, back: ReturnType<typeof givingBack>): Promise<DeliveryAttempt> {
   try {
     return { status: 'sent', sent: await sendItem(ctx, item, back, false) };
   } catch (error) {
@@ -285,6 +294,15 @@ export async function sendOrQueueEmployeeMessage(ctx: Ctx, msg: OutgoingEmployee
     if (!brokeOff(error)) throw error;
     return retryOrQueue(ctx, item, back);
   }
+}
+
+/* Sends an employee's message, retrying once on an unconfirmed commit and queueing durable delivery when the outage holds. */
+export async function sendOrQueueEmployeeMessage(ctx: Ctx, msg: OutgoingEmployeeMessage): Promise<DeliveryAttempt> {
+  const key = messageKey(msg.senderJobId, msg.target.id, msg.letter.task, msg.letter.text);
+  const item = buildPending(ctx, msg, key);
+  const attempt = await sendThenRetry(ctx, item, givingBack(ctx, item.companyId, item.senderId, item.recipientId));
+  if (attempt.status !== 'queued') rememberLiveSaid(ctx, key, null);
+  return attempt;
 }
 
 const PendingEventData = z.object({ pendingMessage: PendingMessageShape });
@@ -324,31 +342,67 @@ function noticeTaskLabel(task: number | string | null): string {
   return typeof task === 'number' ? ` on #${task}` : ` on ${task}`;
 }
 
-async function tellSenderUndelivered(ctx: Ctx, item: PendingMessage, detail: string): Promise<void> {
+const noticeOf = (item: PendingMessage, why: string): string =>
+  cleanDiagnostic(`Hornhoof could not deliver your message to ${item.recipientName}${noticeTaskLabel(item.task)}: ${why}`);
+
+/* Tells the sender once. A sender that can take no turn any more is not told: what failures reads stays. */
+async function tellSenderUndelivered(ctx: Ctx, item: PendingMessage, text: string): Promise<void> {
   const receipt = `${item.key}:notice`;
   if (await deliveredMessage(ctx.db, item.companyId, item.senderId, receipt)) return;
-  const text = cleanDiagnostic(`Hornhoof could not deliver your message to ${item.recipientName}${noticeTaskLabel(item.task)} before the retry deadline passed.\n${detail}`);
   await enqueueTurn(ctx, {
     companyId: item.companyId,
     agentId: item.senderId,
     prompt: text,
     createdBy: null,
     message: { chatReceipt: receipt, personId: null, text, notification: { source: 'service', tasks: [], detail: { en: item.recipientName } } },
+  }).catch((error: unknown) => {
+    if (!(error instanceof NoSubscription || error instanceof ApiError)) throw error;
   });
+}
+
+function forgetSettled(ctx: Ctx, item: PendingMessage): false {
+  forgetPending(ctx, item.key);
+  rememberLiveSaid(ctx, item.key, null);
+  return false;
 }
 
 async function settleDelivered(ctx: Ctx, item: PendingMessage): Promise<boolean> {
   await clearPendingEvent(ctx, item);
-  forgetPending(ctx, item.key);
+  forgetSettled(ctx, item);
   return true;
 }
 
-async function expirePending(ctx: Ctx, item: PendingMessage): Promise<false> {
-  await deletePendingEvent(ctx, item);
-  const line = await keepUndelivered(ctx, { companyId: item.companyId, agentId: item.senderId, jobId: item.senderJobId }, { reason: 'database_unconfirmed', recipient: item.recipientId, task: item.task });
-  await tellSenderUndelivered(ctx, item, line);
-  forgetPending(ctx, item.key);
-  return false;
+/* The sender's row becomes what failures reads of the message, with the notice still to go, in one write: a sweep that
+   comes again finds it so and only tells the sender. A message no row held yet gets one. */
+async function settleAsFailed(ctx: Ctx, item: PendingMessage, data: Record<string, unknown>): Promise<void> {
+  const kept = { ...data, pendingMessage: item };
+  const changed = await ctx.db.update(agentEvents).set({ data: kept }).where(pendingEventMatch(item.companyId, item.senderId, item.key)).returning(idOnly(agentEvents));
+  if (changed.length === 0) await appendEvent(ctx, { companyId: item.companyId, agentId: item.senderId, jobId: item.senderJobId, kind: 'tool_result', data: kept });
+}
+
+/* Tells the sender, then marks the row settled: what failures reads of it stays. */
+async function finishNotice(ctx: Ctx, item: PendingMessage, notice: string): Promise<false> {
+  await tellSenderUndelivered(ctx, item, notice);
+  await ctx.db
+    .update(agentEvents)
+    .set({ data: sql`(${agentEvents.data} - 'pendingMessage' - 'pendingNotice') || jsonb_build_object('pendingMessageSettled', ${item.key}::text)` })
+    .where(pendingEventMatch(item.companyId, item.senderId, item.key));
+  return forgetSettled(ctx, item);
+}
+
+async function failPending(ctx: Ctx, item: PendingMessage, reason: string, why: string): Promise<false> {
+  const { summary, undelivered } = undeliveredRecord({ reason, recipient: item.recipientId, task: item.task });
+  const notice = noticeOf(item, `${why}\n${summary}`);
+  await settleAsFailed(ctx, item, { ok: false, summary, undelivered, pendingNotice: notice });
+  return finishNotice(ctx, item, notice);
+}
+
+/* A refusal the sweep met: refusedMessage already kept the refusals failures reads, so only another one is kept here. */
+async function refusedPending(ctx: Ctx, item: PendingMessage, error: ApiError): Promise<false> {
+  const notice = noticeOf(item, error.message);
+  const record = keptRefusal(error) ? {} : undeliveredRecord({ reason: error.reason ?? 'refused', recipient: item.recipientId, task: item.task });
+  await settleAsFailed(ctx, item, { ok: false, summary: error.message, ...record, pendingNotice: notice });
+  return finishNotice(ctx, item, notice);
 }
 
 async function recipientGoneRefusal(ctx: Ctx, item: PendingMessage): Promise<{ reason: string; text: string } | null> {
@@ -358,42 +412,53 @@ async function recipientGoneRefusal(ctx: Ctx, item: PendingMessage): Promise<{ r
   return null;
 }
 
-async function failWithRecipientGone(ctx: Ctx, item: PendingMessage, refusal: { reason: string; text: string }): Promise<false> {
-  await deletePendingEvent(ctx, item);
-  const line = await keepUndelivered(ctx, { companyId: item.companyId, agentId: item.senderId, jobId: item.senderJobId }, { reason: refusal.reason, recipient: item.recipientId, task: item.task });
-  await tellSenderUndelivered(ctx, item, `${refusal.text}\n${line}`);
-  forgetPending(ctx, item.key);
-  return false;
-}
-
 async function senderStillExists(ctx: Ctx, item: PendingMessage): Promise<boolean> {
-  const [sender] = await ctx.db.select(idOnly(agents)).from(agents).where(and(eq(agents.id, item.senderId), eq(agents.companyId, item.companyId)));
+  const [sender] = await ctx.db.select(idOnly(agents)).from(agents).where(and(eq(agents.id, item.senderId), eq(agents.companyId, item.companyId), isNull(agents.removedAt)));
   return Boolean(sender);
 }
 
-async function attemptPending(ctx: Ctx, item: PendingMessage, now: Date): Promise<boolean> {
-  if (!(await senderStillExists(ctx, item))) {
-    await deletePendingEvent(ctx, item);
-    forgetPending(ctx, item.key);
-    return false;
+const SettleState = z.object({ pendingMessageSettled: z.string().optional(), pendingNotice: z.string().optional() });
+
+/* Where the sender's row of the message stands: settled, waiting for its notice to go, or still waiting to be sent. */
+async function rowStateOf(ctx: Ctx, item: PendingMessage): Promise<{ settled: boolean; notice: string | null }> {
+  const [row] = await ctx.db.select({ data: agentEvents.data }).from(agentEvents).where(ownRowMatch(item)).limit(1);
+  const state = SettleState.safeParse(row?.data ?? {});
+  const data = state.success ? state.data : {};
+  return { settled: Boolean(data.pendingMessageSettled), notice: data.pendingNotice ?? null };
+}
+
+async function deliverPending(ctx: Ctx, item: PendingMessage): Promise<boolean> {
+  if (item.saidTo) rememberLiveSaid(ctx, item.key, item.saidTo);
+  try {
+    await sendItem(ctx, item, givingBack(ctx, item.companyId, item.senderId, item.recipientId), true);
+  } catch (error) {
+    if (error instanceof ApiError) return refusedPending(ctx, item, error);
+    throw error;
   }
-  if (await deliveredAgentReceipt(ctx, item.companyId, item.recipientId, item.key)) return settleDelivered(ctx, item);
-  if (now.getTime() >= item.deadlineAt) return expirePending(ctx, item);
-  const gone = await recipientGoneRefusal(ctx, item);
-  if (gone) return failWithRecipientGone(ctx, item, gone);
-  const back = givingBack(ctx, item.companyId, item.senderId, item.recipientId);
-  await sendItem(ctx, item, back, true);
   return settleDelivered(ctx, item);
 }
 
-async function settleRefusedPending(ctx: Ctx, item: PendingMessage, message: string): Promise<void> {
-  await deletePendingEvent(ctx, item);
-  await tellSenderUndelivered(ctx, item, message);
-  forgetPending(ctx, item.key);
+/* A message whose record went in is completed, as its inbox letter or its task's wait, and settled; one past its deadline,
+   or for a recipient gone meanwhile, is told to its sender; any other is sent. */
+async function deliverOrFail(ctx: Ctx, item: PendingMessage, now: Date): Promise<boolean> {
+  if (await deliveredAgentReceipt(ctx, item.companyId, item.recipientId, item.key)) return deliverPending(ctx, item);
+  if (now.getTime() >= item.deadlineAt) return failPending(ctx, item, 'database_unconfirmed', 'the database did not confirm it before the retry deadline passed.');
+  const gone = await recipientGoneRefusal(ctx, item);
+  return gone ? failPending(ctx, item, gone.reason, gone.text) : deliverPending(ctx, item);
+}
+
+async function attemptPending(ctx: Ctx, item: PendingMessage, now: Date): Promise<boolean> {
+  const state = await rowStateOf(ctx, item);
+  if (state.settled) return forgetSettled(ctx, item);
+  if (state.notice !== null) return finishNotice(ctx, item, state.notice);
+  if (!(await senderStillExists(ctx, item))) {
+    await deletePendingEvent(ctx, item);
+    return forgetSettled(ctx, item);
+  }
+  return deliverOrFail(ctx, item, now);
 }
 
 async function handlePendingError(ctx: Ctx, item: PendingMessage, error: unknown): Promise<void> {
-  if (error instanceof ApiError) return settleRefusedPending(ctx, item, error.message);
   if (brokeOff(error)) {
     await keepPendingEvent(ctx, item).catch(() => undefined);
     return;

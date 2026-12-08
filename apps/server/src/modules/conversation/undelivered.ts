@@ -45,10 +45,15 @@ async function runningTurn(ctx: Pick<Ctx, 'db'>, agentId: string): Promise<strin
 
 type Sender = { companyId: string; agentId: string; jobId?: string };
 
+/* What failures reads of a message that did not go out: its line and its record, cleaned. */
+export function undeliveredRecord(u: Undelivered): { summary: string; undelivered: Undelivered } {
+  const undelivered = { reason: cleanDiagnostic(u.reason), recipient: cleanDiagnostic(u.recipient), task: taskNamed(u.task) };
+  return { summary: undeliveredLine(undelivered), undelivered };
+}
+
 /* Keeps a message that did not go out with the turn of the employee that sent it, where failures reads it, and gives its line. */
 export async function keepUndelivered(ctx: Pick<Ctx, 'db' | 'bus' | 'templates'>, sender: Sender, u: Undelivered): Promise<string> {
-  const undelivered = { reason: cleanDiagnostic(u.reason), recipient: cleanDiagnostic(u.recipient), task: taskNamed(u.task) };
-  const summary = undeliveredLine(undelivered);
+  const { summary, undelivered } = undeliveredRecord(u);
   const jobId = sender.jobId ?? (await runningTurn(ctx, sender.agentId));
   await appendEvent(ctx, { companyId: sender.companyId, agentId: sender.agentId, jobId, kind: 'tool_result', data: { ok: false, summary, undelivered } });
   return summary;
@@ -56,6 +61,9 @@ export async function keepUndelivered(ctx: Pick<Ctx, 'db' | 'bus' | 'templates'>
 
 /* The refusals that say why a message did not go: its recipient could not take it, or its task could not carry it. */
 const REFUSALS: ReadonlySet<ErrorReason> = new Set(['agent_not_ready', 'task_unknown', 'task_invalid', 'task_not_yours', 'task_paused']);
+
+/* Whether refusedMessage kept this refusal where failures reads it. */
+export const keptRefusal = (error: unknown): boolean => error instanceof ApiError && !!error.reason && REFUSALS.has(error.reason);
 
 /* What a sender does while its recipient's plan holds turns back, which no second try changes. */
 const PLAN_HOLDS: ReadonlySet<string> = new Set(['plan_at_limit', 'plan_budget']);

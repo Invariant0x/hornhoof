@@ -446,11 +446,111 @@ describe('task messages reach their recipient', () => {
       await minuteRound(c.ctx, new Date(now), () => () => {});
       expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in')).toEqual([]);
       const line = `Not delivered: reason database_unconfirmed, recipient ${c.agent.id}, task none.`;
-      expect(await undeliveredBy(c, c.head.id)).toEqual([{ jobId: head.job.id, data: { ok: false, summary: line, undelivered: { reason: 'database_unconfirmed', recipient: c.agent.id, task: null } } }]);
+      /* The sender's row of the message became the failure, settled under the message's key. */
+      expect(await undeliveredBy(c, c.head.id)).toEqual([{ jobId: head.job.id, data: { ok: false, summary: line, undelivered: { reason: 'database_unconfirmed', recipient: c.agent.id, task: null }, pendingMessageSettled: expect.stringMatching(/^employee:/) } }]);
       const notices = (await inboxView(c.db, c.head.id, { status: 'all' })).letters;
       expect(notices).toEqual([expect.objectContaining({ senderName: 'Hornhoof', text: expect.stringContaining('Bruno') })]);
       expect(notices[0]!.text).toContain(line);
       expect((await c.messages(c.head.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual([expect.stringContaining(line)]);
+    });
+
+    /* Makes the database end every insert into a table, or into its rows that match, as its limit on a transaction does. */
+    const breakOff = async (c: Awaited<ReturnType<typeof messaging>>, name: string, table: string, when = '') => {
+      await c.db.execute(sql.raw(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'transaction timeout' USING ERRCODE = '25P04'; END $$`));
+      await c.db.execute(sql.raw(`CREATE TRIGGER ${name} BEFORE INSERT ON ${table} FOR EACH ROW ${when} EXECUTE FUNCTION ${name}()`));
+      return async () => {
+        await c.db.execute(sql.raw(`DROP TRIGGER ${name} ON ${table}`));
+        await c.db.execute(sql.raw(`DROP FUNCTION ${name}()`));
+      };
+    };
+    const reasonsOf = async (c: Awaited<ReturnType<typeof messaging>>, agentId: string) =>
+      (await undeliveredBy(c, agentId)).map(u => (u.data as { undelivered: { reason: string } }).undelivered.reason);
+    const inbound = async (c: Awaited<ReturnType<typeof messaging>>, agentId: string) =>
+      (await c.messages(agentId)).filter(e => e.message?.direction === 'in').map(e => ({ jobId: e.jobId, text: (e.data as { text: string }).text }));
+
+    it('records one failure and tells the sender once when writes still break off as the deadline passes', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      const mend = await breakOff(c, 'broke_off_late', 'jobs');
+      expect((await send(head.client, c.agent.id, 'Is the copy done?')).isError).toBeFalsy();
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(now), toolTokenHash: null }).where(eq(jobs.id, head.job.id));
+      /* The deadline passes while no turn can be written, so the notice to the sender breaks off as well. */
+      now += PENDING_MESSAGE_DEADLINE_MS + 60_000;
+      for (const later of [0, 60_000]) await minuteRound(c.ctx, new Date(now + later), () => () => {});
+      await mend();
+      for (const later of [120_000, 180_000]) await minuteRound(c.ctx, new Date(now + later), () => () => {});
+      expect(await reasonsOf(c, c.head.id)).toEqual(['database_unconfirmed']);
+      expect((await inboxView(c.db, c.head.id, { status: 'all' })).letters.map(l => l.senderName)).toEqual(['Hornhoof']);
+      expect(await inbound(c, c.agent.id)).toEqual([]);
+    });
+
+    it.each(['removed', 'unsubscribed'] as const)('stops trying a message whose sender is %s by the deadline, with at most one failure kept', async gone => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      const mend = await breakOff(c, 'broke_off_gone', 'jobs');
+      expect((await send(head.client, c.agent.id, 'Who reads this?')).isError).toBeFalsy();
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(now), toolTokenHash: null }).where(eq(jobs.id, head.job.id));
+      await mend();
+      if (gone === 'removed') await c.db.update(agents).set({ removedAt: new Date(now) }).where(eq(agents.id, c.head.id));
+      else await c.db.update(subscriptions).set({ removedAt: new Date(now) }).where(eq(subscriptions.id, c.sub.id));
+      now += PENDING_MESSAGE_DEADLINE_MS + 60_000;
+      for (const later of [0, 60_000, 120_000]) await minuteRound(c.ctx, new Date(now + later), () => () => {});
+      expect(await reasonsOf(c, c.head.id)).toEqual(gone === 'removed' ? [] : ['database_unconfirmed']);
+      expect(await deliverPendingMessages(c.ctx, new Date(now + 180_000))).toBe(0);
+      expect(await reasonsOf(c, c.head.id)).toEqual(gone === 'removed' ? [] : ['database_unconfirmed']);
+    });
+
+    it('keeps both letters when a sender writes the same words from two of its turns into one inbox', async () => {
+      const c = await messaging();
+      await c.db.update(agents).set({ inboxMode: 'inbox' }).where(eq(agents.id, c.agent.id));
+      /* The recipient's plan is at its limit, so one turn waits for its inbox and takes both letters. */
+      await atLimit(c);
+      const first = await c.run(c.head.id);
+      expect((await send(first.client, c.agent.id, 'Yes.')).isError).toBeFalsy();
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(), toolTokenHash: null }).where(eq(jobs.id, first.job.id));
+      const second = await c.run(c.head.id);
+      expect((await send(second.client, c.agent.id, 'Yes.')).isError).toBeFalsy();
+      expect((await c.turnsOf()).filter(j => j.inboxWake)).toHaveLength(1);
+      expect((await inboxView(c.db, c.agent.id, { status: 'all' })).letters.map(l => l.text)).toEqual(['Yes.', 'Yes.']);
+    });
+
+    it('keeps the inbox letter of a message the database kept before the letter broke off', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      await c.db.update(agents).set({ inboxMode: 'inbox' }).where(eq(agents.id, c.agent.id));
+      const head = await c.run(c.head.id);
+      const mend = await breakOff(c, 'broke_off_letter', 'agent_inbox');
+      expect((await send(head.client, c.agent.id, 'Read me later.')).isError).toBeFalsy();
+      await mend();
+      now += 60_000;
+      await deliverPendingMessages(c.ctx, new Date(now));
+      expect((await inbound(c, c.agent.id)).map(m => m.text)).toEqual(['Read me later.']);
+      expect((await inboxView(c.db, c.agent.id, { status: 'all' })).letters.map(l => l.text)).toEqual(['Read me later.']);
+    });
+
+    it('says the words to a running recipient once though the database rolled back the write that kept them', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      const worker = await c.run(c.agent.id);
+      const mend = await breakOff(c, 'broke_off_said', 'agent_events', `WHEN (NEW.kind = 'message' AND NEW.agent_id = '${c.agent.id}')`);
+      expect((await send(head.client, c.agent.id, 'Stop the copy.')).isError).toBeFalsy();
+      await mend();
+      now += 60_000;
+      /* A server that starts again knows from the queued message where its words went. */
+      await deliverPendingMessages({ ...c.ctx }, new Date(now));
+      expect(c.sent.mock.calls.map(([, m]) => m).filter(m => m.type === 'agent.say')).toHaveLength(1);
+      expect(await inbound(c, c.agent.id)).toEqual([{ jobId: worker.job.id, text: 'Stop the copy.' }]);
+      /* The server that queued it settles what it still holds without saying anything. */
+      await deliverPendingMessages(c.ctx, new Date(now + 60_000));
+      expect(c.sent.mock.calls.map(([, m]) => m).filter(m => m.type === 'agent.say')).toHaveLength(1);
+      expect(await inbound(c, c.agent.id)).toHaveLength(1);
     });
 
     it('still refuses a message on a paused task immediately with advice', async () => {
