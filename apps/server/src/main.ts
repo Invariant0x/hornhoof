@@ -1,7 +1,7 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { filesDirRefusal } from './files-dir.js';
-import { openAgentSql } from './db/agent-sql.js';
+import { openAgentSql, openAgentSqlOrThrow } from './db/agent-sql.js';
 import { APP_NAME, openDb } from './db/client.js';
 import { loggable } from './errors.js';
 import { migrateWhenAlone } from './migrate.js';
@@ -35,7 +35,8 @@ const app = await buildApp({
 });
 const sayRunning = async (): Promise<void> => console.log(`Hornhoof is running at ${await publicUrl(db, config)}`);
 if (config.keeper) {
-  agentSqlFollowsMode({ mode: app.ctx.mode, holder: app.ctx, open: () => openAgentSql(url, config.keeper), log: line => app.log.warn(line) });
+  /* A failed open throws, so that its series of tries says why in one line and each try writes nothing (#2417). */
+  agentSqlFollowsMode({ mode: app.ctx.mode, holder: app.ctx, open: () => openAgentSqlOrThrow(url, config.keeper), log: line => app.log.warn(line) });
   let said = false;
   app.ctx.mode.onChange(async from => {
     if (from !== 'off' || said) return;

@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { inOneTransaction, openAgentSql, PRE_COMMIT } from '../src/db/agent-sql.js';
+import { inOneTransaction, openAgentSql, openAgentSqlOrThrow, PRE_COMMIT } from '../src/db/agent-sql.js';
 import { FakePgClient } from './fake-pg-client.js';
 
 describe("an agent's call", () => {
@@ -49,5 +49,13 @@ describe('openAgentSql', () => {
     onTestFinished(() => warn.mockRestore());
     await expect(openAgentSql('postgres://hornhoof@127.0.0.1:1/hornhoof')).resolves.toBeNull();
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Agents get no database access'));
+  });
+
+  /* #2417: a keeper's app tries again while it leads, and its series says why in one line; each try itself says nothing. */
+  it('throws why and writes nothing, for the one that tries again', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    await expect(openAgentSqlOrThrow('postgres://hornhoof@127.0.0.1:1/hornhoof', true)).rejects.toThrow(/ECONNREFUSED|connect/);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

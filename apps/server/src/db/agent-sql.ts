@@ -305,9 +305,9 @@ async function openRoles(admin: pg.Client, url: string, fenced: boolean, pools: 
   };
 }
 
-/* Null, with a warning, when the database does not let Hornhoof make the role of Operations, or where the app is fenced the
-   orchestrator's. */
-export async function openAgentSql(url: string, fenced = false): Promise<AgentSql | null> {
+/* Throws, and writes nothing, when the database does not let Hornhoof make the role of Operations, or where the app is fenced
+   the orchestrator's: whoever tries again says why, once (#2417). The pools opened on the way are ended. */
+export async function openAgentSqlOrThrow(url: string, fenced = false): Promise<AgentSql> {
   const admin = new pg.Client({ connectionString: url });
   keepErrors(admin);
   const pools: pg.Pool[] = [];
@@ -315,9 +315,19 @@ export async function openAgentSql(url: string, fenced = false): Promise<AgentSq
     return await openRoles(admin, url, fenced, pools);
   } catch (err) {
     await Promise.all(pools.map(p => p.end().catch(() => {})));
-    console.warn(`Agents get no database access: ${(err as Error).message}`);
-    return null;
+    throw err;
   } finally {
     await admin.end().catch(() => {});
+  }
+}
+
+/* Null, with a warning, when the database does not let Hornhoof make the role of Operations, or where the app is fenced the
+   orchestrator's. */
+export async function openAgentSql(url: string, fenced = false): Promise<AgentSql | null> {
+  try {
+    return await openAgentSqlOrThrow(url, fenced);
+  } catch (err) {
+    console.warn(`Agents get no database access: ${(err as Error).message}`);
+    return null;
   }
 }
