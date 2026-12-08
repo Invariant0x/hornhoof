@@ -899,6 +899,14 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
       if (previousShared === undefined) delete process.env.HORNHOOF_DISK_DIR;
       else process.env.HORNHOOF_DISK_DIR = previousShared;
     });
+    /* A node counts what checks of its user leave in the tmp folder as its own, and the checks of the machine this runs on may
+       run as that user too: the nodes here get a tmp folder of their own, so the shares compared are theirs alone. */
+    const previousTmp = process.env.TMPDIR;
+    process.env.TMPDIR = node();
+    onTestFinished(() => {
+      if (previousTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmp;
+    });
 
     const server = new WebSocketServer({ port: await testPort(), host: '127.0.0.1' });
     onTestFinished(() => server.close());
