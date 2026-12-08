@@ -1,13 +1,19 @@
-import { PhoneCapture, PhoneServerMessage, networkEndpoint, type PhoneFrame, type PhoneOperation, type PhoneReply, type PhoneGrant, type PhoneTypingCheck, type PhoneTypingIssue } from '@hornhoof/protocol';
-import type { PhoneAdb, PhoneTyped } from './adb.js';
+import { PhoneCapture, PhoneServerMessage, networkEndpoint, type PhoneDevice, type PhoneFrame, type PhoneOperation, type PhoneReply, type PhoneGrant, type PhoneTypingCheck, type PhoneTypingIssue } from '@hornhoof/protocol';
+import { ADB_SERVER_DOWN, type PhoneAdb, type PhoneTyped } from './adb.js';
 import { phoneCapture } from './capture.js';
 import { PhoneSessions, type PhoneSessionView } from './sessions.js';
 import { checkPhoneText } from './text.js';
 
-export type PhoneDriver = Pick<PhoneAdb, 'connect' | 'pair' | 'identity' | 'devices' | 'tree' | 'screenshot' | 'act' | 'type' | 'readiness'>;
-export type PhoneExecutorDeps = { adb: PhoneDriver; send(message: PhoneReply | PhoneFrame): void };
+export type PhoneDriver = Pick<PhoneAdb, 'connect' | 'pair' | 'identity' | 'devices' | 'reconnect' | 'tree' | 'screenshot' | 'act' | 'type' | 'readiness'>;
+/* now and pause are the clock a reconnect is paced by, which a test takes over. */
+export type PhoneExecutorDeps = { adb: PhoneDriver; send(message: PhoneReply | PhoneFrame): void; now?: () => number; pause?: (ms: number) => Promise<void> };
 const noFrame = (): PhoneCapture => ({ jpeg: null, width: 0, height: 0, elements: [] });
 const FRAME_MS = 1500;
+/* A phone adb lists as offline is asked to reconnect, and looked at again while it comes back, a few seconds at most; the same
+   phone is not kicked again for half a minute, as a person who is plugging a cable would be kicked over and over. */
+const RECONNECT_WAIT_MS = 2_000;
+const RECONNECT_POLL_MS = 500;
+const RECONNECT_EVERY_MS = 30_000;
 /* The server waits 20 seconds. Leave two seconds for delivery and reserve part of our budget for readback. */
 const TEXT_REPLY_MS = 18_000;
 const TEXT_READBACK_MS = 6_000;
@@ -18,6 +24,7 @@ const TEXT_PICTURE_MS = 1_500;
 type TextOperation = Extract<PhoneOperation, { kind: 'text' }>;
 type ActionResult = Pick<PhoneReply, 'capture' | 'typing'>;
 class PhoneDeviceChanged extends Error {}
+const sleep = (ms: number): Promise<void> => new Promise(resolve => { setTimeout(resolve, ms); });
 
 function typingIssue(typed: PhoneTyped, length: number, check: PhoneTypingCheck | undefined): PhoneTypingIssue | undefined {
   const found = check ? { check } : {};
@@ -48,6 +55,8 @@ export class PhoneExecutor {
   readonly #scales = new Map<string, number>();
   readonly #seen = new Map<string, { at: number; done: Promise<PhoneReply> }>();
   readonly #checks = new Map<string, Promise<PhoneReply>>();
+  /* When each offline phone was last asked to reconnect. */
+  readonly #kicked = new Map<string, number>();
   #readiness = new AbortController();
 
   constructor(private readonly deps: PhoneExecutorDeps) {}
@@ -103,10 +112,7 @@ export class PhoneExecutor {
       }));
       return reply('ok', { devices: verified });
     }
-    if (m.type === 'phone.list') {
-      const listed = await this.deps.adb.devices(new AbortController().signal);
-      return reply('ok', { devices: listed.filter(device => m.serials.includes(device.serial)) });
-    }
+    if (m.type === 'phone.list') return this.list(m.serials, reply);
     if (m.type === 'phone.baseline') {
       const { serial, hardwareKey } = m.binding;
       if (this.#sessions.holds(serial, hardwareKey) || this.#checks.has(hardwareKey)) return reply('busy');
@@ -158,6 +164,47 @@ export class PhoneExecutor {
       // The device check before typing can fail before any text was sent.
       return reply('failed', this.textNotStarted());
     }
+  }
+
+  /* What adb lists of the phones asked for. An adb server of the computer that did not answer is said so, and no phone is named
+     then. An offline phone is asked to reconnect and looked at again, so that it is back by itself when it can be; one that
+     waits for its owner, or that adb does not list, is left as it is. */
+  private async list(serials: string[], reply: (status: PhoneReply['status'], extra?: Partial<PhoneReply>) => PhoneReply): Promise<PhoneReply> {
+    try {
+      return reply('ok', { devices: await this.listed(serials) });
+    } catch (error) {
+      if (error instanceof Error && error.message === ADB_SERVER_DOWN) return reply('ok', { devices: [], adbServer: 'down' });
+      throw error;
+    }
+  }
+
+  private async listed(serials: string[]): Promise<PhoneDevice[]> {
+    const { adb } = this.deps, signal = new AbortController().signal;
+    const asked = async () => (await adb.devices(signal)).filter(device => serials.includes(device.serial));
+    const found = await asked();
+    const stuck = found.filter(device => device.status === 'offline' && this.mayKick(device.serial)).map(device => device.serial);
+    if (!stuck.length) return found;
+    await Promise.all(stuck.map(serial => adb.reconnect(serial, signal).catch(() => undefined)));
+    return this.untilBack(stuck, found, asked);
+  }
+
+  /* Looks again every half second, for a few seconds at most, while a phone that was asked to reconnect still shows offline. */
+  private async untilBack(stuck: string[], first: PhoneDevice[], asked: () => Promise<PhoneDevice[]>): Promise<PhoneDevice[]> {
+    const pause = this.deps.pause ?? sleep;
+    let found = first;
+    for (let waited = 0; waited < RECONNECT_WAIT_MS && found.some(device => stuck.includes(device.serial) && device.status === 'offline'); waited += RECONNECT_POLL_MS) {
+      await pause(RECONNECT_POLL_MS);
+      found = await asked();
+    }
+    return found;
+  }
+
+  private mayKick(serial: string): boolean {
+    const now = (this.deps.now ?? Date.now)();
+    const last = this.#kicked.get(serial);
+    if (last !== undefined && now - last < RECONNECT_EVERY_MS) return false;
+    this.#kicked.set(serial, now);
+    return true;
   }
 
   private textNotStarted(): ActionResult {

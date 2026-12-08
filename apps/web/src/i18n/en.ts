@@ -31,7 +31,15 @@ export const en = {
     nameProblem: 'Give the phone a name.', computerProblem: 'Choose an online computer.', addressProblem: 'Enter the address and port shown on the phone.', codeProblem: 'Enter the six digits and the pairing address shown on the phone.',
     loading: 'Loading phones…', working: 'Connecting…', saving: 'Adding phone…', retry: 'Try again', empty: 'No phones yet.', emptyHint: 'Add a phone from a computer connected to your company.', noComputers: 'Connect a computer to the company first.', noDevices: 'No approved phone was found. Unlock the phone, check the connection and approve this computer, then try again.',
     device: (model: string | null, serial: string) => `${model ?? 'Android'} (${serial})`, owner: (name: string) => `Owner: ${name}`, waiting: (n: number) => `Waiting: ${n}`,
-    notConnected: { state: 'Phone not connected', hint: 'Plug the phone into this computer by USB, or turn on Wireless debugging on it and add it again with its address.' },
+    /* problems: the reasons its computer can name, apart from the phone simply not being in its list, which the plain hint covers. */
+    notConnected: {
+      state: 'Phone not connected', hint: 'Plug the phone into this computer by USB, or turn on Wireless debugging on it and add it again with its address.',
+      problems: {
+        adb_down: { state: 'Computer does not answer', hint: 'The program that links this computer to its phones does not answer right now. The company looks for it again by itself, and the phone comes back once it answers. If it stays away, Operations is told.' },
+        unauthorized: { state: 'Allow debugging on the phone', hint: 'The phone is waiting for you. Unlock it and tap Allow on the question about USB debugging. It comes back by itself after that.' },
+        offline: { state: 'Phone does not answer', hint: 'The computer sees the phone, but it does not answer, and trying again did not help. Unplug the cable, plug it in again and unlock the phone. It comes back by itself.' },
+      },
+    },
     /* Why Watch screen is off: the computer does not see the phone, or the computer itself is offline. */
     noScreen: { not_connected: 'The screen can be watched once the computer sees the phone.', computer_offline: 'The screen can be watched once the computer is online.' },
     devices: { device: 'Ready', unauthorized: 'Approve on the phone', offline: 'Not connected', unverified: 'Could not verify this phone' },
@@ -3408,6 +3416,9 @@ export const en = {
     phone_not_allowed: 'You do not have access to this phone or recording.',
     phone_unavailable: 'The phone does not answer. Check its connection and the approval on its screen.',
     phone_not_connected: 'The computer does not see this phone. Plug it in by USB, or turn on Wireless debugging on it and add it again with its address.',
+    phone_adb_down: 'The computer cannot reach its phones right now. It looks again by itself, so try again in a moment.',
+    phone_unauthorized: 'This phone is waiting for you to allow debugging. Unlock it and tap Allow on its screen.',
+    phone_adb_offline: 'The computer sees this phone, but it does not answer. Plug the cable in again and unlock the phone.',
     phone_busy: 'This phone is already registered and busy. End its session before changing its connection.',
     phone_session_gone: 'This phone session has ended or the owner took the phone back.',
     maintenance: 'Hornhoof is installing an update and takes no changes until it ends. Try again in a few minutes.',
