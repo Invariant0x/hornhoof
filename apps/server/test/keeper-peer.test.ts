@@ -25,6 +25,7 @@ import { REPLICA_FILE } from '../src/modules/keeper/become.js';
 import { CERT_FILE, type HeldCertificate } from '../src/modules/keeper/certificate.js';
 import { Hander, readHanding } from '../src/modules/keeper/handing.js';
 import { Keeper, type HandingParts, type KeeperOptions } from '../src/modules/keeper/keeper.js';
+import { LEASE_MS } from '../src/modules/keeper/lease.js';
 import { machineKey, type MachineKey } from '../src/modules/keeper/machine-keys.js';
 import { CRL_FILE } from '../src/modules/keeper/peer-link.js';
 import { BEHIND_MS, SWITCH_MS } from '../src/modules/keeper/switch-step.js';
@@ -581,6 +582,45 @@ describe('the peer link in the keeper', () => {
     expect(await own()).toEqual(['192.168.1.5']);
   });
 
+  it('reports peer HTTP/2 limit episodes from the leading keeper to Operations once per episode', async () => {
+    const c = await company(false);
+    const { agents: agentsTable, departments: departmentsTable, jobs: jobsTable, subscriptions: subscriptionsTable } = await import('../src/db/schema.js');
+    const [sub] = await c.db.select().from(subscriptionsTable);
+    await c.db.update(subscriptionsTable).set({ status: 'ready' }).where(eq(subscriptionsTable.id, sub!.id));
+    const [ops] = await c.db.insert(departmentsTable).values({ companyId: c.companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+    const [fixer] = await c.db
+      .insert(agentsTable)
+      .values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: sub!.id })
+      .returning();
+
+    const { keeper } = await keeperBeside(c, await listening(c.app), folder(), { reportEveryMs: 3_600_000 });
+    const { peer } = await keeper.peerPorts();
+    const w = await worker(c);
+
+    /* Open 17 sessions from the same worker machine: the 17th hits the per-machine session limit (429). */
+    const opened = Array.from({ length: 17 }, () => sessionOf(peer, w));
+    const statuses = await Promise.all(
+      opened.map(
+        s =>
+          new Promise<number | null>(resolve => {
+            const st = s.request({ ':method': 'GET', ':path': '/peer/hello' });
+            st.on('error', ignore);
+            st.once('response', h => resolve(Number(h[':status'])));
+            st.once('close', () => resolve(null));
+            st.end();
+          }),
+      ),
+    );
+    expect(statuses.filter(code => code === 200)).toHaveLength(16);
+    expect(statuses.filter(code => code === 429)).toHaveLength(1);
+
+    await keeper['identity']!['report']();
+    await keeper['identity']!['report']();
+    const turns = await c.db.select().from(jobsTable).where(eq(jobsTable.agentId, fixer!.id));
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.prompt).toContain(`on machine ${w.id}.`);
+  });
+
   it('opens a door to a copy its app names', async () => {
     const c = await company(false);
     const target = await listening(c.app);
@@ -715,7 +755,7 @@ describe('the peer link in the keeper', () => {
   const OWN_CLIENT = linkClientId('acme', MACHINE_ID);
   type Name = { state: 'held' | 'empty'; client: string | null; generation: number };
   /* What a keeper whose lease takes proofs goes by, as the test sets it. */
-  function proving(now: () => { wall: number; mono: number }, said: { needed: boolean; link: 'self' | 'other' | 'silent'; name: Name }) {
+  function proving(now: () => { wall: number; mono: number }, said: { needed: boolean; link: 'self' | 'other' | 'silent' | 'stalls'; name: Name }) {
     const did: string[] = [];
     const probes: string[] = [];
     const proofs: NonNullable<KeeperOptions['proofs']> = {
@@ -723,6 +763,8 @@ describe('the peer link in the keeper', () => {
       others: async () => [],
       probe: async nonce => {
         probes.push(nonce);
+        /* A tunnel that stalls: no answer at all, until the probe gives the question up. */
+        if (said.link === 'stalls') return new Promise<never>(() => {});
         return said.link === 'silent' ? null : { machine: said.link === 'self' ? MACHINE_ID : 'b0'.repeat(16), nonce };
       },
       ownTerm: async () => null,
@@ -772,8 +814,10 @@ describe('the peer link in the keeper', () => {
     const before = renewals();
     await stepUntil(() => renewals() > before + 2);
     expect(keeper.mode()).toBe('lead');
-    /* Nobody answers at the link: nothing new is renewed. */
+    /* Nobody answers at the link, and the relay says the name is free: nothing new is renewed. (Its word that this
+       machine's client still holds the name would renew it, #2449.) */
     said.link = 'silent';
+    said.name = { state: 'empty', client: OWN_CLIENT, generation: 7 };
     await step(1_200);
     const stopped = renewals();
     await step(2_000);
@@ -790,6 +834,55 @@ describe('the peer link in the keeper', () => {
     said.name = { state: 'held', client: linkClientId('acme', 'b0'.repeat(16)), generation: 8 };
     await stepUntil(() => p.did.includes('follow'));
     expect([lease.calls.filter(call => call.method === 'take').length, keeper.linkWanted()]).toEqual([taken, false]);
+  });
+
+  it.for(['silent', 'stalls'] as const)("leads on under the same term, with its sessions, while the link is %s and the relay says this machine's client holds the name, with no copy named (#2449)", async (cut, { signal }) => {
+    const c = await company();
+    const clock = { wall: Date.now(), mono: 0 };
+    const now = () => ({ ...clock });
+    const said = { needed: false, link: 'self' as 'self' | 'other' | 'silent' | 'stalls', name: { state: 'held', client: OWN_CLIENT, generation: 7 } as Name };
+    const p = proving(now, said);
+    const probe = p.proofs.probe;
+    p.proofs.probe = async (nonce, link) => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      return probe(nonce, link);
+    };
+    const lease = fakeLease();
+    const ports = { front: 0, linkHttp: 0, linkTls: 0, peer: 0, peerApp: 0 };
+    const { keeper, lines } = await keeperBeside(c, await listening(c.app), folder(), { lease, now, proofs: p.proofs, ports });
+    await waitForState(() => Boolean(keeper['ownLink']()));
+    const step = async (ms = 20) => {
+      clock.wall += ms;
+      clock.mono += ms;
+      vi.setSystemTime(clock.wall);
+      await keeper['readNeeded']();
+      if (said.needed) {
+        /* A tick whose question at the link stalls is not waited for, as the keeper's own ticker does not wait for it:
+           the probe gives it up only once its time, which this test's time does not reach, is up. */
+        const ticking = keeper['holder'].standing() ? keeper['leaseProofs']!.tick() : keeper['reentry']!.tick();
+        await (said.link === 'stalls' ? new Promise<void>(resolve => setImmediate(resolve)) : ticking);
+      }
+      await keeper['holder'].tick();
+      keeper['giveWord']();
+    };
+    const stepUntil = (check: () => boolean) => waitForState(async () => { signal.throwIfAborted(); await step(); return check(); });
+    const renewals = () => lease.calls.filter(call => call.method === 'renew').length;
+    const fences = () => lease.calls.filter(call => call.method === 'fence').length;
+    await stepUntil(() => keeper.mode() === 'lead' && renewals() > 3);
+    said.needed = true;
+    await stepUntil(() => p.probes.length > 3);
+    const term = keeper.term();
+    /* The link's tunnel is cut, or stalls, while the relay keeps the session it held and says so: the lease goes on,
+       under the same term, and its sessions with it, for longer than a lease would last on the link alone. */
+    said.link = cut;
+    const before = renewals();
+    for (let ms = 0; ms < 3 * LEASE_MS; ms += 1_000) await step(1_000);
+    expect([keeper.mode(), keeper.term(), fences(), renewals() > before + 3]).toEqual(['lead', term, 0, true]);
+    expect(lines.filter(line => line.startsWith('The lease ended') || line.includes('missing proof'))).toEqual([]);
+    /* The relay lets the name go: nothing renews the lease any more, and it ends within a lease, as before. */
+    said.name = { state: 'empty', client: OWN_CLIENT, generation: 7 };
+    for (let ms = 0; ms < LEASE_MS + 2_000; ms += 1_000) await step(1_000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
   });
 
   it("comes back in through the relay's window, on a registration of its own", async () => {

@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DiskPart, DiskReport } from '@hornhoof/protocol';
 import type { Leftovers } from './leftovers.js';
+import { emptyRuns, type RunsOptions } from './runs.js';
 
 /* What a cleaning leaves because it cannot come back, as the disk report names it, without its part. */
 export type Stay = Omit<NonNullable<DiskReport['kept']>[number], 'part'>;
@@ -35,9 +35,10 @@ export function folderBytes(path: string, timeoutMs = DU_TIMEOUT_MS): Promise<nu
 /* The temporary files of checks: the node's folder of runs, where each part, harness and author check works, and the folders
    the test helpers leave in the machine's temporary folder. One part runs on a node at a time and the node empties the folder
    of runs when it starts, so while no check runs all that is in it is left over. While one runs, nothing in it goes. A link in
-   it goes, never what it points to. What the helpers left goes when nothing owns or holds it, run or no run. The folder of runs
-   is emptied even when what the helpers left could not be cleaned, and that failure is told after. */
-export function checkTemp(dir: string, checking: () => boolean, tests?: Leftovers): Cleaner {
+   it goes, never what it points to, and what the user of checks owns in it goes with that user's rights alone (#2420); what
+   stays, and why, the node's log says. What the helpers left goes when nothing owns or holds it, run or no run. The folder of
+   runs is emptied even when what the helpers left could not be cleaned, and that failure is told after. */
+export function checkTemp(dir: string, checking: () => boolean, tests?: Leftovers, options: RunsOptions & { log?: (line: string) => void } = {}): Cleaner {
   const runs = join(dir, 'runs');
   return {
     part: 'checkTemp',
@@ -48,11 +49,8 @@ export function checkTemp(dir: string, checking: () => boolean, tests?: Leftover
       if (tests) try { freed = await tests.clean(); } catch (error) { failed = true; failure = error; }
       if (!checking()) {
         const before = await folderBytes(runs);
-        const names = await readdir(runs).catch(() => [] as string[]);
-        for (const name of names) {
-          if (checking()) break;
-          await rm(join(runs, name), { recursive: true, force: true });
-        }
+        const stays = await emptyRuns(runs, checking, options);
+        if (stays.length) options.log?.(`Of the folder of runs, ${stays.join('; ')}`);
         freed += Math.max(0, before - (await folderBytes(runs)));
       }
       if (failed) throw failure;

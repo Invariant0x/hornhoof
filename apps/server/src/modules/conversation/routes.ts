@@ -19,6 +19,7 @@ import { isOperations } from '../operations/required.js';
 import { ownPictures, pictureRoutes, PICTURES_PER_MESSAGE, withPictures, type MessagePicture } from './pictures.js';
 import { answerBy, answerForAssistant, answerInTelegram, FIRST_TURN, FIRST_TURN_STAFFED, FIRST_TURN_TEMPLATE, turnPrompt, whoIs, type Standing, type WrittenFrom } from './prompt.js';
 import { terminalRights } from '../terminals/access.js';
+import { stateAfterFallback } from '../subscriptions/fallback.js';
 import { agentState } from './state.js';
 import { insertTurn, pump, reconnecting } from './queue.js';
 import { onAgent } from './line.js';
@@ -94,7 +95,7 @@ const NOT_READY = 'This employee cannot answer right now. See the window for wha
    the line waits in line for it instead, and one refused is kept where failures reads it, with its code, the employee and
    the task. */
 async function requireTakes(ctx: Ctx, me: Person, agent: AgentRow, task: Written['task']): Promise<void> {
-  const state = await agentState(ctx, agent.id);
+  const state = await stateAfterFallback(ctx, agent.id);
   if (state.ready) return;
   const details = { undelivered: state.reason ?? 'cannot_run' };
   if (agent.kind === 'orchestrator') throw new ApiError(409, 'conflict', 'The orchestrator cannot answer right now. See the window for what to do.', 'orchestrator_not_ready', details);

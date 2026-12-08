@@ -384,6 +384,34 @@ describe('AppMode', () => {
     expect(holder.agentSql).not.toBe(first);
   });
 
+  /* A start that came up in maintenance may find the database not ready for the roles: the database tool comes back as the
+     machine leads, with no restart, and is not made again once it is there. */
+  it.each(['gives none', 'throws'])('grants again on entering lead when the grant out of off %s', async failure => {
+    const dir = folder();
+    const { mode } = modeIn(dir);
+    const holder: { agentSql?: AgentSql | null; agentSqlPending?: boolean } = {};
+    const access = { run: async () => [], close: async () => undefined } as unknown as AgentSql;
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(access);
+    if (failure === 'throws') open.mockRejectedValueOnce(new Error('the database is not ready'));
+    else open.mockResolvedValueOnce(null);
+    agentSqlFollowsMode({ mode, holder, open });
+    writeKeeperState(dir, stateOf('maintenance'));
+    await mode.check();
+    expect([open.mock.calls.length, holder.agentSql, holder.agentSqlPending]).toEqual([1, null, false]);
+    /* Only lead tries again. */
+    writeKeeperState(dir, stateOf('read'));
+    await mode.check();
+    expect(open).toHaveBeenCalledTimes(1);
+    writeKeeperState(dir, stateOf('lead'));
+    await mode.check();
+    expect([open.mock.calls.length, holder.agentSql, holder.agentSqlPending]).toEqual([2, access, false]);
+    for (const next of ['maintenance', 'lead'] as const) {
+      writeKeeperState(dir, stateOf(next));
+      await mode.check();
+    }
+    expect([open.mock.calls.length, holder.agentSql]).toEqual([2, access]);
+  });
+
   it('lets the next hook run when one throws, and says so in one log line', async () => {
     const dir = folder();
     const { mode, lines } = modeIn(dir);

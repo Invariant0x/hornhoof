@@ -37,10 +37,10 @@ function holdingOf(work: Work, companyId: string): string {
 const longWaitText = (name: string, holding: string, heldAt: number, until: number) =>
   `Hornhoof: ${name} has waited for its update since ${new Date(heldAt).toISOString()}, and takes no new turn meanwhile, so the employees whose turns go there wait too. ` +
   `It waits for ${holding}. ` +
-  `At ${new Date(until).toISOString()} Hornhoof updates it anyway: what still runs on it then stops, and each turn it cut runs once more after the restart, as after any restart.`;
+  `At ${new Date(until).toISOString()} it takes turns again, and Hornhoof updates it at the first moment nothing live runs on it: no live turn is cut.`;
 
 /* Half an hour into a node's wait for its update, the orchestrator of each company whose work holds it hears which node,
-   since when, the turns of its own company that hold it and when the node updates anyway. A plan's node is its company's;
+   since when, the turns of its own company that hold it and when the node takes turns again. A plan's node is its company's;
    the built-in node runs the work of each company that has some on it. */
 export async function tellLongWait(ctx: Ctx, node: NodeIdentity, work: Work, heldAt: number, until: number): Promise<void> {
   const { name, companyId, machine } = await nodeName(ctx, node);

@@ -4,9 +4,9 @@ import { atFront, readState } from './state.js';
 
 /* The server is from before nodes wait for their work, so the installer leaves the node and its turns as they are. */
 const SERVER_TOO_OLD = 3;
-/* A server that restarts comes back within 5 minutes. Away, it is asked again soon and then less often, each time well
-   within the 2 minutes it holds a node for an updater that stopped asking, so the node keeps its place in the wait. */
-const AWAY_MS = 5 * 60_000;
+/* A server that is away, however long, is asked again soon and then less often, each time well within the 2 minutes it
+   holds a node for an updater that stopped asking, so the node keeps its place in the wait. The node and its turns go on
+   meanwhile: only the server says a node is free, as it knows the turns that run on it (#2426). */
 const FIRST_TRY_MS = 1000;
 const LAST_TRY_MS = 30_000;
 const ASK_MS = 30_000;
@@ -51,7 +51,7 @@ async function ask(server: string, key: string): Promise<Asked> {
 
 /* Asks the server to let this node's work end, and returns when it says the node is free: 0, and the installer replaces
    the node. Anything else leaves the node running. The server holds the node while this asks, and lets go of it soon
-   after this stops. */
+   after this stops. A server that is away is waited for, however long, and said once each time it goes away. */
 export async function waitUpdate(dir: string, io: Io, sleep = (ms: number) => new Promise(r => setTimeout(r, ms))): Promise<number> {
   const state = atFront(readState(dir));
   if (!state) {
@@ -59,27 +59,24 @@ export async function waitUpdate(dir: string, io: Io, sleep = (ms: number) => ne
     return 1;
   }
   let said = '';
-  /* How long the server has been away, and the pause before the next try: 1, 2, 4, 8 and 16 seconds, then 30 each time. */
-  let away = 0;
+  /* The pause before the next try while the server is away: 1, 2, 4, 8 and 16 seconds, then 30 each time. */
   let nap = FIRST_TRY_MS;
   for (;;) {
     const asked = await ask(state.server, state.key);
     if (asked.kind === 'too_old') return SERVER_TOO_OLD;
     if (asked.kind === 'answer') {
       if (asked.answer.ready) return 0;
-      away = 0;
       nap = FIRST_TRY_MS;
       said = sayOnce(io, saying(asked.answer.drain), said);
       await sleep(asked.answer.pollAfterMs);
       continue;
     }
-    if (asked.kind === 'refused' || away >= AWAY_MS) {
+    if (asked.kind === 'refused') {
       io.stderr.write(`Could not ask ${state.server} about this node: ${asked.why}\n`);
       return 1;
     }
-    const pause = Math.min(nap, AWAY_MS - away);
-    away += pause;
+    said = sayOnce(io, `${state.server} does not answer now (${asked.why}). This node goes on with its work, and asks again.`, said);
+    await sleep(nap);
     nap = Math.min(nap * 2, LAST_TRY_MS);
-    await sleep(pause);
   }
 }
