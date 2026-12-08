@@ -2,10 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { departmentsHad, requireDepartmentHad, runsDepartment } from '../src/auth/departments.js';
 import type { Person } from '../src/auth/session.js';
 import { agents, companies, departments, divisions, people, personAccess, tasks, turns } from '../src/db/schema.js';
-import { departmentHead } from '../src/modules/tasks/echelons-assign.js';
 import { slotCapacity } from '../src/modules/tasks/slots.js';
 import { loadTask } from '../src/modules/tasks/state.js';
-import { stuckRecipient } from '../src/modules/tasks/stuck-route.js';
+import { headOfTask, placeOf, recipientFor } from '../src/modules/routing/recipients.js';
 import { openTurnOf, topDepartment } from '../src/modules/tasks/turn-department.js';
 import { openTestDb } from './helpers-db.js';
 
@@ -35,8 +34,8 @@ async function howItWorks(db: Db, owner: Person, d: Awaited<ReturnType<typeof de
   return {
     top: own((await topDepartment(db, d.dept.id))?.id),
     turn: own((await openTurnOf(db, d.dept.companyId, d.dept.id))?.id),
-    stuckGoesTo: own((await stuckRecipient(db, d.developer, d.task))?.id),
-    resultsGoTo: own(await departmentHead(db, d.task)),
+    stuckGoesTo: own((await recipientFor({ db }, { kind: 'escalation', from: d.developer, ...placeOf(d.task) }))?.id),
+    resultsGoTo: own(await headOfTask({ db }, d.task)),
     slots: await slotCapacity(db, d.dept.id),
     ownerRunsIt: await runsDepartment(db, owner, d.dept.id),
     ownerHasIt: (await departmentsHad(db, owner)).some(had => had.id === d.dept.id),
