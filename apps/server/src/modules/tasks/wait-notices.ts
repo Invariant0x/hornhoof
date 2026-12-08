@@ -13,7 +13,7 @@ import { notificationMessage } from '../events/notifications.js';
 import { ownNote } from './events.js';
 import { taskSpot, type Task, type Tx } from './state.js';
 import type { WaitNoticeGuard } from './wait-notice-types.js';
-import { quietRecipient, waitOrchestrator } from './wait-recipients.js';
+import { onPlan, recipientFor } from '../routing/recipients.js';
 import { quietDepartment } from './wait-observations.js';
 
 type Writer = Pick<Db, 'insert'>;
@@ -118,9 +118,11 @@ async function deliverNotice(ctx: Ctx, notice: Notice, now: Date): Promise<boole
 }
 
 async function noticeRecipient(ctx: Ctx, notice: Notice): Promise<string | null> {
-  if (notice.guard.quiet) return quietRecipient(ctx, notice.companyId, notice.guard.quiet.departmentId);
-  if (notice.message.notification.source === 'wait_cycle') return waitOrchestrator(ctx, notice.companyId);
-  return notice.agentId;
+  /* Silence nothing explains goes to whoever answers for the department now, and employees waiting on one another to the
+     orchestrator, as each is chosen again when the notice goes out. */
+  const departmentId = notice.guard.quiet?.departmentId ?? null;
+  if (!departmentId && notice.message.notification.source !== 'wait_cycle') return notice.agentId;
+  return (await recipientFor(ctx, { kind: 'task', companyId: notice.companyId, departmentId }, { live: onPlan(ctx) }))?.id ?? null;
 }
 
 /* A goal alert holds while that episode stands at that revision: an answer to its question does not touch it. */

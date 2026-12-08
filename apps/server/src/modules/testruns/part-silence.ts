@@ -4,7 +4,7 @@ import { agents, tasks, testParts, testRuns } from '../../db/schema.js';
 import type { NodeIdentity } from '../nodes/hub.js';
 import { partsOfNode } from '../nodes/check-slots.js';
 import { liveSubscription } from '../conversation/queue.js';
-import { headOf } from '../tasks/failure-recipients.js';
+import { recipientFor } from '../routing/recipients.js';
 import { alreadyAlerted, busyAgentIds, enqueueProgramAlarm, screenReader, when } from '../tasks/silent.js';
 import { saying } from '../../locales/index.js';
 import { WAIT_MS } from './constants.js';
@@ -15,7 +15,7 @@ const sending = new WeakMap<Ctx, Set<string>>();
    reads screens. */
 async function runReader(ctx: Ctx, companyId: string, starter: string | null) {
   const [agent] = starter ? await ctx.db.select().from(agents).where(and(eq(agents.id, starter), eq(agents.companyId, companyId))) : [];
-  const head = agent && await headOf(ctx, agent);
+  const head = agent && await recipientFor(ctx, { kind: 'letter', from: agent });
   if (head && head.kind === 'head' && await liveSubscription(ctx, head.id)) return head;
   return screenReader(ctx, companyId, starter ?? '', await busyAgentIds(ctx));
 }

@@ -1,4 +1,4 @@
-import { headOf } from './failure-recipients.js';
+import { recipientFor } from '../routing/recipients.js';
 import { passing, passingAttempts, RETRY_MINUTES, type Job } from './failure-records.js';
 import type { Failure, FailureKind } from '@hornhoof/protocol';
 import { and, desc, eq, sql } from 'drizzle-orm';
@@ -41,7 +41,7 @@ export async function notifyFailure(ctx: Ctx, job: Job, text: string, caseId: st
   if (!job.agentId) return;
   const [agent] = await ctx.db.select().from(agents).where(eq(agents.id, job.agentId));
   if (!agent) return;
-  const head = tellHead ? await headOf(ctx, agent) : null;
+  const head = tellHead ? await recipientFor(ctx, { kind: 'letter', from: agent }) : null;
   if (head && head.id !== agent.id && !await alreadySent(ctx, `${caseId}:head`)) {
     await sendFailureMessage(ctx, job, head.id, text, `${caseId}:head`);
     await logTurnFact(ctx, job, `${head.name}, the head, was told: ${text}`);
@@ -221,4 +221,3 @@ async function waitsForSignIn(ctx: Ctx, subscriptionId: string): Promise<boolean
 }
 export { agentFailureState, agentFailureStates } from './failure-records.js';
 export type { LastFailure, LastObsolete, FailureState } from './failure-records.js';
-export { headOf } from './failure-recipients.js';

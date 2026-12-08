@@ -5,7 +5,7 @@ import { idOnly } from '../../db/selections.js';
 import { CLOSED, refuse, taskSpot, type Actor, type Request, type Task, type Wake } from './state.js';
 import { move } from './transitions.js';
 import { type Answer } from './engine.js';
-import { stuckRecipient } from './stuck-route.js';
+import { placeOf, recipientFor } from '../routing/recipients.js';
 import { routeOf } from './route-records.js';
 import { endRequest } from './wait-producers.js';
 import { forAnAgent } from '../tracker/responsible-requests.js';
@@ -43,7 +43,7 @@ async function answeringJob(ctx: Ctx, job: ToolJob, found: Found): Promise<void>
   requireRequestRecipient(job, found);
   await requireResolverJob(ctx, job);
   /* A question goes to the head that answers for the task, as long as it does. */
-  const current = found.request.kind === 'stuck' ? await stuckRecipient(ctx.db, found.asker, found.task) : { id: found.task.responsibleAgentId };
+  const current = found.request.kind === 'stuck' ? await recipientFor(ctx, { kind: 'escalation', from: found.asker, ...placeOf(found.task) }) : { id: found.task.responsibleAgentId };
   if (current?.id !== job.agentId) throw refuse(409, 'task_changed', 'The request has another addressee now. Read it again.');
 }
 

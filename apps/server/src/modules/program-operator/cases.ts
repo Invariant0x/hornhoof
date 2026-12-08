@@ -19,6 +19,7 @@ import { unavailableOperatorHold } from './recovery-state.js';
 import { operatorTransaction } from './transactions.js';
 import { operatorNotification } from './notifications.js';
 import { saying, wordsFor } from '../../locales/index.js';
+import { departmentHead, recipientFor } from '../routing/recipients.js';
 
 type Case = typeof programOperatorCases.$inferSelect;
 /* A case of what a node saw of a program, which that node holds too. */
@@ -321,10 +322,10 @@ async function tellPeople(ctx: Ctx, row: Case, name: string): Promise<void> {
 async function escalationRecipient(ctx: Ctx, row: Case, target: Awaited<ReturnType<typeof failedAgent>>) {
   const present = and(eq(agents.companyId, row.companyId), ne(agents.id, row.agentId), isNull(agents.removedAt), isNull(agents.switchedOffAt));
   if (target?.kind === 'orchestrator') return operationsHead(ctx, present);
-  const [head] = row.resolution?.outcome === 'denied' && target?.departmentId ? await ctx.db.select().from(agents).where(and(present, eq(agents.departmentId, target.departmentId), eq(agents.kind, 'head'))) : [];
-  if (head?.subscriptionId) return head;
-  const [orchestrator] = await ctx.db.select().from(agents).where(and(present, eq(agents.kind, 'orchestrator')));
-  return orchestrator;
+  const head = row.resolution?.outcome === 'denied' && target?.departmentId ? await departmentHead(ctx, target.departmentId) : null;
+  if (head && head.id !== row.agentId && head.subscriptionId) return head;
+  const orchestrator = await recipientFor(ctx, { kind: 'task', companyId: row.companyId, departmentId: null }, { except: [row.agentId] });
+  return orchestrator ?? undefined;
 }
 
 async function operationsHead(ctx: Ctx, present: ReturnType<typeof and>) {

@@ -28,7 +28,7 @@ import { Recorded } from './recorded.js';
 import { agentSeesTask as sees, taskLines, type TaskDetail } from './views.js';
 import { checksTask } from './look-checker.js';
 import { taskByRef } from './lookup.js';
-import { editTurn, giveTasks, turnName, turnRows, type Scope } from './turns.js';
+import { editTurn, giveTasks, turnName, turnRows, type Giver, type Scope } from './turns.js';
 import { recordPatchRelease, uncheckedToApprove } from './patch-releases.js';
 import { recordRelease } from './releases.js';
 import type { UncheckedItem } from './unchecked.js';
@@ -153,7 +153,7 @@ const TurnkeyInput = z.strictObject({
 });
 
 const Urgent = z.boolean().optional().describe('Marks this work and its child tasks urgent (child tasks inherit their parent\'s urgency). Urgent work takes no slot and waits for none: it goes past the queue, to the department\'s hotfix lane.');
-const TurnItem = z.object({ department: z.uuid().optional().describe('Its department; a head may leave it out.'), product: z.uuid().optional(), title: Title, brief: Brief, body: Body, workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: Urgent, small: z.boolean().optional().describe('One place, a clear result: a small addition of the same product may join a running slot of the department\'s turn instead of waiting in the queue.'), askedBy: z.uuid().optional().describe('Orchestrator only: the person whose request this work carries out, as company lists people. It is shown as who asked, goes down the whole tree, and puts the work in that person\'s own list. Name it only for a person\'s request; leave it out for work you started yourself.'), ...TrackerFields });
+const TurnItem = z.object({ department: z.uuid().optional().describe('Its department; a head may leave it out.'), division: z.uuid().optional().describe("Instead of a department, a division: its project manager takes the task and hands its parts to the division's departments. A head gives its own division work only as a request."), product: z.uuid().optional(), title: Title, brief: Brief, body: Body, workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: Urgent, small: z.boolean().optional().describe('One place, a clear result: a small addition of the same product may join a running slot of the department\'s turn instead of waiting in the queue.'), askedBy: z.uuid().optional().describe('Orchestrator only: the person whose request this work carries out, as company lists people. It is shown as who asked, goes down the whole tree, and puts the work in that person\'s own list. Name it only for a person\'s request; leave it out for work you started yourself.'), ...TrackerFields });
 const Turn = z.number().int().positive().describe('The turn number, like 2. Each department numbers its own turns.');
 /* The tools an agent gets for tasks, by its kind. Each one checks that the task is the agent's to move. */
 export function registerTaskTools(server: McpServer, ctx: Ctx, job: ToolJob): void {
@@ -222,6 +222,14 @@ class TaskTools {
     const top = await topDepartment(this.db, (await this.me()).departmentId);
     if (!top) throw refuse(403, 'task_not_yours', 'You head no department, so you lay out no turn.');
     return top.id;
+  }
+
+  /* Whose work this agent gives out: a project manager the departments of its division's, anyone else as it lays out turns. */
+  private async giveScope(): Promise<Giver> {
+    if (this.job.agentKind !== 'manager') return this.turnScope();
+    const { divisionId } = await this.me();
+    if (!divisionId) throw refuse(403, 'task_not_yours', 'You run no division, so you give no work.');
+    return { division: divisionId };
   }
 
   private registerManagementTools(): void {
@@ -654,15 +662,18 @@ class TaskTools {
       'add_tasks',
       {
         description:
-          (this.boss ? 'Gives tasks to the heads of their departments, each task naming its department, ' : 'Gives tasks of your own department to you as its head, ') +
+          (this.boss || this.job.agentKind === 'manager'
+            ? `Gives tasks to the heads of their departments${this.boss ? '' : ' of your division'}, each task naming its department, `
+            : 'Gives tasks of your own department to you as its head, ') +
           'who take them on at once, unless every slot of the department\'s turn is busy: then the task waits in the department\'s queue for the next turn, with no one woken, and the answer says which. Work flows, nothing else waits for a turn. No turn holds a task: it joins its department\'s open turn, the next release, as its result is accepted into the turn branch. Follow the shared admission rule in hh-lead-tasks. ' +
           'A member of a turnkey team does a task end to end alone; everybody else\'s goes through the route of its department.',
         inputSchema: { tasks: z.array(TurnItem), improvement: Improvement.optional(), backlog: Backlog.optional() },
       },
       async input =>
         this.run(async () => {
-          const scope = await this.turnScope();
-          await this.urgentFromCeo(input.tasks.map(t => ({ ...t, department: t.department ?? scope ?? '' })));
+          const scope = await this.giveScope();
+          const own = typeof scope === 'string' ? scope : null;
+          await this.urgentFromCeo(input.tasks.filter(t => !t.division).map(t => ({ ...t, department: t.department ?? own ?? '' })));
           const items = await Promise.all(input.tasks.map(async ({ goal, responsible, why, due, pipeline, stage, priority, askedBy, ...item }) => ({ ...item, askedByPersonId: askedBy, ...(await trackerInputOf(this.ctx, this.job.companyId, { goal, responsible, why, due, pipeline, stage, priority })) })));
           const given = await giveTasks(this.ctx, { companyId: this.job.companyId, agentId: this.job.agentId, jobId: this.job.id }, items, input.improvement, input.backlog, scope);
           return { text: given.text, moved: { wakes: given.wakes } };

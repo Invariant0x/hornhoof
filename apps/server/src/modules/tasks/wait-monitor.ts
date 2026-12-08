@@ -3,7 +3,7 @@ import type { Ctx } from '../../app.js';
 import { departments, turns } from '../../db/schema.js';
 import { loggable } from '../../errors.js';
 import { notificationMessage } from '../events/notifications.js';
-import { quietRecipient, waitOrchestrator } from './wait-recipients.js';
+import { onPlan, recipientFor } from '../routing/recipients.js';
 import { checkWaitDependencies } from './wait-dependencies.js';
 import { sweepWaits } from './wait-escalation.js';
 import { deliverWaitNotices, recordWaitNotice } from './wait-notices.js';
@@ -13,7 +13,7 @@ async function recordCycles(ctx: Ctx, now: Date): Promise<void> {
   for (const group of await waitCycles(ctx, now)) {
     const work = group.map(edge => edge.task);
     const companyId = work[0]!.companyId;
-    const recipient = await waitOrchestrator(ctx, companyId);
+    const recipient = (await recipientFor(ctx, { kind: 'task', companyId, departmentId: null }, { live: onPlan(ctx) }))?.id;
     if (!recipient) continue;
     const versions = taskVersions(work);
     const text = `As of ${now.toISOString()}, these employees wait on one another:\n${group.map(edge => `${edge.name} on #${edge.task.number} waits for ${edge.task.externalWait!.on!.name ?? edge.to}: ${edge.task.externalWait!.reason}, until ${edge.task.externalWait!.until}.`).join('\n')}\nCheck the current tasks and decide who takes the first step.`;
@@ -34,7 +34,7 @@ async function recordQuietDepartments(ctx: Ctx, now: Date): Promise<void> {
     for (const department of await ctx.db.select().from(departments).where(and(eq(departments.companyId, turn.companyId), inArray(departments.id, scope))).orderBy(asc(departments.createdAt), asc(departments.id))) {
       const observation = await quietDepartment(ctx, turn.id, department.id, now);
       if (!observation) continue;
-      const recipient = await quietRecipient(ctx, turn.companyId, department.id);
+      const recipient = (await recipientFor(ctx, { kind: 'task', companyId: turn.companyId, departmentId: department.id }, { live: onPlan(ctx) }))?.id;
       const heard = `${recipient}:${observation.silent.map(t => t.id).sort().join()}`;
       if (!recipient || told.has(heard)) continue;
       told.add(heard);
