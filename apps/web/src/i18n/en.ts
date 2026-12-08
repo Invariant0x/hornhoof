@@ -1846,14 +1846,21 @@ export const en = {
   },
   card: {
     title: 'Company structure',
-    create: (n: number) => `Create departments (${n})`,
-    apply: (n: number) => `Apply changes (${n})`,
+    /* One word for every row the card holds: departments, divisions, splits and moves (#2470). */
+    apply: (n: number) => `Apply (${n})`,
     correct: 'Correct in words',
     applied: 'Applied',
     hide: 'Hide',
     remove: 'Remove',
     products: 'Products',
     withPeople: 'Hire the people of each template with its department. One no subscription serves yet waits for it.',
+    /* The same in a card that makes or changes divisions, where a department is one inside a division (#2470). */
+    withPeopleInDivision: 'Hire the people of each template with its department. One no subscription serves yet waits for it.',
+    /* The rows of a division made, a department split into one, and a department or division moved (#2470). */
+    newDivision: 'New division',
+    split: 'Split',
+    parts: 'Parts',
+    moveInto: (what: string, where: string) => `${what} into ${where}`,
   },
   /* The guard that stops a block drawing without end and turns heavy effects off while the page slows down. */
   guard: {
@@ -2253,6 +2260,10 @@ export const en = {
     home_devices: { name: 'Home devices', description: 'Looks after the home network and devices: Wi-Fi, routers, smart home, updates and tuning.' },
     household: { name: 'Household', description: 'Shopping lists and supplies, bills and subscriptions, chores, the family calendar and reminders. Buying or paying waits for a person.' },
   },
+  /* The division templates by key, for a division the orchestrator proposes to make (#2470). */
+  divisionTemplates: {
+    marketing: { name: 'Marketing', description: 'Content, video production and the management of campaigns, with one project manager who hands each campaign from department to department.' },
+  } as Record<string, { name: string; description: string } | undefined>,
   companyTemplates: {
     heading: 'Start from a template',
     hint: 'A template creates its departments and their employees right away. They start working as soon as you connect a subscription. You can change everything later. Pick one, or start empty.',

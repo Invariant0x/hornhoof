@@ -1826,14 +1826,18 @@ export const ru: Messages = {
   },
   card: {
     title: 'Структура компании',
-    create: n => `Создать отделы (${n})`,
-    apply: n => `Применить изменения (${n})`,
+    apply: n => `Применить (${n})`,
     correct: 'Поправить словами',
     applied: 'Применено',
     hide: 'Скрыть',
     remove: 'Убрать',
     products: 'Продукты',
     withPeople: 'Сразу нанять в каждый отдел сотрудников по его шаблону. Кому пока не подходит ни одна подписка, тот ждет ее.',
+    withPeopleInDivision: 'Сразу нанять в каждый департамент сотрудников по его шаблону. Кому пока не подходит ни одна подписка, тот ждет ее.',
+    newDivision: 'Новый отдел',
+    split: 'Разделить',
+    parts: 'Части',
+    moveInto: (what, where) => `${what} в ${where}`,
   },
   /* The guard that stops a block stuck redrawing and turns heavy effects off while the page is slow. */
   guard: {
@@ -2238,6 +2242,9 @@ export const ru: Messages = {
     finance: { name: 'Финансы', description: 'Бюджет, платежи, счета и отчеты.' },
     home_devices: { name: 'Домашние устройства', description: 'Следит за домашней сетью и устройствами: Wi-Fi, роутеры, умный дом, обновления и настройка.' },
     household: { name: 'Домашнее хозяйство', description: 'Списки покупок и запасы, счета и подписки, дела по дому, семейный календарь и напоминания. Покупка или оплата ждет человека.' },
+  },
+  divisionTemplates: {
+    marketing: { name: 'Маркетинг', description: 'Контент, видеопродакшн и управление кампаниями, с одним менеджером проекта, который передает кампанию из департамента в департамент.' },
   },
   companyTemplates: {
     heading: 'Начните с шаблона',

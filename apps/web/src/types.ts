@@ -439,11 +439,18 @@ export type StaffLine = { role: string; name?: string; product?: string | null; 
 /* The default roster of a department and what its card can pick from. */
 export type Roster = { people: StaffLine[]; roles: RoleOption[]; products: { id: string; name: string }[]; subscriptions: Serving[] };
 
-/* An item of the orchestrator's card: a department to create from a template, or a change to one that exists. */
-/* staff: the department comes with the people of its template. */
-export type NewItem = { template: TemplateKey; name?: string; checked: boolean; note: string; products?: string[]; staff?: boolean };
+/* An item of the orchestrator's card: a department to create from a template, a change to one that exists, a division from a
+   division template, a department split into a division of its parts, or a department or division moved (#2470). */
+/* staff: the department comes with the people of its template. division: the division it is made in. */
+export type NewItem = { template: TemplateKey; name?: string; division?: string; checked: boolean; note: string; products?: string[]; staff?: boolean };
 export type ChangeItem = { department: string; checked: boolean; note: string; products?: string[]; remove?: boolean };
-export type StructureItem = NewItem | ChangeItem;
+/* name only when the division template is used a second time. */
+export type DivisionItem = { division: { template: string; name?: string }; checked: boolean; note: string; staff?: boolean };
+/* The department stays one of the parts, renamed by name; into: the other parts, new departments. */
+export type SplitItem = { split: string; name?: string; into: { name: string; template?: TemplateKey; agents: string[] }[]; checked: boolean; note: string; staff?: boolean };
+/* move: a department or a division; into: the division it goes into, or a department it makes a new division with. */
+export type MoveItem = { move: string; into: string; checked: boolean; note: string; staff?: boolean };
+export type StructureItem = NewItem | ChangeItem | DivisionItem | SplitItem | MoveItem;
 
 /* Who a pulse on the map runs between. */
 export type Endpoint = { kind: 'person'; id: string } | { kind: 'orchestrator' } | { kind: 'department'; id: string } | { kind: 'agent'; id: string; departmentId: string };

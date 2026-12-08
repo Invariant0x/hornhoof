@@ -624,7 +624,7 @@ describe('AgentWindow', () => {
   it('closes the hand-made card once its departments are created', async () => {
     open({ 'POST /api/departments/build': [201, { created: ['d1'], removed: [] }] });
     fireEvent.click(await screen.findByRole('button', { name: 'Pick departments by hand' }));
-    fireEvent.click(screen.getByRole('button', { name: /Create departments/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Apply \(/ }));
     await vi.waitFor(() => expect(screen.queryByText('Company structure')).not.toBeInTheDocument());
   });
 

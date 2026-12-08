@@ -177,7 +177,7 @@ const lockOf = (card: ProposalDecision) => (card.canAnswer ? undefined : (card.d
 function ProposalCard({ card, org, onCorrect = nothing, onDone, waitsFor }: { card: ProposalDecision; org: Org | null; onCorrect?: () => void; onDone: () => void; waitsFor?: string }) {
   const t = useT();
   const locked = lockOf(card);
-  if (card.kind === 'structure') return <StructureCard proposal={{ id: card.id, brief: card.brief, items: card.items, ...{ materialRevision: card.materialRevision, materialDigest: card.materialDigest } }} departments={org?.departments ?? []} onCorrect={onCorrect} onDone={onDone} locked={locked} waitsFor={waitsFor} />;
+  if (card.kind === 'structure') return <StructureCard proposal={{ id: card.id, brief: card.brief, items: card.items, ...{ materialRevision: card.materialRevision, materialDigest: card.materialDigest } }} departments={org?.departments ?? []} divisions={org?.divisions} onCorrect={onCorrect} onDone={onDone} locked={locked} waitsFor={waitsFor} />;
   if (!card.department) return null;
   const known = org?.departments.find(d => d.id === card.department!.id);
   const department = { id: card.department.id, name: known ? deptLabel(t, known) : card.department.name };
