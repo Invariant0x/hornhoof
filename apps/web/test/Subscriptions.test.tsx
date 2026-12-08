@@ -213,6 +213,18 @@ describe('Subscriptions', () => {
     expect(fixBlock(rowOf('Antigravity'))?.textContent).toContain('On node-b, Antigravity asks its owner to accept its terms.');
   });
 
+  /* #2161: where no node of the plan is connected, the note names the machine on the line, where the node comes back first. */
+  it('names the machine on the line that waits for the first setup when no node of the plan is connected (#2161)', async () => {
+    const machines = [
+      { ...MACHINE, hostname: 'node-a', status: 'needs_setup' as const, online: false, hostOnline: false },
+      { ...MACHINE, id: 'm2', hostname: 'node-b', status: 'needs_setup' as const, online: false, hostOnline: true },
+    ];
+    lists({ 'GET /api/subscriptions': [200, { subscriptions: [{ ...SUBS[1]!, id: 's-agy', provider: 'antigravity', label: 'Antigravity', status: 'needs_setup', machines }] }] });
+    render(<Subscriptions me={ME} />);
+    await openAll();
+    expect(fixBlock(rowOf('Antigravity'))?.textContent).toContain('Setup can be checked when the subscription reconnects on node-b.');
+  });
+
   it('marks a plan that waits for its first setup in the warning color of one that waits for its login', () => {
     expect(decl('.status.needs_setup', 'color')).toBe(decl('.status.needs_login', 'color'));
     expect(decl('.status.needs_setup', 'border-color')).toBe('currentColor');
