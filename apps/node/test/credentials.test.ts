@@ -210,6 +210,49 @@ describe('a sign-in its program refused', () => {
     server.send({ type: 'cred.put', kind: 'claude_token', version: 1, sealed: await seal(bytes(TOKEN), [me.recipient]) });
     await server.wait(() => server.received.filter(m => m.type === 'status').at(-1)?.loggedIn === true);
   });
+
+  it('recovers automatically on periodic recheck, login.check, or a succeeding live turn after a transient provider auth error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-cred-'));
+    let healthy = false;
+    const transient: ProviderAdapter = {
+      ...adapter,
+      run: async () =>
+        healthy
+          ? { ok: true, sessionId: 's-live', result: 'Done.', output: 'Done.', error: null, limits: null }
+          : { ok: false, sessionId: null, result: '', output: '', limits: null, error: 'agent_failed', failure: { kind: 'auth', text: 'oauth_org_not_allowed', retryable: false } },
+      oneCall: async () =>
+        healthy
+          ? { ok: true, sessionId: null, result: 'OK', output: 'OK', error: null, limits: null }
+          : { ok: false, sessionId: null, result: '', output: 'oauth_org_not_allowed', error: 'not_logged_in', limits: null },
+    };
+    fakeLooks();
+    const { server, me } = await node({ adapter: transient, loginCheckMs: 30 }, dir);
+    server.send({ type: 'cred.put', kind: 'claude_token', version: 1, sealed: await seal(bytes(TOKEN), [me.recipient]) });
+    await server.wait(() => existsSync(join(dir, 'home', 'claude-oauth-token')));
+
+    const job = (jobId: string) => ({ type: 'job.run', jobId, provider: 'claude', secret: null, subscriptionId: 's1', sessionId: null, model: null, timeoutMs: 2_147_483_647 - 30_000, prompt: 'hi', instructions: null, toolToken: null });
+    server.send(job('j-blip-1'));
+    await server.wait(() => server.received.filter(m => m.type === 'status').at(-1)?.loggedIn === false);
+
+    /* While the provider still refuses the token, login.check reports signed out and keeps loggedIn false. */
+    server.send({ type: 'login.check' });
+    await server.wait(() => server.received.some(m => m.type === 'login.step' && m.step === 'failed'));
+    expect(server.received.filter(m => m.type === 'status').at(-1)).toMatchObject({ loggedIn: false });
+
+    /* Provider recovers: periodic background recheck clears refused and marks the node signed in again. */
+    healthy = true;
+    await vi.advanceTimersByTimeAsync(180);
+    await server.wait(() => server.received.filter(m => m.type === 'status').at(-1)?.loggedIn === true);
+
+    /* A second blip also clears immediately when a running turn on the node finishes ok. */
+    healthy = false;
+    server.send(job('j-blip-2'));
+    await server.wait(() => server.received.filter(m => m.type === 'status').at(-1)?.loggedIn === false);
+    healthy = true;
+    server.send(job('j-live-ok'));
+    await server.wait(() => server.received.some(m => m.type === 'job.done' && m.jobId === 'j-live-ok' && m.ok === true));
+    expect(server.received.filter(m => m.type === 'status').at(-1)).toMatchObject({ loggedIn: true });
+  });
 });
 
 describe("sign-in files in the agents' home", () => {

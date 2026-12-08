@@ -12,6 +12,7 @@ import { notConfirmed } from '../../db/confirm.js';
 import { hasCode } from '../../db/errors.js';
 import { idOnly, only } from '../../db/selections.js';
 import { answerBy, wrote } from '../conversation/prompt.js';
+import { stateAfterFallback } from '../subscriptions/fallback.js';
 import { agentState } from '../conversation/state.js';
 import { carrierOf, enqueueTurn, reconnecting } from '../conversation/queue.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
@@ -630,7 +631,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
       const parties = await partiesOf(ctx, job, employee, reachable(ref));
       if ('reason' in parties) return refused(ctx, job, parties, employee, ref);
       const { me, target } = parties;
-      const state = await agentState(ctx, target.id);
+      const state = await stateAfterFallback(ctx, target.id);
       const unable = await cannotTake(ctx, me, target, state);
       if (unable) return refused(ctx, job, unable, employee, ref);
       const back = givingBack(ctx, job.companyId, me.id, target.id);
