@@ -79,6 +79,39 @@ export function socketAnswers(path: string, timeoutMs = 1_000): Promise<boolean>
 type ServerLink = { answers(path: string): Promise<boolean>; pause(ms: number): Promise<void> };
 const SERVER_LINK: ServerLink = { answers: socketAnswers, pause: ms => new Promise(resolve => { setTimeout(resolve, ms); }) };
 
+/* The folders of the node's own adb server, and of its keys, made for the node's user alone. */
+function prepareAdbDirectories(keyDir: string, env: NodeJS.ProcessEnv): void {
+  for (const directory of [keyDir, dirname(env.ADB_SERVER_SOCKET!.slice('localfilesystem:'.length))]) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.()) throw new Error('phone_adb_directory_invalid');
+    chmodSync(directory, 0o700);
+  }
+}
+
+/* The machine's adb server as the calls of one node see it: wanted once its socket is there or the node used it before, and
+   answering when its socket does, after a wait of a moment, once, for a server that is starting again. */
+function machineServer(host: string, usedMark: string, link: ServerLink) {
+  let used = existsSync(usedMark);
+  const listening = async (): Promise<boolean> => {
+    if (!existsSync(host) || !await link.answers(host)) return false;
+    if (!used) writeFileSync(usedMark, '', { mode: 0o600 });
+    used = true;
+    return true;
+  };
+  return {
+    wanted: () => used || existsSync(host),
+    async answers(signal: AbortSignal): Promise<void> {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (await listening()) return;
+        if (signal.aborted) throw new Error('phone_cancelled');
+        if (attempt === 0) await link.pause(SERVER_BACK_MS);
+      }
+      throw new Error(ADB_SERVER_DOWN);
+    },
+  };
+}
+
 /* The adb server itself must not expose an unrestricted TCP port to the node's agent users. On the machine a phone is
    plugged into by cable, its administrator may put a socket to that machine's own adb server into keyDir as host.sock;
    while it answers, the node uses that server, the only one that sees the phone. Once the node has used it, it never takes
@@ -90,27 +123,14 @@ const SERVER_LINK: ServerLink = { answers: socketAnswers, pause: ms => new Promi
    listens on. */
 export function privateAdb(executable: string, keyDir: string, link: ServerLink = SERVER_LINK): AdbRun {
   const env = privateAdbEnvironment(keyDir);
-  for (const directory of [keyDir, dirname(env.ADB_SERVER_SOCKET!.slice('localfilesystem:'.length))]) {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const stat = lstatSync(directory);
-    if (!stat.isDirectory() || stat.uid !== process.getuid?.()) throw new Error('phone_adb_directory_invalid');
-    chmodSync(directory, 0o700);
-  }
-  const host = join(keyDir, 'host.sock'), usedMark = join(keyDir, 'host.used');
+  prepareAdbDirectories(keyDir, env);
+  const host = join(keyDir, 'host.sock');
+  const machine = machineServer(host, join(keyDir, 'host.used'), link);
   const own = adbRunner(executable, env), shared = adbRunner(executable, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
-  let used = existsSync(usedMark);
   return async call => {
-    if (!used && !existsSync(host)) return own(call);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (existsSync(host) && await link.answers(host)) {
-        if (!used) writeFileSync(usedMark, '', { mode: 0o600 });
-        used = true;
-        return shared(call);
-      }
-      if (call.signal.aborted) throw new Error('phone_cancelled');
-      if (attempt === 0) await link.pause(SERVER_BACK_MS);
-    }
-    throw new Error(ADB_SERVER_DOWN);
+    if (!machine.wanted()) return own(call);
+    await machine.answers(call.signal);
+    return shared(call);
   };
 }
 
