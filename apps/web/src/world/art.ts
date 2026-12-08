@@ -705,6 +705,12 @@ function stepFootprints(buildings: WorldArtCatalog['buildings']): Map<string, Fo
   return out;
 }
 
+/* Whether a pack tills plots (a material declares them): only then does the ground draw its ditch water,
+   terrainArt.liquid.surface, so only then is that file downloaded and decoded (#2455). */
+export function packTillsPlots(pack: WorldPackManifest): boolean {
+  return (pack.materials ?? []).some(m => m.plots !== undefined);
+}
+
 /* The files of an art folder the engine draws (#1947: the loading screen downloads these and leaves the rest): the
    catalog's slots with the layers and cloth masks their passports name, and the ground, liquid, street and plant files
    the pack's manifest names. It may name files the folder lacks. */
@@ -731,7 +737,7 @@ export function drawnArtPaths(pack: WorldPackManifest, index: ArtIndex): Readonl
     t?.shoreEdge,
     t?.liquid?.bed,
     t?.liquid?.ripples,
-    t?.liquid?.surface,
+    packTillsPlots(pack) ? t?.liquid?.surface : undefined,
     t?.pathStrip,
     ...(pack.plants ?? []).flatMap(k => (k.art ?? []).flatMap(a => [a.image, a.windMask])),
   ];

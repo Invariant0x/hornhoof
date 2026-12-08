@@ -2,6 +2,7 @@
    and kept as decoded pixels for the chunk baker and the plant layer. A file that fails to load leaves its slot on
    the procedural look; a pack without art loads nothing. Needs a browser (fetch and createImageBitmap). */
 
+import { packTillsPlots } from './art';
 import { worldArtFiles } from './art-files';
 import type { PlantPassport, TerrainArtSpec, WorldPackManifest } from './manifest';
 import { parsePlantPassport } from './plant-passport';
@@ -56,7 +57,7 @@ function canvasOf(width: number, height: number): HTMLCanvasElement {
 }
 
 /* One painted file's bytes: through the pack's art files (kept in the browser by content hash), else the network. */
-type ReadFile = (path: string) => Promise<Blob | null>;
+export type ReadFile = (path: string) => Promise<Blob | null>;
 
 function fileReader(pack: WorldPackManifest, base: string): ReadFile {
   const files = worldArtFiles(pack);
@@ -92,11 +93,6 @@ function pixelsOf(canvas: HTMLCanvasElement): ArtPixels | null {
   return { data: img.data, width: canvas.width, height: canvas.height };
 }
 
-async function loadPixels(read: ReadFile, path: string): Promise<ArtPixels | null> {
-  const canvas = await loadCanvas(read, path);
-  return canvas ? pixelsOf(canvas) : null;
-}
-
 async function loadJson(read: ReadFile, path: string): Promise<unknown> {
   try {
     const blob = await read(path);
@@ -112,15 +108,42 @@ function squareTexture(p: ArtPixels | null): ArtPixels | null {
   return p;
 }
 
-async function loadPlant(read: ReadFile, image: string, windMask: string | undefined, passport: string | undefined): Promise<PlantArtImage | null> {
-  const [canvas, mask, json] = await Promise.all([
-    loadCanvas(read, image),
-    windMask ? loadPixels(read, windMask) : Promise.resolve(null),
-    passport ? loadJson(read, passport) : Promise.resolve(null),
+/* Each file read and decoded once, however many slots name it (#2455: the first painted pack read 17 files twice, #2079). */
+function onceByPath<T>(load: (path: string) => Promise<T>): (path: string) => Promise<T> {
+  const jobs = new Map<string, Promise<T>>();
+  return path => {
+    let job = jobs.get(path);
+    if (!job) {
+      job = load(path);
+      jobs.set(path, job);
+    }
+    return job;
+  };
+}
+
+type Loaders = Readonly<{
+  canvas: (path: string) => Promise<HTMLCanvasElement | null>;
+  pixels: (path: string) => Promise<ArtPixels | null>;
+  json: (path: string) => Promise<unknown>;
+}>;
+
+function loadersOnce(read: ReadFile): Loaders {
+  const canvas = onceByPath(path => loadCanvas(read, path));
+  const pixels = onceByPath(async path => {
+    const c = await canvas(path);
+    return c ? pixelsOf(c) : null;
+  });
+  return { canvas, pixels, json: onceByPath(path => loadJson(read, path)) };
+}
+
+async function loadPlant(load: Loaders, image: string, windMask: string | undefined, passport: string | undefined): Promise<PlantArtImage | null> {
+  const [canvas, pixels, mask, json] = await Promise.all([
+    load.canvas(image),
+    load.pixels(image),
+    windMask ? load.pixels(windMask) : Promise.resolve(null),
+    passport ? load.json(passport) : Promise.resolve(null),
   ]);
-  if (!canvas) return null;
-  const pixels = pixelsOf(canvas);
-  if (!pixels) return null;
+  if (!canvas || !pixels) return null;
   const pass = parsePlantPassport(json) ?? {
     rootPoint: [canvas.width / 2, canvas.height - 1] as const,
     crownCenter: [canvas.width / 2, canvas.height / 2] as const,
@@ -163,26 +186,35 @@ export async function loadRoadStrips(
 
 async function loadAll(pack: WorldPackManifest): Promise<LoadedTerrainArt | null> {
   const base = pack.art?.baseUrl;
+  if (!base || typeof fetch !== 'function' || typeof createImageBitmap !== 'function') return null;
+  return decodeTerrainArt(pack, fileReader(pack, base));
+}
+
+/* Decodes the painted files the pack names, each once, from `read`, and keeps the result as the pack's art; null when
+   the pack names none or none of them loads. The ditch water (liquid.surface) is drawn only in tilled plots, so only a
+   pack that tills plots loads it. */
+export async function decodeTerrainArt(pack: WorldPackManifest, read: ReadFile): Promise<LoadedTerrainArt | null> {
   const spec = pack.terrainArt;
   const plantKinds = (pack.plants ?? []).filter(k => (k.art?.length ?? 0) > 0);
-  if (!base || (!spec && plantKinds.length === 0) || typeof fetch !== 'function' || typeof createImageBitmap !== 'function') return null;
+  if (!spec && plantKinds.length === 0) return null;
 
-  const read = fileReader(pack, base);
-  const groundJobs = Object.entries(spec?.ground ?? {}).map(async ([id, file]) => [id, squareTexture(await loadPixels(read, file))] as const);
-  const edgeJobs = Object.entries(spec?.edges ?? {}).map(async ([pair, file]) => [pair, await loadPixels(read, file)] as const);
-  const plantJobs = plantKinds.map(async k => [k.id, (await Promise.all(k.art!.map(a => loadPlant(read, a.image, a.windMask, a.passport)))).filter((x): x is PlantArtImage => x !== null)] as const);
+  const load = loadersOnce(read);
+  const pixelsOrNull = (path: string | undefined) => (path ? load.pixels(path) : Promise.resolve(null));
+  const groundJobs = Object.entries(spec?.ground ?? {}).map(async ([id, file]) => [id, squareTexture(await load.pixels(file))] as const);
+  const edgeJobs = Object.entries(spec?.edges ?? {}).map(async ([pair, file]) => [pair, await load.pixels(file)] as const);
+  const plantJobs = plantKinds.map(async k => [k.id, (await Promise.all(k.art!.map(a => loadPlant(load, a.image, a.windMask, a.passport)))).filter((x): x is PlantArtImage => x !== null)] as const);
   const liq = spec?.liquid;
   const [ground, edges, plants, defaultEdge, shoreEdge, bed, ripples, surface, pathStrip, roadStrips] = await Promise.all([
     Promise.all(groundJobs),
     Promise.all(edgeJobs),
     Promise.all(plantJobs),
-    spec?.defaultEdge ? loadPixels(read, spec.defaultEdge) : Promise.resolve(null),
-    spec?.shoreEdge ? loadPixels(read, spec.shoreEdge) : Promise.resolve(null),
-    liq ? loadPixels(read, liq.bed) : Promise.resolve(null),
-    liq ? loadPixels(read, liq.ripples) : Promise.resolve(null),
-    liq?.surface ? loadPixels(read, liq.surface) : Promise.resolve(null),
-    spec?.pathStrip ? loadPixels(read, spec.pathStrip) : Promise.resolve(null),
-    loadRoadStrips(spec, path => loadPixels(read, path)),
+    pixelsOrNull(spec?.defaultEdge),
+    pixelsOrNull(spec?.shoreEdge),
+    pixelsOrNull(liq?.bed),
+    pixelsOrNull(liq?.ripples),
+    pixelsOrNull(packTillsPlots(pack) ? liq?.surface : undefined),
+    pixelsOrNull(spec?.pathStrip),
+    loadRoadStrips(spec, load.pixels),
   ]);
 
   const groundMap = new Map<string, ArtPixels>();
