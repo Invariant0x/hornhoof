@@ -8,7 +8,7 @@ import { holdsWork, agentOnNode, liveSubscription, nodeOfAgent, conversationOf, 
 import { onAgent, onSubscription } from './line.js';
 import { holdsTurnForRoom, lockTurnLimit, machineCap, type MachineCap } from './subscription-room.js';
 import { TURN_TIMEOUT_MS, INBOX_PROMPT, GONE_ALONG } from './constants.js';
-import { hideCredentialsIn } from '@hornhoof/protocol/redaction';
+import { hideCredentials, hideCredentialsIn } from '@hornhoof/protocol/redaction';
 import { idOnly, only } from '../../db/selections.js';
 import { combineReport, reportDelay } from './report-notices.js';
 import { isProgramOwnPrompt, UNHEARD_MS } from '@hornhoof/protocol';
@@ -18,7 +18,7 @@ import type { Ctx } from '../../app.js';
 import { forgetPrivateTurn } from '../tools/private-turns.js';
 import { loggable } from '../../errors.js';
 import { hashToken, newToken } from '../../crypto/tokens.js';
-import { agentEvents, agents, jobs, tasks } from '../../db/schema.js';
+import { agentEvents, agentInbox, agents, jobs, tasks } from '../../db/schema.js';
 import type { TurnRefusal } from '../terminals/relay.js';
 import { actingCeo, alsoKept, deliverLockedInput, inputKept, turnStarted, typedWentIn, withInputLock } from './decision-context.js';
 import { builtinOf, nodeIdentity, ownBuiltin, ownMachine, sameNode, type NodeIdentity } from '../nodes/hub.js';
@@ -156,12 +156,45 @@ const programStart = and(eq(jobs.prompt, ''), isNull(jobs.taskId), isNull(jobs.c
 /* Whether the person is the CEO or the CEO delegate now, whose words count as the CEO's. */
 const actsForCeo = async (ctx: Ctx, personId: string | null | undefined): Promise<boolean> => Boolean(personId && (await actingCeo(ctx.db, personId)));
 
+async function hasAgentLetter(ctx: Ctx, t: Turn, jobId: string): Promise<boolean> {
+  if (t.message?.from !== 'agent' || !t.message.by) return false;
+  const [found] = await ctx.db.select(idOnly(agentInbox)).from(agentInbox).where(and(
+    eq(agentInbox.agentId, t.agentId), eq(agentInbox.jobId, jobId), eq(agentInbox.senderAgentId, t.message.by), eq(agentInbox.text, hideCredentials(t.message.text)),
+  )).limit(1);
+  return Boolean(found);
+}
+
 /* Keeps what no person wrote in the employee's inbox, with the turn it went into or waits for, and tells its screens. */
 export async function keepLetter(ctx: Ctx, t: Turn, jobId: string, status: InboxStatus): Promise<string | null> {
   if (!isMail(t)) return null;
   const id = await keepMail(ctx.db, t, jobId, status);
   await inboxChanged(ctx, t.agentId);
   return id;
+}
+
+/* Finishes keeping the inbox copy of a turn whose message event already committed before an unconfirmed response. Only a
+   retry looks for a copy kept before: the same words from another turn of the sender are a letter of their own. */
+export async function ensureTurnLetter(ctx: Ctx, t: Turn, jobId: string): Promise<void> {
+  if (isMail(t) && !(await hasAgentLetter(ctx, t, jobId))) await keepLetter(ctx, t, jobId, (await runsNow(ctx, jobId)) ? 'read' : 'unread');
+}
+
+/* Words of an employee's message that went into a running turn whose record the database then did not keep: by the
+   message's receipt, the turn they went into. A retry keeps the record there and does not say them again (#2427). */
+const saidLiveByCtx = new WeakMap<object, Map<string, string>>();
+
+function saidLive(ctx: Ctx): Map<string, string> {
+  const known = saidLiveByCtx.get(ctx);
+  if (known) return known;
+  const fresh = new Map<string, string>();
+  saidLiveByCtx.set(ctx, fresh);
+  return fresh;
+}
+
+export const liveSaidTo = (ctx: Ctx, receipt: string): string | null => saidLive(ctx).get(receipt) ?? null;
+
+export function rememberLiveSaid(ctx: Ctx, receipt: string, jobId: string | null): void {
+  if (jobId) saidLive(ctx).set(receipt, jobId);
+  else saidLive(ctx).delete(receipt);
 }
 
 /* The turns a switched-off employee still takes: no task's and not the one for its inbox. */
@@ -195,8 +228,8 @@ async function inboxTurn(ctx: Ctx, t: Pick<Turn, 'companyId' | 'agentId'>): Prom
    into no running turn. */
 async function intoInbox(ctx: Ctx, t: Turn & { message: TurnMessage }): Promise<string> {
   const wake = await inboxTurn(ctx, t);
-  await keepLetter(ctx, t, wake, 'unread');
   await showMessage(ctx, t, wake, async () => undefined);
+  await keepLetter(ctx, t, wake, 'unread');
   return wake;
 }
 
@@ -209,6 +242,21 @@ async function inboxTurnDue(ctx: Ctx, agent: { id: string; companyId: string; sw
   if (open) return false;
   await inboxTurn(ctx, { companyId: agent.companyId, agentId: agent.id });
   return true;
+}
+
+async function dropUnkeptTurn(ctx: Ctx, jobId: string): Promise<void> {
+  await ctx.db.delete(jobs).where(and(
+    eq(jobs.id, jobId), eq(jobs.status, 'queued'), sql`not exists (select 1 from agent_events e where e.job_id = ${jobs.id})`,
+  )).catch(() => undefined);
+}
+
+async function keepFreshMessage(ctx: Ctx, t: Turn, jobId: string): Promise<void> {
+  try {
+    await showMessage(ctx, t, jobId, tx => inputKept(tx, jobId));
+  } catch (err) {
+    await dropUnkeptTurn(ctx, jobId);
+    throw err;
+  }
 }
 
 async function insertFreshTurn(ctx: Ctx, t: Turn): Promise<string> {
@@ -233,7 +281,7 @@ async function insertFreshTurn(ctx: Ctx, t: Turn): Promise<string> {
       decisionInputPending: !!t.repeated || shownOf(t) !== null,
     })
     .returning({ id: jobs.id });
-  await showMessage(ctx, t, job!.id, tx => inputKept(tx, job!.id));
+  await keepFreshMessage(ctx, t, job!.id);
   return job!.id;
 }
 
@@ -285,18 +333,39 @@ export async function insertOrDeliverTurn(ctx: Ctx, t: Turn): Promise<string> {
     if (isMail(t)) await keepLetter(ctx, t, combined, (await runsNow(ctx, combined)) ? 'read' : 'unread');
     return combined;
   }
-  const message = t.repeated ? undefined : t.message;
-  const into = message
-    ? await deliverLockedInput(ctx, t.agentId, t.prompt, { source: { personId: message.personId, data: message } }, async (jobId, kept) => {
-        if (await actsForCeo(ctx, message.personId)) await ctx.db.update(jobs).set({ answersCeo: true }).where(eq(jobs.id, jobId));
-        await showMessage(ctx, t, jobId, kept, true);
-      })
-    : null;
+  const into = await sayOnce(ctx, t);
   if (into) {
     await keepLetter(ctx, t, into, 'read');
     return into;
   }
   return insertTurn(ctx, t);
+}
+
+/* Says a turn's words to the running turn, once: words an employee's message said before, whose record the database did not
+   keep, are kept now in the turn they went into, with nothing said again. */
+async function sayOnce(ctx: Ctx, t: Turn): Promise<string | null> {
+  const message = t.repeated ? undefined : t.message;
+  if (!message) return null;
+  const receipt = agentReceipt(message);
+  const before = receipt && liveSaidTo(ctx, receipt);
+  if (receipt && before) return keepSaid(ctx, t, before, receipt);
+  return deliverLockedInput(ctx, t.agentId, t.prompt, { source: { personId: message.personId, data: message } }, (jobId, kept) => keepLive(ctx, t, jobId, kept, receipt));
+}
+
+const agentReceipt = (message: NonNullable<Turn['message']>): string | null => (message.from === 'agent' ? (message.chatReceipt ?? null) : null);
+
+/* The record of words said to a running turn; until it is kept, the turn they went into is remembered by their receipt. */
+async function keepLive(ctx: Ctx, t: Turn, jobId: string, kept: WithEvent, receipt: string | null): Promise<void> {
+  if (receipt) rememberLiveSaid(ctx, receipt, jobId);
+  if (await actsForCeo(ctx, t.message?.personId)) await ctx.db.update(jobs).set({ answersCeo: true }).where(eq(jobs.id, jobId));
+  await showMessage(ctx, t, jobId, kept, true);
+  if (receipt) rememberLiveSaid(ctx, receipt, null);
+}
+
+async function keepSaid(ctx: Ctx, t: Turn, jobId: string, receipt: string): Promise<string> {
+  await showMessage(ctx, t, jobId, tx => inputKept(tx, jobId), true);
+  rememberLiveSaid(ctx, receipt, null);
+  return jobId;
 }
 
 async function queuedOperatorWords(ctx: Ctx, agentId: string, jobId: string, text: string) {

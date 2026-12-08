@@ -1,4 +1,5 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants as bufferLimits } from 'node:buffer';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,11 @@ import { readAccount } from '../src/account.js';
 import { claudeAdapter } from '../src/providers/claude.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 import { testPort } from '../../../test-support/ports.mjs';
+
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, readdirSync: vi.fn(fs.readdirSync), opendirSync: vi.fn(fs.opendirSync) };
+});
 
 const TOKEN = 'sk-ant-oat01-' + 'a'.repeat(40);
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -405,6 +411,100 @@ describe('a sign-in its program refused, when the node starts again (#2424)', ()
     }
     keepRefusedSignIn(dir, null);
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+/* #2473: the agents own the plan's home, and the node reads a sign-in its program made there, as in a terminal, for its
+   digest. A file of it as long as a string may be, which takes no disk, hung each turn of the plan on its node, and with the
+   mark of a refused sign-in kept it threw as the node started and as it looked again. Only small files of it are read. */
+describe("a program's own sign-in, in which the agents can put anything (#2473)", () => {
+  const job = { type: 'job.run', jobId: 'j1', provider: 'claude', secret: null, subscriptionId: 's1', sessionId: null, model: null, timeoutMs: 2_147_483_647 - 30_000, prompt: 'hi', instructions: null, toolToken: null };
+  /* A node whose plan's program keeps its own sign-in in a file nearly as long as a string may be: read whole, its name
+     before it makes too long a string. */
+  const hugeSignIn = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-own-huge-'));
+    onTestFinished(() => { rmSync(dir, { recursive: true, force: true }); });
+    const file = join(dir, 'home', '.credentials.json');
+    mkdirSync(join(dir, 'home'), { recursive: true });
+    writeFileSync(file, '');
+    truncateSync(file, bufferLimits.MAX_STRING_LENGTH - 8);
+    return dir;
+  };
+
+  it('ends every turn of the plan on its node though the file of its own sign-in is huge', async () => {
+    const { server } = await node({}, hugeSignIn());
+    server.send(job);
+    await server.wait(() => server.received.some(m => m.type === 'job.done'));
+    expect(server.received.find(m => m.type === 'job.done')).toMatchObject({ jobId: 'j1', ok: true });
+  });
+
+  it('starts, and looks again on its timer, with a refused sign-in marked though the file of its own sign-in is huge', async () => {
+    const dir = hugeSignIn();
+    keepRefusedSignIn(dir, 'f'.repeat(64));
+    fakeLooks();
+    const { server, lines } = await node({ loginCheckMs: 30 }, dir);
+    await vi.advanceTimersByTimeAsync(90);
+    await server.marked();
+    expect(server.received.filter(m => m.type === 'hello')).toHaveLength(1);
+    expect(lines.filter(line => line.includes('Invalid string length'))).toEqual([]);
+  });
+
+  it('reads no file of it larger than a sign-in is, no folder of it that is a link, and no folder of more files than a sign-in has', () => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-own-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'hh-own-elsewhere-'));
+    onTestFinished(() => { for (const made of [home, elsewhere]) rmSync(made, { recursive: true, force: true }); });
+    writeFileSync(join(home, '.credentials.json'), 'x'.repeat(64 * 1024 + 1));
+    expect(ownSignIn(home, 'claude_token')).toBeNull();
+    writeFileSync(join(home, '.credentials.json'), 'x'.repeat(64 * 1024));
+    expect(ownSignIn(home, 'claude_token')).not.toBeNull();
+    writeFileSync(join(elsewhere, 'kimi-code.json'), '{"access_token":"two"}');
+    symlinkSync(elsewhere, join(home, 'credentials'));
+    expect(ownSignIn(home, 'kimi_key')).toBeNull();
+    rmSync(join(home, 'credentials'));
+    mkdirSync(join(home, 'credentials'));
+    for (let n = 0; n < 17; n++) writeFileSync(join(home, 'credentials', `s${n}.json`), '{}');
+    expect(ownSignIn(home, 'kimi_key')).toBeNull();
+    rmSync(join(home, 'credentials', 's16.json'));
+    expect(ownSignIn(home, 'kimi_key')).not.toBeNull();
+  });
+
+  /* Security #2473: the agents may put millions of names in the folder, and the node reads it at each turn's start: it reads
+     no more of its names than one past what a sign-in has, never the folder whole. */
+  it('reads no more names of a folder of it than one past what a sign-in has, however many it holds', () => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-own-wide-'));
+    onTestFinished(() => { rmSync(home, { recursive: true, force: true }); });
+    const folder = join(home, 'credentials');
+    mkdirSync(folder);
+    for (let n = 0; n < 500; n++) writeFileSync(join(folder, `s${n}.json`), '{}');
+    const actual = vi.mocked(opendirSync).getMockImplementation()!;
+    let read = 0;
+    vi.mocked(opendirSync).mockImplementation((path, options) => {
+      const dir = actual(path, options);
+      if (String(path) !== folder) return dir;
+      const readSync = dir.readSync.bind(dir);
+      return Object.assign(dir, { readSync: () => { read++; return readSync(); } });
+    });
+    onTestFinished(() => { vi.mocked(opendirSync).mockImplementation(actual); });
+    vi.mocked(readdirSync).mockClear();
+
+    expect(ownSignIn(home, 'kimi_key')).toBeNull();
+    expect(vi.mocked(readdirSync).mock.calls.filter(([path]) => String(path) === folder)).toEqual([]);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThanOrEqual(17);
+  });
+
+  /* #2473 review: the sign-in Hornhoof gave lies in the same home and is read before the program's own, at each turn's start. */
+  it('reads no file of the sign-in Hornhoof gave larger than a sign-in is', () => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-held-'));
+    onTestFinished(() => { rmSync(home, { recursive: true, force: true }); });
+    writeFileSync(join(home, 'claude-oauth-token'), 'x'.repeat(64 * 1024 + 1));
+    writeFileSync(join(home, 'auth.json'), 'x'.repeat(64 * 1024 + 1));
+    expect(heldCredential(home, 'claude_token')).toBeNull();
+    expect(heldCredential(home, 'codex_auth')).toBeNull();
+    expect(credentialSecrets(home)).toEqual([]);
+    writeFileSync(join(home, 'claude-oauth-token'), `${TOKEN}\n`);
+    expect(new TextDecoder().decode(heldCredential(home, 'claude_token')!)).toBe(TOKEN);
+    expect(credentialSecrets(home)).toEqual([TOKEN]);
   });
 });
 
