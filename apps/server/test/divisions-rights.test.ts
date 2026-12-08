@@ -16,11 +16,9 @@ const person = (id: string, companyId: string, more: Partial<Person> = {}): Pers
 
 async function company(db: Db) {
   const [acme] = await db.insert(companies).values({ name: 'Acme' }).returning();
-  const [other] = await db.insert(companies).values({ name: 'Other' }).returning();
   const [ceoRow] = await db.insert(people).values({ companyId: acme!.id, name: 'Casey', email: 'casey@example.com', status: 'active', scopeKind: 'company', isOwner: true }).returning();
   const [ownerRow] = await db.insert(people).values({ companyId: acme!.id, name: 'Olga', email: 'olga@example.com', status: 'active', scopeKind: 'listed' }).returning();
   const [leadRow] = await db.insert(people).values({ companyId: acme!.id, name: 'Lena', email: 'lena@example.com', status: 'active', scopeKind: 'listed' }).returning();
-  const [strangerRow] = await db.insert(people).values({ companyId: other!.id, name: 'Sid', email: 'sid@example.com', status: 'active', scopeKind: 'company', isOwner: true }).returning();
   const [marketing] = await db.insert(divisions).values({ companyId: acme!.id, name: 'Marketing', ownerPersonId: leadRow!.id }).returning();
   const [content] = await db.insert(departments).values({ companyId: acme!.id, name: 'Content', roleCode: 'MKT', divisionId: marketing!.id, ownerPersonId: ownerRow!.id }).returning();
   const [video] = await db.insert(departments).values({ companyId: acme!.id, name: 'Video', roleCode: 'VID', divisionId: marketing!.id }).returning();
@@ -30,7 +28,8 @@ async function company(db: Db) {
     ceo: person(ceoRow!.id, acme!.id, { scopeKind: 'company', isOwner: true }),
     owner: person(ownerRow!.id, acme!.id),
     lead: person(leadRow!.id, acme!.id),
-    stranger: person(strangerRow!.id, other!.id, { scopeKind: 'company', isOwner: true }),
+    /* A database holds one company, so the CEO of another is a person no row of this one names. */
+    stranger: person('00000000-0000-4000-8000-0000000000e1', '00000000-0000-4000-8000-0000000000e2', { scopeKind: 'company', isOwner: true }),
   };
 }
 

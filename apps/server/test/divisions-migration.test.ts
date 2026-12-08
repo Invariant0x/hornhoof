@@ -1,5 +1,4 @@
 import type { PGlite } from '@electric-sql/pglite';
-import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS } from '../src/db/client.js';
@@ -12,25 +11,21 @@ const PREVIOUS = '0185_machine_waits_and_containers';
 await prepareInstalls([PREVIOUS]);
 
 const ACME = '00000000-0000-4000-8000-000000000001';
-const OTHER = '00000000-0000-4000-8000-000000000002';
 const CEO = '00000000-0000-4000-8000-000000000003';
 const CONTENT = '00000000-0000-4000-8000-000000000011';
 const VIDEO = '00000000-0000-4000-8000-000000000012';
 const PRODUCT = '00000000-0000-4000-8000-000000000013';
-const ELSEWHERE = '00000000-0000-4000-8000-000000000014';
 const HEAD = '00000000-0000-4000-8000-000000000021';
 const WRITER = '00000000-0000-4000-8000-000000000022';
 const TASK = '00000000-0000-4000-8000-000000000031';
 const MARKETING = '00000000-0000-4000-8000-000000000041';
-const FOREIGN = '00000000-0000-4000-8000-000000000042';
 
 /* A company as the previous release keeps it: two departments, a product of one, its head and an employee, and a task. */
 async function previousCompany(client: PGlite): Promise<void> {
   await client.exec(`
-    insert into companies (id, name) values ('${ACME}', 'Acme'), ('${OTHER}', 'Other');
+    insert into companies (id, name) values ('${ACME}', 'Acme');
     insert into people (id, company_id, name, email, status, scope_kind) values ('${CEO}', '${ACME}', 'Casey', 'casey@example.com', 'active', 'company');
-    insert into departments (id, company_id, name, role_code) values ('${CONTENT}', '${ACME}', 'Content', 'MKT'), ('${VIDEO}', '${ACME}', 'Video', 'VID'),
-      ('${ELSEWHERE}', '${OTHER}', 'Elsewhere', 'OPS');
+    insert into departments (id, company_id, name, role_code) values ('${CONTENT}', '${ACME}', 'Content', 'MKT'), ('${VIDEO}', '${ACME}', 'Video', 'VID');
     insert into departments (id, company_id, name, role_code, parent_id) values ('${PRODUCT}', '${ACME}', 'Site', 'MKT', '${CONTENT}');
     insert into agents (id, company_id, kind, name, model, department_id) values ('${HEAD}', '${ACME}', 'head', 'Hana', 'opus', '${CONTENT}'),
       ('${WRITER}', '${ACME}', 'worker', 'Wes', 'sonnet', '${CONTENT}');
@@ -56,7 +51,7 @@ async function migrated(): Promise<PGlite> {
   const client = await olderInstall(PREVIOUS);
   await previousCompany(client);
   await migrate(drizzle(client), { migrationsFolder: MIGRATIONS });
-  await client.exec(`insert into divisions (id, company_id, name) values ('${MARKETING}', '${ACME}', 'Marketing'), ('${FOREIGN}', '${OTHER}', 'Foreign')`);
+  await client.exec(`insert into divisions (id, company_id, name) values ('${MARKETING}', '${ACME}', 'Marketing')`);
   return client;
 }
 
@@ -90,12 +85,12 @@ describe('the divisions migration (#2475)', () => {
 });
 
 describe('a division as the database keeps it (#2475)', () => {
-  it('takes departments of its company and no product, which goes with its department', async () => {
+  it('takes departments and no product, which goes with its department, and no division that is not there', async () => {
     const client = await migrated();
     await client.exec(`update departments set division_id = '${MARKETING}' where id in ('${CONTENT}', '${VIDEO}')`);
     expect(await rows(client, 'departments', 'id, division_id')).toContainEqual({ id: VIDEO, division_id: MARKETING });
     await fails(client, `update departments set division_id = '${MARKETING}' where id = '${PRODUCT}'`);
-    await fails(client, `update departments set division_id = '${FOREIGN}' where id = '${CONTENT}'`);
+    await fails(client, `update departments set division_id = '00000000-0000-4000-8000-000000000049' where id = '${CONTENT}'`);
   });
 
   it('has one project manager, who belongs to it and to none of its departments', async () => {
@@ -103,7 +98,6 @@ describe('a division as the database keeps it (#2475)', () => {
     await fails(client, `insert into agents (company_id, kind, name, model) values ('${ACME}', 'manager', 'Pat', 'opus')`);
     await fails(client, `insert into agents (company_id, kind, name, model, division_id, department_id) values ('${ACME}', 'manager', 'Pat', 'opus', '${MARKETING}', '${CONTENT}')`);
     await fails(client, `insert into agents (company_id, kind, name, model, division_id) values ('${ACME}', 'worker', 'Wyn', 'opus', '${MARKETING}')`);
-    await fails(client, `insert into agents (company_id, kind, name, model, division_id) values ('${ACME}', 'manager', 'Pat', 'opus', '${FOREIGN}')`);
     await client.exec(`insert into agents (id, company_id, kind, name, model, division_id) values ('00000000-0000-4000-8000-000000000023', '${ACME}', 'manager', 'Pat', 'opus', '${MARKETING}')`);
     await fails(client, `insert into agents (company_id, kind, name, model, division_id) values ('${ACME}', 'manager', 'Pia', 'opus', '${MARKETING}')`);
     await client.exec(`update agents set removed_at = now() where id = '00000000-0000-4000-8000-000000000023'`);
@@ -114,7 +108,6 @@ describe('a division as the database keeps it (#2475)', () => {
     const client = await migrated();
     await client.exec(`insert into tasks (company_id, number, title, division_id) values ('${ACME}', 3, 'Launch the campaign', '${MARKETING}')`);
     await fails(client, `insert into tasks (company_id, number, title, division_id, department_id) values ('${ACME}', 4, 'Both', '${MARKETING}', '${CONTENT}')`);
-    await fails(client, `insert into tasks (company_id, number, title, division_id) values ('${ACME}', 5, 'Foreign', '${FOREIGN}')`);
   });
 
   it('joins the stages of one pipeline forward and back, and a stage only by a task of a department', async () => {
