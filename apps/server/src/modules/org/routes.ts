@@ -228,12 +228,10 @@ export function orgRoutes(app: FastifyInstance, ctx: Ctx): void {
     };
     const pipelinesOf = (id: string) => companyPipelines
       .filter(p => !p.archived && topOf(p.department.id) === id)
-      .map(p => ({ ...p, stages: p.stages.map(({ handoffTo, ...stage }) => {
-        const handoffs = topDepts.filter(target => target.id !== id && target.templateKey && handoffTo?.includes(target.templateKey))
-          .map(({ id, name, templateKey }) => ({ id, name, templateKey }));
+      .map(p => ({ ...p, stages: p.stages.map(stage => {
         const ownerTitle = stage.ownerRole ? templates.roles.get(stage.ownerRole)?.title : undefined;
         const owner = stage.owner && employeeIds.has(stage.owner.id) ? stage.owner : null;
-        return { ...stage, owner, ownerTitle, handoffs };
+        return { ...stage, owner, ownerTitle };
       }) }));
 
     return {

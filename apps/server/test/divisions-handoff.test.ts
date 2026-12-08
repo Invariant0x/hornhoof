@@ -2,6 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
 import { returnStage } from '../src/modules/divisions/handoff.js';
+import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
 import { loadTask } from '../src/modules/tasks/state.js';
 import { move } from '../src/modules/tasks/transitions.js';
 import { as, setUpCompany, testApp } from './helpers.js';
@@ -23,12 +24,14 @@ async function campaign() {
   const stages = await db.select().from(divisionStages);
   const stage = (name: string) => stages.find(s => s.name === name)!;
   const [work] = await db.insert(tasks).values({ companyId: division!.companyId, number: 1, title: 'Launch the spring campaign', divisionId: division!.id, assigneeAgentId: manager!.id }).returning();
+  await createCoordinationRoute(db, work!);
   let number = 1;
   /* A stage's task under the division's work, held by the head of the stage's department. */
   const stageTask = async (name: string, holder?: string) => {
     const at = stage(name);
     const head = holder ?? (await headOf(inside.find(d => d.id === at.departmentId)!.name)).id;
     const [row] = await db.insert(tasks).values({ companyId: division!.companyId, number: ++number, title: `${name}: Launch the spring campaign`, parentId: work!.id, departmentId: at.departmentId, divisionStageId: at.id, assigneeAgentId: head }).returning();
+    await createCoordinationRoute(db, row!);
     return row!;
   };
   const accept = async (id: string, by: string) => move(app.ctx, await loadTask(db, id), { status: 'done', closedAt: new Date(), assigneeAgentId: null }, { kind: 'done', actor: { agentId: by } });
@@ -66,6 +69,7 @@ describe("a division's pipeline hands its work on (#2484)", () => {
     const c = await campaign();
     const content = await c.headOf('Content');
     const [plain] = await c.db.insert(tasks).values({ companyId: c.division.companyId, number: 9, title: 'Fix a typo', parentId: c.work.id, departmentId: c.dept('Content').id, assigneeAgentId: content.id }).returning();
+    await createCoordinationRoute(c.db, plain!);
     await c.accept(plain!.id, content.id);
     expect((await c.under()).map(t => t.id)).toEqual([plain!.id]);
   });

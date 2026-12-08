@@ -11,6 +11,7 @@ import { returnAlongLine } from '../org/map-state.js';
 import { handOff } from './pulses.js';
 import { recordCause } from './notification-cause.js';
 import { endAfter, keepWaitsWithMove } from './wait-producers.js';
+import { handOnStage } from '../divisions/handoff.js';
 /* Work under a task that is still open: a task is done only once all of it is. */
 export async function refuseOpenUnder(db: Db | Tx, task: Task): Promise<void> {
   const open = await db.select(only(tasks, 'number')).from(tasks).where(and(eq(tasks.parentId, task.id), notInArray(tasks.status, [...CLOSED]))).orderBy(asc(tasks.number));
@@ -97,14 +98,15 @@ export async function lockClosingParent(tx: Tx, task: Task, set: Partial<Task>):
 /* A change of status says in its line of the log where it went from and to, so the history tells how long each lasted. */
 export const statusNoted = (n: Note, from: Task['status'], to: Task['status']): Note => (from === to ? n : { ...n, data: { ...n.data, fromStatus: from, toStatus: to } });
 
-const locksCompany = (n: Note, set: Partial<Task>): boolean =>
-  Boolean(n.data?.turnCleanup || n.data?.independentPart || set.turnId || set.urgent !== undefined);
+/* A stage of a division's pipeline accepted hands its work on in the same move, which numbers a new task. */
+const locksCompany = (n: Note, set: Partial<Task>, task: Task): boolean =>
+  Boolean(n.data?.turnCleanup || n.data?.independentPart || set.turnId || set.urgent !== undefined || (set.status === 'done' && task.divisionStageId));
 
 /* One move: the task changes only if nobody moved it since it was read, and the move is written to its log. */
 /* wakes: the turns the move needs, kept with it until they are queued. hold: the pipelines what goes with the move puts
    the task on, held before any task. */
 export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, also?: (tx: Tx, row: Task) => Promise<void>, wakes: Wake[] = [], hold: (string | null)[] = []): Promise<Task> {
-  let started: Task[] = [];
+  const started: Task[] = [];
   let lit: Task | null = null;
   let unstuck = false;
   const row = await ctx.db.transaction(async tx => {
@@ -113,7 +115,7 @@ export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, a
        is kept, so one of them done meanwhile is seen, or sees this task wait for it. */
     /* A result joins a turn as a release closes the turn: the company goes first, then the task rows, as in every move of
        turns, so the release sees it or it sees the release. */
-    if (locksCompany(n, set)) await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, task.companyId)).for('no key update');
+    if (locksCompany(n, set, task)) await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, task.companyId)).for('no key update');
     /* Its pipelines before any task, as a change of a pipeline takes them: the stage the task follows its holder to, or
        one what goes with the move names, stays until the move is in. */
     await holdPipelines(tx, hold);
@@ -136,12 +138,16 @@ export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, a
     await doneWhole(tx, task, set, n, true);
     if (CLOSED.includes(row.status)) unstuck = await withdrawQuestions(tx, row.id, ['question', 'choice', 'stuck']);
     await keepWaitsWithMove(tx, task, row, { kind: n.kind, actor: n.actor, eventId: event.id });
+    /* The next stage's work is under the same task before its holder could hear that all of it is closed. */
+    const handed = await handOnStage(tx, row, n.actor);
+    wakes.push(...handed.wakes);
+    started.push(...handed.rows);
     if (CLOSED.includes(row.status) && row.parentId) wakes.push(...(await workUnderDone(tx, row, n.actor.agentId)));
     /* What waited for it starts with the same move, so its turn is kept with it. */
     if (row.status === 'done') {
       const after = await startAfter(tx, row, n.actor);
       wakes.push(...after.wakes);
-      started = after.rows;
+      started.push(...after.rows);
     }
     recordCause(wakes, n, event.id, task);
     await keepWakes(tx, task.companyId, wakes);

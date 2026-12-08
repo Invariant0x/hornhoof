@@ -10,7 +10,7 @@ The one-shot stage declarations, judge briefs and stage-owner guidance are Hornh
 
 The first-contact offer and setup procedures in `skills/orch-interview.md` and `skills/orch-company.md` are Hornhoof's own text. Telegram's bot guide explains the BotFather and Start steps.
 
-The ready pipelines in `pipelines/` and the setup skill `skills/orch-pipelines.md` are Hornhoof's own procedure. The Marketing, Sales and Operations catalogs draw on the work of two live companies: their task handoffs, department notes and the roles that do the work. The catalog text generalizes the practice for any company.
+The ready pipelines in `pipelines/` and the setup skill `skills/orch-pipelines.md` are Hornhoof's own procedure. So are the division templates in `divisions/`, which group department templates and link their stages, and the project manager's role in `roles/division/` with its skills. The Marketing, Sales and Operations catalogs draw on the work of two live companies: their task handoffs, department notes and the roles that do the work. The catalog text generalizes the practice for any company.
 
 Each catalog has one department, a default pipeline key and an ordered list of pipelines. Each pipeline names when it fits and gives ordered tracker stages with role owners. A stage can add a brief and map to an echelon for one-shot calls. Stock defaults inherit their department route's one-shot calls. Alternatives declare the calls that suit their work while preserving the department's checks.
 
@@ -80,6 +80,7 @@ The development testing and environment procedures are project-owned adaptations
 | `roles/finance/FIN-HEAD.md` | Written for Hornhoof | paperclipai/paperclip doc/plans/2026-10-02-hiring-template-prompt-diff.md for the short shape; its skills name their own sources | Hornhoof |
 | `roles/finance/FIN-PM.md` | Written for Hornhoof | paperclipai/paperclip doc/plans/2026-10-02-hiring-template-prompt-diff.md for the short shape; its skills name their own sources | Hornhoof |
 | `roles/marketing/MKT-HEAD.md` | Written for Hornhoof | paperclipai/paperclip doc/plans/2026-10-02-hiring-template-prompt-diff.md for the short shape; its skills name their own sources | Hornhoof |
+| `roles/division/DIV-PRJ.md` | Written for Hornhoof | paperclipai/paperclip doc/plans/2026-10-02-hiring-template-prompt-diff.md for the short shape; its skills name their own sources | Hornhoof |
 | `roles/marketing/MKT-PM.md` | Written for Hornhoof | paperclipai/paperclip doc/plans/2026-10-02-hiring-template-prompt-diff.md for the short shape; its skills name their own sources | Hornhoof |
 | `roles/marketing/MKT-SEO.md` | Written for Hornhoof | paperclipai/paperclip doc/plans/2026-10-02-hiring-template-prompt-diff.md for the short shape; its skills name their own sources | Hornhoof |
 | `roles/marketing/MKT-SOCIAL.md` | Written for Hornhoof | paperclipai/paperclip doc/plans/2026-10-02-hiring-template-prompt-diff.md for the short shape; its skills name their own sources | Hornhoof |
@@ -212,6 +213,9 @@ The development testing and environment procedures are project-owned adaptations
 | `skills/hh-ways-of-working.md` | Written for Hornhoof | No outside source: Hornhoof's own procedure | Hornhoof |
 | `skills/hh-web-pages.md` | Written for Hornhoof | No outside source: Hornhoof's own procedure | Hornhoof |
 | `skills/hh-work-fast.md` | Written for Hornhoof | unclebob/ub-mode SKILL.md; addyosmani/agent-skills skills/incremental-implementation/SKILL.md; addyosmani/agent-skills skills/context-engineering/SKILL.md; affaan-m/ECC skills/iterative-retrieval/SKILL.md; affaan-m/ECC skills/search-first/SKILL.md; affaan-m/ECC skills/parallel-execution-optimizer/SKILL.md; affaan-m/ECC skills/agentic-engineering/SKILL.md; obra/superpowers skills/subagent-driven-development/SKILL.md; garrytan/gstack ETHOS.md | Hornhoof |
+| `skills/hh-project-plan.md` | Written for Hornhoof | No outside source: Hornhoof's own procedure | Hornhoof |
+| `skills/hh-division-handoff.md` | Written for Hornhoof | No outside source: Hornhoof's own procedure | Hornhoof |
+| `skills/hh-daily-summary.md` | Written for Hornhoof | No outside source: Hornhoof's own procedure | Hornhoof |
 | `skills/home-work-pipeline.md` | Written for Hornhoof | No outside source: Hornhoof's own procedure | Hornhoof |
 | `skills/mkt-ai-search.md` | Written for Hornhoof | coreyhaines31/marketingskills skills/ai-seo/SKILL.md; msitarzewski/agency-agents marketing/marketing-ai-citation-strategist.md | Hornhoof |
 | `skills/mkt-brand-voice.md` | Written for Hornhoof | affaan-m/ECC skills/brand-voice/SKILL.md | Hornhoof |
@@ -332,6 +336,7 @@ The development testing and environment procedures are project-owned adaptations
 | `pipelines/operations.md` | Written for Hornhoof | Generalized live company practice | Hornhoof |
 | `pipelines/sales.md` | Written for Hornhoof | Generalized live company practice | Hornhoof |
 | `pipelines/support.md` | Written for Hornhoof | Hornhoof's own procedure | Hornhoof |
+| `divisions/marketing.md` | Written for Hornhoof | Hornhoof's own procedure | Hornhoof |
 | `roles/video_production/VID-BOARD.md` | Written for Hornhoof | No outside source: Hornhoof's own text | Hornhoof |
 | `roles/video_production/VID-COLOR.md` | Written for Hornhoof | No outside source: Hornhoof's own text | Hornhoof |
 | `roles/video_production/VID-EDIT.md` | Written for Hornhoof | No outside source: Hornhoof's own text | Hornhoof |

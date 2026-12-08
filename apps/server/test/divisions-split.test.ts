@@ -33,7 +33,8 @@ async function marketing(c: Awaited<ReturnType<typeof company>>) {
     { companyId: dept!.companyId, number: 2, title: 'Research the last topic', departmentId: dept!.id, status: 'done', closedAt: new Date() },
   ]).returning();
   await c.db.insert(notebookNotes).values({ companyId: dept!.companyId, number: 1, text: 'Every claim has its source', departmentId: dept!.id });
-  const [turn] = await c.db.select().from(turns).where(and(eq(turns.departmentId, dept!.id), eq(turns.status, 'open')));
+  /* Its turn, as a department that keeps a repository has one. */
+  const [turn] = await c.db.insert(turns).values({ companyId: dept!.companyId, departmentId: dept!.id, number: 1, goal: 'The next release.', status: 'open' }).returning();
   return { dept: dept!, seo, head, open: open!, done: done!, turn: turn! };
 }
 
@@ -50,7 +51,6 @@ describe('splitting a department (#2484)', () => {
     expect(await c.db.select().from(notebookNotes)).toEqual([expect.objectContaining({ departmentId: m.dept.id })]);
     const [search] = await c.db.select().from(departments).where(eq(departments.name, 'Search'));
     expect(search).toMatchObject({ divisionId: division!.id, templateKey: 'marketing' });
-    expect(await c.db.select().from(turns).where(and(eq(turns.departmentId, search!.id), eq(turns.status, 'open')))).toHaveLength(1);
   });
 
   it('sends each named employee to its part with its open work, and leaves its finished work and the head where they were', async () => {
@@ -110,6 +110,9 @@ describe('the hint to split a department (#2484)', () => {
       { companyId: support!.companyId, pipelineId: two[0]!.id, name: 'Answer', ownerRole: 'SUP-T1' },
       { companyId: support!.companyId, pipelineId: two[1]!.id, name: 'Write', ownerRole: 'SUP-KB' },
     ]);
+    /* A pipeline counts once work is on it. */
+    expect(await splitHints(c.db, support!.companyId)).toEqual([]);
+    await c.db.insert(tasks).values(two.map((p, i) => ({ companyId: support!.companyId, number: i + 1, title: `Work on ${p.name}`, departmentId: support!.id, pipelineId: p.id })));
     const [hint] = await splitHints(c.db, support!.companyId);
     expect(hint!.functions.map(f => f.sort()).sort()).toEqual([['Docs'], ['Tickets']]);
   });

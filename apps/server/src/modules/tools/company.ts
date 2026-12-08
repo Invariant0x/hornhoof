@@ -2,12 +2,13 @@ import { DEPARTMENT_TEMPLATES } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { accessesOf } from '../../auth/access.js';
 import type { Db } from '../../db/client.js';
-import { agents, companies, departments, googleSheets, nodes, people, subscriptions, teams, type AgentOverrides } from '../../db/schema.js';
+import { agents, companies, departments, divisions, googleSheets, nodes, people, subscriptions, teams, type AgentOverrides } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { liveNode } from '../nodes/nodes.js';
 import { agreed } from '../subscriptions/views.js';
 import { employeeOrder } from '../agents/order.js';
 import { deptName, TEMPLATE_TEXT } from '../departments/templates.js';
+import { splitHints } from '../divisions/split-hint.js';
 import type { Templates } from '../templates/load.js';
 import { servesWholeCompany } from './staff.js';
 
@@ -69,6 +70,8 @@ export async function companyView(db: Db, templates: Templates, companyId: strin
         ownText: ownText(a.overrides),
       }));
   const [gs] = await db.select(idOnly(googleSheets)).from(googleSheets).where(eq(googleSheets.companyId, companyId));
+  const groups = await db.select().from(divisions).where(and(eq(divisions.companyId, companyId), isNull(divisions.removedAt))).orderBy(asc(divisions.position), asc(divisions.createdAt));
+  const manager = (divisionId: string) => staff.find(a => a.kind === 'manager' && a.divisionId === divisionId);
   return {
     name: company?.name ?? '',
     brief: company?.brief ?? '',
@@ -80,6 +83,8 @@ export async function companyView(db: Db, templates: Templates, companyId: strin
         id: d.id,
         name: deptName(d),
         template: d.templateKey,
+        /* The division it is in, by id, or none. */
+        division: d.divisionId,
         about: d.about,
         /* Where a task's code goes: its product's repository, else the department's own. Never a token. */
         repository: repositoryOf(d),
@@ -94,5 +99,10 @@ export async function companyView(db: Db, templates: Templates, companyId: strin
       tier: tierOf(s.id),
     })),
     templates: DEPARTMENT_TEMPLATES.map(t => ({ key: t.key, ...TEMPLATE_TEXT[t.key], alwaysOn: t.always })),
+    /* Groups of departments, each with its project manager (#2470); a move or a split names them by id. */
+    divisions: groups.map(v => ({ id: v.id, name: v.name, about: v.about, template: v.templateKey, departments: depts.filter(d => d.divisionId === v.id).map(d => d.id), manager: manager(v.id) ? { id: manager(v.id)!.id, name: manager(v.id)!.name } : null })),
+    divisionTemplates: [...templates.divisions.values()].map(t => ({ key: t.key, name: t.title.en, description: t.description.en, departments: t.departments.map(d => d.name) })),
+    /* Departments that may be better split by function, for a structure card. */
+    splitHints: await splitHints(db, companyId),
   };
 }

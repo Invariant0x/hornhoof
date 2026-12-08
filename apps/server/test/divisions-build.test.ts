@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { eq, inArray, isNotNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, pipelines, turns } from '../src/db/schema.js';
 import { as, invitePerson, setUpCompany, testApp } from './helpers.js';
@@ -22,12 +22,14 @@ describe('a division from its template (#2484)', () => {
     const [marketing] = await db.select().from(divisions);
     expect(marketing).toMatchObject({ name: 'Marketing', templateKey: 'marketing', removedAt: null });
     expect(res.json().divisions).toEqual([marketing!.id]);
+    expect(res.json().created).toHaveLength(3);
 
     const inside = await db.select().from(departments).where(eq(departments.divisionId, marketing!.id));
     expect(inside.map(d => [d.name, d.templateKey]).sort()).toEqual([['Content', 'marketing'], ['Management', 'marketing'], ['Video production', 'video_production']]);
     const ids = inside.map(d => d.id);
-    expect((await db.select().from(turns).where(and(inArray(turns.departmentId, ids), eq(turns.status, 'open')))).map(t => t.departmentId).sort()).toEqual([...ids].sort());
+    /* Each with the ready pipelines of its template; a turn only once it keeps a repository, as any department. */
     expect(new Set((await db.select().from(pipelines).where(inArray(pipelines.departmentId, ids))).map(p => p.departmentId)).size).toBe(3);
+    expect(await db.select().from(turns).where(inArray(turns.departmentId, ids))).toEqual([]);
 
     const [campaign] = await db.select().from(divisionPipelines).where(eq(divisionPipelines.divisionId, marketing!.id));
     expect(campaign).toMatchObject({ name: 'Campaign', isDefault: true });

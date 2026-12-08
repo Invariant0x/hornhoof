@@ -849,3 +849,8 @@ teams:
   VID-TEAM:
     title: "Shot reference team"
     description: "Prepares shot reference frames with the character and style keeper."
+
+divisions:
+  marketing:
+    title: "Marketing"
+    description: "Content, video production and the management of campaigns, with one project manager who hands each campaign from department to department."

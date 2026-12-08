@@ -53,7 +53,7 @@ const staffed = (template: string, name?: string) => ({ template, ...(name ? { n
 describe('moving a department (#2484)', () => {
   it('puts a department into a division by its one link, and nothing it holds changes', async () => {
     const { db, build } = await company();
-    await build({ items: [staffed('sales'), { division: { template: 'marketing' } }] });
+    await build({ items: [staffed('sales', 'Sales'), { division: { template: 'marketing' } }] });
     const sales = await withWork(db, 'Sales', 1);
     const [marketing] = await db.select().from(divisions);
     const before = await holdings(db);
@@ -80,7 +80,7 @@ describe('moving a department (#2484)', () => {
 
   it('goes next to a department that is in a division by joining that division', async () => {
     const { db, build } = await company();
-    await build({ items: [staffed('sales'), { division: { template: 'marketing' } }] });
+    await build({ items: [staffed('sales', 'Sales'), { division: { template: 'marketing' } }] });
     const sales = await withWork(db, 'Sales', 1);
     const [content] = await db.select().from(departments).where(eq(departments.name, 'Content'));
     await build({ items: [{ move: sales.id, into: content!.id }] });
