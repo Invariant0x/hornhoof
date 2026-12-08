@@ -1809,6 +1809,8 @@ export const en = {
     browserFailed: (owner: string, reason: string) => `Browser checks cannot run on ${owner}'s machine right now (${reason}).`,
     nodeOutdated: (owner: string) => `Hornhoof on ${owner}'s machine is out of date. Run the install command there again.`,
     limitUntil: (at: string) => `The plan is at its limit. Turns wait until ${at} and go on by themselves then.`,
+    /* The provider said no time its limit starts over: Hornhoof checks the plan again then (#2149). */
+    limitProbe: (at: string) => `The plan is at its limit, and its provider said no time it starts over. Next check at ${at}; turns go on by themselves once the plan takes them.`,
     budgetUntil: (at: string) => `The plan used the share set for tasks. Task turns wait until ${at}; messages from people still go.`,
     machineDrain: 'The machine is finishing its work before an update. New turns wait and go on by themselves after it.',
     subscriptionWait: (label: string, running: string, limit: string) => `Waiting for room on ${label} (${running} of ${limit} in the department)`,

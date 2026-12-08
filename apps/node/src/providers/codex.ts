@@ -85,6 +85,14 @@ export const codexReading = (result: unknown): CodexReading => ({
   accountId: isRecord(result) && typeof result.accountId === 'string' && result.accountId ? result.accountId.slice(0, 200) : null,
 });
 
+/* A reading of the limits between two looks at the saved sign-in, which must name the same account and user, and the key
+   of the account the provider confirmed with it; none where it confirmed none. */
+export async function confirmedReading(home: string, ask: () => Promise<CodexReading | null>): Promise<{ limits: Limits | null; key: string | null }> {
+  const before = codexSignIn(home);
+  const reading = await ask();
+  return { limits: reading?.limits ?? null, key: confirmedAccount(reading?.accountId ?? null, before, codexSignIn(home)) };
+}
+
 /* Asks Codex's app server for the plan's limits over JSON-RPC. It keeps its own sign-in fresh, so no turn is needed. */
 function askLimits(bin: string, env: NodeJS.ProcessEnv, user: JobUser | null): Promise<CodexReading | null> {
   return new Promise(resolve => {
@@ -159,12 +167,10 @@ export function codexAdapter({ home, tools, bin = join(tools, 'bin', 'codex'), s
 
   /* The key of the account the provider confirmed in its last answer to a reading of the limits; none while none did. */
   let confirmed: string | null = null;
-  /* A reading of the limits between two looks at the saved sign-in, which must name the same account and user. */
   async function readLimits(): Promise<Limits | null> {
-    const before = codexSignIn(home);
-    const reading = await askLimits(bin, env(null), user);
-    confirmed = confirmedAccount(reading?.accountId ?? null, before, codexSignIn(home));
-    return reading?.limits ?? null;
+    const reading = await confirmedReading(home, () => askLimits(bin, env(null), user));
+    confirmed = reading.key;
+    return reading.limits;
   }
 
   return {

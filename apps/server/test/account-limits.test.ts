@@ -1,7 +1,7 @@
 import { UNKNOWN_WINDOW, type Failure, type Limits } from '@hornhoof/protocol';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agents, nodes, machines, subscriptions } from '../src/db/schema.js';
+import { agents, nodes, machines, planAccountLimits, subscriptions } from '../src/db/schema.js';
 import { freestQuota, planQuotas } from '../src/modules/conversation/account-limits.js';
 import { LIMIT_PROBE_MS } from '../src/modules/conversation/limits.js';
 import { enqueueTurn, pump } from '../src/modules/conversation/queue.js';
@@ -66,7 +66,7 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
     const [ran] = c.sentTo(first);
     await c.refuses(first);
     const probe = new Date(c.now + LIMIT_PROBE_MS).toISOString();
-    expect((await c.quotaOf(c.alpha)).nodeIds).toEqual([c.alpha.id, c.beta.id]);
+    expect((await c.quotaOf(c.alpha)).nodeIds.sort()).toEqual([c.alpha.id, c.beta.id].sort());
     expect((await c.quotaOf(c.other(ran!))).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: UNKNOWN_WINDOW, utilization: 1, resetsAt: null }], probeAt: probe });
     /* The only account is at its limit: the turn waits, and says until when, as a probe and no reset. */
     const ben = await c.hire('Ben');
@@ -167,13 +167,42 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
     await c.reads(third, ACCOUNT_B, null);
     const read = new Date(c.now).toISOString();
     const view = (await subView(c.db, onlineIn(c.ctx.hub, c.ctx.config), c.plan.id))!;
-    expect(view.quotas).toEqual([
+    /* Nodes made in one millisecond of the still clock come in the order of their ids. */
+    expect(view.quotas).toHaveLength(3);
+    expect(view.quotas).toEqual(expect.arrayContaining([
       { machineIds: [c.alpha.machineId], confirmed: true, limits: c.used(0.5), limitsUpdatedAt: read },
       { machineIds: [c.beta.machineId], confirmed: false, limits: c.used(0.2), limitsUpdatedAt: read },
       { machineIds: [gamma!.id], confirmed: true, limits: null, limitsUpdatedAt: null },
-    ]);
+    ]));
     expect(JSON.stringify(view)).not.toContain(ACCOUNT_A);
     expect(JSON.stringify(view)).not.toContain(ACCOUNT_B);
+  });
+
+  it("after a merge that kept no quota of an account, starts none over before the plan's probe, then goes by each account's own reading", async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.5));
+    const [ana, ben] = [await c.hire('Ana'), await c.hire('Ben')];
+    const one = await c.turn(ana.id);
+    const two = await c.turn(ben.id);
+    await c.refuses(one);
+    await c.refuses(two);
+    const probe = new Date(c.now + LIMIT_PROBE_MS).toISOString();
+    expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', probeAt: probe });
+    /* A merge carries no quota of an account over: each account is unknown. */
+    await c.db.delete(planAccountLimits).where(eq(planAccountLimits.subscriptionId, c.plan.id));
+    expect((await subView(c.db, onlineIn(c.ctx.hub, c.ctx.config), c.plan.id))!.quotas.map(q => q.limits)).toEqual([null, null]);
+    /* A missing row is no reset: the plan holds turns until its probe, and says so as a check, not a reset. */
+    const cid = await c.hire('Cid');
+    const waiting = await c.turn(cid.id);
+    expect(c.sentTo(waiting)).toEqual([]);
+    expect(await agentState(c.ctx, cid.id)).toMatchObject({ limitUntil: probe, limitProbe: true });
+    /* One account reads room of its own: the turn goes to its node, and the account nothing read keeps the plan's hold. */
+    const sent = c.sent.mock.calls.length;
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.2));
+    expect(c.sentTo(waiting)).toEqual([c.beta.id]);
+    expect((await c.quotaOf(c.alpha)).limits).toMatchObject({ status: 'rejected', probeAt: probe });
+    expect(c.sent.mock.calls.slice(sent).filter(([to, message]) => message.type === 'job.run' && to.kind === 'node' && to.nodeId === c.alpha.id)).toEqual([]);
   });
 
   it('orders the accounts by when they let turns go, then by the room they have', () => {
@@ -191,22 +220,22 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
 });
 
 describe("the quota of another program's plan (#2149)", () => {
-  it('stays one for the whole plan: a refusal on one node holds both, and its words fill the five hours as before', async () => {
+  it('stays one for the whole plan: a refusal on one node holds both, and fills the five hours until their reset, as before', async () => {
     const c = await plan('claude');
     await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
     await c.reads(c.beta, ACCOUNT_B, c.used(0.5));
     const ana = await c.hire('Ana');
     const first = await c.turn(ana.id);
     await c.refuses(first);
-    const probe = new Date(c.now + LIMIT_PROBE_MS).toISOString();
-    expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: probe }] });
-    expect(await planQuotas(c.db, c.plan.id)).toEqual([
+    expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: c.at(3) }] });
+    expect(await planQuotas(c.db, c.plan.id)).toHaveLength(2);
+    expect(await planQuotas(c.db, c.plan.id)).toEqual(expect.arrayContaining([
       { account: ACCOUNT_A, nodeIds: [c.alpha.id], limits: null, limitsUpdatedAt: null },
       { account: ACCOUNT_B, nodeIds: [c.beta.id], limits: null, limitsUpdatedAt: null },
-    ]);
+    ]));
     const ben = await c.hire('Ben');
     expect(c.sentTo(await c.turn(ben.id))).toEqual([]);
-    expect(await agentState(c.ctx, ben.id)).toMatchObject({ limitUntil: probe });
+    expect(await agentState(c.ctx, ben.id)).toMatchObject({ limitUntil: c.at(3) });
     expect(await agentState(c.ctx, ben.id)).not.toHaveProperty('limitProbe');
     expect((await subView(c.db, onlineIn(c.ctx.hub, c.ctx.config), c.plan.id))!.quotas).toEqual([]);
   });

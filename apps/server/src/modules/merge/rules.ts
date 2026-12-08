@@ -55,6 +55,9 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   harness_products: skip('machines'),
   /* An update that waited in a database set aside is not handed over later, out of its time. */
   update_waits: skip('machines'),
+  /* What each account of a plan last read of its quota: its nodes read it anew within minutes, and until they do an account
+     with none keeps the plan's own hold, so a copy's older readings are never carried over (#2149). */
+  plan_account_limits: skip('plans'),
   ...each(['program_instances', 'program_deliveries', 'program_operator_cases', 'program_operator_signals'], skip('work')),
   /* An answer a bot still owed when its database was set aside is not sent later, out of its time. */
   telegram_replies: skip('work'),
@@ -163,7 +166,7 @@ export const BOOKKEEPING: Readonly<Record<string, readonly string[]>> = {
   feedback_signals: ['signals', 'updated_at'],
   telegram_bots: ['update_offset'],
   agents: ['context_used', 'timer_at', 'timer_nudged_at'],
-  nodes: ['last_seen_at', 'status', 'version', 'boot', 'update_wait_since'],
+  nodes: ['last_seen_at', 'status', 'version', 'boot', 'update_wait_since', 'account_key'],
   subscriptions: ['status', 'limits', 'models', 'limits_updated_at', 'lease_node_id'],
   machines: [
     'server_order', 'server_why', 'web_port', 'peer_port', 'commit', 'uptime_s', 'fsync_p99_ms', 'disk_free', 'report_at', 'addresses', 'path', 'direct_fails', 'renew_at',

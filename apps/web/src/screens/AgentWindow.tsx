@@ -354,6 +354,14 @@ function WindowAfter({ offerByHand, needsOrchestrator, failure, t, onPickByHand 
 /* An agent's window: its conversation as a chat with a line to write in, or its live terminal when its node shows one and
    the person chose it; and the orchestrator's cards. Whoever reaches this window may write: the server opens the agent's
    conversation and takes a message by the same rule. */
+/* That the plan is at its limit and until when: the reset its provider said, or the next check of Hornhoof's where the
+   provider said no time the limit starts over (#2149). */
+function limitNote(t: Messages, language: Language, state: OrchestratorState): WindowNote | null {
+  if (!state.limitUntil) return null;
+  const at = clock(language, state.limitUntil)!;
+  return { id: 'limit', word: t.window.notes.wait, text: state.limitProbe ? t.window.limitProbe(at) : t.window.limitUntil(at), tone: 'wait' };
+}
+
 /* What keeps the agent from answering now, or what happened to the last words it took. The machine's memory has a
    column of its own. */
 function stateNotes(t: Messages, language: Language, state: OrchestratorState, ready: boolean, sub: SubView | null): WindowNote[] {
@@ -364,7 +372,7 @@ function stateNotes(t: Messages, language: Language, state: OrchestratorState, r
     !ready && { id: 'reason', word: w.wait, text: reasonText(t, state.reason, sub), tone: 'wait' },
     state.turnRefused ? { id: 'refused', word: w.notSent, text: t.window.turnRefused[state.turnRefused], tone: 'bad' } : null,
     state.browserError ? { id: 'browser', word: w.heads, text: browserWarning(t, state.browserError, sub), tone: 'wait' } : null,
-    state.limitUntil ? { id: 'limit', word: w.wait, text: t.window.limitUntil(clock(language, state.limitUntil)!), tone: 'wait' } : null,
+    limitNote(t, language, state),
     !state.limitUntil && state.budgetUntil ? { id: 'budget', word: w.wait, text: t.window.budgetUntil(clock(language, state.budgetUntil)!), tone: 'wait' } : null,
     state.machineDrain ? { id: 'drain', word: w.wait, text: t.window.machineDrain, tone: 'wait' } : null,
     wait ? { id: 'subscription-room', word: w.wait, text: roomWait(t, wait, numbers), tone: 'wait' } : null,

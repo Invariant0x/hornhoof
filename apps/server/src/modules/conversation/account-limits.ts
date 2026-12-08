@@ -87,7 +87,7 @@ export async function readingChange(ctx: Ctx, key: string, reading: Limits, now:
 /* A reading of the account a node of the plan runs on: its own quota, and the plan's, which speaks for its freest. */
 export async function noteAccountReading(ctx: Ctx, planId: string, account: string, reading: Limits, now: Date): Promise<void> {
   await keep(ctx.db, planId, account, await readingChange(ctx, `${planId}\n${account}`, reading, now, () => keptOf(ctx.db, planId, account)));
-  await sumUpPlan(ctx.db, planId);
+  await sumUpPlan(ctx.db, planId, now.getTime());
 }
 
 /* A turn the account refused for its limit: refuse says what its limits are after it, or null when it was no refusal. */
@@ -95,7 +95,7 @@ export async function noteAccountRefusal(db: Db, planId: string, account: string
   const held = refuse((await keptOf(db, planId, account))?.limits ?? null);
   if (!held) return false;
   await keep(db, planId, account, { limits: held, limitsUpdatedAt: now });
-  await sumUpPlan(db, planId);
+  await sumUpPlan(db, planId, now.getTime());
   return true;
 }
 
@@ -116,10 +116,23 @@ export function freestQuota<T extends Kept>(quotas: T[], budget: number | null, 
 /* The plan's limits as its freest account has them. A plan whose quota counts by account holds turns back only while
    every account its nodes run on does, until the first lets them go, so the queue, fallbacks and an agent's state read the
    plan as before (#2149). A plan with no node keeps what it had. */
-export async function sumUpPlan(db: Db, planId: string): Promise<void> {
-  const [plan] = await db.select({ budget: subscriptions.budget }).from(subscriptions).where(eq(subscriptions.id, planId));
-  const freest = plan ? freestQuota(await planQuotas(db, planId), plan.budget) : null;
+export async function sumUpPlan(db: Db, planId: string, now = Date.now()): Promise<void> {
+  const [plan] = await db.select({ budget: subscriptions.budget, limits: subscriptions.limits, limitsUpdatedAt: subscriptions.limitsUpdatedAt }).from(subscriptions).where(eq(subscriptions.id, planId));
+  if (!plan) return;
+  const freest = freestQuota(await heldUnread(db, planId, plan, now), plan.budget, now);
   if (freest) await db.update(subscriptions).set({ limits: freest.limits, limitsUpdatedAt: freest.limitsUpdatedAt }).where(eq(subscriptions.id, planId));
+}
+
+/* The plan's accounts, where one with no reading of its own keeps the plan's hold while that is ahead, as after a merge that
+   carried no quota of an account. The plan held turns back only while every account was at its limit, so a row that is
+   missing never starts one over before its time or its probe; the account's own next reading says what it has. Once the
+   plan's hold is over, an account never read is unknown and holds nothing back. */
+async function heldUnread(db: Db, planId: string, plan: Kept, now: number): Promise<AccountQuota[]> {
+  const quotas = await planQuotas(db, planId);
+  if (!plan.limits || !limitUntil(plan.limits, plan.limitsUpdatedAt, now)) return quotas;
+  const hold = { limits: plan.limits, limitsUpdatedAt: plan.limitsUpdatedAt ?? new Date(now) };
+  for (const q of quotas.filter(q => !q.limitsUpdatedAt)) await keep(db, planId, q.account, hold);
+  return quotas.map(q => (q.limitsUpdatedAt ? q : { ...q, ...hold }));
 }
 
 /* Which nodes of the plan have room for a turn on that model: on a plan whose quota counts by account, none whose account

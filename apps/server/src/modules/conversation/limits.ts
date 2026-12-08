@@ -76,9 +76,22 @@ export type RefusalOf = { said?: RefusalSaid | null; provider?: string | null };
 
 /* Until when a refused window is full: the reset the provider's answer gave, else the time its words give, else the reset
    said before while it is still ahead; none, when nothing says, and the plan waits for a probe. */
-function refusedUntil(end: string, known: string | null | undefined, said: RefusalSaid | undefined, now: number): string | null {
+function refusedUntil(end: string, known: string | null | undefined, said: RefusalSaid | null | undefined, now: number): string | null {
   if (said?.resetsAt) return ahead(said.resetsAt, now);
   return againIn(end, now) ?? ahead(known, now);
+}
+
+/* Whether the plan's program fills a window of unknown length for a refusal that names none. */
+const keepsUnknown = (of: RefusalOf): boolean => KEEPS_UNKNOWN.has(of.provider ?? '');
+
+/* The window a refusal fills: the one the node read from the provider's answer, else the one its words name. */
+const refusedName = (end: string, of: RefusalOf): string => of.said?.window ?? refusedWindow(end, keepsUnknown(of));
+
+/* The window a refusal fills, full until it starts over, and the probe the plan waits for where nothing says when: a window
+   of unknown length waits for a probe apart from its reset, another fills the five hours until then, as before. */
+function refusedFill(name: string, until: string | null, unknown: boolean, now: number): { full: Window; probe: string | null } {
+  const later = until ? null : new Date(now + LIMIT_PROBE_MS).toISOString();
+  return { full: { name, utilization: 1, resetsAt: until ?? (unknown ? null : later) }, probe: unknown ? later : null };
 }
 
 /* The plan's limits as a whole, none yet where it told none. */
@@ -92,14 +105,11 @@ const wholePlan = (limits: Limits | null): Limits => ({ ...limits, status: limit
 export function refusedLimits(output: string, limits: Limits | null, now = Date.now(), usageLimit = false, model: string | null = null, of: RefusalOf = {}): Limits | null {
   const end = output.slice(-1500);
   if (!usageLimit && !REFUSED.test(end)) return null;
-  const unknown = KEEPS_UNKNOWN.has(of.provider ?? '');
   const plan = wholePlan(limits);
-  const name = of.said?.window ?? refusedWindow(end, unknown);
+  const name = refusedName(end, of);
   const group: LimitGroup | null = modelGroup(plan.groups, model);
-  const until = refusedUntil(end, (group ?? plan).windows.find(w => w.name === name)?.resetsAt, of.said ?? undefined, now);
-  const later = until ? null : new Date(now + LIMIT_PROBE_MS).toISOString();
-  const full = { name, utilization: 1, resetsAt: until ?? (unknown ? null : later) };
-  const probe = unknown ? later : null;
+  const known = (group ?? plan).windows.find(w => w.name === name)?.resetsAt;
+  const { full, probe } = refusedFill(name, refusedUntil(end, known, of.said, now), keepsUnknown(of), now);
   if (!group) return fullWindow(plan, full, probe);
   return { ...fullWindow(plan, laterOf(plan.windows.find(w => w.name === name), full), probe), groups: plan.groups!.map(g => (g === group ? fullWindow(g, full, probe) : g)) };
 }

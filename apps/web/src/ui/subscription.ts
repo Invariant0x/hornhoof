@@ -92,12 +92,15 @@ export function readingTime(t: Messages, language: Language, at: string): string
 }
 
 const WINDOW_MINUTES: Record<string, number> = { five_hour: 300, one_day: 1440, seven_day: 10080 };
+/* Windows named by words alone: a month, and one a provider refused a turn for without saying which, of no known length
+   (#2149). */
+const NAMED_WINDOWS = new Map<string, (t: Messages) => string>([['month', t => t.subs.month], [UNKNOWN_WINDOW, t => t.subs.unknownWindow]]);
 
 /* A window's name in two parts: its number with its unit, which reads left to right as one piece in either direction, and
    the words after it, as ", Opus". A name with no number is all words. */
 export function windowParts(t: Messages, name: string): [piece: string, words: string] {
-  if (name === 'month') return ['', t.subs.month];
-  if (name === UNKNOWN_WINDOW) return ['', t.subs.unknownWindow];
+  const named = NAMED_WINDOWS.get(name);
+  if (named) return ['', named(t)];
   const model = /^seven_day_([a-z]+)$/.exec(name)?.[1];
   if (model) return [t.subs.days(7), `, ${model[0]!.toUpperCase()}${model.slice(1)}`];
   const minutes = WINDOW_MINUTES[name] ?? Number(/^(\d+)_minutes$/.exec(name)?.[1]);

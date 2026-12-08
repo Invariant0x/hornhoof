@@ -1,12 +1,17 @@
 import { UNKNOWN_WINDOW, type Limits } from '@hornhoof/protocol';
-import { render, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { LanguageProvider } from '../src/i18n';
 import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
-import type { PlanQuota, SubView } from '../src/types';
+import { AgentWindow } from '../src/screens/AgentWindow';
+import type { OrchestratorState, PlanQuota, SubView } from '../src/types';
 import { AccountQuotas, LimitCell, LimitSummary, PlanHeadLimits } from '../src/ui/PlanLimits';
 import { holdingWords, probeOf, windowName } from '../src/ui/subscription';
-import { SUBS } from './api-mock';
+import { CARD, ME, mockApi, ORG, SUBS } from './api-mock';
+
+/* xterm needs a real canvas; the window only has to know the terminal is there. */
+vi.mock('../src/ui/AgentTerminal', () => ({ AgentTerminal: () => <div data-testid="live-terminal" /> }));
 
 /* #2149: a Codex plan's quota counts by account. The card shows each account's last reading with its time, and a refusal
    whose provider said no time it ends waits for a check of Hornhoof's, which it calls so and never a reset. Made-up machines,
@@ -95,3 +100,36 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
     }
   });
 });
+
+describe("the wait at a plan's limit in an employee's window (#2149)", () => {
+  const EVENTS = '/api/agents/orchestrator/events';
+  const READY = { ready: true, reason: null, busy: false, runningJobId: null, queued: 1 };
+  function openWindow(state: Partial<OrchestratorState>, language: 'en' | 'ru' = 'en') {
+    localStorage.setItem('hh-lang', language);
+    onTestFinished(() => localStorage.removeItem('hh-lang'));
+    mockApi({
+      'GET /api/agents/orchestrator': [200, { ...CARD, id: ORG.orchestrator!.id, kind: 'orchestrator', name: 'Orchestrator' }],
+      [`GET ${EVENTS}?last=300`]: [200, { events: [], state: { ...READY, ...state } }],
+      'POST /api/agents/orchestrator/start': [200, { started: false }],
+    });
+    render(<LanguageProvider><AgentWindow me={ME} org={ORG} agentId="orchestrator" onClose={() => {}} /></LanguageProvider>);
+  }
+
+  it('says until when the turns wait where the provider said when its limit starts over', async () => {
+    openWindow({ limitUntil: at(90) });
+    expect(await screen.findByText(/^The plan is at its limit\. Turns wait until .+ and go on by themselves then\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/Next check at/)).toBeNull();
+  });
+
+  it('says when Hornhoof checks the plan again where the provider said no time, never as a reset', async () => {
+    openWindow({ limitUntil: at(12), limitProbe: true });
+    expect(await screen.findByText(/^The plan is at its limit, and its provider said no time it starts over\. Next check at .+; turns go on by themselves once the plan takes them\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/Turns wait until/)).toBeNull();
+  });
+
+  it('says the check in Russian', async () => {
+    openWindow({ limitUntil: at(12), limitProbe: true }, 'ru');
+    expect(await screen.findByText(/^Лимит подписки исчерпан, а провайдер не сказал, когда он сбросится\. Следующая проверка в .+/)).toBeInTheDocument();
+  });
+});
+

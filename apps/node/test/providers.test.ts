@@ -11,7 +11,8 @@ import { CLAUDE_ALIASES, limitsForModel, type AgentEvent, type ProviderId, type 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { adapterFor, programFor } from '../src/providers/index.js';
 import { claudeEvents, claudeInterrupted, limitsFrom } from '../src/providers/claude.js';
-import { codexEvents, codexRateLimits, codexReading } from '../src/providers/codex.js';
+import { codexEvents, codexRateLimits, codexReading, confirmedReading } from '../src/providers/codex.js';
+import { confirmedAccount } from '../src/account.js';
 import { kimiContextSize, kimiEvents, kimiModels } from '../src/providers/kimi.js';
 import { agyModels, agyPlanLimits, agyStream, agyStreamSession, agyUsageLimits, installAgy } from '../src/providers/antigravity.js';
 import { childEnv, lastUrl } from '../src/providers/process.js';
@@ -560,6 +561,17 @@ describe('models', () => {
     const codex = adapter('codex');
     expect(await codex.limits!()).not.toBeNull();
     expect(codex.accountKey!()).toBeNull();
+  });
+
+  it('keys a reading by the account the provider named while the sign-in stays the same, and none without a reading (#2149)', async () => {
+    mkdirSync(home, { recursive: true });
+    const idToken = ['{"alg":"none"}', JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_user_id: 'user-1' } })].map(part => Buffer.from(part).toString('base64url')).join('.') + '.c2ln';
+    writeFileSync(join(home, 'auth.json'), JSON.stringify({ tokens: { id_token: idToken, account_id: 'acct-1' } }));
+    const limits = { status: 'allowed' as const, windows: [] };
+    const signIn = { accountId: 'acct-1', userId: 'user-1' };
+    expect(await confirmedReading(home, async () => ({ limits, accountId: 'acct-1' }))).toEqual({ limits, key: confirmedAccount('acct-1', signIn, signIn) });
+    expect(await confirmedReading(home, async () => ({ limits, accountId: 'acct-2' }))).toEqual({ limits, key: null });
+    expect(await confirmedReading(home, async () => null)).toEqual({ limits: null, key: null });
   });
 
   it("reads Codex's windows by their length, and a reached limit", () => {

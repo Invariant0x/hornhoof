@@ -49,6 +49,8 @@ describe('the rule of each table in a merge', () => {
     expect(BOOKKEEPING.machines).not.toContain('file_store_limit_bytes');
     /* How far a bot has read its messages is the leader's own count, and a person's layout and the company's city have their own clock. */
     expect([BOOKKEEPING.telegram_bots, BOOKKEEPING.map_layouts, BOOKKEEPING.world_layouts]).toEqual([['update_offset'], ['updated_at'], ['updated_at']]);
+    /* The account a node's provider confirmed is what the node says now, as its state is (#2149). */
+    expect(BOOKKEEPING.nodes).toEqual(expect.arrayContaining(['status', 'account_key']));
     /* A bot's token is the company's way out to a person: two that differ are the CEO's to settle. Two cities that differ
        are the company's world, never its people or access: the orchestrator's, like a person's map. */
     expect([ceosConflict('telegram_bots'), ceosConflict('map_layouts'), ceosConflict('world_layouts')]).toEqual([true, false, false]);
@@ -70,7 +72,7 @@ describe('the rule of each table in a merge', () => {
   });
 
   it('carries over nothing that belongs to the machine that leads, and lets nothing run again', () => {
-    for (const name of ['node_codes', 'machine_tickets', 'pending_wakes', 'sign_in_attempts', 'link_tls', 'wait_notices', 'harness_builds', 'harness_products', 'program_instances', 'program_deliveries', 'program_operator_cases', 'program_operator_signals', 'telegram_replies', 'telegram_chat_languages']) {
+    for (const name of ['node_codes', 'machine_tickets', 'pending_wakes', 'sign_in_attempts', 'link_tls', 'wait_notices', 'harness_builds', 'harness_products', 'program_instances', 'program_deliveries', 'program_operator_cases', 'program_operator_signals', 'telegram_replies', 'telegram_chat_languages', 'plan_account_limits']) {
       expect([name, ruleOf(name).kind]).toEqual([name, 'skip']);
     }
     const closes = (table: string) => (CLOSING[table] ?? []).flatMap(closing => closing.open.map(open => [open, closing.to]));
