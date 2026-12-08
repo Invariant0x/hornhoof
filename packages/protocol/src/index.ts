@@ -647,6 +647,9 @@ const NodeMessage = z.discriminatedUnion('type', [
     failure: Failure.optional(),
     /* The turn ended before its program started; older nodes send none. */
     unstarted: z.literal(true).optional(),
+    /* The turn ended before its words went in, as its program did not have Hornhoof's tools in time: it may go out again
+       as it was; older nodes send none (#2426). */
+    notSent: z.literal(true).optional(),
     /* The tokens the turn used; null when its program told none, left out by older nodes. */
     tokens: TurnTokens.nullable().optional(),
     /* How the agent's program ended, when the node saw it end: its exit code, or the name of the signal that ended it. */

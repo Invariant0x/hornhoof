@@ -643,7 +643,8 @@ describe('install.sh', () => {
     expect(r.calls.some(c => c.startsWith('docker pull') || c.startsWith('docker compose pull'))).toBe(false);
     expect(r.calls).toContain('docker compose up -d --no-build app node');
     expect(r.calls).not.toContain('docker compose up -d --no-build');
-    expect(r.calls.find(c => c.startsWith('docker run -d --name hornhoof-claude-1c07dac4'))).toMatch(new RegExp(` ghcr\\.io/invariant0x/hornhoof-node@sha256:${'d'.repeat(64)}$`));
+    /* The plan node goes on with its turn: the updater replaces it once the server names it free (#2426). */
+    expect(r.calls.some(c => c.includes('hornhoof-claude-1c07dac4') && (c.startsWith('docker run -d') || c.includes('prepare-stop')))).toBe(false);
   });
 
   /* The first update of a server from before runs through the updater it has, which downloads nothing and names the
@@ -674,6 +675,7 @@ describe('install.sh', () => {
         HORNHOOF_VERSION: '0.4.1',
         STUB_TUNNEL_SETTINGS: '{"url":"https://acme.hornhoof.test","name":"acme","key":"secret","tunnel":{"serverAddr":"hornhoof.test"}}',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081 hornhoof-glm-33333333=https://acme.hornhoof.test hornhoof-codex-9f1e2d3c=https://other.hornhoof.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-glm-33333333 id-of-hornhoof-codex-9f1e2d3c',
       },
     });
     expect(r.code).toBe(0);
@@ -695,6 +697,7 @@ describe('install.sh', () => {
         /* A name the company's machines use to tell each other who leads: no node ever joined through it. */
         STUB_TUNNEL_SETTINGS: '{"url":"https://x9k2.hornhoof.test","name":"x9k2","key":"secret","tunnel":{"serverAddr":"hornhoof.test"},"mode":"http","hidden":true}',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081 hornhoof-glm-33333333=https://x9k2.hornhoof.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-glm-33333333',
       },
     });
     expect(r.code).toBe(0);
@@ -714,6 +717,7 @@ describe('install.sh', () => {
         HORNHOOF_VERSION: '0.4.1',
         STUB_TUNNEL_SETTINGS: '{"url":"https://a b.test; rm -rf /","tunnel":{}}',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4',
       },
     });
     expect(r.code).toBe(0);
@@ -730,6 +734,7 @@ describe('install.sh', () => {
         HORNHOOF_SERVER_DIR: dir,
         HORNHOOF_VERSION: '0.4.1',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8081 hornhoof-kimi-22222222=https://hh.acme.test hornhoof-codex-9f1e2d3c=https://other.example.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-kimi-22222222 id-of-hornhoof-codex-9f1e2d3c',
       },
     });
     expect(r.code).toBe(0);
@@ -753,6 +758,7 @@ describe('install.sh', () => {
         HORNHOOF_SERVER_DIR: dir,
         HORNHOOF_VERSION: '0.4.1',
         STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=https://hh.acme.test hornhoof-kimi-22222222=https://hh.acme.test',
+        HORNHOOF_NODES_ONLY: 'id-of-hornhoof-claude-1c07dac4 id-of-hornhoof-kimi-22222222',
         STUB_EXTRA_HOSTS: 'hornhoof-claude-1c07dac4=host.docker.internal:host-gateway',
       },
     });
@@ -774,6 +780,7 @@ describe('install.sh', () => {
         HORNHOOF_SERVER_DIR: dir,
         HORNHOOF_VERSION: '0.4.1',
         STUB_CONTAINERS: `${node}=https://hh.acme.test`,
+        HORNHOOF_NODES_ONLY: `id-of-${node}`,
         STUB_EXTRA_HOSTS: `${node}=host.docker.internal:host-gateway`,
         STUB_EXTRA_HOSTS_UNREAD: node,
       },
@@ -860,7 +867,17 @@ describe('install.sh', () => {
   it('stops the built-in node gracefully and replaces it now for an urgent security update', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hh-server-'));
     writeFileSync(join(dir, '.env'), 'HORNHOOF_SECRET=s\nNODE_KEY=k\nPUBLIC_URL=http://localhost:8080\nHORNHOOF_VERSION=0.4.0\n');
-    const urgent = install({ args: ['server', '--urgent'], tty: '', env: { HORNHOOF_DIR: dir, HORNHOOF_VERSION: '0.4.2', STUB_NODE_RUNNING: 'ghcr.io/invariant0x/hornhoof-node:0.4.1' } });
+    const urgent = install({
+      args: ['server', '--urgent'],
+      tty: '',
+      env: {
+        HORNHOOF_DIR: dir,
+        HORNHOOF_VERSION: '0.4.2',
+        STUB_NODE_RUNNING: 'ghcr.io/invariant0x/hornhoof-node:0.4.1',
+        STUB_CONTAINERS: 'hornhoof-claude-1c07dac4=http://localhost:8080',
+        STUB_NODE_IMAGES: 'hornhoof-claude-1c07dac4=ghcr.io/invariant0x/hornhoof-node:0.4.1',
+      },
+    });
     expect(urgent.code).toBe(0);
     expect(urgent.calls).toContain('docker compose up -d --no-build');
     const intent = indexOf(urgent.calls, 'docker exec nodecid node /app/apps/node/dist/main.js prepare-stop hornhoof_update');
@@ -868,6 +885,7 @@ describe('install.sh', () => {
     expect(intent).toBeGreaterThanOrEqual(0);
     expect(stopped).toBeGreaterThan(intent);
     expect(urgent.calls.indexOf('docker compose up -d --no-build')).toBeGreaterThan(stopped);
+    expect(urgent.calls.some(c => c.startsWith('docker run -d --name hornhoof-claude-1c07dac4 '))).toBe(true);
   });
 
   describe('run by an updater, with a new node image', () => {
@@ -904,13 +922,23 @@ describe('install.sh', () => {
       expect(r.env).toContain(`HORNHOOF_NODE_REF=${newNode}`);
     });
 
-    it('replaces the built-in node and those on this computer once the server said they are free', () => {
+    /* #2426: an updater from before this says the nodes are free for an urgent or a confirmed update of the server. The
+       server names each node it lets go of, so a word that names none moves none: the built-in node and the plan nodes on
+       this computer go on with their turns, and the updater replaces each once the server says it is free. */
+    it('keeps the nodes and their turns when an updater from before this says they are free for an urgent update (#2426)', () => {
       const r = fromUpdater({ HORNHOOF_NODES_FREE: '1' });
       expect(r.code).toBe(0);
+      expect(r.calls).toContain('docker compose up -d --no-build app');
+      expect(r.calls).not.toContain('docker compose up -d --no-build app node');
+      expect(replaced(r.calls)).toEqual([]);
+      expect(r.env).toContain(`HORNHOOF_NODE_REF=${newNode}`);
+    });
+
+    it('replaces the built-in and plan nodes once replace_nodes confirms a legacy server drained them all (#2426)', () => {
+      const r = fromUpdater({ HORNHOOF_NODES_FREE: '1', HORNHOOF_NODES_DRAINED: '1', STUB_NODE_IMAGES: `${personal}=${oldNode}` });
+      expect(r.code).toBe(0);
       expect(r.calls).toContain('docker compose up -d --no-build app node');
-      expect(r.calls).toContain('docker exec nodecid node /app/apps/node/dist/main.js prepare-stop hornhoof_update');
-      expect(r.calls).toContain(`docker exec ${personal} node /app/apps/node/dist/main.js prepare-stop hornhoof_update`);
-      expect(r.calls.some(c => c.startsWith(`docker rm -f ${personal}-old-`))).toBe(true);
+      expect(r.calls.some(c => c.startsWith(`docker run -d --name ${personal} `))).toBe(true);
     });
 
     it('starts a built-in node that does not run, which has no work to wait for', () => {
@@ -919,8 +947,25 @@ describe('install.sh', () => {
       expect(r.calls).toContain('docker compose up -d --no-build app node');
     });
 
+    /* #2426: a built-in node that does not run says nothing of the plan nodes beside it, which may be in the middle of a
+       turn: each goes once the server names it. */
+    it('leaves the plan nodes with their turns when the built-in node does not run (#2426)', () => {
+      const r = fromUpdater({ STUB_NODE_RUNNING: '' });
+      expect(r.code).toBe(0);
+      expect(replaced(r.calls).filter(c => c.includes(personal))).toEqual([]);
+    });
+
+    /* #2426: a plan node another install on this computer moved to this build already, by another name of the same image,
+       goes on with its turns. */
+    it('leaves a plan node it names that runs the same node image by another name (#2426)', () => {
+      const sameImage = 'ghcr.io/invariant0x/hornhoof-node:0.7.0';
+      const r = fromUpdater({ HORNHOOF_NODES_ONLY: `id-of-${personal}`, STUB_NODE_IMAGES: `${personal}=${sameImage}`, STUB_IMAGE_IDS: `${sameImage}=sha256:same ${newNode}=sha256:same` });
+      expect(r.code).toBe(0);
+      expect(replaced(r.calls).filter(c => c.includes(personal))).toEqual([]);
+    });
+
     it('removes a stopped plan node on the server computer whose volume marks its plan removed instead of starting it', () => {
-      const r = fromUpdater({ HORNHOOF_NODES_FREE: '1', STUB_STOPPED: personal, STUB_REMOVED: personal });
+      const r = fromUpdater({ HORNHOOF_NODES_FREE: '1', HORNHOOF_NODES_ONLY: `id-of-${personal}`, STUB_STOPPED: personal, STUB_REMOVED: personal });
       expect(r.code).toBe(0);
       expect(r.calls).toContain(`docker rm -f ${personal}`);
       expect(r.calls).toContain(`docker volume rm ${personal}`);
@@ -932,6 +977,7 @@ describe('install.sh', () => {
       const unlabeled = 'hornhoof-kimi-00000000';
       const r = fromUpdater({
         HORNHOOF_NODES_FREE: '1',
+        HORNHOOF_NODES_ONLY: `id-of-${personal} id-of-${foreign} id-of-${unlabeled}`,
         STUB_CONTAINERS: `${personal}=http://localhost:8081 ${foreign}=https://other.example ${unlabeled}`,
         STUB_STOPPED: `${personal} ${foreign} ${unlabeled}`,
         STUB_REMOVED: `${foreign} ${unlabeled}`,
