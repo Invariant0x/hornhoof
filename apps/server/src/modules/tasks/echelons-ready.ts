@@ -14,7 +14,7 @@ import { availableExecutor, requireTestsReport } from './echelons-tests.js';
 import { requireTaskHead } from './echelons-update.js';
 import { captureReview, exactComparison, type Review } from './review-context.js';
 import { changeRoute, skippedAuthorReview, type Route } from './route-records.js';
-import { refuse, type Moved, type Task, type Tx, type Wake } from './state.js';
+import { refuse, type Moved, type Task, type Wake } from './state.js';
 import { move } from './transitions.js';
 
 type Reader = Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'templates' | 'readCompare' | 'readCommit' | 'readTree'>>;
