@@ -924,7 +924,7 @@ describe("the shared folders after a part", () => {
     resolve(basename(path).startsWith('u-') ? Object.assign(Object.create(seen) as Stats, { uid: user.uid, gid: 5 }) : seen);
   });
 
-  it('walks a chain of a thousand folders every user may write to at once, giving the event loop turns, no deeper than its limit, and says so', async () => {
+  it('walks a chain of a thousand folders every user may write to at once, no deeper than its limit, and says so', async () => {
     const shared = nodeDir(), proc = nodeDir(), at = (depth: number) => join(shared, ...Array<string>(depth).fill('d'));
     onTestFinished(() => { rmSync(shared, { recursive: true, force: true }); });
     for (let depth = 1; depth <= 1000; depth++) {
@@ -934,34 +934,104 @@ describe("the shared folders after a part", () => {
     writeFileSync(join(at(3), 'u-left'), 'x');
     writeFileSync(join(at(20), 'u-left'), 'x');
     const calls: { path: string; as: { uid: number; gid: number } }[] = [];
-    let walking = true, turned = false;
-    setImmediate(() => { turned = walking; });
     const started = performance.now();
 
-    const stays = await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls) }).finally(() => { walking = false; });
+    const stays = await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls) });
 
-    expect(turned, 'the event loop turned while the node walked').toBe(true);
     expect(performance.now() - started).toBeLessThan(5_000);
     expect(calls).toEqual([{ path: join(at(3), 'u-left'), as: user }]);
     expect(existsSync(join(at(20), 'u-left'))).toBe(true);
     expect(stays).toEqual([`${at(SHARED_WALK.depth + 1)}: folders every user may write to, nested deeper than ${SHARED_WALK.depth} in one another, are not looked into`]);
   });
 
-  it('looks at no more entries of a shared folder in one cleanup than its limit, says so, and goes on from there after the next part', async () => {
+  it('gives timers their turn while it looks at the entries of a shared folder', async () => {
+    const shared = nodeDir(), proc = nodeDir();
+    for (let n = 0; n < 5000; n++) writeFileSync(join(shared, `o-${n}`), '');
+    writeFileSync(join(shared, 'u-left'), 'x');
+    /* A timer set as the node looks at the first entry fires before it looked at the last. */
+    let looked = 0, firedAt: number | null = null;
+    const look = (path: string) => {
+      if (++looked === 1) setTimeout(() => { firedAt = looked; }, 0);
+      return lookAtOnce(path);
+    };
+
+    await clearShared(user, [shared], { proc, look, remove: removing([]) });
+
+    /* The walk looks at 5001 entries, and the removal at what it removed. */
+    expect(looked).toBe(5002);
+    expect(firedAt, 'the timer fired while the node looked at the entries').toBeGreaterThan(0);
+    expect(firedAt).toBeLessThan(5001);
+  });
+
+  it('looks at every entry of the shared folder itself, whatever the count: what others left there hides nothing the user left', async () => {
     const shared = nodeDir(), proc = nodeDir(), limits = { entries: 5 };
-    for (let n = 0; n < 8; n++) writeFileSync(join(shared, `o-${n}`), 'theirs\n');
+    for (let n = 0; n < 20; n++) writeFileSync(join(shared, `a-${n}`), 'theirs\n');
     writeFileSync(join(shared, 'u-0'), 'x');
     writeFileSync(join(shared, 'u-1'), 'x');
     const calls: { path: string; as: { uid: number; gid: number } }[] = [];
 
-    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits })).toEqual([
-      `${shared}: the node looks at 5 entries of a shared folder in one cleanup, so the rest is looked at after the next part`,
-    ]);
-    expect(calls, 'what others own comes first, and fills the cleanup').toEqual([]);
-
     expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits })).toEqual([]);
     expect(calls.map(call => call.path)).toEqual([join(shared, 'u-0'), join(shared, 'u-1')]);
-    expect(readdirSync(shared).sort()).toEqual(['o-0', 'o-1', 'o-2', 'o-3', 'o-4', 'o-5', 'o-6', 'o-7']);
+  });
+
+  /* Folders of others in a shared folder, every user may write to, each with an entry of theirs, and one the user left. */
+  const openFolders = (shared: string, names: readonly string[]) => {
+    for (const name of names) {
+      mkdirSync(join(shared, name));
+      chmodSync(join(shared, name), 0o777);
+      writeFileSync(join(shared, name, 'o-0'), 'theirs\n');
+      writeFileSync(join(shared, name, 'u-left'), 'x');
+    }
+  };
+
+  it('reads no more entries of the folders of others in one cleanup than its limit, says so, goes on from there to the end and then from the start', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    openFolders(shared, ['a', 'b', 'c', 'd']);
+    const clear = (entries: number) => clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { entries } });
+    const stopped = `${shared}: the node reads %d entries of the folders of others in it every user may write to in one cleanup, so those past them are looked into after the next part`;
+    const inside = (...names: string[]) => names.map(name => join(shared, name, 'u-left'));
+
+    /* Each folder counts its entries and itself: three folders fill a count of 7, and d waits. */
+    expect(await clear(7)).toEqual([stopped.replace('%d', '7')]);
+    expect(calls.map(call => call.path)).toEqual(inside('a', 'b', 'c'));
+    /* The next cleanup goes on from d, and then from the start: what the user left in a since, before where it stopped, goes. */
+    writeFileSync(join(shared, 'a', 'u-new'), 'x');
+    expect(await clear(7)).toEqual([stopped.replace('%d', '7')]);
+    expect(calls.slice(3).map(call => call.path)).toEqual([...inside('d'), join(shared, 'a', 'u-new')]);
+    /* One that gets round to where it went on from has walked every folder, and the one after it starts from the start. */
+    expect(await clear(100)).toEqual([]);
+    writeFileSync(join(shared, 'd', 'u-late'), 'x');
+    expect(await clear(5)).toEqual([stopped.replace('%d', '5')]);
+    expect(existsSync(join(shared, 'd', 'u-late'))).toBe(true);
+    expect(calls).toHaveLength(5);
+  });
+
+  it('goes into the folder it stopped at next time, though a folder on the way to it holds more entries than the count', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    mkdirSync(join(shared, 'big'));
+    chmodSync(join(shared, 'big'), 0o777);
+    for (let n = 0; n < 10; n++) writeFileSync(join(shared, 'big', `o-${n}`), 'theirs\n');
+    openFolders(join(shared, 'big'), ['x']);
+    const clear = () => clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { entries: 5 } });
+
+    expect(await clear()).toHaveLength(1);
+    expect(calls).toEqual([]);
+    expect(await clear()).toEqual([]);
+    expect(calls.map(call => call.path)).toEqual([join(shared, 'big', 'x', 'u-left')]);
+  });
+
+  it('goes on next time from where it went on from this time, while a program of the user still runs', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    openFolders(shared, ['a', 'b']);
+    running(proc, user.uid);
+    const limits = { entries: 3 };
+
+    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits })).toEqual([
+      `What user ${user.uid} left in the shared folders stays: a program of user ${user.uid} still runs`,
+      `${shared}: the node reads 3 entries of the folders of others in it every user may write to in one cleanup, so those past them are looked into after the next part`,
+    ]);
+    expect(await clearShared(user, [shared], { proc: nodeDir(), look: lookAtOnce, remove: removing(calls), limits })).toHaveLength(1);
+    expect(calls.map(call => call.path)).toEqual([join(shared, 'a', 'u-left')]);
   });
 
   it('keeps shared files when a zombie thread-group leader still has live worker threads, and runTests survives unlistable /proc', async () => {
