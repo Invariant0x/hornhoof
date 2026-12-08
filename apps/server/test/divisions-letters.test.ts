@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { requests, tasks } from '../src/db/schema.js';
+import { agents, requests, tasks } from '../src/db/schema.js';
 import { brokeDown } from '../src/modules/tasks/engine.js';
 import { divisionsCompany } from './divisions-company.js';
 import { call, text, work } from './turns-company.js';
@@ -19,7 +19,25 @@ describe('a task given to a division (б)', () => {
     expect(given.isError, text(given)).toBeFalsy();
     const [task] = await c.db.select().from(tasks).where(eq(tasks.title, 'Spring campaign'));
     expect(task).toMatchObject({ divisionId: c.marketing.id, departmentId: null, assigneeAgentId: c.mira.id });
-    expect((await c.queued(c.mira.id)).map(j => j.taskId)).toEqual([task!.id]);
+    const woken = await c.woken(c.mira.id);
+    expect(woken.map(j => j.taskId)).toEqual([task!.id]);
+    expect(woken[0]!.prompt).toContain('is a division task: hand it to the heads by stage, and report when everything is accepted.');
+  });
+
+  it("is handed by the project manager to the heads of the division's departments, and to no department outside it", async () => {
+    const c = await divisionsCompany();
+    const mira = await c.tools(c.mira);
+    const handed = await call(mira, 'add_tasks', { tasks: [work(c.content.id, 'Campaign script'), work(c.video.id, 'Campaign cut')] });
+    expect(handed.isError, text(handed)).toBeFalsy();
+    const given = await c.db.select().from(tasks).where(eq(tasks.createdByAgentId, c.mira.id));
+    expect(given.map(t => [t.title, t.departmentId, t.divisionId, t.assigneeAgentId]).sort()).toEqual([
+      ['Campaign cut', c.video.id, null, c.vic.id],
+      ['Campaign script', c.content.id, null, c.cora.id],
+    ]);
+    const outside = await call(mira, 'add_tasks', { tasks: [work(c.sales.id, 'Price list')] });
+    expect(outside.isError).toBe(true);
+    expect(text(outside)).toContain('division');
+    expect(await c.db.select().from(tasks).where(eq(tasks.title, 'Price list'))).toEqual([]);
   });
 
   it('is given by the head of a department of the division as a request, and refused to the head of a department outside it', async () => {
@@ -31,6 +49,14 @@ describe('a task given to a division (б)', () => {
     const outside = await call(await c.tools(c.sara), 'add_tasks', { tasks: [{ ...work('', 'Price list'), department: undefined, division: c.marketing.id }] });
     expect(outside.isError).toBe(true);
     expect(await c.db.select().from(tasks).where(eq(tasks.title, 'Price list'))).toEqual([]);
+  });
+  it('is refused while its project manager is switched off, and does not fall to the orchestrator', async () => {
+    const c = await divisionsCompany();
+    await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.mira.id));
+    const given = await call(await c.tools(c.orchestrator), 'add_tasks', { tasks: [{ ...work('', 'Spring campaign'), department: undefined, division: c.marketing.id }] });
+    expect(given.isError).toBe(true);
+    expect(text(given)).toContain('switched off');
+    expect(await c.db.select().from(tasks).where(eq(tasks.title, 'Spring campaign'))).toEqual([]);
   });
 });
 
@@ -83,6 +109,18 @@ describe('letters between employees of a division', () => {
     expect(text(next)).toContain('Mira');
     const down = await send(c, c.mira, c.vic);
     expect(down.isError, text(down)).toBeFalsy();
+  });
+
+  it("take what a head of a division tells up to its project manager, and the manager's summary to the orchestrator", async () => {
+    const c = await divisionsCompany();
+    const tell = async (from: { id: string }, words: string) => call(await c.tools(from), 'tell_orchestrator', { text: words });
+    const head = await tell(c.cora, 'The editorial plan needs a decision on the budget.');
+    expect(text(head)).toBe('Told Mira, the project manager of your division.');
+    expect((await c.woken(c.mira.id)).map(j => j.prompt)).toEqual([expect.stringContaining('The editorial plan needs a decision on the budget.')]);
+    const summary = await tell(c.mira, 'Daily summary: the campaign is on time.');
+    expect(text(summary)).toBe('Told the orchestrator.');
+    expect((await c.woken(c.orchestrator.id)).map(j => j.prompt)).toEqual([expect.stringContaining('Daily summary: the campaign is on time.')]);
+    expect(text(await tell(c.sara, 'The price list is late.'))).toBe('Told the orchestrator.');
   });
 
   it('send a head of a department in no division to the orchestrator for another department, as before', async () => {

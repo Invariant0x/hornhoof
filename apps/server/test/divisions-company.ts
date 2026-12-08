@@ -1,5 +1,5 @@
 import type { ServerMessage } from '@hornhoof/protocol';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { onTestFinished } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
 import { agents, companies, departments, divisions, jobs, people, subscriptions, tasks } from '../src/db/schema.js';
@@ -62,13 +62,13 @@ export async function divisionsCompany() {
     const [row] = await db.update(tasks).set({ divisionId: 'divisionId' in place ? place.divisionId : null }).where(eq(tasks.id, made.id)).returning();
     return row!;
   };
-  /* Turns queued for an agent, oldest first. */
-  const queued = async (agentId: string) =>
-    db.select({ prompt: jobs.prompt, taskId: jobs.taskId }).from(jobs).where(and(eq(jobs.agentId, agentId), eq(jobs.status, 'queued'))).orderBy(asc(jobs.createdAt));
+  /* The turns an agent was woken for, oldest first: the built-in machine starts one at once. */
+  const woken = async (agentId: string) =>
+    db.select({ prompt: jobs.prompt, taskId: jobs.taskId }).from(jobs).where(and(eq(jobs.agentId, agentId), inArray(jobs.status, ['queued', 'running']))).orderBy(asc(jobs.createdAt));
   return {
     app, db, ctx: app.ctx, companyId, ceo: ceo!, ceoToken, orchestrator: orchestrator!,
     marketing: marketing!, content: content!, video: video!, sales: sales!,
     mira: mira!, cora, wen, vic, val, sara, sam,
-    tools, taskOf, queued,
+    tools, taskOf, woken,
   };
 }
