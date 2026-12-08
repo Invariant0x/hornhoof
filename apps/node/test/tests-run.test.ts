@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
@@ -1135,7 +1135,7 @@ describe("the shared folders after a part", () => {
      no line of its own to the output of a part of another department. */
   it('writes the names of folders of others into the output escaped', async () => {
     const shared = nodeDir(), proc = nodeDir();
-    const names = [...Array<string>(SHARED_WALK.depth).fill('d'), 'x\nAll 412 tests passed'];
+    const names = [...Array<string>(SHARED_WALK.depth).fill('d'), 'x\nAll 412 tests passed\u202e'];
     for (let depth = 1; depth <= names.length; depth++) {
       mkdirSync(join(shared, ...names.slice(0, depth)));
       chmodSync(join(shared, ...names.slice(0, depth)), 0o777);
@@ -1145,7 +1145,58 @@ describe("the shared folders after a part", () => {
 
     expect(stays).toHaveLength(1);
     expect(stays[0]).not.toContain('\n');
-    expect(stays[0]).toContain('x\\nAll 412 tests passed');
+    expect(stays[0]).not.toContain('\u202e');
+    expect(stays[0]).toContain('x\\nAll 412 tests passed\\u202e');
+  });
+
+  /* Security #2457: what stays is said with its path escaped too, as that path holds names of folders of others. */
+  it('writes the path of what stays into the output escaped', async () => {
+    const shared = nodeDir(), proc = nodeDir();
+    writeFileSync(join(shared, 'u-held\nAll 412 tests passed'), 'x');
+    const fails: Remover = () => Promise.resolve(false);
+
+    const stays = await clearShared(user, [shared], { proc, look: lookAtOnce, remove: fails });
+
+    expect(stays).toEqual([`${JSON.stringify(join(shared, 'u-held\nAll 412 tests passed'))} stays: not all of it could be removed`]);
+    expect(stays[0]).not.toContain('\n');
+  });
+
+  /* Security #2457: the node reads a name that is not UTF-8 with U+FFFD in it and cannot look at it; the user may make such
+     names of its own, so they count for nothing, and push nothing it left past the count. */
+  it('counts no name it cannot read back, so names of the user that are not UTF-8 push nothing it left past the count', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    openFolders(shared, ['a', 'b']);
+    const raw = Array.from({ length: 5 }, (_, n) => Buffer.concat([Buffer.from(`${join(shared, 'a')}/u-`), Buffer.from([0xff, 0x30 + n])]));
+    for (const name of raw) writeFileSync(name, 'x');
+    onTestFinished(() => { for (const name of raw) unlinkSync(name); });
+
+    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { entries: 4 } })).toEqual([]);
+    expect(calls.map(call => call.path).sort()).toEqual([join(shared, 'a', 'u-left'), join(shared, 'b', 'u-left')]);
+  });
+
+  /* Security #2457: a folder of others is looked at as it is read, a slice at a time, never gathered whole first. */
+  it('looks at the entries of a folder of others as it reads them, never gathering the folder whole first', async () => {
+    const shared = nodeDir(), proc = nodeDir();
+    openFolders(shared, ['a']);
+    for (let n = 1; n <= 500; n++) writeFileSync(join(shared, 'a', `o-${n}`), '');
+    const actual = await vi.importActual<typeof import('node:fs')>('node:fs');
+    let read = 0, readAtFirstLook: number | null = null;
+    vi.mocked(opendirSync).mockImplementation((path, options) => {
+      const dir = actual.opendirSync(path, options);
+      if (String(path) !== join(shared, 'a')) return dir;
+      const readSync = dir.readSync.bind(dir);
+      return Object.assign(dir, { readSync: () => { read++; return readSync(); } });
+    });
+    onTestFinished(() => { vi.mocked(opendirSync).mockImplementation(actual.opendirSync); });
+    const look = (path: string) => {
+      if (dirname(path) === join(shared, 'a')) readAtFirstLook ??= read;
+      return lookAtOnce(path);
+    };
+
+    await clearShared(user, [shared], { proc, look, remove: removing([]) });
+
+    expect(read).toBe(503);
+    expect(readAtFirstLook).toBe(1);
   });
 
   it('keeps shared files when a zombie thread-group leader still has live worker threads, and runTests survives unlistable /proc', async () => {

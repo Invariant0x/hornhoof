@@ -205,9 +205,9 @@ type FoundShared = { path: string; chain: readonly PinnedFolder[] };
    folders open to all the pass may enter, as many as the count can reach, by the order of their names. Every entry of a
    folder entered is looked at, however many: a folder read only in part would keep what lies past the part from every
    cleanup, and others may fill the shared folder itself, which is read whole anyway, as freely. What counts is each folder
-   the walk tries to enter and each name in it but the user's own and links to a file with other names: a part cannot push
-   what it left past the count, to the next part, of another department, run by the same user, with entries of its own nor
-   with links it made to a file of another user. */
+   the walk tries to enter and each name in it but the user's own, links to a file with other names, and names the node
+   cannot read back: a part cannot push what it left past the count, to the next part, of another department, run by the
+   same user, with entries of its own, links it made to a file of another user, or names of its own that are not UTF-8. */
 export const SHARED_WALK = { depth: 8, entries: 10_000, slice: 64 } as const;
 type WalkLimits = { depth: number; entries: number; slice: number };
 export type SharedOptions = RunsOptions & { limits?: Partial<WalkLimits> };
@@ -274,8 +274,9 @@ function walkNotes(place: string, walk: Walk): string[] {
 }
 
 /* A path of names others chose, as the part's output shows it: escaped, so a line break in a name adds no line of its own to
-   the output of a part of another department (Security #2457). */
-const shown = (path: string): string => JSON.stringify(path);
+   the output of a part of another department, nor does a character that breaks a line or turns the text round where it is
+   shown (Security #2457). */
+const shown = (path: string): string => JSON.stringify(path).replace(/[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /* Where a folder, by its names from the shared folder down, lies from where a cleanup stopped: before it, on the way to it,
    or at it and after it, in it too. Names go in the order of sort(). */
@@ -405,11 +406,14 @@ async function leftBy(walk: Walk, chain: readonly PinnedFolder[], at: readonly s
   for (const name of namesOf(here.path, walk.limits.slice)) {
     const seen = await othersEntry(walk, chain, name);
     if (seen === 'own') continue;
-    if (counted && !linkedElsewhere(seen)) walk.read += 1;
+    if (counted && countsAsOthers(name, seen)) walk.read += 1;
     if (seen && openToAll(seen) && !walk.stop && !outside([...at, name], walk.bound)) keepOpen(open, { name, dev: seen.dev, ino: seen.ino }, walk.limits.entries + 2);
   }
   if (!chainIntact(chain)) return;
-  for (const one of open.sort(byName)) await enterOpenFolder(walk, chain, one, [...at, one.name]);
+  for (const one of open.sort(byName)) {
+    if (++walk.looked % walk.limits.slice === 0) await nextTurn();
+    await enterOpenFolder(walk, chain, one, [...at, one.name]);
+  }
 }
 
 /* What an entry is, where others own it, or null where it is gone; one the user owns is kept for removal. */
@@ -421,10 +425,15 @@ async function othersEntry(walk: Walk, chain: readonly PinnedFolder[], name: str
   return 'own';
 }
 
-/* A link to a file that has other names: the user may link a file of another user it may write to, and so make entries of
-   others in numbers at no cost; it counts for nothing, as the user's own entries do (Security #2457). A name gone before it
-   was looked at counts, so whoever makes and removes names cannot keep a cleanup going. */
-const linkedElsewhere = (seen: Stats | null): boolean => seen !== null && !seen.isDirectory() && seen.nlink > 1;
+/* Whether an entry that is not the user's counts (Security #2457). A link to a file that has other names does not: the user
+   may link a file of another user it may write to, and so make entries of others in numbers at no cost. A name gone before
+   the node looked at it counts, so names others make and remove use up the folders a cleanup enters, unless the node could
+   not read the name back: bytes that are not UTF-8 come as U+FFFD, the look of such a name fails, and the user may make such
+   names of its own. */
+function countsAsOthers(name: string, seen: Stats | null): boolean {
+  if (seen === null) return !name.includes('\uFFFD');
+  return seen.isDirectory() || seen.nlink <= 1;
+}
 
 /* The folders open to all of a folder a pass may enter, by the order of their names: no more than the count can reach and the
    one it stops at, as each the walk tries to enter counts, so however many others make, the node keeps and sorts no more than
