@@ -2405,7 +2405,7 @@ export const en = {
     copyGaveUpStateSince: (at: string) =>
       `Hornhoof could not read copy-state.json on this machine (${at}), so the copy stays parked. Nothing was deleted or reset, and the database on this machine is left untouched.`,
     copyGaveUpStateDo:
-      'Check or restore copy-state.json in the keeper folder on this machine (a backup of the unreadable file is saved beside it), then press "Try again" on its card in Machines. Pressing "Try again" reads the file again and resets nothing while it stays unreadable.',
+      'Check or restore copy-state.json in the keeper folder on this machine (when the unreadable file can be copied, a backup of it is saved beside it), then press "Try again" on its card in Machines. Pressing "Try again" reads the file again and resets nothing while it stays unreadable.',
     mergeStuck: (merge: string) => `Bringing back ${merge} does not go through, and the database's history is not cleaned meanwhile`,
     mergeStuckSince: (at: string, tries: number) => `Waiting since ${at}, ${plural('en', tries, { one: `tried ${tries} time`, other: `tried ${tries} times` })}. Until it goes through, the history of changes in the database is kept whole and keeps growing.`,
     mergeStuckError: (error: string) => `The last try said: ${error}`,

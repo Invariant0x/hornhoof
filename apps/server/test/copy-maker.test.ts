@@ -1283,6 +1283,31 @@ describe('the maker of a copy', () => {
     expect(s.kept()).toMatchObject({ swap: 'drop_db' });
     /* The new copy is in place and is read. */
     expect(maker.mode()).toBe('read');
+    /* The swap leaves it standing, so the machine's card lists it as one that led (#2411). */
+    expect((await maker.oldDatabases()).map(db => [db.name, db.why])).toEqual([['hornhoof_old_20261111t120000', 'led']]);
+  });
+
+  it("neither lists nor drops at a person's word the old database of a swap that goes on, which the swap drops itself (#2411)", async () => {
+    const s = stand();
+    const old = 'hornhoof_old_20261111t120000';
+    const merged: CopyOrder = { ...ORDER, old: 'merged' };
+    const maker = await following(s);
+    await maker.tick({ ...ORDER, slot: 'lost' });
+    await remade(s, maker);
+    await maker.tick(merged);
+    s.later(2000);
+    for (let ticks = 0; ticks < 8 && s.kept().swap !== 'enable'; ticks++) await maker.tick(merged);
+    expect([s.kept().swap, s.databases.has(old)]).toEqual(['enable', true]);
+    /* The copy that was read is renamed and on its way out: the card offers no delete of it. */
+    expect(await maker.oldDatabases()).toEqual([]);
+    /* A drop the leader still says of that name is not run: the swap goes on with its own steps. */
+    s.run.length = 0;
+    await maker.tick(merged, [old]);
+    expect(s.run.filter(line => line.includes('DROP DATABASE'))).toEqual([]);
+    expect(s.state.lines.filter(line => line.includes("at the owner's confirmed request"))).toEqual([]);
+    expect([s.kept().swap, s.databases.has(old)]).toEqual(['drop_sub', true]);
+    for (let ticks = 0; ticks < 8 && s.kept().swap !== null; ticks++) await maker.tick(merged);
+    expect([...s.databases.keys()]).toEqual(['hornhoof']);
   });
 
   /* The leader's side on, and the updater's part played whenever the maker asks: a run of seconds of virtual time, each

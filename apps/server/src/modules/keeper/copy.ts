@@ -1076,6 +1076,7 @@ export class CopyMaker {
     const sql = this.opts.db(name);
     try {
       const isLed = await this.led(sql);
+      if (this.swapDrops(name, isLed)) return null;
       const sized = await this.one<{ size: number }>(sql, 'SELECT pg_database_size(current_database())::float8 AS size');
       const isUpgraded = name === `hornhoof_old_${parsed.stamp}` && upgraded.has(parsed.stamp);
       return { name, bytes: Number(sized?.size ?? 0), createdAt: parsed.createdAt, why: isLed ? 'led' : isUpgraded ? 'upgraded' : 'unmarked' };
@@ -1121,6 +1122,13 @@ export class CopyMaker {
 
   private isSwappingOld(name: string): boolean {
     return !this.unparsed && Boolean(this.kept.swap && this.kept.stamp && name === `hornhoof_old_${this.kept.stamp}`);
+  }
+
+  /* The old database of a swap that goes on is no kept one when the swap drops it itself, as dropOld does: unless it
+     stays, or it led and no bundle of it is recorded. The card says none of these goes without a person (#2411). */
+  private swapDrops(name: string, isLed: boolean): boolean {
+    if (!this.isSwappingOld(name) || this.kept.stays || this.kept.keepOld !== null) return false;
+    return !isLed || (this.kept.old?.led !== undefined && this.saved());
   }
 
   private async dropLocalSubscriptions(sql: Sql): Promise<void> {

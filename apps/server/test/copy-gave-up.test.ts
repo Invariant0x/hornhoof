@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { orchestratorHeaders } from '../src/auth/internal.js';
 import { hashToken } from '../src/crypto/tokens.js';
-import { agents, jobs, machines, subscriptions } from '../src/db/schema.js';
+import { agents, companies, jobs, machines, people, sessions, subscriptions } from '../src/db/schema.js';
 import { aclCompany } from './agent-view-company.js';
 import { as } from './helpers.js';
 
@@ -170,6 +170,59 @@ describe('a copy its keeper gave up', () => {
     expect((await peers()).json<{ dropOld?: string[] }>().dropOld).toEqual([OLD_DB_TWO]);
     expect((await drop(OLD_DB, as(c.tokens.bob))).statusCode).toBe(202);
     expect((await peers()).json<{ dropOld?: string[] }>().dropOld).toEqual([OLD_DB_TWO]);
+  });
+
+  it("refuses a kept old database's deletion and list to an assistant of the CEO or the machine's owner, and to every person of another company (#2411)", async () => {
+    const c = await aclCompany({ TUNNEL_HOST: 'localhost', HORNHOOF_MACHINE_ID: 'a1b2c3d4'.repeat(4) });
+    const [box] = await c.db.insert(machines).values({
+      companyId: c.companyId, personId: c.ids.bob, machineKey: 'guarded-db-box-12345', hostname: 'GuardedBox', kind: 'computer', role: 'data', networkId: '66'.repeat(32),
+    }).returning();
+    const oldDatabases = [{ name: OLD_DB, bytes: 15_728_640, createdAt: '2026-11-24T18:30:00.000Z', why: 'unmarked' }];
+    expect((await c.app.inject({ method: 'POST', url: '/api/network/report', ...from(box!.id), payload: { oldDatabases } })).statusCode).toBe(204);
+    const dropOld = async () => (await c.app.inject({ url: '/api/network/peers', ...from(box!.id) })).json<{ dropOld?: string[] }>().dropOld;
+    const drop = (who: object) => c.app.inject({ method: 'POST', url: `/api/machines/${box!.id}/old-databases/drop`, payload: { name: OLD_DB }, ...who });
+    const listed = async (who: object) => {
+      const res = await c.app.inject({ url: '/api/machines', ...who });
+      return { status: res.statusCode, box: res.statusCode === 200 ? res.json<{ machines: { id: string }[] }>().machines.find(m => m.id === box!.id) : undefined };
+    };
+
+    /* The CEO's and Bob's own assistants, by their keys and by their own agents. */
+    const keys: string[] = [];
+    for (const owner of ['ceo', 'bob'] as const) {
+      const added = await c.app.inject({ method: 'POST', url: '/api/people/assistants', payload: { name: `Ava of ${owner}`, owner: c.ids[owner], program: 'avaclone' }, ...as(c.tokens[owner]) });
+      expect(added.statusCode).toBe(201);
+      const { key } = (await c.app.inject({ method: 'POST', url: `/api/people/${added.json().person.id}/key`, ...as(c.tokens[owner]) })).json<{ key: string }>();
+      keys.push(key);
+    }
+    const [sub] = await c.db.select().from(subscriptions).limit(1);
+    const [assistantAgent] = await c.db.insert(agents).values({ companyId: c.companyId, name: 'Ava', kind: 'assistant', model: '', subscriptionId: sub!.id }).returning();
+    for (const who of [
+      ...keys.map(key => ({ headers: { authorization: `Bearer ${key}` } })),
+      { headers: orchestratorHeaders(c.ids.ceo, assistantAgent!.id) },
+      { headers: orchestratorHeaders(c.ids.bob, assistantAgent!.id) },
+    ]) {
+      expect((await drop(who)).statusCode).toBe(401);
+      expect((await listed(who)).status).toBe(401);
+    }
+
+    /* Another company's CEO and a person of it with the whole company: this machine does not exist for them. */
+    const [other] = await c.db.insert(companies).values({ name: 'Other', singleton: false }).returning();
+    const outsiders = await c.db.insert(people).values([
+      { companyId: other!.id, name: 'Rita', email: 'rita@other.example', status: 'active', isOwner: true, scopeKind: 'company' },
+      { companyId: other!.id, name: 'Sam', email: 'sam@other.example', status: 'active', scopeKind: 'company' },
+    ]).returning();
+    for (const [index, outsider] of outsiders.entries()) {
+      const token = `other-company-session-${index}`;
+      await c.db.insert(sessions).values({ personId: outsider.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 3_600_000) });
+      const res = await drop(as(token));
+      expect([res.statusCode, res.json<{ error?: { reason?: string } }>().error?.reason]).toEqual([404, 'machine_unknown']);
+      expect(await listed(as(token))).toEqual({ status: 200, box: undefined });
+    }
+    expect(await dropOld()).toBeUndefined();
+
+    /* The same ask from Bob, signed in as a person, goes to the machine: the refusals above are not of the setup. */
+    expect((await drop(as(c.tokens.bob))).statusCode).toBe(202);
+    expect(await dropOld()).toEqual([OLD_DB]);
   });
 
   it('deletes no kept old database while the machine\'s copy cannot read its state file, and forgets what was asked before (#2411)', async () => {
