@@ -274,9 +274,12 @@ npx tsx apps/web/scripts/world-art-index.ts <art folder> --pack <pack> --write  
 npx tsx apps/web/scripts/world-art-index.ts --pack <pack> --list                every slot, required or optional
 npx tsx apps/web/scripts/world-art-index.ts --dist <web dist> --pack <pack>     a production build holds the pack's art
 npx tsx apps/web/scripts/world-art-import.ts <delivery> --to <art folder> --pack <pack> --kind <kind> --steps <a,b,c>
+npx tsx apps/web/scripts/world-art-slice.ts <slice> --to <art folder> --pack <pack> [--hold <art path prefix>]...
 ```
 
 The import command takes one building as the art pipeline delivers it (its construction line, demolition, layers and the larger steps it grows into, on plot canvases) and lays it out in the art folder with passports, as this contract asks; its header lists the delivery's layout.
+
+The slice command takes a slice of the art pipeline in one go: a folder with `manifest.tsv` (path, kind, source_run, verdict, sha256, tab separated). It takes the rows whose verdict starts with `TAKE` from the people sheets (`residents/people/`), the plants and the ground, checks every file against its sha256 first and places nothing when one differs or is missing, leaves out the looks the pack draws as another (`people.standInLooks`) and what each `--hold` names, replaces the files of the slice before under the same names, then checks the folder and writes `art-index.json`. Buildings come from accepted deliveries and stay as they are.
 
 The check prints every file it holds out with what is wrong with it (`HELD OUT <file>: ...`), every file the pack has no slot for, and how many required files are still missing. A file it rejects is held out, with any file that needs it (a cloak whose sheet is held out), and `art-index.json` is written for the rest; the command then ends with exit code 1 so the rejection is not missed. Only an error of the whole folder (another pack or contract) writes nothing. The web build holds out the same files from the index it writes. Deliver the folder with its fresh `art-index.json`; the engine needs nothing else.
 
