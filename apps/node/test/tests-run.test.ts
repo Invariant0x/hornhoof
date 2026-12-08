@@ -942,11 +942,21 @@ describe("the shared folders after a part", () => {
     writeFileSync(join(at(3), 'u-left'), 'x');
     writeFileSync(join(at(20), 'u-left'), 'x');
     const calls: { path: string; as: { uid: number; gid: number } }[] = [];
-    const started = performance.now();
+    /* What the walk looks at, and a turn of the event loop asked for as it looks at the first: it comes before the last. */
+    const looked: string[] = [];
+    let firedAt: number | null = null;
+    const look = (path: string) => {
+      if (looked.push(path) === 1) setImmediate(() => { firedAt = looked.length; });
+      return lookAtOnce(path);
+    };
 
-    const stays = await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls) });
+    const stays = await clearShared(user, [shared], { proc, look, remove: removing(calls) });
 
-    expect(performance.now() - started).toBeLessThan(5_000);
+    /* Its work ends at its limit: nothing deeper than the folder it says it does not look into. */
+    expect(Math.max(...looked.map(path => relative(shared, path).split('/').length))).toBe(SHARED_WALK.depth + 1);
+    expect(firedAt, 'the event loop had its turn while the node walked down the chain').toBeGreaterThan(0);
+    /* The removal looks again at what it removed, after the walk. */
+    expect(firedAt).toBeLessThan(looked.length - calls.length);
     expect(calls).toEqual([{ path: join(at(3), 'u-left'), as: user }]);
     expect(existsSync(join(at(20), 'u-left'))).toBe(true);
     expect(stays).toEqual([`${JSON.stringify(at(SHARED_WALK.depth + 1))}: folders every user may write to, nested deeper than ${SHARED_WALK.depth} in one another, are not looked into`]);
@@ -956,10 +966,11 @@ describe("the shared folders after a part", () => {
     const shared = nodeDir(), proc = nodeDir();
     for (let n = 0; n < 5000; n++) writeFileSync(join(shared, `o-${n}`), '');
     writeFileSync(join(shared, 'u-left'), 'x');
-    /* A timer set as the node looks at the first entry fires before it looked at the last. */
+    /* A turn of the event loop asked for as the node looks at the first entry comes within a slice of entries: a turn, not a
+       timer, which a walk shorter than a millisecond would leave unfired either way. */
     let looked = 0, firedAt: number | null = null;
     const look = (path: string) => {
-      if (++looked === 1) setTimeout(() => { firedAt = looked; }, 0);
+      if (++looked === 1) setImmediate(() => { firedAt = looked; });
       return lookAtOnce(path);
     };
 
@@ -967,8 +978,8 @@ describe("the shared folders after a part", () => {
 
     /* The walk looks at 5001 entries, and the removal at what it removed. */
     expect(looked).toBe(5002);
-    expect(firedAt, 'the timer fired while the node looked at the entries').toBeGreaterThan(0);
-    expect(firedAt).toBeLessThan(5001);
+    expect(firedAt, 'the event loop had its turn while the node looked at the entries').toBeGreaterThan(0);
+    expect(firedAt).toBeLessThanOrEqual(SHARED_WALK.slice);
   });
 
   it('looks at every entry of the shared folder itself, whatever the count: what others left there hides nothing the user left', async () => {
