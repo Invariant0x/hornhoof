@@ -43,27 +43,45 @@ it('tells Operations once, when a phone has been away for a few minutes with a r
   expect(await c.turns()).toHaveLength(1);
 });
 
-it('says the cause of each of the four, and tells again of a phone that came back and went away once more', async () => {
+it('says the cause of each of the four, each time a phone that came back goes away once more', async () => {
   const c = await company();
-  /* The first look sees the trouble, the second one, minutes later, sees that it stays. */
+  /* The first look sees the trouble, the second one, minutes later, sees that it stays; then a look sees the phone ready. */
   const spell = async () => { await tellOfPhoneTrouble(c.app.ctx); c.later(5 * MINUTE); await tellOfPhoneTrouble(c.app.ctx); };
+  const back = async () => { c.adbServerDown(false); c.adbLists([ready]); await tellOfPhoneTrouble(c.app.ctx); };
   c.adbLists([{ ...ready, status: 'offline', model: null }]);
   await spell();
+  await back();
   c.adbLists([]);
   await spell();
-  c.adbLists([ready]);
+  await back();
+  c.adbLists([{ ...ready, status: 'unauthorized', model: null }]);
   await spell();
-  c.adbLists([{ ...ready, status: 'offline', model: null }]);
-  await spell();
-  c.adbLists([ready]);
+  await back();
   c.adbServerDown(true);
   await spell();
   const prompts = (await c.turns()).map(turn => turn.prompt);
   expect(prompts).toHaveLength(4);
   expect(prompts[0]).toMatch(/offline.*plug/is);
   expect(prompts[1]).toMatch(/does not list the phone/i);
-  expect(prompts[2]).toMatch(/offline.*plug/is);
+  expect(prompts[2]).toMatch(/allow USB debugging/i);
   expect(prompts[3]).toMatch(/adb server.*did not answer/is);
+});
+
+it('tells once of a phone that stays away while its reason changes and a look goes unanswered, as with a cable that comes and goes', async () => {
+  const c = await company();
+  const offline: PhoneDevice = { ...ready, status: 'offline', model: null };
+  /* A look a minute: null is a look its computer did not answer. */
+  const look = async (lists: PhoneDevice[] | null) => { c.adbLists(lists); await tellOfPhoneTrouble(c.app.ctx); c.later(MINUTE); };
+  await look([offline]);
+  await look([]);
+  await look(null);
+  expect(await c.turns()).toHaveLength(0);
+  await look([offline]);
+  await look([]);
+  await look([offline]);
+  const prompts = (await c.turns()).map(turn => turn.prompt);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toMatch(/offline.*plug/is);
 });
 
 it('says nothing of a phone that is there, or of a computer that is offline', async () => {

@@ -17,14 +17,17 @@ const RECORDED = {
 };
 
 /* A node whose adb prints what the test set last, and keeps every call our code made. A reconnect of a phone makes adb print
-   afterReconnect from then on, as a phone that answers again; the clock and the pause are the test's. */
-function node(afterReconnect?: string) {
+   afterReconnect from then on, as a phone that answers again, or each of a list of listings in turn and the last from then
+   on; the clock and the pause are the test's. */
+function node(afterReconnect?: string | string[]) {
   const calls: AdbCall[] = [];
   let printed = RECORDED.present;
+  let next: string[] = [];
   let gone = false;
   const adb = new PhoneAdb(async call => {
     calls.push(call);
-    if (call.args.at(-1) === 'reconnect' && afterReconnect !== undefined) printed = afterReconnect;
+    if (call.args.at(-1) === 'reconnect' && afterReconnect !== undefined) next = [afterReconnect].flat();
+    if (call.args.join(' ') === 'devices -l' && next.length) printed = next.length > 1 ? next.shift()! : next[0]!;
     if (gone && call.args.join(' ') === 'devices -l') throw new Error(ADB_SERVER_DOWN);
     return Buffer.from(call.args.join(' ') === 'devices -l' ? printed : '');
   });
@@ -118,6 +121,20 @@ describe('the phones the node\'s adb lists now', () => {
       n.clock.now += 31_000;
       await n.list([CABLE]);
       expect(n.said().filter(call => call.endsWith('reconnect'))).toHaveLength(2);
+    });
+
+    it('waits for a phone that adb does not list for a moment after its reconnect, and lists it ready once it is back', async () => {
+      const n = node([RECORDED.missing, RECORDED.present]);
+      n.prints(RECORDED.offline);
+      expect(await n.list([CABLE])).toMatchObject({ status: 'ok', devices: [{ serial: CABLE, status: 'device' }] });
+      expect(n.said()).toEqual(['devices -l', `-s ${CABLE} reconnect`, 'devices -l', 'devices -l']);
+    });
+
+    it('names a phone offline that adb still does not list when it stops looking after the reconnect: it was not unplugged', async () => {
+      const n = node(RECORDED.missing);
+      n.prints(RECORDED.offline);
+      expect(await n.list([CABLE])).toMatchObject({ status: 'ok', devices: [{ serial: CABLE, status: 'offline' }] });
+      expect(n.clock.waited).toBeLessThanOrEqual(3_000);
     });
 
     it('reconnects only the offline phones it was asked about', async () => {

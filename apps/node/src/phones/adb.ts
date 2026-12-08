@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { PhoneOperation, PhoneSerial, networkEndpoint, type PhoneDevice, type PhoneReadinessIssue } from '@hornhoof/protocol';
@@ -82,10 +82,12 @@ const SERVER_LINK: ServerLink = { answers: socketAnswers, pause: ms => new Promi
 /* The adb server itself must not expose an unrestricted TCP port to the node's agent users. On the machine a phone is
    plugged into by cable, its administrator may put a socket to that machine's own adb server into keyDir as host.sock;
    while it answers, the node uses that server, the only one that sees the phone. Once the node has used it, it never takes
-   its own server in its place: that one sees no phone, and a phone the machine's server showed would seem unplugged. A call
-   with the machine's server away waits a moment, once, for it to come back, and says it did not answer. Each call looks for
-   the socket afresh, so the machine's server is used again as soon as it answers, and a client never starts a server of its
-   own on a socket nobody listens on. */
+   its own server in its place: that one sees no phone, and a phone the machine's server showed would seem unplugged. That
+   the node used it is kept beside its socket, as host.used, so it holds when the node starts again before a machine that
+   rebooted put its socket back; removing both gives the node its own server again. A call with the machine's server away
+   waits a moment, once, for it to come back, and says it did not answer. Each call looks for the socket afresh, so the
+   machine's server is used again as soon as it answers, and a client never starts a server of its own on a socket nobody
+   listens on. */
 export function privateAdb(executable: string, keyDir: string, link: ServerLink = SERVER_LINK): AdbRun {
   const env = privateAdbEnvironment(keyDir);
   for (const directory of [keyDir, dirname(env.ADB_SERVER_SOCKET!.slice('localfilesystem:'.length))]) {
@@ -94,13 +96,14 @@ export function privateAdb(executable: string, keyDir: string, link: ServerLink 
     if (!stat.isDirectory() || stat.uid !== process.getuid?.()) throw new Error('phone_adb_directory_invalid');
     chmodSync(directory, 0o700);
   }
-  const host = join(keyDir, 'host.sock');
+  const host = join(keyDir, 'host.sock'), usedMark = join(keyDir, 'host.used');
   const own = adbRunner(executable, env), shared = adbRunner(executable, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
-  let used = false;
+  let used = existsSync(usedMark);
   return async call => {
     if (!used && !existsSync(host)) return own(call);
     for (let attempt = 0; attempt < 2; attempt++) {
       if (existsSync(host) && await link.answers(host)) {
+        if (!used) writeFileSync(usedMark, '', { mode: 0o600 });
         used = true;
         return shared(call);
       }

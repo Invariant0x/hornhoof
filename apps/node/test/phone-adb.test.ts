@@ -87,6 +87,19 @@ describe('the phone adb boundary', () => {
       expect(m.sockets()).toEqual([`localfilesystem:${m.host}`]);
     });
 
+    it('says it did not answer, and never asks its own server, when the node starts again before a machine that rebooted put its socket back', async () => {
+      const m = machine();
+      const before = privateAdb(m.adb, m.keys, instantly);
+      const server = await m.up();
+      expect(await ask(before)).toBe(`localfilesystem:${m.host}`);
+      await m.down(server);
+      const restarted = privateAdb(m.adb, m.keys, instantly);
+      await expect(ask(restarted)).rejects.toThrow(ADB_SERVER_DOWN);
+      await m.up();
+      expect(await ask(restarted)).toBe(`localfilesystem:${m.host}`);
+      expect(m.sockets()).toEqual([`localfilesystem:${m.host}`, `localfilesystem:${m.host}`]);
+    });
+
     it('takes the machine\'s server again as soon as its socket answers, with no restart of the node', async () => {
       const m = machine();
       const run = privateAdb(m.adb, m.keys, instantly);

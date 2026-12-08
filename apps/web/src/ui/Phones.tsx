@@ -147,8 +147,11 @@ function PhoneCard({ phone, mine, machine, onChanged }: { phone: PhoneView; mine
   useEffect(() => { if (noScreen) setWatching(false); }, [noScreen]);
   const open = watching && !noScreen;
   const shown = phone.online ? phone.state : 'offline';
-  /* A phone its computer can name the reason of says that reason, in the words of what a person does about it. */
-  const trouble = missing && phone.problem && phone.problem !== 'not_listed' ? t.phones.notConnected.problems[phone.problem] : t.phones.notConnected;
+  /* A phone its computer can name the reason of says that reason, in the words of what a person does about it; one its computer
+     does not list, or with a reason this page does not know yet, says it is not connected. */
+  const { problems } = t.phones.notConnected;
+  const named = missing && phone.problem && Object.hasOwn(problems, phone.problem) ? problems[phone.problem as keyof typeof problems] : undefined;
+  const trouble = named ?? t.phones.notConnected;
   const words = missing ? trouble.state : t.phones.states[shown];
   const role = STATE_ROLES[missing ? 'not_connected' : shown];
   const state = role ? <span className={`status ${role}`}>{words}</span> : words;

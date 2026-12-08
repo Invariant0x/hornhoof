@@ -35,7 +35,7 @@ export const en = {
     notConnected: {
       state: 'Phone not connected', hint: 'Plug the phone into this computer by USB, or turn on Wireless debugging on it and add it again with its address.',
       problems: {
-        adb_down: { state: 'Computer does not answer', hint: 'The program that links this computer to its phones does not answer right now. The company looks for it again by itself, and the phone comes back once it answers. If it stays away, Operations is told.' },
+        adb_down: { state: 'Computer does not see its phones', hint: 'The program that links this computer to its phones does not answer right now. The computer looks for it again by itself, and the phone comes back once it answers. If it stays away, Operations is told.' },
         unauthorized: { state: 'Allow debugging on the phone', hint: 'The phone is waiting for you. Unlock it and tap Allow on the question about USB debugging. It comes back by itself after that.' },
         offline: { state: 'Phone does not answer', hint: 'The computer sees the phone, but it does not answer, and trying again did not help. Unplug the cable, plug it in again and unlock the phone. It comes back by itself.' },
       },

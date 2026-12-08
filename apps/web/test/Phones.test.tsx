@@ -134,6 +134,8 @@ it.each([
     { ...away, id: 'b', name: 'Waits for allow', problem: 'unauthorized' },
     { ...away, id: 'c', name: 'Does not answer', problem: 'offline' },
     { ...away, id: 'd', name: 'Not in the list', problem: 'not_listed' },
+    /* A reason a newer server names that this page does not know yet. */
+    { ...away, id: 'e', name: 'Reason not known yet', problem: 'usb_power' as unknown as PhoneView['problem'] },
   ];
   mockApi({ 'GET /api/phones': [200, { phones }] });
   render(<LanguageProvider><Phones me={ME} machines={[MACHINE]} /></LanguageProvider>);
@@ -145,6 +147,8 @@ it.each([
   expect(within(card('Waits for allow')).getByText(problems.unauthorized.hint)).toBeInTheDocument();
   expect(within(card('Does not answer')).getByText(problems.offline.hint)).toBeInTheDocument();
   expect(within(card('Not in the list')).getByText(t.phones.notConnected.hint)).toBeInTheDocument();
+  expect(within(card('Reason not known yet')).getByText(t.phones.notConnected.state)).toHaveClass('status', 'not_connected');
+  expect(within(card('Reason not known yet')).getByText(t.phones.notConnected.hint)).toBeInTheDocument();
   expect(problems.unauthorized.hint).toMatch(allow);
   expect(problems.offline.hint).toMatch(replug);
   for (const problem of [problems.adb_down, problems.unauthorized, problems.offline]) {

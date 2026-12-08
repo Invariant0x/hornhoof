@@ -188,15 +188,19 @@ export class PhoneExecutor {
     return this.untilBack(stuck, found, asked);
   }
 
-  /* Looks again every half second, for a few seconds at most, while a phone that was asked to reconnect still shows offline. */
+  /* Looks again every half second, for a few seconds at most, while a phone that was asked to reconnect still shows offline or
+     is not listed yet, as a phone is not for a moment while adb makes its connection again. One still not listed then is named
+     as adb listed it before the reconnect, offline: it was not unplugged. */
   private async untilBack(stuck: string[], first: PhoneDevice[], asked: () => Promise<PhoneDevice[]>): Promise<PhoneDevice[]> {
     const pause = this.deps.pause ?? sleep;
+    const back = (found: PhoneDevice[]) => stuck.every(serial => found.some(device => device.serial === serial && device.status !== 'offline'));
     let found = first;
-    for (let waited = 0; waited < RECONNECT_WAIT_MS && found.some(device => stuck.includes(device.serial) && device.status === 'offline'); waited += RECONNECT_POLL_MS) {
+    for (let waited = 0; waited < RECONNECT_WAIT_MS && !back(found); waited += RECONNECT_POLL_MS) {
       await pause(RECONNECT_POLL_MS);
       found = await asked();
     }
-    return found;
+    const away = first.filter(device => stuck.includes(device.serial) && !found.some(listed => listed.serial === device.serial));
+    return [...found, ...away];
   }
 
   private mayKick(serial: string): boolean {
