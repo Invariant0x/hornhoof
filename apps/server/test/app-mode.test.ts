@@ -551,6 +551,53 @@ describe('the database tool for agents while the machine leads after a failed op
     expect([open.mock.calls.length, most, holder.agentSql, mode.current()]).toEqual([2, 1, access, 'lead']);
   });
 
+  function pool() {
+    const mine = { closed: false };
+    return { mine, access: { run: async () => [], close: async () => void (mine.closed = true) } as unknown as AgentSql };
+  }
+
+  /* Out of off the copy may be another one: a try on its way from before the off is waited out, not shared, and the roles
+     get their rights anew, with the pools that try brought closed. */
+  it('opens anew out of off, after a try still on its way from before the off', async () => {
+    const { dir, mode, lines, holder, to } = leading();
+    const late = gate();
+    const before = pool(), after = pool();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValueOnce(null).mockImplementationOnce(async () => {
+      await late.opened;
+      return before.access;
+    });
+    open.mockResolvedValueOnce(after.access);
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(open).toHaveBeenCalledTimes(2);
+    await to('off');
+    writeKeeperState(dir, stateOf('lead'));
+    const back = mode.check();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(open).toHaveBeenCalledTimes(2);
+    late.open();
+    await back;
+    expect([open.mock.calls.length, holder.agentSql === after.access, before.mine.closed, after.mine.closed]).toEqual([3, true, true, false]);
+  });
+
+  /* As when the open gives none: the tool is shut, the pools of the copy before go, and lead opens it again. */
+  it('shuts the tool when the open out of off fails, and closes the pools of the time before', async () => {
+    const { mode, lines, holder, to } = leading();
+    const first = pool();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValueOnce(first.access).mockRejectedValueOnce(new Error('the database is not ready'));
+    open.mockResolvedValue(access);
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('read');
+    expect(holder.agentSql).toBe(first.access);
+    await to('off');
+    await to('read');
+    expect([open.mock.calls.length, holder.agentSql, first.mine.closed]).toEqual([2, null, true]);
+    expect(lines.filter(line => line.includes('the database is not ready'))).toHaveLength(1);
+    await to('lead');
+    expect([open.mock.calls.length, holder.agentSql]).toEqual([3, access]);
+  });
+
   it('changes nothing where the first open works: one open, no clock, no line', async () => {
     const { mode, lines, holder, to } = leading();
     const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(access);

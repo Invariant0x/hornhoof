@@ -232,7 +232,7 @@ export const AGENT_SQL_RETRY = { firstMs: 5_000, mostMs: 60_000 } as const;
 const GAVE_NONE = 'the database gave no role for it';
 
 /* Opens the database tool for agents, one open at a time: the change of mode and the retry alike wait for the one on its
-   way. The pools of the time before are closed once the new ones are there. */
+   way. The pools of the time before are closed once the open ended. */
 class AgentSqlOpener<A extends AgentAccess> {
   private opening: Promise<void> | null = null;
   /* The series of tries while the machine leads and the tool did not open: its timer, and how long it waits next. */
@@ -241,18 +241,30 @@ class AgentSqlOpener<A extends AgentAccess> {
   constructor(private readonly mode: AppMode, private readonly holder: AgentSqlHolder<A>, private readonly open: () => Promise<A | null>, private readonly log: (line: string) => void) {}
 
   once(): Promise<void> {
-    return (this.opening ??= this.replace());
+    return (this.opening ??= this.replace().finally(() => {
+      this.opening = null;
+    }));
   }
 
+  /* Out of off the roles get their rights anew, as the copy may have been made anew meanwhile: an open still on its way
+     from before the off is waited out, not shared. */
+  async anew(): Promise<void> {
+    await this.opening?.catch(() => undefined);
+    return this.once();
+  }
+
+  /* An open that fails leaves the tool shut, as one that gives none does: the pools of the time before go either way. */
   private async replace(): Promise<void> {
     const before = this.holder.agentSql;
     try {
       this.holder.agentSql = await this.open();
+    } catch (err) {
+      this.holder.agentSql = null;
+      throw err;
     } finally {
       this.holder.agentSqlPending = false;
-      this.opening = null;
+      await before?.close().catch(() => undefined);
     }
-    await before?.close().catch(() => undefined);
   }
 
   /* A failed open while the machine leads: one line says why, and tries follow on the clock until one opens it or the
@@ -306,7 +318,7 @@ export function agentSqlFollowsMode<A extends AgentAccess>(opts: { mode: AppMode
     if (to === 'off') return;
     if (from !== 'off' && !(to === 'lead' && !holder.agentSql)) return;
     try {
-      await opener.once();
+      await (from === 'off' ? opener.anew() : opener.once());
     } catch (err) {
       /* Out of lead a failed open says so as any failed hook does; in lead the tries that follow say it once. */
       if (mode.current() !== 'lead') throw err;
