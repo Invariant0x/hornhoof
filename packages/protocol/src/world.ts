@@ -54,10 +54,12 @@ export const RESIDENT_LIVE_STATES = [
 ] as const;
 export type ResidentLiveState = (typeof RESIDENT_LIVE_STATES)[number];
 
-/* All 75 role templates declared in templates/roles across all 11 Hornhoof department templates. */
+/* All 76 role templates declared in templates/roles: the 75 of the 11 Hornhoof department templates, and a division's project
+   manager (DIV-PRJ, templates/roles/division), which belongs to no department template. */
 export const ALL_HORNHOOF_ROLE_KEYS = [
   'BIZ-ANALYST', 'BIZ-HEAD', 'BIZ-PARTNER', 'BIZ-PM', 'BIZ-REV',
   'DEV-ARCH', 'DEV-BE', 'DEV-DOCS', 'DEV-ENG', 'DEV-FE', 'DEV-HEAD', 'DEV-OPS', 'DEV-PERF', 'DEV-PM', 'DEV-QA', 'DEV-RED', 'DEV-REV', 'DEV-SEC', 'DEV-TEST',
+  'DIV-PRJ',
   'DSN-HEAD', 'DSN-PM', 'DSN-QA', 'DSN-SYS', 'DSN-UI',
   'FIN-AUDIT', 'FIN-BOOK', 'FIN-FPA', 'FIN-HEAD', 'FIN-PM',
   'HHD-BILLS', 'HHD-CAL', 'HHD-HEAD', 'HHD-PM', 'HHD-SUPPLY',

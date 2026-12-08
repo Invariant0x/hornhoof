@@ -5,6 +5,44 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.47.0] - 2026-12-08
+
+### Fixed
+
+- Updating a node no longer ends the turns running on it: a server installed on the same machine, an urgent install or a long server outage leaves a node with a live turn alone until the turn ends, a node that already runs the target image is not replaced again, a turn cut short by an update starts again, and a node takes no turn until the agent's Hornhoof tools have loaded.
+- A leading server keeps its lease through a short break in its link to the relay while the relay still says the name is held by its own client, and gives the lease up at once when another client holds the name.
+- A leading server's lease survives a short disk stall without weakening the guarantee of a single leader, and every lease renewal leaves a trace that says why it went through or was skipped.
+- The machine's turn ceiling drops while its disk is under heavy I/O pressure or running hot, before the disk stalls.
+- A plan whose provider refused its sign-in stays signed out after its node restarts, until a new sign-in or a successful turn or recheck clears it, and reading the program's own sign-in never holds a turn or stops the node.
+- The orchestrator's database tool works again after a restart, and in network mode it writes rows only under the lease, without owner rights or a way to commit on its own.
+- A machine check slot is freed together with the process that held it, a check that has used almost no CPU for ten minutes is stopped with its reason, a long clean-up no longer refuses the whole queue, and Operations can free slots no process holds.
+- Folders the user of checks leaves in runs, author checks and the shared temporary folders are removed with that user's rights, so a swapped link cannot lead the removal elsewhere, and clearing a deep or crowded shared folder never stalls the node.
+- A message to an employee is no longer lost when the database did not confirm the write: it waits and is delivered once the database is back.
+- A person's My tasks list shows every task the person answers for, the same count as their row among those who answer.
+- The installer started without a terminal no longer fails at a node's sign-in: it says to sign in once in Hornhoof under Subscriptions or to run it again in a terminal.
+- A data copy whose state file cannot be read is neither reset nor allowed to remove an old database that was not merged.
+- Database merges that hung now finish and no longer hold the journal; an update no longer drops test runs, queue places, calls or temporary files.
+- Data copies over the relay are no longer throttled to about 75 KB/s, a machine with an older schema hands its data over only after the database reaches the leader's schema, and the second copy that gave up comes back.
+- A data server limits the HTTP/2 streams and sessions each machine may hold open, so one machine cannot exhaust it.
+- Codex turns and one-shot calls go only to machines where the chosen model is available.
+- Work that took in a newer turn branch or main is handed in without being refused for other people's changes.
+- A checker moved to a fallback plan can still hand in its check.
+- The plan row and the map show the exhausted note at 100% and draw the map's limit bar by the refusal window.
+- A node recognises Antigravity's empty input line while it recovers, and the program screen sees the live program.
+
+### Added
+
+- Machines keep one shared disk account across companies and installations: a 10 or 20 GB budget and a host reserve, heavy writes held when either runs out with the reason shown, and a safe clean-up plan with the bytes it actually freed.
+- The machine card shows the shared budget, the physical disk and clean-up results.
+- Machines and Subscriptions tell a machine that is offline from a machine that is online while the plan's node on it is not connected.
+- A head can mark a task urgent in create_task and update_task and give it to the urgent lane.
+- The owner of a checked candidate can hand in its merge with a turn branch that moved on, without a new check of unchanged work.
+
+### Changed
+
+- A patch released after turn N belongs to turn N, and its tasks are accepted with an ordinary report.
+- A take-in handed in while a task is ready, on a line no turn release checks, goes through Review again before it is accepted.
+
 ## [0.46.5] - 2026-12-07
 
 ### Fixed
