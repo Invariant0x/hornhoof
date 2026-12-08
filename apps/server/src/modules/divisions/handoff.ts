@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { departments, divisionLinks, divisionPipelines, divisionStages, taskEvents, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
-import { departmentHead, divisionManager, recipientFor } from '../routing/recipients.js';
+import { divisionManager, headIdOf, recipientFor, recipientIdFor } from '../routing/recipients.js';
 import { createCoordinationRoute } from '../tasks/echelons-store.js';
 import { note, published } from '../tasks/events.js';
 import { recordCause } from '../tasks/notification-cause.js';
@@ -127,10 +127,10 @@ async function sentBackFor(tx: Pick<Tx, 'select'>, done: Task): Promise<boolean>
 
 /* At a fork the division's manager chooses the way on, once, with next_stage; Hornhoof then hands the work over. */
 async function askToChoose(tx: Pick<Tx, 'select'>, done: Task, at: StageAt, next: Stage[]): Promise<Wake[]> {
-  const chooser = await recipientFor({ db: tx }, { kind: 'task', companyId: done.companyId, departmentId: null, divisionId: at.divisionId });
+  const chooser = await recipientIdFor({ db: tx }, { kind: 'task', companyId: done.companyId, departmentId: null, divisionId: at.divisionId });
   if (!chooser) return [];
   const options = next.map(s => s.name).join(' or ');
-  return [{ agentId: chooser.id, taskId: done.parentId ?? done.id, why: 'done', note: `#${done.number} finished the stage ${at.stage.name} of ${at.pipeline.name}. It goes on to ${options}: choose one with next_stage on #${done.number}, and Hornhoof gives it to that department's head.` }];
+  return [{ agentId: chooser, taskId: done.parentId ?? done.id, why: 'done', note: `#${done.number} finished the stage ${at.stage.name} of ${at.pipeline.name}. It goes on to ${options}: choose one with next_stage on #${done.number}, and Hornhoof gives it to that department's head.` }];
 }
 
 /* The task a stage's accepted work went on to already, if it did. */
@@ -175,9 +175,9 @@ export async function chooseNextStage(ctx: Live, actor: Actor, taskId: string, t
 async function mayReturn(tx: Pick<Tx, 'select'>, task: Task, at: StageAt, actor: Actor): Promise<boolean> {
   if (actor.personId) return false;
   if (task.assigneeAgentId === actor.agentId) return true;
-  const head = task.departmentId ? await departmentHead({ db: tx }, task.departmentId) : null;
+  const head = await headIdOf({ db: tx }, task.departmentId);
   const manager = await divisionManager({ db: tx }, at.divisionId);
-  return [head?.id, manager?.id].includes(actor.agentId);
+  return [head, manager?.id].includes(actor.agentId);
 }
 
 /* The stage a return goes to: the one its return link names, or of several the one named as to. */
