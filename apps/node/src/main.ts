@@ -27,7 +27,7 @@ import { clearOutbox, endId, helloIds, isEnd, Outbox, sendPending, type Entry } 
 import { adapterFor, builtinAdapters, programFor } from './providers/index.js';
 import { runJob, type ProviderAdapter, type RunInput, type RunResult } from './runner.js';
 import { workFolderError } from './work-folder.js';
-import { applyCredential, giveUpLease, heldCredential, holdsLease, isSpare, keepRefusedSignIn, ownSignIn, refusedSignIn, takeLease } from './credentials.js';
+import { applyCredential, giveUpLease, heldCredential, holdsLease, isSpare, takeLease } from './credentials.js';
 import { builtinKey, nodeIdentity, seal, unseal } from './keys.js';
 import { PhoneAdb, privateAdb } from './phones/adb.js';
 import { PhoneExecutor } from './phones/executor.js';
@@ -62,6 +62,7 @@ import { lifecycleCommand } from './lifecycle-command.js';
 import { heldJobs } from './held-jobs.js';
 import { nodeLog } from './node-log.js';
 import { AuthorChecks } from './author-check.js';
+import { SignInWatch } from './refused-signin.js';
 import { Stops, type HeldJob } from './stops.js';
 
 export const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -84,24 +85,6 @@ type JobRun = Extract<ProgramServerMessage, { type: 'job.run' }>;
 type Recipient = { nodeId: string; publicKey: string };
 
 const digestOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-/* The sign-in Hornhoof hands each kind of plan. */
-const CRED_KINDS: Record<string, CredKind> = { claude: 'claude_token', codex: 'codex_auth', kimi: 'kimi_key', glm: 'glm_key' };
-
-/* The plan's sign-in as its digest: the one Hornhoof gave, or else the one the program made on the machine, as in a
-   terminal; empty with none. */
-function signInOf(home: string, kind: CredKind | null): string {
-  const held = kind ? (heldCredential(home, kind) ?? ownSignIn(home, kind)) : null;
-  return held ? digestOf(held) : '';
-}
-
-/* The mark of a refused sign-in is kept for a restart where it can be: a disk that takes no write leaves it in memory. */
-function keepMark(dir: string, digest: string | null, log: (line: string) => void): void {
-  try {
-    keepRefusedSignIn(dir, digest);
-  } catch (err) {
-    log(`The refused plan sign-in could not be kept for a restart: ${message(err)}`);
-  }
-}
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
 type HarnessRun = Extract<ServerMessage, { type: 'tests.harness' }>;
 type TestsDone = Extract<NodeMessage, { type: 'tests.done' }>;
@@ -306,27 +289,20 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   let send: ((m: ProgramNodeMessage) => boolean) | null = null;
   let online = false;
   const checks = startCheckClient(dir, terminal, () => send, writeLog);
-  /* The kind of sign-in Hornhoof hands this plan, and what the plan's sign-in was when its program refused it, empty when
-     there was none to name: until it changes, the node stays signed out, so turns do not go round on a sign-in that no
-     longer works, each in a terminal, while the program itself still says it is signed in. A mark that names a sign-in
-     outlives a restart of the node (#2424). */
-  const planProvider = builtin ? null : (state as NodeState).provider;
-  const credKind: CredKind | null = holdsSignIn && planProvider ? (CRED_KINDS[planProvider] ?? null) : null;
-  const signInNow = (): string => signInOf(credHome, credKind);
-  /* A mark always names a sign-in, so one left from another plan differs from this one's and goes at the first look. */
-  let refused: string | null = refusedSignIn(dir);
-  const keepRefused = (digest: string | null) => keepMark(dir, digest, log);
-  const signedInHere = async (): Promise<boolean> => {
-    if (!single) return true;
-    /* Only a Codex plan's machines are told they are spare. */
-    if (isSpare(dir)) return false;
-    if (refused !== null) {
-      if (signInNow() === refused) return false;
-      refused = null;
-      keepRefused(null);
-    }
-    return single.loggedIn();
-  };
+  /* The kind of sign-in Hornhoof hands this plan, and what that sign-in was when the plan's program refused it, empty when
+     Hornhoof gave it none: until it changes, the node stays signed out, so turns do not go round on a sign-in that no
+     longer works, each in a terminal, while the program itself still says it is signed in. */
+  const signIn = new SignInWatch({
+    dir,
+    credHome,
+    credUser,
+    holdsSignIn,
+    provider: builtin ? null : (state as NodeState).provider,
+    single,
+    livePrograms: terminal ? () => terminal.tmux.livePrograms() : null,
+    log,
+  });
+  const signedInHere = (): Promise<boolean> => signIn.signedInHere();
   let loggedIn = await signedInHere();
   const setup = new SetupWait(single, setupCheckMs);
   await setup.check(loggedIn);
@@ -629,7 +605,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       case 'login.stop':
         return login?.stop();
       case 'login.check':
-        return inOrder(() => progress.checkAgain({ holds: holdsSignIn, signedIn: signedInHere, read: step => signedInNow(step) }));
+        return inOrder(() => progress.checkAgain({ holds: holdsSignIn, signedIn: () => signIn.checkNow(), read: step => signedInNow(step) }));
     }
     if (stopped || running.has(m.jobId)) return;
     const controller = new AbortController();
@@ -735,7 +711,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
 
   async function runOne(m: JobRun, signal: AbortSignal) {
     /* The sign-in the turn starts on: a refusal marks that one, not one that came while the turn ran. */
-    const startedOn = signInNow();
+    const startedOn = signIn.signInNow();
     /* A one-shot call starts unless the machine's last report found a kill for want of memory, and says it started only
        then; one stopped while it waits ends there. */
     const started = m.call ? await calls.enter(signal).then(() => true, () => false) : true;
@@ -750,26 +726,18 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     /* A first setup the turn met, which only the plan's owner may pass, and the limits the turn brought go first, so
        Hornhoof knows of a plan that waits for its owner or is at its limit when it hears the job ended. */
     setup.met(done.failure);
+    if (done.ok && (await signIn.noteTurnSucceeded()) && !loggedIn) {
+      loggedIn = await signedInHere();
+      await setup.check(loggedIn);
+    }
     await status();
     sendHeld(m.jobId);
     await renewedCodex().catch(() => {});
     /* The program may end on the sign-in or fail on it: either way its provider refused it. */
-    if (done.error === 'not_logged_in' || done.failure?.kind === 'auth') await refusedOn(startedOn);
-  }
-
-  /* The provider refused the sign-in the turn started on: the node stays signed out on it. A sign-in that came while the
-     turn ran is looked at afresh instead. */
-  async function refusedOn(startedOn: string) {
-    if (signInNow() !== startedOn) {
-      loggedIn = await signedInHere();
-    } else {
-      loggedIn = false;
-      if (credKind) {
-        refused = startedOn;
-        keepRefused(startedOn);
-      }
+    if (done.error === 'not_logged_in' || done.failure?.kind === 'auth') {
+      loggedIn = await signIn.refusedOn(startedOn);
+      void status();
     }
-    void status();
   }
 
   async function runStarted(m: JobRun, signal: AbortSignal): Promise<JobDone> {
@@ -789,7 +757,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
           return { ok: false, sessionId: null, result: '', output: `Could not install the program: ${message(err)}`, error: 'agent_failed', limits: null, unstarted: true };
         }
         const version = async () => { await programs.ready(input.signal); return programs.version(terminal.program.kind); };
-        return host.run({ key: input.agentKey, program: terminal.program, bin: terminal.bin, home: terminal.home, signedOut: terminal.signedOut, input, version, operatorDelivery: m.operatorDelivery, operatorSourceDelivery: m.operatorSourceDelivery, freshPrompt: m.freshPrompt });
+        return host.run({ key: input.agentKey, program: signIn.programFor(input.agentKey, terminal.program), bin: terminal.bin, home: terminal.home, signedOut: terminal.signedOut, input, version, operatorDelivery: m.operatorDelivery, operatorSourceDelivery: m.operatorSourceDelivery, freshPrompt: m.freshPrompt });
       };
       const tracked: ProviderAdapter = {
         ...chosen,
@@ -821,6 +789,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
      sign-in found by looking changes it: a turn may have found it gone meanwhile. */
   const checkLogin = async () => {
     if (stopped || !single) return;
+    await signIn.beforeRecheck();
     const now = await setup.recheck(loggedIn, signedInHere);
     loggedIn ||= now.signedIn;
     if (now.changed) void status();
@@ -870,6 +839,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   function stop(reason: NodeStopReason = 'stopped') {
     stopNode(life, send, boot.startedAt, reason);
     stopped = true;
+    signIn.stop();
     phones.close();
     authorChecks.stop();
     stopChecks(checks, testing); testMessages.cancelDescriptions();

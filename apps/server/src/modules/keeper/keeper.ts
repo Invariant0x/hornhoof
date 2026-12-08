@@ -500,6 +500,7 @@ export class Keeper {
           found: () => hostFound(opts.config.controlDir),
           ownerKey: opts.config.ownerKey,
           backups: () => (this.backups ? { ageKey: this.backups.ageRecipient(), heldBackups: this.backups.reported() } : null),
+          peerLimits: () => this.reportedPeerLimits(),
           controlDir: opts.config.controlDir,
         })
       : null;
@@ -536,6 +537,10 @@ export class Keeper {
   /* The term this machine holds, while its lease stands. */
   term(): Term | null {
     return this.hander?.holds() ? null : this.holder.term();
+  }
+
+  private reportedPeerLimits() {
+    return this.peers?.peerLimits() ?? [];
   }
 
   /* What this keeper and the other machines that keep data told each other last. */
