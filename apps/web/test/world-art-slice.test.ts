@@ -141,5 +141,9 @@ describe('A slice of the art pipeline goes into the art folder in one command (#
     expect(main([from, '--pack', 'egypt'], l => lines.push(l))).toBe(2);
     expect(lines.at(-1)).toMatch(/^Usage: world-art-slice\.ts <slice folder> --to <art folder> --pack <id>/);
     expect(main([from, '--to', to, '--pack', 'no-such-pack'], l => lines.push(l))).toBe(2);
+    expect(main(['--to', to, '--pack', 'egypt', from], l => lines.push(l))).toBe(2);
+    /* A slice that is not the one its manifest lists ends with exit code 1, so nobody misses it. */
+    const broken = slice([{ path: 'plants/bush_01.png', verdict: 'TAKE', data: pngHeader(300, 260), listedSha: '0'.repeat(64) }]);
+    expect(main([broken, '--to', to, '--pack', 'egypt'], l => lines.push(l))).toBe(1);
   });
 });

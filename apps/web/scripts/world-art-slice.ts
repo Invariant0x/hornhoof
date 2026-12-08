@@ -138,15 +138,23 @@ function flagValue(argv: readonly string[], flag: string): string | undefined {
 
 const holdsOf = (argv: readonly string[]): string[] => argv.filter((_, i) => argv[i - 1] === '--hold');
 
-export function main(argv: readonly string[], print: (line: string) => void = l => console.log(l)): number {
-  const slice = argv[0] && !argv[0].startsWith('--') ? argv[0] : undefined;
+/* The slice folder comes first, before any flag. */
+const sliceFolder = (argv: readonly string[]): string | undefined => (argv[0]?.startsWith('--') === false ? argv[0] : undefined);
+
+function sliceArgs(argv: readonly string[]): Readonly<{ slice: string; to: string; pack: WorldPackManifest }> | null {
+  const slice = sliceFolder(argv);
   const to = flagValue(argv, '--to');
   const pack = resolveWorldPack(flagValue(argv, '--pack') ?? '');
-  if (!slice || !to || !pack?.art) {
+  return slice && to && pack?.art ? { slice, to, pack } : null;
+}
+
+export function main(argv: readonly string[], print: (line: string) => void = l => console.log(l)): number {
+  const args = sliceArgs(argv);
+  if (!args) {
     print(USAGE);
     return 2;
   }
-  return takeSlice({ slice, to, pack, holds: holdsOf(argv), print }).ok ? 0 : 1;
+  return takeSlice({ ...args, holds: holdsOf(argv), print }).ok ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
