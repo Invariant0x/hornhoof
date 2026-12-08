@@ -26,6 +26,15 @@ const IdParams = z.object({ id: z.uuid() });
 const RuleParams = z.object({ id: z.uuid(), channel: ApprovalChannel });
 const OwnerBody = z.object({ personId: z.uuid().nullable() }).strict();
 const AutonomousBody = z.object({ enabled: z.boolean() }).strict();
+/* #2437: how many hours a turn of a department runs at most before what was accepted into it is released (turn-deadline.ts),
+   unless the people who run it set another number in this range. */
+export const DEFAULT_TURN_HOURS = 48;
+export const TURN_HOURS = { min: 12, max: 336 } as const;
+/* How many hours a turn of the department runs at most; null goes back to the default. */
+const TurnHoursBody = z.object({ hours: z.number().int().min(TURN_HOURS.min).max(TURN_HOURS.max).nullable() }).strict();
+
+/* How long a turn of the department runs at most, where it runs turns: a top-level department that keeps a repository. */
+const turnHoursOf = (dept: DeptRow) => (dept.parentId || !dept.repoUrl ? null : { hours: dept.turnMaxHours ?? DEFAULT_TURN_HOURS, set: dept.turnMaxHours !== null, ...TURN_HOURS });
 const JournalQuery = z.object({ department: z.uuid().optional() }).strict();
 
 const NO_ACCESS = 'Only an active person with access to this department can own it. Give them access first.';
@@ -113,6 +122,7 @@ async function policyView(ctx: Pick<Ctx, 'db'>, me: Person, dept: DeptRow) {
     autonomousRelease,
     canSetAutonomousRelease: canChangePolicy,
     hasAutonomousReleases,
+    turnHours: turnHoursOf(dept),
     candidates: ownerList,
     rules,
   };
@@ -184,6 +194,20 @@ export function approvalPolicyRoutes(app: FastifyInstance, ctx: Ctx): void {
     logged(req, me, { departmentId: dept.id, autonomousRelease: enabled });
     changed(me.companyId, dept.id);
     return policyView(ctx, me, dept);
+  });
+
+  /* #2437: the people who run the department set how long its turn runs before what was accepted into it is released. */
+  app.put('/api/departments/:id/approval-policy/turn-hours', async req => {
+    const me = await requirePerson(req, db);
+    const dept = await ownDepartment(db, me.companyId, IdParams.parse(req.params).id);
+    if (!(await mayChangeApprovalPolicy(db, me, dept.id))) {
+      throw new ApiError(403, 'forbidden', 'Only the people who run this department, the CEO or the CEO delegate change how long its turn runs.', 'policy_not_allowed');
+    }
+    const { hours } = TurnHoursBody.parse(req.body);
+    await db.update(departments).set({ turnMaxHours: hours }).where(and(eq(departments.id, dept.id), eq(departments.companyId, me.companyId)));
+    logged(req, me, { departmentId: dept.id, turnMaxHours: hours });
+    changed(me.companyId, dept.id);
+    return policyView(ctx, me, { ...dept, turnMaxHours: hours });
   });
 
   app.get('/api/autonomous-releases', async req => {

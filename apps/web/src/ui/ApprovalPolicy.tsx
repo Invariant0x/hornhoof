@@ -266,6 +266,65 @@ function ChannelFieldset({
   );
 }
 
+type TurnHoursView = NonNullable<ApprovalPolicyView['turnHours']>;
+
+/* The hours typed, where they are a whole number in the range. */
+function hoursOf(draft: string, range: TurnHoursView): number | null {
+  const hours = Number(draft.trim());
+  return draft.trim() !== '' && Number.isInteger(hours) && hours >= range.min && hours <= range.max ? hours : null;
+}
+
+/* Saves how long a turn runs, or none to go back to the default, and hands the policy as it is then to onSaved. */
+function useTurnHoursSave(path: string, onSaved: (next: ApprovalPolicyView) => void) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  async function save(hours: number | null) {
+    setBusy(true);
+    setFailure(null);
+    try {
+      onSaved(await api.put<ApprovalPolicyView>(`${path}/turn-hours`, { hours }));
+    } catch (err) {
+      setFailure(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, failure, save };
+}
+
+function TurnHoursForm({ path, hours, onSaved }: { path: string; hours: TurnHoursView; onSaved(next: ApprovalPolicyView): void }) {
+  const tt = useT();
+  const t = tt.dept.approvals.turnHours;
+  const [draft, setDraft] = useState(String(hours.hours));
+  const { busy, failure, save } = useTurnHoursSave(path, onSaved);
+  const typed = hoursOf(draft, hours);
+  return (
+    <div className="appr-form">
+      <Field label={t.label(hours.min, hours.max)}>{p => <input {...p} type="number" inputMode="numeric" min={hours.min} max={hours.max} step={1} value={draft} onChange={e => setDraft(e.target.value)} />}</Field>
+      <button className="btn" type="button" disabled={busy || typed === null || typed === hours.hours} onClick={() => typed !== null && void save(typed)}>{tt.common.save}</button>
+      {hours.set && <button className="btn" type="button" disabled={busy} onClick={() => void save(null)}>{t.reset}</button>}
+      {failure !== null && <p className="alert" role="alert">{errorText(tt, failure)}</p>}
+    </div>
+  );
+}
+
+/* #2437: how long a turn of the department runs before what was accepted into it is released, where it runs turns: for the
+   people who run it to change, in words for everyone else. */
+function TurnHours({ path, view, onSaved }: { path: string; view: ApprovalPolicyView; onSaved(next: ApprovalPolicyView): void }) {
+  const t = useT().dept.approvals.turnHours;
+  const hours = view.turnHours;
+  if (!hours) return null;
+  return (
+    <fieldset className="field-group appr-rule appr-turn">
+      <legend>{t.title}</legend>
+      <div className="field-group-body">
+        {view.canChangePolicy ? <TurnHoursForm key={`${hours.hours}-${hours.set}`} path={path} hours={hours} onSaved={onSaved} /> : <p>{t.state(hours.hours)}</p>}
+        <p className="muted">{t.hint}</p>
+      </div>
+    </fieldset>
+  );
+}
+
 /* Who owns a department and how its approvals go on each channel. The rules stay when the owner changes. */
 export function ApprovalPolicy({ departmentId, ownerPersonId }: Props) {
   const tt = useT();
@@ -301,6 +360,7 @@ export function ApprovalPolicy({ departmentId, ownerPersonId }: Props) {
         {view.rules.map(rule => (
           <ChannelFieldset key={rule.channel} departmentId={departmentId} path={path} view={view} rule={rule} modes={modes} onSaved={setView} />
         ))}
+        <TurnHours path={path} view={view} onSaved={setView} />
       </div>
     </div>
   );

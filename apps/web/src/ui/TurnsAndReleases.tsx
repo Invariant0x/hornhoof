@@ -1,9 +1,9 @@
 import { useId, useState } from 'react';
-import { deptLabel, errorText, useT, type Messages } from '../i18n';
-import { useTurns } from '../tasks';
+import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n';
+import { useTurns, useTurnTasks } from '../tasks';
 import { ALL_DEPARTMENTS, byRelease, inDepartment, NO_DEPARTMENT, type Preparing, type Released } from '../releases';
 import { taskTrees, type TaskTree } from '../task-tree';
-import type { TaskDepartments, TaskLine, TurnView } from '../types';
+import type { TaskDepartments, TaskLine, TurnDeadline, TurnDeadlineCi, TurnView } from '../types';
 import { Backlog } from './Backlog';
 import { Field } from './Field';
 import { Busy, Hold, useLoad, type LoadPart } from './Loading';
@@ -54,18 +54,103 @@ function TurnAbout({ turn }: { turn: TurnView }) {
   );
 }
 
-/* The next release of a department: what it is, how many of its goals are done, and its goals in short lines. Its version is
-   set by the tag it comes out with, so until then it names the release it follows. */
+type Deadline = Messages['tasks']['board']['deadline'];
+
+/* What CI said of the head of the turn's branch, in the person's words where the state is one Hornhoof knows. */
+function ciWords(d: Deadline, ci: TurnDeadlineCi): string {
+  const sha = ci.commit.slice(0, 8);
+  const check = ci.check ?? '';
+  const said: Record<string, () => string> = { red: () => d.ciRed(check, sha), pending: () => d.ciPending(check, sha), absent: () => d.ciAbsent(sha), green: () => d.ciGreen(sha), none: () => d.ciNone };
+  return (said[ci.state] ?? (() => d.ciOther(ci.line)))();
+}
+
+/* A link to the check only where it is a web address of its host. */
+const checkLink = (url: string | undefined): string | null => (url && /^https:\/\//.test(url) ? url : null);
+
+function DeadlineCi({ ci }: { ci: TurnDeadlineCi }) {
+  const d = useT().tasks.board.deadline;
+  const link = checkLink(ci.url);
+  return (
+    <p className="turn-deadline-ci" dir="auto">
+      {ciWords(d, ci)}
+      {link && <> <a href={link} target="_blank" rel="noreferrer">{d.ciLink}</a></>}
+    </p>
+  );
+}
+
+/* #2437: when the turn runs past its department's limit; once it did, the task that releases what was accepted into it and why
+   the release waits. */
+function TurnDeadlineLine({ deadline, rows }: { deadline: TurnDeadline | null | undefined; rows: CardRows }) {
+  const t = useT();
+  const { language } = useLanguage();
+  if (!deadline) return null;
+  const d = t.tasks.board.deadline;
+  const when = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(deadline.at));
+  if (!deadline.passed) return <p className="muted turn-deadline" dir="auto">{d.due(when, deadline.hours)}</p>;
+  const task = deadline.task;
+  return (
+    <div className="turn-deadline passed">
+      <p dir="auto">{d.passed(when, deadline.hours)}</p>
+      {task ? <button className="linkish" type="button" dir="auto" onClick={() => rows.onOpenTask(task.id)}>{d.task(task.number)}</button> : <p className="muted" dir="auto">{d.noTask}</p>}
+      {deadline.ci && <DeadlineCi ci={deadline.ci} />}
+    </div>
+  );
+}
+
+/* The goals still going, then those of the pages read that went into the turn, the newest first. */
+function withPage(going: TaskTree[], lines: TaskLine[]): TaskTree[] {
+  const ids = new Set(going.map(g => g.task.id));
+  return [...going, ...taskTrees(lines).filter(g => !ids.has(g.task.id)).sort((a, b) => b.task.number - a.task.number)];
+}
+
+function GoalsDone({ done, total }: { done: number; total: number }) {
+  const t = useT();
+  return total > 0 ? <Progress done={done} total={total} label={t.tasks.board.goalsDone(done, total)} wide /> : null;
+}
+
+/* How many goals that went into a turn show at once, and how many more each ask brings. */
+const PAGE = 50;
+
+type Shown = { goals: TaskTree[]; done: number; older: boolean };
+
+/* The goals to show: those still going, then what went into the turn, the newest first. From the pages the server gave, or,
+   where it gave none, as an older server does, from the tasks the screen has, a page at a time. */
+function shownGoals(going: TaskTree[], listed: TaskTree[], page: ReturnType<typeof useTurnTasks>, shown: number): Shown {
+  if (!page.loaded) return { goals: [...going, ...listed.slice(0, shown)], done: listed.length, older: listed.length > shown };
+  const goals = withPage(going, page.lines);
+  return { goals, done: page.total ?? goals.length - going.length, older: page.next !== null };
+}
+
+/* #2437: the goals of a turn, a page at a time with a button for older ones, so a long turn opens as fast as a short one.
+   listed: what went into it among the tasks the screen has. progress: how many of them are done, for the turn getting
+   ready. */
+function TurnGoals({ turn, going, listed, rows, progress = false }: { turn: TurnView; going: TaskTree[]; listed: TaskTree[]; rows: CardRows; progress?: boolean }) {
+  const t = useT();
+  const page = useTurnTasks(turn.id);
+  const [shown, setShown] = useState(PAGE);
+  const view = shownGoals(going, listed, page, shown);
+  const more = () => (page.loaded ? void page.loadMore() : setShown(shown + PAGE));
+  return (
+    <>
+      {progress && <GoalsDone done={view.done} total={going.length + view.done} />}
+      {view.goals.length > 0 ? <GoalRows goals={view.goals} rows={rows} /> : <p className="muted" dir="auto">{t.tasks.board.noneInTurn}</p>}
+      {view.older && <button className="btn" type="button" disabled={page.busy} onClick={more}>{t.tasks.board.olderGoals(view.goals.length - going.length, view.done)}</button>}
+      {page.loaded && page.failure !== null && <p className="alert" role="alert" dir="auto">{errorText(t, page.failure)}</p>}
+    </>
+  );
+}
+
+/* The next release of a department: what it is, when it is due, how many of its goals are done, and its goals in short lines.
+   Its version is set by the tag it comes out with, so until then it names the release it follows. */
 function NextRelease({ next, department, rows }: { next: Preparing; department: string | null; rows: CardRows }) {
   const t = useT();
   const { turn, going, done } = next;
-  const total = going.length + done.length;
   return (
     <BoardSection heading={t.tasks.board.preparing(turn.number, turn.baseVersion, department)}>
       <p className="muted" dir="auto">{t.tasks.board.nextWhy}</p>
+      <TurnDeadlineLine deadline={turn.deadline} rows={rows} />
       <TurnAbout turn={turn} />
-      {total > 0 && <Progress done={done.length} total={total} label={t.tasks.board.goalsDone(done.length, total)} wide />}
-      {total > 0 ? <GoalRows goals={[...going, ...done]} rows={rows} /> : <p className="muted" dir="auto">{t.tasks.board.noneInTurn}</p>}
+      <TurnGoals turn={turn} going={going} listed={done} rows={rows} progress />
     </BoardSection>
   );
 }
@@ -80,7 +165,7 @@ function ReleasedTurn({ release, department, rows }: { release: Released; depart
       <Fold open={open} onToggle={() => setOpen(!open)}>
         <b dir="auto">{t.tasks.board.released(turn.number, turn.version, department)}</b> <span className="muted" dir="auto">{t.tasks.board.relCount(went.length)}</span>
       </Fold>
-      {open && <GoalRows goals={went} rows={rows} />}
+      {open && <TurnGoals turn={turn} going={[]} listed={went} rows={rows} />}
     </div>
   );
 }

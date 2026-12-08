@@ -285,6 +285,9 @@ export type ApprovalPolicyView = {
   autonomousRelease?: boolean;
   canSetAutonomousRelease?: boolean;
   hasAutonomousReleases?: boolean;
+  /* #2437: how many hours a turn of the department runs at most, whether its people set it, and the range; none where it runs
+     no turns, and from an older server. */
+  turnHours?: { hours: number; set: boolean; min: number; max: number } | null;
   /* Who the CEO may name: active people with access to the department. */
   candidates: { id: string; name: string; title: string }[];
   rules: ApprovalRule[];
@@ -818,7 +821,19 @@ export type TurnView = {
   openedAt: string | null;
   closedAt: string | null;
   tasks: { total: number; done: number };
+  /* #2437: when the open turn of a department that releases runs past its limit, and once it did, the task that releases it
+     and what CI said of the head of its branch since. None for a closed turn, and from an older server. */
+  deadline?: TurnDeadline | null;
 };
+
+/* What the repository's CI said of the head of a turn's branch once the turn ran past its deadline: the check that is red or
+   running and its link where it named them. */
+export type TurnDeadlineCi = { commit: string; state: string; line: string; check?: string; url?: string; at: string };
+export type TurnDeadline = { at: string; hours: number; passed: boolean; task: { id: string; number: number; status: TaskLine['status'] } | null; ci: TurnDeadlineCi | null };
+
+/* A page of what went into a turn: its goals, the newest first, with the tasks under them; where the next page starts, none
+   after the last; and how many goals it holds in all. */
+export type TurnPage = { tasks: TaskLine[]; next: number | null; total: number };
 
 /* The departments whose tasks a person reads, and whether they have the whole company. mine: a department of the person's
    own, whose work and list for later turns they change. mayPlan: the person gives the department work and sets its goals

@@ -5,7 +5,7 @@ import { useStream, type LiveMessage } from './live';
 import { refetcher } from './refetch';
 import { en } from './i18n/en';
 import { deptLabel, useT, type Messages } from './i18n';
-import type { DepartmentTree, Decisions, GoalView, Improvement, Org, Pipeline, TaskDepartments, TaskDetail, TaskLine, TaskLogLine, TaskPlace, TurnView, WaitCard } from './types';
+import type { DepartmentTree, Decisions, GoalView, Improvement, Org, Pipeline, TaskDepartments, TaskDetail, TaskLine, TaskLogLine, TaskPlace, TurnPage, TurnView, WaitCard } from './types';
 import { everyVisible } from './guard';
 
 const hasBody = <B,>(body: B | null | undefined, fresh: () => boolean): body is B => body !== null && body !== undefined && fresh();
@@ -171,6 +171,48 @@ export function useImprovements(company: boolean) {
 export function useTurns(enabled = true) {
   const { data, failure, load } = useLive(enabled ? '/api/turns' : null, (b: { turns: TurnView[] }) => b.turns, m => m.type === 'org' || m.type === 'task');
   return { turns: data, failure, load };
+}
+
+/* #2437: what went into a turn, a page at a time. The newest page stays fresh as tasks change; older ones come on ask, each
+   goal once. next: where the next page starts, none after the last. */
+export function useTurnTasks(turnId: string) {
+  const first = useLive(`/api/turns/${turnId}/tasks`, (b: TurnPage) => ({ ...b, tasks: known(b.tasks) }), m => m.type === 'task');
+  const older = useOlderPages(turnId);
+  const facts = pageFacts(first.data, older.pages);
+  const { load } = older;
+  const loadMore = useCallback(() => load(facts.next), [load, facts.next]);
+  return { ...facts, loadMore, loaded: first.data !== undefined, busy: older.busy, failure: first.failure ?? older.failure };
+}
+
+type PageFacts = { lines: TaskLine[]; total: number | null; next: number | null };
+
+/* The tasks the pages read hold, each once, as new goals push older ones down; how many goals the turn holds; and where the
+   next page starts. */
+function pageFacts(first: TurnPage | undefined, older: TurnPage[]): PageFacts {
+  if (!first) return { lines: [], total: null, next: null };
+  const last = older.at(-1) ?? first;
+  const seen = new Set<string>();
+  const lines = [...first.tasks, ...older.flatMap(page => page.tasks)].filter(line => !seen.has(line.id) && Boolean(seen.add(line.id)));
+  return { lines, total: first.total, next: last.next };
+}
+
+/* The pages of a turn read on ask, after the newest one. */
+function useOlderPages(turnId: string) {
+  const [pages, setPages] = useState<TurnPage[]>([]);
+  const [state, setState] = useState<{ busy: boolean; failure: unknown }>({ busy: false, failure: null });
+  useEffect(() => setPages([]), [turnId]);
+  const load = useCallback(async (before: number | null) => {
+    if (before === null) return;
+    setState({ busy: true, failure: null });
+    try {
+      const page = await api.get<TurnPage>(`/api/turns/${turnId}/tasks?before=${before}`);
+      setPages(all => [...all, { ...page, tasks: known(page.tasks) }]);
+      setState({ busy: false, failure: null });
+    } catch (err) {
+      setState({ busy: false, failure: err });
+    }
+  }, [turnId]);
+  return { pages, load, ...state };
 }
 
 /* A department by the name the person's screen gives it; a product, or a department the company no longer has, by its own. */

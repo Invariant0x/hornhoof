@@ -368,6 +368,9 @@ export const departments = pgTable('departments', {
   /* How many slots its turn holds at most, one per developer of the department: a task takes a slot and the next waits in the
      queue for the next turn. None: the department runs no slots and gives every task out at once. */
   slotCap: integer('slot_cap'),
+  /* How many hours a turn of this top-level department runs at most before what was accepted into it is released, set by the
+     people who run it; none: 48 (turn-deadline.ts). */
+  turnMaxHours: integer('turn_max_hours'),
   createdAt: createdAt(),
 }, t => [
   unique('departments_company_id').on(t.companyId, t.id),
@@ -377,6 +380,7 @@ export const departments = pgTable('departments', {
   check('departments_product_in_no_division', sql`${t.parentId} IS NULL OR ${t.divisionId} IS NULL`),
   check('departments_repo_token_revision', sql`${t.repoTokenRevision} > 0`),
   check('departments_slot_cap', sql`${t.slotCap} is null or ${t.slotCap} >= 1`),
+  check('departments_turn_max_hours', sql`${t.turnMaxHours} is null or ${t.turnMaxHours} between 12 and 336`),
 ]);
 
 /* A key of a git host Hornhoof creates repositories with, for now GitHub's: its token, encrypted with the server's secret and
@@ -1206,6 +1210,9 @@ export const proposals = pgTable('proposals', {
 export const TURN_STATUSES = ['open', 'closed'] as const;
 /* id is the message's agent event; words kept before it was recorded have none. */
 export type TurnMessage = { id?: string; by: string; text: string; at: string };
+/* What the repository's CI said of the head of a turn's branch once the turn ran past its deadline: the commit, the state, the
+   sentence that says it, the check that is red or running with its link where it named one, and when it was read. */
+export type DeadlineCi = { commit: string; state: string; line: string; check?: string; url?: string; at: string };
 
 export const turns = pgTable(
   'turns',
@@ -1240,6 +1247,10 @@ export const turns = pgTable(
     /* Who closed a turn with no version and why: Hornhoof, by itself, when it held nothing for a release. None for a turn its
        release tag closed, or one closed by hand. */
     closedBecause: text('closed_because'),
+    /* The one task Hornhoof gave the department's head to release the turn once it ran past its department's limit, and what
+       CI said of the head of its branch since (turn-deadline.ts). */
+    deadlineTaskId: uuid('deadline_task_id').references((): AnyPgColumn => tasks.id),
+    deadlineCi: jsonb('deadline_ci').$type<DeadlineCi>(),
   },
   t => [
     unique('turns_department_number').on(t.companyId, t.departmentId, t.number),

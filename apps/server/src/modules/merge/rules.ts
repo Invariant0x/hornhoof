@@ -166,6 +166,8 @@ export const BOOKKEEPING: Readonly<Record<string, readonly string[]>> = {
   agents: ['context_used', 'timer_at', 'timer_nudged_at'],
   nodes: ['last_seen_at', 'status', 'version', 'boot', 'update_wait_since'],
   subscriptions: ['status', 'limits', 'models', 'limits_updated_at', 'lease_node_id'],
+  /* What CI last said of the branch of a turn past its deadline, read again every few minutes (#2437). */
+  turns: ['deadline_ci'],
   machines: [
     'server_order', 'server_why', 'web_port', 'peer_port', 'commit', 'uptime_s', 'fsync_p99_ms', 'disk_free', 'report_at', 'addresses', 'path', 'direct_fails', 'renew_at',
     'update_commit', 'update_state', 'go_commit', 'go_at', 'failed_commit', 'failed_at', 'owner_pin', 'held_backups',

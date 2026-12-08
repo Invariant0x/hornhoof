@@ -56,6 +56,8 @@ describe('the rule of each table in a merge', () => {
     expect(ruleOf('world_layouts')).toEqual({ kind: 'rows', topic: 'work', check: storedLayoutProblem });
     /* A place the CEO pinned is his word, so two that differ are his to settle. */
     expect(BOOKKEEPING.machines).not.toContain('server_pin');
+    /* What CI last said of a turn past its deadline is read again every few minutes; the one task that releases it is not (#2437). */
+    expect(BOOKKEEPING.turns).toEqual(['deadline_ci']);
     for (const [table, columns] of Object.entries(BOOKKEEPING)) {
       for (const column of columns) expect([table, column, tables.get(table)?.columns.some(found => found.name === column)]).toEqual([table, column, true]);
     }

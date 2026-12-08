@@ -46,6 +46,8 @@ import { acknowledgeCard, waitCards } from './wait-cards.js';
 import { replanWait } from './wait-state.js';
 import { maskWaits, placeOf, waitHistory, waitView, type WaitPlace } from './wait-views.js';
 import { turnRows, type Turn } from './turns.js';
+import { deadlineView } from './turn-deadline.js';
+import { TURN_PAGE, TURN_PAGE_MAX, turnPage } from './turn-page.js';
 import { openTurnOf } from './turn-department.js';
 import { leaveIfOff, stopTurns, wakeAll } from './wake.js';
 import { setPaused } from './pause.js';
@@ -106,6 +108,8 @@ const ListQuery = z.object({ department: z.union([z.uuid(), z.literal('none')]).
 const DecisionsQuery = z.object({ person: z.uuid().optional() }).strict();
 const PipelineQuery = z.object({ turn: z.coerce.number().int().positive().optional() });
 const CurrentTurnQuery = z.object({ department: z.uuid().optional() });
+/* A page of what went into a turn: the goals before the one numbered before, or its newest ones. */
+const TurnPageQuery = z.object({ before: z.coerce.number().int().positive().optional(), limit: z.coerce.number().int().min(1).max(TURN_PAGE_MAX).default(TURN_PAGE) }).strict();
 export const AnswerBody = z.union([
   z.object({ answer: Text.trim().min(1) }).strict(),
   z.object({ approve: z.boolean(), answer: Text.optional() }).strict(),
@@ -288,6 +292,7 @@ async function turnView(db: Db, turn: Turn | undefined, viewer: AgentViewer) {
     openedAt: turn.openedAt?.toISOString() ?? null,
     closedAt: turn.closedAt?.toISOString() ?? null,
     tasks: await turnCounts(db, turn, viewer),
+    deadline: await deadlineView(db, turn, viewer),
   };
 }
 
@@ -607,6 +612,18 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
     const me = await requirePerson(req, db);
     const viewer = await viewerOf(db, me);
     return { turns: await Promise.all((await turnRows(ctx, me.companyId)).map(t => turnView(db, t, viewer))) };
+  });
+
+  /* What went into a turn, a page at a time: its goals, the newest first, with the tasks under them (turn-page.ts). */
+  app.get('/api/turns/:id/tasks', async req => {
+    const me = await requirePerson(req, db);
+    const { id } = IdParams.parse(req.params);
+    const at = TurnPageQuery.parse(req.query);
+    const [turn] = await db.select().from(turns).where(and(eq(turns.id, id), eq(turns.companyId, me.companyId)));
+    if (!turn) throw refuse(404, 'turn_unknown', 'There is no such turn.');
+    const viewer = await viewerOf(db, me);
+    const page = await turnPage(db, turn, viewer, at);
+    return { tasks: await linesFor(ctx, viewer, page.rows), next: page.next, total: page.total };
   });
 
   /* The running turn of a department, a product or a sub-department naming the department it is in; with none named, the

@@ -38,6 +38,7 @@ import { checkOperatorHealth } from '../program-operator/health.js';
 import { releaseRound } from '../tasks/releases.js';
 import { releaseCiRound } from '../tasks/release-ci-round.js';
 import { closeIdleTurns } from '../tasks/turn-ends.js';
+import { turnDeadlineRound } from '../tasks/turn-deadline.js';
 
 export { TIMER_MAX, TIMER_MIN, TIMER_ORDER_MAX } from '../templates/load.js';
 /* Hornhoof looks for due rounds this often. */
@@ -144,7 +145,8 @@ export async function runBounded(work: readonly (() => Promise<unknown>)[], limi
 const MINUTE_ROUND_CONCURRENCY = 3;
 
 /* What Hornhoof does every minute: due rounds, turns that task moves kept and nobody queued, turns left waiting though
-   their agent is free, department turns their release tags close and turns that hold nothing for a release, files of turns closed a month ago, the old history of node connections, test run times, and Codex plans
+   their agent is free, department turns their release tags close, turns that hold nothing for a release and turns past their
+   deadline, files of turns closed a month ago, the old history of node connections, test run times, and Codex plans
    to move; and files an older Hornhoof kept in the database, a few at a time, into the store. */
 export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) => (err: unknown) => void): Promise<void> {
   ctx.githubLimits.expire();
@@ -161,6 +163,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => releaseRound(ctx).catch(failed('closing turns by the tags of their releases failed')),
     () => releaseCiRound(ctx).catch(failed('recording the releases that wait for CI failed')),
     () => closeIdleTurns(ctx).catch(failed('closing turns that hold nothing for a release failed')),
+    () => turnDeadlineRound(ctx, now).catch(failed('releasing turns past their deadline failed')),
     () => sendWaiting(ctx).catch(failed('sending waiting turns failed')),
     () => dropOldFiles(ctx, now).then(() => storeRound(ctx, now)).catch(failed('removing the files of old turns failed')),
     () => moveOldFiles(ctx)

@@ -178,6 +178,8 @@ const ELSEWHERE: Record<string, string> = {
   'PUT /api/company/mcp-servers/:name': 'The signed-in owner configures the remote endpoint and named agent grants, checked in company-mcp.test.',
   'DELETE /api/company/mcp-servers/:name': 'The signed-in owner revokes the connection, checked in company-mcp.test.',
   'PUT /api/departments/:id/approval-policy/autonomous-release': 'autonomous-release.test.ts: the signed-in human CEO alone, 403 for every other person and every agent',
+  'PUT /api/departments/:id/approval-policy/turn-hours': 'turn-deadline.test.ts: the people who run the department, the CEO or the CEO delegate; 403 for every other person and every agent',
+  'GET /api/turns/:id/tasks': "turn-page.test.ts: the tasks of a turn, which everyone of the company reads as GET /api/tasks lists them, but the work of another person's assistant's agent, also in the count",
   'PUT /api/departments/:id/wait-policy/:kind': 'agent-view-waits.test.ts: only this department owner, CEO or delegate; every role checked',
   'POST /api/waits/:id/replan': 'agent-view-waits.test.ts: visible task and responsible wait owner/decider, CEO or delegate',
   'POST /api/wait-cards/:id/ack': 'agent-view-waits.test.ts: delivered card recipient only, 404 for another person even the CEO',
