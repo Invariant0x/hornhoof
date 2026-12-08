@@ -169,6 +169,11 @@ describe('The sleep badge (#2034, Design 08.12)', () => {
     const passport = { groundAnchor: { x: 100, y: 200 }, door: { x: 140, y: 230 } } as unknown as BuildingPicturePassport;
     expect(restingBadgeAt(passport, { x: 1000, y: 2000 }, 0.5)).toEqual({ x: 1020, y: 2015 + RESTING_BADGE_LIFT });
     expect(RESTING_BADGE_LIFT).toBeGreaterThan(0);
+    /* A picture with no door in its passport (the granary's fill stages) shows it on the ground at its front corner, not
+       over its top. */
+    const corners = { top: { x: 100, y: 140 }, right: { x: 220, y: 200 }, bottom: { x: 100, y: 260 }, left: { x: -20, y: 200 } };
+    const doorless = { groundAnchor: { x: 100, y: 200 }, corners } as unknown as BuildingPicturePassport;
+    expect(restingBadgeAt(doorless, { x: 1000, y: 2000 }, 0.5)).toEqual({ x: 1000, y: 2030 + RESTING_BADGE_LIFT });
   });
 
   it("keeps the engine's colours for a pack that names none, and the pack check refuses a badge colour that is none", () => {

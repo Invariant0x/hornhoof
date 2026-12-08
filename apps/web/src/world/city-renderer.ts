@@ -133,14 +133,12 @@ function drawRestingBadgePixi(g: Graphics, x: number, y: number, c: RestingBadge
   g.circle(x + 0.6, y - 1.2, 3.9).fill({ color: c.disc, alpha: 1 });
 }
 
-/* Where the sleep badge stands: on the ground before the picture's door, or, with no door in its passport, by its top. */
+/* Where the sleep badge stands: on the ground before the picture's door, or, with no door in its passport (a granary's
+   fill stages), at the front corner of its footprint. */
 export function restingBadgeAt(passport: BuildingPicturePassport, centre: Point2D, s: number): Point2D {
   const ground = passport.groundAnchor;
-  if (passport.door) {
-    return { x: centre.x + (passport.door.x - ground.x) * s, y: centre.y + (passport.door.y - ground.y) * s + RESTING_BADGE_LIFT };
-  }
-  const top = passport.topAnchor ?? { x: ground.x, y: 0 };
-  return { x: centre.x + (top.x - ground.x) * s + 12, y: centre.y + (top.y - ground.y) * s + 10 };
+  const at = passport.door ?? passport.corners.bottom;
+  return { x: centre.x + (at.x - ground.x) * s, y: centre.y + (at.y - ground.y) * s + RESTING_BADGE_LIFT };
 }
 
 /* Building shadows lie on the ground under every building, plant and person (Design, 08.12): a multiply layer goes in
