@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { LEASE_MS, timedOut, type Clocks, type Held, type LeaseStep } from './lease.js';
 import { KeeperQueryDeadline } from './lease-store.js';
 
-export type RenewalProofSource = 'link' | 'sync_copy' | 'all_holders' | 'grace';
+export type RenewalProofSource = 'link' | 'name' | 'sync_copy' | 'all_holders' | 'grace';
 type Outcome = 'renewed' | 'declined' | 'timeout' | 'error';
 type Stage = 'queue' | 'connect' | 'update' | 'end_sessions';
 type TimeoutSource = 'keeper_deadline' | 'postgres_cancel' | 'driver';

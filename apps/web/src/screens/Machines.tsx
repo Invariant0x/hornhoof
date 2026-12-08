@@ -294,7 +294,7 @@ type RowPlan = MachineView['plans'][number];
 /* A plan on the machine: its mark and name; its state there in words, its limits and its owner. On a machine on the line
    whose node of the plan is not, the node says so in words of its own, not the machine's Offline (#2161). */
 function planRow(t: Messages, plan: RowPlan, sub: SubView | undefined, online: boolean, now: number): Row {
-  const state = !online ? 'offline' : plan.online ? plan.status : 'not_connected';
+  const state = !online ? 'offline' : plan.online ? plan.status : sub?.kind === 'api_key' ? 'offline' : 'not_connected';
   const name = sub ? shortName(t, sub) : PROVIDER_NAMES[plan.provider];
   return [
     plan.id,

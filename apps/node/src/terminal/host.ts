@@ -234,6 +234,8 @@ type Agent = {
   closedCalls: Set<string>;
   question: Pending | null;
   operatorQuestion?: OperatorQuestion | null;
+  operatorAttempted?: boolean;
+  mcpAskedAt?: number;
   ends: TurnEnds;
   signAt: number;
   retry: ProgramRetry | null;
@@ -363,7 +365,7 @@ async function launchHash({ program, bin, input, version = noVersion }: TermJob,
 function startedState({ program, home, input }: TermJob, spec: LaunchSpec): Partial<Agent> {
   const namesLater = (program.kind === 'kimi' || program.kind === 'antigravity') && !input.sessionId;
   return {
-    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), started: deferred<void>(), fresh: false, busy: false, agyBanner: undefined, agyProse: undefined,
+    program, home, workDir: input.workDir, contextDir: input.workDir, sessionId: spec.sessionId, cleared: new Set(), startedAt: Date.now(), mcpAskedAt: undefined, started: deferred<void>(), fresh: false, busy: false, agyBanner: undefined, agyProse: undefined,
     oldLogs: program.kind === 'codex' && !spec.sessionId ? rolloutFiles(home) : null,
     keep: namesLater ? (input.context ?? null) : null,
     contextSize: program.kind === 'kimi' ? kimiWindow(home, input.model) : null,
@@ -407,7 +409,19 @@ function mcpPanelSlice(screen: string): string {
   return header ? plain.slice(header.index!) : plain.split('\n').slice(-12).join('\n');
 }
 const mcpInitializing = (screen: string): boolean => !READY.antigravity(screen) && /\b(?:initializing|connecting)\b/i.test(mcpPanelSlice(screen));
+/* A turn that ends before its words went in, as its program has no Hornhoof tools yet: Hornhoof may send it again as it
+   was (#2426). */
+const notSent = (result: RunResult): RunResult => ({ ...result, notSent: true });
 const mcpStartLimit = (timeoutMs: number): number => (timeoutMs > 0 ? Math.min(MCP_START_MS, timeoutMs) : MCP_START_MS);
+const waitsForStartTools = ({ program, input }: TermJob): boolean => (program.kind === 'claude' || program.kind === 'codex') && Boolean(input.tools);
+const defersOperator = (job: TermJob): boolean => Boolean(job.operatorDelivery && job.input.prompt) && (waitsForStartTools(job) || needsTools(job));
+const startToolsLabel = (kind: TermProgram['kind']): string => (kind === 'codex' ? 'Codex' : 'Claude');
+const attemptedDelivery = (a: Agent, { input, operatorDelivery }: TermJob): boolean => Boolean(a.operatorAttempted && operatorDelivery && input.jobId);
+const mcpSecretOf = (url: string, auth: string | undefined): string | undefined => {
+  const [, kind, inPath, extra] = url.split('?')[0]!.split('/');
+  if (kind !== 'mcp' || extra !== undefined) return undefined;
+  return inPath || /^Bearer ([0-9a-f]+)$/.exec(auth ?? '')?.[1];
+};
 /* What the node waits for agy to do with its MCP panel, in order: wait at its empty prompt, show the command typed, list
    Hornhoof's tools in the panel, wait at its empty prompt again once the panel closes. A turn says where agy stopped. */
 type PanelStep = 'waits' | 'typed' | 'listed' | 'back';
@@ -636,8 +650,21 @@ export class TerminalHost {
     if (key) this.opts.send({ type: 'agent.hook_rejected', agentKey: key, event, reason });
   }
 
-  start(): Promise<void> {
-    return this.bridge.start();
+  async start(): Promise<void> {
+    await this.bridge.start();
+    this.watchMcpRequests();
+  }
+
+  private watchMcpRequests(): void {
+    const server = (this.bridge as unknown as { server: { on(event: 'request', fn: (req: { url?: string; headers: { authorization?: string } }) => void): void } | null }).server;
+    server?.on('request', req => this.noteMcpRequest(mcpSecretOf(req.url ?? '', req.headers.authorization)));
+  }
+
+  private noteMcpRequest(secret: string | undefined): void {
+    if (!secret) return;
+    for (const a of this.agents.values()) {
+      if (this.bridge.agent(a.key).secret === secret) a.mcpAskedAt = Date.now();
+    }
   }
 
   private stopReading(): void {
@@ -808,9 +835,17 @@ export class TerminalHost {
     return { turn, starting };
   }
 
-  private operatorBegins(a: Agent, { input, operatorDelivery, operatorSourceDelivery, sent }: TermJob, goesOn: boolean): void {
-    this.operator?.begin(a.key, input.jobId ?? null, operatorDelivery, sent ?? input.prompt, goesOn, operatorSourceDelivery);
-    input.signal?.addEventListener('abort', () => this.operator?.intentional(a.key, 'cancelled'), { once: true });
+  private operatorBegins(a: Agent, job: TermJob, goesOn: boolean): void {
+    const immediate = !defersOperator(job);
+    a.operatorAttempted = immediate;
+    this.operator?.begin(a.key, job.input.jobId ?? null, immediate ? job.operatorDelivery : undefined, immediate ? (job.sent ?? job.input.prompt) : '', goesOn, job.operatorSourceDelivery);
+    job.input.signal?.addEventListener('abort', () => this.operator?.intentional(a.key, 'cancelled'), { once: true });
+  }
+
+  private operatorAttempt(a: Agent, job: TermJob): void {
+    if (a.operatorAttempted) return;
+    a.operatorAttempted = true;
+    this.operator?.begin(a.key, job.input.jobId ?? null, job.operatorDelivery, job.sent ?? job.input.prompt, true, job.operatorSourceDelivery);
   }
 
   private closesTurn(a: Agent, job: TermJob, turn: Turn, starting: Promise<unknown> | null): void {
@@ -843,8 +878,8 @@ export class TerminalHost {
     if (phase === 'taken' && input.jobId && assignmentOutlastsTurn(a)) a.originalTaken = { jobId: input.jobId, text: input.prompt, operatorDelivery };
   }
 
-  private retainAssignment(a: Agent, { input, operatorDelivery }: TermJob, words: TurnWords): void {
-    if (operatorDelivery && input.jobId && words.originalPending() && !input.signal?.aborted) (a.retainedAssignments ??= []).push({ jobId: input.jobId, text: input.prompt, words });
+  private retainAssignment(a: Agent, job: TermJob, words: TurnWords): void {
+    if (attemptedDelivery(a, job) && words.originalPending() && !job.input.signal?.aborted) (a.retainedAssignments ??= []).push({ jobId: job.input.jobId!, text: job.input.prompt, words });
   }
 
   private async versionedHash(a: Agent, job: TermJob, spec: LaunchSpec): Promise<string> {
@@ -860,28 +895,42 @@ export class TerminalHost {
   private async runRequested(a: Agent, job: TermJob, turn: Turn, tools: Promise<unknown> | null, goesOn: boolean, ended: Deferred<string>): Promise<RunResult> {
     /* Nothing to type: the turn only starts the program for the person who opened its window. */
     if (!job.input.prompt) return this.started(a, turn, tools, goesOn ? null : job.input.sessionId === null);
-    const missing = job.program.kind === 'claude' && job.input.tools ? await this.claudeTools(a, job) : await this.toolsMissing(a, job);
+    const missing = waitsForStartTools(job) ? await this.startTools(a, job) : await this.toolsMissing(a, job);
     if (missing) return missing;
+    this.operatorAttempt(a, job);
     if (job.program.kind === 'kimi') a.completionStart = this.opts.tmux.programCursor(a.name).catch(() => null);
     return (await this.typePrompt(a, job, job.input.prompt)) ?? this.turnEnd(a, job, ended, turn);
   }
 
   /* Telegram and the web deliver through the same terminal. Keep the original prompt until this
-     Claude session has its tools, so a short answer cannot acknowledge work it could not attempt. */
-  private async claudeTools(a: Agent, job: TermJob): Promise<RunResult | null> {
-    const until = Date.now() + Math.min(MCP_START_MS, job.input.timeoutMs);
+     Claude or Codex session has its tools, so a short answer cannot acknowledge work it could not attempt.
+     Codex connects to the bridge on its own time after its prompt shows; once it begins connecting, hold
+     the prompt until its tools are listed or fail the turn unsent. */
+  private async startTools(a: Agent, job: TermJob): Promise<RunResult | null> {
+    const start = Date.now();
+    const limit = mcpStartLimit(job.input.timeoutMs);
     while (!this.bridge.listedSince(job.key, a.startedAt)) {
-      if (job.input.signal?.aborted) return this.failedTurn(a, job, 'cancelled');
-      if (this.bridge.toolsRefusedSince(job.key, a.startedAt)) return this.withoutTools(a, job);
-      if (!(await this.opts.tmux.alive(a.name))) return this.failedStart(a, job);
-      if (Date.now() >= until) {
-        a.hash = null;
-        a.failure = failure('tools', "Claude did not connect to Hornhoof's tools in time. The assignment was not sent.");
-        return this.failedTurn(a, job, 'agent_failed');
-      }
+      if (this.codexNotConnecting(a, job, start)) return null;
+      const done = await this.startToolsStep(a, job, start + limit);
+      if (done) return done;
       await sleep(this.pollMs);
     }
     return null;
+  }
+
+  private codexNotConnecting(a: Agent, { key, program }: TermJob, start: number): boolean {
+    if (program.kind !== 'codex' || (a.mcpAskedAt ?? -Infinity) >= a.startedAt) return false;
+    return !this.bridge.toolsRefusedSince(key, a.startedAt) && Date.now() - start >= this.toolsMs;
+  }
+
+  private async startToolsStep(a: Agent, job: TermJob, until: number): Promise<RunResult | null> {
+    if (job.input.signal?.aborted) return this.failedTurn(a, job, 'cancelled');
+    if (this.bridge.toolsRefusedSince(job.key, a.startedAt)) return notSent(await this.withoutTools(a, job));
+    if (!(await this.opts.tmux.alive(a.name))) return this.failedStart(a, job);
+    if (Date.now() < until) return null;
+    a.hash = null;
+    a.failure = failure('tools', `${startToolsLabel(job.program.kind)} did not connect to Hornhoof's tools in time. The assignment was not sent.`);
+    return notSent(await this.failedTurn(a, job, 'agent_failed'));
   }
 
   /* agy 1.4.12 connects to the MCP servers of its folder only once it takes its first input or opens its /mcp panel, and
@@ -896,7 +945,7 @@ export class TerminalHost {
     if (job.input.signal?.aborted) return await this.failedTurn(a, job, 'cancelled');
     if (!failed) return null;
     a.failure = failed;
-    return await this.failedTurn(a, job, 'agent_failed');
+    return notSent(await this.failedTurn(a, job, 'agent_failed'));
   }
 
   /* Gets agy Hornhoof's tools through its MCP panel: what went wrong, or null. One that did not end with the tools listed
@@ -1115,6 +1164,7 @@ export class TerminalHost {
     }
     /* The program starts as its launch ends, once the one before it is gone: what it does counts from then. */
     a.startedAt = Date.now();
+    a.mcpAskedAt = undefined;
     this.watch(a);
     if (await this.ready(a, job)) {
       this.programIs(a, true);
@@ -2077,8 +2127,12 @@ export class TerminalHost {
     return false;
   }
 
+  private operatorHoldsReady(a: Agent, job: TermJob): boolean {
+    return Boolean(a.operatorAttempted && job.operatorDelivery && this.operator?.enabled(a.key));
+  }
+
   private waitingReady(a: Agent, job: TermJob, end: number): boolean {
-    return job.operatorDelivery && this.operator?.enabled(a.key) ? !this.operator.failure(a.key) : Date.now() < end;
+    return this.operatorHoldsReady(a, job) ? !this.operator!.failure(a.key) : Date.now() < end;
   }
 
   private async readyStopped(a: Agent, job: TermJob): Promise<boolean> {
@@ -2091,13 +2145,13 @@ export class TerminalHost {
 
   private async claudeReady(a: Agent, job: TermJob): Promise<boolean | null> {
     if (!(await Promise.race([a.started!.promise.then(() => true), sleep(this.pollMs).then(() => false)]))) return null;
-    if (job.operatorDelivery && this.operator?.enabled(a.key)) return (await this.inputBox(a, input => input !== null)) || null;
+    if (this.operatorHoldsReady(a, job)) return (await this.inputBox(a, input => input !== null)) || null;
     await this.inputShows(a);
     return true;
   }
 
   private async signedOutBeforeReady(a: Agent, job: TermJob): Promise<boolean> {
-    return !job.operatorDelivery && job.signedOut.test(await this.shownNow(a));
+    return !this.operatorHoldsReady(a, job) && job.signedOut.test(await this.shownNow(a));
   }
 
   /* What the program shows now, without the lines above its screen: started again in its pane, it has what its last run

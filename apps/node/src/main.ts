@@ -16,7 +16,7 @@ import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isola
 import { nodeWorkError, programStartCheck } from './agy-files.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
-import { TestPartUser, NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
+import { NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
 import { machineReader, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
 import { agentBusy } from './disk/agent-folders.js';
@@ -39,7 +39,8 @@ import { atFront, dataDir, isRemoved, markRemoved, readState, rememberSession, w
 import { waitUpdate } from './wait-update.js';
 import { SETUP_CHECK_MS, SetupWait } from './setup-wait.js';
 import { harnessRemote } from './test-harness.js';
-import { partFiles, removeOldParts, runTests, syncHarness, worktreeHarness, type Worktree } from './tests.js';
+import { partFiles, PartsAfterStart, removeOldParts, runTests, syncHarness, worktreeHarness, type Worktree } from './tests.js';
+import type { RunsOptions } from './disk/runs.js';
 import { SIGNED_OUT as AGY_SIGNED_OUT } from './providers/antigravity.js';
 import { SIGNED_OUT as CLAUDE_SIGNED_OUT } from './providers/claude.js';
 import { SIGNED_OUT as CODEX_SIGNED_OUT } from './providers/codex.js';
@@ -61,6 +62,7 @@ import { lifecycleCommand } from './lifecycle-command.js';
 import { heldJobs } from './held-jobs.js';
 import { nodeLog } from './node-log.js';
 import { AuthorChecks } from './author-check.js';
+import { SignInWatch } from './refused-signin.js';
 import { Stops, type HeldJob } from './stops.js';
 
 export const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -83,8 +85,6 @@ type JobRun = Extract<ProgramServerMessage, { type: 'job.run' }>;
 type Recipient = { nodeId: string; publicKey: string };
 
 const digestOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-/* The sign-in Hornhoof hands each kind of plan. */
-const CRED_KINDS: Record<string, CredKind> = { claude: 'claude_token', codex: 'codex_auth', kimi: 'kimi_key', glm: 'glm_key' };
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
 type HarnessRun = Extract<ServerMessage, { type: 'tests.harness' }>;
 type TestsDone = Extract<NodeMessage, { type: 'tests.done' }>;
@@ -133,6 +133,8 @@ type RunOptions = {
   testUser?: JobUser | null;
   /* Runs a part of a test run; tests pass a fake. */
   runPart?: typeof runTests;
+  /* What the start sees of what a restart left in the folders of parts, and how it removes another user's; tests pass fakes. */
+  oldRuns?: RunsOptions;
   describeEnvironment?: typeof readTestEnvironment;
   /* The node build it says in its hello; none from a node built by hand. */
   build?: string;
@@ -228,7 +230,7 @@ function sealedFor(known: CodexSealed | null, version: number, recipients: Recip
 const agentOf = (m: JobRun): string | null => m.workspace?.key ?? null;
 
 /* The node's life: stay connected, run jobs, report the sign-in state and the limits, clean up when removed. */
-export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
+export async function runNode({ dir, adapter, builtin, terminal, login: loginSetup, log: writeLog = console.log, loginCheckMs = LOGIN_CHECK_MS, setupCheckMs = SETUP_CHECK_MS, learnMs = LEARN_MS, limitsMs = LIMITS_MS, loadMs = LOAD_MS, leaseCheckMs = LEASE_CHECK_MS, install, programs = new ProgramUpdates([]), testUser = null, runPart = runTests, oldRuns, describeEnvironment, build, checkBrowser = async () => null, browserCheckMs = BROWSER_CHECK_MS, checkWork = () => workFolderError(dir), startCheck = () => {}, machine = machineReader(dir) }: RunOptions): Promise<{ stop(reason?: NodeStopReason): void }> {
   if (!builtin && isRemoved(dir)) {
     writeLog('This node was removed in Hornhoof.');
     return { stop() {} };
@@ -252,7 +254,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* For a program's own words, which may hold what Hornhoof must not keep: the machine's output only, secrets hidden,
      never the log the node gives Hornhoof. */
   const onMachine = (line: string) => writeLog(nodeLog(line, [...known]));
-  removeOldParts(dir, log);
+  /* What a restart left in the folders of parts goes while the node connects and its agents take turns; the parts, harness
+     syncs, author checks and worktree builds that work there wait for it (#2420). */
+  const oldParts = removeOldParts(dir, log, oldRuns);
   const toolsUrl = `${state.server}/mcp`;
   /* The task's files a part of work takes in and puts back. */
   const files = partFiles(state.server, state.key);
@@ -288,23 +292,16 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* The kind of sign-in Hornhoof hands this plan, and what that sign-in was when the plan's program refused it, empty when
      Hornhoof gave it none: until it changes, the node stays signed out, so turns do not go round on a sign-in that no
      longer works, each in a terminal, while the program itself still says it is signed in. */
-  const planProvider = builtin ? null : (state as NodeState).provider;
-  const credKind: CredKind | null = holdsSignIn && planProvider ? (CRED_KINDS[planProvider] ?? null) : null;
-  const signInNow = (): string => {
-    const held = credKind ? heldCredential(credHome, credKind) : null;
-    return held ? digestOf(held) : '';
-  };
-  let refused: string | null = null;
-  const signedInHere = async (): Promise<boolean> => {
-    if (!single) return true;
-    /* Only a Codex plan's machines are told they are spare. */
-    if (isSpare(dir)) return false;
-    if (refused !== null) {
-      if (signInNow() === refused) return false;
-      refused = null;
-    }
-    return single.loggedIn();
-  };
+  const signIn = new SignInWatch({
+    dir,
+    credHome,
+    credUser,
+    holdsSignIn,
+    provider: builtin ? null : (state as NodeState).provider,
+    single,
+    livePrograms: terminal ? () => terminal.tmux.livePrograms() : null,
+  });
+  const signedInHere = (): Promise<boolean> => signIn.signedInHere();
   let loggedIn = await signedInHere();
   const setup = new SetupWait(single, setupCheckMs);
   await setup.check(loggedIn);
@@ -403,7 +400,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   let workError: string | null | undefined = workAtStart === null ? null : undefined;
   /* A list of runtimes the start left incomplete is completed later, and Hornhoof hears of it with the status. */
   const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser, () => tellStatus()).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
-  const partUser = new TestPartUser();
+  const partUser = new PartsAfterStart(oldParts);
   const authorChecks = new AuthorChecks(dir, testUser, partUser, emit);
   const testMessages = new NodeTestMessages({ dir, describe: describeEnvironment, capabilities: testCapabilities, stopped: () => stopped, testing, unconfirmed: { has: partId => outbox.doneParts().includes(partId) }, run: testOne, harness: syncOne, emit });
   const noRunsNow = () => checks.refused() ?? noRunsBecause(testUser, browserError);
@@ -607,7 +604,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       case 'login.stop':
         return login?.stop();
       case 'login.check':
-        return inOrder(() => progress.checkAgain({ holds: holdsSignIn, signedIn: signedInHere, read: step => signedInNow(step) }));
+        return inOrder(() => progress.checkAgain({ holds: holdsSignIn, signedIn: () => signIn.checkNow(), read: step => signedInNow(step) }));
     }
     if (stopped || running.has(m.jobId)) return;
     const controller = new AbortController();
@@ -708,7 +705,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* An agent's worktree gets its commit's dependencies from the company's harness, on a node that builds apart from its agents.
      A build takes the machine's turn for heavy work, as the agent's own install would. */
   const worktreeDependencies = testUser && testCapabilities.testHarness
-    ? (tree: Worktree, signal?: AbortSignal) => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) })
+    ? (tree: Worktree, signal?: AbortSignal) => oldParts.then(() => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) }))
     : undefined;
 
   async function runOne(m: JobRun, signal: AbortSignal) {
@@ -726,13 +723,17 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     /* A first setup the turn met, which only the plan's owner may pass, and the limits the turn brought go first, so
        Hornhoof knows of a plan that waits for its owner or is at its limit when it hears the job ended. */
     setup.met(done.failure);
+    if (done.ok && (await signIn.noteTurnSucceeded()) && !loggedIn) {
+      loggedIn = await signedInHere();
+      await setup.check(loggedIn);
+    }
     await status();
     sendHeld(m.jobId);
     await renewedCodex().catch(() => {});
     /* The program may end on the sign-in or fail on it: either way its provider refused it. */
     if (done.error === 'not_logged_in' || done.failure?.kind === 'auth') {
       loggedIn = false;
-      if (credKind) refused = signInNow();
+      signIn.noteRefused();
       void status();
     }
   }
@@ -754,7 +755,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
           return { ok: false, sessionId: null, result: '', output: `Could not install the program: ${message(err)}`, error: 'agent_failed', limits: null, unstarted: true };
         }
         const version = async () => { await programs.ready(input.signal); return programs.version(terminal.program.kind); };
-        return host.run({ key: input.agentKey, program: terminal.program, bin: terminal.bin, home: terminal.home, signedOut: terminal.signedOut, input, version, operatorDelivery: m.operatorDelivery, operatorSourceDelivery: m.operatorSourceDelivery, freshPrompt: m.freshPrompt });
+        return host.run({ key: input.agentKey, program: signIn.programFor(input.agentKey, terminal.program), bin: terminal.bin, home: terminal.home, signedOut: terminal.signedOut, input, version, operatorDelivery: m.operatorDelivery, operatorSourceDelivery: m.operatorSourceDelivery, freshPrompt: m.freshPrompt });
       };
       const tracked: ProviderAdapter = {
         ...chosen,
@@ -786,6 +787,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
      sign-in found by looking changes it: a turn may have found it gone meanwhile. */
   const checkLogin = async () => {
     if (stopped || !single) return;
+    await signIn.beforeRecheck();
     const now = await setup.recheck(loggedIn, signedInHere);
     loggedIn ||= now.signedIn;
     if (now.changed) void status();
@@ -835,6 +837,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   function stop(reason: NodeStopReason = 'stopped') {
     stopNode(life, send, boot.startedAt, reason);
     stopped = true;
+    signIn.stop();
     phones.close();
     authorChecks.stop();
     stopChecks(checks, testing); testMessages.cancelDescriptions();

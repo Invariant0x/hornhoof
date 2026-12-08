@@ -17,6 +17,7 @@ import { SAVING_WAITS } from '../keeper/led.js';
 import { TABLE_SYNC_SLOT } from '../keeper/slots.js';
 import { UPLOAD_SPARE, type UploadAllowed } from '../keeper/uploads.js';
 import { queryOf } from '../merge/leader.js';
+import { PeerLimitEpisodes, tellOfPeerLimits } from '../nodes/peer-limit-signal.js';
 import { tellOfServices } from '../nodes/service-signal.js';
 import { makeCrl } from './authority.js';
 import { followOf, installs, releaseHeld } from './follow.js';
@@ -100,6 +101,8 @@ const ReportBody = z.object({
   /* What the machine's updater says of services of its install. Ones this server cannot take say nothing, and the rest
      of the report stands. */
   services: ServiceTroubles.optional().catch(undefined),
+  /* HTTP/2 stream, session or unread-byte limit episodes observed on peers by the leading keeper (#2416). */
+  peerLimits: PeerLimitEpisodes.optional().catch(undefined),
 });
 
 /* held: the commands whose files the keeper still has, a few at most, as its updater runs one at a time. */
@@ -153,6 +156,18 @@ function clearMachineSide(ctx: Ctx, machineId: string): void {
   noteSaving(ctx, machineId, null);
   noteGaveUp(ctx, machineId, null);
   copyRetryTaken(ctx, machineId);
+}
+
+async function reportPeerLimits(
+  ctx: Ctx,
+  who: Asker,
+  isLeading: boolean,
+  companyId: string | undefined,
+  peerLimits: z.infer<typeof PeerLimitEpisodes> | undefined,
+  onError: (err: unknown) => void,
+): Promise<void> {
+  if (!who.own || !isLeading || !companyId || !peerLimits?.length) return;
+  await tellOfPeerLimits(ctx, companyId, peerLimits).catch(onError);
 }
 
 /* networkId: the id the machine's keeper runs under, which the slot a new leader made for its copy is named by. */
@@ -271,7 +286,7 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
      alone, which has none else: a computer someone joined said its name then. */
   app.post('/api/network/report', async (req, reply) => {
     const who = await requireKeeper(req);
-    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, hostId, ...told } = ReportBody.parse(req.body ?? {});
+    const { hostname, update, pin, copy, wiped, replicaBytes, fsyncP99Ms, services, peerLimits, hostId, ...told } = ReportBody.parse(req.body ?? {});
     /* A keeper that just started has not timed its disk yet: the row keeps the last it said. */
     const said = { ...told, ...(fsyncP99Ms == null ? {} : { fsyncP99Ms }) };
     const machine = await machineOf(who);
@@ -327,6 +342,9 @@ export function networkRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (installed.looked && installed.companyId) ctx.bus.publish(installed.companyId, { type: 'computer' });
     /* The report is kept whatever becomes of the signal: a keeper takes an error for a report that did not come. */
     await tellOfServices(ctx, installed.after, services).catch((err: unknown) => req.log.error({ err }, 'Operations could not be told of the services a machine reported.'));
+    await reportPeerLimits(ctx, who, leading(), installed.companyId, peerLimits, err =>
+      req.log.error({ err }, 'Operations could not be told of the peer HTTP/2 limits reported.'),
+    );
     return reply.code(204).send();
   });
 
