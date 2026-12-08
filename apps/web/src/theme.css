@@ -3389,9 +3389,8 @@ th.k-prio .sorth { white-space: nowrap; }
 .disk-budget-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; inline-size: 100%; min-inline-size: 0; }
 .disk-budget-form > .cb-select { flex: 1 1 112px; min-inline-size: 112px; }
 .disk-budget-form > .cb-select > select { text-overflow: clip; }
-.disk-budget-form > .cb-select > select:is(:focus, :focus-visible) { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
-.disk-budget-form > .cb-select > select[aria-invalid="true"] { border-color: var(--pink); }
-.disk-budget-form > .cb-select > select[aria-invalid="true"]:is(:focus, :focus-visible) { border-color: var(--pink); outline: 2px solid var(--cyan-ink); outline-offset: 2px; box-shadow: none; }
+/* Below the shared .field frame of an invalid control in specificity, so a budget the machine refused stays pink while focused. */
+.disk-budget-form select:is(:focus, :focus-visible) { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
 .disk-budget-form > .btn { margin-inline-start: auto; min-block-size: 44px; min-inline-size: 44px; }
 .disk-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; min-inline-size: 0; margin-block-start: 4px; }
 .disk-breakdown { display: grid; gap: 6px; align-content: start; min-inline-size: 0; }
