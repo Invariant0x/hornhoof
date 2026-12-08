@@ -450,13 +450,15 @@ function OwnerTick({ editable, label, words, said, checked, onChange }: { editab
   );
 }
 
-/* The test runs the machine takes, and on a machine with the company's core, the backups it keeps and holds. */
-function useRows(t: Messages, m: MachineView, editable: boolean, controls: MachineControls): Row[] {
+/* The test runs the machine takes, and on a machine with the company's core, the backups it keeps and holds: on a card
+   that shows a server install with the machine of its computer, those of the install, which keeps them (#2162). */
+function useRows(t: Messages, m: MachineView, install: MachineView | undefined, editable: boolean, controls: MachineControls): Row[] {
   const lends = <OwnerTick editable={editable} label={t.machines.lendLabel(m.hostname)} words={t.machines.lend} said={m.lendsTests ? t.machines.lent : t.machines.notLent} checked={m.lendsTests} onChange={value => controls.lend(m, value)} />;
   const rows: Row[] = [['tests', t.running.testGroup, lends]];
-  if (typeof m.keepsBackups !== 'boolean') return rows;
-  const keeps = <OwnerTick editable={editable} label={t.machines.keepBackupsLabel(m.hostname)} words={t.machines.keepBackups} said={m.keepsBackups ? t.machines.keepsBackups : t.machines.keepsNoBackups} checked={m.keepsBackups} onChange={value => controls.keepBackups(m, value)} />;
-  const held = m.heldBackups ?? 0;
+  const keeper = typeof m.keepsBackups !== 'boolean' && install ? install : m;
+  if (typeof keeper.keepsBackups !== 'boolean') return rows;
+  const keeps = <OwnerTick editable={editable} label={t.machines.keepBackupsLabel(m.hostname)} words={t.machines.keepBackups} said={keeper.keepsBackups ? t.machines.keepsBackups : t.machines.keepsNoBackups} checked={keeper.keepsBackups} onChange={value => controls.keepBackups(keeper, value)} />;
+  const held = keeper.heldBackups ?? 0;
   return [...rows, ['backups', t.backups.title, <>{keeps}{held > 0 && <span className="muted">{t.machines.backupsHeld(held)}</span>}</>]];
 }
 
@@ -506,7 +508,7 @@ function CompanyUseBlock({ row, me, editable, controls }: { row: MachineRow; me:
   const store = row.fileStore;
   if (!m && !store) return null;
   const rows = [
-    ...(m ? useRows(t, m, editable, controls) : []),
+    ...(m ? useRows(t, m, row.install, editable, controls) : []),
     ...(store ? filesRows(t, language, row, store, store.id === m?.id ? editable : me.person.isOwner, controls) : []),
   ];
   return (
@@ -668,8 +670,9 @@ const disconnectQuestion = (t: Messages, m: MachineView): string =>
    the Plans tab. */
 type OwnerAction = { key: string; text: string; label?: string; danger?: boolean; run: () => unknown };
 
-function ownerActions(t: Messages, m: MachineView, editable: boolean, busy: boolean, controls: MachineControls): OwnerAction[] {
-  const free: OwnerAction[] = busy || !m.needsCore ? [] : [{ key: 'core', text: t.machines.makeCore(m.hostname), run: () => controls.makeCore(m) }];
+function ownerActions(t: Messages, m: MachineView, editable: boolean, busy: boolean, controls: MachineControls, both: boolean): OwnerAction[] {
+  /* A computer whose server install the card shows with it has the company's core there already (#2162). */
+  const free: OwnerAction[] = busy || both || !m.needsCore ? [] : [{ key: 'core', text: t.machines.makeCore(m.hostname), run: () => controls.makeCore(m) }];
   return editable && !m.serverInstall ? [...free, { key: 'off', text: t.machines.disconnect, label: t.machines.disconnectLabel(m.hostname), danger: true, run: () => controls.setConfirm(m.id) }] : free;
 }
 
@@ -696,7 +699,7 @@ function MachineBlock({ row, editable, busy, controls }: { row: MachineRow; edit
   const t = useT();
   const m = row.source;
   const facts = machineFacts(t, row);
-  const actions = m ? ownerActions(t, m, editable, busy, controls) : [];
+  const actions = m ? ownerActions(t, m, editable, busy, controls, row.both) : [];
   if (!facts.length && !actions.length) return null;
   return (
     <Block title={t.tables.machine} actions={actionButtons(actions)}>
@@ -1147,6 +1150,13 @@ function MachineDetails({ row, subs, me, now, order, controls }: DetailsProps) {
   );
 }
 
+/* The card a route opens: the row it names, or where it names a server install shown with the machine of its computer,
+   their one card (#2162); none while the list does not have it. A route that names no card is passed on as it is. */
+function routedId(rows: MachineRow[], selected: string | null | undefined): string | null | undefined {
+  if (!selected) return selected;
+  return rows.find(row => row.id === selected || row.dataId === selected)?.id;
+}
+
 export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRoute) {
   const t = useT();
   const { language } = useLanguage();
@@ -1344,7 +1354,8 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
   const rows = machineRows(machines ?? [], builtin, subs, t.machines.builtin);
   const columns = machineColumns(t, language, priority);
   const search: TableSearch<MachineRow> = { placeholder: t.tables.searchMachines, short: t.tables.searchMachinesShort, text: row => machineSearch(t, language, subs, row), count: t.tables.machineCount, room: 'machines' };
-  if (unavailableFailure(loadFailure) || unavailableFailure(failure) || (selected && machines && !rows.some(row => row.id === selected))) return <RouteUnavailable onHome={onHome} />;
+  const shownId = routedId(rows, selected);
+  if (unavailableFailure(loadFailure) || unavailableFailure(failure) || (selected && machines && !shownId)) return <RouteUnavailable onHome={onHome} />;
 
   return (
     <section className="people machines">
@@ -1377,7 +1388,7 @@ export function Machines({ me, selected, onSelect, onHome }: { me: Me } & CardRo
       <MachinesBody me={me} shown={shown} load={machinesLoad} builtin={builtin} pool={pool} copies={copies} held={heldMachines} columns={columns} search={search} table={(
         <SortTable
           rows={rows}
-          selectedId={selected}
+          selectedId={shownId}
           onSelect={onSelect}
           columns={columns}
           name={row => row.hostname}

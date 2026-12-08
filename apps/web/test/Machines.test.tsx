@@ -7,7 +7,7 @@ import { LANGUAGES, LanguageProvider } from '../src/i18n';
 import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
 import { Machines } from '../src/screens/Machines';
-import { machineRows } from '../src/screens/machine-rows';
+import { machinePool, machineRows } from '../src/screens/machine-rows';
 import type { BuiltinView, ComputerAccessView, Me } from '../src/types';
 import { accessView, fixedAt, MACHINES, ME, mockApi, SUBS, withKey } from './api-mock';
 import { decl } from './css';
@@ -1403,6 +1403,46 @@ describe('Machines', () => {
     shown('en', twin({ sameComputer: 'gone' }));
     await shownTable();
     expect(cardNames().filter(name => name === 'twin-box')).toHaveLength(2);
+  });
+
+  /* #2162 review: the one card says what the server install's own part of the computer says of itself: its silence
+     (#2161), the work on its built-in node, its load where the machine has none, where the company opens there and its
+     warnings. The pool takes its load too. */
+  it("shows on the one card what the server install of the computer says of itself (#2162)", () => {
+    const onInstall = { ...BUILTIN.running.agents[0]!, id: 'a-install', name: 'Copy keeper' };
+    const load = { cpus: 4, load: 1, memFree: 2 * GIB, memTotal: 8 * GIB, tests: 0, jobs: 1 };
+    const row = (install: object, joined: object = {}) => machineRows(twin(install, joined), null, [], 'Server').find(one => one.hostname === 'twin-box')!;
+    const both = row({ silentSince: '2026-11-24T18:00:00.000Z', running: { agents: [onInstall], parts: [] }, load, core: { webPort: 8443, path: 'direct' }, checkError: 'checks stopped' }, { silentSince: null, load: null, core: null });
+    expect(both).toMatchObject({ silentSince: '2026-11-24T18:00:00.000Z', load, openAt: 8443, checkError: 'checks stopped', dataId: 'd1', both: true });
+    expect(both.running.agents.map(agent => agent.id)).toEqual([...MACHINES[0]!.running.agents.map(agent => agent.id), 'a-install']);
+    expect(both.install?.id).toBe('d1');
+    /* Silent since the first of the two went silent. */
+    expect(row({ silentSince: '2026-11-24T19:00:00.000Z' }, { silentSince: '2026-11-24T18:30:00.000Z' }).silentSince).toBe('2026-11-24T18:30:00.000Z');
+    expect(machinePool(twin({ online: true, load }, { online: false, load: null }), null).loads).toContainEqual(load);
+  });
+
+  /* #2162 review: a link to the server install, as an open card had before the server proved the pair, opens their one
+     card. */
+  it('opens the one card of a computer by a link to its server install (#2162)', async () => {
+    localStorage.setItem('hh-lang', 'en');
+    lists({ 'GET /api/machines': [200, { machines: twin(), builtin: null, priority: true }] });
+    render(<LanguageProvider><Machines me={ME} selected="d1" onSelect={() => undefined} onHome={() => undefined} /></LanguageProvider>);
+    const denied = () => screen.queryByRole('heading', { name: en.routes.accessDenied });
+    await vi.waitFor(() => expect(screen.queryByRole('article', { name: 'twin-box' }) ?? denied()).not.toBeNull());
+    expect(denied()).toBeNull();
+    expect(screen.getByRole('article', { name: 'twin-box' })).toBeInTheDocument();
+  });
+
+  /* #2162 review: the backups the server install keeps stay on the one card and are set on the install; the computer,
+     which has the company's core in that install, is not offered another. */
+  it("keeps the server install's backups on the one card and sets them on the install (#2162)", async () => {
+    const machines = twin({ core: { webPort: 8443, path: 'direct' }, keepsBackups: false, heldBackups: 3 }, { core: null, keepsBackups: null, heldBackups: null, needsCore: true });
+    const { calls } = shown('en', machines, { 'PATCH /api/machines/d1': [204] });
+    const both = await openSettings('twin-box');
+    expect(within(both).queryByRole('button', { name: en.machines.makeCore('twin-box') })).toBeNull();
+    expect(within(both).getByText(en.machines.backupsHeld(3))).toBeInTheDocument();
+    await userEvent.setup().click(within(both).getByRole('checkbox', { name: en.machines.keepBackupsLabel('twin-box') }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'PATCH').map(c => [c.path, c.body])).toEqual([['/api/machines/d1', { keepsBackups: true }]]));
   });
 
   it("keeps the company's install connected", async () => {

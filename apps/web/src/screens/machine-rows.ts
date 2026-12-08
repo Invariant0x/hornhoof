@@ -17,6 +17,8 @@ export type MachineRow = Omit<MachineView, 'owner' | 'lendsTests'> & {
   dataId: string;
   /* The card shows a server install and the machine joined from its computer together. */
   both: boolean;
+  /* On such a card, the server install's own record: its backups are set on it. */
+  install?: MachineView;
 };
 
 /* The turns of the built-in node against its machine's ceiling; none from an older server or one that said nothing. */
@@ -86,14 +88,47 @@ function installsByMachine(machines: MachineView[]): Map<string, MachineView> {
   return new Map(machines.flatMap(m => (m.serverInstall && m.sameComputer && listed.has(m.sameComputer) ? [[m.sameComputer, m] as const] : [])));
 }
 
+/* The earlier of two times a record went silent (#2161), the one there is where the other has none. */
+const earlier = (a: string | null, b: string | null): string | null => (a === null ? b : b === null || a < b ? a : b);
+
+/* The one of two values there is, the first where both are. */
+const either = <V>(first: V | null | undefined, second: V | null | undefined): V | null => first ?? second ?? null;
+
+/* What the server install's own part of the computer says on the card: since when it is silent, what it has, the work
+   on its built-in node and where the company opens there, besides what the machine says. */
+function installPart(row: MachineRow, install: MachineView) {
+  return {
+    silentSince: earlier(either(row.silentSince, null), either(install.silentSince, null)),
+    load: either(row.load, install.load),
+    turns: either(row.turns, install.turns),
+    openAt: either(row.openAt, install.core?.webPort),
+    running: combinedRunning(row.running, install.running),
+  };
+}
+
+/* The warnings of the server install's own part of the computer, besides those of the machine. */
+function installWarnings(row: MachineRow, install: MachineView) {
+  const notBack = [...(row.notBack ?? []), ...(install.notBack ?? [])];
+  return {
+    otherBuild: either(row.otherBuild, install.otherBuild),
+    checkError: either(row.checkError || null, install.checkError || null),
+    browserError: either(row.browserError || null, install.browserError || null),
+    drain: either(row.drain, install.drain),
+    ...(notBack.length ? { notBack } : {}),
+  };
+}
+
 /* The card of a machine and the server install on its computer: the machine's, with the install's part in the company's
-   data and the copies of its databases, online while either is. Its plans, nodes, departments and files stay the
-   machine's. */
+   data and the copies of its databases, online while either is, silent since the first of them went silent, and with what
+   runs on the install and what it warns of. Its plans, nodes, departments and files stay the machine's; the install's
+   backups are the install's (#2162). */
 function withInstall(row: MachineRow, install: MachineView): MachineRow {
   const online = row.online || install.online;
   return {
-    ...row, data: install.data ?? null, replicas: install.replicas ?? row.replicas ?? null, dataId: install.id, both: true,
+    ...row, data: install.data ?? null, replicas: install.replicas ?? row.replicas ?? null, dataId: install.id, both: true, install,
     online, lastSeenAt: online ? null : later(row.lastSeenAt, install.lastSeenAt),
+    ...installPart(row, install),
+    ...installWarnings(row, install),
   };
 }
 
@@ -126,12 +161,17 @@ function poolOnline(machines: MachineView[], host: MachineView | null, builtin: 
   return machines.filter(m => m.online || (m === host && builtin!.online)).length + (apart?.online ? 1 : 0);
 }
 
+/* A machine of the pool with the server install on its computer: online while either is, with what either says the
+   computer has (#2162). */
+const withInstallOnline = (m: MachineView, install: MachineView | undefined): MachineView =>
+  (install ? { ...m, online: m.online || install.online, load: m.load ?? install.load } : m);
+
 /* The built-in node on a machine that joined runs on that machine's computer, which the pool counts once and the list
    shows as one card: online while either is, with what either says it has and what runs on either. So does a server
    install on the computer of a machine (#2162), whose own nodes say what the computer has. */
 export function machinePool(listed: MachineView[], builtin: BuiltinView | null): { loads: NodeLoad[]; online: number; all: number } {
   const installs = installsByMachine(listed);
-  const machines = apartFromInstalls(listed, installs).map(m => (installs.get(m.id)?.online && !m.online ? { ...m, online: true } : m));
+  const machines = apartFromInstalls(listed, installs).map(m => withInstallOnline(m, installs.get(m.id)));
   const host = builtin?.machine ? (machines.find(m => m.id === builtin.machine!.id) ?? null) : null;
   const apart = host ? null : builtin;
   return { loads: poolLoads(machines, host, builtin, apart), online: poolOnline(machines, host, builtin, apart), all: machines.length + (apart ? 1 : 0) };
