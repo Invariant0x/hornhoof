@@ -468,6 +468,10 @@ describe('templates', () => {
       const text = [x.body, x.title.en, x.title.ru, x.description.en, x.description.ru].join('\n');
       expect(text, x.id).not.toMatch(/[\u2014\u0451\u0401]/);
     }
+    for (const d of templates.divisions.values()) {
+      const names = [...d.departments.map(dept => dept.name), ...d.pipelines.flatMap(p => [p.name, ...p.stages.map(s => s.name)])];
+      expect([d.body, d.title.en, d.title.ru, d.description.en, d.description.ru, ...names].join('\n'), d.key).not.toMatch(/[\u2014\u0451\u0401]/);
+    }
   });
 
   it('has a task watchdog and a failure collector in operations, each waking on its own timer with the tools to watch', () => {
