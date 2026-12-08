@@ -5,7 +5,7 @@ import { departments, people, waitPolicies } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { departmentOwners } from './decision-people.js';
 import type { Task, Tx } from './state.js';
-import { departmentHead } from '../routing/recipients.js';
+import { departmentHead, headIdOf } from '../routing/recipients.js';
 
 /* The review after the one due, on the sequence its anchor and interval declare: a late sweep neither moves the sequence
    nor sends what it passed over, only counts it. Without repeats, none follows. */
@@ -33,7 +33,7 @@ export async function planFromPolicy(tx: Tx, place: PolicyPlace): Promise<WaitPl
     eq(waitPolicies.companyId, place.companyId), eq(waitPolicies.departmentId, place.departmentId), eq(waitPolicies.kind, place.kind), eq(waitPolicies.stage, place.stage),
   )).orderBy(desc(waitPolicies.version)).limit(1);
   if (!policy) return null;
-  const headAgentId = (await departmentHead({ db: tx }, place.departmentId))?.id;
+  const headAgentId = await headIdOf({ db: tx }, place.departmentId);
   if (!headAgentId) return null;
   const after = (ms: number) => new Date(place.at.getTime() + ms).toISOString();
   return {

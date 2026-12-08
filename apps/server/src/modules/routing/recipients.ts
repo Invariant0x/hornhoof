@@ -63,6 +63,11 @@ export async function departmentHead(ctx: Reader, departmentId: string, { evenOf
   return top ? headOfTop(ctx, top.id, evenOff) : null;
 }
 
+/* The id of the head of a department, or null for work of no department or one with no head. */
+export async function headIdOf(ctx: Reader, departmentId: string | null, how: { evenOff?: boolean } = {}): Promise<string | null> {
+  return departmentId ? ((await departmentHead(ctx, departmentId, how))?.id ?? null) : null;
+}
+
 /* A department's stage results are its head's to take: no one else stands in for a head that is not there. */
 export async function headOfTask(ctx: Reader, task: { departmentId: string | null }): Promise<string> {
   const head = task.departmentId ? await departmentHead(ctx, task.departmentId) : null;
@@ -127,6 +132,11 @@ export async function recipientFor(ctx: Reader, ask: Ask, choice: Choice = {}): 
     if (!choice.live || (await choice.live(agent.id))) return agent;
   }
   return null;
+}
+
+/* The id of the one recipientFor names, or null. */
+export async function recipientIdFor(ctx: Reader, ask: Ask, choice: Choice = {}): Promise<string | null> {
+  return (await recipientFor(ctx, ask, choice))?.id ?? null;
 }
 
 /* Whether one employee writes to another directly: within one department, a head to any head and the project manager of its

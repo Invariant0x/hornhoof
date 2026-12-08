@@ -19,7 +19,7 @@ import { move } from './transitions.js';
 import { branchHolds, BranchProofUnavailable, headOf, type BranchProofReader } from './turn-integration.js';
 import { versionsNewestFirst } from './turn-tags.js';
 import type { ToolJob } from './tools.js';
-import { departmentHead } from '../routing/recipients.js';
+import { headIdOf } from '../routing/recipients.js';
 
 /* A watchdog of the company finds tasks whose work is done or has lost its point, and closes the clear cases itself, in any
    department (#1942). What it may close is what the server proves, never what the watchdog says:
@@ -226,7 +226,7 @@ export async function settleTask(ctx: Readers, agentId: string, taskId: string, 
   const verdict = await settleVerdict(ctx, task);
   if (!verdict.clear) throw refuse(409, 'task_invalid', verdict.why);
   /* The head of the task's department hears that the watchdog closed it. */
-  const head = task.departmentId ? (await departmentHead(ctx, task.departmentId, { evenOff: true }))?.id : undefined;
+  const head = await headIdOf(ctx, task.departmentId, { evenOff: true });
   const wakes: Wake[] = head && head !== agentId ? [{ agentId: head, taskId: task.id, why: 'reported', text: `The task watchdog ${watcher.name} closed it as done on the server's own proof (${verdict.settle.rule}), not by an accepted result of its route: ${reason}` }] : [];
   const row = await move(ctx, task, { status: 'done', closedAt: new Date(), assigneeAgentId: null, silent: 0 }, {
     kind: 'done', actor: { agentId }, text: reason, data: { settled: verdict.settle },

@@ -52,47 +52,52 @@ const headMayHold = (ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, item:
 
 const notYourTurns = () => refuse(403, 'task_not_yours', "You give work to and change the turn of your own department only. Another department's work goes to its head, or to the orchestrator.");
 
-/* A division's work goes to the one its line names, its project manager: from the orchestrator, or as a request from the
-   head of one of its departments. It waits in no department's queue and is urgent in none. */
+/* A division's work goes to its project manager: from the orchestrator, or as a request from the head of one of its
+   departments. It waits in no department's queue and is urgent in none. */
 async function placeInDivision(ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, item: PlanItem & { division: string }): Promise<Placed> {
   if (item.department || item.product) throw refuse(400, 'task_invalid', `"${item.title}" names a division and a department: give it to one of them.`);
   if (item.urgent) throw refuse(400, 'task_invalid', `"${item.title}": a division's task is not urgent. Give the urgent part to its department.`);
-  const [division] = await ctx.db.select({ id: divisions.id }).from(divisions).where(and(eq(divisions.id, item.division), eq(divisions.companyId, companyId), isNull(divisions.removedAt)));
-  if (!division) throw refuse(404, 'division_unknown', `There is no division ${item.division}. Call company for the ids.`);
-  const [giver] = await ctx.db.select({ kind: agents.kind, departmentId: agents.departmentId }).from(agents).where(eq(agents.id, by.agentId));
-  const [own] = giver?.departmentId ? await ctx.db.select({ divisionId: departments.divisionId }).from(departments).where(eq(departments.id, giver.departmentId)) : [];
-  if (giver?.kind !== 'orchestrator' && own?.divisionId !== division.id) throw refuse(403, 'task_not_yours', "You give a division work only from one of its departments. Another division's work goes to the orchestrator.");
-  const head = await divisionManager(ctx, division.id, { evenOff: true });
+  const division = await divisionGiven(ctx, by, companyId, item.division);
+  const head = await divisionManager(ctx, division, { evenOff: true });
   if (!head) throw refuse(409, 'no_head', `"${item.title}": its division has no project manager yet. Propose one first.`);
   if (head.switchedOffAt) throw refuse(409, 'switched_off', `"${item.title}": its division's project manager is switched off right now. Give it no work until people switch it on.`);
   const tracker = await newTrackerFields(ctx, companyId, taskSpot({ departmentId: null, productId: null }), null, item, head.id);
-  return { ...item, department: null, division: division.id, head, tracker };
+  return { ...item, department: null, division, head, tracker };
 }
 
-/* Every item names a department of the company, a product inside it, and the department has a head to take it; or it names a
-   division. */
+/* The division of the company the item names, where the giver may give it work: the orchestrator any, a head only its own. */
+async function divisionGiven(ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, id: string): Promise<string> {
+  const [division] = await ctx.db.select({ id: divisions.id }).from(divisions).where(and(eq(divisions.id, id), eq(divisions.companyId, companyId), isNull(divisions.removedAt)));
+  if (!division) throw refuse(404, 'division_unknown', `There is no division ${id}. Call company for the ids.`);
+  const [giver] = await ctx.db.select({ kind: agents.kind, divisionId: departments.divisionId }).from(agents).leftJoin(departments, eq(departments.id, agents.departmentId)).where(eq(agents.id, by.agentId));
+  if (giver?.kind !== 'orchestrator' && giver?.divisionId !== division.id) throw refuse(403, 'task_not_yours', "You give a division work only from one of its departments. Another division's work goes to the orchestrator.");
+  return division.id;
+}
+
+/* A department's work names a department of the company, a product inside it, and the department has a head to take it. */
+async function placeInDepartment(ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, item: PlanItem): Promise<Placed> {
+  if (!item.department) throw refuse(400, 'task_invalid', `"${item.title}" names no department.`);
+  const [dept] = await ctx.db.select().from(departments).where(and(eq(departments.id, item.department), eq(departments.companyId, companyId), isNull(departments.parentId)));
+  if (!dept) throw refuse(404, 'department_unknown', `There is no department ${item.department}. Call company for the ids.`);
+  if (item.product) {
+    const [product] = await ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.id, item.product), eq(departments.parentId, dept.id)));
+    if (!product) throw refuse(404, 'department_unknown', `${item.product} is not a product of this department.`);
+  }
+  const head = await departmentHead(ctx, dept.id, { evenOff: true });
+  if (!head) throw refuse(409, 'no_head', `"${item.title}": its department has no head yet. Propose staff for it first.`);
+  if (await switchedOff(ctx.db, dept.id, head)) throw refuse(409, 'switched_off', `"${item.title}": its department is switched off right now. Give it no work until people switch it on.`);
+  await headMayHold(ctx, by, companyId, item, head);
+  const tracker = await newTrackerFields(ctx, companyId, taskSpot({ departmentId: dept.id, productId: item.product ?? null }), null, item, head.id);
+  return { ...item, department: dept.id, division: null, head, tracker };
+}
+
+/* Every item has a title and names a department or a division. */
 async function place(ctx: Ctx, by: Pick<By, 'agentId'>, companyId: string, items: PlanItem[]): Promise<Placed[]> {
   if (!items.length) throw refuse(400, 'task_invalid', 'A turn needs at least one task.');
   const placed: Placed[] = [];
   for (const item of items) {
     if (!item.title.trim()) throw refuse(400, 'task_invalid', 'Every task needs a title.');
-    if (item.division) {
-      placed.push(await placeInDivision(ctx, by, companyId, { ...item, division: item.division }));
-      continue;
-    }
-    if (!item.department) throw refuse(400, 'task_invalid', `"${item.title}" names no department.`);
-    const [dept] = await ctx.db.select().from(departments).where(and(eq(departments.id, item.department), eq(departments.companyId, companyId), isNull(departments.parentId)));
-    if (!dept) throw refuse(404, 'department_unknown', `There is no department ${item.department}. Call company for the ids.`);
-    if (item.product) {
-      const [product] = await ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.id, item.product), eq(departments.parentId, dept.id)));
-      if (!product) throw refuse(404, 'department_unknown', `${item.product} is not a product of this department.`);
-    }
-    const head = await departmentHead(ctx, dept.id, { evenOff: true });
-    if (!head) throw refuse(409, 'no_head', `"${item.title}": its department has no head yet. Propose staff for it first.`);
-    if (await switchedOff(ctx.db, dept.id, head)) throw refuse(409, 'switched_off', `"${item.title}": its department is switched off right now. Give it no work until people switch it on.`);
-    await headMayHold(ctx, by, companyId, item, head);
-    const tracker = await newTrackerFields(ctx, companyId, taskSpot({ departmentId: dept.id, productId: item.product ?? null }), null, item, head.id);
-    placed.push({ ...item, department: dept.id, division: null, head, tracker });
+    placed.push(item.division ? await placeInDivision(ctx, by, companyId, { ...item, division: item.division }) : await placeInDepartment(ctx, by, companyId, item));
   }
   return placed;
 }
@@ -124,7 +129,7 @@ async function insertGiven(tx: Tx, companyId: string, planner: Planner, items: P
   const given: Given[] = [];
   for (const item of items) {
     /* Whether it joins a slot of its department's turn, or waits in the queue for the next one: nobody holds it until then. */
-    const place = item.department ? await givePlace(tx, { ...item, department: item.department }, item.head.id) : { assigneeAgentId: item.head.id, queuedAt: null };
+    const place = await placeOfGiven(tx, item);
     const [row] = await tx
       .insert(tasks)
       .values({
@@ -157,6 +162,10 @@ async function insertGiven(tx: Tx, companyId: string, planner: Planner, items: P
   await keepWakes(tx, companyId, wakesFor(given));
   return given;
 }
+
+/* A department's task joins a slot of its turn or waits in its queue; a division's goes to its manager at once. */
+const placeOfGiven = (tx: Tx, item: Placed) =>
+  item.department ? givePlace(tx, { ...item, department: item.department }, item.head.id) : Promise.resolve({ assigneeAgentId: item.head.id, queuedAt: null });
 
 /* queued: how many turns ahead a task waits in the queue, none for one that was given out. */
 type Given = { task: Task; head: Head; queued: number | null };

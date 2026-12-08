@@ -13,7 +13,7 @@ import { notificationMessage } from '../events/notifications.js';
 import { ownNote } from './events.js';
 import { taskSpot, type Task, type Tx } from './state.js';
 import type { WaitNoticeGuard } from './wait-notice-types.js';
-import { onPlan, recipientFor } from '../routing/recipients.js';
+import { onPlan, recipientIdFor } from '../routing/recipients.js';
 import { quietDepartment } from './wait-observations.js';
 
 type Writer = Pick<Db, 'insert'>;
@@ -122,7 +122,7 @@ async function noticeRecipient(ctx: Ctx, notice: Notice): Promise<string | null>
      orchestrator, as each is chosen again when the notice goes out. */
   const departmentId = notice.guard.quiet?.departmentId ?? null;
   if (!departmentId && notice.message.notification.source !== 'wait_cycle') return notice.agentId;
-  return (await recipientFor(ctx, { kind: 'task', companyId: notice.companyId, departmentId }, { live: onPlan(ctx) }))?.id ?? null;
+  return recipientIdFor(ctx, { kind: 'task', companyId: notice.companyId, departmentId }, { live: onPlan(ctx) });
 }
 
 /* A goal alert holds while that episode stands at that revision: an answer to its question does not touch it. */

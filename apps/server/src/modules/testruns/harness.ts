@@ -20,7 +20,7 @@ import { identify } from '../nodes/socket.js';
 import { repositoryScope } from './describe.js';
 import { harnessPlaces } from './load.js';
 import { builtinLent, mayTake, placesOf, type Place } from './runs.js';
-import { recipientFor } from '../routing/recipients.js';
+import { recipientIdFor } from '../routing/recipients.js';
 
 /* A product's test harness as one thing for all the company's machines. A unit is built once per architecture: the first
    machine to ask holds a lease and builds, the others wait and take its bundle through here. Each minute the head of the
@@ -156,7 +156,7 @@ async function prune(ctx: Ctx, dir: string, keep: string, now: Date): Promise<vo
 }
 
 async function headOfProduct(ctx: Ctx, department: Department): Promise<string | null> {
-  return (await recipientFor(ctx, { kind: 'task', companyId: department.companyId, departmentId: department.id }))?.id ?? null;
+  return recipientIdFor(ctx, { kind: 'task', companyId: department.companyId, departmentId: department.id });
 }
 
 const productName = (department: Department) => department.name ?? department.templateKey ?? 'the product';

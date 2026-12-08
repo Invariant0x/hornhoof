@@ -9,7 +9,7 @@ import { ownNote } from './events.js';
 import { type Task, type Tx } from './state.js';
 import { recordWaitNotice } from './wait-notices.js';
 import { waitRoute, type WaitRoute } from './wait-policy.js';
-import { departmentHead } from '../routing/recipients.js';
+import { headIdOf } from '../routing/recipients.js';
 import { claimFinalReview, waitOwner, type TaskWait } from './wait-state.js';
 
 /* The sweep that raises a wait past its date one level at a time: its owner, then its head, then whom its department named.
@@ -55,7 +55,7 @@ async function liveAgent(tx: Tx, id: string | undefined): Promise<string | null>
 
 /* The head as it is now, else the one its plan names. */
 async function headToTell(tx: Tx, task: Task, wait: TaskWait): Promise<string | null> {
-  const now = task.departmentId ? ((await departmentHead({ db: tx }, task.departmentId))?.id ?? null) : null;
+  const now = await headIdOf({ db: tx }, task.departmentId);
   return now ?? liveAgent(tx, wait.plan?.finalReview.headAgentId);
 }
 

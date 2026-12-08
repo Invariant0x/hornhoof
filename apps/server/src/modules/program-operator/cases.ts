@@ -322,10 +322,14 @@ async function tellPeople(ctx: Ctx, row: Case, name: string): Promise<void> {
 async function escalationRecipient(ctx: Ctx, row: Case, target: Awaited<ReturnType<typeof failedAgent>>) {
   const present = and(eq(agents.companyId, row.companyId), ne(agents.id, row.agentId), isNull(agents.removedAt), isNull(agents.switchedOffAt));
   if (target?.kind === 'orchestrator') return operationsHead(ctx, present);
-  const head = row.resolution?.outcome === 'denied' && target?.departmentId ? await departmentHead(ctx, target.departmentId) : null;
-  if (head && head.id !== row.agentId && head.subscriptionId) return head;
-  const orchestrator = await recipientFor(ctx, { kind: 'task', companyId: row.companyId, departmentId: null }, { except: [row.agentId] });
-  return orchestrator ?? undefined;
+  return (await deniedHead(ctx, row, target)) ?? (await recipientFor(ctx, { kind: 'task', companyId: row.companyId, departmentId: null }, { except: [row.agentId] })) ?? undefined;
+}
+
+/* Where a person denied the program's way out, the head of the failed agent's department, while it is another and has a plan. */
+async function deniedHead(ctx: Ctx, row: Case, target: Awaited<ReturnType<typeof failedAgent>>) {
+  if (row.resolution?.outcome !== 'denied' || !target?.departmentId) return null;
+  const head = await departmentHead(ctx, target.departmentId);
+  return head && head.id !== row.agentId && head.subscriptionId ? head : null;
 }
 
 async function operationsHead(ctx: Ctx, present: ReturnType<typeof and>) {
