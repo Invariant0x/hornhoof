@@ -458,6 +458,8 @@ const CredKind = z.enum(CRED_KINDS);
 /* The account a node's program is signed in to, as far as the program tells: unknown parts are null. */
 export const Account = z.object({ email: z.string().max(200).nullable(), tier: z.string().max(40).nullable() });
 export type Account = z.infer<typeof Account>;
+/* The SHA-256 a node makes of an account its provider confirmed: the account's own ids never leave the node. */
+export const AccountKey = z.string().regex(/^[0-9a-f]{64}$/);
 /* An age public key, and an armored age message sealed to one. */
 export const AgeRecipient = z.string().regex(/^age1[0-9a-z]{58}$/);
 export const Sealed = z.string().min(1).max(64 * 1024);
@@ -619,6 +621,9 @@ const NodeMessage = z.discriminatedUnion('type', [
     limits: Limits.nullable(),
     models: Models.optional(),
     account: Account.nullable().optional(),
+    /* A hash of the account the provider said its last reading of the limits is for, which only such an answer confirms;
+       null while none did. The quota of nodes on one confirmed account is one (#2149). A node from before says nothing. */
+    accountKey: AccountKey.nullable().optional(),
     programs: Programs.optional(),
     browserError: BrowserError.nullable().optional(),
     workError: WorkError,

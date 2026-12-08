@@ -13,6 +13,7 @@ import { nodesOnHold } from '../program-operator/start-holds.js';
 import { heldMachines, installingMachines, nextToInstall, nextToInstallHolds } from '../network/follow.js';
 import { agentMachines } from '../departments/machines.js';
 import { knowsModels, runsModel, turnModel, type ModelPlan } from './model-nodes.js';
+import { nodesWithQuota } from './account-limits.js';
 export const conversationOf = (agentId: string) => and(eq(jobs.agentId, agentId), eq(jobs.kind, 'conversation'));
 
 export async function liveSubscription(ctx: { db: Pick<Ctx['db'], 'select'> }, agentId: string) {
@@ -162,7 +163,9 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: PlacedPlan, r
   const candidates = all.filter(n => !onHold.has(n.id) && (!accepts || accepts(nodeIdentity(n.id), n.machineId)));
   const installing = accepts && candidates.length ? await heldForTurn(ctx, agent, candidates) : null;
   const open = installing ? candidates.filter(n => !installing.has(n.machineId)) : candidates;
-  const able = open.filter(n => !nodeHeldFrom(ctx, nodeIdentity(n.id), agent.roleKey) && takesTurns(ctx, n) && roomy(nodeIdentity(n.id)));
+  /* A node whose account is at its limit takes no turn while another account of the plan has room (#2149). */
+  const withQuota = await nodesWithQuota(ctx.db, sub, agent.model);
+  const able = open.filter(n => !nodeHeldFrom(ctx, nodeIdentity(n.id), agent.roleKey) && takesTurns(ctx, n) && roomy(nodeIdentity(n.id))).filter(n => withQuota(n.id));
   const own = able.find(n => n.id === agent.nodeId);
   const ours = new Set(able.map(n => n.machineId)).size > 1 ? new Set((await agentMachines(ctx.db, agent.id)).map(m => m.id)) : new Set<string>();
   const theirs = able.filter(n => ours.has(n.machineId));

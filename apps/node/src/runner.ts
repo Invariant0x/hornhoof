@@ -81,6 +81,9 @@ export interface ProviderAdapter {
   limits?(): Promise<Limits | null>;
   /* Which account and plan of its maker the program is signed in to, or null when it cannot tell. */
   account?(): Promise<Account | null>;
+  /* A hash of the account its provider said the last reading of the limits is for, or null while none did: nodes on one
+     such account share its quota (#2149). */
+  accountKey?(): string | null;
   /* On the built-in node, the user a key's program runs as and its home: the folder is handed to that user first,
      and the node's own git work in it runs as that user too. */
   /* mkdir: how a node that runs as root makes an agent's folders as the agents' own user; fs: its other file work there.

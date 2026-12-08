@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { API_MODELS, type AgentEvent, type ApiEndpoint, type Limits, type ModelOption, type TurnTokens } from '@hornhoof/protocol';
-import { readAccount } from '../account.js';
+import { confirmedAccount, codexSignIn, readAccount } from '../account.js';
 import type { JobUser } from '../isolation.js';
 import { toldPlace } from '../program-folder.js';
 import type { ProviderAdapter, RunInput, RunResult } from '../runner.js';
@@ -78,8 +78,15 @@ export function codexRateLimits(result: unknown): Limits | null {
   return { status: blocked ? 'rejected' : 'allowed', windows, complete: true };
 }
 
+/* A reading of the limits, and the account the provider said it is for, which only its own answer confirms (#2149). */
+export type CodexReading = { limits: Limits | null; accountId: string | null };
+export const codexReading = (result: unknown): CodexReading => ({
+  limits: codexRateLimits(result),
+  accountId: isRecord(result) && typeof result.accountId === 'string' && result.accountId ? result.accountId.slice(0, 200) : null,
+});
+
 /* Asks Codex's app server for the plan's limits over JSON-RPC. It keeps its own sign-in fresh, so no turn is needed. */
-function askLimits(bin: string, env: NodeJS.ProcessEnv, user: JobUser | null): Promise<Limits | null> {
+function askLimits(bin: string, env: NodeJS.ProcessEnv, user: JobUser | null): Promise<CodexReading | null> {
   return new Promise(resolve => {
     /* Codex writes its state into its home as it starts, as the agents' user who run it. */
     let child: ChildProcessByStdio<Writable, Readable, null>;
@@ -89,10 +96,10 @@ function askLimits(bin: string, env: NodeJS.ProcessEnv, user: JobUser | null): P
       return resolve(null);
     }
     let buf = '';
-    const done = (limits: Limits | null) => {
+    const done = (reading: CodexReading | null) => {
       clearTimeout(timer);
       child.kill();
-      resolve(limits);
+      resolve(reading);
     };
     const timer = setTimeout(() => done(null), LIMITS_WAIT_MS);
     const send = (m: unknown) => child.stdin.write(JSON.stringify(m) + '\n');
@@ -115,7 +122,7 @@ function askLimits(bin: string, env: NodeJS.ProcessEnv, user: JobUser | null): P
         if (m.id === 1) {
           send({ method: 'initialized' });
           send({ id: 2, method: 'account/rateLimits/read' });
-        } else if (m.id === 2) done(codexRateLimits(m.result));
+        } else if (m.id === 2) done(codexReading(m.result));
       }
     });
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'hornhoof', title: 'Hornhoof', version: '1' } } });
@@ -150,6 +157,16 @@ export function codexAdapter({ home, tools, bin = join(tools, 'bin', 'codex'), s
     return childEnv(tools, extra);
   }
 
+  /* The key of the account the provider confirmed in its last answer to a reading of the limits; none while none did. */
+  let confirmed: string | null = null;
+  /* A reading of the limits between two looks at the saved sign-in, which must name the same account and user. */
+  async function readLimits(): Promise<Limits | null> {
+    const before = codexSignIn(home);
+    const reading = await askLimits(bin, env(null), user);
+    confirmed = confirmedAccount(reading?.accountId ?? null, before, codexSignIn(home));
+    return reading?.limits ?? null;
+  }
+
   return {
     async install() {
       await installPackage(tools, NPM_PACKAGES.codex);
@@ -170,8 +187,10 @@ export function codexAdapter({ home, tools, bin = join(tools, 'bin', 'codex'), s
 
     /* A company key has no plan limits. */
     async limits() {
-      return mode === 'api_key' ? null : askLimits(bin, env(null), user);
+      return mode === 'api_key' ? null : readLimits();
     },
+
+    accountKey: () => confirmed,
 
     async account() {
       return mode === 'api_key' ? null : readAccount('codex', home, env(null), bin, user);

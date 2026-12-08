@@ -681,6 +681,10 @@ export const nodes = pgTable(
     publicKey: text('public_key'),
     /* The account its program is signed in to, as the program tells. */
     account: jsonb('account').$type<Account>(),
+    /* A hash of the account its program is signed in to, as its provider confirmed it in an answer of its own: the one
+       whose quota the node's readings and refusals count to (#2149). Null while none is confirmed, and the node's quota
+       is its own alone. */
+    accountKey: text('account_key'),
     /* How it came up, as it said last: what tells why the turns it ran are gone when it says it again. */
     boot: jsonb('boot').$type<Boot & { stopped?: NodeExit }>(),
     /* Since when it runs in the container it said last, when it had said another one before: what was in its /tmp is gone. */
@@ -690,6 +694,23 @@ export const nodes = pgTable(
     createdAt: createdAt(),
   },
   t => [unique('nodes_machine_plan').on(t.machineId, t.subscriptionId).nullsNotDistinct(), index('nodes_subscription_id').on(t.subscriptionId)],
+);
+
+/* The quota of each account a plan's nodes run on (#2149): the provider's last reading of it and the refusals of its
+   turns, as plan limits are kept. accountKey: the hash a node's provider confirmed, or node:<node id> for a node whose
+   account is not confirmed, which shares its quota with no other node. */
+export const planAccountLimits = pgTable(
+  'plan_account_limits',
+  {
+    id: id(),
+    companyId: companyId(),
+    subscriptionId: uuid('subscription_id').notNull().references(() => subscriptions.id),
+    accountKey: text('account_key').notNull(),
+    limits: jsonb('limits').$type<Limits>(),
+    limitsUpdatedAt: timestamp('limits_updated_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  t => [unique('plan_account_limits_key').on(t.subscriptionId, t.accountKey)],
 );
 
 /* Each connection of a node, from when it came to how it ended; a node that stays connected has an open one. How long the

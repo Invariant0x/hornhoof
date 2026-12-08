@@ -11,7 +11,7 @@ import { CLAUDE_ALIASES, limitsForModel, type AgentEvent, type ProviderId, type 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { adapterFor, programFor } from '../src/providers/index.js';
 import { claudeEvents, claudeInterrupted, limitsFrom } from '../src/providers/claude.js';
-import { codexEvents, codexRateLimits } from '../src/providers/codex.js';
+import { codexEvents, codexRateLimits, codexReading } from '../src/providers/codex.js';
 import { kimiContextSize, kimiEvents, kimiModels } from '../src/providers/kimi.js';
 import { agyModels, agyPlanLimits, agyStream, agyStreamSession, agyUsageLimits, installAgy } from '../src/providers/antigravity.js';
 import { childEnv, lastUrl } from '../src/providers/process.js';
@@ -547,6 +547,19 @@ describe('models', () => {
     expect(lastRun().argv).toEqual(['app-server']);
     process.env.FAKE_MODE = 'signed_out';
     expect(await adapter('codex').limits!()).toBeNull();
+  });
+
+  /* #2149: only the provider's own answer names the account a reading is for. This Codex's server, as Codex 0.166 answers,
+     names none, so the node confirms no account and its quota is its own. */
+  it('reads the account the provider says a reading is for, and confirms none it did not say (#2149)', async () => {
+    const rateLimits = { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: null }, secondary: null, rateLimitReachedType: null };
+    expect(codexReading({ rateLimits, accountId: 'acct-1' })).toEqual({ limits: codexRateLimits({ rateLimits }), accountId: 'acct-1' });
+    expect(codexReading({ rateLimits }).accountId).toBeNull();
+    expect(codexReading({ rateLimits, accountId: '' }).accountId).toBeNull();
+    expect(codexReading('nonsense')).toEqual({ limits: null, accountId: null });
+    const codex = adapter('codex');
+    expect(await codex.limits!()).not.toBeNull();
+    expect(codex.accountKey!()).toBeNull();
   });
 
   it("reads Codex's windows by their length, and a reached limit", () => {

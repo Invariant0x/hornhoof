@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { WebSocketServer } from 'ws';
-import { readAccount } from '../src/account.js';
+import { codexSignIn, confirmedAccount, readAccount } from '../src/account.js';
 import { runNode } from '../src/main.js';
 import { claudeAdapter } from '../src/providers/claude.js';
 import type { ProviderAdapter } from '../src/runner.js';
@@ -70,3 +70,37 @@ describe('the account a plan runs on', () => {
     await eventually(() => received.some(m => m.type === 'status' && (m.account as { tier?: string } | undefined)?.tier === 'max'));
   });
 });
+
+/* #2149: the account Codex is signed in as, which its provider confirms in an answer to a reading of the limits. The node
+   keys an account by a hash of the account the provider named and the user of the sign-in, so two people of one workspace
+   are two accounts, and no id leaves the machine. Synthetic ids. */
+describe('the account Codex is signed in as (#2149)', () => {
+  const signedIn = (claims: object, accountId?: string) => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-account-'));
+    writeFileSync(join(home, 'auth.json'), JSON.stringify({ tokens: { id_token: jwt(claims), access_token: 'a', refresh_token: 'r', ...(accountId ? { account_id: accountId } : {}) } }));
+    return home;
+  };
+
+  it('names the account its requests go to and the user its token says, and nothing without a sign-in', () => {
+    expect(codexSignIn(signedIn({ 'https://api.openai.com/auth': { chatgpt_user_id: 'user-1', chatgpt_account_id: 'acct-in-token' } }, 'acct-1'))).toEqual({ accountId: 'acct-1', userId: 'user-1' });
+    expect(codexSignIn(signedIn({ 'https://api.openai.com/auth': { user_id: 'user-2', chatgpt_account_id: 'acct-2' } }))).toEqual({ accountId: 'acct-2', userId: 'user-2' });
+    expect(codexSignIn(signedIn({ email: 'x@y.z' }))).toEqual({ accountId: null, userId: null });
+    expect(codexSignIn(codexHome('not-a-token'))).toBeNull();
+  });
+
+  it('keys only an account the provider answered for, of the same user before and after the reading, by a hash', () => {
+    const one = { accountId: 'acct-1', userId: 'user-1' };
+    const key = confirmedAccount('acct-1', one, { ...one })!;
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(confirmedAccount('acct-1', { accountId: null, userId: 'user-1' }, { accountId: null, userId: 'user-1' })).toBe(key);
+    /* Another user of the same workspace is another account. */
+    expect(confirmedAccount('acct-1', { accountId: 'acct-1', userId: 'user-2' }, { accountId: 'acct-1', userId: 'user-2' })).not.toBe(key);
+    /* The provider named no account, or another than the sign-in, or the sign-in changed meanwhile, or names no user. */
+    expect(confirmedAccount(null, one, one)).toBeNull();
+    expect(confirmedAccount('acct-2', one, one)).toBeNull();
+    expect(confirmedAccount('acct-1', one, { accountId: 'acct-1', userId: 'user-3' })).toBeNull();
+    expect(confirmedAccount('acct-1', one, null)).toBeNull();
+    expect(confirmedAccount('acct-1', { accountId: 'acct-1', userId: null }, { accountId: 'acct-1', userId: null })).toBeNull();
+  });
+});
+

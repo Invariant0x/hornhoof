@@ -31,7 +31,7 @@ import { agyTranscript, prepareAgy } from '../providers/antigravity-terminal.js'
 import { acceptClaudeDialogs, claudeToolsFile, claudeTranscript, writeClaudeTools } from '../providers/claude-terminal.js';
 import { findRollout, rolloutFiles } from '../providers/codex-terminal.js';
 import { findKimiWire, prepareKimi } from '../providers/kimi-terminal.js';
-import { AGY_TOKEN_REFUSED, FAILURE, failure } from './failures.js';
+import { AGY_TOKEN_REFUSED, FAILURE, failure, providerReset } from './failures.js';
 import { TurnEnds, agyHookSession, claudeEnd, foreignAgyHook, hookCalls, keepsAgySession, stopIsLate, stopSession, type TurnEnd } from './turn-signals.js';
 import { busy, enterPending, hasSettled, idleRefusal, RETIRED, stale, type IdleEvidence, type RetireResult } from './program-retire.js';
 import { claudeOwn, claudeTook, claudeWordReceipt, restartRefusal, resumeCommand, TurnWords, type RestartEvidence, type WordReceipt } from './program-restart.js';
@@ -2358,7 +2358,7 @@ export class TerminalHost {
       const payload = isRecord(raw.payload) ? raw.payload : {};
       const id = typeof payload.turn_id === 'string' ? payload.turn_id : undefined;
       if (news.started) this.tookTurn(a, id);
-      if (news.failed !== undefined) this.turnFailed(a, news.failed.text, news.failed, id);
+      if (news.failed !== undefined) this.turnFailed(a, news.failed.text, providerReset(news.failed, a.limits), id);
       else if (news.aborted) this.interrupted(a, id);
       else if (news.ended) this.endTurn(a, { status: 'done', message: news.ended.message }, id);
     }

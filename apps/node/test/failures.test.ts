@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SIGNED_OUT } from '../src/providers/antigravity.js';
-import { FAILURE, failure } from '../src/terminal/failures.js';
+import type { Limits } from '@hornhoof/protocol';
+import { FAILURE, failure, providerReset, tryAgainAt } from '../src/terminal/failures.js';
 import { jobDone } from '../src/runner.js';
 import rows from './fixtures/failure-kinds.json' with { type: 'json' };
 
@@ -54,5 +55,41 @@ describe('model access denial', () => {
     expect(FAILURE.codex({ codex_error_info: { server_overloaded: { http_status_code: 503 } }, message: 'Selected model is at capacity' })).toMatchObject({ kind: 'overloaded', retryable: true });
     expect(FAILURE.codex({ codex_error_info: { unauthorized: { http_status_code: 403 } }, message: 'Unauthorized' })).toMatchObject({ kind: 'auth', retryable: false });
     expect(FAILURE.codex({ codex_error_info: { other: { http_status_code: 500 } }, message: 'Internal Server Error' })).toMatchObject({ kind: 'unknown', retryable: true });
+  });
+});
+
+/* #2149: Codex writes when its usage limit starts over in this machine's own time, and the reading of its limits just
+   before it refuses says which window is full. The node gives the refusal both, as the server cannot read the machine's
+   time. Made-up times, in the time of the machine the test runs on. */
+describe("Codex's reset of its usage limit (#2149)", () => {
+  const HOUR = 3_600_000;
+  const NOW = new Date(2099, 11, 9, 10, 0).getTime();
+  const local = (...at: [number, number, number, number, number, number?]) => new Date(...at).toISOString();
+
+  it("reads the time its words give in this machine's time, today or on the date they name", () => {
+    expect(tryAgainAt("You've hit your usage limit. Try again at 3:45 PM.", NOW)).toBe(local(2099, 11, 9, 15, 45));
+    expect(tryAgainAt('You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 12th, 2099 12:05 AM.', NOW)).toBe(local(2099, 11, 12, 0, 5));
+    expect(tryAgainAt("You've hit your usage limit. Try again at Jan 1st, 2100 12:30 PM.", NOW)).toBe(local(2100, 0, 1, 12, 30));
+    expect(tryAgainAt("You've hit your usage limit. Try again later.", NOW)).toBeNull();
+    expect(tryAgainAt('Try again at Foo 3rd, 2099 1:00 PM.', NOW)).toBeNull();
+  });
+
+  it('gives a refusal the window its last reading says is full, and the reset its words or that reading give', () => {
+    const week = { name: 'seven_day', utilization: 1, resetsAt: new Date(NOW + 50 * HOUR).toISOString() };
+    const limits: Limits = { status: 'rejected', windows: [{ name: 'five_hour', utilization: 0.4, resetsAt: new Date(NOW + HOUR).toISOString() }, week] };
+    const later = failure('usage_limit', "usage_limit_exceeded: You've hit your usage limit. Try again later.");
+    expect(providerReset(later, limits, NOW)).toEqual({ ...later, window: 'seven_day', resetsAt: week.resetsAt });
+    /* Its words name another time than the full window's: the time is the provider's, the window is not known. */
+    const at = failure('usage_limit', "usage_limit_exceeded: You've hit your usage limit. Try again at 3:45 PM.");
+    expect(providerReset(at, limits, NOW)).toEqual({ ...at, resetsAt: local(2099, 11, 9, 15, 45) });
+    /* The same time to the minute Codex writes it: that window, until then. */
+    const exact = { ...week, resetsAt: local(2099, 11, 9, 15, 45, 30) };
+    expect(providerReset(at, { status: 'rejected', windows: [exact] }, NOW)).toEqual({ ...at, window: 'seven_day', resetsAt: local(2099, 11, 9, 15, 45) });
+    /* Nothing said: neither, and the server waits for a probe. A full window whose reset has passed says nothing. */
+    expect(providerReset(later, null, NOW)).toEqual(later);
+    expect(providerReset(later, { status: 'rejected', windows: [{ ...week, resetsAt: new Date(NOW - 1000).toISOString() }] }, NOW)).toEqual(later);
+    /* Any other failure stays as it is. */
+    const busy = failure('overloaded', 'Selected model is at capacity');
+    expect(providerReset(busy, limits, NOW)).toBe(busy);
   });
 });

@@ -1,4 +1,4 @@
-import type { Failure, FailureKind } from '@hornhoof/protocol';
+import type { Failure, FailureKind, Limits } from '@hornhoof/protocol';
 import { SIGNED_OUT as AGY_SIGNED_OUT } from '../providers/antigravity.js';
 import { isRecord } from '../providers/events.js';
 
@@ -48,6 +48,41 @@ export function codexFailure(raw: Record<string, unknown>): Failure {
   if (code === 'other' && /stream disconnected/i.test(text(raw.message))) kind = 'cut';
   const retryable = kind === 'unknown' && (code === 'internal_server_error' || serverError(status)) ? true : undefined;
   return failure(kind, reason(code + (typeof status === 'number' ? ` ${status}` : ''), raw.message), raw.retryable ?? retryable);
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const TRY_AGAIN_AT = /try again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([ap]m)/i;
+
+/* When Codex says its limit starts over: "try again at 3:45 PM" for today, or "at Dec 9th, 2026 3:45 PM", in the time of
+   this machine, as Codex writes it (#2149). None where it says no time, as with "try again later". */
+export function tryAgainAt(words: string, now = Date.now()): string | null {
+  const said = TRY_AGAIN_AT.exec(words);
+  if (!said) return null;
+  const today = new Date(now);
+  const month = said[1] ? MONTHS.indexOf(said[1].toLowerCase()) : today.getMonth();
+  const hour = (Number(said[4]) % 12) + (said[6]!.toLowerCase() === 'pm' ? 12 : 0);
+  const at = new Date(said[3] ? Number(said[3]) : today.getFullYear(), month, said[2] ? Number(said[2]) : today.getDate(), hour, Number(said[5]));
+  return month < 0 || Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
+/* The window the provider's last reading says is full, with its reset still ahead: Codex writes that reading just before
+   it refuses a turn for its limit. The one that starts over last, where several are. */
+function fullWindowOf(limits: Limits | null, now: number): (Limits['windows'][number] & { resetsAt: string }) | undefined {
+  const full = (limits?.windows ?? []).filter((w): w is typeof w & { resetsAt: string } => (w.utilization ?? 0) >= 1 && w.resetsAt !== null && Date.parse(w.resetsAt) > now);
+  return full.sort((a, b) => Date.parse(b.resetsAt) - Date.parse(a.resetsAt))[0];
+}
+
+/* Whether the words' time is that window's reset, to the minute Codex writes it. */
+const sameReset = (window: { resetsAt: string }, said: string | null): boolean => !said || Math.abs(Date.parse(window.resetsAt) - Date.parse(said)) < 60_000;
+
+/* A refusal for the usage limit with what the provider said of it: the reset its words name, else that of the full window
+   of its last reading, and that window where it is the one (#2149). Hornhoof keeps the refusal to these. */
+export function providerReset(refused: Failure, limits: Limits | null, now = Date.now()): Failure {
+  if (refused.kind !== 'usage_limit') return refused;
+  const said = tryAgainAt(refused.text, now);
+  const full = fullWindowOf(limits, now);
+  const resetsAt = said ?? full?.resetsAt;
+  return { ...refused, ...(full && sameReset(full, said) ? { window: full.name } : {}), ...(resetsAt ? { resetsAt } : {}) };
 }
 
 const KIMI: Record<string, FailureKind> = {

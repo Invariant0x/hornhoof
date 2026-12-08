@@ -210,6 +210,10 @@ class PlanLimits {
 }
 
 /* Why a node takes no part of any run; none when it takes them. */
+/* The account the provider confirmed with the last reading of the limits, for a program that tells one (#2149): its
+   readings and refusals count to that account's quota. */
+const accountKeyOf = (adapter: ProviderAdapter | null): { accountKey?: string | null } => (adapter?.accountKey ? { accountKey: adapter.accountKey() } : {});
+
 const noRunsBecause = (testUser: JobUser | null, browserError: string | null): string | null =>
   !testUser ? NO_RUNS : browserError ? `Playwright browsers could not start: ${browserError}` : null;
 
@@ -419,7 +423,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   const noRunsNow = () => checks.refused() ?? noRunsBecause(testUser, browserError);
   const tellStatus = () => {
     browserError = readBrowserError(dir);
-    emit({ type: 'status', ...testCapabilities, loggedIn, ...setup.field(), limits: planLimits.forStatus(online), ...(models ? { models } : {}), account, browserError, workError, noRuns: noRunsNow() });
+    emit({ type: 'status', ...testCapabilities, loggedIn, ...setup.field(), limits: planLimits.forStatus(online), ...(models ? { models } : {}), account, ...accountKeyOf(single), browserError, workError, noRuns: noRunsNow() });
   };
   checks.refusalChanged = () => {
     log(checks.refused() ?? 'Check group cleanup finished. The machine takes new checks again.');

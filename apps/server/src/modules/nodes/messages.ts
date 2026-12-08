@@ -19,6 +19,7 @@ import { clearNodeWords, holdForWords, INBOX_PROMPT, pump, pumpWaiting, startPro
 import { GONE_ALONG } from '../conversation/constants.js';
 import { ceilingRoseOnLoad } from '../conversation/subscription-room.js';
 import { budgetUntil, limitUntil, refusedLimits } from '../conversation/limits.js';
+import { countsByAccount, nodeQuotaAccount, noteAccountReading, noteAccountRefusal, readingAccount, readingChange } from '../conversation/account-limits.js';
 import { nodeOfAgent } from '../conversation/placement.js';
 import { noteNodeModels } from '../conversation/model-nodes.js';
 import { onAgent } from '../conversation/line.js';
@@ -241,31 +242,19 @@ const builtinCut = (ctx: Ctx, id: NodeIdentity, msg: Hello, now: Date) =>
 const nodeCut = (ctx: Ctx, nodeId: string, row: { node: typeof nodes.$inferSelect; host: string | null }, msg: Hello, now: Date) =>
   interruptionOf(ctx, { id: nodeId, name: row.host || 'a machine with no name', machine: { id: row.node.machineId, name: row.host }, said: { version: row.node.version, boot: row.node.boot } }, msg, now);
 
-/* The last reading of each plan's limits. */
-const lastReadings = new WeakMap<Ctx, Map<string, string>>();
-
-/* What a reading changes of a plan. A plan may refuse a turn while its numbers say it has room. A reading that moved nothing
-   since then says nothing of that refusal, so the hold it left stays until its time, as fresh as the reading. */
-async function afterReading(ctx: Ctx, planId: string, reading: Limits, now: Date): Promise<{ limits?: Limits; limitsUpdatedAt: Date }> {
-  const seen = lastReadings.get(ctx) ?? new Map<string, string>();
-  lastReadings.set(ctx, seen);
-  const said = JSON.stringify(reading);
-  const unmoved = seen.get(planId) === said;
-  seen.set(planId, said);
-  if (unmoved) {
-    const [plan] = await ctx.db.select({ limits: subscriptions.limits, at: subscriptions.limitsUpdatedAt }).from(subscriptions).where(eq(subscriptions.id, planId));
-    if (limitUntil(plan?.limits ?? null, plan?.at ?? null, now.getTime())) return { limitsUpdatedAt: now };
-  }
-  return { limits: reading, limitsUpdatedAt: now };
+/* What a reading changes of a plan: kept with the plan as a whole, or, on a plan whose quota counts by account, with the
+   account the node runs on, and the plan speaks for its freest account (#2149). */
+async function planReading(ctx: Ctx, planId: string, node: NodeIdentity, reading: Limits, now: Date): Promise<{ limits?: Limits; limitsUpdatedAt?: Date }> {
+  const account = node.kind === 'node' ? await readingAccount(ctx.db, planId, node.nodeId) : null;
+  if (account) return noteAccountReading(ctx, planId, account, reading, now).then(() => ({}));
+  return readingChange(ctx, planId, reading, now, async () => (await ctx.db.select({ limits: subscriptions.limits, limitsUpdatedAt: subscriptions.limitsUpdatedAt }).from(subscriptions).where(eq(subscriptions.id, planId)))[0]);
 }
 
 async function savePlanMetadata(ctx: Ctx, planId: string, node: NodeIdentity, msg: Extract<NodeMessage, { type: 'status' }>, now: Date): Promise<void> {
   if (!msg.limits && !msg.models) return;
   const before = msg.limits ? await heldParts(ctx, planId) : null;
-  await ctx.db
-    .update(subscriptions)
-    .set({ ...(msg.limits ? await afterReading(ctx, planId, msg.limits, now) : {}), ...(msg.models ? { models: await noteNodeModels(ctx, planId, node, msg.models) } : {}) })
-    .where(and(eq(subscriptions.id, planId), isNull(subscriptions.removedAt)));
+  const set = { ...(msg.limits ? await planReading(ctx, planId, node, msg.limits, now) : {}), ...(msg.models ? { models: await noteNodeModels(ctx, planId, node, msg.models) } : {}) };
+  if (Object.keys(set).length) await ctx.db.update(subscriptions).set(set).where(and(eq(subscriptions.id, planId), isNull(subscriptions.removedAt)));
   if (before) await fallBackIfHeld(ctx, planId, before);
 }
 
@@ -331,11 +320,49 @@ async function fallBackAfterTurn(ctx: Ctx, refused: string | null, unready: stri
   if (unready && unready !== refused) await fallBackFrom(ctx, unready);
 }
 
+type JobDone = Extract<NodeMessage, { type: 'job.done' }>;
+
+/* What a turn's end says of the plan's usage limit: a refusal for it, or a program that failed on a node. */
+const mayBeRefusal = (id: NodeIdentity, msg: JobDone): boolean => msg.failure?.kind === 'usage_limit' || (!msg.failure && msg.error === 'agent_failed' && id.kind === 'node');
+
+type RefusedPlan = { id: string; kind: string; limits: Limits | null; provider: string; model: string | null };
+
+/* The plan the turn ran on, with the model of its agent, whose group of the limits a refusal fills. */
+async function refusedPlan(ctx: Ctx, jobId: string): Promise<RefusedPlan | undefined> {
+  const [sub] = await ctx.db.select({ id: subscriptions.id, kind: subscriptions.kind, limits: subscriptions.limits, provider: subscriptions.provider, model: agents.model }).from(jobs).innerJoin(subscriptions, eq(subscriptions.id, jobs.subscriptionId)).leftJoin(agents, eq(agents.id, jobs.agentId)).where(eq(jobs.id, jobId));
+  return sub;
+}
+
+/* What a refusal makes of limits, or null when the turn ended on none. */
+const refusalOf = (msg: JobDone, sub: RefusedPlan, now: Date) => (limits: Limits | null): Limits | null =>
+  refusedLimits(`${msg.result}\n${msg.tail}`, limits, now.getTime(), msg.failure?.kind === 'usage_limit', sub.model, { said: msg.failure, provider: sub.provider });
+
+/* The account of the node the turn ran on, on a plan whose quota counts by account (#2149). */
+const refusedAccount = (ctx: Ctx, id: NodeIdentity, sub: RefusedPlan): Promise<string> | null =>
+  id.kind === 'node' && countsByAccount(sub) ? nodeQuotaAccount(ctx.db, id.nodeId) : null;
+
+async function notePlanRefusal(ctx: Ctx, sub: RefusedPlan, refuse: (limits: Limits | null) => Limits | null, now: Date): Promise<boolean> {
+  const held = refuse(sub.limits);
+  if (held) await ctx.db.update(subscriptions).set({ limits: held, limitsUpdatedAt: now }).where(eq(subscriptions.id, sub.id));
+  return Boolean(held);
+}
+
+/* The plan whose turns a refusal for its usage limit now holds, or null when the turn ended on none: it fills the plan's
+   limits, or on a plan whose quota counts by account, those of the account of the node it ran on alone (#2149). */
+async function refusalHold(ctx: Ctx, id: NodeIdentity, msg: JobDone, now: Date): Promise<string | null> {
+  const sub = mayBeRefusal(id, msg) ? await refusedPlan(ctx, msg.jobId) : undefined;
+  if (!sub) return null;
+  const refuse = refusalOf(msg, sub, now);
+  const account = await refusedAccount(ctx, id, sub);
+  const held = account ? await noteAccountRefusal(ctx.db, sub.id, account, refuse, now) : await notePlanRefusal(ctx, sub, refuse, now);
+  return held ? sub.id : null;
+}
+
 async function updatePlanStatus(ctx: Ctx, nodeId: string, msg: Extract<NodeMessage, { type: 'status' }>, now: Date): Promise<boolean> {
   const status = statusOf(msg);
   const [node] = await ctx.db
     .update(nodes)
-    .set({ status, lastSeenAt: now, ...(msg.account !== undefined ? { account: msg.account } : {}) })
+    .set({ status, lastSeenAt: now, ...(msg.account !== undefined ? { account: msg.account } : {}), ...(msg.accountKey !== undefined ? { accountKey: msg.accountKey } : {}) })
     .where(and(eq(nodes.id, nodeId), liveNode))
     .returning({ plan: nodes.subscriptionId });
   if (!node?.plan) return false;
@@ -548,17 +575,8 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       const unready = await afterTurnWaits(ctx, id, finished.length, msg);
       /* A program that stopped at the plan's usage limit holds the plan's turns, as a plan that says so itself does, and the
          map says until when. */
-      let refused: string | null = null;
-      if (finished.length && (msg.failure?.kind === 'usage_limit' || (!msg.failure && msg.error === 'agent_failed' && id.kind === 'node'))) {
-        /* The turn ran on its agent's model, whose group of the plan's limits the refusal fills. */
-        const [sub] = await db.select({ id: subscriptions.id, limits: subscriptions.limits, provider: subscriptions.provider, model: agents.model }).from(jobs).innerJoin(subscriptions, eq(subscriptions.id, jobs.subscriptionId)).leftJoin(agents, eq(agents.id, jobs.agentId)).where(eq(jobs.id, msg.jobId));
-        const held = sub && refusedLimits(`${msg.result}\n${msg.tail}`, sub.limits ?? null, now.getTime(), msg.failure?.kind === 'usage_limit', sub.model, { said: msg.failure, provider: sub.provider });
-        if (held) {
-          await db.update(subscriptions).set({ limits: held, limitsUpdatedAt: now }).where(eq(subscriptions.id, sub.id));
-          for (const { companyId } of finished) ctx.bus.publish(companyId, { type: 'org' });
-          refused = sub.id;
-        }
-      }
+      const refused = finished.length ? await refusalHold(ctx, id, msg, now) : null;
+      if (refused) for (const { companyId } of finished) ctx.bus.publish(companyId, { type: 'org' });
       /* A turn that ended before its program started holds the turns that would end the same way, until Operations looks. */
       if (finished.length && msg.unstarted && id.kind === 'node') await holdNotStarted(ctx, id.nodeId, msg.jobId, msg.tail, now);
       if (finished.length) await afterJob(ctx, msg.jobId);

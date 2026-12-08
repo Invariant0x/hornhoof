@@ -1,0 +1,190 @@
+import { UNKNOWN_WINDOW, type Failure, type Limits } from '@hornhoof/protocol';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { agents, nodes, machines, subscriptions } from '../src/db/schema.js';
+import { freestQuota, planQuotas } from '../src/modules/conversation/account-limits.js';
+import { LIMIT_PROBE_MS } from '../src/modules/conversation/limits.js';
+import { enqueueTurn, pump } from '../src/modules/conversation/queue.js';
+import { agentState } from '../src/modules/conversation/state.js';
+import { nodeIdentity } from '../src/modules/nodes/hub.js';
+import { handleNodeMessage } from '../src/modules/nodes/messages.js';
+import { failureCompany } from './failure-company.js';
+
+/* #2149: a Codex plan's quota counts by the account each node runs on, as the provider confirmed it in its answer to a
+   reading of the limits. Nodes on one confirmed account share its quota; another account's is its own; a node whose account
+   nobody confirmed shares its quota with no other. The plan holds turns back only while every account does. Synthetic
+   accounts and names; the server's clock stands still. */
+const ACCOUNT_A = 'a1'.repeat(32);
+const ACCOUNT_B = 'b2'.repeat(32);
+const WORDS = "You've hit your usage limit. Try again later.";
+
+function stillClock(): number {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  return Date.now();
+}
+
+async function plan(provider: 'codex' | 'claude' = 'codex') {
+  const c = await failureCompany();
+  const now = stillClock();
+  const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
+  const [plan] = await c.db.insert(subscriptions).values({ companyId: c.companyId, provider, kind: 'personal', label: 'Team plan', status: 'ready', ownerPersonId: c.sub.ownerPersonId }).returning();
+  const node = async (name: string) => {
+    const [box] = await c.db.insert(machines).values({ companyId: c.companyId, personId: c.sub.ownerPersonId, machineKey: `machine-of-${name}`, hostname: `${name}-box` }).returning();
+    return (await c.db.insert(nodes).values({ companyId: c.companyId, machineId: box!.id, subscriptionId: plan!.id, status: 'ready', version: '0.46.4', keyHash: `key-of-${name}` }).returning())[0]!;
+  };
+  const alpha = await node('alpha');
+  const beta = await node('beta');
+  /* A node's reading of its limits, with the account its provider said the reading is for; left out, as a node from before. */
+  const reads = (n: { id: string }, accountKey: string | null | undefined, limits: Limits | null) =>
+    handleNodeMessage(c.ctx, nodeIdentity(n.id), { type: 'status', loggedIn: true, limits, ...(accountKey === undefined ? {} : { accountKey }) }, new Date());
+  const used = (utilization: number, resetsAt = at(3)): Limits => ({ status: 'allowed', windows: [{ name: 'five_hour', utilization, resetsAt }], complete: true });
+  const hire = async (name: string) => (await c.db.insert(agents).values({ companyId: c.companyId, name, kind: 'worker', roleKey: 'DEV-BE', departmentId: c.dev.id, subscriptionId: plan!.id, model: '' }).returning())[0]!;
+  const turn = (agentId: string) => enqueueTurn(c.ctx, { companyId: c.companyId, agentId, prompt: 'Start work.', createdBy: null });
+  /* The node a job went out to; none while it waits. */
+  const sentTo = (jobId: string) => c.sent.mock.calls.flatMap(([to, message]) => (message.type === 'job.run' && message.jobId === jobId && to.kind === 'node' ? [to.nodeId] : []));
+  /* The program on the node the turn ran on refused it for the plan's usage limit. */
+  const refuses = async (jobId: string, words = WORDS, said: Partial<Failure> = {}) => {
+    const job = await c.jobOf(jobId);
+    const failure: Failure = { kind: 'usage_limit', text: words, retryable: false, ...said };
+    await handleNodeMessage(c.ctx, nodeIdentity(job.nodeId!), { type: 'job.done', jobId, ok: false, sessionId: 'session', result: '', tail: words, error: 'agent_failed', failure }, new Date());
+  };
+  const planRow = async () => (await c.db.select().from(subscriptions).where(eq(subscriptions.id, plan!.id)))[0]!;
+  const quotaOf = async (n: { id: string }) => (await planQuotas(c.db, plan!.id)).find(q => q.nodeIds.includes(n.id))!;
+  const other = (nodeId: string) => (nodeId === alpha.id ? beta : alpha);
+  return { ...c, now, at, plan: plan!, alpha, beta, reads, used, hire, turn, sentTo, refuses, planRow, quotaOf, other };
+}
+
+describe('the quota of each account of a Codex plan (#2149)', () => {
+  it('holds both nodes of one confirmed account at a refusal on either, and the plan with them', async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_A, c.used(0.5));
+    const ana = await c.hire('Ana');
+    const first = await c.turn(ana.id);
+    const [ran] = c.sentTo(first);
+    await c.refuses(first);
+    const probe = new Date(c.now + LIMIT_PROBE_MS).toISOString();
+    expect((await c.quotaOf(c.alpha)).nodeIds).toEqual([c.alpha.id, c.beta.id]);
+    expect((await c.quotaOf(c.other(ran!))).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: UNKNOWN_WINDOW, utilization: 1, resetsAt: null }], probeAt: probe });
+    /* The only account is at its limit: the turn waits, and says until when, as a probe and no reset. */
+    const ben = await c.hire('Ben');
+    const waiting = await c.turn(ben.id);
+    expect(c.sentTo(waiting)).toEqual([]);
+    expect(await agentState(c.ctx, ben.id)).toMatchObject({ queued: 1, limitUntil: probe });
+    expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', probeAt: probe });
+  });
+
+  it('keeps a refusal to its own account, and the queued work starts on the ready node of the other', async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.5));
+    const ana = await c.hire('Ana');
+    const first = await c.turn(ana.id);
+    const [ran] = c.sentTo(first);
+    await c.refuses(first);
+    expect((await c.quotaOf(c.other(ran!))).limits).toEqual(c.used(0.5));
+    expect(await agentState(c.ctx, ana.id)).toMatchObject({ limitUntil: null });
+    /* Ana's retry and Ben's turn go to the node whose account has room, not to the one at its limit. */
+    const ben = await c.hire('Ben');
+    const next = await c.turn(ben.id);
+    expect(c.sentTo(next)).toEqual([c.other(ran!).id]);
+    expect((await c.planRow()).limits).toEqual(c.used(0.5));
+  });
+
+  it("shares no quota of a node whose account nobody confirmed, as a node from before or a reading with no account says", async () => {
+    const c = await plan();
+    await c.reads(c.alpha, undefined, c.used(0.5));
+    await c.reads(c.beta, null, c.used(0.5));
+    const ana = await c.hire('Ana');
+    const first = await c.turn(ana.id);
+    const [ran] = c.sentTo(first);
+    await c.refuses(first, "You've hit your usage limit. Try again in 2h.");
+    expect((await c.quotaOf({ id: ran! })).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: UNKNOWN_WINDOW, utilization: 1, resetsAt: c.at(2) }] });
+    expect((await c.quotaOf(c.other(ran!))).account).toBe(`node:${c.other(ran!).id}`);
+    const ben = await c.hire('Ben');
+    expect(c.sentTo(await c.turn(ben.id))).toEqual([c.other(ran!).id]);
+  });
+
+  it('keeps the readings of two accounts apart as they come in turn, and the plan speaks for the one with room', async () => {
+    const c = await plan();
+    const fuller = c.used(0.9), emptier = c.used(0.1);
+    for (let round = 0; round < 3; round++) {
+      await c.reads(c.alpha, ACCOUNT_A, fuller);
+      /* Before beta's first reading its account is unknown, and a plan with an account of unknown quota is held by none. */
+      expect((await c.planRow()).limits).toEqual(round ? emptier : null);
+      await c.reads(c.beta, ACCOUNT_B, emptier);
+      expect((await c.planRow()).limits).toEqual(emptier);
+    }
+    expect((await c.quotaOf(c.alpha)).limits).toEqual(fuller);
+    expect((await c.quotaOf(c.beta)).limits).toEqual(emptier);
+  });
+
+  it("follows a node to the account it changed to, and leaves the old account's quota as it was", async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_A, c.used(0.5));
+    const ana = await c.hire('Ana');
+    const first = await c.turn(ana.id);
+    const [ran] = c.sentTo(first);
+    await c.refuses(first, "You've hit your usage limit.", { window: 'seven_day', resetsAt: c.at(50) });
+    expect((await c.quotaOf(c.alpha)).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: 'seven_day', utilization: 1, resetsAt: c.at(50) }] });
+    /* One node signs in to another account, whose reading has room: it takes the queued turn; the other node still waits. */
+    const moved = c.other(ran!);
+    await c.reads(moved, ACCOUNT_B, c.used(0.2));
+    await pump(c.ctx, ana.id);
+    expect(c.sentTo((await c.turnsOf(ana.id)).at(-1)!.id)).toEqual([moved.id]);
+    expect((await c.quotaOf({ id: ran! })).limits).toMatchObject({ status: 'rejected' });
+    expect((await planQuotas(c.db, c.plan.id)).map(q => q.account).sort()).toEqual([ACCOUNT_A, ACCOUNT_B]);
+  });
+
+  it('takes the window and the reset the node read from the provider, and waits for the account that lets go first', async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.5));
+    const [ana, ben] = [await c.hire('Ana'), await c.hire('Ben')];
+    const one = await c.turn(ana.id);
+    const two = await c.turn(ben.id);
+    expect(new Set([...c.sentTo(one), ...c.sentTo(two)])).toEqual(new Set([c.alpha.id, c.beta.id]));
+    /* An absolute time the node read and a week the provider named: each account until its own reset. */
+    await c.refuses(one, 'You’ve hit your usage limit. Try again at Dec 9th, 2099 3:45 PM.', { resetsAt: c.at(30) });
+    await c.refuses(two, "You've hit your usage limit.", { window: 'seven_day', resetsAt: c.at(60) });
+    const cid = await c.hire('Cid');
+    expect(c.sentTo(await c.turn(cid.id))).toEqual([]);
+    expect(await agentState(c.ctx, cid.id)).toMatchObject({ queued: 1, limitUntil: c.at(30) });
+    expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: UNKNOWN_WINDOW, utilization: 1, resetsAt: c.at(30) }] });
+    expect((await c.planRow()).limits).not.toHaveProperty('probeAt');
+  });
+
+  it('orders the accounts by when they let turns go, then by the room they have', () => {
+    const now = Date.parse('2099-01-01T00:00:00.000Z');
+    const reading = (utilization: number, status: Limits['status'] = 'allowed', resetsAt = '2099-01-01T05:00:00.000Z') => ({ limits: { status, windows: [{ name: 'five_hour', utilization, resetsAt }] }, limitsUpdatedAt: new Date(now) });
+    const held = reading(1, 'rejected');
+    const sooner = reading(1, 'rejected', '2099-01-01T01:00:00.000Z');
+    expect(freestQuota([held, reading(0.7), reading(0.3)], null, now)).toEqual(reading(0.3));
+    expect(freestQuota([held, sooner], null, now)).toEqual(sooner);
+    /* Past the share set for tasks an account holds task turns back until its window starts over. */
+    expect(freestQuota([reading(0.9), reading(0.95, 'allowed', '2099-01-01T01:00:00.000Z')], 80, now)).toEqual(reading(0.95, 'allowed', '2099-01-01T01:00:00.000Z'));
+    expect(freestQuota([{ limits: null, limitsUpdatedAt: null }, held], null, now)).toEqual({ limits: null, limitsUpdatedAt: null });
+    expect(freestQuota([], null, now)).toBeNull();
+  });
+});
+
+describe("the quota of another program's plan (#2149)", () => {
+  it('stays one for the whole plan: a refusal on one node holds both, and its words fill the five hours as before', async () => {
+    const c = await plan('claude');
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.5));
+    const ana = await c.hire('Ana');
+    const first = await c.turn(ana.id);
+    await c.refuses(first);
+    const probe = new Date(c.now + LIMIT_PROBE_MS).toISOString();
+    expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt: probe }] });
+    expect(await planQuotas(c.db, c.plan.id)).toEqual([
+      { account: ACCOUNT_A, nodeIds: [c.alpha.id], limits: null, limitsUpdatedAt: null },
+      { account: ACCOUNT_B, nodeIds: [c.beta.id], limits: null, limitsUpdatedAt: null },
+    ]);
+    const ben = await c.hire('Ben');
+    expect(c.sentTo(await c.turn(ben.id))).toEqual([]);
+  });
+});
