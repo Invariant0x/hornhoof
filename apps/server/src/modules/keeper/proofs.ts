@@ -250,13 +250,18 @@ export class LeaseProofs {
     const epoch = this.epoch;
     try {
       const seen = await look().catch((): 'failed' => 'failed');
-      if (this.ticks.stopped || epoch !== this.epoch || seen === null) return;
-      this.nameWhy = nameMiss(seen, this.opts.client?.() ?? null);
-      if (this.nameWhy === null && seen !== 'failed') this.byName = newer(seen.sent, this.byName);
-      this.theirName ||= this.nameWhy === 'theirs';
+      if (!this.ticks.stopped && epoch === this.epoch) this.takeName(seen);
     } finally {
       this.naming = false;
     }
+  }
+
+  /* What the relay said of the name, or that it could not be asked; nothing where this keeper has no link. */
+  private takeName(seen: NameAnswer | 'failed'): void {
+    if (seen === null) return;
+    this.nameWhy = nameMiss(seen, this.opts.client?.() ?? null);
+    if (this.nameWhy === null && seen !== 'failed') this.byName = newer(seen.sent, this.byName);
+    this.theirName ||= this.nameWhy === 'theirs';
   }
 
   /* A miss at the link newer than its last answer. The first after an answer asks the relay at once. */
