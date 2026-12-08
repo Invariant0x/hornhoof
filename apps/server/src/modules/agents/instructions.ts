@@ -179,8 +179,15 @@ export async function placeOf(db: Ctx['db'], agent: AgentRow): Promise<Place> {
     const d = depts.find(x => x.id === id);
     return d ? deptName(d) : null;
   };
-  const [division] = agent.divisionId ? await db.select({ name: divisions.name }).from(divisions).where(eq(divisions.id, agent.divisionId)) : [];
-  return { company: company?.name ?? '', department: nameOf(agent.departmentId) ?? '', division: division?.name ?? null, product: nameOf(agent.productId), theme: company?.theme ?? null };
+  const division = await divisionNameOf(db, agent.divisionId);
+  return { company: company?.name ?? '', department: nameOf(agent.departmentId) ?? '', division, product: nameOf(agent.productId), theme: company?.theme ?? null };
+}
+
+/* The name of the division a project manager works for; none for an employee of a department. */
+async function divisionNameOf(db: Ctx['db'], divisionId: string | null): Promise<string | null> {
+  if (!divisionId) return null;
+  const [division] = await db.select({ name: divisions.name }).from(divisions).where(eq(divisions.id, divisionId));
+  return division?.name ?? null;
 }
 
 /* The orchestrator's skills, always on after his standing role: working in Hornhoof as everyone does, leading as every
