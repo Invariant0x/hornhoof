@@ -46,7 +46,10 @@ function marketing(ids: string[]): OrgDivision {
   const manager: Employee = { ...employee(90, 0), id: uuid(9_000), name: 'Mira', roleId: 'DIV-PRJ', title: { en: 'Project manager', ru: 'Менеджер проекта' }, kind: 'manager', status: 'working' };
   const [content, video, management] = ids;
   const stages = [management, content, video].flatMap((id, i) => (id ? [{ id: uuid(9_100 + i), departmentId: id, name: ['Brief', 'Write', 'Film'][i]! }] : []));
-  const link = (from: number, to: number, kind: 'next' | 'return') => (stages[from] && stages[to] ? [{ from: stages[from].id, to: stages[to].id, kind }] : []);
+  const link = (from: number, to: number, kind: 'next' | 'return') => {
+    const a = stages[from], b = stages[to];
+    return a && b ? [{ from: a.id, to: b.id, kind }] : [];
+  };
   return {
     id: uuid(9_200), name: 'Marketing', about: 'Campaigns', templateKey: 'marketing', ownerPersonId: CEO.id, managerAgentId: manager.id, manager, departmentIds: ids,
     pipelines: [{ id: uuid(9_300), name: 'Campaign', isDefault: true, stages, links: [...link(0, 1, 'next'), ...link(1, 2, 'next'), ...link(2, 1, 'return')] }],
