@@ -1,6 +1,6 @@
 import type { CheckQueueRequest } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { CheckClient } from '../src/check-client.js';
+import { CheckClient, SlotFreed } from '../src/check-client.js';
 
 describe('node machine check leases', () => {
   it('reports positions, waits for a grant, then retains the lease until release', async () => {
@@ -220,6 +220,23 @@ it('retains the active lease, refuses queued and new checks, then recovers after
   client.receive({ type: 'check.state', id: requests.at(-1)!.id, state: 'running', position: 0 });
   (await next).release(); lease.release();
   expect(changed).toHaveBeenCalledTimes(2);
+});
+
+/* A slot given back at once while what ran under it still cleans up: its processes are gone, or rest (#2450). */
+it('frees a held slot now with why, and finds nothing to give back when what ran under it ends', async () => {
+  const requests: CheckQueueRequest[] = [];
+  const client = new CheckClient(frame => { requests.push(frame); return true; });
+  client.online(true);
+  const running = client.acquire();
+  client.receive({ type: 'check.state', id: requests[0]!.id, state: 'running', position: 0 });
+  const lease = await running;
+  client.free(lease.id, 'The processes that held this machine check slot are gone.');
+  expect(lease.signal.aborted).toBe(true);
+  expect(lease.signal.reason).toBeInstanceOf(SlotFreed);
+  expect((lease.signal.reason as Error).message).toBe('The processes that held this machine check slot are gone.');
+  expect(client.leaseIds()).toEqual([]);
+  lease.release();
+  expect(requests.map(frame => frame.type)).toEqual(['check.acquire', 'check.release']);
 });
 
 it('lists a pending grant and keeps an aborted running lease listed through cleanup', async () => {

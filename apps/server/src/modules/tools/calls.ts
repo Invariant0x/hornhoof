@@ -58,6 +58,7 @@ export const STARTS_FIRST: ReadonlySet<string> = new Set([
   'remove_subscription',
   'program_keys',
   'restart_program',
+  'free_check_slots',
 ]);
 
 /* The longest answer kept, as JSON. */

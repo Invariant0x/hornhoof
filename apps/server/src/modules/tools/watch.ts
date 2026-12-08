@@ -10,6 +10,7 @@ import { agentEvents, agents, departments, jobs, requests, taskEvents, tasks } f
 import type { Db } from '../../db/client.js';
 import { idOnly, only } from '../../db/selections.js';
 import { answerBy, wrote } from '../conversation/prompt.js';
+import { stateAfterFallback } from '../subscriptions/fallback.js';
 import { agentState } from '../conversation/state.js';
 import { carrierOf, enqueueTurn, reconnecting } from '../conversation/queue.js';
 import { givingBack, sendOrQueueEmployeeMessage, type DeliveryAttempt } from '../conversation/pending-messages.js';
@@ -31,6 +32,7 @@ import { authorizeAccess } from '../program-operator/access.js';
 import { OPERATIONS_ROLES } from '../program-operator/staff.js';
 import { registerOperatorTools, registerProgramAccessTools, registerStopTool } from '../program-operator/tools.js';
 import { registerReleaseTool } from '../program-operator/release.js';
+import { freeMachineChecks } from '../nodes/check-slots.js';
 import { nextSection } from './next-section.js';
 import { notebookReviews } from '../notebook/reviews.js';
 import { INSTALL_HINT, installsIn, MISSING_HINT, missingIn, type Missing } from './stumbles.js';
@@ -204,8 +206,27 @@ function registerRoleTools(server: McpServer, ctx: Ctx, job: ToolJob): void {
     registerProgramAccessTools(server, ctx, job);
     registerStopTool(server, ctx, job);
     registerReleaseTool(server, ctx, job);
+    registerFreeChecksTool(server, ctx, job);
   }
   if (job.roleKey === PROGRAM_OPERATOR_ROLE) registerOperatorTools(server, ctx, job);
+}
+
+/* Operations free a machine's check slots whose processes are gone, with no restart of its node (#2450), by their role,
+   checked again on each call as for the screen; a slot whose processes live is never freed by it. */
+function registerFreeChecksTool(server: McpServer, ctx: Ctx, job: ToolJob): void {
+  server.registerTool('free_check_slots', {
+    description: "Frees the machine check slots on one of the company's machines whose processes are gone, as a slot a check kept after it ended: each node of the company there gives such slots back at once, and Hornhoof lets go of what it held for a node that the node holds no more. A slot whose processes live stays, whether or not they rest; its node frees one that rests by itself after ten minutes. Nothing restarts. Take the machine's id from machines.",
+    inputSchema: { machine: z.uuid().describe("The machine's id from machines.") },
+  }, async ({ machine }) => {
+    try {
+      await authorizeAccess(ctx, job);
+      const freed = await freeMachineChecks(ctx, job.companyId, machine);
+      return say(freed.text, !freed.ok);
+    } catch (error) {
+      if (error instanceof ApiError) return say(error.message, true);
+      throw error;
+    }
+  });
 }
 
 /* What a message that waits for a turn waits for: the update its machine gets ready for, its machine getting back on the
@@ -593,7 +614,7 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
       const parties = await partiesOf(ctx, job, employee, reachable(ref));
       if ('reason' in parties) return refused(ctx, job, parties, employee, ref);
       const { me, target } = parties;
-      const state = await agentState(ctx, target.id);
+      const state = await stateAfterFallback(ctx, target.id);
       const unable = await cannotTake(ctx, me, target, state);
       if (unable) return refused(ctx, job, unable, employee, ref);
       const letter = await employeeLetter(ctx, me, target, ref, text);

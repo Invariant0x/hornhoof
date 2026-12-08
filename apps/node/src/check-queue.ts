@@ -32,6 +32,8 @@ export function suspendCheckSlots(group: number, reason: string | null, holds: C
   if (reason) blocked.set(group, { reason, holds }); else blocked.delete(group);
   client?.hold([...blocked.values()]);
 }
+/* Gives the slot of a lease back to the machine's queue now, with why (#2450). */
+export function freeCheckLease(id: string, why: string): void { client?.free(id, why); }
 export function checkQueueOffline(): boolean { return !client?.isOnline(); }
 export function checkSlotWaiting(agentId: string, jobId?: string | null): boolean { return client?.waiting(agentId, jobId) ?? false; }
 export function currentCheckLease(): string | undefined { return leased.getStore()?.lease.id; }

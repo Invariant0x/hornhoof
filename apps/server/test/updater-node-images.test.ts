@@ -134,6 +134,18 @@ describe('updater', () => {
         expect(only(r.calls)).toEqual([`installer told only ${GOOGLE}`]);
       });
 
+      /* #2426: what an urgent or a confirmed update of the server leaves now: the new app, and the nodes on the old image
+         with their turns. Each look asks; a node goes by itself once the server says its turn ended. */
+      it('replaces by itself a node an urgent update left with its turn, once the server says the turn ended (#2426)', async () => {
+        const s = behind();
+        const during = await runOnce(s, null, { ...running041, ...plans(OLD, OLD), STUB_NODES: 'each', STUB_FREE: '' });
+        expect(installs(during.calls)).toEqual([]);
+        writeFileSync(s.log, '');
+        const after = await runOnce(s, null, { ...running041, ...plans(OLD, OLD), STUB_NODES: 'each', STUB_FREE: CLAUDE });
+        expect(only(after.calls)).toEqual([`installer told only ${CLAUDE}`]);
+        expect(installs(after.calls)[0]).toContain(refs('0.4.1'));
+      });
+
       it('asks nothing when every node runs the image the build names', async () => {
         const r = await runOnce(behind(), null, { ...onNew, ...plans(NEW, NEW), STUB_NODES: 'each' });
         expect(asked(r.calls, 'POST')).toEqual([]);
@@ -192,29 +204,32 @@ describe('updater', () => {
       expect(r.calls).not.toContain(told);
     });
 
-    it.each([['urgent', { urgent: true }], ['confirmed', { immediate: true }]])('replaces them with the app in an %s update', async (_name, flag) => {
+    /* #2426: an urgent or a confirmed update moves the app at once and leaves the nodes to the same wait, so no turn on them
+       is cut; each goes once the server says its work ended. */
+    it.each([['urgent', { urgent: true }], ['confirmed', { immediate: true }]])('leaves them to the wait in an %s update too (#2426)', async (_name, flag) => {
       const r = await runOnce(stand(), { ...ask('n1'), ...flag });
       expect(r.status).toMatchObject({ state: 'done' });
-      expect(r.calls.indexOf(told)).toBeGreaterThanOrEqual(0);
-      expect(r.calls.indexOf(told)).toBeLessThan(at(r.calls, 'installer server'));
+      expect(at(r.calls, 'installer server')).toBeGreaterThanOrEqual(0);
+      expect(r.calls).not.toContain(told);
     });
 
-    it('still replaces them when it goes on with such an update after being stopped', async () => {
+    it('leaves them to the wait when it goes on with such an update after being stopped (#2426)', async () => {
       const s = stand();
       await runOnce(s, { ...ask('n2'), urgent: true }, { STUB_STOP_IN: '0.4.1' });
       writeFileSync(s.log, '');
       const r = await runOnce(s, null);
       expect(r.status).toMatchObject({ id: 'n2', state: 'done' });
-      expect(r.calls).toContain(told);
+      expect(r.calls).not.toContain(told);
     });
 
-    it('puts the nodes from before back too when such an update goes back', async () => {
+    it('leaves them to the wait when such an update goes back, both ways (#2426)', async () => {
       const r = await runOnce(stand(), { ...ask('n3'), urgent: true }, { STUB_BROKEN: '0.4.1' });
       expect(r.status).toMatchObject({ state: 'rolled_back' });
-      expect(r.calls.filter(c => c === told)).toHaveLength(2);
+      expect(r.calls.filter(c => c.startsWith('installer server'))).toHaveLength(2);
+      expect(r.calls).not.toContain(told);
     });
 
-    it('does not carry that over to a later planned update', async () => {
+    it('leaves them to the wait in a planned update after an urgent one (#2426)', async () => {
       const s = stand();
       await runOnce(s, { ...ask('n4'), urgent: true });
       writeFileSync(s.log, '');
