@@ -1,0 +1,80 @@
+import { asc, eq } from 'drizzle-orm';
+import { expect, it } from 'vitest';
+import type { PhoneDevice } from '@hornhoof/protocol';
+import { agents, departments, jobs, subscriptions } from '../src/db/schema.js';
+import { tellOfPhoneTrouble } from '../src/modules/phones/trouble-signal.js';
+import { phoneCompany } from './phone-fixture.js';
+
+const ENDPOINT = '192.168.1.80:5555';
+const ready: PhoneDevice = { serial: ENDPOINT, status: 'device', model: 'Pixel_8' };
+const MINUTE = 60_000;
+
+/* The phone's company with an Operations fixer, and a look at its phone that moves only as the test moves the clock. */
+async function company() {
+  const c = await phoneCompany({ lists: true });
+  await c.addPhone();
+  const [sub] = await c.db.select().from(subscriptions);
+  const [ops] = await c.db.insert(departments).values({ companyId: c.companyId, templateKey: 'operations', roleCode: 'OPS' }).returning();
+  const [rob] = await c.db.insert(agents).values({ companyId: c.companyId, kind: 'worker', name: 'Rob', roleKey: 'OPS-FIX', departmentId: ops!.id, model: '', subscriptionId: sub!.id }).returning();
+  let now = 1_700_000_000_000;
+  c.app.ctx.clock = () => now;
+  const turns = () => c.db.select().from(jobs).where(eq(jobs.agentId, rob!.id)).orderBy(asc(jobs.createdAt));
+  return { ...c, turns, later: (ms: number) => { now += ms; } };
+}
+
+it('tells Operations once, when a phone has been away for a few minutes with a reason only a person can mend, in words for that person', async () => {
+  const c = await company();
+  c.adbLists([{ ...ready, status: 'unauthorized', model: null }]);
+  await tellOfPhoneTrouble(c.app.ctx);
+  expect(await c.turns()).toHaveLength(0);
+  c.later(2 * MINUTE);
+  await tellOfPhoneTrouble(c.app.ctx);
+  expect(await c.turns()).toHaveLength(0);
+  c.later(2 * MINUTE);
+  await tellOfPhoneTrouble(c.app.ctx);
+  const [turn] = await c.turns();
+  expect(turn!.prompt).toMatch(/Clara phone/);
+  expect(turn!.prompt).toMatch(/Work computer/);
+  expect(turn!.prompt).toMatch(/allow USB debugging/i);
+  expect(turn!.prompt).toMatch(/Clara/);
+  expect(turn!.prompt).not.toMatch(/adb (kill|reconnect|start)/);
+  c.later(MINUTE);
+  await tellOfPhoneTrouble(c.app.ctx);
+  expect(await c.turns()).toHaveLength(1);
+});
+
+it('says the cause of each of the four, and tells again of a phone that came back and went away once more', async () => {
+  const c = await company();
+  /* The first look sees the trouble, the second one, minutes later, sees that it stays. */
+  const spell = async () => { await tellOfPhoneTrouble(c.app.ctx); c.later(5 * MINUTE); await tellOfPhoneTrouble(c.app.ctx); };
+  c.adbLists([{ ...ready, status: 'offline', model: null }]);
+  await spell();
+  c.adbLists([]);
+  await spell();
+  c.adbLists([ready]);
+  await spell();
+  c.adbLists([{ ...ready, status: 'offline', model: null }]);
+  await spell();
+  c.adbLists([ready]);
+  c.adbServerDown(true);
+  await spell();
+  const prompts = (await c.turns()).map(turn => turn.prompt);
+  expect(prompts).toHaveLength(4);
+  expect(prompts[0]).toMatch(/offline.*plug/is);
+  expect(prompts[1]).toMatch(/does not list the phone/i);
+  expect(prompts[2]).toMatch(/offline.*plug/is);
+  expect(prompts[3]).toMatch(/adb server.*did not answer/is);
+});
+
+it('says nothing of a phone that is there, or of a computer that is offline', async () => {
+  const c = await company();
+  c.adbLists([ready]);
+  c.later(10 * MINUTE);
+  await tellOfPhoneTrouble(c.app.ctx);
+  c.adbLists(null);
+  c.later(10 * MINUTE);
+  await tellOfPhoneTrouble(c.app.ctx);
+  c.later(10 * MINUTE);
+  await tellOfPhoneTrouble(c.app.ctx);
+  expect(await c.turns()).toHaveLength(0);
+});

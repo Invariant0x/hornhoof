@@ -1,9 +1,10 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PhoneAdb, privateAdb, privateAdbEnvironment, type AdbCall } from '../src/phones/adb.js';
+import { ADB_SERVER_DOWN, PhoneAdb, privateAdb, privateAdbEnvironment, socketAnswers, type AdbCall } from '../src/phones/adb.js';
 import { phoneTextSteps } from '../src/phones/text.js';
 
 describe('the phone adb boundary', () => {
@@ -22,6 +23,93 @@ describe('the phone adb boundary', () => {
     expect(await server()).toMatch(/^localfilesystem:\/tmp\/hornhoof-adb-[a-f0-9]+\/server$/);
     writeFileSync(join(dir, 'keys', 'host.sock'), '');
     expect(await server()).toBe(`localfilesystem:${join(dir, 'keys', 'host.sock')}`);
+  });
+
+  describe('the adb server of the machine a phone is plugged into', () => {
+    /* adb as the machine's server and the node's own answer: it writes which socket it was asked on and fails where told to. */
+    function machine() {
+      const dir = mkdtempSync(join(tmpdir(), 'phone-adb-server-'));
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      const keys = join(dir, 'keys'), host = join(keys, 'host.sock'), asked = join(dir, 'asked'), broken = join(dir, 'broken');
+      const adb = join(dir, 'adb');
+      writeFileSync(adb, `#!/bin/sh\nprintf '%s\\n' "$ADB_SERVER_SOCKET" >> '${asked}'\n[ -e '${broken}' ] && exit 2\nprintf %s "$ADB_SERVER_SOCKET"\n`, { mode: 0o755 });
+      const listening: Server[] = [];
+      onTestFinished(() => { for (const server of listening) server.close(); });
+      /* The machine's adb server: whatever listens on the socket the machine put into the node's folder. */
+      const up = () => new Promise<Server>(resolve => {
+        const server = createServer(socket => { socket.end(); });
+        listening.push(server);
+        server.listen(host, () => { resolve(server); });
+      });
+      const down = (server: Server) => new Promise<void>(resolve => { server.close(() => { resolve(); }); });
+      const sockets = () => (existsSyncOrEmpty(asked)).split('\n').filter(Boolean);
+      return { adb, keys, host, broken, up, down, sockets };
+    }
+    const existsSyncOrEmpty = (file: string): string => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
+    const ask = (run: ReturnType<typeof privateAdb>) => run({ args: ['devices'], signal: new AbortController().signal }).then(output => output.toString());
+    const instantly = { answers: socketAnswers, pause: async () => {} };
+
+    it('says it did not answer, and never asks the node\'s own server in its place, once the node had used it and its socket is gone or dead', async () => {
+      const m = machine();
+      const run = privateAdb(m.adb, m.keys, instantly);
+      const server = await m.up();
+      expect(await ask(run)).toBe(`localfilesystem:${m.host}`);
+      await m.down(server);
+      await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
+      /* A socket file nobody listens on is no server either. */
+      writeFileSync(m.host, '');
+      await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
+      expect(m.sockets()).toEqual([`localfilesystem:${m.host}`]);
+    });
+
+    it('takes the machine\'s server again as soon as its socket answers, with no restart of the node', async () => {
+      const m = machine();
+      const run = privateAdb(m.adb, m.keys, instantly);
+      const first = await m.up();
+      await ask(run);
+      await m.down(first);
+      await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
+      await m.up();
+      expect(await ask(run)).toBe(`localfilesystem:${m.host}`);
+    });
+
+    it('waits a moment, once, for a server that is restarting, and goes on with its call when it answers then', async () => {
+      const m = machine();
+      const pauses: number[] = [];
+      const run = privateAdb(m.adb, m.keys, { answers: socketAnswers, pause: async ms => { pauses.push(ms); await m.up(); } });
+      const server = await m.up();
+      await ask(run);
+      await m.down(server);
+      expect(await ask(run)).toBe(`localfilesystem:${m.host}`);
+      expect(pauses).toHaveLength(1);
+    });
+
+    it('does not take a failure of adb itself for a server that is gone, while its socket answers', async () => {
+      const m = machine();
+      const run = privateAdb(m.adb, m.keys, instantly);
+      await m.up();
+      writeFileSync(m.broken, '');
+      await expect(ask(run)).rejects.toThrow('phone_adb_failed');
+    });
+
+    it('keeps the node\'s own server for a node that never had the machine\'s, and a socket that never answered counts as down at once', async () => {
+      const m = machine();
+      mkdirSync(m.keys, { recursive: true });
+      const run = privateAdb(m.adb, m.keys, instantly);
+      expect(await ask(run)).toMatch(/^localfilesystem:\/tmp\/hornhoof-adb-[a-f0-9]+\/server$/);
+      writeFileSync(m.host, '');
+      await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
+    });
+
+    it('tells a socket that answers from one that does not', async () => {
+      const m = machine();
+      mkdirSync(m.keys, { recursive: true });
+      expect(await socketAnswers(m.host)).toBe(false);
+      const server = await m.up();
+      expect(await socketAnswers(m.host)).toBe(true);
+      await m.down(server);
+      expect(await socketAnswers(m.host)).toBe(false);
+    });
   });
 
   it('pairs with the Android screen code through stdin, never argv or a returned message', async () => {
