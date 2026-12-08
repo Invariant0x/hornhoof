@@ -1,10 +1,11 @@
+import type { PGlite } from '@electric-sql/pglite';
 import { eq, inArray } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { companies, machines, nodes, people } from '../src/db/schema.js';
+import { companies, machineAccess, machines, nodes, people } from '../src/db/schema.js';
 import { computerTold, sameComputers } from '../src/modules/network/server-machine.js';
 import { hostIdOf } from '../src/modules/network/join.js';
 import { VIA } from '../src/modules/network/via.js';
-import { as, setUpCompany, testApp } from './helpers.js';
+import { appOn, as, setUpCompany, testApp } from './helpers.js';
 
 /* #2162: one computer keeps a copy of the company's data in a server install of its own and runs the company's nodes in
    the core of the machine it joined as. The server that leads runs on another computer, so nothing of its own says the
@@ -17,10 +18,11 @@ const INSTALL_KEY = `server:${'5a'.repeat(16)}`;
 /* The server that leads runs on another computer, under an id of its own: its own server row is the one it hides. */
 const LEADER_ID = 'c3'.repeat(16);
 const keeperOf = (machine: string) => ({ remoteAddress: '127.0.0.1', headers: { [VIA]: machine, 'x-hornhoof-keeper': '1' } });
+const LEADER_ENV = { HORNHOOF_MACHINE_ID: LEADER_ID, TUNNEL_HOST: 'localhost' };
 
 async function oneCompany() {
   /* A keeper's request comes from the tunnel's address, as in every test of the network routes. */
-  const { app, db } = await testApp({ HORNHOOF_MACHINE_ID: LEADER_ID, TUNNEL_HOST: 'localhost' });
+  const { app, db } = await testApp(LEADER_ENV);
   const ceo = await setUpCompany(app);
   const [company] = await db.select().from(companies);
   const [owner] = await db.select().from(people);
@@ -119,6 +121,50 @@ describe('a server install and the machine joined from its computer (#2162)', ()
     expect(listed.map(m => m.id)).toEqual(expect.arrayContaining([c.install.id, c.joined.id]));
     expect(listed.map(m => m.id)).not.toContain(theirs!.id);
     expect(listed.find(m => m.id === c.install.id)).not.toHaveProperty('sameComputer');
+  });
+
+  /* #2162 review: the leader keeps what keepers said in memory only. One that starts anew, as after an update, or another
+     that comes to lead, shows the two as two until the install's keeper reports again, and then as one. */
+  it('pairs them again on a leader that started anew, once the keeper reports again', async () => {
+    const c = await twoRecords();
+    await c.report(c.install.id, { hostId: hostIdOf(TWIN_KEY) });
+    expect(await c.pairOf(c.install.id)).toBe(c.joined.id);
+    const { app } = await appOn((c.db as unknown as { $client: PGlite }).$client, LEADER_ENV);
+    const pairOn = async () => ((await app.inject({ url: '/api/machines', ...as(c.ceo) })).json().machines as { id: string; sameComputer?: string }[]).find(m => m.id === c.install.id)?.sameComputer ?? null;
+    expect(await pairOn()).toBeNull();
+    const res = await app.inject({ method: 'POST', url: '/api/network/report', payload: { hostId: hostIdOf(TWIN_KEY) }, ...keeperOf(c.install.id) });
+    expect(res.statusCode, res.body).toBe(204);
+    expect(await pairOn()).toBe(c.joined.id);
+  });
+
+  /* #2162 review: a computer disconnected and joined again takes back the record of its key (one per owner and key), and
+     the install pairs with it again with no new report. */
+  it('pairs the machine joined again from the computer once its record is back', async () => {
+    const c = await twoRecords();
+    await c.report(c.install.id, { hostId: hostIdOf(TWIN_KEY) });
+    await c.db.update(machines).set({ revokedAt: new Date() }).where(eq(machines.id, c.joined.id));
+    expect(await c.pairOf(c.install.id)).toBeNull();
+    await c.db.update(machines).set({ revokedAt: null }).where(eq(machines.id, c.joined.id));
+    expect(await c.pairOf(c.install.id)).toBe(c.joined.id);
+  });
+
+  /* #2162 review: reports and the list change none of what the two records are or are linked to. */
+  it("keeps the records' nodes and computer access as they are", async () => {
+    const c = await twoRecords();
+    await c.db.insert(nodes).values({ companyId: c.company.id, machineId: c.joined.id, status: 'ready', version: '0.46.4' });
+    await c.db.insert(machineAccess).values({ machineId: c.joined.id, companyId: c.company.id, scope: 'all_agents' });
+    const linked = async () => ({
+      machines: await c.db.select().from(machines).where(inArray(machines.id, [c.install.id, c.joined.id])).orderBy(machines.id),
+      nodes: await c.db.select().from(nodes).orderBy(nodes.id),
+      access: await c.db.select().from(machineAccess).orderBy(machineAccess.machineId),
+    });
+    const before = await linked();
+    await c.report(c.install.id, { hostId: hostIdOf(TWIN_KEY) });
+    expect(await c.pairOf(c.install.id)).toBe(c.joined.id);
+    await c.report(c.install.id, {});
+    expect(await linked()).toEqual({ ...before, machines: expect.any(Array) });
+    const keep = (rows: (typeof machines.$inferSelect)[]) => rows.map(r => [r.id, r.machineKey, r.role, r.networkId, r.personId, r.companyId, r.revokedAt, r.keepsBackups, r.lendsTests]);
+    expect(keep((await linked()).machines)).toEqual(keep(before.machines));
   });
 
   it('pairs only a server install with a joined machine of its owner, by the key of that machine', () => {
