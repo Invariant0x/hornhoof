@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, chownSync, closeSync, constants, fchownSync, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Dir, type Dirent, type Stats } from 'node:fs';
 import { isUtf8 } from 'node:buffer';
@@ -1129,12 +1129,24 @@ function writeOwned(path: string, content: Uint8Array, user: JobUser | null): vo
   }
 }
 
-export async function stopTestUser(user: JobUser, proc = '/proc'): Promise<void> {
+/* A look at /proc sees one moment, and a chain of forks outruns it (Security #2459): each look that still finds a program of
+   the user stops all of theirs at once as well. */
+export async function stopTestUser(user: JobUser, proc = '/proc', stopAll: (user: JobUser) => void = stopAllOf): Promise<void> {
+  stopAll(user);
   killUser(user.uid, proc);
   while (productUserAlive(user.uid, proc)) {
+    stopAll(user);
     killUser(user.uid, proc);
     await new Promise(resolve => setTimeout(resolve, 10));
   }
+}
+const STOP_ALL_MS = 5_000;
+/* kill(-1) made as the user reaches every program of theirs at once, and the kernel cancels a fork the signal meets. Only a root
+   node becomes the user, and only a user of the range it gives its users: never root, nor the uid the node runs as, whose kill(-1)
+   would stop the node itself. */
+export function stopAllOf(user: JobUser, own = process.getuid?.(), run: typeof spawnSync = spawnSync): void {
+  if (own !== 0 || user.uid < FIRST_UID) return;
+  run('/bin/sh', ['-c', 'kill -9 -1'], { uid: user.uid, gid: user.gid, stdio: 'ignore', timeout: STOP_ALL_MS });
 }
 const statusUser = (status: string): string | undefined => /^Uid:\s+(\d+)/m.exec(status)?.[1];
 const liveUserStatus = (status: string, uid: number): boolean => statusUser(status) === String(uid) && !deadZombie(status);
@@ -1170,8 +1182,8 @@ async function productBuilder(state: PreparationState, inputs: InputDigest[], de
   const quiesce = () => stopTestUser(user, state.options.proc);
   try {
     await builderInputs(inputs, state.repo, root, context);
-    /* The builder gets its folder first: what comes linked stays the node's and read-only. */
-    for (const path of [root, join(root, '.home'), join(root, '.tmp')]) prepareFolder(path, user);
+    /* The builder gets its folder first, once no program of its user runs (#2459): what comes linked stays the node's and read-only. */
+    await handToUser([root, join(root, '.home'), join(root, '.tmp')], user, state.options.proc);
     if (dependencies) await restoreCache(dependencies, root, context, { link: setup.link, owner: user });
     ensurePasswd(user, partsFolder(state.options.dir));
     const env = { ...state.base, ...setupEnv(setup, root, state.base.PATH), HOME: join(root, '.home'), TMPDIR: join(root, '.tmp'), CI: 'true' };
@@ -1366,7 +1378,7 @@ async function executeProduct(msg: TestRun, state: ProductState, hidden: string[
     restoreProductKept(msg, execution, state);
     /* The job user gets its checkout with what a suite kept, and before anything else is restored into it: a handover afterwards
        would reach through shared links into the files every part reads. */
-    prepareFolder(state.repo, state.user);
+    await handToUser([state.repo], state.user, state.options.proc);
     const dependencies = await productPhase(state, 'dependenciesMs', () => prepareDependencies(description, context)); state.receipt.dependencies = dependencies.receipt;
     await productPhase(state, 'servicesMs', () => prepareBrowsers(description, state.repo, state.options.prepareRepoBrowser ?? (folder => ensureRepoBrowser(state.options.dir, folder, state.user))));
     const prepared = await productPhase(state, 'environmentMs', () => prepareEnvironment(description, dependencies, context)); state.receipt.environments = prepared.receipts;
@@ -1390,7 +1402,7 @@ async function productState(msg: TestRun, options: Options, out: Output): Promis
 }
 async function productFolders(state: PreparationState): Promise<void> {
   await privateCacheRoot(join(state.options.dir, 'cache')); remove(state.root); prepareFolder(state.root, null); chmodSync(state.root, 0o755);
-  for (const path of ['home', 'tmp', 'reports']) prepareFolder(join(state.root, path), state.user);
+  await handToUser(['home', 'tmp', 'reports'].map(path => join(state.root, path)), state.user, state.options.proc);
   ensurePasswd(state.user, partsFolder(state.options.dir));
 }
 const productSecrets = (msg: Pick<TestRun, 'repo'>, hidden: string[]): string[] => [...hidden, ...(msg.repo?.token ? [msg.repo.token] : [])];
@@ -1486,7 +1498,7 @@ async function syncedHarness(msg: HarnessRequest, state: PreparationState, hidde
   const marker = syncedFile(dir, version, JSON.stringify(description.runtimeCapabilities)), known = await alreadySynced(marker, context.cacheRoot);
   if (known) return { version, keys: known };
   await checkoutCommit(msg.repo, msg.repositoryScope, msg.commitSha, state.repo, context);
-  prepareFolder(state.repo, state.user);
+  await handToUser([state.repo], state.user, state.options.proc);
   const dependencies = await prepareDependencies(description, context);
   await prepareBrowsers(description, state.repo, prepareRepoBrowser);
   const keys = new Set([dependencies.receipt.key]);
