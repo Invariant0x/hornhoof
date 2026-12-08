@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
@@ -361,6 +361,22 @@ describe('task messages reach their recipient', () => {
       expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Did the build pass?']);
       expect((await inboxView(c.db, c.agent.id, { status: 'all' })).letters.map(l => l.text)).toEqual(['Did the build pass?']);
       expect(await undeliveredBy(c, c.head.id)).toEqual([]);
+    });
+
+    /* What waits to be delivered is kept on disk and in the sender's events: a credential an agent put in its words is not. */
+    it('keeps no credential of a queued message in the file it waits in', async () => {
+      const controlDir = mkdtempSync(join(tmpdir(), 'hh-pending-msg-'));
+      onTestFinished(() => rmSync(controlDir, { recursive: true, force: true }));
+      const c = await messaging({ HORNHOOF_CONTROL_DIR: controlDir });
+      const head = await c.run(c.head.id);
+      await c.db.execute(sql.raw(`SET ${FENCED} = 'on'`));
+      await setLease(c.db, { until: '-infinity' });
+      const credential = 'sk-ant-fixture-only-0000';
+      expect((await send(head.client, c.agent.id, `Use ${credential} for the build.`)).isError).toBeFalsy();
+      await setLease(c.db, { until: 'infinity' });
+      const kept = readFileSync(join(controlDir, 'pending-messages.json'), 'utf8');
+      expect(kept).toContain('for the build.');
+      expect(kept).not.toContain(credential);
     });
 
     it('delivers a task message once after a lease loss and simulated server restart, and tells the sender if the recipient cannot take it later', async () => {
