@@ -462,6 +462,20 @@ describe("a program's own sign-in, in which the agents can put anything (#2473)"
     rmSync(join(home, 'credentials', 's16.json'));
     expect(ownSignIn(home, 'kimi_key')).not.toBeNull();
   });
+
+  /* #2473 review: the sign-in Hornhoof gave lies in the same home and is read before the program's own, at each turn's start. */
+  it('reads no file of the sign-in Hornhoof gave larger than a sign-in is', () => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-held-'));
+    onTestFinished(() => { rmSync(home, { recursive: true, force: true }); });
+    writeFileSync(join(home, 'claude-oauth-token'), 'x'.repeat(64 * 1024 + 1));
+    writeFileSync(join(home, 'auth.json'), 'x'.repeat(64 * 1024 + 1));
+    expect(heldCredential(home, 'claude_token')).toBeNull();
+    expect(heldCredential(home, 'codex_auth')).toBeNull();
+    expect(credentialSecrets(home)).toEqual([]);
+    writeFileSync(join(home, 'claude-oauth-token'), `${TOKEN}\n`);
+    expect(new TextDecoder().decode(heldCredential(home, 'claude_token')!)).toBe(TOKEN);
+    expect(credentialSecrets(home)).toEqual([TOKEN]);
+  });
 });
 
 describe("sign-in files in the agents' home", () => {

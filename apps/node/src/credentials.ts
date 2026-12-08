@@ -116,6 +116,10 @@ function readUpTo(fd: number, max: number): string | null {
 
 /* The agents own the plan's home, so the node reads nothing there through a link. */
 const read = readPrivate;
+/* The sign-in Hornhoof gave lies there too, where the plan's agent may put any file in its place, and the node reads it at
+   the start of each turn: it is read only up to the size of a sign-in, a key of one word or a Codex auth.json of a few KiB,
+   so that what an agent puts there stops no turn and fills no memory of the node (#2473). */
+const readSignIn = (path: string): string | null => readSmall(path, OWN_BYTES);
 
 /* Keeps a plan's sign-in where its program reads it, readable by the agents' user alone. A Codex sign-in waits while
    another machine holds the plan's lease; false then. Throws on a value that is not a sign-in of that kind. */
@@ -143,14 +147,14 @@ export function dropCredential(home: string, kind: CredKind, user: JobUser | nul
 
 /* The sign-in this node holds, to seal for the plan's other nodes. */
 export function heldCredential(home: string, kind: CredKind): Uint8Array | null {
-  const text = read(join(home, CRED_FILES[kind]));
+  const text = readSignIn(join(home, CRED_FILES[kind]));
   if (text === null) return null;
   return new TextEncoder().encode(kind === 'codex_auth' ? text : text.trim());
 }
 
 /* The keys and tokens given to this node, which no screen or log shows. Codex's tokens are its adapter's to name. */
 export function credentialSecrets(home: string): string[] {
-  return (['claude_token', 'kimi_key', 'glm_key'] as const).map(k => read(join(home, CRED_FILES[k]))?.trim() ?? '').filter(Boolean);
+  return (['claude_token', 'kimi_key', 'glm_key'] as const).map(k => readSignIn(join(home, CRED_FILES[k]))?.trim() ?? '').filter(Boolean);
 }
 
 /* Kimi Code with a Kimi Code membership key: a provider of type kimi at the coding endpoint with the key, and the
