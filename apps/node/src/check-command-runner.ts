@@ -6,7 +6,9 @@ import type { ServerResponse } from 'node:http';
 import type { Readable } from 'node:stream';
 import { z } from 'zod';
 import type { JobUser } from './isolation.js';
-import { checkQueueOffline, currentCheckLease, reuseCheckLease, suspendCheckSlots, withCheckSlot } from './check-queue.js';
+import { SlotFreed } from './check-client.js';
+import { holdSlot } from './check-holders.js';
+import { checkQueueOffline, currentCheckLease, freeCheckLease, pauseCheckSlots, reuseCheckLease, withCheckSlot } from './check-queue.js';
 import { assertCheckGroup, checkGroupMembers, checkGroupProcess, cleanCheckGroup, signalCheckGroup, type CheckGroup } from './check-group.js';
 import { lightCheck } from './check-weight.js';
 import { trackCheckProcess } from './check-processes.js';
@@ -87,6 +89,22 @@ async function assertCommandPolicy(key: string, input: Command, signal: AbortSig
 const weightOf = (verdict: AgentCommandVerdict): 'light' | 'heavy' => (verdict.allow && (verdict.kind === 'test_files' || verdict.kind === 'lightweight_screenshot') ? 'light' : 'heavy');
 
 const STOP = 'The machine check slot ended.';
+/* Why the slot of a command ended, in its words: the reason the node freed it for, as its processes are gone or rest (#2450). */
+const stopWords = (reason: unknown): string => (reason instanceof SlotFreed ? reason.message : STOP);
+
+/* Watches the slot a command took for itself, freed once the processes of its group are gone or rest (#2450); after that,
+   the stop of a group that will not end holds new checks back no more. A command in another's slot watches none. */
+function watchSlot(own: boolean, group: CheckGroup): { forget(): void; block(reason: string | null): void } {
+  const lease = own ? currentCheckLease() : undefined;
+  if (!lease) return { forget: () => {}, block: reason => pauseCheckSlots(group.pid, reason) };
+  let freed = false;
+  const forget = holdSlot(lease, group, why => {
+    freed = true;
+    freeCheckLease(lease, why);
+    pauseCheckSlots(group.pid, null);
+  });
+  return { forget, block: reason => { if (!freed || reason === null) pauseCheckSlots(group.pid, reason); } };
+}
 
 /* The waiting groups that hold a slot now, by their leader's PID, with the lease and the agent whose it is (#2063). A check
    started from inside one of them, as a script's own tsc that lost HH_CHECK_SLOT on the way, runs in that slot: in line it
@@ -122,16 +140,17 @@ async function slotPieces(lease: string | undefined, input: Command, signal: Abo
 }
 
 /* The caller owns execution; the node owns cleanup. Closing a request is not evidence that its detached group ended. */
-const held = (res: ServerResponse, group: CheckGroup, uid: number, key: string, input: Command) => async (signal: AbortSignal): Promise<boolean> => {
+const held = (res: ServerResponse, group: CheckGroup, uid: number, key: string, input: Command, own: boolean) => async (signal: AbortSignal): Promise<boolean> => {
   const lease = currentCheckLease();
   if (lease) holding.set(group.pid, { lease, key });
+  const watched = watchSlot(own, group);
   let stop: (() => void) | undefined;
   let pieces: Awaited<ReturnType<typeof slotPieces>> | undefined;
   try {
     pieces = await slotPieces(lease, input, signal);
     const { env } = pieces;
     await new Promise<void>(resolve => {
-      stop = () => { send(res, { type: 'stop', message: STOP }); resolve(); };
+      stop = () => { send(res, { type: 'stop', message: stopWords(signal.reason) }); resolve(); };
       res.once('close', resolve);
       signal.addEventListener('abort', stop, { once: true });
       if (res.destroyed || signal.aborted) resolve();
@@ -140,17 +159,19 @@ const held = (res: ServerResponse, group: CheckGroup, uid: number, key: string, 
   } finally {
     if (holding.get(group.pid)?.lease === lease) holding.delete(group.pid);
     if (stop) signal.removeEventListener('abort', stop);
-    await cleanCheckGroup(group, uid, { list: checkGroupMembers, kill: (_pid, value) => signalCheckGroup(group, uid, user?.gid ?? process.getgid!(), value), block: reason => suspendCheckSlots(group.pid, reason) });
-    /* After the group: what the check ran has let go of its piece. A piece that will not drop goes at the next sweep. */
-    await pieces?.drop().catch(() => {});
+    try {
+      await cleanCheckGroup(group, uid, { list: checkGroupMembers, kill: (_pid, value) => signalCheckGroup(group, uid, user?.gid ?? process.getgid!(), value), block: watched.block });
+      /* After the group: what the check ran has let go of its piece. A piece that will not drop goes at the next sweep. */
+      await pieces?.drop().catch(() => {});
+    } finally { watched.forget(); }
   }
   return true;
 };
 
 /* jobId: the step of the tools Hornhoof opened for a command with no turn running, whose slot it is. */
 async function admitCommand(key: string, input: Command, weight: 'light' | 'heavy', signal: AbortSignal, res: ServerResponse, jobId: string | undefined, callerPid: number | undefined): Promise<boolean> {
-  const run = input.wait ? held(res, input.group!, user?.uid ?? process.getuid!(), key, input) : (slotSignal: AbortSignal) => runCommand(key, input, slotSignal, res);
   const lease = input.lease ?? await enclosingLease(key, callerPid);
+  const run = input.wait ? held(res, input.group!, user?.uid ?? process.getuid!(), key, input, !lease) : (slotSignal: AbortSignal) => runCommand(key, input, slotSignal, res, !lease);
   if (lease) return reuseCheckLease(lease, key, signal, run);
   return withCheckSlot(run, { agentId: key, ...(jobId ? { jobId } : {}), label: basename(input.command[0]).slice(0, 100), light: lightCheck(input.command), weight, signal, onPosition: position => { send(res, { type: 'queued', position }); } });
 }
@@ -200,24 +221,39 @@ function killCommandGroup(pid: number | undefined, signal: NodeJS.Signals): void
   try { if (pid) process.kill(-pid, signal); } catch { /* Already gone. */ }
 }
 
-async function runCommand(key: string, input: Command, signal: AbortSignal, res: ServerResponse): Promise<boolean> {
+async function runCommand(key: string, input: Command, signal: AbortSignal, res: ServerResponse, own: boolean): Promise<boolean> {
   signal.throwIfAborted();
   const pieces = await slotPieces(currentCheckLease(), input, signal);
-  try { return await runWith(key, { ...input, env: { ...input.env, ...pieces.env } }, signal, res); }
+  try { return await runWith(key, { ...input, env: { ...input.env, ...pieces.env } }, signal, res, own); }
   finally { await pieces.drop().catch(() => {}); }
 }
 
-async function runWith(key: string, input: Command, signal: AbortSignal, res: ServerResponse): Promise<boolean> {
+/* Watches the slot a command took for itself by the group it runs in, once the node knows that group's birth (#2450). */
+function watchChild(own: boolean, pid: number | undefined): () => void {
+  let forget = () => {}, done = false;
+  const lease = own ? currentCheckLease() : undefined;
+  if (lease && pid) {
+    void checkGroupProcess(pid).then(found => {
+      if (found && !done) forget = holdSlot(lease, { pid, started: found.started }, why => freeCheckLease(lease, why));
+    }, () => {});
+  }
+  return () => { done = true; forget(); };
+}
+
+async function runWith(key: string, input: Command, signal: AbortSignal, res: ServerResponse, own: boolean): Promise<boolean> {
   /* The shell changes directory after dropping privileges. The node never opens an agent's cwd as root. */
   const child = spawn('/bin/bash', ['-c', 'cd -- "$1" || exit; shift; exec "$@"', 'hh-check', input.cwd, ...input.command], {
     uid: user?.uid, gid: user?.gid, env: { ...input.env, ...(currentCheckLease() ? { HH_CHECK_SLOT: currentCheckLease() } : {}) }, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   output(child.stdout, 'stdout', res); output(child.stderr, 'stderr', res);
-  const forget = trackCheckProcess(key, child.pid);
+  const forget = trackCheckProcess(key, child.pid), unwatch = watchChild(own, child.pid);
   try { return await new Promise<boolean>((resolve, reject) => {
     let killing: NodeJS.Timeout | undefined;
     const kill = (value: NodeJS.Signals) => killCommandGroup(child.pid, value);
-    const abort = () => { kill('SIGTERM'); killing ??= setTimeout(() => kill('SIGKILL'), 5000); };
+    const abort = () => {
+      if (signal.reason instanceof SlotFreed) send(res, { type: 'stderr', data: Buffer.from(`${signal.reason.message}\n`).toString('base64') });
+      kill('SIGTERM'); killing ??= setTimeout(() => kill('SIGKILL'), 5000);
+    };
     signal.addEventListener('abort', abort, { once: true });
     child.once('error', reject);
     /* End descendants before waiting for the pipes they inherited to close. */
@@ -230,5 +266,5 @@ async function runWith(key: string, input: Command, signal: AbortSignal, res: Se
       send(res, { type: 'exit', code, signal: exitSignal }); resolve(code === 0);
     });
     if (signal.aborted) abort();
-  }); } finally { forget(); }
+  }); } finally { forget(); unwatch(); }
 }

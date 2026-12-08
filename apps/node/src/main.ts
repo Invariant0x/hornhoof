@@ -14,6 +14,7 @@ import { connect } from './connection.js';
 import type { ProgramNodeMessage, ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isolation.js';
 import { nodeWorkError, programStartCheck } from './agy-files.js';
+import { lookAtHolders } from './check-holders.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
 import { NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
@@ -833,6 +834,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     /* Calls that wait for memory look again as the node looks at its machine. */
     calls.look();
     void recheckWork();
+    /* The slots whose processes are gone, or rest, go to the next checks (#2450). */
+    void lookAtHolders().then(freed => { for (const slot of freed) log(`A machine check slot was freed: ${slot.why}`); }, () => {});
     void lookLive().then(() => send?.({ type: 'load', ...said, ...liveNow(), checkLeases: checkLeases() }));
   }, loadMs);
   reporting.unref();

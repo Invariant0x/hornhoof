@@ -1,6 +1,6 @@
 import type { CheckQueueRequest } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { CheckClient } from '../src/check-client.js';
+import { CheckClient, SlotFreed, type CheckLease } from '../src/check-client.js';
 
 describe('node machine check leases', () => {
   it('reports positions, waits for a grant, then retains the lease until release', async () => {
@@ -220,6 +220,72 @@ it('retains the active lease, refuses queued and new checks, then recovers after
   client.receive({ type: 'check.state', id: requests.at(-1)!.id, state: 'running', position: 0 });
   (await next).release(); lease.release();
   expect(changed).toHaveBeenCalledTimes(2);
+});
+
+it('keeps checks in line and new ones waiting, none refused, while a check group is still being stopped, and starts them once it is gone (#2450)', async () => {
+  const requests: CheckQueueRequest[] = [];
+  const client = new CheckClient(frame => { requests.push(frame); return true; });
+  client.online(true);
+  const running = client.acquire();
+  client.receive({ type: 'check.state', id: requests[0]!.id, state: 'running', position: 0 });
+  const lease = await running;
+  let inLine: CheckLease | null = null, fresh: CheckLease | null = null, refusedWith: unknown = null;
+  void client.acquire({ label: 'in line' }).then(got => { inLine = got; }, (err: unknown) => { refusedWith = err; });
+  const lined = requests[1]!.id;
+  client.receive({ type: 'check.state', id: lined, state: 'queued', position: 1 });
+  client.hold([{ reason: 'Check group 4242 has not stopped. New checks wait until its processes are gone.', holds: 'all', wait: true }]);
+  void client.acquire({ label: 'new' }).then(got => { fresh = got; }, (err: unknown) => { refusedWith = err; });
+  await Promise.resolve();
+  expect(requests.map(frame => frame.type), 'the new check waits before it joins the line').toEqual(['check.acquire', 'check.acquire']);
+  expect(client.refused(), 'a hold that waits refuses nothing').toBeNull();
+  /* The slot comes to the check in line while the group is still being stopped: it keeps the slot and waits to start. */
+  lease.release();
+  client.receive({ type: 'check.state', id: lined, state: 'running', position: 0 });
+  await Promise.resolve();
+  expect(inLine).toBeNull();
+  expect(client.leaseIds()).toContain(lined);
+  client.hold([]);
+  await vi.waitFor(() => { expect(inLine).not.toBeNull(); });
+  expect(requests.at(-1)).toMatchObject({ type: 'check.acquire', label: 'new' });
+  client.receive({ type: 'check.state', id: requests.at(-1)!.id, state: 'running', position: 0 });
+  await vi.waitFor(() => { expect(fresh).not.toBeNull(); });
+  expect(refusedWith).toBeNull();
+});
+
+it('gives up a check waiting for a check group to stop once it is called off, and frees a slot it was granted meanwhile (#2450)', async () => {
+  const requests: CheckQueueRequest[] = [];
+  const client = new CheckClient(frame => { requests.push(frame); return true; });
+  client.online(true);
+  const lined = new AbortController(), fresh = new AbortController();
+  const inLine = client.acquire({ label: 'in line', signal: lined.signal });
+  client.hold([{ reason: 'Check group 4242 has not stopped.', holds: 'all', wait: true }]);
+  const waiting = client.acquire({ label: 'new', signal: fresh.signal });
+  client.receive({ type: 'check.state', id: requests[0]!.id, state: 'running', position: 0 });
+  const gaveUp = expect(inLine).rejects.toThrow('enough');
+  lined.abort(new Error('enough'));
+  await gaveUp;
+  expect(requests.map(frame => frame.type)).toEqual(['check.acquire', 'check.release']);
+  const stopped = expect(waiting).rejects.toThrow('no more');
+  fresh.abort(new Error('no more'));
+  await stopped;
+  expect(client.leaseIds()).toEqual([]);
+});
+
+/* A slot given back at once while what ran under it still cleans up: its processes are gone, or rest (#2450). */
+it('frees a held slot now with why, and finds nothing to give back when what ran under it ends', async () => {
+  const requests: CheckQueueRequest[] = [];
+  const client = new CheckClient(frame => { requests.push(frame); return true; });
+  client.online(true);
+  const running = client.acquire();
+  client.receive({ type: 'check.state', id: requests[0]!.id, state: 'running', position: 0 });
+  const lease = await running;
+  client.free(lease.id, 'The processes that held this machine check slot are gone.');
+  expect(lease.signal.aborted).toBe(true);
+  expect(lease.signal.reason).toBeInstanceOf(SlotFreed);
+  expect((lease.signal.reason as Error).message).toBe('The processes that held this machine check slot are gone.');
+  expect(client.leaseIds()).toEqual([]);
+  lease.release();
+  expect(requests.map(frame => frame.type)).toEqual(['check.acquire', 'check.release']);
 });
 
 it('lists a pending grant and keeps an aborted running lease listed through cleanup', async () => {
