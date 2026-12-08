@@ -3,6 +3,7 @@
    names. A loop without its sheet, or on a building still shown by its placeholder, draws nothing: the engine keeps
    no home-made cranes, dust, smoke or workers. Contains zero theme-specific words. */
 
+import type { Texture } from 'pixi.js';
 import {
   masterTileW,
   resolveBuildingArt,
@@ -78,6 +79,17 @@ function artLoopAnchors(
   return { points, passport: p };
 }
 
+/* The frame of a loop's sheet at this moment, with the sheet's passport; null where the pack has no such sheet yet. */
+function loopFrame(art: LoopArtContext, kind: string, timeSec: number, phaseOffset: number): { tex: Texture; sheet: SheetPassport } | null {
+  const path = `loops/${kind}.png`;
+  const entry = art.library.index?.files[path];
+  const sheet = entry?.passport as SheetPassport | undefined;
+  if (!entry || !sheet || !('frames' in sheet)) return null;
+  const frameIdx = Math.floor((timeSec + phaseOffset) * sheet.fps) % sheet.frames;
+  const tex = art.library.frame(path, { x: frameIdx * sheet.frameW, y: 0, w: sheet.frameW, h: sheet.frameH });
+  return tex ? { tex, sheet } : null;
+}
+
 function drawLoopSheet(
   art: LoopArtContext,
   kind: string,
@@ -87,15 +99,10 @@ function drawLoopSheet(
   intensity: number,
   scale: number,
 ): boolean {
-  const path = `loops/${kind}.png`;
-  const entry = art.library.index?.files[path];
-  const sheet = entry?.passport as SheetPassport | undefined;
-  if (!entry || !sheet || !('frames' in sheet)) return false;
-  const frameIdx = Math.floor((timeSec + phaseOffset) * sheet.fps) % sheet.frames;
-  const tex = art.library.frame(path, { x: frameIdx * sheet.frameW, y: 0, w: sheet.frameW, h: sheet.frameH });
-  if (!tex) return false;
-  const at = anchors[sheet.attach ?? 'top'];
-  if (!at) return false;
+  const frame = loopFrame(art, kind, timeSec, phaseOffset);
+  const at = frame && anchors[frame.sheet.attach ?? 'top'];
+  if (!frame || !at) return false;
+  const { tex, sheet } = frame;
   const sprite = art.pool.sprite(tex);
   sprite.anchor.set(sheet.anchor.x / sheet.frameW, sheet.anchor.y / sheet.frameH);
   sprite.scale.set(scale);
