@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type SkillFile } from '@hornhoof/protocol';
+import { UNKNOWN_WINDOW, type SkillFile } from '@hornhoof/protocol';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { idOnly, only } from '../src/db/selections.js';
 import { renderInstructions } from '../src/modules/agents/instructions.js';
 import { FIRST_TURN, FIRST_TURN_STAFFED, FIRST_TURN_TEMPLATE, ORCHESTRATOR_INSTRUCTIONS } from '../src/modules/conversation/prompt.js';
 import { enqueueTurn, pump, pumpWaiting } from '../src/modules/conversation/queue.js';
+import { LIMIT_PROBE_MS } from '../src/modules/conversation/limits.js';
 import { NOTHING_UNREAD } from '../src/modules/conversation/constants.js';
 import { holdTurns } from '../src/modules/updates/drain.js';
 import { textHash } from '../src/modules/templates/load.js';
@@ -627,6 +628,22 @@ describe('the orchestrator\'s conversation', () => {
     /* A Claude model of the same plan is not held. */
     await onModel('claude-sonnet-5-5');
     expect((await state(app, ceo)).limitUntil).toBeNull();
+  });
+
+  /* #2149: Codex's own words for a refusal name no window, so the one it fills is of unknown length, not five hours, and
+     with no time to start over the plan waits for a probe of Hornhoof's own, which is no reset of the provider. */
+  it('fills a window of unknown length for a Codex refusal that names none, and waits for a probe apart from a reset (#2149)', async () => {
+    const { app, ceo, mac } = await onMac('0.5.0', 'codex');
+    await until(async () => (await state(app, ceo)).ready);
+    await say(app, ceo, 'First');
+    const first = await nextRun(mac);
+    const now = stillClock();
+    const words = "You've hit your usage limit. Try again later.";
+    mac.send({ type: 'job.done', jobId: first.jobId, ok: false, sessionId: null, result: '', tail: words, error: 'agent_failed', failure: { kind: 'usage_limit', text: words, retryable: false } });
+    const probe = new Date(now + LIMIT_PROBE_MS).toISOString();
+    await until(async () => (await state(app, ceo)).limitUntil === probe);
+    const [sub] = await app.ctx.db.select(only(subscriptions, 'limits')).from(subscriptions).where(eq(subscriptions.provider, 'codex'));
+    expect(sub!.limits).toEqual({ status: 'rejected', windows: [{ name: UNKNOWN_WINDOW, utilization: 1, resetsAt: null }], probeAt: probe });
   });
 
   it.each(['claude', 'codex', 'kimi', 'antigravity'])('does not hold %s turns on a stale rejection, even with a future reset', async provider => {

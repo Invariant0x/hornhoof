@@ -551,8 +551,8 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       let refused: string | null = null;
       if (finished.length && (msg.failure?.kind === 'usage_limit' || (!msg.failure && msg.error === 'agent_failed' && id.kind === 'node'))) {
         /* The turn ran on its agent's model, whose group of the plan's limits the refusal fills. */
-        const [sub] = await db.select({ id: subscriptions.id, limits: subscriptions.limits, model: agents.model }).from(jobs).innerJoin(subscriptions, eq(subscriptions.id, jobs.subscriptionId)).leftJoin(agents, eq(agents.id, jobs.agentId)).where(eq(jobs.id, msg.jobId));
-        const held = sub && refusedLimits(`${msg.result}\n${msg.tail}`, sub.limits ?? null, now.getTime(), msg.failure?.kind === 'usage_limit', sub.model);
+        const [sub] = await db.select({ id: subscriptions.id, limits: subscriptions.limits, provider: subscriptions.provider, model: agents.model }).from(jobs).innerJoin(subscriptions, eq(subscriptions.id, jobs.subscriptionId)).leftJoin(agents, eq(agents.id, jobs.agentId)).where(eq(jobs.id, msg.jobId));
+        const held = sub && refusedLimits(`${msg.result}\n${msg.tail}`, sub.limits ?? null, now.getTime(), msg.failure?.kind === 'usage_limit', sub.model, { said: msg.failure, provider: sub.provider });
         if (held) {
           await db.update(subscriptions).set({ limits: held, limitsUpdatedAt: now }).where(eq(subscriptions.id, sub.id));
           for (const { companyId } of finished) ctx.bus.publish(companyId, { type: 'org' });

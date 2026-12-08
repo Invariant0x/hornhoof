@@ -54,8 +54,16 @@ export type JobError = (typeof JOB_ERRORS)[number];
    the provider will not do this work, the context or output is too big, the program itself is gone, or anything else. */
 export const FAILURE_KINDS = ['overloaded', 'model_access_denied', 'rate_limited', 'usage_limit', 'auth', 'setup', 'tools', 'network', 'cut', 'refused', 'too_big', 'crash', 'unknown'] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
-/* A failed turn's kind, the program's own words for it, cut to size, and whether the program called it worth trying again. */
-export const Failure = z.object({ kind: z.enum(FAILURE_KINDS), text: z.string().max(2000), retryable: z.boolean() });
+/* A failed turn's kind, the program's own words for it, cut to size, and whether the program called it worth trying again.
+   A usage limit may come with the window it is about and when the provider says it starts over, as the node read them
+   from the provider's own answer; a node from before says neither (#2149). */
+export const Failure = z.object({
+  kind: z.enum(FAILURE_KINDS),
+  text: z.string().max(2000),
+  retryable: z.boolean(),
+  window: z.string().min(1).max(40).optional(),
+  resetsAt: z.string().max(40).optional(),
+});
 export type Failure = z.infer<typeof Failure>;
 
 /* What a turn's program does now, from its own hooks and log, never from its screen: it thinks, runs a tool, asks a person
@@ -123,6 +131,7 @@ const LimitGroup = z.object({
   status: LimitStatus,
   windows: z.array(LimitWindow).max(8),
   complete: z.boolean().optional(),
+  probeAt: z.string().max(40).optional(),
 });
 export type LimitGroup = z.infer<typeof LimitGroup>;
 
@@ -135,8 +144,14 @@ const Limits = z.object({
   windows: z.array(LimitWindow).max(8),
   complete: z.boolean().optional(),
   groups: z.array(LimitGroup).max(8).optional(),
+  /* When Hornhoof tries a plan, or a group, again that refused a turn for its limit and said no time it starts over: a
+     probe of its own, no reset of the provider's (#2149). */
+  probeAt: z.string().max(40).optional(),
 });
 export type Limits = z.infer<typeof Limits>;
+
+/* The window a provider refused a turn for without saying which: its length is not known, so it is no five hours. */
+export const UNKNOWN_WINDOW = 'unknown';
 
 /* Nodes read plan limits every five minutes. Three missed readings make a snapshot stale. */
 const LIMITS_STALE_MS = 15 * 60_000;
@@ -182,7 +197,7 @@ export function modelGroup<G extends Pick<LimitGroup, 'name' | 'about'>>(groups:
 export function limitsForModel(limits: Limits | null, model: string | null | undefined): Limits | null {
   const group = limits ? modelGroup(limits.groups, model) : null;
   if (!group) return limits;
-  return { status: group.status, windows: group.windows, ...(group.complete !== undefined ? { complete: group.complete } : {}) };
+  return { status: group.status, windows: group.windows, ...(group.complete !== undefined ? { complete: group.complete } : {}), ...(group.probeAt ? { probeAt: group.probeAt } : {}) };
 }
 
 /* Each plan provider's own model family, matched against the group names and descriptions reported for the plan. */
