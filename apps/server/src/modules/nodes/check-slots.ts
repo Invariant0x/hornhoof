@@ -1,8 +1,9 @@
-import type { CheckLeaseSnapshot, CheckQueueRequest, NodeMessage } from '@hornhoof/protocol';
-import { and, desc, eq, isNull, like, or, type SQL } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import type { CheckLeaseSnapshot, CheckQueueRequest, CheckSwept, NodeMessage } from '@hornhoof/protocol';
+import { and, desc, eq, isNotNull, isNull, like, or, type SQL } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { jobs, nodes, machines, testParts, type RestartCause } from '../../db/schema.js';
-import { identityOfKey, keyOf, ownBuiltin, ownMachine, type NodeIdentity, type NodeTransport } from '../nodes/hub.js';
+import { identityOfKey, keyOf, nodeIdentity, ownBuiltin, ownMachine, type NodeIdentity, type NodeTransport } from '../nodes/hub.js';
 import { z } from 'zod';
 import { hashToken } from '../../crypto/tokens.js';
 import { CheckCoordinator, checkPartId, type CheckSnapshot } from './check-slots-queue.js';
@@ -105,7 +106,56 @@ export function partsOfNode(ctx: Ctx, id: NodeIdentity): SQL {
   return and(eq(testParts.builtin, true), machine)!;
 }
 
+/* The asks of Operations that wait for a node's sweep, by their request (#2450). */
+const sweeps = new Map<string, { node: string; done(answer: CheckSwept): void }>();
+/* How long Operations wait for a node to sweep: two looks a moment apart, and the way there and back. */
+export const SWEEP_WAIT_MS = 10_000;
+
+/* What a node frees of its machine check slots whose processes are gone, asked now, and what this server held for it that
+   the node holds no more, freed then too; null when the node did not answer in time, as one of a release before does not:
+   then nothing was freed here (#2450). */
+export async function sweepNodeChecks(ctx: Ctx, id: NodeIdentity, waitMs = SWEEP_WAIT_MS): Promise<(CheckSwept & { dropped: number }) | null> {
+  const request = randomUUID(), node = keyOf(id), asked = Date.now();
+  const answer = await new Promise<CheckSwept | null>(resolve => {
+    const timer = setTimeout(() => { sweeps.delete(request); resolve(null); }, waitMs);
+    sweeps.set(request, { node, done: got => { clearTimeout(timer); sweeps.delete(request); resolve(got); } });
+    if (!ctx.hub.send(id, { type: 'check.sweep', request })) { clearTimeout(timer); sweeps.delete(request); resolve(null); }
+  });
+  if (!answer) return null;
+  return { ...answer, dropped: queueFor(ctx).dropUnheld(node, new Set(answer.ids), asked) };
+}
+
+const listed = (labels: string[]): string => labels.join(', ');
+
+/* What Operations hear of one node's sweep. */
+function sweptLine(swept: (CheckSwept & { dropped: number }) | null): string {
+  if (!swept) return `A node there did not answer within ${SWEEP_WAIT_MS / 1000} s, as one of a release before cannot: nothing was freed for it.`;
+  const lines = [swept.freed.length ? `Freed, as their processes are gone: ${listed(swept.freed)}.` : 'No check slot there is held by processes that are gone.'];
+  if (swept.alive.length) lines.push(`Kept, as their processes live: ${listed(swept.alive)}. One that rests is freed by its node after ten minutes of rest.`);
+  if (swept.own.length) lines.push(`Kept, as the node's own work: ${listed(swept.own)}.`);
+  if (swept.dropped) lines.push(`This server also let go of ${swept.dropped} it held for that node, which the node holds no more.`);
+  return lines.join(' ');
+}
+
+/* Operations free the check slots on one of their company's machines whose processes are gone (#2450): each node of the
+   company there is asked, and what it frees and keeps is said. A machine with no node of the company, as one of another
+   company, is refused before any node hears of it. */
+export async function freeMachineChecks(ctx: Ctx, companyId: string, machineId: string): Promise<{ ok: boolean; text: string }> {
+  const found = await ctx.db.select({ id: nodes.id }).from(nodes).where(and(eq(nodes.companyId, companyId), eq(nodes.machineId, machineId), isNotNull(nodes.keyHash)));
+  if (!found.length) return { ok: false, text: 'No node of this company runs on that machine, so no check slot of it can be freed. Take the id from machines.' };
+  const lines: string[] = [];
+  for (const node of found) lines.push(sweptLine(await sweepNodeChecks(ctx, nodeIdentity(node.id))));
+  return { ok: true, text: lines.join('\n') };
+}
+
+/* A node's answer to a sweep goes to the ask that waits for it, and only from the node it was sent to. */
+function sweptBy(id: NodeIdentity, frame: CheckSwept): void {
+  const waiting = sweeps.get(frame.request);
+  if (waiting?.node === keyOf(id)) waiting.done(frame);
+}
+
 export async function routeCheckMessage(ctx: Ctx, id: NodeIdentity, frame: NodeMessage, scope: SQL): Promise<void> {
+  if (frame.type === 'check.swept') return sweptBy(id, frame);
   if (frame.type === 'check.acquire' || frame.type === 'check.release') return receiveCheckRequest(ctx, id, frame, scope);
   if (frame.type === 'tests.waiting') return recordPartQueueWait(ctx, id, frame);
   if (frame.type === 'tests.started') return updateCheckPart(ctx, id, frame.partId, { tail: '' }, true);

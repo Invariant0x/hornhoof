@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueReply } from '@hornhoof/protocol';
+import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueReply, type CheckSwept } from '@hornhoof/protocol';
+import { sweepHolders } from './check-holders.js';
 
 /* Why a slot was freed while what ran under it may still be cleaning up: its processes are gone, or rest (#2450). The words
    are for the command that held it. */
@@ -75,6 +76,14 @@ export class CheckClient {
   /* What goes on once the holds change: checks that waited for a hold that waits. */
   private readonly lifted = new Set<() => void>();
 
+  private holdsBack(options: SlotOptions): boolean { return this.holds.some(hold => holdsBack(hold, options)); }
+  /* What a check held back goes through before it joins the line: a look at the disk that may lift a refusal, then the wait
+     for a hold that waits (#2450). */
+  private async beforeLine(options: SlotOptions): Promise<void> {
+    if (this.refusalOf(options)) await this.lookAgain(options.signal);
+    await this.untilLifted(options);
+  }
+
   /* Waits while a hold that waits holds the check back, as long as the check is not called off. */
   private async untilLifted(options: SlotOptions): Promise<void> {
     while (this.waits(options)) {
@@ -90,6 +99,8 @@ export class CheckClient {
   /* Releases that did not reach the server, retried when the socket reopens. */
   private readonly letGo = new Set<string>();
   private away: NodeJS.Timeout | undefined;
+  /* How the node answers a sweep Operations asked for (#2450); with none, the ask finds no answer. */
+  answer: ((frame: CheckSwept) => boolean) | undefined;
   constructor(private readonly send: (frame: CheckQueueRequest) => boolean, private readonly graceMs = CHECK_LEASE_MS) {}
 
   online(value: boolean): void {
@@ -151,9 +162,7 @@ export class CheckClient {
 
   async acquire(options: SlotOptions = {}): Promise<CheckLease> {
     options.signal?.throwIfAborted();
-    if (this.refusalOf(options)) await this.lookAgain(options.signal);
-    options.signal?.throwIfAborted();
-    if (this.waits(options)) await this.untilLifted(options);
+    if (this.holdsBack(options)) await this.beforeLine(options);
     options.signal?.throwIfAborted();
     const refusal = this.refusalOf(options);
     if (refusal) throw new Error(refusal);
@@ -216,6 +225,19 @@ export class CheckClient {
   private position(id: string, entry: Pending, position: number): void {
     try { entry.options.onPosition?.(position); }
     catch (error) { this.release(id); entry.reject(error); }
+  }
+
+  /* Operations ask for the slots whose processes are gone (#2450): those go now, and the answer names by label what went,
+     what a command whose processes live keeps, and the node's own work, which no command's processes hold, with every lease
+     and place still held, so the server frees what the node holds no more. */
+  async sweep(request: string, sweep: () => Promise<{ freed: string[]; alive: string[] }> = sweepHolders): Promise<void> {
+    const labelOf = (id: string) => this.entries.get(id)?.options.label ?? 'Heavy check';
+    const before = new Map([...this.entries.keys()].map(id => [id, labelOf(id)]));
+    const { freed, alive } = await sweep();
+    const watched = new Set([...freed, ...alive]);
+    const own = [...this.entries].filter(([id, entry]) => entry.begun && !watched.has(id)).map(([id]) => labelOf(id));
+    try { this.answer?.({ type: 'check.swept', request, freed: freed.map(id => before.get(id) ?? 'Heavy check'), alive: alive.filter(id => this.entries.has(id)).map(labelOf), own, ids: this.leaseIds() }); }
+    catch { /* The ask finds no answer, and frees nothing more on the server. */ }
   }
 
   /* Gives a held slot back to the machine's queue now, stopping what runs under it with why; what still cleans up after it

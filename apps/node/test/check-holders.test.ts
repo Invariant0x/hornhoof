@@ -185,3 +185,25 @@ describe('Operations free the slots whose processes are gone, never a live one (
     expect(freed).toEqual(['gone: The processes that held this machine check slot are gone, so the slot goes to the next check.']);
   });
 });
+
+describe('a node answers Operations with what it freed and what it keeps (#2450)', () => {
+  it('gives back the slots whose processes are gone and names by label what went, what lives and what is its own work', async () => {
+    const sent: { type: string; id?: string }[] = [];
+    const client: CheckClient = new CheckClient(frame => {
+      sent.push(frame);
+      if (frame.type === 'check.acquire') queueMicrotask(() => client.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
+      return true;
+    });
+    client.online(true);
+    client.answer = frame => { sent.push(frame); return true; };
+    const [gone, alive, own] = await Promise.all([client.acquire({ label: 'vitest' }), client.acquire({ label: 'tsc' }), client.acquire({ label: 'Run part 7b3c' })]);
+    forgets.push(holdSlot(gone.id, { pid: 1, started: '1' }, why => { client.free(gone.id, why); }));
+    forgets.push(holdSlot(alive.id, { pid: 2, started: '2' }, why => { client.free(alive.id, why); }));
+    const request = '10000000-0000-4000-8000-000000000099';
+    await client.sweep(request, () => sweepHolders(0, async group => (group.pid === 1 ? found({}) : found({ '2:2': 1 }))));
+    expect(sent.filter(frame => frame.type === 'check.release').map(frame => frame.id)).toEqual([gone.id]);
+    expect(gone.signal.aborted).toBe(true);
+    expect(alive.signal.aborted).toBe(false);
+    expect(sent.at(-1)).toEqual({ type: 'check.swept', request, freed: ['vitest'], alive: ['tsc'], own: ['Run part 7b3c'], ids: [alive.id, own.id] });
+  });
+});

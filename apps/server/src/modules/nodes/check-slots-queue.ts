@@ -84,6 +84,18 @@ export class CheckCoordinator {
     });
   }
 
+  /* Frees what this server holds for a node that the node, asked when, holds no more: a lease or place older than the ask,
+     as Operations free a machine's slots (#2450). How many it freed. */
+  dropUnheld(node: string, held: ReadonlySet<string>, asked: number): number {
+    let dropped = 0;
+    for (const entry of [...this.entries.values()]) {
+      if (entry.node !== node || entry.stop.signal.aborted || held.has(entry.request.id) || (entry.startedAt ?? entry.queuedAt) >= asked) continue;
+      this.releaseEntry(entry);
+      dropped++;
+    }
+    return dropped;
+  }
+
   release(node: string, id: string): void {
     const entry = this.entries.get(`${node}:${id}`);
     if (entry) this.releaseEntry(entry);

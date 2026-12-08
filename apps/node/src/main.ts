@@ -533,6 +533,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
 
   async function handle(m: ProgramServerMessage) {
     if (m.type === 'author_check.run') return authorChecks.start(m);
+    /* Operations free this machine's check slots whose processes are gone (#2450). */
+    if (m.type === 'check.sweep') { checks.answer = frame => send?.(frame) ?? false; return checks.sweep(m.request); }
     if (isProgramControl(m)) return applyProgramControl(m, checks, host);
     if (m.type === 'remove') {
       /* Only personal subscriptions are removed this way; the built-in node stays. */

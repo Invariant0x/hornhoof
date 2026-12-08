@@ -12,6 +12,14 @@ export const CheckQueueReply = z.object({
   state: z.enum(['queued', 'running', 'ended']), position: z.number().int().nonnegative(),
 }).refine(reply => reply.state === 'queued' ? reply.position > 0 : reply.position === 0);
 export type CheckQueueReply = z.infer<typeof CheckQueueReply>;
+/* Operations ask a node to give back now the machine check slots whose processes are gone, and never one whose processes
+   live (#2450). A node of a release before reads nothing of it, so the ask finds no answer. */
+export const CheckSweep = z.object({ type: z.literal('check.sweep'), request: Id });
+const Labels = z.array(z.string().max(100)).max(200);
+/* What the node freed and what it keeps, by the labels of the checks: a command whose processes live, and the node's own
+   work, which no command's processes hold; ids: every lease and place it holds after, so the server frees the rest. */
+export const CheckSwept = z.object({ type: z.literal('check.swept'), request: Id, freed: Labels, alive: Labels, own: Labels, ids: z.array(Id).max(1000) });
+export type CheckSwept = z.infer<typeof CheckSwept>;
 
 /* Benchmarks passed two concurrent checks on nine CPUs and failed at four.
    Reserve five CPU equivalents per unbounded check, falling back to one while load is high.

@@ -53,13 +53,17 @@ export async function checkGroupUsage(group: CheckGroup, proc = '/proc'): Promis
 }
 
 async function usageOf(path: string, group: CheckGroup): Promise<{ started: string; cpu: number } | null> {
-  let text: string;
-  try { text = await readFile(path, 'utf8'); } catch { return null; }
-  const fields = text.slice(text.lastIndexOf(')') + 2).trim().split(/\s+/);
+  const fields = await readFile(path, 'utf8').then(text => text.slice(text.lastIndexOf(')') + 2).trim().split(/\s+/), () => null);
+  if (!fields || !ofCheck(fields, group)) return null;
+  return { started: fields[19]!, cpu: [11, 12, 13, 14].reduce((sum, at) => sum + Number(fields[at] ?? 0), 0) };
+}
+
+/* Whether a process, by the fields of its stat after its name, lives and belongs to the check: of its group or session,
+   born no earlier than its leader. */
+function ofCheck(fields: string[], group: CheckGroup): boolean {
   const [state, , processGroup, session] = fields, started = fields[19] ?? '';
-  if (state === 'Z' || state === 'X' || !/^\d+$/.test(started) || BigInt(started) < BigInt(group.started)) return null;
-  if (Number(processGroup) !== group.pid && Number(session) !== group.pid) return null;
-  return { started, cpu: [11, 12, 13, 14].reduce((sum, at) => sum + Number(fields[at] ?? 0), 0) };
+  if (state === 'Z' || state === 'X' || !/^\d+$/.test(started) || BigInt(started) < BigInt(group.started)) return false;
+  return Number(processGroup) === group.pid || Number(session) === group.pid;
 }
 
 export async function assertCheckGroup(group: CheckGroup, uid: number, caller: number | undefined, inspect = checkGroupProcess): Promise<void> {
