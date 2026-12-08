@@ -1,6 +1,7 @@
 import { eq, inArray, isNotNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, pipelines, turns } from '../src/db/schema.js';
+import { companyView } from '../src/modules/tools/company.js';
 import { as, invitePerson, setUpCompany, testApp } from './helpers.js';
 
 /* A division made through build_structure (#2470): from a division template, each department as a new department is
@@ -95,6 +96,19 @@ describe('a division from its template (#2484)', () => {
     const [sales] = await app.ctx.db.select().from(departments);
     const dana = await invitePerson(app, ceo, { name: 'Dana', email: 'dana@acme.com', access: { departments: [sales!.id] } });
     expect((await build({ items: [{ division: { template: 'marketing' } }] }, dana)).statusCode).toBe(403);
+  });
+
+  it('shows the orchestrator in company each division with its departments and manager, the division templates and the hints to split', async () => {
+    const { app, db, build } = await company();
+    await build({ items: [{ division: { template: 'marketing' }, staff: true }] });
+    const [marketing] = await db.select().from(divisions);
+    const [manager] = await db.select().from(agents).where(eq(agents.kind, 'manager'));
+    const view = await companyView(db, app.ctx.templates, marketing!.companyId);
+    const inside = view.departments.filter(d => d.division === marketing!.id).map(d => d.id);
+    expect(inside).toHaveLength(3);
+    expect(view.divisions).toEqual([{ id: marketing!.id, name: 'Marketing', about: marketing!.about, template: 'marketing', departments: inside, manager: { id: manager!.id, name: manager!.name } }]);
+    expect(view.divisionTemplates).toEqual([{ key: 'marketing', name: 'Marketing', description: app.ctx.templates.divisions.get('marketing')!.description.en, departments: ['Content', 'Video production', 'Management'] }]);
+    expect(view.splitHints).toEqual([]);
   });
 
   it('removes a department of a division with its stages, and keeps the rest of the pipeline', async () => {
