@@ -35,7 +35,8 @@ vi.mock('node:fs', async original => {
       const folder = String(path);
       if (!['/tmp', '/var/tmp', '/dev/shm'].includes(folder)) return module.opendirSync(path, options);
       const names = [...sharedState.builderFiles].filter(file => file.startsWith(folder + '/') && !file.slice(folder.length + 1).includes('/')).map(file => file.slice(folder.length + 1));
-      return { readSync: () => { const name = names.shift(); return name === undefined ? null : { name }; }, closeSync: () => {} } as unknown as import('node:fs').Dir;
+      const as = (name: string) => (options?.encoding === 'latin1' ? Buffer.from(name).toString('latin1') : name);
+      return { readSync: () => { const name = names.shift(); return name === undefined ? null : { name: as(name) }; }, closeSync: () => {} } as unknown as import('node:fs').Dir;
     },
     lstatSync: (path: import('node:fs').PathLike) => { const stat = module.lstatSync(path); return sharedState.builderFiles.has(String(path)) ? Object.assign(stat, { uid: sharedState.builderUid }) : stat; },
   };

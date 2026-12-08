@@ -1205,7 +1205,7 @@ describe("the shared folders after a part", () => {
   });
 
   /* Security #2457: the names that are not UTF-8 the walk passes over still give the event loop its turn, however many. */
-  it('gives timers their turn while it passes over names that are not UTF-8', async () => {
+  it('gives the event loop its turn while it passes over names that are not UTF-8', async () => {
     const shared = nodeDir(), proc = nodeDir();
     const raw = Array.from({ length: 1000 }, (_, n) => Buffer.concat([Buffer.from(`${shared}/x-${n}-`), Buffer.from([0xff])]));
     for (const name of raw) writeFileSync(name, '');
@@ -1217,7 +1217,8 @@ describe("the shared folders after a part", () => {
       if (String(path) !== shared) return dir;
       const readSync = dir.readSync.bind(dir);
       return Object.assign(dir, { readSync: () => {
-        if (++read === 1) setTimeout(() => { firedAt = read; }, 0);
+        /* A turn of the event loop, not a timer, which a walk shorter than a millisecond would leave unfired either way. */
+        if (++read === 1) setImmediate(() => { firedAt = read; });
         return readSync();
       } });
     });
@@ -1226,8 +1227,8 @@ describe("the shared folders after a part", () => {
     await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing([]) });
 
     expect(read).toBe(1001);
-    expect(firedAt, 'the timer fired while the node passed over the names').toBeGreaterThan(0);
-    expect(firedAt).toBeLessThan(1001);
+    expect(firedAt, 'the event loop had its turn while the node passed over the names').toBeGreaterThan(0);
+    expect(firedAt).toBeLessThanOrEqual(SHARED_WALK.slice);
   });
 
   /* Security #2457: a folder of others is looked at as it is read, a slice at a time, never gathered whole first. */
