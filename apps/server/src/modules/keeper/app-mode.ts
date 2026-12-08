@@ -224,27 +224,95 @@ export class AppMode {
 }
 
 type AgentAccess = { close(): Promise<void> };
+type AgentSqlHolder<A> = { agentSql?: A | null; agentSqlPending?: boolean };
+
+/* How soon the database tool for agents is opened again while the machine leads and it did not open: after 5 s, then
+   each time twice as long, at most once a minute (#2417). */
+export const AGENT_SQL_RETRY = { firstMs: 5_000, mostMs: 60_000 } as const;
+const GAVE_NONE = 'the database gave no role for it';
+
+/* Opens the database tool for agents, one open at a time: the change of mode and the retry alike wait for the one on its
+   way. The pools of the time before are closed once the new ones are there. */
+class AgentSqlOpener<A extends AgentAccess> {
+  private opening: Promise<void> | null = null;
+  /* The series of tries while the machine leads and the tool did not open: its timer, and how long it waits next. */
+  private series: { timer: NodeJS.Timeout | null; waitMs: number } | null = null;
+
+  constructor(private readonly mode: AppMode, private readonly holder: AgentSqlHolder<A>, private readonly open: () => Promise<A | null>, private readonly log: (line: string) => void) {}
+
+  once(): Promise<void> {
+    return (this.opening ??= this.replace());
+  }
+
+  private async replace(): Promise<void> {
+    const before = this.holder.agentSql;
+    try {
+      this.holder.agentSql = await this.open();
+    } finally {
+      this.holder.agentSqlPending = false;
+      this.opening = null;
+    }
+    await before?.close().catch(() => undefined);
+  }
+
+  /* A failed open while the machine leads: one line says why, and tries follow on the clock until one opens it or the
+     machine leaves lead. */
+  failedInLead(why: string): void {
+    if (this.series || this.mode.current() !== 'lead') return;
+    this.log(`The database tool for agents did not open: ${why}. It is tried again while this machine leads, after ${AGENT_SQL_RETRY.firstMs / 1000} s and then twice as long each time, at most once a minute.`);
+    this.series = { timer: null, waitMs: AGENT_SQL_RETRY.firstMs };
+    this.next(this.series);
+  }
+
+  stop(): void {
+    if (this.series?.timer) clearTimeout(this.series.timer);
+    this.series = null;
+  }
+
+  private next(series: { timer: NodeJS.Timeout | null; waitMs: number }): void {
+    series.timer = setTimeout(() => void this.tryAgain(series), series.waitMs);
+    series.timer.unref();
+  }
+
+  private async tryAgain(series: { timer: NodeJS.Timeout | null; waitMs: number }): Promise<void> {
+    series.timer = null;
+    if (this.series !== series) return;
+    if (this.wanted()) await this.once().catch(() => undefined);
+    /* Stopped while the try was on its way: the machine left lead, and nothing more is tried. */
+    if (this.series !== series) return;
+    if (!this.wanted()) return this.stop();
+    series.waitMs = Math.min(series.waitMs * 2, AGENT_SQL_RETRY.mostMs);
+    this.next(series);
+  }
+
+  /* Whether the tool is still to be opened: the machine leads, and it is not open. */
+  private wanted(): boolean {
+    return this.mode.current() === 'lead' && !this.holder.agentSql;
+  }
+}
 
 /* Where a keeper runs, the agents' database roles get their rights each time the app comes out of off, not when its
    process starts: a machine that keeps a copy starts on an empty database, and its tables and their rights come later,
    and again each time the copy is made anew. Until the first time, holder.agentSqlPending says the roles are on their
    way. A grant that gave none, or failed, as one of a start that came up in maintenance may, is tried again each time the
-   app enters lead, so the database tool comes back without a restart. The pools of the time before are closed once the
-   new ones are there. */
-export function agentSqlFollowsMode<A extends AgentAccess>(opts: { mode: AppMode; holder: { agentSql?: A | null; agentSqlPending?: boolean }; open: () => Promise<A | null> }): void {
-  const { mode, holder, open } = opts;
+   app enters lead, and while it leads on the clock (#2417), so the database tool comes back without a restart. */
+export function agentSqlFollowsMode<A extends AgentAccess>(opts: { mode: AppMode; holder: AgentSqlHolder<A>; open: () => Promise<A | null>; log: (line: string) => void }): void {
+  const { mode, holder } = opts;
+  const opener = new AgentSqlOpener(mode, holder, opts.open, opts.log);
   holder.agentSql = null;
   holder.agentSqlPending = true;
+  mode.whenLeaving(() => opener.stop());
   mode.onChange(async (from, to) => {
     if (to === 'off') return;
     if (from !== 'off' && !(to === 'lead' && !holder.agentSql)) return;
-    const before = holder.agentSql;
     try {
-      holder.agentSql = await open();
-    } finally {
-      holder.agentSqlPending = false;
+      await opener.once();
+    } catch (err) {
+      /* Out of lead a failed open says so as any failed hook does; in lead the tries that follow say it once. */
+      if (mode.current() !== 'lead') throw err;
+      return opener.failedInLead(String(loggable(err).message));
     }
-    await before?.close().catch(() => undefined);
+    if (!holder.agentSql) opener.failedInLead(GAVE_NONE);
   });
 }
 

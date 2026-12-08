@@ -362,7 +362,7 @@ describe('AppMode', () => {
       opened.push(mine);
       return { run: async () => [], close: async () => void (mine.closed = true) } as unknown as AgentSql;
     };
-    agentSqlFollowsMode({ mode, holder, open });
+    agentSqlFollowsMode({ mode, holder, open, log: () => undefined });
     /* Until the keeper's first word nothing is granted: the database may still be empty. */
     expect([opened.length, holder.agentSqlPending, holder.agentSql]).toEqual([0, true, null]);
     writeKeeperState(dir, stateOf('read'));
@@ -394,7 +394,7 @@ describe('AppMode', () => {
     const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(access);
     if (failure === 'throws') open.mockRejectedValueOnce(new Error('the database is not ready'));
     else open.mockResolvedValueOnce(null);
-    agentSqlFollowsMode({ mode, holder, open });
+    agentSqlFollowsMode({ mode, holder, open, log: () => undefined });
     writeKeeperState(dir, stateOf('maintenance'));
     await mode.check();
     expect([open.mock.calls.length, holder.agentSql, holder.agentSqlPending]).toEqual([1, null, false]);
@@ -445,6 +445,120 @@ describe('AppMode', () => {
     writeKeeperState(dir, stateOf('maintenance'));
     await mode.check();
     expect(finished).toBe(true);
+  });
+});
+
+/* #2417: the database tool for agents opens again, on the clock, while the machine leads and the open on the way into
+   lead failed, with no new entry into lead; one open at a time, and one log line for a series of failures. */
+describe('the database tool for agents while the machine leads after a failed open', () => {
+  const access = { run: async () => [], close: async () => undefined } as unknown as AgentSql;
+  type Holder = { agentSql?: AgentSql | null; agentSqlPending?: boolean };
+
+  function leading() {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const dir = folder();
+    const { mode, lines } = modeIn(dir);
+    const holder: Holder = {};
+    const to = async (next: Mode) => {
+      writeKeeperState(dir, stateOf(next));
+      await mode.check();
+    };
+    return { dir, mode, lines, holder, to };
+  }
+
+  const fails = (open: ReturnType<typeof vi.fn<() => Promise<AgentSql | null>>>, how: string) =>
+    (how === 'throws' ? open.mockRejectedValueOnce(new Error('the database is not ready')) : open.mockResolvedValueOnce(null));
+
+  it.each(['gives none', 'throws'])('opens it again while the machine leads when the open on the way into lead %s, with no new entry into lead', async how => {
+    const { mode, lines, holder, to } = leading();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(access);
+    fails(fails(open, how), how);
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    expect([open.mock.calls.length, holder.agentSql, holder.agentSqlPending]).toEqual([1, null, false]);
+    /* After 5 s, then twice as long: the second try fails too, the third opens it. */
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(open).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([open.mock.calls.length, holder.agentSql]).toEqual([2, null]);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(open).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([open.mock.calls.length, holder.agentSql, mode.current()]).toEqual([3, access, 'lead']);
+    /* Open, it is not opened again. */
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(open).toHaveBeenCalledTimes(3);
+    /* One line for the whole series, and none of a failed hook. */
+    expect(lines.slice(1)).toEqual([expect.stringMatching(how === 'throws' ? /did not open: the database is not ready\./ : /did not open: the database gave no role for it\./)]);
+  });
+
+  it('waits twice as long after each failure, at most a minute', async () => {
+    const { mode, lines, holder, to } = leading();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(null);
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    const at: number[] = [];
+    open.mockImplementation(async () => { at.push(Date.now()); return null; });
+    const start = Date.now();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(at.slice(0, 7).map(when => when - start)).toEqual([5_000, 15_000, 35_000, 75_000, 135_000, 195_000, 255_000]);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('stops trying once the machine leaves lead, also when a try is still on its way', async () => {
+    const { mode, lines, holder, to } = leading();
+    const late = gate();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValueOnce(null).mockImplementationOnce(async () => { await late.opened; return null; });
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(open).toHaveBeenCalledTimes(2);
+    await to('read');
+    late.open();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect([open.mock.calls.length, holder.agentSql]).toEqual([2, null]);
+    /* A machine that never got back to lead tries nothing more. */
+    await to('maintenance');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs one open at a time: back in lead while a try is on its way, it waits for that one', async () => {
+    const { dir, mode, lines, holder, to } = leading();
+    const slow = gate();
+    let running = 0, most = 0;
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValueOnce(null).mockImplementation(async () => {
+      most = Math.max(most, ++running);
+      try {
+        await slow.opened;
+        return access;
+      } finally {
+        running -= 1;
+      }
+    });
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(open).toHaveBeenCalledTimes(2);
+    await to('read');
+    writeKeeperState(dir, stateOf('lead'));
+    const back = mode.check();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([open.mock.calls.length, most]).toEqual([2, 1]);
+    slow.open();
+    await back;
+    expect([open.mock.calls.length, most, holder.agentSql, mode.current()]).toEqual([2, 1, access, 'lead']);
+  });
+
+  it('changes nothing where the first open works: one open, no clock, no line', async () => {
+    const { mode, lines, holder, to } = leading();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(access);
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    expect([open.mock.calls.length, holder.agentSql, vi.getTimerCount()]).toEqual([1, access, 0]);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect([open.mock.calls.length, lines]).toEqual([1, ['Hornhoof now runs in lead mode.']]);
   });
 });
 
