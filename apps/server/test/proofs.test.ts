@@ -40,7 +40,7 @@ function routeOf(holder: Holder): Route {
    it also asks the relay who holds the company's name, which answers what the test sets. */
 function proofs(relay = false) {
   const said = {
-    now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[],
+    now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws' | 'stalls', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[],
     /* Who the relay says holds the company's name: this keeper's own client, another's, nobody, or no answer at all. */
     name: 'mine' as Holder,
   };
@@ -51,6 +51,8 @@ function proofs(relay = false) {
   const it = new LeaseProofs({
     probe: async nonce => {
       nonces.push(nonce);
+      /* A tunnel that stalls: the question gets no answer at all, until the probe's time is up. */
+      if (said.link === 'stalls') return new Promise<never>(() => {});
       if (said.link === 'throws') throw new Error('no route');
       if (said.link === 'silent') return null;
       return { machine: said.link === 'other' ? B : A, nonce: said.link === 'stale' ? 'n'.repeat(22) : nonce };
@@ -134,6 +136,46 @@ describe('the proofs a leader keeps its lease by', () => {
     expect([p.it.proof(), p.looks.length]).toEqual([clocks(p.said.now), asked]);
   });
 
+  it('asks the relay from the first tick a question at the link still waits for its answer, before the probe gives it up (#2449)', async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    expect(p.it.proof()).toEqual(clocks(1000));
+    /* The link's tunnel stalls: its questions get no answer, and the probe gives each up only once its time is up. */
+    p.said.link = 'stalls';
+    p.said.now = 2000;
+    void p.it.tick();
+    await settled();
+    /* Its first question may just be slow: the relay is not asked yet. */
+    expect(p.looks).toEqual([]);
+    /* A tick later it still waits: the relay is asked now, a lease's worth of proof ahead of when the probe gives up. */
+    p.said.now = 3000;
+    void p.it.tick();
+    await settled();
+    const sources: string[] = [];
+    expect([p.looks, p.it.proof(source => sources.push(source)), sources, p.it.ended()]).toEqual([[3000], clocks(3000), ['name'], null]);
+    p.said.now = 4000;
+    void p.it.tick();
+    await settled();
+    expect([p.looks, p.it.proof()]).toEqual([[3000, 4000], clocks(4000)]);
+  });
+
+  it('gives a look at the relay up once a question at the link would have been, and asks again (#2449)', async () => {
+    const p = proofs(true);
+    let looked = 0;
+    p.it['opts'].name = () => new Promise(() => void (looked += 1));
+    p.it['opts'].probeMs = 20;
+    p.said.link = 'throws';
+    await p.it.tick();
+    expect(looked).toBe(1);
+    /* The look never answers: once the probe's time is up it counts as failed, which says why and proves nothing, and the
+       next tick looks again. */
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect([p.it.proof(), p.it.missing()]).toEqual([null, 'link probe failed; the relay does not answer; no beat answer from sync copy']);
+    p.said.now = 2000;
+    await p.it.tick();
+    expect(looked).toBe(2);
+  });
+
   it("ends when the relay says another machine's client holds the name, and forgets that at a new take", async () => {
     const p = proofs(true);
     p.said.link = 'throws';
@@ -173,8 +215,43 @@ describe('the proofs a leader keeps its lease by', () => {
     p.said.now = 2000;
     await p.it.tick();
     expect(p.it.proof()).toEqual(clocks(2000));
+    /* A look goes out before the new take, and its word that this keeper's client holds the name comes after it. */
+    const asked: ((answer: { sent: Clocks; route: Route }) => void)[] = [];
+    p.it['opts'].name = () => new Promise(resolve => asked.push(resolve));
+    p.said.now = 3000;
+    void p.it.tick();
+    await settled();
     p.it.clear();
     expect(p.it.proof()).toBeNull();
+    asked[0]!({ sent: clocks(3000), route: routeOf('mine') });
+    await settled();
+    expect([asked.length, p.it.proof()]).toEqual([1, null]);
+  });
+
+  it("says why a lease is not renewed while the relay is asked again and again, once it answered (#2449)", async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    const until = clocks(1000).wall + LEASE_MS;
+    /* Each look at the relay is answered, that the name is free, a tick and a half after it went out. */
+    const asked: { due: number; give: () => void }[] = [];
+    p.it['opts'].name = () => new Promise(resolve => {
+      const answer = { sent: clocks(p.said.now), route: routeOf('free') };
+      asked.push({ due: p.said.now + 1500, give: () => resolve(answer) });
+    });
+    p.said.link = 'throws';
+    const lines: string[] = [];
+    for (p.said.now = 2000; p.said.now <= 8000; p.said.now += 1000) {
+      for (const one of asked.filter(look => look.due <= p.said.now)) {
+        asked.splice(asked.indexOf(one), 1);
+        one.give();
+      }
+      await settled();
+      void p.it.tick();
+      await settled();
+      p.it.reportMissing(until, line => void lines.push(line));
+    }
+    /* A look is out at each of these moments; the line waits only for the first answer. */
+    expect(lines).toEqual(['Lease renewal skipped (missing proof: link probe failed; the relay says the name is free; no beat answer from sync copy).']);
   });
 
   it('proves by B', () => {

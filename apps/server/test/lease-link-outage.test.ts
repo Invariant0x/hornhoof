@@ -25,6 +25,9 @@ type Outage = {
   cut: number; keptMs: number;
   /* Whether A still reaches the relay's API while its tunnel is down. */
   reachesRelay: boolean;
+  /* Whether A's questions at the link stall while its tunnel is down, as a tunnel the relay keeps does, rather than fail
+     at once. Each is given up only once the probe's time is up, which this test's time does not reach. */
+  stalls?: boolean;
   /* How long after A's look the relay's answer comes, by the test's clock; none: it never comes. Left out: at once. */
   answerAfterMs?: number | null;
 };
@@ -52,6 +55,7 @@ async function run(o: Outage, untilMs: number): Promise<Run> {
   };
   const proofs = new LeaseProofs({
     probe: async nonce => {
+      if (!tunnelUp() && o.stalls) return new Promise<never>(() => {});
       if (!tunnelUp()) throw new Error('the tunnel is cut');
       return { machine: A, nonce };
     },
@@ -112,6 +116,19 @@ describe("the one leader while the link's tunnel is cut and another machine may 
     /* A led through the whole time the relay kept its session: a link answer alone lasts only a lease from the cut. */
     expect(done.aLedUntil).toBeGreaterThan(outage.cut + outage.keptMs);
     /* B waited for the name to be free long enough, from when A's session went, and A had let go by then. */
+    expect(done.bTook).toBeGreaterThanOrEqual(outage.cut + outage.keptMs + EMPTY_MS);
+    expect(done.aLedUntil).toBeLessThanOrEqual(done.bTook!);
+  });
+
+  /* The incident's own case: the questions at the link stall rather than fail, and the relay answers each look late,
+     but within the time a look has. */
+  it.each([
+    ['answers at once', { cut: 30_000, keptMs: 4 * LEASE_MS, reachesRelay: true, stalls: true }],
+    ['answers each look late', { cut: 30_000, keptMs: 4 * LEASE_MS, reachesRelay: true, stalls: true, answerAfterMs: 7 * STEP_MS }],
+  ] as [string, Outage][])('keeps A leading while its tunnel stalls and the relay keeps its session and %s', async (_how, outage) => {
+    const done = await run(outage, 120_000);
+    expect(done.overlap).toEqual([]);
+    expect(done.aLedUntil).toBeGreaterThan(outage.cut + outage.keptMs);
     expect(done.bTook).toBeGreaterThanOrEqual(outage.cut + outage.keptMs + EMPTY_MS);
     expect(done.aLedUntil).toBeLessThanOrEqual(done.bTook!);
   });

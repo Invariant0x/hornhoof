@@ -755,7 +755,7 @@ describe('the peer link in the keeper', () => {
   const OWN_CLIENT = linkClientId('acme', MACHINE_ID);
   type Name = { state: 'held' | 'empty'; client: string | null; generation: number };
   /* What a keeper whose lease takes proofs goes by, as the test sets it. */
-  function proving(now: () => { wall: number; mono: number }, said: { needed: boolean; link: 'self' | 'other' | 'silent'; name: Name }) {
+  function proving(now: () => { wall: number; mono: number }, said: { needed: boolean; link: 'self' | 'other' | 'silent' | 'stalls'; name: Name }) {
     const did: string[] = [];
     const probes: string[] = [];
     const proofs: NonNullable<KeeperOptions['proofs']> = {
@@ -763,6 +763,8 @@ describe('the peer link in the keeper', () => {
       others: async () => [],
       probe: async nonce => {
         probes.push(nonce);
+        /* A tunnel that stalls: no answer at all, until the probe gives the question up. */
+        if (said.link === 'stalls') return new Promise<never>(() => {});
         return said.link === 'silent' ? null : { machine: said.link === 'self' ? MACHINE_ID : 'b0'.repeat(16), nonce };
       },
       ownTerm: async () => null,
@@ -834,11 +836,11 @@ describe('the peer link in the keeper', () => {
     expect([lease.calls.filter(call => call.method === 'take').length, keeper.linkWanted()]).toEqual([taken, false]);
   });
 
-  it("leads on under the same term, with its sessions, while the link is silent and the relay says this machine's client holds the name, with no copy named (#2449)", async ({ signal }) => {
+  it.for(['silent', 'stalls'] as const)("leads on under the same term, with its sessions, while the link is %s and the relay says this machine's client holds the name, with no copy named (#2449)", async (cut, { signal }) => {
     const c = await company();
     const clock = { wall: Date.now(), mono: 0 };
     const now = () => ({ ...clock });
-    const said = { needed: false, link: 'self' as 'self' | 'other' | 'silent', name: { state: 'held', client: OWN_CLIENT, generation: 7 } as Name };
+    const said = { needed: false, link: 'self' as 'self' | 'other' | 'silent' | 'stalls', name: { state: 'held', client: OWN_CLIENT, generation: 7 } as Name };
     const p = proving(now, said);
     const probe = p.proofs.probe;
     p.proofs.probe = async (nonce, link) => {
@@ -855,8 +857,10 @@ describe('the peer link in the keeper', () => {
       vi.setSystemTime(clock.wall);
       await keeper['readNeeded']();
       if (said.needed) {
-        if (keeper['holder'].standing()) await keeper['leaseProofs']!.tick();
-        else await keeper['reentry']!.tick();
+        /* A tick whose question at the link stalls is not waited for, as the keeper's own ticker does not wait for it:
+           the probe gives it up only once its time, which this test's time does not reach, is up. */
+        const ticking = keeper['holder'].standing() ? keeper['leaseProofs']!.tick() : keeper['reentry']!.tick();
+        await (said.link === 'stalls' ? new Promise<void>(resolve => setImmediate(resolve)) : ticking);
       }
       await keeper['holder'].tick();
       keeper['giveWord']();
@@ -868,9 +872,9 @@ describe('the peer link in the keeper', () => {
     said.needed = true;
     await stepUntil(() => p.probes.length > 3);
     const term = keeper.term();
-    /* The link's tunnel is cut, while the relay keeps the session it held and says so: the lease goes on, under the
-       same term, and its sessions with it, for longer than a lease would last on the link alone. */
-    said.link = 'silent';
+    /* The link's tunnel is cut, or stalls, while the relay keeps the session it held and says so: the lease goes on,
+       under the same term, and its sessions with it, for longer than a lease would last on the link alone. */
+    said.link = cut;
     const before = renewals();
     for (let ms = 0; ms < 3 * LEASE_MS; ms += 1_000) await step(1_000);
     expect([keeper.mode(), keeper.term(), fences(), renewals() > before + 3]).toEqual(['lead', term, 0, true]);

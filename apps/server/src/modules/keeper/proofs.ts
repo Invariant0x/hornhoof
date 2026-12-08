@@ -130,6 +130,21 @@ function copyMiss(b: string | null, heard: Heard | null, term: Term | null): str
   return heard ? heardMiss(heard.beat, term) : 'no beat answer from sync copy';
 }
 
+/* What was asked, or what stands for it once ms have passed with no answer: a question that never settles holds up no
+   later one. */
+async function within<T, L>(asked: Promise<T>, ms: number, late: L): Promise<T | L> {
+  let timer: NodeJS.Timeout | undefined;
+  const lapsed = new Promise<L>(resolve => {
+    timer = setTimeout(() => resolve(late), ms);
+    timer.unref();
+  });
+  try {
+    return await Promise.race([asked, lapsed]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function classifyMiss(said: ProbeRace, nonce: string): LinkMiss | null {
   if (said === LATE) return 'timeout';
   if (!said.ok) return 'failed';
@@ -205,7 +220,16 @@ export class LeaseProofs {
   /* One question at the company's link, and while the link does not answer, one at the relay about the name. */
   async tick(): Promise<void> {
     if (this.ticks.stopped) return;
-    await Promise.all([this.askLink(), this.linkMiss === 'idle' ? null : this.askName()]);
+    /* Read before this tick's own question at the link goes out. */
+    const lags = this.lags();
+    await Promise.all([this.askLink(), lags ? this.askName() : null]);
+  }
+
+  /* The link does not answer: it missed since its last answer, or a question of an earlier tick still waits for one. A
+     tunnel that stalls answers nothing until the probe's time is up, which would leave the relay's word too little of
+     the lease; so the relay is asked from the first tick the link lags (#2449). */
+  private lags(): boolean {
+    return this.linkMiss !== 'idle' || this.inFlight > 0;
   }
 
   /* Who answers at the company's link, with a nonce nobody could have kept an answer for. An answer of this machine
@@ -226,30 +250,22 @@ export class LeaseProofs {
     }
   }
 
-  private async raceProbe(nonce: string): Promise<ProbeRace> {
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<typeof LATE>(resolve => {
-      timer = setTimeout(() => resolve(LATE), this.probeMs());
-      timer.unref();
-    });
-    try {
-      const asked = this.opts.probe(nonce).then(value => ({ ok: true as const, value }), () => ({ ok: false as const }));
-      return await Promise.race([asked, late]);
-    } finally {
-      clearTimeout(timer);
-    }
+  private raceProbe(nonce: string): Promise<ProbeRace> {
+    const asked = this.opts.probe(nonce).then(value => ({ ok: true as const, value }), () => ({ ok: false as const }));
+    return within(asked, this.probeMs(), LATE);
   }
 
   /* Who holds the company's name, as the relay says through its API. This keeper's own client proves the name leads
      here as of when the look went out, as an answer at the link does; another machine's client ends the lease, as that
-     machine's answer at the link does; anything else proves nothing. One look at a time. */
+     machine's answer at the link does; anything else proves nothing. One look at a time, which counts as failed once a
+     question at the link would have. */
   private async askName(): Promise<void> {
     const look = this.opts.name;
     if (!look || this.naming) return;
     this.naming = true;
     const epoch = this.epoch;
     try {
-      const seen = await look().catch((): 'failed' => 'failed');
+      const seen = await within(look().catch((): 'failed' => 'failed'), this.probeMs(), 'failed' as const);
       if (!this.ticks.stopped && epoch === this.epoch) this.takeName(seen);
     } finally {
       this.naming = false;
@@ -282,6 +298,7 @@ export class LeaseProofs {
     }
     this.byLink = newer(sent, this.byLink);
     this.linkMiss = 'idle';
+    this.nameWhy = null;
   }
 
   private copyProof(): Clocks | null {
@@ -340,7 +357,7 @@ export class LeaseProofs {
   missing(): string {
     const b = this.opts.b();
     const heard = b ? this.opts.beats.answer(b) : null;
-    const name = this.nameWhy && this.linkMiss !== 'idle' ? `; ${NAME_MISS[this.nameWhy]}` : '';
+    const name = this.nameWhy && this.lags() ? `; ${NAME_MISS[this.nameWhy]}` : '';
     return `${this.linkWhy()}${name}; ${copyMiss(b, heard, this.opts.term())}`;
   }
 
@@ -366,8 +383,9 @@ export class LeaseProofs {
     const lastWall = untilWall - LEASE_MS;
     if (this.missingWall !== null && lastWall > this.missingWall) this.clearMissing();
     if (this.freshProof(lastWall)) return this.clearMissing();
-    /* The relay is being asked while the link does not answer: its answer is part of why, or the proof. */
-    if (this.naming && this.linkMiss !== 'idle') return;
+    /* The relay is asked, as it is only while the link does not answer, and has not answered since: its answer is part of
+       why, or the proof. Once it said something, that is said, though the next look is out. */
+    if (this.naming && this.nameWhy === null) return;
     if (this.clocks().wall - lastWall < this.missingThresholdMs()) return;
     this.sayMissing(lastWall, `Lease renewal skipped (missing proof: ${this.missing()}).`, log);
   }
