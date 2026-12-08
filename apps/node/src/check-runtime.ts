@@ -74,8 +74,15 @@ export async function runQueuedPart(message: Parameters<typeof runTests>[0], run
   }
 }
 
+/* A part nothing stops but its slot and clocks. */
+const NO_STOP = new AbortController().signal;
+const ownStop = (options: PartOptions): AbortSignal => options.signal ?? NO_STOP;
+
+/* signal: the part's slot, which ends with the part's own stop or the lost slot; stop: the part's own, which alone ends what
+   it made on its way to the task. */
 async function watchPart(message: Parameters<typeof runTests>[0], runPart: typeof runTests, options: PartOptions, signal: AbortSignal): Promise<TestsDone> {
-  if (message.silenceMs === undefined || signal.aborted) return runPart(message, { ...options, signal });
+  const own = ownStop(options);
+  if (message.silenceMs === undefined || signal.aborted) return runPart(message, { ...options, signal, stop: own });
   const test = message.kind !== 'work';
   const clock = new AbortController();
   const running = AbortSignal.any([signal, clock.signal]);
@@ -90,7 +97,7 @@ async function watchPart(message: Parameters<typeof runTests>[0], runPart: typeo
   try {
     /* Browser preparation and other local children also see the part's stop through the inherited lease. */
     const done = await withCheckSlot(partSignal => runPart(message, {
-      ...options, signal: partSignal, activity: quiet.activity,
+      ...options, signal: partSignal, stop: AbortSignal.any([own, clock.signal]), activity: quiet.activity,
     }), { signal: running });
     return clock.signal.aborted ? timedOut(done, clock.signal.reason as ClockError) : done;
   } finally {

@@ -9,7 +9,7 @@ import type { MachineKey } from '../modules/keeper/machine-keys.js';
 import { RoundTrips } from '../modules/keeper/round-trips.js';
 import { certFacts } from '../modules/network/authority.js';
 import { sameSubnet } from '../modules/network/ids.js';
-import { APP_AUTHORITY, DB_AUTHORITY, PEER_PATHS } from './peer-server.js';
+import { APP_AUTHORITY, DB_AUTHORITY, MAX_STREAMS_PER_SESSION, PEER_PATHS, PEER_WINDOW } from './peer-server.js';
 import { streamDeadline } from './stream-deadline.js';
 
 /* A data machine to keep a session to. machine: its row's id, which its certificate names. networkId: its keeper's id,
@@ -38,6 +38,9 @@ export type PeerSessionsOptions = {
   silentMs?: number;
   /* A stream of its own on which no byte moves for this long is cut. */
   streamIdleMs?: number;
+  maxStreamsPerSession?: number;
+  limitBackoffMs?: number;
+  limitBackoffMaxMs?: number;
   /* Called when a session came or went, or a hello said something new. */
   changed?: () => void;
 };
@@ -52,12 +55,18 @@ const STREAM_IDLE_MS = 30_000;
    long copy's bytes go ahead of their answers. Half a minute is three hellos and two pings without a byte of answer on a
    link that works, and as long as one of its streams may stand still; a copy at 20 KB/s brings bytes every second. */
 const SILENT_MS = STREAM_IDLE_MS;
+/* Each connection of a session is judged by what came on it. On the relay both go through one tunnel, and a session's
+   answers can wait there behind a whole window of its bulk connection's bytes: at the 20 KB/s of a slow link that is
+   3.5 min. While its bulk connection brings bytes, a session is kept that long and half a minute more. */
+const BEHIND_BULK_MS = Math.ceil(PEER_WINDOW / 20_000) * 1000 + SILENT_MS;
 /* How often a session is looked at for bytes that came on it. */
 const LISTEN_MS = 1000;
-const WINDOW = 1024 * 1024;
 const HELLO_BYTES = 64 * 1024;
 const ASK_MS = 5000;
 const ASK_BYTES = 256 * 1024;
+const MAX_DIRECT_ADDRESSES = 8;
+const LIMIT_BACKOFF_MS = 250;
+const LIMIT_BACKOFF_MAX_MS = 5000;
 const LOOPBACK = '127.0.0.1';
 const NO_LEADER = 'No leader of the company is in reach.';
 const NO_SESSION = 'No session to that machine.';
@@ -80,8 +89,10 @@ export function highestLead<T extends { hello: Hello }>(said: T[]): T | undefine
   return best;
 }
 
+type Endpoint = { host: string; port: number };
 /* asking: a hello is on its way. pinged: the last ping was answered. read: the bytes that came on its connection so far.
-   bytes and heard: what read said at the last look, and when it last grew. why: why this side ended it. */
+   bytes and heard: what read said at the last look, and when it last grew. bulk: a companion connection for database and
+   bundle streams so they never queue ahead of hellos and app calls. why: why this side ended it. */
 type Session = {
   h2: ClientHttp2Session;
   path: LinkPath;
@@ -92,12 +103,132 @@ type Session = {
   read: () => number;
   bytes: number;
   heard: number;
+  endpoint?: Endpoint;
+  bulk: Session | null;
+  openingBulk: Promise<Session | null> | null;
+  streams: number;
+  backoffAttempts: number;
+  backoffUntil: number;
+  waiters: Set<() => void>;
+  gently?: boolean;
   why?: string;
 };
 
 /* A session that said hello, to be kept: what came on its connection counts from now. */
-export function heldSession(h2: ClientHttp2Session, path: LinkPath, hello: Hello, read: () => number): Session {
-  return { h2, path, hello, timers: [], asking: false, pinged: true, read, bytes: read(), heard: Date.now() };
+export function heldSession(h2: ClientHttp2Session, path: LinkPath, hello: Hello, read: () => number, endpoint?: Endpoint): Session {
+  return {
+    h2,
+    path,
+    hello,
+    timers: [],
+    asking: false,
+    pinged: true,
+    read,
+    bytes: read(),
+    heard: Date.now(),
+    endpoint,
+    bulk: null,
+    openingBulk: null,
+    streams: 0,
+    backoffAttempts: 0,
+    backoffUntil: 0,
+    waiters: new Set(),
+  };
+}
+
+function resetLimitBackoff(session: Session): void {
+  session.backoffAttempts = 0;
+  session.backoffUntil = 0;
+}
+
+function noteLimitBackoff(session: Session, baseMs: number, maxMs: number): number {
+  const delay = Math.min(maxMs, baseMs * 2 ** Math.min(session.backoffAttempts, 10));
+  session.backoffAttempts += 1;
+  session.backoffUntil = Math.max(session.backoffUntil, Date.now() + delay);
+  return session.backoffUntil;
+}
+
+function waitBackoff(session: Session, untilMs: number): Promise<void> {
+  const delay = untilMs - Date.now();
+  if (delay <= 0 || session.h2.destroyed || session.h2.closed) return Promise.resolve();
+  return new Promise(resolve => {
+    const wake = () => {
+      clearTimeout(timer);
+      session.waiters.delete(wake);
+      resolve();
+    };
+    const timer = setTimeout(wake, delay);
+    timer.unref();
+    session.waiters.add(wake);
+  });
+}
+
+function wakeWaiters(session: Session): void {
+  for (const wake of [...session.waiters]) wake();
+  session.waiters.clear();
+  if (session.bulk) {
+    for (const wake of [...session.bulk.waiters]) wake();
+    session.bulk.waiters.clear();
+  }
+}
+
+function trackSessionStream(
+  session: Session,
+  stream: http2.ClientHttp2Stream,
+  maxStreams: number,
+  baseMs: number,
+  maxMs: number,
+): void {
+  session.streams += 1;
+  let released = false;
+  stream.once('close', () => {
+    if (released) return;
+    released = true;
+    const wasFull = session.streams >= maxStreams;
+    session.streams = Math.max(0, session.streams - 1);
+    if (wasFull && session.streams < maxStreams) resetLimitBackoff(session);
+    const rst = (stream as { rstCode?: number }).rstCode;
+    if (rst === http2.constants.NGHTTP2_REFUSED_STREAM || rst === http2.constants.NGHTTP2_ENHANCE_YOUR_CALM) {
+      noteLimitBackoff(session, baseMs, maxMs);
+    }
+  });
+  stream.once('response', headers => {
+    const status = Number(headers[':status']);
+    if (status === 429) noteLimitBackoff(session, baseMs, maxMs);
+    else if (status > 0) resetLimitBackoff(session);
+  });
+}
+
+/* How long nothing came on a connection, as of now: bytes that came since the last look keep it. */
+function silence(session: Session, now: number): number {
+  const bytes = session.read();
+  if (bytes !== session.bytes) Object.assign(session, { bytes, heard: now });
+  return now - session.heard;
+}
+
+/* A body that fails before its stream is open keeps its error for that stream, with nobody else to hear it; asked, it
+   is let go of and its error, if any, given. */
+function earlyError(body?: Readable): () => Error | undefined {
+  let failed: Error | undefined;
+  const keep = (err: Error) => void (failed ??= err);
+  body?.on('error', keep);
+  return () => {
+    body?.off('error', keep);
+    return failed;
+  };
+}
+
+function readyBulk(session: Session): Session | null {
+  if (!session.endpoint) return session;
+  const bulk = session.bulk;
+  return bulk && !bulk.h2.destroyed && !bulk.h2.closed ? bulk : null;
+}
+
+function pingOne(session: Session): void {
+  if (session.h2.destroyed || !session.pinged) return;
+  session.pinged = !session.h2.ping(err => {
+    if (!err) session.pinged = true;
+  });
 }
 
 const secondsToATenth = (ms: number): number => Math.round(ms / 100) / 10;
@@ -139,6 +270,52 @@ function askHello(h2: ClientHttp2Session, ms: number, timed?: (ms: number) => vo
       }
     });
     stream.end();
+  });
+}
+
+function openDbOn(h2: ClientHttp2Session, track: (stream: http2.ClientHttp2Stream) => void): Promise<Duplex> {
+  return new Promise((resolve, reject) => {
+    /* A session that ended since throws here, and the promise rejects with it. */
+    const stream = h2.request({ ':method': 'CONNECT', ':authority': DB_AUTHORITY });
+    track(stream);
+    stream.on('error', ignore);
+    stream.once('response', headers => {
+      if (headers[':status'] === 200) return resolve(stream);
+      stream.close();
+      reject(new Error(`The machine did not open its database: ${String(headers[':status'])}.`));
+    });
+    stream.once('close', () => reject(new Error(NO_SESSION)));
+  });
+}
+
+function openStreamOn(
+  h2: ClientHttp2Session,
+  track: (stream: http2.ClientHttp2Stream) => void,
+  method: 'GET' | 'PUT',
+  path: string,
+  idleMs: number,
+  body?: Readable,
+  length?: number,
+): Promise<{ status: number; length: number | null; body: Readable }> {
+  return new Promise((resolve, reject) => {
+    /* A session that ended since throws here, and the promise rejects with it. */
+    const stream = h2.request({ ':method': method, ':path': path, ...(length === undefined ? {} : { 'content-length': length }) }, { endStream: !body });
+    track(stream);
+    let answered = false;
+    streamDeadline(stream, idleMs, () => stream.destroy(new Error('The stream to the leader stopped moving.')), body);
+    stream.on('error', err => void (answered || reject(err)));
+    stream.once('response', headers => {
+      answered = true;
+      const len = headers['content-length'];
+      resolve({ status: Number(headers[':status']), length: len === undefined ? null : Number(len), body: stream });
+    });
+    stream.once('close', () => {
+      body?.destroy();
+      if (!answered) reject(new Error(NO_LEADER));
+    });
+    if (!body) return;
+    body.on('error', () => stream.close(http2.constants.NGHTTP2_CANCEL));
+    body.pipe(stream);
   });
 }
 
@@ -199,17 +376,20 @@ export class PeerSessions {
   connectApp(): Promise<Duplex> {
     const session = this.leading()?.session;
     if (!session) return Promise.reject(new Error(NO_LEADER));
-    return new Promise((resolve, reject) => {
-      /* A session that ended since throws here, and the promise rejects with it. */
-      const stream = session.h2.request({ ':method': 'CONNECT', ':authority': APP_AUTHORITY });
-      stream.on('error', ignore);
-      stream.once('response', headers => {
-        if (headers[':status'] === 200) return resolve(stream);
-        stream.close();
-        reject(new Error(`The leader did not open its app: ${String(headers[':status'])}.`));
-      });
-      stream.once('close', () => reject(new Error(NO_LEADER)));
-    });
+    return this.withStreamSlot(session, NO_LEADER, track =>
+      new Promise((resolve, reject) => {
+        /* A session that ended since throws here, and the promise rejects with it. */
+        const stream = session.h2.request({ ':method': 'CONNECT', ':authority': APP_AUTHORITY });
+        track(stream);
+        stream.on('error', ignore);
+        stream.once('response', headers => {
+          if (headers[':status'] === 200) return resolve(stream);
+          stream.close();
+          reject(new Error(`The leader did not open its app: ${String(headers[':status'])}.`));
+        });
+        stream.once('close', () => reject(new Error(NO_LEADER)));
+      }),
+    );
   }
 
   /* One request to a data machine's own keeper, on the session to it, by the id that keeper runs under: JSON both
@@ -218,35 +398,38 @@ export class PeerSessions {
   ask(networkId: string, method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, timeoutMs = ASK_MS): Promise<{ status: number; body: unknown } | null> {
     const session = this.kept.find(kept => kept.target.networkId === networkId)?.session;
     if (!session) return Promise.resolve(null);
-    return new Promise(resolve => {
-      let stream: http2.ClientHttp2Stream;
-      try {
-        stream = session.h2.request({ ':method': method, ':path': path, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, { endStream: body === undefined });
-      } catch {
-        /* The session ended since. */
-        return resolve(null);
-      }
-      const chunks: Buffer[] = [];
-      let status = 0;
-      let size = 0;
-      const giveUp = setTimeout(() => stream.close(http2.constants.NGHTTP2_CANCEL), timeoutMs);
-      stream.on('error', ignore);
-      stream.once('response', headers => void (status = Number(headers[':status'])));
-      stream.on('data', (chunk: Buffer) => {
-        chunks.push(chunk);
-        size += chunk.length;
-        if (size > ASK_BYTES) stream.close(http2.constants.NGHTTP2_CANCEL);
-      });
-      stream.once('close', () => {
-        clearTimeout(giveUp);
+    return this.withStreamSlot(session, NO_SESSION, track =>
+      new Promise<{ status: number; body: unknown } | null>(resolve => {
+        let stream: http2.ClientHttp2Stream;
         try {
-          resolve(status === 0 || size > ASK_BYTES ? null : { status, body: JSON.parse(Buffer.concat(chunks).toString()) as unknown });
+          stream = session.h2.request({ ':method': method, ':path': path, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, { endStream: body === undefined });
         } catch {
-          resolve(null);
+          /* The session ended since. */
+          return resolve(null);
         }
-      });
-      if (body !== undefined) stream.end(JSON.stringify(body));
-    });
+        track(stream);
+        const chunks: Buffer[] = [];
+        let status = 0;
+        let size = 0;
+        const giveUp = setTimeout(() => stream.close(http2.constants.NGHTTP2_CANCEL), timeoutMs);
+        stream.on('error', ignore);
+        stream.once('response', headers => void (status = Number(headers[':status'])));
+        stream.on('data', (chunk: Buffer) => {
+          chunks.push(chunk);
+          size += chunk.length;
+          if (size > ASK_BYTES) stream.close(http2.constants.NGHTTP2_CANCEL);
+        });
+        stream.once('close', () => {
+          clearTimeout(giveUp);
+          try {
+            resolve(status === 0 || size > ASK_BYTES ? null : { status, body: JSON.parse(Buffer.concat(chunks).toString()) as unknown });
+          } catch {
+            resolve(null);
+          }
+        });
+        if (body !== undefined) stream.end(JSON.stringify(body));
+      }),
+    ).catch(() => null);
   }
 
   /* Whether a session to this data machine is open now. */
@@ -257,48 +440,31 @@ export class PeerSessions {
   /* A stream to a data machine's database, as a connection to it: the leader's, or that of the machine named. Only a
      machine that keeps data is let through there. Nothing ends it for standing still: a database connection may. */
   connectDb(machine?: string): Promise<Duplex> {
-    const session = machine === undefined ? this.leading()?.session : this.kept.find(kept => kept.target.machine === machine)?.session;
-    if (!session) return Promise.reject(new Error(machine === undefined ? NO_LEADER : NO_SESSION));
-    return new Promise((resolve, reject) => {
-      /* A session that ended since throws here, and the promise rejects with it. */
-      const stream = session.h2.request({ ':method': 'CONNECT', ':authority': DB_AUTHORITY });
-      stream.on('error', ignore);
-      stream.once('response', headers => {
-        if (headers[':status'] === 200) return resolve(stream);
-        stream.close();
-        reject(new Error(`The machine did not open its database: ${String(headers[':status'])}.`));
-      });
-      stream.once('close', () => reject(new Error(NO_SESSION)));
-    });
+    const kept = machine === undefined ? this.leading() : this.kept.find(one => one.target.machine === machine);
+    const none = machine === undefined ? NO_LEADER : NO_SESSION;
+    return this.withBulk(kept, none, conn => this.withStreamSlot(conn, none, track => openDbOn(conn.h2, track)));
   }
 
-  /* A stream of its own on the session to the leader's keeper, for what is too long to go as a request to the app: a
-     bundle, asked for or sent. It is answered with the status as soon as the keeper gives one, also before a body that is
+  /* A stream of its own on the bulk connection to the leader's keeper, for what is too long to go as a request to the app:
+     a bundle, asked for or sent. It is answered with the status as soon as the keeper gives one, also before a body that is
      being sent has ended; whoever asked reads the answer's body to its end or destroys it. A stream on which no byte
      moves for half a minute is cut, with an error for whoever reads it. length: how long the body is, said first where
      the keeper takes only what came whole. */
   stream(method: 'GET' | 'PUT', path: string, body?: Readable, length?: number): Promise<{ status: number; length: number | null; body: Readable }> {
-    const session = this.leading()?.session;
-    if (!session) return Promise.reject(new Error(NO_LEADER));
-    return new Promise((resolve, reject) => {
-      /* A session that ended since throws here, and the promise rejects with it. */
-      const stream = session.h2.request({ ':method': method, ':path': path, ...(length === undefined ? {} : { 'content-length': length }) }, { endStream: !body });
-      let answered = false;
-      streamDeadline(stream, this.opts.streamIdleMs ?? STREAM_IDLE_MS, () => stream.destroy(new Error('The stream to the leader stopped moving.')), body);
-      stream.on('error', err => void (answered || reject(err)));
-      stream.once('response', headers => {
-        answered = true;
-        const length = headers['content-length'];
-        resolve({ status: Number(headers[':status']), length: length === undefined ? null : Number(length), body: stream });
-      });
-      stream.once('close', () => {
+    const idleMs = this.opts.streamIdleMs ?? STREAM_IDLE_MS;
+    /* The bulk connection may still have to be opened, and the body may fail meanwhile. */
+    const early = earlyError(body);
+    const open = (conn: Session) =>
+      this.withStreamSlot(conn, NO_LEADER, track => {
+        const failed = early();
+        if (!failed) return openStreamOn(conn.h2, track, method, path, idleMs, body, length);
         body?.destroy();
-        if (!answered) reject(new Error(NO_LEADER));
+        return Promise.reject(failed);
+      }).catch((err: unknown) => {
+        body?.destroy();
+        throw err;
       });
-      if (!body) return;
-      body.on('error', () => stream.close(http2.constants.NGHTTP2_CANCEL));
-      body.pipe(stream);
-    });
+    return this.withBulk(this.leading(), NO_LEADER, open, () => body?.destroy());
   }
 
   close(): Promise<void> {
@@ -306,6 +472,57 @@ export class PeerSessions {
     clearInterval(this.timer);
     for (const kept of this.kept.splice(0)) this.end(kept, 'this machine closed its sessions');
     return Promise.resolve();
+  }
+
+  private async withStreamSlot<T>(
+    session: Session,
+    onClosed: string,
+    open: (track: (stream: http2.ClientHttp2Stream) => void) => Promise<T>,
+  ): Promise<T> {
+    const max = this.opts.maxStreamsPerSession ?? MAX_STREAMS_PER_SESSION;
+    const baseMs = this.opts.limitBackoffMs ?? LIMIT_BACKOFF_MS;
+    const maxMs = this.opts.limitBackoffMaxMs ?? LIMIT_BACKOFF_MAX_MS;
+    if (Date.now() < session.backoffUntil) await waitBackoff(session, session.backoffUntil);
+    if (this.closed || session.h2.destroyed || session.h2.closed) throw new Error(onClosed);
+    if (session.streams >= max) {
+      await waitBackoff(session, noteLimitBackoff(session, baseMs, maxMs));
+      throw new Error(`The session reached its limit of ${max} concurrent streams.`);
+    }
+    return open(stream => trackSessionStream(session, stream, max, baseMs, maxMs));
+  }
+
+  private withBulk<T>(kept: Kept | undefined, none: string, use: (conn: Session) => Promise<T>, onFail?: () => void): Promise<T> {
+    const session = kept?.session;
+    if (!session || session.h2.destroyed) {
+      onFail?.();
+      return Promise.reject(new Error(none));
+    }
+    const ready = readyBulk(session);
+    if (ready) return use(ready);
+    session.openingBulk ??= this.openBulk(kept, session).catch(() => null).finally(() => {
+      session.openingBulk = null;
+    });
+    return session.openingBulk.then(conn => {
+      if (conn) return use(conn);
+      onFail?.();
+      throw new Error(none);
+    });
+  }
+
+  private async openBulk(kept: Kept, owner: Session): Promise<Session | null> {
+    const { host, port } = owner.endpoint!;
+    const bulk = await this.open(kept.target, host, port, owner.path);
+    if (!bulk) return null;
+    if (this.closed || kept.session !== owner || owner.h2.destroyed || owner.h2.closed) {
+      bulk.h2.destroy();
+      return null;
+    }
+    owner.bulk = bulk;
+    bulk.h2.once('close', () => {
+      wakeWaiters(bulk);
+      if (owner.bulk === bulk) owner.bulk = null;
+    });
+    return bulk;
   }
 
   private leading(): Kept | undefined {
@@ -321,8 +538,15 @@ export class PeerSessions {
   /* Ends a session for a reason of this side, which its end says. */
   private cut(session: Session, why: string, gently = false): void {
     session.why ??= why;
-    if (gently) session.h2.close();
-    else session.h2.destroy();
+    session.gently = gently;
+    wakeWaiters(session);
+    if (gently) {
+      session.h2.close();
+      session.bulk?.h2.close();
+    } else {
+      session.h2.destroy();
+      session.bulk?.h2.destroy();
+    }
   }
 
   /* A machine with no session is dialed; one reached through the relay gets its direct addresses tried again in time. */
@@ -349,12 +573,13 @@ export class PeerSessions {
   private dialDirect(kept: Kept): Promise<Session | null> {
     kept.directTriedAt = Date.now();
     const { addresses, peerPort } = kept.target;
-    if (!peerPort || addresses.length === 0) return Promise.resolve(null);
+    const targets = addresses.slice(0, MAX_DIRECT_ADDRESSES);
+    if (!peerPort || targets.length === 0) return Promise.resolve(null);
     return new Promise(resolve => {
       const failed = new Set<string>();
-      let left = addresses.length;
+      let left = targets.length;
       let won = false;
-      for (const address of addresses) {
+      for (const address of targets) {
         void this.open(kept.target, address, peerPort, 'direct').then(session => {
           left--;
           if (session && won) session.h2.destroy();
@@ -405,6 +630,7 @@ export class PeerSessions {
         ALPNProtocols: ['h2'],
         checkServerIdentity: (_name, cert) => this.notTheMachine(target, cert.raw),
       });
+      socket.setNoDelay(true);
       let h2: ClientHttp2Session | undefined;
       let settled = false;
       const settle = (session: Session | null) => {
@@ -426,11 +652,12 @@ export class PeerSessions {
       socket.on('error', () => fail(true));
       socket.once('close', () => fail(true));
       socket.once('secureConnect', () => {
-        h2 = http2.connect(`https://${host}:${port}`, { createConnection: () => socket, settings: { initialWindowSize: WINDOW } });
+        h2 = http2.connect(`https://${host}:${port}`, { createConnection: () => socket, settings: { initialWindowSize: PEER_WINDOW } });
         h2.on('error', ignore);
         const session = h2;
+        session.once('connect', () => session.setLocalWindowSize(PEER_WINDOW));
         askHello(session, this.opts.connectMs ?? CONNECT_MS).then(
-          hello => settle(heldSession(session, path, hello, () => socket.bytesRead)),
+          hello => settle(heldSession(session, path, hello, () => socket.bytesRead, { host, port })),
           (err: { silent?: boolean }) => fail(err.silent === true),
         );
       });
@@ -465,13 +692,15 @@ export class PeerSessions {
     return [
       setInterval(() => this.hello(session, kept), this.opts.helloMs ?? HELLO_MS).unref(),
       setInterval(() => this.ping(session), this.opts.pingMs ?? PING_MS).unref(),
-      setInterval(() => this.listen(session), Math.min(LISTEN_MS, silentMs)).unref(),
+      setInterval(() => this.listen(kept, session), Math.min(LISTEN_MS, silentMs)).unref(),
     ];
   }
 
   /* One line for every session that ended and why, but those this machine closes as it stops. */
   private ended(kept: Kept, session: Session): void {
     for (const timer of session.timers) clearInterval(timer);
+    wakeWaiters(session);
+    if (!session.gently) session.bulk?.h2.destroy();
     if (!this.closed || !session.why) this.opts.log(`The ${session.path} session to data machine ${kept.target.machine} ended: ${session.why ?? 'the other side or the network closed it'}.`);
     if (kept.session !== session) return;
     kept.session = null;
@@ -482,7 +711,8 @@ export class PeerSessions {
      let go of it, nor is one that does not answer at all, as on a slow link its answer waits behind what the session
      carries. Only silence ends a session. */
   private hello(session: Session, kept: Kept): void {
-    if (session.h2.destroyed || session.asking) return;
+    const max = this.opts.maxStreamsPerSession ?? MAX_STREAMS_PER_SESSION;
+    if (session.h2.destroyed || session.asking || session.streams >= max) return;
     session.asking = true;
     askHello(session.h2, this.opts.connectMs ?? CONNECT_MS, ms => kept.trips.add(ms, Date.now())).then(
       hello => {
@@ -498,20 +728,33 @@ export class PeerSessions {
   /* One ping at a time asks for an answer, so that a session on which nothing else goes brings bytes while its link
      holds; an answer that comes late ends nothing. */
   private ping(session: Session): void {
-    if (session.h2.destroyed || !session.pinged) return;
-    session.pinged = !session.h2.ping(err => {
-      if (!err) session.pinged = true;
-    });
+    pingOne(session);
+    if (session.bulk) pingOne(session.bulk);
   }
 
   /* Bytes that came on the session since the last look keep it. Nothing for silentMs ends it: a machine that went away
-     without a word sends none, and the session would else stay for as long as TCP waits. */
-  private listen(session: Session): void {
+     without a word sends none, and the session would else stay for as long as TCP waits. While its bulk connection still
+     brings bytes, its own answers may wait behind them, and it is kept for BEHIND_BULK_MS. */
+  private listen(kept: Kept, session: Session): void {
     if (session.h2.destroyed) return;
-    const bytes = session.read();
     const now = Date.now();
     const silentMs = this.opts.silentMs ?? SILENT_MS;
-    if (bytes !== session.bytes) Object.assign(session, { bytes, heard: now });
-    else if (now - session.heard >= silentMs) this.cut(session, `nothing came on it for ${secondsToATenth(silentMs)} s`);
+    const bulkQuiet = this.listenBulk(kept, session, now, silentMs);
+    const quiet = silence(session, now);
+    if (quiet < silentMs) return;
+    if (bulkQuiet >= silentMs) this.cut(session, `nothing came on it for ${secondsToATenth(silentMs)} s`);
+    else if (quiet >= BEHIND_BULK_MS) this.cut(session, `nothing came on it for ${secondsToATenth(BEHIND_BULK_MS)} s, while its bulk connection still brought bytes`);
+  }
+
+  /* How long nothing came on the session's bulk connection. One silent for silentMs is let go of alone, its streams with
+     it, and the next database or bundle stream opens another. */
+  private listenBulk(kept: Kept, session: Session, now: number, silentMs: number): number {
+    const bulk = session.bulk;
+    if (!bulk || bulk.h2.destroyed) return Infinity;
+    const quiet = silence(bulk, now);
+    if (quiet < silentMs) return quiet;
+    bulk.h2.destroy();
+    this.opts.log(`The bulk connection of the ${session.path} session to data machine ${kept.target.machine} ended: nothing came on it for ${secondsToATenth(silentMs)} s.`);
+    return quiet;
   }
 }

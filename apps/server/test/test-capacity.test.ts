@@ -56,6 +56,13 @@ describe('host capacity', () => {
 
   /* The load counts the computer's agents too: a part that waited for its cores there never started on a computer that
      ran no part at all. */
+  /* #2295: a disk at the limit it sets itself takes no new part until its node says it cooled; what runs there goes on. */
+  it('gives no part to a computer whose node says its disk is hot', () => {
+    const hot = { key: 'one', load: { ...load('linux'), diskHeat: { celsius: 71, limit: 70, hot: true } }, busy: false, usage: NO_PARTS };
+    expect(runBlock(hot, need)).toBe('heat');
+    expect(runBlock({ ...hot, load: { ...hot.load, diskHeat: { celsius: 66, limit: 70, hot: false } } }, need)).toBeNull();
+  });
+
   it('gives a computer that runs no part the next one however loaded it is, and the one after only free cores', () => {
     const idle = { key: 'one', load: { ...load('linux'), hostCpus: 8, hostLoad: 5.6 }, busy: false, usage: NO_PARTS };
     const five = { memoryBytes: 4, cores: 5 };

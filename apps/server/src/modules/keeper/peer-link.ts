@@ -6,7 +6,7 @@ import type { Client, TunnelSettings } from '../link/tunnel.js';
 import { holdThroughOneEmptyRead, TunnelKeeper } from '../link/tunnel.js';
 import { peerClientFor, peerClientId, type PeerServices } from '../link/peer-client.js';
 import { PeerDoor } from '../../net/peer-door.js';
-import { PeerServer, type PeerServerOptions } from '../../net/peer-server.js';
+import { PeerServer, type PeerLimitEpisode, type PeerServerOptions } from '../../net/peer-server.js';
 import type { Target } from '../../net/proxy.js';
 import { askApp } from './app-call.js';
 import type { PeerBackups } from './backups.js';
@@ -173,6 +173,11 @@ export class PeerLink {
   /* The bytes this machine's database sent that machine over the peer link. */
   dbBytes(machine: string): number {
     return this.server?.dbBytes(machine) ?? 0;
+  }
+
+  /* Active or recent HTTP/2 limit episodes observed by this peer server; none before it listens. */
+  peerLimits(): PeerLimitEpisode[] {
+    return this.server?.limitEpisodes() ?? [];
   }
 
   /* The ports the peer link listens on, once it does. */

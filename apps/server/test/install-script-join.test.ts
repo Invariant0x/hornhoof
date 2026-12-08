@@ -86,6 +86,38 @@ describe('install.sh', () => {
     expect(r.out).toMatch(/Claude: needs sign-in, sign in once in Hornhoof under Subscriptions/);
   });
 
+  /* A run with no terminal, as one under systemd-run (#2421): the computer's own tty looks at HORNHOOF_TTY, not the stub. */
+  it.each<[string, Record<string, string>]>([
+    ['a plain file', {}],
+    ['/dev/null', { HORNHOOF_TTY: '/dev/null' }],
+  ])('starts no sign-in where what it reads the terminal from is %s, and says in one line how to sign in instead', (_, env) => {
+    const r = install({ omit: ['tty'], env: { STUB_STATUS: 'after_login', ...env } });
+    expect(r.code).toBe(0);
+    expect(r.calls.filter(c => c.startsWith('docker exec -it'))).toEqual([]);
+    expect(r.calls.filter(c => c.startsWith('tty ') || c.includes('/data/login-url'))).toEqual([]);
+    expect(r.out).not.toContain('Signing in to');
+    for (const name of ['hornhoof-claude-1c07dac4', 'hornhoof-codex-9f1e2d3c']) {
+      expect(r.out).toContain(`The sign-in on ${name} did not start, because this command runs without a terminal. Sign in once in Hornhoof under Subscriptions, or run the install command again in a terminal, without --join.`);
+    }
+  });
+
+  it('says only to run the install command again in a terminal for a program Hornhoof does not sign in, where no terminal runs it', () => {
+    const name = `hornhoof-antigravity-${SUB_A.slice(0, 8)}`;
+    const r = install({ omit: ['tty'], env: { STUB_JOIN_BODY: `${SUB_A} antigravity node-key-aaaaaaaaaaaaaaaa\\n` } });
+    expect(r.code).toBe(0);
+    expect(r.calls.filter(c => c.startsWith('docker exec -it'))).toEqual([]);
+    expect(r.out).toContain(`The sign-in or first setup on ${name} did not start, because this command runs without a terminal. Run the install command again in a terminal, without --join.`);
+    expect(r.out).not.toContain('Sign in once in Hornhoof under Subscriptions, or run the install command again in a terminal');
+  });
+
+  it('signs in from the terminal as before on a computer without the tty command', () => {
+    const r = install({ omit: ['tty'], lacks: ['tty'], env: { STUB_STATUS: 'after_login' } });
+    expect(r.code).toBe(0);
+    expect(r.calls.filter(c => c.startsWith('docker exec -it') && c.endsWith('login'))).toHaveLength(2);
+    expect(r.calls.filter(c => c.startsWith('tty '))).toEqual(['tty typed-answer', 'tty typed-answer']);
+    expect(r.out).not.toContain('runs without a terminal');
+  });
+
   it("takes the owner to agy's terms again on an update, and names that step when the owner leaves it", () => {
     const name = `hornhoof-antigravity-${SUB_A.slice(0, 8)}`;
     const r = install({ args: [], env: { STUB_CONTAINERS: `${name}=${SERVER}`, STUB_STATUS: 'needs_setup', STUB_LOGIN_EXIT: '1' } });

@@ -1011,13 +1011,27 @@ describe('Machines', () => {
   });
 
   it.each([
-    ['en', (attempts: number, since: string) => `Copy: given up after ${attempts} failed attempts in a row (${since}). Nothing more is copied to this machine until it is asked for.`],
-    ['ru', (attempts: number, since: string) => `Копия: оставлена после ${attempts} неудачных попыток подряд (${since}). На эту машину больше ничего не копируется, пока об этом не попросят.`],
+    ['en', (attempts: number, since: string) => `Copy: given up after ${attempts} failed attempts in a row (${since}). It is tried again by itself later.`],
+    ['ru', (attempts: number, since: string) => `Копия: оставлена после ${attempts} неудачных попыток подряд (${since}). Позже она начнется снова сама.`],
   ] as const)('says a copy was given up, after how many attempts and since when, in %s', async (language, words) => {
     const iso = '2026-11-24T19:30:00.000Z';
     shown(language, [{ ...MACHINES[0]!, id: 'g0', hostname: 'given-up', data: held({ number: 2, copy: { line: 'stopped', why: 'gave_up', attempts: 4, since: iso } }) }]);
     await shownTable();
     expect(within(settings('given-up')).getByText(words(4, clock(language, iso)!))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'Up to date', 'Will not take over the server by itself: slow connection'],
+    ['ru', 'Актуальна', 'Не подхватит сервер сама: медленная связь'],
+  ] as const)('says under its line that a copy over a slow path will not take the server by itself, in %s', async (language, ready, words) => {
+    shown(language, [
+      { ...MACHINES[0]!, id: 'w0', hostname: 'far', data: { ...held({ number: 2, copy: { line: 'ready' } }), slowPath: true } },
+      { ...MACHINES[0]!, id: 'w1', hostname: 'near', data: held({ number: 3, copy: { line: 'ready' } }) },
+    ]);
+    await shownTable();
+    expect(within(settings('far')).getByText(words)).toBeInTheDocument();
+    expect(within(settings('far')).getByText(ready)).toBeInTheDocument();
+    expect(within(settings('near')).queryByText(words)).not.toBeInTheDocument();
   });
 
   it('lets the CEO ask for a copy again once it was given up, and offers that for no other stop', async () => {
@@ -1400,6 +1414,23 @@ describe('Machines', () => {
     render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
     expect(await screen.findByText(two)).toBeInTheDocument();
     expect(screen.getByText(only(clock(language as 'en' | 'ru', since)!))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'rack-01 leads. Copies: far. If rack-01 stops, none takes over by itself: slow connection.', 'rack-01 leads. far and near keep copies; near takes over if rack-01 stops.'],
+    ['ru', 'rack-01 ведет компанию. Копии: far. Если rack-01 остановится, ни одна не возьмет сервер сама: медленная связь.', 'rack-01 ведет компанию. far и near хранят копии; near возьмет сервер, если rack-01 остановится.'],
+  ])('names no copy over a slow path as the one that takes over, in %s', async (language, none, other) => {
+    localStorage.setItem('hh-lang', language);
+    const far = { hostname: 'far', sync: false, slowPath: true };
+    /* A wait here has no limit, so the line is waited for by how it starts and then read: other words fail. */
+    const line = async () => (await screen.findByText(/^rack-01 (leads\.|ведет компанию\.)/)).textContent;
+    lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far], onlySince: null } }] });
+    const view = render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(await line()).toBe(none);
+    view.unmount();
+    lists({ 'GET /api/machines': [200, { machines: MACHINES, builtin: null, copies: { leader: 'rack-01', copies: [far, { hostname: 'near', sync: false }], onlySince: null } }] });
+    render(<LanguageProvider><Machines me={ME} /></LanguageProvider>);
+    expect(await line()).toBe(other);
   });
 
   it('says nothing of copies where the server tells none', async () => {

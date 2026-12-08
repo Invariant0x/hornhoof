@@ -877,6 +877,12 @@ describe('Antigravity subagent conversations', () => {
     const reqId = randomUUID();
     await host.operatorMessage({ type: 'program.recovery_state_get', agentKey, jobId: job1, instance: job1, request: reqId, case: reqId });
     expect(operatorSent).toContainEqual(expect.objectContaining({ type: 'program.recovery_state', request: reqId, program: 'here', input: 'empty' }));
+    /* #2401: program_screen asks the same program and sees it, with its input as empty, where the recovery state sees it. */
+    const state = operatorSent.find(frame => (frame as { request?: string }).request === reqId) as { current: string };
+    vi.spyOn(host as unknown as { operatorPane(key: string): Promise<{ cols: number; rows: number; cells: string }> }, 'operatorPane').mockResolvedValue({ cols: 120, rows: 40, cells: withHint(doneBase) });
+    const look = randomUUID();
+    await host.operatorMessage({ type: 'program.view_get', agentKey, request: look });
+    expect(operatorSent).toContainEqual(expect.objectContaining({ type: 'program.view', request: look, result: 'ok', instance: state.current, input: 'empty' }));
 
     const second = await untilSettled(host.run(job(job2, 2, 'Second 1.5.19 assignment', mainId)));
     expect(second).toMatchObject({ ok: true, sessionId: mainId, result: 'Turn 2 complete.' });

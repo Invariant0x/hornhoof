@@ -4,16 +4,18 @@ import { ProgramKey, type OperatorQuestion, type ProgramInputResult, type Progra
 import { redactExact } from '@hornhoof/protocol/redaction';
 import { and, desc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
-import { agents, departments, jobs, programOperatorCases, subscriptions } from '../../db/schema.js';
+import { agents, departments, jobs, nodes, programOperatorCases, subscriptions } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { agentParty } from '../events/parties.js';
-import { identityOf, ownBuiltin } from '../nodes/hub.js';
+import { identityOf, nodeIdentity, ownBuiltin } from '../nodes/hub.js';
+import { liveNode } from '../nodes/nodes.js';
 import { logTurnFact } from '../tasks/turn-log.js';
 import type { OperatorCaller } from './authorization.js';
 import { settleAnsweredQuestions, syncOperatorCases } from './cases.js';
 import { operatorNotification } from './notifications.js';
 import { pictureSecrets, renderPicture, storeCasePicture } from './pictures.js';
+import { goingOn, programNodeOnPlan, reachedNode } from './recovery-state.js';
 import { requestProgramInput, requestProgramView, type ProgramAt } from './rpc.js';
 import { operatorTransaction } from './transactions.js';
 type Job = typeof jobs.$inferSelect;
@@ -35,23 +37,54 @@ export async function authorizeAccess(ctx: Ctx, caller: OperatorCaller): Promise
   return found.me;
 }
 
-/* What reached a node: a turn that started there, one that runs, or one that went out to a node named and waits there. A
-   message that waits in the employee's queue on no node yet is none, however new: the turn it waits behind has the screen. */
-const reachedNode = or(isNotNull(jobs.startedAt), eq(jobs.status, 'running'), and(eq(jobs.status, 'queued'), or(isNotNull(jobs.nodeId), isNotNull(jobs.builtinMachine))));
+async function activeProgram(ctx: Ctx, target: Agent): Promise<Program | null> {
+  const [active] = await ctx.db.select({ job: jobs, sub: subscriptions }).from(jobs)
+    .innerJoin(subscriptions, and(eq(subscriptions.id, jobs.subscriptionId), eq(subscriptions.companyId, target.companyId)))
+    .leftJoin(nodes, and(eq(nodes.id, jobs.nodeId), eq(nodes.subscriptionId, subscriptions.id), liveNode))
+    .where(and(eq(jobs.agentId, target.id), eq(jobs.companyId, target.companyId), eq(jobs.kind, 'conversation'), goingOn, or(eq(subscriptions.kind, 'api_key'), isNotNull(nodes.id))))
+    .orderBy(desc(jobs.createdAt)).limit(1);
+  const node = active && identityOf(active.sub, active.job.nodeId, active.job.builtinMachine, ownBuiltin(ctx.config));
+  return active && node ? { agentId: target.id, node, job: active.job, name: target.name } : null;
+}
 
-/* The employee's program where its last turn on its plan went, of any department and on any plan. Never the caller's own,
-   and never a person's own assistant's, which is its owner's alone. */
+async function lastConversationJob(ctx: Ctx, target: Agent, nodeId: string): Promise<Job | null> {
+  const base = and(eq(jobs.agentId, target.id), eq(jobs.companyId, target.companyId), eq(jobs.kind, 'conversation'));
+  const [onNode] = await ctx.db.select().from(jobs).where(and(base, eq(jobs.nodeId, nodeId), reachedNode)).orderBy(desc(jobs.createdAt)).limit(1);
+  if (onNode) return onNode;
+  const [any] = await ctx.db.select().from(jobs).where(base).orderBy(desc(jobs.createdAt)).limit(1);
+  return any ?? null;
+}
+
+async function personalProgram(ctx: Ctx, target: Agent, sub: typeof subscriptions.$inferSelect): Promise<Program> {
+  const nodeId = await programNodeOnPlan(ctx, { agentId: target.id, companyId: target.companyId, subscriptionId: sub.id, placedNodeId: target.nodeId });
+  const job = nodeId ? await lastConversationJob(ctx, target, nodeId) : null;
+  if (!nodeId || !job) throw unavailable('no_program');
+  return { agentId: target.id, node: nodeIdentity(nodeId), job, name: target.name };
+}
+
+async function apiKeyProgram(ctx: Ctx, target: Agent): Promise<Program> {
+  const [found] = await ctx.db.select({ job: jobs, sub: subscriptions }).from(jobs)
+    .innerJoin(subscriptions, and(eq(subscriptions.id, jobs.subscriptionId), eq(subscriptions.companyId, target.companyId), eq(subscriptions.kind, 'api_key')))
+    .where(and(eq(jobs.agentId, target.id), eq(jobs.companyId, target.companyId), eq(jobs.kind, 'conversation'), reachedNode))
+    .orderBy(desc(jobs.createdAt)).limit(1);
+  const node = found && identityOf(found.sub, null, found.job.builtinMachine ?? target.builtinMachine, ownBuiltin(ctx.config));
+  if (!found || !node) throw unavailable('no_program');
+  return { agentId: target.id, node, job: found.job, name: target.name };
+}
+
+/* The employee's program, of any department and on any plan: a turn going on now, else on a personal plan on the node its
+   recovery state is asked on too, else on a key where its last turn ran. Never the caller's own, and never a person's own
+   assistant's, which is its owner's alone. */
 async function programOf(ctx: Ctx, me: Agent, employee: string): Promise<Program> {
   const [target] = await ctx.db.select().from(agents).where(and(eq(agents.id, employee), eq(agents.companyId, me.companyId), ne(agents.kind, 'assistant'), isNull(agents.removedAt)));
   if (!target || target.id === me.id) throw accessRefused();
-  const [found] = await ctx.db.select({ agent: agents, job: jobs, sub: subscriptions }).from(agents)
-    .innerJoin(jobs, and(eq(jobs.agentId, agents.id), eq(jobs.subscriptionId, agents.subscriptionId)))
-    .innerJoin(subscriptions, eq(subscriptions.id, jobs.subscriptionId))
-    .where(and(eq(agents.id, target.id), eq(jobs.companyId, me.companyId), eq(jobs.kind, 'conversation'), eq(subscriptions.companyId, me.companyId), reachedNode))
-    .orderBy(desc(jobs.createdAt)).limit(1);
-  const node = found && identityOf(found.sub, found.job.nodeId, found.job.builtinMachine, ownBuiltin(ctx.config));
-  if (!found || !node) throw unavailable('no_program');
-  return { agentId: found.agent.id, node, job: found.job, name: found.agent.name };
+  const active = await activeProgram(ctx, target);
+  if (active) return active;
+  const [sub] = target.subscriptionId
+    ? await ctx.db.select().from(subscriptions).where(and(eq(subscriptions.id, target.subscriptionId), eq(subscriptions.companyId, me.companyId), isNull(subscriptions.removedAt)))
+    : [];
+  if (!sub) throw unavailable('no_program');
+  return sub.kind === 'personal' ? personalProgram(ctx, target, sub) : apiKeyProgram(ctx, target);
 }
 
 /* Only the values of secrets are masked; the rest of the screen, the question and the input line are as the program shows them. */

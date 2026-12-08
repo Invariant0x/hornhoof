@@ -74,11 +74,14 @@ PULLED="${HORNHOOF_PULLED:-}"
 APP_REF="${HORNHOOF_APP_REF:-}"
 NODE_REF="${HORNHOOF_NODE_REF:-}"
 UPDATER_REF="${HORNHOOF_UPDATER_REF:-}"
-# An updater says so once the server let the work of the nodes on this computer end, or was told to stop it.
-NODES_FREE="${HORNHOOF_NODES_FREE:-}"
-# The ones of them it may replace, when the server said so of each: builtin, and the plan of each other node. The others go
-# on with what they run. Empty: all of them.
+# The nodes on this computer an updater may replace, as the server said of each that its work ended: builtin, and the plan
+# of each other node. The others go on with what they run. Empty: all of them. An updater from before this also said that
+# the nodes were free for an urgent or a confirmed update of the server; a word that names none of them moves none (#2426).
 NODES_ONLY="${HORNHOOF_NODES_ONLY:-}"
+# On a server-shaped follower (replica.json), the leader already drained the machine before go_at, and catch_up_nodes does not run.
+COPY_NODES="${HORNHOOF_COPY_NODES:-}"
+# From replace_nodes after the server confirmed all behind nodes are free (including servers from before .free).
+DRAINED_NODES="${HORNHOOF_NODES_DRAINED:-}"
 # A security update replaces the nodes now, and what they run stops with them.
 URGENT=''
 # The nodes this run left as they are, since it could not learn when their work ends.
@@ -643,7 +646,7 @@ start_node() {
   # agents' programs, so the node runs outside it; Docker skips the option where AppArmor is off, as on a Mac.
   "${DOCKER[@]}" run -d --name "$name" --label "$LABEL=$id" --label "$SERVER_LABEL=$SERVER" --restart unless-stopped --cap-drop ALL \
     --user 0:0 --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL --cap-add SETGID --cap-add SETUID --cap-add SYS_PTRACE \
-    --security-opt no-new-privileges --security-opt apparmor=unconfined --shm-size 2g -v "$name:/data" ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} \
+    --security-opt no-new-privileges --security-opt apparmor=unconfined --shm-size 2g -v "$name:/data" -v hornhoof-disk:/disk ${NODE_NET[@]+"${NODE_NET[@]}"} ${NODE_HOSTS[@]+"${NODE_HOSTS[@]}"} \
     ${HOST_ENV[@]+"${HOST_ENV[@]}"} "$IMAGE" > /dev/null || started=''
   if [ -z "$started" ] || ! node_healthy "$name"; then
     restore_old_node "$name" "$old" "$PREVIOUS_ADDRESS"
@@ -874,10 +877,30 @@ sign_in_help() {
   say "$RULE"
 }
 
+# Whether TTY is a terminal a person types in, which docker exec -it needs for the program's own sign-in: a run under
+# systemd-run and the like has /dev/null there (#2421). A computer without the tty command signs in as before.
+terminal_here() {
+  command -v tty > /dev/null 2>&1 || return 0
+  { tty -s < "$TTY"; } > /dev/null 2>&1
+}
+
+# no_terminal_sign_in <name> <provider>: the one line that says how to sign in on a node where no terminal runs this command.
+no_terminal_sign_in() {
+  if signs_in_hornhoof "$2"; then
+    say "The sign-in on $1 did not start, because this command runs without a terminal. Sign in once in Hornhoof under Subscriptions, or run the install command again in a terminal, without --join."
+  else
+    say "The sign-in or first setup on $1 did not start, because this command runs without a terminal. Run the install command again in a terminal, without --join."
+  fi
+}
+
 login_node() {
   local name=$1 provider watcher
   provider=${name#hornhoof-}
   provider=${provider%-*}
+  if ! terminal_here; then
+    no_terminal_sign_in "$name" "$provider"
+    return 0
+  fi
   sign_in_help "$name" "$provider"
   "${DOCKER[@]}" exec "$name" rm -f /data/login-url > /dev/null 2>&1 || true
   watch_link "$name" &
@@ -1973,7 +1996,7 @@ sweep_nodes() {
         remove_node "$name"
         continue
       fi
-      if [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" = "$IMAGE" ] && node_healthy "$name"; then
+      if runs_image "$name" "$IMAGE" && node_healthy "$name"; then
         needs_node_network "$name" "$target_net" || continue
       fi
       if [ -z "$pulled" ]; then
@@ -1994,6 +2017,22 @@ sweep_nodes() {
     done
     local_aliases=''
   done <<< "$urls"
+}
+
+# runs_image <node> <image>: whether the node runs that image, comparing container Image ID against target Image ID first
+# and falling back to Config.Image only when a container inspect omits Image (#2426).
+runs_image() {
+  local running from target
+  target=$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$2" 2> /dev/null || true)
+  running=$("${DOCKER[@]}" inspect --format '{{.Image}}' "$1" 2> /dev/null || true)
+  if [ -n "$running" ] && [ -n "$target" ]; then
+    [ "$running" = "$target" ]
+    return $?
+  fi
+  from=$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$1" 2> /dev/null || true)
+  [ -n "$from" ] || return 1
+  [ "$from" != "$2" ] || return 0
+  [ -n "$target" ] && [ "$("${DOCKER[@]}" image inspect --format '{{.Id}}' "$from" 2> /dev/null || true)" = "$target" ]
 }
 
 # Whether the server's built-in node runs now on NODE_REF.
@@ -2017,13 +2056,20 @@ prepare_builtin_stop() {
 
 # Whether the nodes stay as they are for now while the app goes in: one on another image has work to let end, so the
 # updater replaces it when the server says it is free. An updater from before this never does, and leaves that to the
-# updater it starts next. A node that does not run has nothing to wait for.
+# updater it starts next. A node that does not run has nothing to wait for. An urgent or a confirmed update of the server
+# leaves them too, so the turns on them go on (#2426); only --urgent, given by hand, stops them now.
 nodes_stay() {
+  [ -z "$URGENT" ] || return 1
   node_unchanged "$@" && return 0
-  [ -z "$NODES_FREE" ] && [ -z "$URGENT" ] || return 1
+  [ -z "$COPY_NODES" ] && [ -z "$DRAINED_NODES" ] || return 1
   local cid
   cid=$(cd "$SERVER_DIR" && "$@" ps -q node 2> /dev/null) || true
   [ -n "$cid" ] && [ "$("${DOCKER[@]}" inspect --format '{{.State.Running}}' "$cid" 2> /dev/null)" = true ]
+}
+
+updater_sweeps_nodes() {
+  if [ -n "$COPY_NODES" ] || [ -n "$DRAINED_NODES" ]; then return 0; fi
+  case "$NODE_REF" in *@sha256:*) return 1 ;; *) return 0 ;; esac
 }
 
 # Only the nodes the updater named, whatever image the built-in node runs: each is free by itself. The app and what it
@@ -2845,11 +2891,12 @@ start_services() {
   if [ -n "$FROM_UPDATER" ]; then
     if nodes_stay "$@"; then
       start_app "$@" up -d --no-build app
-      if [ -n "$NODES_FREE" ] && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
+      if [ -n "$COPY_NODES" ] && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
     else
+      # The built-in node does not run, so it has no turn to wait for. Each plan node goes once the server names it.
       prepare_builtin_stop "$@"
       start_app "$@" up -d --no-build app node
-      sweep_nodes "$@"
+      if updater_sweeps_nodes && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
     fi
     return 0
   fi
@@ -2860,6 +2907,7 @@ start_services() {
   else
     prepare_builtin_stop "$@"
     start_app "$@" up -d --no-build
+    if [ -n "$URGENT" ] && [ -z "$NETWORKS_HELD" ]; then sweep_nodes "$@"; fi
   fi
 }
 
@@ -3081,15 +3129,45 @@ needs_node_network() {
   return 0
 }
 
+# server_of_company_here <own project> <company> <servers>: whether one unambiguous server's install of the company runs on
+# this computer and answers for one of the addresses this core joined (#2426).
+server_of_company_here() {
+  local own=$1 company=$2 servers=$3 project folder settings port urls url count=0 matched=0
+  [ -n "$company" ] && [ -n "$servers" ] || return 1
+  while IFS='|' read -r project folder _; do
+    [ -n "$project" ] && [ "$project" != "$own" ] || continue
+    settings=$(install_settings "$project" "$folder")
+    case "$(setting_of "$settings" HORNHOOF_ROLE):$(setting_of "$settings" COMPOSE_FILE)" in
+      worker:* | *compose.worker.yaml*) continue ;;
+    esac
+    same_company "$project" "$settings" "$company" || continue
+    count=$((count + 1))
+    port=$(install_port "$settings")
+    urls=$(install_urls "$settings" "$port")
+    while IFS= read -r url; do
+      [ -n "$url" ] || continue
+      if printf '%s\n' "$servers" | grep -Fxq -- "$url"; then
+        matched=1
+        break
+      fi
+    done <<< "$urls"
+  done < <(hornhoof_servers)
+  [ "$count" -eq 1 ] && [ "$matched" -eq 1 ]
+}
+
 # The company's nodes on this machine, whichever of its addresses each joined through, go to the node image of the core's
 # build: each only when it runs another or sits off its company's front network, with its work let end first, and each as
-# soon as its own work has ended.
+# soon as its own work has ended. On the computer of a server of the company they are that server's to move.
 worker_nodes_update() {
   local env_file="$SERVER_DIR/.env" entry name id provider seen=' ' project company servers aliases local_aliases target_net=''
   IMAGE="${HORNHOOF_NODE_IMAGE:-$NODE_REF}"
   project=$(server_project)
   company=$(install_company "$project" "$(install_settings "$project" "$SERVER_DIR")")
   servers=$(core_servers "$env_file")
+  if server_of_company_here "$project" "$company" "$servers"; then
+    say "A server of this company runs on this computer, and the updater beside it moves the nodes here when their work ends, so they stay as they are."
+    return 0
+  fi
   TARGET_COMPANY=$company
   use_company_front "$project"
   if [ -n "$TARGET_PROJECT" ]; then
@@ -3107,7 +3185,7 @@ worker_nodes_update() {
       id=${entry#*:}
       case "$seen" in *" $name "*) continue ;; esac
       seen="$seen$name "
-      if [ "$("${DOCKER[@]}" inspect --format '{{.Config.Image}}' "$name" 2> /dev/null || true)" = "$IMAGE" ]; then
+      if runs_image "$name" "$IMAGE" && node_healthy "$name"; then
         needs_node_network "$name" "$target_net" || continue
       fi
       provider=${name#hornhoof-}

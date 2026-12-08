@@ -5,6 +5,26 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.46.5] - 2026-12-07
+
+### Fixed
+
+- A personal plan node rechecks a provider-refused sign-in with exponential backoff and on retry, clears the refusal as soon as a live turn succeeds, and restores a missing Claude token file while a live session on the node still runs with it.
+- Waiting work and employees move onto an eligible fallback plan within its usage limit and task share when their home plan loses its sign-in, waits for first setup, or loses its machines on a plan with configured fallbacks, return home once the plan is ready again, and notify the orchestrator once with the waiting turn count and recovery step when no fallback has room.
+
+## [0.46.4] - 2026-12-07
+
+### Fixed
+
+- Type, style and named test file checks on a node wait only for a few GB of free disk, not the 20 GB of builds and browser suites, and leftover test folders that no running process holds are removed before a check is refused.
+- A refused check names the free space it waits for and the space there is now, both in GB.
+
+## [0.46.3] - 2026-12-07
+
+### Added
+
+- A machine card offers Install again for a lost node of the owner's own plan: after a confirm, the node's old key stops working, a command for that machine alone installs the node again, and the node keeps its id; a connected node, a plan with no node on the machine and other people are refused.
+
 ## [0.46.2] - 2026-12-07
 
 ### Fixed

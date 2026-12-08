@@ -3,13 +3,21 @@ import { DISK_CLEANED_MAX, type DiskPart, type DiskReport } from '@hornhoof/prot
 export const DISK_GB = 1_000_000_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/* What a node keeps free for heavy work: a share of its disk, and never less than an amount, so the line follows the disk
-   and not the machine it came with. */
-export type DiskSettings = { share: number; amount: number };
-export const DISK_SETTINGS: DiskSettings = { share: 0.1, amount: 20 * DISK_GB };
+/* What a node keeps free: for heavy work, a share of its disk, and never less than an amount, so the line follows the disk and
+   not the machine it came with; and for a light check of types, style or tests, which needs a few hundred MB at most, only a
+   few GB, whatever the disk. A light check waits for the larger line of heavy work no more than it needs to. */
+export type DiskSettings = { share: number; amount: number; light?: number };
+export const DISK_LIGHT = 3 * DISK_GB;
+export const DISK_SETTINGS = { share: 0.1, amount: 20 * DISK_GB, light: DISK_LIGHT } satisfies DiskSettings;
 
 export function diskThreshold(total: number, { share, amount }: DiskSettings): number {
   return Math.max(Math.round(share * total), amount);
+}
+
+/* What a light check needs free: its own amount, and never more than heavy work needs, so a disk set to keep little free keeps
+   it for both. */
+export function lightThreshold(total: number, settings: DiskSettings): number {
+  return Math.min(settings.light ?? DISK_LIGHT, diskThreshold(total, settings));
 }
 
 export const diskResume = (threshold: number): number => Math.round(threshold * 1.1);
@@ -20,12 +28,18 @@ export function diskRequired(report: Pick<DiskReport, 'free' | 'threshold' | 'lo
 
 const whole = (text: string | undefined, max: number): number | null => (text && /^\d+$/.test(text) && Number(text) <= max ? Number(text) : null);
 
-/* The machine's owner may set the share in percent, HORNHOOF_DISK_SHARE, and the amount in decimal GB, HORNHOOF_DISK_GB. A value
-   that is not a whole number in range keeps the default. */
-export function diskSettings(env: Record<string, string | undefined>): DiskSettings {
+/* The machine's owner may set the share in percent, HORNHOOF_DISK_SHARE, the amount in decimal GB, HORNHOOF_DISK_GB, and the
+   amount a light check needs in decimal GB, HORNHOOF_DISK_LIGHT_GB. A value that is not a whole number in range keeps the
+   default. */
+export function diskSettings(env: Record<string, string | undefined>): typeof DISK_SETTINGS {
   const share = whole(env.HORNHOOF_DISK_SHARE, 90);
   const amount = whole(env.HORNHOOF_DISK_GB, 4096);
-  return { share: share === null ? DISK_SETTINGS.share : share / 100, amount: amount === null ? DISK_SETTINGS.amount : amount * DISK_GB };
+  const light = whole(env.HORNHOOF_DISK_LIGHT_GB, 4096);
+  return {
+    share: share === null ? DISK_SETTINGS.share : share / 100,
+    amount: amount === null ? DISK_SETTINGS.amount : amount * DISK_GB,
+    light: light === null ? DISK_SETTINGS.light : light * DISK_GB,
+  };
 }
 
 /* A disk as a cleaning leaves it: what is free on it and what the node needs free there. */

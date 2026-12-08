@@ -106,11 +106,16 @@ describe('install.sh when the updater names the nodes that are free', () => {
     expect(touched(r.calls, CLAUDE)).toEqual([]);
   });
 
-  it('replaces them all, as before, when it names none', () => {
+  /* #2426: the server names each node it lets go of; a word that names none is an urgent or a confirmed update of an
+     updater from before this, and the nodes go on with their turns. */
+  it('leaves them all with their turns when it names none (#2426)', () => {
     const r = fromUpdater({});
-    expect(r.calls).toContain(APP_AND_NODE);
-    expect(removedOld(r.calls, CLAUDE)).toBe(true);
-    expect(removedOld(r.calls, GOOGLE)).toBe(true);
+    expect(r.code).toBe(0);
+    expect(started(r.calls)).toContain('docker compose up -d --no-build app');
+    expect(r.calls).not.toContain(APP_AND_NODE);
+    expect(r.calls).not.toContain(STOPS_BUILTIN);
+    expect(touched(r.calls, CLAUDE)).toEqual([]);
+    expect(touched(r.calls, GOOGLE)).toEqual([]);
   });
 
   it('matches a whole plan, never part of a longer one', () => {

@@ -1,4 +1,4 @@
-import type { DiskReport } from '@hornhoof/protocol';
+import type { AdmitReason, DiskReport } from '@hornhoof/protocol';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, machines, people } from '../../db/schema.js';
@@ -9,8 +9,9 @@ import type { NodeHub } from './hub.js';
    read from what the machine's nodes say now, so there is nothing to create or to close: the card is there while a node
    says it is low and goes once it has room again or is off the line. names: the names of the company's employees whose
    work the node keeps because it can't be restored, by the folder it keeps it in; a folder of no employee of the company
-   has none. */
-export type MachineLow = { id: string; hostname: string; owner: { id: string; name: string } | null; since: string; disk: DiskReport; names: Record<string, string> };
+   has none. turnsHeld: why no new turn starts on the machine, as its computer's own disk is under its reserve, with the
+   figures, the reserve and the room that lets turns start again; left out while turns may start (#2374). */
+export type MachineLow = { id: string; hostname: string; owner: { id: string; name: string } | null; since: string; disk: DiskReport; names: Record<string, string>; turnsHeld?: AdmitReason[] };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -30,11 +31,25 @@ function saidDisk(hub: NodeHub, ids: string[]): DiskReport | undefined {
   return online ? load?.disk : undefined;
 }
 
-/* The card of a machine whose disk is low, the names still to come; none while it has room. */
+/* Why the machine's disk holds new turns back, while it does; nothing while they may start. */
+const turnsHeldBy = (disk: DiskReport): Pick<MachineLow, 'turnsHeld'> => {
+  const turn = disk.machine?.admission.turn;
+  const held = turn?.status === 'stopped' ? turn.reasons.filter(reason => reason.effect === 'stop') : [];
+  return held.length ? { turnsHeld: held } : {};
+};
+
+/* Since when the card is up: since the disk went low, else since the computer's own disk holds new turns back. */
+const cardSince = (disk: DiskReport, held: boolean): string | null | undefined => disk.low?.since ?? (held ? disk.machine?.heldSince : null);
+
+/* The card of a machine whose disk is low, or whose computer's own disk holds new turns back, the names still to come;
+   none while it has room. */
 function lowCard(machine: Machine, disk: DiskReport | undefined): Omit<MachineLow, 'names'>[] {
-  if (!disk?.low) return [];
+  if (!disk) return [];
+  const held = turnsHeldBy(disk);
+  const since = cardSince(disk, Boolean(held.turnsHeld));
+  if (!since) return [];
   const owner = machine.ownerId && machine.ownerName !== null ? { id: machine.ownerId, name: machine.ownerName } : null;
-  return [{ id: machine.id, hostname: machine.hostname, owner, since: disk.low.since, disk }];
+  return [{ id: machine.id, hostname: machine.hostname, owner, since, disk, ...held }];
 }
 
 /* The names of the employees among the folders a disk keeps work in. */

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { MACHINE_KINDS } from '@hornhoof/protocol';
+import { DISK_BUDGETS, HOST_RESERVE_MIN_BYTES, MACHINE_KINDS, type ServerMessage } from '@hornhoof/protocol';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { seesAgentId, viewerOf } from '../../auth/agent-view.js';
@@ -40,7 +40,7 @@ import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, typ
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
 import { silenceOnCards } from './machine-silent.js';
-import { machineFolders } from './machine-disk.js';
+import { diskUseOf, machineFolders } from './machine-disk.js';
 import { builtinMachine, isServerInstall, liveNode, otherBuild, settlePlans, shownMachine } from './nodes.js';
 import { nodesNotBack, type NotBack } from './not-back.js';
 import { machineProgramNodes, machineProgramState, machineProgramRoutes, programsFor } from './programs.js';
@@ -83,6 +83,64 @@ function cardBuiltin(
 const buildLine = (image: string, build: LeaderBuild): string => `build ${build.tag} ${image}@${build.digest} ${image}-node@${build.nodeDigest} ${image}-updater@${build.updaterDigest}\n`;
 
 const IdParams = z.object({ id: z.uuid() });
+
+/* A machine's disk is looked at again at the word of its owner or the CEO, by themselves or through the orchestrator: not
+   another who sees the whole company, and never through a head (#2374). A machine of another company does not exist for
+   the person. */
+function assertDecidesDisk(me: { id: string; companyId: string; isOwner: boolean; viaHead?: true }, machine: { companyId: string; personId: string }): void {
+  if (machine.companyId !== me.companyId) throw new ApiError(404, 'not_found', 'This machine does not exist.', 'machine_unknown');
+  if (me.viaHead || (machine.personId !== me.id && !me.isOwner)) throw new ApiError(403, 'forbidden', "Only the machine's owner or the CEO does this, by themselves or through the orchestrator.", 'not_owner');
+}
+
+/* The budget and the reserve are kept once for the whole computer, for every company whose nodes run on it: only the one who
+   joined the computer sets them, by themselves or through the orchestrator, and not the CEO of a computer that is not theirs.
+   The server's own computer keeps the book of its built-in node, which runs every company of the server: no company's word
+   sets its budget, through the built-in node or a plan node beside it on the same disk (#2374). */
+function assertSetsBudget(budget: boolean, me: { id: string; viaHead?: true }, machine: { id: string; personId: string }, server: { id: string } | null): void {
+  if (!budget) return;
+  if (me.viaHead || machine.personId !== me.id) throw new ApiError(403, 'forbidden', "Only the one who joined this computer sets its disk budget and reserve, by themselves or through the orchestrator.", 'not_owner');
+  if (server?.id === machine.id) throw new ApiError(403, 'forbidden', "The server's own computer runs every company of the server, so no company sets its disk budget or reserve.", 'not_owner');
+}
+
+/* The budget of Hornhoof's share of a machine's disk, 10 or 20 GB, and the reserve its computer's own disk keeps (#2374). A
+   field left out stays as it is, so the machine card that saves the budget alone keeps a reserve set before; null puts the
+   default back (20 GB; a twentieth of the disk, at least 15 GB). */
+const DiskBudgetBody = z
+  .object({
+    limitBytes: z.union([z.literal(DISK_BUDGETS[0]), z.literal(DISK_BUDGETS[1])]).nullable().optional(),
+    hostReserveBytes: z.number().int().min(HOST_RESERVE_MIN_BYTES).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  })
+  .refine(body => body.limitBytes !== undefined || body.hostReserveBytes !== undefined, 'Name the budget, the reserve or both.');
+/* The word to the machine's nodes, with only the fields the owner gave. */
+const budgetWord = ({ limitBytes, hostReserveBytes }: z.infer<typeof DiskBudgetBody>): ServerMessage => ({
+  type: 'disk.budget',
+  ...(limitBytes === undefined ? {} : { limitBytes }),
+  ...(hostReserveBytes === undefined ? {} : { hostReserveBytes }),
+});
+
+/* What the company's own nodes on a machine say of their disks. */
+const disksOf = (hub: NodeHub, nodes: readonly { id: string }[]) => nodes.map(node => hub.loadOf(nodeIdentity(node.id))?.disk);
+
+type Person = Awaited<ReturnType<typeof requirePerson>>;
+type MachineRow = typeof machines.$inferSelect;
+
+/* The nodes on a machine of the person's company that are on the line now, its computer's built-in node with them where
+   the server runs on it: each keeps the machine's disk book, so any of them carries the owner's word (#2374). */
+async function diskNodes({ db, config, hub }: Ctx, me: Person, machine: MachineRow, budget: boolean): Promise<NodeIdentity[]> {
+  assertDecidesDisk(me, machine);
+  const server = await builtinMachine(db, config.hostId, me.companyId, config.machineId);
+  assertSetsBudget(budget, me, machine, server);
+  const served = (await machineNodes(db, me.companyId)).filter(n => n.machineId === machine.id).map(n => nodeIdentity(n.id));
+  const own = server?.id === machine.id ? [ownBuiltin(config)] : [];
+  return [...served, ...own].filter(node => hub.isOnline(node));
+}
+
+/* Tells the machine's nodes on the line, and answers 202, or 409 while none of them is. */
+async function tellDisk(ctx: Ctx, me: Person, machine: MachineRow, reply: FastifyReply, message: ServerMessage) {
+  const told = (await diskNodes(ctx, me, machine, message.type === 'disk.budget')).filter(node => ctx.hub.send(node, message));
+  if (!told.length) throw new ApiError(409, 'conflict', 'No node of this machine is on the line now, so its disk cannot be changed or measured. Try again once it is.', 'machine_offline');
+  return reply.code(202).send({ told: told.length });
+}
 
 /* The machine's nodes that did not come back from an update; nothing on a machine with none. */
 function notBackOn(away: NotBack[], machineId: string) {
@@ -405,6 +463,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
               online: hub.isOnline(own),
               load: builtinLoad,
               turns: turnsOn(own, machineOfServer(config)),
+              ...diskUseOf(builtinLoad, me.companyId, []),
               ...copyNamesOf(builtinLoad?.disk?.copies),
               replicas: { count: 0, bytes: 0, companies: [] },
               running: running(a => a.builtin && onOwn(a.builtinMachine), p => p.builtin && onOwn(p.builtinMachine)),
@@ -434,6 +493,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           serverInstall: isServerInstall(m.machineKey),
           ...state,
           turns: turnsOn({ kind: 'node' }, m.id),
+          ...diskUseOf(state.load, me.companyId, disksOf(hub, on(m.id))),
           ...copyNamesOf(state.load?.disk?.copies),
           ...programs,
           programsOnline: programs.online,
@@ -485,6 +545,22 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (machine.personId !== me.id && me.scopeKind !== 'company') throw new ApiError(403, 'forbidden', 'Only the owner of this machine can do this.', 'not_owner');
     return machine;
   }
+
+  /* The budget of Hornhoof's share of the machine's disk and the reserve its computer's own disk keeps (#2374). */
+  app.patch('/api/machines/:id/disk-budget', async (req, reply) => {
+    const me = await requirePerson(req, db);
+    const { id } = IdParams.parse(req.params);
+    const word = budgetWord(DiskBudgetBody.parse(req.body));
+    return tellDisk(ctx, me, await ownMachine(me, id), reply, word);
+  });
+
+  /* A new look at the machine's disk now, with the computer's own, as its owner or the CEO asks: the next word of its nodes
+     says the result. */
+  app.post('/api/machines/:id/disk-measure', async (req, reply) => {
+    const me = await requirePerson(req, db);
+    const { id } = IdParams.parse(req.params);
+    return tellDisk(ctx, me, await ownMachine(me, id), reply, { type: 'disk.measure' });
+  });
 
   app.post('/api/machines/:id/disconnect', async (req, reply) => {
     const me = await requirePerson(req, db);

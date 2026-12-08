@@ -15,20 +15,21 @@ export const SUB_B = '9f1e2d3c-0000-4000-8000-000000000002';
 const TWO_LINES = `${SUB_A} claude node-key-aaaaaaaaaaaaaaaa\\n${SUB_B} codex node-key-bbbbbbbbbbbbbbbb\\n`;
 
 /* System tools the script and the stubs may use. Real docker, brew, curl and sudo are never reachable. */
-const TOOLS = ['bash', 'sh', 'env', 'cat', 'od', 'tr', 'head', 'base64', 'sleep', 'mkdir', 'rm', 'chmod', 'find', 'grep', 'sed', 'cut', 'cp', 'mv', 'touch', 'basename', 'dirname', 'wc', 'mktemp', 'date', 'sort', 'kill', 'printf', 'tail', 'awk', 'sha256sum', 'shasum', 'tee'];
+const TOOLS = ['bash', 'sh', 'env', 'cat', 'od', 'tr', 'head', 'base64', 'sleep', 'mkdir', 'rm', 'chmod', 'find', 'grep', 'sed', 'cut', 'cp', 'mv', 'touch', 'basename', 'dirname', 'wc', 'mktemp', 'date', 'sort', 'kill', 'printf', 'tail', 'awk', 'sha256sum', 'shasum', 'tee', 'tty'];
 /* The installer runs Docker's and Homebrew's install scripts only when their SHA-256 is the one it pins. */
 const sha256 = (stub: string) => createHash('sha256').update(readFileSync(join(STUBS, stub))).digest('hex');
 
-type Options = { script?: string; args?: string[]; omit?: string[]; env?: Record<string, string>; tty?: string };
+/* omit: stubs the computer runs its own program for, or none where it lacks that too; lacks: system tools it lacks. */
+type Options = { script?: string; args?: string[]; omit?: string[]; lacks?: string[]; env?: Record<string, string>; tty?: string };
 
-export function install({ script = SCRIPT, args = ['--join', CODE], omit = [], env = {}, tty = 'typed-answer\n' }: Options = {}) {
+export function install({ script = SCRIPT, args = ['--join', CODE], omit = [], lacks = [], env = {}, tty = 'typed-answer\n' }: Options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hh-install-'));
   const bin = join(dir, 'stubs');
   const sys = join(dir, 'sys');
   mkdirSync(bin);
   mkdirSync(sys);
   for (const f of readdirSync(STUBS)) if (!f.startsWith('_') && !omit.includes(f)) copyFileSync(join(STUBS, f), join(bin, f));
-  for (const tool of TOOLS) {
+  for (const tool of TOOLS.filter(t => !lacks.includes(t))) {
     const real = ['/usr/bin', '/bin'].map(d => join(d, tool)).find(p => existsSync(p));
     if (real) symlinkSync(real, join(sys, tool));
   }

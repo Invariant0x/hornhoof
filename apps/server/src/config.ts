@@ -121,8 +121,8 @@ const Env = z.object({
      its work to end before an update takes none of their turns, up to NODE_UPDATE_WAIT_MS. */
   NODE_LEADER_HOLD_MS: milliseconds('NODE_LEADER_HOLD_MS', 1, '180000').default(180_000),
   /* The longest a node's wait for its work to end before an update holds new turns, its plan's and the orchestrator's
-     too. Past it the node updates whatever still runs on it, and each turn its restart cut runs once more after it, as
-     after any restart. 45 minutes: the orchestrator hears of a wait at half an hour, and has a quarter of an hour to act. */
+     too. Past it the node takes turns again and updates at the first moment nothing live runs on it: no live turn is cut
+     (#2426). 45 minutes: the orchestrator hears of a wait at half an hour, and has a quarter of an hour to act. */
   NODE_UPDATE_WAIT_MS: milliseconds('NODE_UPDATE_WAIT_MS', 1, '2700000').default(2_700_000),
   /* The deadline of a plan's whole connection after its sign-in code, from the node's first step until the plan is ready:
      past it the connection failed, and its owner can try again or stop. One deadline for the whole of it, not one per

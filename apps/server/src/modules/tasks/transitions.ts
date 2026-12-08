@@ -97,6 +97,9 @@ export async function lockClosingParent(tx: Tx, task: Task, set: Partial<Task>):
 /* A change of status says in its line of the log where it went from and to, so the history tells how long each lasted. */
 export const statusNoted = (n: Note, from: Task['status'], to: Task['status']): Note => (from === to ? n : { ...n, data: { ...n.data, fromStatus: from, toStatus: to } });
 
+const locksCompany = (n: Note, set: Partial<Task>): boolean =>
+  Boolean(n.data?.turnCleanup || n.data?.independentPart || set.turnId || set.urgent !== undefined);
+
 /* One move: the task changes only if nobody moved it since it was read, and the move is written to its log. */
 /* wakes: the turns the move needs, kept with it until they are queued. hold: the pipelines what goes with the move puts
    the task on, held before any task. */
@@ -110,7 +113,7 @@ export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, a
        is kept, so one of them done meanwhile is seen, or sees this task wait for it. */
     /* A result joins a turn as a release closes the turn: the company goes first, then the task rows, as in every move of
        turns, so the release sees it or it sees the release. */
-    if (n.data?.turnCleanup || n.data?.independentPart || set.turnId) await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, task.companyId)).for('no key update');
+    if (locksCompany(n, set)) await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, task.companyId)).for('no key update');
     /* Its pipelines before any task, as a change of a pipeline takes them: the stage the task follows its holder to, or
        one what goes with the move names, stays until the move is in. */
     await holdPipelines(tx, hold);

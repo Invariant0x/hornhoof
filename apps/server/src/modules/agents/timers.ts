@@ -14,6 +14,7 @@ import { onAgent } from '../conversation/line.js';
 import { STOPPED_ON_PURPOSE } from '../conversation/constants.js';
 import { dropOldConnections, serverStarted } from '../nodes/connections.js';
 import { tellOfCopySchemaFailures } from '../copies/schema-failures.js';
+import { tellOfNoTakeover } from '../copies/takeover-signal.js';
 import { tellOfMachinesAway } from '../nodes/machine-away.js';
 import { tellOfMachinesLow } from '../nodes/machine-low-signal.js';
 import { tellOfNodesBehind } from '../nodes/behind-signal.js';
@@ -24,7 +25,7 @@ import { dropOldFiles } from '../tasks/attachments.js';
 import { storeRound } from '../files/sweep.js';
 import { moveOldFiles, type MoveRound } from '../files/mover.js';
 import { reconcile, waitsOnPurpose } from '../tasks/reconcile.js';
-import { retryCallBatches } from '../calls/calls.js';
+import { retryCallBatches, sendWaitingCalls } from '../calls/calls.js';
 import { wakeLeftBehind } from '../tasks/wake.js';
 import { checkWaitHealth } from '../tasks/wait-monitor.js';
 import { checkExternalWaits } from '../tasks/external-wait.js';
@@ -153,6 +154,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => timerTick(ctx, now, failed('timer round failed')).catch(failed('timer tick failed')),
     () => wakeLeftBehind(ctx).catch(failed('queueing left-behind turns failed')),
     () => retryCallBatches(ctx, { failOnDeliveryError: true }).catch(failed('recovering one-shot call batches failed')),
+    () => sendWaitingCalls(ctx).catch(failed('sending one-shot calls that wait for their machine failed')),
     () => reconcile(ctx, now).catch(failed('recovering stalled task turns failed')),
     () => releaseRound(ctx).catch(failed('closing turns by the tags of their releases failed')),
     () => releaseCiRound(ctx).catch(failed('recording the releases that wait for CI failed')),
@@ -172,6 +174,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => tellOfStuckMerges(ctx, now).catch(failed('telling of merges that hold the journal prune failed')),
     () => tellOfSilentMachines(ctx).catch(failed('telling of machines whose reports stopped failed')),
     () => tellOfNodesNotBack(ctx).catch(failed('telling of nodes not back from an update failed')),
+    () => tellOfNoTakeover(ctx).catch(failed('telling of copies none of which can take the server failed')),
     () => tellOfNodesBehind(ctx).catch(failed('telling of nodes behind the server\'s version failed')),
   ], MINUTE_ROUND_CONCURRENCY);
 }

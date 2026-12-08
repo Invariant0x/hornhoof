@@ -42,6 +42,8 @@ type JobToSend = {
   operatorSourceDelivery?: OperatorDelivery;
   /* A one-shot call, which the node runs once in its program's one-call mode. */
   call?: boolean;
+  /* It is a call of a turn that runs on that node: a node that waits for an update takes it, as it waits for the turn. */
+  withTurn?: boolean;
 };
 
 /* What goes along only when the job has it. */
@@ -66,7 +68,7 @@ type Sub = typeof subscriptions.$inferSelect;
    an API key's to a machine that may not hold it. */
 async function nodeFor(ctx: Ctx, sub: Sub, job: JobToSend): Promise<NodeIdentity | null> {
   const node = identityOf(sub, job.nodeId, job.builtinMachine ?? null, ownBuiltin(ctx.config));
-  if (sub.removedAt || !node || nodeHeldFrom(ctx, node, job.role, job.leader)) return null;
+  if (sub.removedAt || !node || nodeHeldFrom(ctx, node, job.role, job.leader, job.withTurn)) return null;
   return (await keyMayGo(ctx, sub, node)) ? node : null;
 }
 
