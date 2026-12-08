@@ -11,7 +11,7 @@ import { removeAs, runAs, type Remover, type Rights } from './leftovers.js';
    only once no program of theirs runs. */
 
 /* How long one removal with another user's rights may take. */
-const REMOVE_MS = 5 * 60_000;
+export const REMOVE_MS = 5 * 60_000;
 
 export type RunsOptions = {
   /* The user and group the node runs as. */
@@ -50,9 +50,13 @@ async function statusOf(path: string): Promise<string | null> {
   }
 }
 
-/* The users a process runs as, by any of its ids: none for one that has gone, nor for a zombie, which runs nothing any more. */
+/* A process whose thread-group leader is a zombie runs nothing only when no sibling thread remains alive. */
+export const deadZombie = (status: string): boolean =>
+  /^State:\s+Z/m.test(status) && Number(/^Threads:\s+(\d+)/m.exec(status)?.[1] ?? '1') <= 1;
+
+/* The users a process runs as, by any of its ids: none for one that has gone, nor for a zombie with no live threads. */
 const usersOf = (status: string | null): string[] =>
-  !status || /^State:\s+Z/m.test(status) ? [] : (/^Uid:\s+(.*)$/m.exec(status)?.[1]?.trim().split(/\s+/) ?? []);
+  !status || deadZombie(status) ? [] : (/^Uid:\s+(.*)$/m.exec(status)?.[1]?.trim().split(/\s+/) ?? []);
 
 /* Every user a living process of the machine runs as. Null where the processes cannot be listed or one of them cannot be read. */
 export async function liveUsers(proc: string): Promise<Set<number> | null> {

@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueReply } from '@hornhoof/protocol';
+import { CHECK_LEASE_MS, CheckQueueRequest, type CheckOptions, type CheckQueueReply, type CheckSwept } from '@hornhoof/protocol';
+import { sweepHolders } from './check-holders.js';
+
+/* Why a slot was freed while what ran under it may still be cleaning up: its processes are gone, or rest (#2450). The words
+   are for the command that held it. */
+export class SlotFreed extends Error {}
 
 /* light: a check of types, style or named test files, which needs a few GB of free disk at most where heavy work waits for
    more (#2083); weight: light for a short check of named files, which keeps no room in the machine's disk budget and which
@@ -67,6 +72,7 @@ export class CheckClient {
   /* Releases that did not reach the server, retried when the socket reopens. */
   private readonly letGo = new Set<string>();
   private away: NodeJS.Timeout | undefined;
+  private answerer: () => ((frame: CheckSwept) => boolean) | null = () => null;
   constructor(private readonly send: (frame: CheckQueueRequest) => boolean, private readonly graceMs = CHECK_LEASE_MS) {}
 
   online(value: boolean): void {
@@ -176,6 +182,32 @@ export class CheckClient {
   private position(id: string, entry: Pending, position: number): void {
     try { entry.options.onPosition?.(position); }
     catch (error) { this.release(id); entry.reject(error); }
+  }
+
+  /* How the node answers a sweep Operations asked for (#2450), by the connection it has then; with none, the ask finds
+     no answer. */
+  answerVia(transport: () => ((frame: CheckSwept) => boolean) | null): void { this.answerer = transport; }
+
+  /* Operations ask for the slots whose processes are gone (#2450): those go now, and the answer names by label what went,
+     what a command whose processes live keeps, and the node's own work, which no command's processes hold, with every lease
+     and place still held, so the server frees what the node holds no more. */
+  async sweep(request: string, sweep: () => Promise<{ freed: string[]; alive: string[] }> = sweepHolders): Promise<void> {
+    const labelOf = (id: string) => this.entries.get(id)?.options.label ?? 'Heavy check';
+    const before = new Map([...this.entries.keys()].map(id => [id, labelOf(id)]));
+    const { freed, alive } = await sweep();
+    const watched = new Set([...freed, ...alive]);
+    const own = [...this.entries].filter(([id, entry]) => entry.state === 'running' && !watched.has(id)).map(([id]) => labelOf(id));
+    try { this.answerer()?.({ type: 'check.swept', request, freed: freed.map(id => before.get(id) ?? 'Heavy check'), alive: alive.filter(id => this.entries.has(id)).map(labelOf), own, ids: this.leaseIds() }); }
+    catch { /* The ask finds no answer, and frees nothing more on the server. */ }
+  }
+
+  /* Gives a held slot back to the machine's queue now, stopping what runs under it with why; what still cleans up after it
+     holds the slot no more, and its own release later finds nothing to give back (#2450). */
+  free(id: string, why: string): void {
+    const entry = this.entries.get(id);
+    if (!entry || entry.state !== 'running') return;
+    entry.stop.abort(new SlotFreed(why));
+    this.release(id);
   }
 
   private release(id: string): void {

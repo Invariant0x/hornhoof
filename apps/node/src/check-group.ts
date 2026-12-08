@@ -36,6 +36,36 @@ export async function checkGroupMembers(group: CheckGroup): Promise<GroupProcess
   return members;
 }
 
+/* The CPU a check's processes used so far, in ticks of 1/100 s by each live one, keyed by its PID and birth: those of its
+   process group or its session born no earlier than its leader, so a check whose leader went keeps the processes it left,
+   and a recycled PID of an older process counts for nothing. The time of children they waited for is theirs too. None
+   found: none of the check's processes lives. A process table that cannot be read gives null, which proves nothing (#2450). */
+export async function checkGroupUsage(group: CheckGroup, proc = '/proc'): Promise<Map<string, number> | null> {
+  let names: string[];
+  try { names = await readdir(proc); } catch { return null; }
+  const used = new Map<string, number>();
+  for (const name of names) {
+    if (!/^[1-9]\d*$/.test(name)) continue;
+    const ticks = await usageOf(join(proc, name, 'stat'), group);
+    if (ticks) used.set(`${name}:${ticks.started}`, ticks.cpu);
+  }
+  return used;
+}
+
+async function usageOf(path: string, group: CheckGroup): Promise<{ started: string; cpu: number } | null> {
+  const fields = await readFile(path, 'utf8').then(text => text.slice(text.lastIndexOf(')') + 2).trim().split(/\s+/), () => null);
+  if (!fields || !ofCheck(fields, group)) return null;
+  return { started: fields[19]!, cpu: [11, 12, 13, 14].reduce((sum, at) => sum + Number(fields[at] ?? 0), 0) };
+}
+
+/* Whether a process, by the fields of its stat after its name, lives and belongs to the check: of its group or session,
+   born no earlier than its leader. */
+function ofCheck(fields: string[], group: CheckGroup): boolean {
+  const [state, , processGroup, session] = fields, started = fields[19] ?? '';
+  if (state === 'Z' || state === 'X' || !/^\d+$/.test(started) || BigInt(started) < BigInt(group.started)) return false;
+  return Number(processGroup) === group.pid || Number(session) === group.pid;
+}
+
 export async function assertCheckGroup(group: CheckGroup, uid: number, caller: number | undefined, inspect = checkGroupProcess): Promise<void> {
   const leader = await inspect(group.pid);
   if (!caller || uid === 0 || !leader || leader.parent !== caller || leader.uid !== uid || leader.group !== group.pid || leader.session !== group.pid || leader.started !== group.started) {
@@ -74,7 +104,8 @@ type Cleanup = {
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 25));
 
 /* The node owns the group even when its wrapper is gone. A stuck group keeps its slot and stops new admissions. The
-   refusal clears by itself when the group disappears. Only process identity and controlled elapsed time matter. */
+   refusal clears by itself when the group disappears, or when the node frees the group's slot as its processes are gone
+   or rest (#2450). Only process identity and controlled elapsed time matter. */
 export async function cleanCheckGroup(group: CheckGroup, uid: number, cleanup: Cleanup): Promise<void> {
   const began = Date.now();
   let term = false, killed = false, blocked = false;
