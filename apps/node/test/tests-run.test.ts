@@ -510,10 +510,11 @@ describe('a part of other work on a node', () => {
     const left = spawn('sleep', ['30'], { stdio: 'ignore' });
     onTestFinished(() => void left.kill('SIGKILL'));
     symlinkSync(`/proc/${left.pid}`, join(proc, String(left.pid)));
-    const look = `if kill -0 ${left.pid} 2>/dev/null && ! grep -q '^State:.Z' /proc/${left.pid}/status; then echo still-running; else echo stopped; fi`;
+    /* What the command says is worked out as it runs, so the log's copy of the command matches neither. */
+    const look = `if kill -0 ${left.pid} 2>/dev/null && ! grep -q '^State:.Z' /proc/${left.pid}/status; then echo "running-$((40+2))"; else echo "stopped-$((40+2))"; fi`;
     const done = await runTests(work({ command: look }), { dir, user: me, hidden: [], proc, shared: [] });
-    expect(done.log).toContain('stopped');
-    expect(done.log).not.toContain('still-running');
+    expect(done.log).toContain('stopped-42');
+    expect(done.log).not.toContain('running-42');
   });
 
   it("goes at its end with the rights of the user who worked in it, whose folders the node never walks itself (#2420)", async () => {
