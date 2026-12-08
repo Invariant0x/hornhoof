@@ -810,7 +810,7 @@ export function Tasks({ me, place: asked, onPlace, decisions, decisionsFailure, 
           waits: waitsCount(shownDecisions(decisions, { viewer: who }), waitingOn(otherWaits, who), kept ?? []),
           people: peopleCount(decisions, waitsOnPeople, company),
           failures: failures.length + machinesAway.filter(machine => !machine.back).length + copySchemaFailures.length + copyGaveUp.length + mergesStuck.length + machinesLow.length + githubLimits.length,
-          mine: own.tasks.length,
+          mine: filterTasks(own.tasks, {}, goals).length,
           working: working.length,
         }}
         create={create}

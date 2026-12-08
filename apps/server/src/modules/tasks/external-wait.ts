@@ -13,7 +13,7 @@ import { move } from './transitions.js';
 import { note } from './events.js';
 import { refusePaused } from './pause.js';
 import { agentState } from '../conversation/state.js';
-import { enqueueTurn, insertOrDeliverTurn, pump, reconnecting } from '../conversation/queue.js';
+import { enqueueTurn, ensureTurnLetter, insertOrDeliverTurn, pump, reconnecting } from '../conversation/queue.js';
 import { type TurnMessage } from '../conversation/turn-types.js';
 import { conversationOf } from '../conversation/placement.js';
 import { onAgent } from '../conversation/line.js';
@@ -246,22 +246,40 @@ export async function queueTaskMessage(ctx: Ctx, input: TaskMessage, turn: Messa
   return (await sendTaskMessage(ctx, input, turn)).id;
 }
 
+export type SendMessageOptions = { retrying?: boolean; senderJobId?: string };
+
 /* The same, saying whether the words went before: a sender whose call broke off, or never heard its answer, sends them
    again from the same turn, and they go once. */
-export async function sendTaskMessage(ctx: Ctx, input: TaskMessage, turn: MessageTurn): Promise<SentMessage> {
+export async function sendTaskMessage(ctx: Ctx, input: TaskMessage, turn: MessageTurn, opts: SendMessageOptions = {}): Promise<SentMessage> {
   try {
-    return await withInputLock(ctx, input.agentId, () => queueMessage(ctx, input, turn));
+    return await withInputLock(ctx, input.agentId, () => queueMessage(ctx, input, turn, opts.retrying === true));
   } catch (error) {
     const sender = input.actor.agentId;
-    throw sender ? await refusedMessage(ctx, { companyId: input.companyId, agentId: sender }, { recipient: input.agentId, task: input.task }, error) : error;
+    throw sender ? await refusedMessage(ctx, { companyId: input.companyId, agentId: sender, jobId: opts.senderJobId }, { recipient: input.agentId, task: input.task }, error) : error;
   }
+}
+
+/* Finds the non-failed turn that already holds an employee's message under this receipt. */
+export async function deliveredAgentReceipt(ctx: Pick<Ctx, 'db'>, companyId: string, agentId: string, receipt: string): Promise<string | null> {
+  const [before] = await ctx.db.select(only(agentEvents, 'jobId')).from(agentEvents).innerJoin(jobs, eq(jobs.id, agentEvents.jobId)).where(and(
+    eq(agentEvents.companyId, companyId), eq(agentEvents.agentId, agentId), eq(agentEvents.kind, 'message'),
+    sql`${agentEvents.data}->>'chatReceipt' = ${receipt}`,
+    or(isNotNull(jobs.startedAt), notInArray(jobs.status, ['failed', 'obsolete'])),
+  )).limit(1);
+  return before?.jobId ?? null;
+}
+
+function receiptBefore(ctx: Ctx, companyId: string, agentId: string, message: TurnMessage): Promise<string | null> {
+  return message.from === 'agent'
+    ? deliveredAgentReceipt(ctx, companyId, agentId, message.chatReceipt!)
+    : deliveredMessage(ctx.db, companyId, agentId, message.chatReceipt!);
 }
 
 /* The turn an employee's words went into before, from the same turn of the same sender, on the same task or on none: the
    input lock holds the recipient's words in line, so a repeat comes after them. Words whose turn never went out, failed or
    dropped as stale before it started, did not reach the recipient, and go again. */
 async function sentBefore(ctx: Ctx, { agentId, companyId }: Pick<TaskMessage, 'agentId' | 'companyId'>, message: TurnMessage, taskId: string | null): Promise<string | null> {
-  if (message.chatReceipt) return deliveredMessage(ctx.db, companyId, agentId, message.chatReceipt);
+  if (message.chatReceipt) return receiptBefore(ctx, companyId, agentId, message);
   if (!message.by || !message.byTurn) return null;
   const [sender] = await ctx.db.select(only(jobs, 'startedAt')).from(jobs).where(eq(jobs.id, message.byTurn));
   if (!sender?.startedAt) return null;
@@ -274,14 +292,20 @@ async function sentBefore(ctx: Ctx, { agentId, companyId }: Pick<TaskMessage, 'a
   return before?.jobId ?? null;
 }
 
+async function recoverUnboundTurn(ctx: Ctx, turn: MessageTurn, before: string, retrying: boolean): Promise<QueuedMessage> {
+  if (!retrying) return { id: before, repeated: true };
+  await ensureTurnLetter(ctx, turn, before);
+  return { id: before };
+}
+
 /* An employee's message goes into the turn that runs or waits in its recipient's line; a person's may wait for whatever
    holds that line back. */
-async function queueMessage(ctx: Ctx, input: TaskMessage, turn: MessageTurn): Promise<SentMessage> {
+async function queueMessage(ctx: Ctx, input: TaskMessage, turn: MessageTurn, retrying = false): Promise<SentMessage> {
   const required = !!input.actor.agentId;
   const queued: QueuedMessage = await onAgent(ctx, input.agentId, async () => {
-    if (input.task !== undefined) return queueBoundMessage(ctx, { ...input, task: input.task }, turn);
+    if (input.task !== undefined) return queueBoundMessage(ctx, { ...input, task: input.task }, turn, retrying);
     const before = await sentBefore(ctx, input, turn.message, null);
-    return before ? { id: before, repeated: true } : { id: await insertOrDeliverTurn(ctx, turn) };
+    return before ? recoverUnboundTurn(ctx, turn, before, retrying) : { id: await insertOrDeliverTurn(ctx, turn) };
   });
   if (queued.repeated) return { id: queued.id, repeated: true };
   try {
@@ -364,21 +388,35 @@ async function restoreWait(ctx: Ctx, resumed: ResumedWait, actor: Actor): Promis
   }
 }
 
-async function queueBoundMessage(ctx: Ctx, input: TaskMessage & { task: number | string }, turn: MessageTurn): Promise<QueuedMessage> {
+async function resumeBoundWait(ctx: Ctx, task: Task, input: TaskMessage, id: string): Promise<QueuedMessage> {
+  if (!OPEN.has(task.status) || !task.externalWait || task.assigneeAgentId !== input.agentId) return { id };
+  const resumed = await move(ctx, task, { externalWait: null, silent: 0 }, { kind: 'comment', actor: input.actor, text: input.text, data: { externalWait: null }, inlineText: true }, markRecord(task.externalWait, 'check_back'));
+  return { id, resumed: { task: resumed, before: task.externalWait } };
+}
+
+async function boundTurnOf(ctx: Ctx, task: Task, agentId: string, turn: MessageTurn): Promise<MessageTurn> {
+  if (!OPEN.has(task.status)) return { ...turn, message: { ...turn.message, task: { id: task.id, number: task.number } } };
+  return { ...turn, ...(await taskTurn(ctx, task, agentId, turn.message)) };
+}
+
+async function queueBoundMessage(ctx: Ctx, input: TaskMessage & { task: number | string }, turn: MessageTurn, retrying = false): Promise<QueuedMessage> {
   const task = await taskByRef(ctx, input.companyId, input.task);
   if (!task) throw refuse(404, 'task_unknown', `There is no task ${input.task} you can message.`);
+  const before = await sentBefore(ctx, input, turn.message, task.id);
+  if (before && retrying) {
+    const bound = await boundTurnOf(ctx, task, input.agentId, turn);
+    await ensureTurnLetter(ctx, bound, before);
+    return resumeBoundWait(ctx, task, input, before);
+  }
   const party = (id: string) => ctx.db.select({ id: agents.id, kind: agents.kind, departmentId: agents.departmentId }).from(agents).where(eq(agents.id, id));
   const [sender] = input.actor.agentId ? await party(input.actor.agentId) : [];
   const [recipient] = await party(input.agentId);
   requireMessageTask(task, recipient, sender);
-  const before = await sentBefore(ctx, input, turn.message, task.id);
   if (before) return { id: before, repeated: true };
   /* A word about a closed task, such as that it is done, goes as a message naming it: no work is left on it to wake. */
-  if (!OPEN.has(task.status)) return { id: await insertOrDeliverTurn(ctx, { ...turn, message: { ...turn.message, task: { id: task.id, number: task.number } } }) };
-  const id = await insertOrDeliverTurn(ctx, { ...turn, ...await taskTurn(ctx, task, input.agentId, turn.message) });
-  if (!task.externalWait || task.assigneeAgentId !== input.agentId) return { id };
-  const resumed = await move(ctx, task, { externalWait: null, silent: 0 }, { kind: 'comment', actor: input.actor, text: input.text, data: { externalWait: null }, inlineText: true }, markRecord(task.externalWait, 'check_back'));
-  return { id, resumed: { task: resumed, before: task.externalWait } };
+  const bound = await boundTurnOf(ctx, task, input.agentId, turn);
+  const id = await insertOrDeliverTurn(ctx, bound);
+  return resumeBoundWait(ctx, task, input, id);
 }
 
 async function taskTurn(ctx: Ctx, task: Task, agentId: string, message: TurnMessage): Promise<{ message: TurnMessage; taskId: string }> {
