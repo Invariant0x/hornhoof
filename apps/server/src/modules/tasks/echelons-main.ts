@@ -186,6 +186,35 @@ export async function requireAdvancedRepairBase(
   return line.turn ? { tookTurn: { branch: line.branch, ...moved } } : { tookMain: moved };
 }
 
+async function readRepairComparison(
+  ctx: Pick<Ctx, 'db'> & Partial<Pick<Ctx, 'config' | 'readCompare'>>,
+  task: Task,
+  base: string,
+  head: string,
+): Promise<CompareResult | null> {
+  if (!ctx.config || !ctx.readCompare) throw refuse(409, 'task_changed', 'The repair ancestry cannot be verified.');
+  const found = await repoAt({ db: ctx.db, config: ctx.config }, [task.productId, task.departmentId]);
+  if (!found) return null;
+  try { return await ctx.readCompare(found.repo, { base, head }, 10_000); }
+  catch { return null; }
+}
+
+/* A repair extends the assigned branch while keeping the full change relative to the original base, or shifts the base to a
+   newer main or open-turn commit merged into the candidate. */
+export async function requireRepairHistory(
+  ctx: Reader,
+  task: Task,
+  parent: EchelonCandidate,
+  candidate: EchelonCandidate,
+): Promise<Record<string, unknown>> {
+  if (candidate.branch !== parent.branch) throw refuse(409, 'task_changed', `A repair must keep the assigned branch ${parent.branch}.`);
+  const compared = await readRepairComparison(ctx, task, parent.commit, candidate.commit);
+  const lineage = compared ? heldLineage(compared, parent.commit, candidate.commit) : null;
+  if (!lineage) throw refuse(409, 'task_changed', 'The repair must include the assigned candidate commit.');
+  if (candidate.baseCommit === parent.baseCommit) return {};
+  return requireAdvancedRepairBase(ctx, task, parent, candidate, lineage.commits);
+}
+
 /* A candidate starts from a line its department releases: the head of the main line or of the open turn of the task's
    department, or a commit one of them holds. Its checks see only what comes after the base. */
 export async function requireBaseOnLine(ctx: Reader, task: Task, base: string): Promise<void> {

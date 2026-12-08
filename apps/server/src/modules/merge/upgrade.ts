@@ -4,11 +4,9 @@ import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import pg from 'pg';
 import type { Ctx } from '../../app.js';
 import type { Config } from '../../config.js';
 import { applyMissingMigrations, MIGRATE_NAME, migrateDb, MIGRATIONS, openPool, type Db } from '../../db/client.js';
-import { keepErrors } from '../../db/confirm.js';
 import { REPORT_FRESH_MS } from '../copies/qualify.js';
 import { MERGE_COPY_NAME } from '../keeper/copy.js';
 import { findThisMachine } from '../network/store.js';
@@ -16,6 +14,7 @@ import { MergeRefused } from './apply.js';
 import { DIFFERENT, factsOf, sameShape, type Query } from './facts.js';
 import { queryOf, quote } from './leader.js';
 import { ownSource, sourceUrl, type MergeSource } from './source.js';
+import { loadWorkingCopy } from './workbench-load.js';
 
 /* The old database a machine kept can be of an older version of Hornhoof than this server's, as one that led before the
    company moved back to a machine that was updated since. It is merged from a working copy of this server's own: a
@@ -191,9 +190,6 @@ export async function atThisVersion(ctx: Pick<Ctx, 'db' | 'config' | 'clock'>, m
 
 /* The name of a working copy on the leader's own Postgres: its merge's id. A machine that follows sweeps the same. */
 const BENCH_NAME = new RegExp(MERGE_COPY_NAME);
-/* No trigger and no foreign key acts on the rows as they are put in, no limit ends a long load, and no commit waits
-   for a copy of this server's database, which holds nothing of this one. */
-const LOAD_SETTINGS = '-c session_replication_role=replica -c statement_timeout=0 -c idle_in_transaction_session_timeout=0 -c synchronous_commit=local';
 
 function benchOn(databaseUrl: string, database: string, drop: () => Promise<void>): Workbench {
   const url = sourceUrl(databaseUrl, database);
@@ -210,16 +206,7 @@ function benchOn(databaseUrl: string, database: string, drop: () => Promise<void
         await pool.end();
       }
     },
-    load: async work => {
-      const client = new pg.Client({ connectionString: url, application_name: 'hornhoof-merge', options: LOAD_SETTINGS });
-      keepErrors(client);
-      await client.connect();
-      try {
-        await work(async <T>(text: string, params?: unknown[]) => (await client.query(text, params)).rows as T[]);
-      } finally {
-        await client.end();
-      }
-    },
+    load: work => loadWorkingCopy(databaseUrl, database, work),
     update: async () => void (await migrateDb(url)),
     read: label => ownSource(databaseUrl, database, label),
     drop,
