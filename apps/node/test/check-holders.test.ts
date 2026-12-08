@@ -70,7 +70,7 @@ describe('a hung check does not keep its slot: under 1% of one core for ten minu
     expect(CHECK_IDLE).toEqual({ windowMs: 10 * MINUTE, coreShare: 0.01 });
   });
 
-  it('stops a check whose processes used under 1% of one core over ten minutes, saying how much they used, as on 0x.local', async () => {
+  it('stops a check whose processes used under 1% of one core over ten minutes, saying how much they used, as seen on a machine', async () => {
     const freed = held();
     /* 0.4% of one core: 2.4 s of CPU in ten minutes. */
     await looks(0, 9.9, minute => found({ '4242:100': 1000 + Math.round(minute * 24) }));
@@ -81,7 +81,7 @@ describe('a hung check does not keep its slot: under 1% of one core for ten minu
 
   it('stops a check that keeps making new workers that do next to nothing, whatever workers come and go', async () => {
     const freed = held();
-    /* vitest on 0x.local: a parent at rest and a new worker every look, each with 0.1 s of CPU. */
+    /* vitest as seen on a machine: a parent at rest and a new worker every look, each with 0.1 s of CPU. */
     await looks(0, 10, minute => found({ '4242:100': 500, [`${5000 + Math.round(minute * 3)}:200`]: 10 }));
     expect(freed).toHaveLength(1);
     expect(freed[0]).toMatch(/^The check used [0-9.]+ s of CPU in the last 10 minutes, under 1% of one core, and is taken as hung/);

@@ -319,7 +319,7 @@ describe('running check leases reported by a live node', () => {
   });
 });
 
-/* #2450: a check told "lease was lost" could not tell why, and two such losses on 07.12 and 08.12 could not be traced. The
+/* #2450: a check told "lease was lost" could not tell why, and two such losses in a day could not be traced. The
    server's log names each lease it ends, its node and why: not heard for 90 s, claimed again but not held here, as after
    a restart of this server, the node started again, or its run part ended. A lease its node gives back is not said. */
 describe('the server log says which lease it ended, on which node, and why (#2450)', () => {

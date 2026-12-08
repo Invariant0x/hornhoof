@@ -11,7 +11,7 @@ import { keyOf } from '../src/modules/nodes/hub.js';
 import { registerWatchTools } from '../src/modules/tools/watch.js';
 import { operatorCompany } from './program-operator-company.js';
 
-/* #2450: on 0x.local a machine check lease lived in the queue with no process behind it, and nothing could free it but its
+/* #2450: on one machine a check lease lived in the queue with no process behind it, and nothing could free it but its
    node. Operations free a machine's slots whose processes are gone, with no restart; a slot whose processes live stays,
    and no one else, of the company or outside it, may. */
 

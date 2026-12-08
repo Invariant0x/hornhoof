@@ -1,7 +1,7 @@
 import { checkGroupUsage, type CheckGroup } from './check-group.js';
 
 /* When a check that holds a machine check slot is taken as hung: its processes, all of them, used less than one hundredth
-   of one core over ten minutes. On 0x.local on 08.12 a vitest held its slot for 48 minutes at 0.4% of a core, making new
+   of one core over ten minutes. On one machine a vitest held its slot for 48 minutes at 0.4% of a core, making new
    workers that did nothing, while eslint, tsc and a test run waited behind it for up to an hour (#2450). This is a sign
    of rest, not a time limit on a check, which has none (#59): one that computes keeps its slot however long it runs. */
 export const CHECK_IDLE = { windowMs: 10 * 60_000, coreShare: 0.01 } as const;
