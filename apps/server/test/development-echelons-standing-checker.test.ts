@@ -1,8 +1,8 @@
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, jobs, machines, nodes, subscriptions, taskEvents } from '../src/db/schema.js';
-import { submit } from '../src/modules/tasks/engine.js';
-import { tellOfStandingCheckers } from '../src/modules/tasks/standing-checkers.js';
+import { loadTask, submit } from '../src/modules/tasks/engine.js';
+import { standingCheckersRound, tellOfStandingCheckers } from '../src/modules/tasks/standing-checkers.js';
 import { BASE, fixture } from './development-echelons-fixture.js';
 
 /* A checker whose plan cannot work now is no checker to hand a stage to while another one can take it (#2454). */
@@ -155,5 +155,39 @@ describe('a stage held by a checker whose plan cannot work (#2454)', () => {
     await f.db.update(subscriptions).set({ status: 'ready' }).where(eq(subscriptions.id, f.codex.id));
     await tellOfStandingCheckers(f.ctx, new Date());
     expect(await lettersTo(f, f.head.id)).toHaveLength(0);
+  });
+});
+
+describe('a stage that waits as everyone who fits stands (#2454)', () => {
+  async function waitingOnStanding() {
+    const f = await fixture({ authorProvider: 'claude', autoReviewer: true });
+    await reviewerOnCodex(f);
+    await signedOut(f);
+    await submit(f.ctx, f.author.id, f.task.id, submitted);
+    return f;
+  }
+
+  it('takes its checker by itself once that checker\'s plan can work again', async () => {
+    const f = await waitingOnStanding();
+    await f.db.update(subscriptions).set({ status: 'ready' }).where(eq(subscriptions.id, f.codex.id));
+    await standingCheckersRound(f.ctx, new Date());
+    expect(await loadTask(f.db, f.task.id)).toMatchObject({ status: 'review', assigneeAgentId: f.reviewer.id });
+    expect(await f.detail()).toMatchObject({ echelons: { stage: 'review', phase: 'active', ownerAgentId: f.reviewer.id } });
+    expect(await lettersTo(f, f.reviewer.id)).toHaveLength(1);
+  });
+
+  it('keeps waiting while that plan still cannot work', async () => {
+    const f = await waitingOnStanding();
+    await standingCheckersRound(f.ctx, new Date());
+    expect(await loadTask(f.db, f.task.id)).toMatchObject({ status: 'waiting', assigneeAgentId: null });
+  });
+
+  it('leaves a stage that waits for another reason to the head', async () => {
+    const f = await fixture({ authorProvider: 'claude', autoReviewer: true });
+    await f.db.update(agents).set({ model: 'claude-haiku-5-5' }).where(eq(agents.id, f.reviewer.id));
+    await submit(f.ctx, f.author.id, f.task.id, submitted);
+    await f.db.update(agents).set({ model: 'claude-opus-5-5' }).where(eq(agents.id, f.reviewer.id));
+    await standingCheckersRound(f.ctx, new Date());
+    expect(await loadTask(f.db, f.task.id)).toMatchObject({ status: 'waiting', assigneeAgentId: null });
   });
 });
