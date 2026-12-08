@@ -1,0 +1,99 @@
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { and, eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { hashToken } from '../src/crypto/tokens.js';
+import { agents, departments, divisions, goals, jobs, pipelines, subscriptions, tasks } from '../src/db/schema.js';
+import { createTask } from '../src/modules/tasks/engine.js';
+import { nudgeTrackerKeepers } from '../src/modules/tracker/nudge.js';
+import { as, listen, mcp, setUpCompany, testApp } from './helpers.js';
+
+/* The project manager of a division keeps its tracker, Ivan's word of 08.12: the goals, pipelines and tasks of every
+   department of the division and the division's own tasks, in words people read, and never who does the work, its
+   status or its route (#2484). */
+
+type Res = { content: { text: string }[]; isError?: boolean };
+const call = async (c: Client, name: string, args: Record<string, unknown> = {}) => (await c.callTool({ name, arguments: args })) as Res;
+
+async function company() {
+  const { app, db } = await testApp();
+  await listen(app);
+  const ceo = await setUpCompany(app);
+  const built = await app.inject({ method: 'POST', url: '/api/departments/build', payload: { items: [{ division: { template: 'marketing' }, staff: true }, { template: 'sales', staff: true }] }, ...as(ceo) });
+  if (built.statusCode !== 201) throw new Error(built.body);
+  const [division] = await db.select().from(divisions);
+  const [manager] = await db.select().from(agents).where(eq(agents.kind, 'manager'));
+  const [content] = await db.select().from(departments).where(eq(departments.name, 'Content'));
+  const [sales] = await db.select().from(departments).where(eq(departments.templateKey, 'sales'));
+  const headOf = async (departmentId: string) => (await db.select().from(agents).where(and(eq(agents.departmentId, departmentId), eq(agents.kind, 'head'))))[0]!;
+  const [sub] = await db.select().from(subscriptions);
+  const token = 'division-tracker-token-0123456789abcdef0123456789';
+  await db.insert(jobs).values({ companyId: division!.companyId, subscriptionId: sub!.id, agentId: manager!.id, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', startedAt: new Date(), toolTokenHash: hashToken(token) });
+  const pm = await mcp(app, token);
+  const work = async (departmentId: string, title: string) => {
+    const head = await headOf(departmentId);
+    return (await createTask(app.ctx, { agentId: head.id }, { title, brief: 'Synthetic work.', body: '', departmentId, assigneeAgentId: head.id, executor: true, resultKind: 'coordination' })).task;
+  };
+  return { app, db, ctx: app.ctx, division: division!, manager: manager!, content: content!, sales: sales!, pm, work };
+}
+
+describe("a division's project manager keeps its tracker (#2484)", () => {
+  it('has the tracker among its role skills', async () => {
+    const { app, manager } = await company();
+    expect(app.ctx.templates.managers.get('DIV-PRJ')!.skills.map(s => s.id)).toContain('hh-keep-tracker');
+    expect(manager.skills).toContain('hh-keep-tracker');
+  });
+
+  it("tidies the tasks of every department of its division and the division's own, and no other department's", async () => {
+    const { db, division, content, sales, pm, work } = await company();
+    const inside = await work(content.id, 'Write the spring post');
+    expect((await call(pm, 'tidy_task', { task: inside.number, title: 'Schools read the spring post' })).isError).toBeFalsy();
+    expect((await db.select().from(tasks).where(eq(tasks.id, inside.id)))[0]!.title).toBe('Schools read the spring post');
+
+    const [own] = await db.insert(tasks).values({ companyId: division.companyId, number: 900, title: 'Launch the spring campaign', divisionId: division.id }).returning();
+    expect((await call(pm, 'tidy_task', { task: own!.number, why: 'Schools choose their tools in spring.' })).isError).toBeFalsy();
+    expect((await db.select().from(tasks).where(eq(tasks.id, own!.id)))[0]!.why).toBe('Schools choose their tools in spring.');
+
+    const outside = await work(sales.id, 'Call the district office');
+    const refused = await call(pm, 'tidy_task', { task: outside.number, title: 'Anything' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toBe(`#${outside.number} is not of your division. Its own product manager or head keeps it.`);
+  });
+
+  it("sets goals and pipelines of its division's departments, each named, and of no other", async () => {
+    const { db, content, sales, pm } = await company();
+    const goal = await call(pm, 'set_goal', { title: 'Schools hear of the spring release', department: content.id });
+    expect(goal.isError).toBeFalsy();
+    expect((await db.select().from(goals).where(eq(goals.title, 'Schools hear of the spring release')))[0]!.departmentId).toBe(content.id);
+    expect((await call(pm, 'set_goal', { title: 'Unplaced' })).content[0]!.text).toBe('Name the department of the goal, or say it is a goal of the company.');
+    expect((await call(pm, 'set_goal', { title: 'Sell more', department: sales.id })).isError).toBe(true);
+    expect((await call(pm, 'set_goal', { title: 'Everyone', company: true })).isError).toBe(true);
+
+    const stages = [{ key: 'draft', parent: null, name: 'Draft', ownerRole: 'MKT-WRITE' }];
+    expect((await call(pm, 'set_pipeline', { department: content.id, name: 'Posts', stages })).isError).toBeFalsy();
+    expect((await db.select().from(pipelines).where(eq(pipelines.name, 'Posts')))[0]!.departmentId).toBe(content.id);
+    expect((await call(pm, 'set_pipeline', { department: sales.id, name: 'Calls', stages: [{ key: 'call', parent: null, name: 'Call', ownerRole: 'SAL-SDR' }] })).isError).toBe(true);
+  });
+
+  it("reads the pipelines of its division's departments", async () => {
+    const { db, division, sales, pm } = await company();
+    const inside = new Set((await db.select().from(departments).where(eq(departments.divisionId, division.id))).map(d => d.id));
+    const read = JSON.parse((await call(pm, 'goals')).content[0]!.text) as { pipelines: { department: { id: string } }[] };
+    expect(read.pipelines.length).toBeGreaterThan(0);
+    expect(read.pipelines.every(p => inside.has(p.department.id))).toBe(true);
+    expect(read.pipelines.some(p => p.department.id === sales.id)).toBe(false);
+  });
+
+  it("gets a round sooner on a change in its division's departments or its own tasks, and not on one elsewhere", async () => {
+    const { ctx, db, division, manager, content, sales } = await company();
+    const now = Date.parse('2026-03-02T09:00:00.000Z');
+    ctx.clock = () => now;
+    const nudged = async (place: { departmentId: string | null; divisionId?: string | null }) => {
+      await db.update(agents).set({ timerMinutes: 240, timerOrder: 'Go over the tracker.', timerAt: new Date(now - 60 * 60_000), timerNudgedAt: null }).where(eq(agents.id, manager.id));
+      await nudgeTrackerKeepers(ctx, { companyId: division.companyId, ...place });
+      return (await db.select({ at: agents.timerNudgedAt }).from(agents).where(eq(agents.id, manager.id)))[0]!.at !== null;
+    };
+    expect(await nudged({ departmentId: content.id })).toBe(true);
+    expect(await nudged({ departmentId: null, divisionId: division.id })).toBe(true);
+    expect(await nudged({ departmentId: sales.id })).toBe(false);
+  });
+});
