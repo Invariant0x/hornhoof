@@ -131,7 +131,10 @@ export async function sweepNodeChecks(ctx: Ctx, id: NodeIdentity, waitMs = SWEEP
   return { ...answer, dropped: queueFor(ctx).dropUnheld(node, new Set(answer.ids), asked) };
 }
 
-const listed = (labels: string[]): string => labels.join(', ');
+/* A check's label is the name of the program it runs, which its agent chooses: Operations read it as data, quoted and on
+   one line with no control or format characters, so no agent's words read as this answer's own (#2450). */
+const asData = (label: string): string => JSON.stringify(label.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim());
+const listed = (labels: string[]): string => labels.map(asData).join(', ');
 
 /* What Operations hear of one node's sweep. */
 function sweptLine(swept: (CheckSwept & { dropped: number }) | null): string {
