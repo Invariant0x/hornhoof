@@ -174,7 +174,8 @@ export type Employee = {
   teamId?: string | null;
   turnkey?: boolean;
   title: Lang | null;
-  kind: 'head' | 'worker';
+  /* A division's project manager belongs to no department: the map shows it at the top of its division (#2470). */
+  kind: 'head' | 'worker' | 'manager';
   model: string;
   modelName: string | null;
   provider: ProviderId | null;

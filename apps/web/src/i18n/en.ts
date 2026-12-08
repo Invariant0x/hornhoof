@@ -693,6 +693,9 @@ export const en = {
     openOrchestrator: 'Open the orchestrator',
     noAgents: 'No agents yet',
     teams: (n: number) => `${n} ${plural('en', n, { one: 'team', other: 'teams' })}`,
+    /* A division on the map: a group of departments with its project manager, and how many departments it holds. */
+    departments: (n: number) => `${n} ${plural('en', n, { one: 'department', other: 'departments' })}`,
+    division: (name: string, n: number) => `${name}: ${n} ${plural('en', n, { one: 'department', other: 'departments' })}`,
     zoomOut: 'Zoom out',
     zoomIn: 'Zoom in',
     showAll: 'Show everything',

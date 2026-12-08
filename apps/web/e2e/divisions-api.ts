@@ -1,8 +1,9 @@
-import type { Department, Employee, Org, PersonView } from '../src/types';
+import type { Department, Employee, Org, OrgDivision, PersonView } from '../src/types';
 import { ME } from './api';
 
-/* #2477: a company whose marketing grew into departments of its own, as people set them up today: each function stands as a
-   department of the company, beside Development. A responsible person runs a few of them. Made-up names and work. */
+/* #2477: a company whose marketing grew into departments of its own, beside Development: a division of them with its project
+   manager and its campaign, Management briefing Content, which hands to Video production, which sends it back. A responsible
+   person runs a few of them. A map before divisions draws each as a department of the company. Made-up names and work. */
 const STATUSES = ['working', 'idle', 'queued', 'waiting', 'handed', 'idle', 'working', 'off'] as const;
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const FUNCTIONS = ['Content', 'Video production', 'Management', 'Social media', 'Events', 'Design', 'Public relations', 'Analytics', 'Partnerships', 'Localization'];
@@ -40,14 +41,27 @@ function department(i: number, name: string, roleCode: string, people: PersonVie
   };
 }
 
-/* Development and count marketing functions, each a department of the company, with the people who run them: one who runs a
-   single department stands beside it, one who runs several is a deputy over them. */
-export function departmentsCompany(count: number): Org {
+/* The marketing division over the functions, with its campaign among the first three of them. */
+function marketing(ids: string[]): OrgDivision {
+  const manager: Employee = { ...employee(90, 0), id: uuid(9_000), name: 'Mira', roleId: 'DIV-PRJ', title: { en: 'Project manager', ru: 'Менеджер проекта' }, kind: 'manager', status: 'working' };
+  const [content, video, management] = ids;
+  const stages = [management, content, video].flatMap((id, i) => (id ? [{ id: uuid(9_100 + i), departmentId: id, name: ['Brief', 'Write', 'Film'][i]! }] : []));
+  const link = (from: number, to: number, kind: 'next' | 'return') => (stages[from] && stages[to] ? [{ from: stages[from].id, to: stages[to].id, kind }] : []);
+  return {
+    id: uuid(9_200), name: 'Marketing', about: 'Campaigns', templateKey: 'marketing', ownerPersonId: CEO.id, managerAgentId: manager.id, manager, departmentIds: ids,
+    pipelines: [{ id: uuid(9_300), name: 'Campaign', isDefault: true, stages, links: [...link(0, 1, 'next'), ...link(1, 2, 'next'), ...link(2, 1, 'return')] }],
+  };
+}
+
+/* Development and count marketing functions in the marketing division, with the people who run them: one who runs a single
+   department stands beside it, one who runs several is a deputy over them. */
+export function divisionsCompany(count: number): Org {
   const runs = runsOf(count);
   const ids = Array.from({ length: count }, (_, i) => uuid(i + 2));
   const runners = Array.from({ length: Math.ceil(count / runs) }, (_, k) => person(100 + k, `Runner ${k + 1}`, ids.slice(k * runs, (k + 1) * runs)));
   const own = (i: number) => runners[Math.floor(i / runs)]!;
-  const functions = ids.map((_, i) => department(i + 1, functionName(i), `M${i + 1}`, own(i).deputy ? [] : [own(i)], own(i).id));
+  const division = marketing(ids);
+  const functions = ids.map((_, i) => ({ ...department(i + 1, functionName(i), `M${i + 1}`, own(i).deputy ? [] : [own(i)], own(i).id), divisionId: division.id }));
   const departments = [department(0, 'Development', 'DEV', [], null), ...functions];
   return {
     company: ME.company,
@@ -55,5 +69,6 @@ export function departmentsCompany(count: number): Org {
     agents: { total: departments.length * AGENTS, working: departments.reduce((n, d) => n + d.agents.working, 0) },
     people: [CEO, ...runners.filter(p => p.deputy)],
     departments,
+    divisions: [division],
   };
 }

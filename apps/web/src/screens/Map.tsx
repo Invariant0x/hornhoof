@@ -5,7 +5,7 @@ import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n'
 import { PROVIDER_NAMES } from '../providers';
 import { useStream, type LiveMessage } from '../live';
 import { arcD, dashLength, hubSectors, litSquares, sectorFill, sharePercent, TURN_CELLS, workingTurns, type WorkingTurn } from '../hub-turns';
-import { arrangedBounds, arrangeMap, bendAt, deptKey, GAP, H, HALO, HUB, HUB_KEY, PEOPLE_LINE, personKey, W, type ChipNeed, type DeptSpot, type MapArrangement, type MapLine, type TopPerson } from '../map-arrange';
+import { arrangedBounds, arrangeMap, bendAt, cardsOf, deptKey, GAP, H, HALO, HUB, HUB_KEY, PEOPLE_LINE, personKey, traceTo, W, type ChipNeed, type MapArrangement, type MapLine, type TopPerson } from '../map-arrange';
 import { useMapLayout } from '../map-layout';
 import { drawOnce } from '../map-roads';
 import type { PeopleLayout, PersonChip } from '../map-people';
@@ -31,6 +31,8 @@ import { guardedResizeObserver, useRenderGuard } from '../guard';
 import { useShellTop } from '../ui/shellBars';
 import { useWorld } from '../skins/use-skin';
 /* The world map, its packs and PixiJS load only for a theme with a world (#1973). */
+import { DivisionLines, MapDivisions } from './MapDivisions';
+
 const WorldMapScreen = lazy(() => import('./WorldMapScreen'));
 
 /* While the world's chunk downloads: the busy map, or nothing behind another tab. */
@@ -230,8 +232,8 @@ function toHub(e: Endpoint, org: Org, arr: MapArrangement): Point[] | null {
     return pts ? [...pts].reverse() : null;
   }
   const topId = topDeptId(org, e.id);
-  const dept = topId ? arr.depts.find(d => d.id === topId) : undefined;
-  return dept ? [...dept.path].reverse() : null;
+  const trace = topId ? traceTo(arr, topId) : null;
+  return trace ? [...trace].reverse() : null;
 }
 
 /* The points a message's pulse runs along, on the map as the person arranged it, or null when one end is not on the map. */
@@ -315,40 +317,41 @@ type ActiveWorkWay = { id: string; pts: Point[]; tone: 'c' | 'a' };
 
 /* The way to each department runs while its head works on the orchestrator's task, down the trace to the card, and for
    five minutes after it gave a result back, up the trace to the hub. */
-function activeWorkWays(org: Org, spots: MapArrangement['depts'], stateOf: (up: string, down: string) => LineState): ActiveWorkWay[] {
+function activeWorkWays(org: Org, arr: MapArrangement, stateOf: (up: string, down: string) => LineState): ActiveWorkWay[] {
   const orchestrator = org.orchestrator;
   if (!orchestrator) return [];
-  return org.departments.flatMap((d, i) => {
+  return org.departments.flatMap(d => {
     const head = d.employees.find(e => e.kind === 'head');
     const state = head ? stateOf(orchestrator.id, head.id) : 'quiet';
-    if (state === 'quiet') return [];
-    const down = spots[i]!.path;
+    const down = traceTo(arr, d.id);
+    if (state === 'quiet' || !down) return [];
     const back = state === 'yellow';
     return [{ id: d.id, pts: back ? [...down].reverse() : down, tone: back ? 'a' : 'c' }];
   });
 }
 
 /* The quiet lines of the map in the order they are drawn: the people's row and its bus, the people moved out of it, the
-   traces of departments and the department people's wires, each with what names it on the page. */
-function quietLines(arr: MapArrangement): { key: string; pts: Point[]; data: Record<string, string> }[] {
+   traces of departments and divisions and the department people's wires, each with what names it on the page. A person's
+   wire to a department they run is dashed as a department's schema dashes its gates (#2477); runs: who runs each. */
+function quietLines(arr: MapArrangement, runs: ReadonlyMap<string, string | null | undefined>): { key: string; pts: Point[]; cls: string; data: Record<string, string> }[] {
   return [
-    ...(arr.bus ? [...arr.bus.lines.map(pts => ({ key: toD(pts), pts, data: {} })), { key: 'people', pts: arr.bus.drop, data: { 'data-wire': 'people' } }] : []),
-    ...arr.top.filter(p => p.apart).map(p => ({ key: p.id, pts: p.path, data: { 'data-wire': p.id } })),
-    ...arr.depts.map(s => ({ key: s.id, pts: s.path, data: { 'data-wire': s.id } })),
-    ...arr.people.wires.map(w => ({ key: w.id, pts: w.pts, data: { 'data-person': w.personId, 'data-wire': w.id } })),
+    ...(arr.bus ? [...arr.bus.lines.map(pts => ({ key: toD(pts), pts, cls: 'tr', data: {} })), { key: 'people', pts: arr.bus.drop, cls: 'tr', data: { 'data-wire': 'people' } }] : []),
+    ...arr.top.filter(p => p.apart).map(p => ({ key: p.id, pts: p.path, cls: 'tr', data: { 'data-wire': p.id } })),
+    ...[...arr.depts, ...arr.divisions].map(s => ({ key: s.id, pts: s.path, cls: 'tr', data: { 'data-wire': s.id } })),
+    ...arr.people.wires.map(w => ({ key: w.id, pts: w.pts, cls: runs.get(w.deptId) === w.personId ? 'gate' : 'tr', data: { 'data-person': w.personId, 'data-wire': w.id } })),
   ];
 }
 
 /* The roads of the map: a stretch that several lines share is drawn once, as thin as one line; and a dot, one to a place,
    where the people's row leaves its bus, where a trace turns into its card, where a road forks and on each bend a person put. */
-function Roads({ arr, bends }: { arr: MapArrangement; bends: Point[] }) {
-  const lines = quietLines(arr);
+function Roads({ arr, bends, runs }: { arr: MapArrangement; bends: Point[]; runs: ReadonlyMap<string, string | null | undefined> }) {
+  const lines = quietLines(arr, runs);
   const drawn = drawOnce(lines.map(l => l.pts));
   const dots = new Map<string, Point>();
-  for (const p of [...(arr.bus ? [arr.bus.via] : []), ...arr.depts.flatMap(s => (s.via ? [s.via] : [])), ...arr.people.vias, ...arr.forks, ...bends]) dots.set(`${p[0]}:${p[1]}`, p);
+  for (const p of [...(arr.bus ? [arr.bus.via] : []), ...[...arr.depts, ...arr.divisions].flatMap(s => (s.via ? [s.via] : [])), ...arr.people.vias, ...arr.forks, ...bends]) dots.set(`${p[0]}:${p[1]}`, p);
   return (
     <>
-      {lines.map((l, i) => drawn[i]!.length > 0 && <path key={l.key} className="tr" {...l.data} d={drawn[i]!.map(toD).join(' ')} />)}
+      {lines.map((l, i) => drawn[i]!.length > 0 && <path key={l.key} className={l.cls} {...l.data} d={drawn[i]!.map(toD).join(' ')} />)}
       {[...dots].map(([key, [x, y]]) => (
         <circle key={key} className="via" cx={x} cy={y} r="4" />
       ))}
@@ -891,7 +894,7 @@ export function MapScreen({
   const shown = !!arr;
   const putBack = Object.keys(layout.placed).length > 0 || Object.keys(layout.bends).length > 0 || layout.failed;
   const roomStyle = useMapRoom(box, `${shown}|${windowOpen}|${putBack}`, shellTop);
-  const cardH = arr?.depts[0]?.h ?? 0, chipH = `${arr?.top[0]?.h ?? 0}:${arr?.people.chips[0]?.h ?? 0}`;
+  const cardH = (arr && [...cardsOf(arr).values()][0]?.h) ?? 0, chipH = `${arr?.top[0]?.h ?? 0}:${arr?.people.chips[0]?.h ?? 0}`;
   usePauseHiddenMap(box, inside, shown);
   /* Before the first frame, so the map is first drawn where it stands and does not move there. */
   useLayoutEffect(() => {
@@ -917,11 +920,11 @@ export function MapScreen({
     if (!dragged()) onOpenDecisions?.(personId);
   }
 
-  function enter(spot: DeptSpot, id: string) {
+  function enter(spot: Rect, id: string) {
     if (!dragged()) fly(spot, id);
   }
 
-  function fly(spot: DeptSpot, id: string) {
+  function fly(spot: Rect, id: string) {
     if (!onOpenDepartment) return;
     const el = box.current;
     if (!el || !el.clientWidth || still) return onOpenDepartment(id);
@@ -968,7 +971,10 @@ export function MapScreen({
   const limitUntil = org.orchestrator?.limitUntil ?? null;
   const limitAt = limitUntil && Date.parse(limitUntil) > Date.now() ? clock(language, limitUntil) : null;
   const status = orchestratorStatus(t, sub, limitAt, org.orchestrator?.planned);
-  const spots = arr.depts, placed = arr.people, { hub } = arr;
+  const placed = arr.people, { hub } = arr;
+  /* Every department's card where it stands: on its own, or in its division. */
+  const cardAt = cardsOf(arr);
+  const runs = new Map(depts.map(d => [d.id, d.ownerPersonId]));
   const mx = hub.x + HUB, my = hub.y + HUB;
   const allPeople = mapPeople(org);
   const peopleById = new Map(allPeople.map(p => [p.id, p]));
@@ -987,7 +993,8 @@ export function MapScreen({
     if (key === HUB_KEY) return t.map.orchestrator;
     if (key === PEOPLE_LINE) return t.map.leaders;
     const dept = depts.find(d => deptKey(d.id) === key);
-    return dept ? deptLabel(t, dept) : (allPeople.find(p => personKey(p.id) === key)?.name ?? '');
+    const division = org.divisions?.find(v => deptKey(v.id) === key);
+    return dept ? deptLabel(t, dept) : (division?.name ?? allPeople.find(p => personKey(p.id) === key)?.name ?? '');
   };
   const arranged = Object.keys(layout.placed).length > 0 || Object.keys(layout.bends).length > 0;
   /* Where a point on the screen is on the map. */
@@ -1001,7 +1008,7 @@ export function MapScreen({
   const tapAt = (cx: number, cy: number) => {
     const [x, y] = worldAt(cx, cy);
     const on = (b: Rect) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
-    const dept = [...spots].reverse().find(on);
+    const dept = [...cardAt].map(([id, r]) => ({ id, ...r })).reverse().find(on);
     const person = allPeople.findLast(p => arr.blocks.some(b => b.key === personKey(p.id) && on(b.rect)));
     if (dept) fly(dept, dept.id);
     else if (Math.hypot(x - mx, y - my) <= HUB) {
@@ -1021,7 +1028,7 @@ export function MapScreen({
     return [level(0), level(1)];
   };
   const bent = arr.lines.filter(l => bends[l.key]?.length);
-  const workWays = activeWorkWays(org, spots, stateOf);
+  const workWays = activeWorkWays(org, arr, stateOf);
   const hubArt = (
     <>
       <svg className="hub-art" viewBox="0 0 240 240" aria-hidden="true">
@@ -1064,10 +1071,13 @@ export function MapScreen({
           }}
         >
           <div className="halo" style={{ left: mx - HALO, top: my - HALO, width: 2 * HALO, height: 2 * HALO }} />
+          {/* Under the lines and the cards, as a department's schema frames its roles. */}
+          <MapDivisions divisions={arr.divisions} views={org.divisions ?? []} onOpenAgent={onOpenAgent} />
           {/* --k: how far the map is zoomed, for what has to stay one size on the screen and take the pointer there. */}
           <svg className="wires" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" style={{ '--k': view.k } as CSSProperties}>
             <PeopleBridgeMasks placed={placed} prefix={wirePrefix} />
-            <Roads arr={arr} bends={bent.flatMap(l => bends[l.key]!)} />
+            <Roads arr={arr} bends={bent.flatMap(l => bends[l.key]!)} runs={runs} />
+            <DivisionLines divisions={arr.divisions} />
             {workWays.map(w => (
               <path key={w.id} className={`tr live ${w.tone}`} d={toD(w.pts)} data-work={w.id} />
             ))}
@@ -1115,13 +1125,15 @@ export function MapScreen({
             </div>
           )}
 
-          {depts.map((d: Department, i) => (
+          {depts.map((d: Department) => {
+            const at = cardAt.get(d.id);
+            return at && (
             <button
               key={d.id}
               type="button"
-              className={`${deptClass(d, flashing.has(d.id))}${turnClass(turns.length > 0, turnOf.has(d.id))}`}
-              style={{ left: spots[i]!.x, top: spots[i]!.y, width: spots[i]!.w, height: spots[i]!.h }}
-              onClick={() => enter(spots[i]!, d.id)}
+              className={`${deptClass(d, flashing.has(d.id))}${turnClass(turns.length > 0, turnOf.has(d.id))}${d.ownerPersonId === me.person.id ? ' mine' : ''}`}
+              style={{ left: at.x, top: at.y, width: at.w, height: at.h }}
+              onClick={() => enter(at, d.id)}
               onMouseEnter={() => setPointed(d.id)}
               onMouseLeave={() => setPointed(p => (p === d.id ? null : p))}
               onFocus={() => setPointed(d.id)}
@@ -1156,9 +1168,10 @@ export function MapScreen({
                 )}
                 {turnOf.has(d.id) && <DeptTurn turn={turnOf.get(d.id)!} />}
               </Edge>
-              {deptAnimates(d, flashing.has(d.id)) && <FrameBreathe w={spots[i]!.w} h={spots[i]!.h} cut={12} corner />}
+              {deptAnimates(d, flashing.has(d.id)) && <FrameBreathe w={at.w} h={at.h} cut={12} corner />}
             </button>
-          ))}
+            );
+          })}
 
           {arr.blocks.map(b => (
             <Grip

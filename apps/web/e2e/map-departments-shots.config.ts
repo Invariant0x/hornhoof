@@ -12,8 +12,8 @@ const origin = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'map-departments.shots.ts',
-  outputDir: 'results/map-departments-run',
+  testMatch: 'map-divisions.shots.ts',
+  outputDir: 'results/map-divisions-run',
   forbidOnly: Boolean(process.env.CI),
   workers: 1,
   retries: 0,

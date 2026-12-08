@@ -716,6 +716,8 @@ export const ru: Messages = {
     openOrchestrator: 'Открыть оркестратора',
     noAgents: 'Пока без агентов',
     teams: n => `${n} ${plural('ru', n, { one: 'команда', few: 'команды', many: 'команд', other: 'команды' })}`,
+    departments: n => `${n} ${plural('ru', n, { one: 'департамент', few: 'департамента', many: 'департаментов', other: 'департамента' })}`,
+    division: (name, n) => `${name}: ${n} ${plural('ru', n, { one: 'департамент', few: 'департамента', many: 'департаментов', other: 'департамента' })}`,
     zoomOut: 'Уменьшить',
     zoomIn: 'Увеличить',
     showAll: 'Показать все',

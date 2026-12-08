@@ -38,7 +38,7 @@ function broken(l: DivisionLayout): string[] {
     if (crosses(pts, all.filter(r => r !== a && r !== b))) out.push(`${name} runs through a block`);
   };
   for (const line of l.lines) ends(line.pts, cardOf(l, line.from), cardOf(l, line.to), `${line.kind} ${line.from}-${line.to}`);
-  for (const r of l.routes) ends(r.pts, l.chips.find(c => c.id === r.personId)!, cardOf(l, r.deptId), `${r.personId}-${r.deptId}`);
+  for (const r of l.routes) ends(r.pts, cardOf(l, r.deptId), l.chips.find(c => c.id === r.personId)!, `${r.personId}-${r.deptId}`);
   return out;
 }
 

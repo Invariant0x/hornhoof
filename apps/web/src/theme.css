@@ -1476,6 +1476,10 @@ button.dept { padding: 0; border: 0; background: none; font: inherit; color: inh
 button.dept:hover > .edge, button.dept:focus-visible > .edge { background: var(--cyan); }
 /* While someone works the frame breathes cyan, while the department waits for people it breathes amber, and it flashes
    once when work reaches or leaves it. Both layers animate opacity outside .edge's clip-path so WebKit composites them. */
+/* The cards of the departments the signed-in person runs keep a weak glow of the halo a card has while it works, still
+   (#2477); one that works or waits breathes in its own colour over it. */
+button.dept.mine { --glow: var(--cyan); }
+button.dept.mine > .halo > .halo-glow { display: block; opacity: .4; }
 button.dept.busy { --glow: var(--cyan); --frame: var(--cyan); }
 button.dept.waits { --glow: var(--amber); --frame: var(--amber); }
 button.dept.flash { --frame: var(--cyan); }

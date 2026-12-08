@@ -1,5 +1,6 @@
 import { departmentLinks, type DepartmentLink, type DivisionLinkKind, type DivisionPipeline } from '@hornhoof/protocol/divisions';
 import type { PersonChip, PersonRoute } from './map-people';
+import { CH, CW } from './screens/schema';
 import { orthoRoute, type Rect } from './ui/ortho';
 import type { Point } from './ui/wires';
 
@@ -9,10 +10,11 @@ import type { Point } from './ui/wires';
    line for each hand-off and one under the row for each return; a pipeline longer than a row goes on in a band below.
    Departments in no pipeline stand in rows under it. The people who run or reach its departments stand outside the frame on
    the far side, each with a line to each of those departments. World pixels, from the block's top left. */
-const PAD = 28, HEADING = 48, GAP_X = 72, GAP_Y = 48, AWAY = 48, PERSON_GAP = 12;
+const PAD = 28, HEADING = 72, GAP_X = 72, GAP_Y = 48, AWAY = 48, PERSON_GAP = 12;
 /* Returns run a third of a row gap under their cards, people's lines a third of it above theirs, so neither runs on the other. */
 const LANE = GAP_Y / 3;
-export const MANAGER_W = 160, MANAGER_H = 56;
+/* The project manager is an employee's chip, as a department's schema draws one, and the heading over it its frame's. */
+export const MANAGER_W = CW, MANAGER_H = CH;
 /* A division is as many cards wide as stand well on a screen: no fewer than three, no more than eight. */
 const MIN_COLS = 3, MAX_COLS = 8, WIDE = 1.6;
 
@@ -138,13 +140,14 @@ function placeChips(people: readonly DivisionPersonInput[], cards: Map<string, D
   });
 }
 
-/* A person's line to a department: out of the side of their chip to the trunk between the people and the frame, along it to
-   the gap above the department's row, along that gap and down into the top of its card. Rows and the people's column keep
-   these gaps clear, so a line runs through no card, and the lines of a row run on one another as roads do. */
+/* A person's line to a department, from it as the map's people's lines run: up out of the top of its card into the gap above
+   its row, along that gap to the trunk between the people and the frame, along the trunk and into the side of their chip.
+   Rows and the people's column keep these gaps clear, so a line runs through no card, and the lines of a row run on one
+   another as roads do. */
 function routeTo(chip: PersonChip, card: DivisionCard, trunk: number): Point[] {
   const side = chip.x < trunk ? right(chip) : chip.x;
   const lane = card.y - LANE;
-  return [[side, midY(chip)], [trunk, midY(chip)], [trunk, lane], [midX(card), lane], [midX(card), card.y]];
+  return [[midX(card), card.y], [midX(card), lane], [trunk, lane], [trunk, midY(chip)], [side, midY(chip)]];
 }
 
 function routesOf(placing: DivisionPlacing, chips: PersonChip[], cards: Map<string, DivisionCard>, trunk: number): DivisionRoute[] {
