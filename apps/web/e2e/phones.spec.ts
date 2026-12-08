@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { BUILTIN_SKINS } from '../src/skins/registry';
 import { LANGUAGES, type ShippedLanguage, type Messages } from '../src/i18n';
 import type { MachineView } from '../src/types';
@@ -12,15 +12,25 @@ const phone: PhoneView = { id: 'ph1', name: 'Android компании с дли�
 const missing: PhoneView = { ...phone, online: false, state: 'offline', connection: 'not_connected' };
 const ready: PhoneView = { ...phone, connection: 'ready' };
 const away: PhoneView = { ...phone, online: false, state: 'offline', connection: 'computer_offline' };
+/* Not there, and why its computer says so: its adb server did not answer, the phone waits to be allowed, or it is listed offline. */
+const serverAway: PhoneView = { ...missing, problem: 'adb_down' };
+const waitsForAllow: PhoneView = { ...missing, problem: 'unauthorized' };
+const listedOffline: PhoneView = { ...missing, problem: 'offline' };
 
 /* Each state of a phone's card the style book draws as a status: its words, the token of its role for the words and the
    frame, the line on what to do, and why Watch screen is off where it is. */
 type CardState = { title: string; file: string; phone: PhoneView; words: (t: Messages) => string; ink: string; frame: string; hint?: (t: Messages) => string; noScreen?: (t: Messages) => string };
 const CARD_STATES: CardState[] = [
   { title: 'a phone its computer does not see', file: 'not-connected', phone: missing, words: t => t.phones.notConnected.state, ink: '--amber-ink', frame: '--amber-ink', hint: t => t.phones.notConnected.hint, noScreen: t => t.phones.noScreen.not_connected },
+  { title: 'a phone whose computer lost its adb server', file: 'adb-down', phone: serverAway, words: t => t.phones.notConnected.problems.adb_down.state, ink: '--amber-ink', frame: '--amber-ink', hint: t => t.phones.notConnected.problems.adb_down.hint, noScreen: t => t.phones.noScreen.not_connected },
+  { title: 'a phone that waits for its owner to allow debugging', file: 'unauthorized', phone: waitsForAllow, words: t => t.phones.notConnected.problems.unauthorized.state, ink: '--amber-ink', frame: '--amber-ink', hint: t => t.phones.notConnected.problems.unauthorized.hint, noScreen: t => t.phones.noScreen.not_connected },
+  { title: 'a phone its computer lists as offline', file: 'listed-offline', phone: listedOffline, words: t => t.phones.notConnected.problems.offline.state, ink: '--amber-ink', frame: '--amber-ink', hint: t => t.phones.notConnected.problems.offline.hint, noScreen: t => t.phones.noScreen.not_connected },
   { title: 'a phone available to assistants', file: 'available', phone: ready, words: t => t.phones.states.available, ink: '--ok', frame: '--ok' },
   { title: 'a phone whose computer is offline', file: 'computer-offline', phone: away, words: t => t.phones.states.offline, ink: '--muted', frame: '--line2', noScreen: t => t.phones.noScreen.computer_offline },
 ];
+
+/* The pictures go to $HH_OUT where a run hands files back, else to the folder of the test. */
+const shotPath = (info: TestInfo, name: string) => (process.env.HH_OUT ? `${process.env.HH_OUT}/${name}` : info.outputPath(name));
 
 async function words(language: ShippedLanguage): Promise<Messages> {
   const dictionary = await import(`../src/i18n/${language}.ts`) as Record<string, Messages>;
@@ -181,7 +191,7 @@ for (const shown of CARD_STATES) for (const width of [375, 1440]) for (const ski
       expect(await section.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
     await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
-    if (info.project.name === 'phones-chromium' && ['light', 'cyberpunk'].includes(skin.id)) await card.screenshot({ path: info.outputPath(`${shown.file}-${skin.id}-${language.id}-${width}.png`) });
+    if (info.project.name === 'phones-chromium' && ['light', 'cyberpunk'].includes(skin.id)) await card.screenshot({ path: shotPath(info, `${shown.file}-${skin.id}-${language.id}-${width}.png`) });
   });
 }
 
