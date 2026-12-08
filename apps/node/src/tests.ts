@@ -56,6 +56,9 @@ type Options = {
   proc?: string;
   /* How the folder of a part is looked at and another user's removed once the part has ended; tests pass fakes. */
   runs?: RunsOptions;
+  /* The folders every user writes to, where what the part's user left goes at the part's end: /tmp, /var/tmp and /dev/shm.
+     Tests pass their own, as one that runs as a user of the node's own would clear the machine's. */
+  shared?: readonly string[];
   cpus?: number;
   /* The machine's load average over the last minute and the memory a new program can get, in bytes, when a part starts. */
   load?: number;
@@ -500,9 +503,9 @@ async function enterOpenFolder(walk: Walk, chain: readonly PinnedFolder[], seen:
 
 /* What the user of a part, a build or a sync left where every user writes, once their programs were stopped: only a user of
    the node's own, never the node's or a person's. */
-async function clearSharedOf(user: JobUser, options: Pick<Options, 'proc' | 'runs'>, tell: (line: string) => void): Promise<void> {
+async function clearSharedOf(user: JobUser, options: Pick<Options, 'proc' | 'runs' | 'shared'>, tell: (line: string) => void): Promise<void> {
   if (user.uid < FIRST_UID) return;
-  const stays = await clearShared(user, SHARED, { proc: options.proc, ...options.runs });
+  const stays = await clearShared(user, options.shared ?? SHARED, { proc: options.proc, ...options.runs });
   if (stays.length) tell(`What the run left in the shared folders could not all be removed: ${stays.join('; ')}`);
 }
 

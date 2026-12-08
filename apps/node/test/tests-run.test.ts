@@ -519,7 +519,8 @@ describe('a part of other work on a node', () => {
       rmSync(path, { recursive: true, force: true });
       return true;
     };
-    const done = await runTests(work({ command: 'mkdir -p "$HOME/deep/er" && touch "$HOME/deep/er/made"' }), { dir, user: me, hidden: [], proc, runs: { look, remove } });
+    /* No shared folder: run as a user of the node's own, as on a node, the part's end would clear the machine's /tmp. */
+    const done = await runTests(work({ command: 'mkdir -p "$HOME/deep/er" && touch "$HOME/deep/er/made"' }), { dir, user: me, hidden: [], proc, runs: { look, remove }, shared: [] });
     expect(done).toMatchObject({ ok: true });
     expect(removals.sort()).toEqual(['home as 4242', 'out as 4242', 'tmp as 4242', 'work as 4242']);
     expect(readdirSync(join(dir, 'runs'))).toEqual([]);
