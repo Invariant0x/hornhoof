@@ -7,7 +7,9 @@ import { liveSubscription } from '../conversation/placement.js';
 /* Who gets what goes along the company's lines (#2470), in one place: a task, what Hornhoof says of it, a letter that leaves
    its sender's department and what a department does not settle itself. A department's line runs from its head up to the
    project manager of its division, if it is in one, and on to the orchestrator; a division's own work starts at its manager.
-   Operations' own watchers, and the people who decide, are chosen where they are. */
+   Letters are few, each to one recipient: the manager holds the division's plan and hears what a head could not settle and
+   what a head writes up, never what Hornhoof says of a department's work or of an employee's machine. Operations' own
+   watchers, and the people who decide, are chosen where they are. */
 
 type Reader = { db: Pick<Db, 'select'> };
 type Agent = typeof agents.$inferSelect;
@@ -19,14 +21,17 @@ export type Place = { companyId: string; departmentId: string | null; divisionId
 export type Sender = Pick<Agent, 'id' | 'kind' | 'companyId' | 'departmentId' | 'divisionId'>;
 
 export type Ask =
-  /* The one a task of the place goes to and who hears of it: its department's head, a division's manager, or the
-     orchestrator for work of no department. */
+  /* The one a task of the place goes to and who hears of it: its department's head, a division's manager for the division's
+     own work, the orchestrator for work of no department and past a head who is not there. */
   | ({ kind: 'task' } & Place)
   /* The next one up from the sender on the line of the place: what its holder could not settle. */
   | ({ kind: 'escalation'; from: Sender } & Place)
   /* The one the sender writes to about what is outside its own department, and a project manager's daily summary: the next
      one up on its own line. */
-  | { kind: 'letter'; from: Sender };
+  | { kind: 'letter'; from: Sender }
+  /* Who hears what Hornhoof says of an employee's turn, program or machine: its head, and the orchestrator for a head or a
+     manager. */
+  | { kind: 'notice'; about: Sender };
 
 /* live: only one whose plan is there to take a turn. except: ones it must not be, as the one who asks. */
 export type Choice = { live?: (agentId: string) => Promise<boolean>; except?: readonly string[] };
@@ -77,10 +82,11 @@ async function orchestratorOf(ctx: Reader, companyId: string): Promise<Agent | n
   return found ?? null;
 }
 
-/* The line of a place, from the bottom up, with nobody missing from it who is there now. */
-async function lineOf(ctx: Reader, place: Place): Promise<Agent[]> {
+/* The line of a place, from the bottom up, with nobody missing from it who is there now. withManager: the project manager of
+   a department's division on it too; a division's own place always has its manager. */
+async function lineOf(ctx: Reader, place: Place, withManager: boolean): Promise<Agent[]> {
   const top = place.departmentId ? await topOf(ctx, place.departmentId) : null;
-  const divisionId = top ? top.divisionId : (place.divisionId ?? null);
+  const divisionId = top ? (withManager ? top.divisionId : null) : (place.divisionId ?? null);
   const found = [top ? await headOfTop(ctx, top.id, false) : null, divisionId ? await divisionManager(ctx, divisionId) : null, await orchestratorOf(ctx, place.companyId)];
   return found.filter((agent): agent is Agent => agent !== null);
 }
@@ -96,7 +102,7 @@ function above(line: Agent[], from: Sender): Agent[] {
 
 /* The orchestrator asks the head of the place, or else the oldest head there is, as nobody stands above it. */
 async function belowOrchestrator(ctx: Reader, place: Place, from: Sender): Promise<Agent[]> {
-  const line = (await lineOf(ctx, place)).filter(agent => agent.id !== from.id);
+  const line = (await lineOf(ctx, place, true)).filter(agent => agent.id !== from.id);
   if (line.length) return line;
   return ctx.db.select().from(agents).where(and(eq(agents.companyId, place.companyId), eq(agents.kind, 'head'), active)).orderBy(asc(agents.createdAt)).limit(1);
 }
@@ -104,11 +110,13 @@ async function belowOrchestrator(ctx: Reader, place: Place, from: Sender): Promi
 async function candidates(ctx: Reader, ask: Ask): Promise<Agent[]> {
   switch (ask.kind) {
     case 'task':
-      return lineOf(ctx, ask);
+      return lineOf(ctx, ask, false);
     case 'escalation':
-      return ask.from.kind === 'orchestrator' ? belowOrchestrator(ctx, ask, ask.from) : above(await lineOf(ctx, ask), ask.from);
+      return ask.from.kind === 'orchestrator' ? belowOrchestrator(ctx, ask, ask.from) : above(await lineOf(ctx, ask, true), ask.from);
     case 'letter':
-      return above(await lineOf(ctx, placeOf(ask.from)), ask.from);
+      return above(await lineOf(ctx, placeOf(ask.from), true), ask.from);
+    case 'notice':
+      return above(await lineOf(ctx, { ...placeOf(ask.about), divisionId: null }, false), ask.about);
   }
 }
 
@@ -121,14 +129,18 @@ export async function recipientFor(ctx: Reader, ask: Ask, choice: Choice = {}): 
   return null;
 }
 
-/* Whether one employee writes to another directly: within one department, a head and the project manager of its division
-   either way, and anyone to the orchestrator. Anyone else is reached through the one recipientFor names for a letter. */
+/* Whether one employee writes to another directly: within one department, a head to any head and the project manager of its
+   division either way, and anyone to the orchestrator. Anyone else is reached through the one recipientFor names for a
+   letter. */
 export async function writesTo(ctx: Reader, me: Sender, target: Sender): Promise<boolean> {
-  if (target.kind === 'orchestrator') return true;
-  const [mine, theirs] = await Promise.all([me.departmentId ? topOf(ctx, me.departmentId) : null, target.departmentId ? topOf(ctx, target.departmentId) : null]);
+  if (target.kind === 'orchestrator' || (me.kind === 'head' && target.kind === 'head')) return true;
+  const [mine, theirs] = await Promise.all([topOfSender(ctx, me), topOfSender(ctx, target)]);
   if (mine && theirs) return mine.id === theirs.id;
-  if (me.kind === 'manager') return target.kind === 'head' && theirs?.divisionId === me.divisionId;
-  if (target.kind === 'manager') return me.kind === 'head' && mine?.divisionId === target.divisionId;
-  return false;
+  return runs(me, target, theirs) || runs(target, me, mine);
 }
 
+const topOfSender = (ctx: Reader, sender: Sender) => (sender.departmentId ? topOf(ctx, sender.departmentId) : null);
+
+/* Whether a project manager runs the division a head's department is in. */
+const runs = (manager: Sender, head: Sender, top: { divisionId: string | null } | null): boolean =>
+  manager.kind === 'manager' && head.kind === 'head' && manager.divisionId !== null && top?.divisionId === manager.divisionId;

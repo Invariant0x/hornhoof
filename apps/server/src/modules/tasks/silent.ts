@@ -338,7 +338,7 @@ async function sendTurnAlarm(ctx: Ctx, s: SilentTurn, unavailable: ReadonlySet<s
   if (s.job.restartedAt) {
     const since = Math.max(+s.job.restartedAt, s.program?.signAt ?? 0);
     if (+now - since < SILENT_TURN_MS) return;
-    const to = await recipientFor(ctx, { kind: 'letter', from: s.agent });
+    const to = await recipientFor(ctx, { kind: 'notice', about: s.agent });
     if (to && to.id !== s.agent.id) await dispatchAlarm(ctx, s, to, now, `${s.job.id}:after_restart`);
     return;
   }
@@ -359,7 +359,7 @@ export async function screenReader(ctx: Ctx, companyId: string, of: string, unav
   if (orchestrator && await canHear(orchestrator)) return orchestrator;
   if (of) {
     const [employee] = await ctx.db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, of)));
-    const head = employee && await recipientFor(ctx, { kind: 'letter', from: employee });
+    const head = employee && await recipientFor(ctx, { kind: 'notice', about: employee });
     if (head && await canHear(head)) return head;
   }
 

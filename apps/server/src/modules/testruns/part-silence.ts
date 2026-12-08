@@ -15,7 +15,7 @@ const sending = new WeakMap<Ctx, Set<string>>();
    reads screens. */
 async function runReader(ctx: Ctx, companyId: string, starter: string | null) {
   const [agent] = starter ? await ctx.db.select().from(agents).where(and(eq(agents.id, starter), eq(agents.companyId, companyId))) : [];
-  const head = agent && await recipientFor(ctx, { kind: 'letter', from: agent });
+  const head = agent && await recipientFor(ctx, { kind: 'notice', about: agent });
   if (head && head.kind === 'head' && await liveSubscription(ctx, head.id)) return head;
   return screenReader(ctx, companyId, starter ?? '', await busyAgentIds(ctx));
 }

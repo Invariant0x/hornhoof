@@ -41,7 +41,7 @@ export async function notifyFailure(ctx: Ctx, job: Job, text: string, caseId: st
   if (!job.agentId) return;
   const [agent] = await ctx.db.select().from(agents).where(eq(agents.id, job.agentId));
   if (!agent) return;
-  const head = tellHead ? await recipientFor(ctx, { kind: 'letter', from: agent }) : null;
+  const head = tellHead ? await recipientFor(ctx, { kind: 'notice', about: agent }) : null;
   if (head && head.id !== agent.id && !await alreadySent(ctx, `${caseId}:head`)) {
     await sendFailureMessage(ctx, job, head.id, text, `${caseId}:head`);
     await logTurnFact(ctx, job, `${head.name}, the head, was told: ${text}`);
