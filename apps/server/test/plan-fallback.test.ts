@@ -306,6 +306,24 @@ describe('a plan at its limit', () => {
     expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: c.sub.id });
   });
 
+  /* #2434, taken into turn 47 by #2435: a node's own status that says its sign-in is gone falls back as a failed turn does. */
+  it("moves a plan's agents onto an eligible fallback when its node's status says it lost its sign-in", async () => {
+    const c = await atWork();
+    const home = await c.personal('Primary Claude', 'claude');
+    const [homeNode] = await c.db.select().from(nodes).where(eq(nodes.subscriptionId, home.id));
+    await c.done(c.first.id);
+    for (const id of [c.agent.id, c.head.id]) {
+      await c.db.update(agents).set({ subscriptionId: home.id, nodeId: homeNode!.id }).where(eq(agents.id, id));
+    }
+    await c.db.update(subscriptions).set({ fallbacks: [{ subscription: c.spare.id, model: null }] }).where(eq(subscriptions.id, home.id));
+
+    await handleNodeMessage(c.ctx, nodeIdentity(homeNode!.id), { type: 'status', loggedIn: false, limits: null }, new Date());
+
+    expect((await c.db.select().from(subscriptions).where(eq(subscriptions.id, home.id)))[0]!.status).toBe('needs_login');
+    expect(await c.agentOf(c.agent.id)).toMatchObject({ subscriptionId: c.spare.id });
+    expect(await c.agentOf(c.head.id)).toMatchObject({ subscriptionId: c.spare.id });
+  });
+
   it('moves waiting work onto an eligible fallback when a plan loses its sign-in, and brings everyone home once signed in again', async () => {
     const c = await atWork();
     const home = await c.personal('Primary Claude', 'claude');
