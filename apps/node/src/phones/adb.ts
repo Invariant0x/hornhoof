@@ -57,14 +57,21 @@ export const ADB_SERVER_DOWN = 'phone_adb_server_down';
 /* How long a call waits, once, for a server that is starting again. */
 const SERVER_BACK_MS = 1_500;
 
-/* Whether something listens on a socket. adb's server takes a connection and needs no word to tell it is there, and a socket
-   file nobody listens on, or none, is no server. */
+/* Whether an adb server answers on a socket: the server is asked its version, which is no more than what `adb start-server`
+   asks, and it must say OKAY. A socket file nobody listens on, none, or one that takes the connection and closes it again, as a
+   forward does whose server behind it is gone, is no server. */
 export function socketAnswers(path: string, timeoutMs = 1_000): Promise<boolean> {
   return new Promise(resolve => {
     const socket = connect({ path });
+    let heard = '';
     const done = (answered: boolean) => { socket.destroy(); resolve(answered); };
     socket.setTimeout(timeoutMs, () => { done(false); });
-    socket.once('connect', () => { done(true); });
+    socket.once('connect', () => { socket.write('000chost:version'); });
+    socket.on('data', chunk => {
+      heard += chunk.toString('latin1');
+      if (heard.length >= 4) done(heard.startsWith('OKAY'));
+    });
+    socket.once('close', () => { done(false); });
     socket.once('error', () => { done(false); });
   });
 }

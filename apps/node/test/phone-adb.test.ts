@@ -1,11 +1,14 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ADB_SERVER_DOWN, PhoneAdb, privateAdb, privateAdbEnvironment, socketAnswers, type AdbCall } from '../src/phones/adb.js';
 import { phoneTextSteps } from '../src/phones/text.js';
+
+/* An adb server as far as it is asked its version: it says OKAY, the length of its version and the version. */
+const serving = (socket: Socket) => { socket.once('data', () => { socket.end('OKAY00040029'); }); };
 
 describe('the phone adb boundary', () => {
   it('keeps the adb server off TCP and its keys and trace out of agent users', () => {
@@ -21,7 +24,9 @@ describe('the phone adb boundary', () => {
     const run = privateAdb(adb, join(dir, 'keys'));
     const server = async () => (await run({ args: ['devices'], signal: new AbortController().signal })).toString();
     expect(await server()).toMatch(/^localfilesystem:\/tmp\/hornhoof-adb-[a-f0-9]+\/server$/);
-    writeFileSync(join(dir, 'keys', 'host.sock'), '');
+    const machinesServer = createServer(serving);
+    onTestFinished(() => { machinesServer.close(); });
+    await new Promise<void>(resolve => { machinesServer.listen(join(dir, 'keys', 'host.sock'), resolve); });
     expect(await server()).toBe(`localfilesystem:${join(dir, 'keys', 'host.sock')}`);
   });
 
@@ -36,8 +41,8 @@ describe('the phone adb boundary', () => {
       const listening: Server[] = [];
       onTestFinished(() => { for (const server of listening) server.close(); });
       /* The machine's adb server: whatever listens on the socket the machine put into the node's folder. */
-      const up = () => new Promise<Server>(resolve => {
-        const server = createServer(socket => { socket.end(); });
+      const up = (answering = serving) => new Promise<Server>(resolve => {
+        const server = createServer(answering);
         listening.push(server);
         server.listen(host, () => { resolve(server); });
       });
@@ -101,7 +106,7 @@ describe('the phone adb boundary', () => {
       await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
     });
 
-    it('tells a socket that answers from one that does not', async () => {
+    it('tells a socket that answers from one that does not, one that takes a connection and closes it included', async () => {
       const m = machine();
       mkdirSync(m.keys, { recursive: true });
       expect(await socketAnswers(m.host)).toBe(false);
@@ -109,6 +114,13 @@ describe('the phone adb boundary', () => {
       expect(await socketAnswers(m.host)).toBe(true);
       await m.down(server);
       expect(await socketAnswers(m.host)).toBe(false);
+      /* A forward whose server behind it is gone still takes a connection. */
+      const forward = await m.up(socket => { socket.end(); });
+      expect(await socketAnswers(m.host)).toBe(false);
+      await m.down(forward);
+      /* One that stays silent is given up on at the time limit. */
+      await m.up(() => {});
+      expect(await socketAnswers(m.host, 50)).toBe(false);
     });
   });
 
