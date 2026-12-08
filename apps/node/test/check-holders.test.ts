@@ -94,6 +94,22 @@ describe('a hung check does not keep its slot: under 1% of one core for ten minu
     expect(freed).toEqual([]);
   });
 
+  /* A runner whose work is in workers it makes anew, each living less than a look apart: what a worker born in the window
+     used counts whole, as it is the check's work. */
+  it('keeps a check whose parent rests while each new worker computes', async () => {
+    const freed = held();
+    /* A parent at rest and a new worker every look that already used 20 s of CPU. */
+    await looks(0, 20, minute => found({ '4242:100': 500, [`${5000 + Math.round(minute * 3)}:200`]: 2000 }));
+    expect(freed).toEqual([]);
+  });
+
+  /* Under 1% of one core is the sign: one that used just 1% over the ten minutes is no hung check. */
+  it('keeps a check that used exactly 1% of one core over ten minutes', async () => {
+    const freed = held();
+    await looks(0, 10, minute => found({ '4242:100': Math.round(minute * 60) }));
+    expect(freed).toEqual([]);
+  });
+
   it('keeps a check that rested for less than ten minutes and computes again', async () => {
     const freed = held();
     await looks(0, 5, minute => found({ '4242:100': Math.round(minute * 6000) }));
