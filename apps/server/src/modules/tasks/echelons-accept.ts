@@ -12,7 +12,7 @@ import { currentCandidate } from './echelons-candidates.js';
 import { AUTHOR_CHECK_PASSED, changeRoute, skippedAuthorReview, type Route } from './route-records.js';
 import { REVIEW_SKIP_ENABLED, requireAuthorReviewSkip } from './author-check.js';
 import { reopenAuthorReview } from './echelons-handoff.js';
-import { currentReadyTakeIn, type ReadyTakeIn } from './echelons-ready.js';
+import { currentReadyTakeIn, type ReadyTakeIn } from './echelons-ready-record.js';
 import { requireTestsReport } from './echelons-tests.js';
 import { requireTaskHead } from './echelons-update.js';
 import { giver, refuse, type Moved, type Task, type Tx } from './state.js';

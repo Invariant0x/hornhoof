@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, readdir, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DU_TIMEOUT_MS, folderBytes } from './clean.js';
+import { DU_TIMEOUT_MS, folderBytes } from './du.js';
 
 /* The test helpers of this repository make folders in the machine's temporary folder: the database a run starts from, the
    installs a migration test replays, and the copies of migrations. Their runs remove them as they end. A run that is killed

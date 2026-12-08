@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { folderBytes } from './clean.js';
+import { folderBytes } from './du.js';
 
 /* git in a clone, as the node runs it for the clone's agent: its output, or the failure. */
 export type CloneGit = (args: string[], cwd: string) => Promise<string>;
