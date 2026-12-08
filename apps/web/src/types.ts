@@ -8,6 +8,7 @@ import type { Notification } from '@hornhoof/protocol';
 import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey, TurnThrottle } from '@hornhoof/protocol';
 import type { RoleEffort } from '@hornhoof/protocol/efforts';
 import type { RiskClass, WorkKind } from '@hornhoof/protocol/pipeline-report';
+import type { DivisionView } from '@hornhoof/protocol/divisions';
 import type { ProgramRetry, TurnAlarm, TurnProgram, TurnRetry, WorkLine } from '@hornhoof/protocol/map';
 
 export type { MaterialManifest, MaterialView } from '@hornhoof/protocol';
@@ -234,8 +235,11 @@ export type Department = {
   keepsRepository?: boolean;
   /* The GitHub key its repositories are created with, for the people who set them; none when no key is saved. */
   repoHost?: RepoHost | null;
-  /* The person who takes its approvals and runs it as the CEO does; none means the CEO. */
+  /* The person who takes its approvals and runs it as the CEO does; none means the CEO. Inside a division, its responsible
+     person. */
   ownerPersonId?: string | null;
+  /* The division it stands in; none at the top of the company, as from an older server. */
+  divisionId?: string | null;
   /* The results accepted into its open turn, the next release, as far as this person sees them; none while it runs no turn
      or out of reach. */
   turnProgress?: DepartmentTurnProgress | null;
@@ -249,7 +253,6 @@ export type DepartmentStage = PipelineStage & {
   echelon?: EchelonStage;
   oneShot?: { fanOut: number; judge: boolean };
   ownerTitle?: Lang;
-  handoffs?: Pick<Department, 'id' | 'name' | 'templateKey'>[];
 };
 export type CallMark = { id: string; number: number; judge: boolean; task: number; by: string; pipelineId?: string | null; stage: string | null; startedAt: string | null };
 
@@ -318,12 +321,18 @@ export type Org = {
   /* People who see the whole company, and deputies whose reach spans more than one top-level department. */
   people: (PersonView & { deputy?: boolean; departments?: string[] })[];
   departments: Department[];
+  /* The company's divisions, each a group of its departments; none from an older server. */
+  divisions?: OrgDivision[];
   turn?: { id: string; number: number; goal: string } | null;
   /* The server's clock when it read the lines, which times how long a yellow line burns. */
   serverNow?: string;
   /* The lines from the orchestrator to each department's head, as the server keeps them. */
   workLines?: WorkLine[];
 };
+
+/* A division of the company as the map reads it (#2470): its departments, pipelines and people as the contract says, and its
+   project manager as an employee, as the map draws one. */
+export type OrgDivision = DivisionView & { manager: Employee | null };
 
 /* Whether the orchestrator can take a turn now, and what he is doing. */
 export type OrchestratorState = {
