@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -501,6 +501,19 @@ describe('a part of other work on a node', () => {
     expect(done).toMatchObject({ ok: false, exitCode: null, error: 'clone_failed', commit: null });
     expect(done.log).toContain('Name the branch to clone.');
     expect(done.log).not.toContain('ran-the-command');
+  });
+
+  it("stops what its user still runs before it hands the user the part's folders, so no program of theirs swaps one for a link meanwhile (#2459)", async () => {
+    const dir = nodeDir(), proc = nodeDir();
+    const me = { uid: process.getuid!(), gid: process.getgid!() };
+    /* A program of the user that outlived the part before, which the node finds in /proc. */
+    const left = spawn('sleep', ['30'], { stdio: 'ignore' });
+    onTestFinished(() => void left.kill('SIGKILL'));
+    symlinkSync(`/proc/${left.pid}`, join(proc, String(left.pid)));
+    const look = `if kill -0 ${left.pid} 2>/dev/null && ! grep -q '^State:.Z' /proc/${left.pid}/status; then echo still-running; else echo stopped; fi`;
+    const done = await runTests(work({ command: look }), { dir, user: me, hidden: [], proc, shared: [] });
+    expect(done.log).toContain('stopped');
+    expect(done.log).not.toContain('still-running');
   });
 
   it("goes at its end with the rights of the user who worked in it, whose folders the node never walks itself (#2420)", async () => {

@@ -1,4 +1,4 @@
-import { fsyncSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { fsyncSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -74,6 +74,38 @@ describe('a folder handed to a new owner', () => {
     const handed: string[] = [];
     chownTree(tree, 0, 0, path => void handed.push(relative(tree, path) || '.'));
     expect(handed.sort()).toEqual(['.', 'cli.js', 'other-name.js']);
+  });
+
+  /* A tree whose folder a is swapped for a link to a folder outside, where the same names wait, once the owner change reached
+     what the swap sets off on. */
+  const swapped = (on: (path: string, a: string) => boolean) => {
+    const root = mkdtempSync(join(tmpdir(), 'hh-chown-')), outside = mkdtempSync(join(tmpdir(), 'hh-chown-outside-'));
+    mkdirSync(join(root, 'a'));
+    for (const name of ['f', 'g']) {
+      writeFileSync(join(root, 'a', name), 'own\n');
+      writeFileSync(join(outside, name), 'not the tree\'s\n');
+    }
+    writeFileSync(join(root, 'b'), 'own\n');
+    const handed: string[] = [];
+    let done = false;
+    chownTree(root, 20001, 20001, path => {
+      handed.push(relative(root, path) || '.');
+      if (done || !on(path, join(root, 'a'))) return;
+      done = true;
+      renameSync(join(root, 'a'), join(root, 'a-was'));
+      symlinkSync(outside, join(root, 'a'));
+    });
+    return handed.sort();
+  };
+
+  it('goes into no folder a program swapped for a link once its owner changed, so nothing outside the tree changes hands (#2459)', () => {
+    expect(swapped((path, a) => path === a)).toEqual(['.', 'a', 'b']);
+  });
+
+  it('hands over nothing more of a folder whose place a program took with a link while its entries changed hands (#2459)', () => {
+    const handed = swapped((path, a) => path.startsWith(`${a}/`));
+    expect(handed.filter(path => path.startsWith('a/'))).toHaveLength(1);
+    expect(handed.filter(path => !path.startsWith('a/'))).toEqual(['.', 'a', 'b']);
   });
 
   it("hands root a file of two names only where it was the tree's owner's, never another user's the owner gave a name in it", () => {
