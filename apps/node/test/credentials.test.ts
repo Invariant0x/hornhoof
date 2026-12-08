@@ -1,5 +1,5 @@
 import { constants as bufferLimits } from 'node:buffer';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +16,11 @@ import { readAccount } from '../src/account.js';
 import { claudeAdapter } from '../src/providers/claude.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 import { testPort } from '../../../test-support/ports.mjs';
+
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, readdirSync: vi.fn(fs.readdirSync), opendirSync: vi.fn(fs.opendirSync) };
+});
 
 const TOKEN = 'sk-ant-oat01-' + 'a'.repeat(40);
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -461,6 +466,31 @@ describe("a program's own sign-in, in which the agents can put anything (#2473)"
     expect(ownSignIn(home, 'kimi_key')).toBeNull();
     rmSync(join(home, 'credentials', 's16.json'));
     expect(ownSignIn(home, 'kimi_key')).not.toBeNull();
+  });
+
+  /* Security #2473: the agents may put millions of names in the folder, and the node reads it at each turn's start: it reads
+     no more of its names than one past what a sign-in has, never the folder whole. */
+  it('reads no more names of a folder of it than one past what a sign-in has, however many it holds', () => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-own-wide-'));
+    onTestFinished(() => { rmSync(home, { recursive: true, force: true }); });
+    const folder = join(home, 'credentials');
+    mkdirSync(folder);
+    for (let n = 0; n < 500; n++) writeFileSync(join(folder, `s${n}.json`), '{}');
+    const actual = vi.mocked(opendirSync).getMockImplementation()!;
+    let read = 0;
+    vi.mocked(opendirSync).mockImplementation((path, options) => {
+      const dir = actual(path, options);
+      if (String(path) !== folder) return dir;
+      const readSync = dir.readSync.bind(dir);
+      return Object.assign(dir, { readSync: () => { read++; return readSync(); } });
+    });
+    onTestFinished(() => { vi.mocked(opendirSync).mockImplementation(actual); });
+    vi.mocked(readdirSync).mockClear();
+
+    expect(ownSignIn(home, 'kimi_key')).toBeNull();
+    expect(vi.mocked(readdirSync).mock.calls.filter(([path]) => String(path) === folder)).toEqual([]);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThanOrEqual(17);
   });
 
   /* #2473 review: the sign-in Hornhoof gave lies in the same home and is read before the program's own, at each turn's start. */

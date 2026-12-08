@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, rmSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readSync, rmSync, type Dir } from 'node:fs';
 import { join } from 'node:path';
 import type { CredKind } from '@hornhoof/protocol';
 import type { JobUser } from './isolation.js';
@@ -78,10 +78,31 @@ export function ownSignIn(home: string, kind: CredKind): Uint8Array | null {
 function ownNames(home: string, folder: string): string[] {
   try {
     if (!lstatSync(join(home, folder)).isDirectory()) return [];
-    const names = readdirSync(join(home, folder));
-    return names.length > OWN_FILES ? [] : names.sort().map(name => join(folder, name));
   } catch {
     return [];
+  }
+  const names = firstNames(join(home, folder), OWN_FILES + 1);
+  return names === null || names.length > OWN_FILES ? [] : names.sort().map(name => join(folder, name));
+}
+
+/* No more than max names of a folder, null where it cannot be read. The agents could put millions of names in the folder, and
+   one read of them all held the node for seconds at each turn's start, or ran it out of memory (Security #2473): the node
+   reads a few at a time and stops at max. */
+function firstNames(path: string, max: number): string[] | null {
+  let dir: Dir;
+  try {
+    dir = opendirSync(path, { bufferSize: max });
+  } catch {
+    return null;
+  }
+  try {
+    const names: string[] = [];
+    for (let entry = dir.readSync(); entry; entry = names.length < max ? dir.readSync() : null) names.push(entry.name);
+    return names;
+  } catch {
+    return null;
+  } finally {
+    dir.closeSync();
   }
 }
 
