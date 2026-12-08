@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Term } from '../../db/net.js';
+import type { Route } from '../link/relay.js';
 import type { Beats, Heard } from './beats.js';
 import { LEASE_MS, withinLease, type Clocks } from './lease.js';
 import type { RenewalProofSource } from './renew-trace.js';
@@ -10,7 +11,13 @@ import { Ticker } from './ticker.js';
 /* What lets the machine that leads keep its lease once another machine holds a copy that finished: each second it
    proves anew that it is still the one the company's name leads to, that the copy its commits wait for still follows
    it, or that every other machine that holds the data does. With none of these for ten seconds its lease lapses, and
-   with a sign that another machine leads it ends at once. */
+   with a sign that another machine leads it ends at once.
+   The name leads here as long as this machine's own link client holds it at the relay: no other machine leads without
+   registering the name, which the relay lets through only once nobody holds it, and only after it was free for a while
+   (EMPTY_MS in takeover-step.ts), longer than a lease. So an answer at the link proves it, and so does the relay's own
+   word that this machine's client holds the name, which comes through the relay's API and not through the link's
+   tunnel: it is asked while the link does not answer, so a tunnel that stalls or is cut while the relay keeps its
+   session ends no lease. Its word that another machine's client holds the name ends the lease at once (#2449). */
 
 const EVERY_MS = 1000;
 const PROBE_MS = 5000;
@@ -22,6 +29,9 @@ const FINISHED = ['ready', 'remaking', 'stopped', 'saving'];
 type ProbeAnswer = { machine: string; nonce: string } | null;
 type ProbeRace = { ok: true; value: ProbeAnswer } | { ok: false } | typeof LATE;
 type LinkMiss = 'idle' | 'asking' | 'silent' | 'timeout' | 'failed' | 'stale';
+/* The relay's word on the company's name, and when the question went out; none where this keeper has no link to ask about. */
+type NameAnswer = { sent: Clocks; route: Route } | null;
+type NameMiss = 'free' | 'theirs' | 'unknown';
 
 const LINK_MISS: Record<LinkMiss, string> = {
   idle: 'link not probed yet',
@@ -31,6 +41,21 @@ const LINK_MISS: Record<LinkMiss, string> = {
   failed: 'link probe failed',
   stale: 'link probe returned another nonce',
 };
+
+const NAME_MISS: Record<NameMiss, string> = {
+  free: 'the relay says the name is free',
+  theirs: "the relay names another machine's client",
+  unknown: 'the relay does not answer',
+};
+
+/* Why the relay's word proves nothing, or null where it names this keeper's own client as the holder of the name. A
+   keeper that does not know its own client cannot tell whose the name is. */
+function nameMiss(seen: NonNullable<NameAnswer> | 'failed', own: string | null): NameMiss | null {
+  const route = seen === 'failed' ? null : seen.route;
+  if (!route?.known || own === null) return 'unknown';
+  if (route.state !== 'held') return 'free';
+  return route.client === own ? null : 'theirs';
+}
 
 /* Whether another live machine that holds the data has a copy that finished at least once, or is the machine the
    newest handover names as the leader before: that one holds a database that led. Until then a machine leads as one
@@ -128,6 +153,10 @@ type LeaseProofsOptions = {
   now?: () => Clocks;
   everyMs?: number;
   probeMs?: number;
+  /* One look at who holds the company's name, through the relay's API, apart from the link; none without a link. */
+  name?: () => Promise<NameAnswer>;
+  /* The id this keeper's own link client goes by at the relay; none without a link. */
+  client?: () => string | null;
 };
 
 export class LeaseProofs {
@@ -138,6 +167,10 @@ export class LeaseProofs {
   private began: Clocks | null = null;
   private another = false;
   private linkMiss: LinkMiss = 'idle';
+  private byName: Clocks | null = null;
+  private naming = false;
+  private nameWhy: NameMiss | null = null;
+  private theirName = false;
   private missingSaid = '';
   private missingWall: number | null = null;
   private readonly clocks: () => Clocks;
@@ -169,11 +202,17 @@ export class LeaseProofs {
     this.began = newer(this.clocks(), this.began);
   }
 
-  /* One question at the company's link: who answers there, with a nonce nobody could have kept an answer for. An
-     answer of this machine proves the name still leads here as of when the question went out; one of another machine
-     ends the lease. No answer in five seconds proves nothing. */
+  /* One question at the company's link, and while the link does not answer, one at the relay about the name. */
   async tick(): Promise<void> {
-    if (this.ticks.stopped || this.inFlight >= MAX_PROBES) return;
+    if (this.ticks.stopped) return;
+    await Promise.all([this.askLink(), this.linkMiss === 'idle' ? null : this.askName()]);
+  }
+
+  /* Who answers at the company's link, with a nonce nobody could have kept an answer for. An answer of this machine
+     proves the name still leads here as of when the question went out; one of another machine ends the lease. No
+     answer in five seconds proves nothing. */
+  private async askLink(): Promise<void> {
+    if (this.inFlight >= MAX_PROBES) return;
     this.inFlight += 1;
     const epoch = this.epoch;
     const nonce = randomBytes(16).toString('base64url');
@@ -201,8 +240,31 @@ export class LeaseProofs {
     }
   }
 
+  /* Who holds the company's name, as the relay says through its API. This keeper's own client proves the name leads
+     here as of when the look went out, as an answer at the link does; another machine's client ends the lease, as that
+     machine's answer at the link does; anything else proves nothing. One look at a time. */
+  private async askName(): Promise<void> {
+    const look = this.opts.name;
+    if (!look || this.naming) return;
+    this.naming = true;
+    const epoch = this.epoch;
+    try {
+      const seen = await look().catch((): 'failed' => 'failed');
+      if (this.ticks.stopped || epoch !== this.epoch || seen === null) return;
+      this.nameWhy = nameMiss(seen, this.opts.client?.() ?? null);
+      if (this.nameWhy === null && seen !== 'failed') this.byName = newer(seen.sent, this.byName);
+      this.theirName ||= this.nameWhy === 'theirs';
+    } finally {
+      this.naming = false;
+    }
+  }
+
+  /* A miss at the link newer than its last answer. The first after an answer asks the relay at once. */
   private recordMiss(miss: LinkMiss, sent: Clocks): void {
-    if (!this.byLink || sent.mono > this.byLink.mono) this.linkMiss = miss;
+    if (this.byLink && sent.mono <= this.byLink.mono) return;
+    const first = this.linkMiss === 'idle';
+    this.linkMiss = miss;
+    if (first) void this.askName();
   }
 
   private applyProbe(said: ProbeRace, nonce: string, sent: Clocks): void {
@@ -244,18 +306,20 @@ export class LeaseProofs {
     return proof !== null && withinLease(proof, this.clocks());
   }
 
-  /* When the newest proof was sent: a question at the link this machine itself answered, a beat whose answer from the
-     copy commits wait for said it follows this keeper's term, the oldest of such answers from every other machine that
-     holds the data, or when proofs first became needed under a standing lease. */
+  /* When the newest proof was sent: a question at the link this machine itself answered, the relay's word that this
+     machine's client holds the name, a beat whose answer from the copy commits wait for said it follows this keeper's
+     term, the oldest of such answers from every other machine that holds the data, or when proofs first became needed
+     under a standing lease. */
   proof(observe?: (source: RenewalProofSource) => void): Clocks | null {
     const copy = this.copyProof();
     const holders = this.everyHolderProof();
     const link = this.byLink;
+    const name = this.byName;
     const grace = this.began;
-    const proof = newer(newer(newer(copy, holders), link), grace);
+    const proof = newer(newer(newer(newer(copy, holders), link), name), grace);
     if (!observe || !proof) return proof;
     // The first match also wins a tie when two proof sources share the very same clock.
-    const candidates = [['sync_copy', copy], ['all_holders', holders], ['link', link], ['grace', grace]] as const;
+    const candidates = [['sync_copy', copy], ['all_holders', holders], ['link', link], ['name', name], ['grace', grace]] as const;
     observe(candidates.find(([, clock]) => clock === proof)![0]);
     return proof;
   }
@@ -266,12 +330,13 @@ export class LeaseProofs {
     return this.byLink ? 'no new answer from link probe' : LINK_MISS.idle;
   }
 
-  /* Why neither the link nor the named copy renewed the lease: what happened at the link, and why no beat from the
-     named copy vouches for it. */
+  /* Why neither the link nor the named copy renewed the lease: what happened at the link, what the relay said of the
+     name once it was asked, and why no beat from the named copy vouches for it. */
   missing(): string {
     const b = this.opts.b();
     const heard = b ? this.opts.beats.answer(b) : null;
-    return `${this.linkWhy()}; ${copyMiss(b, heard, this.opts.term())}`;
+    const name = this.nameWhy && this.linkMiss !== 'idle' ? `; ${NAME_MISS[this.nameWhy]}` : '';
+    return `${this.linkWhy()}${name}; ${copyMiss(b, heard, this.opts.term())}`;
   }
 
   private missingThresholdMs(): number {
@@ -296,6 +361,8 @@ export class LeaseProofs {
     const lastWall = untilWall - LEASE_MS;
     if (this.missingWall !== null && lastWall > this.missingWall) this.clearMissing();
     if (this.freshProof(lastWall)) return this.clearMissing();
+    /* The relay is being asked while the link does not answer: its answer is part of why, or the proof. */
+    if (this.naming && this.linkMiss !== 'idle') return;
     if (this.clocks().wall - lastWall < this.missingThresholdMs()) return;
     this.sayMissing(lastWall, `Lease renewal skipped (missing proof: ${this.missing()}).`, log);
   }
@@ -307,10 +374,12 @@ export class LeaseProofs {
     log(line);
   }
 
-  /* Why the lease must end now, whatever its time: another machine answers at the company's link, or a machine says
-     in a beat that it leads under a term above this keeper's. Null while neither is so. */
+  /* Why the lease must end now, whatever its time: another machine answers at the company's link, the relay says
+     another machine's client holds the company's name, or a machine says in a beat that it leads under a term above
+     this keeper's. Null while none is so. */
   ended(term = this.opts.term()): string | null {
     if (this.another) return 'another machine answers at the link';
+    if (this.theirName) return "another machine's client holds the company's name";
     if (!term) return null;
     for (const { beat } of this.opts.beats.all().values()) {
       if (beat.stance.kind === 'lead' && above(beat.stance.term, term)) return `${beat.host || 'another machine'} leads under term ${beat.stance.term.number}`;
@@ -325,6 +394,9 @@ export class LeaseProofs {
     this.began = null;
     this.another = false;
     this.linkMiss = 'idle';
+    this.byName = null;
+    this.nameWhy = null;
+    this.theirName = false;
     this.clearMissing();
   }
 }

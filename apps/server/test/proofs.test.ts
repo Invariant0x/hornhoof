@@ -11,6 +11,7 @@ import { Keeper } from '../src/modules/keeper/keeper.js';
 import type { Clocks } from '../src/modules/keeper/lease.js';
 import { LEASE_MS } from '../src/modules/keeper/lease.js';
 import { LeaseProofs, otherHolders, othersFinished } from '../src/modules/keeper/proofs.js';
+import type { Route } from '../src/modules/link/relay.js';
 import { fakeLease } from './fake-lease.js';
 import { createTestSql, ownDatabases, TEST_SECRET } from './helpers.js';
 
@@ -22,10 +23,28 @@ const B = 'b0'.repeat(16);
 const C = 'c0'.repeat(16);
 const TERM: Term = { number: 7, machine: A, split: false };
 const clocks = (mono: number): Clocks => ({ wall: 1_000_000 + mono, mono });
+/* Whatever has answered by now is taken in. */
+const settled = () => new Promise(resolve => setImmediate(resolve));
+/* The id this keeper's own link client goes by at the relay, and another machine's. */
+const OWN_CLIENT = `acme-${A.slice(0, 8)}-link`;
+const THEIR_CLIENT = `acme-${B.slice(0, 8)}-link`;
+type Holder = 'mine' | 'theirs' | 'free' | 'unknown';
+/* What the relay answers about the company's name. */
+function routeOf(holder: Holder): Route {
+  if (holder === 'unknown') return { known: false, why: 'unreachable' };
+  const sync = { state: 'off' as const, copy: null, epoch: 1, generation: 4, at: null };
+  return { known: true, state: holder === 'free' ? 'empty' : 'held', client: holder === 'theirs' ? THEIR_CLIENT : OWN_CLIENT, since: 0, generation: 4, relayStarted: 100, evictionBound: 30, sync };
+}
 
-/* The leading keeper A, with a link whose answer the test sets, the beats it heard, and a clock the test moves. */
-function proofs() {
-  const said = { now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[] };
+/* The leading keeper A, with a link whose answer the test sets, the beats it heard, and a clock the test moves. relay:
+   it also asks the relay who holds the company's name, which answers what the test sets. */
+function proofs(relay = false) {
+  const said = {
+    now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[],
+    /* Who the relay says holds the company's name: this keeper's own client, another's, nobody, or no answer at all. */
+    name: 'mine' as Holder,
+  };
+  const looks: number[] = [];
   const answers = new Map<string, Heard>();
   const lasts = new Map<string, Heard>();
   const nonces: string[] = [];
@@ -38,6 +57,13 @@ function proofs() {
     },
     beats: { answer: id => answers.get(id) ?? null, all: () => lasts },
     self: A, term: () => said.term, b: () => said.b, recorded: () => said.recorded, others: () => said.others, now: () => clocks(said.now),
+    ...(relay ? {
+      name: async () => {
+        looks.push(said.now);
+        return { sent: clocks(said.now), route: routeOf(said.name) };
+      },
+      client: () => OWN_CLIENT,
+    } : {}),
   });
   const beat = (machine: string, stance: Beat['stance'], host = 'mac'): Beat => ({ machine, host, stance, number: 2, reach: null, ready: true, full: false });
   /* The copy's answer to a beat this keeper sent at that moment. */
@@ -47,7 +73,7 @@ function proofs() {
     lasts.set(machine, heard);
   };
   const hears = (machine: string, stance: Beat['stance'], host?: string) => void lasts.set(machine, { beat: beat(machine, stance, host), at: said.now, sent: null });
-  return { it, said, nonces, answer, hears };
+  return { it, said, nonces, answer, hears, looks };
 }
 
 describe('the proofs a leader keeps its lease by', () => {
@@ -69,6 +95,86 @@ describe('the proofs a leader keeps its lease by', () => {
       await p.it.tick();
       expect([link, p.it.proof(), p.it.ended()]).toEqual([link, clocks(2000), null]);
     }
+  });
+
+  it("proves by the relay's word that its own client holds the company's name, asked only while the link does not answer (#2449)", async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    p.said.now = 2000;
+    await p.it.tick();
+    /* The link answers: the relay is not asked. */
+    expect([p.it.proof(), p.looks]).toEqual([clocks(2000), []]);
+    /* The link stops answering while the relay still says this keeper's client holds the name: nobody else can register
+       it while it does, and once it is free another machine waits as long as after a link answer, so the word proves as
+       much as an answer at the link, as of when the look went out. */
+    p.said.link = 'throws';
+    p.said.now = 3000;
+    await p.it.tick();
+    await settled();
+    /* The first miss asks the relay at once, and each tick after it asks again. */
+    expect([p.it.proof(), p.looks]).toEqual([clocks(3000), [3000]]);
+    p.said.now = 4000;
+    await p.it.tick();
+    const sources: string[] = [];
+    expect([p.it.proof(source => sources.push(source)), sources, p.looks, p.it.ended()]).toEqual([clocks(4000), ['name'], [3000, 4000], null]);
+    /* A name that is free, or not known, proves nothing, and says why; neither ends the lease. */
+    for (const [holder, why] of [['free', 'the relay says the name is free'], ['unknown', 'the relay does not answer']] as const) {
+      p.said.name = holder;
+      p.said.now += 1000;
+      await p.it.tick();
+      expect([holder, p.it.proof(), p.it.missing(), p.it.ended()]).toEqual([holder, clocks(4000), `link probe failed; ${why}; no beat answer from sync copy`, null]);
+    }
+    /* The link answers again: the relay is not asked any more. */
+    p.said.link = 'self';
+    p.said.now += 1000;
+    await p.it.tick();
+    const asked = p.looks.length;
+    p.said.now += 1000;
+    await p.it.tick();
+    expect([p.it.proof(), p.looks.length]).toEqual([clocks(p.said.now), asked]);
+  });
+
+  it("ends when the relay says another machine's client holds the name, and forgets that at a new take", async () => {
+    const p = proofs(true);
+    p.said.link = 'throws';
+    p.said.name = 'theirs';
+    await p.it.tick();
+    await settled();
+    expect([p.it.proof(), p.it.ended(), p.it.missing()]).toEqual([null, "another machine's client holds the company's name", "link probe failed; the relay names another machine's client; no beat answer from sync copy"]);
+    p.it.clear();
+    expect(p.it.ended()).toBeNull();
+  });
+
+  it('takes nothing from a word of the relay that has not come, nor from one asked for before a new take', async () => {
+    const p = proofs(true);
+    const asked: ((answer: { sent: Clocks; route: Route }) => void)[] = [];
+    p.it['opts'].name = () => new Promise(resolve => asked.push(resolve));
+    p.said.link = 'throws';
+    await p.it.tick();
+    p.said.now = 2000;
+    await p.it.tick();
+    /* The look went out at the first miss and has no answer yet: one look at a time, and nothing proved meanwhile. */
+    p.said.now = 3000;
+    await p.it.tick();
+    await settled();
+    expect([asked.length, p.it.proof(), p.it.ended()]).toEqual([1, null, null]);
+    /* A new take comes before the answer, which then says nothing for the new lease, mine or another machine's. */
+    p.it.clear();
+    asked[0]!({ sent: clocks(2000), route: routeOf('theirs') });
+    await new Promise(resolve => setImmediate(resolve));
+    expect([p.it.proof(), p.it.ended()]).toEqual([null, null]);
+  });
+
+  it("forgets the relay's word at a new take, and takes none asked before it", async () => {
+    const p = proofs(true);
+    p.said.link = 'silent';
+    await p.it.tick();
+    await settled();
+    p.said.now = 2000;
+    await p.it.tick();
+    expect(p.it.proof()).toEqual(clocks(2000));
+    p.it.clear();
+    expect(p.it.proof()).toBeNull();
   });
 
   it('proves by B', () => {

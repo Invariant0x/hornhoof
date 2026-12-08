@@ -25,6 +25,7 @@ import { REPLICA_FILE } from '../src/modules/keeper/become.js';
 import { CERT_FILE, type HeldCertificate } from '../src/modules/keeper/certificate.js';
 import { Hander, readHanding } from '../src/modules/keeper/handing.js';
 import { Keeper, type HandingParts, type KeeperOptions } from '../src/modules/keeper/keeper.js';
+import { LEASE_MS } from '../src/modules/keeper/lease.js';
 import { machineKey, type MachineKey } from '../src/modules/keeper/machine-keys.js';
 import { CRL_FILE } from '../src/modules/keeper/peer-link.js';
 import { BEHIND_MS, SWITCH_MS } from '../src/modules/keeper/switch-step.js';
@@ -811,8 +812,10 @@ describe('the peer link in the keeper', () => {
     const before = renewals();
     await stepUntil(() => renewals() > before + 2);
     expect(keeper.mode()).toBe('lead');
-    /* Nobody answers at the link: nothing new is renewed. */
+    /* Nobody answers at the link, and the relay says the name is free: nothing new is renewed. (Its word that this
+       machine's client still holds the name would renew it, #2449.) */
     said.link = 'silent';
+    said.name = { state: 'empty', client: OWN_CLIENT, generation: 7 };
     await step(1_200);
     const stopped = renewals();
     await step(2_000);
@@ -829,6 +832,53 @@ describe('the peer link in the keeper', () => {
     said.name = { state: 'held', client: linkClientId('acme', 'b0'.repeat(16)), generation: 8 };
     await stepUntil(() => p.did.includes('follow'));
     expect([lease.calls.filter(call => call.method === 'take').length, keeper.linkWanted()]).toEqual([taken, false]);
+  });
+
+  it("leads on under the same term, with its sessions, while the link is silent and the relay says this machine's client holds the name, with no copy named (#2449)", async ({ signal }) => {
+    const c = await company();
+    const clock = { wall: Date.now(), mono: 0 };
+    const now = () => ({ ...clock });
+    const said = { needed: false, link: 'self' as 'self' | 'other' | 'silent', name: { state: 'held', client: OWN_CLIENT, generation: 7 } as Name };
+    const p = proving(now, said);
+    const probe = p.proofs.probe;
+    p.proofs.probe = async (nonce, link) => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      return probe(nonce, link);
+    };
+    const lease = fakeLease();
+    const ports = { front: 0, linkHttp: 0, linkTls: 0, peer: 0, peerApp: 0 };
+    const { keeper, lines } = await keeperBeside(c, await listening(c.app), folder(), { lease, now, proofs: p.proofs, ports });
+    await waitForState(() => Boolean(keeper['ownLink']()));
+    const step = async (ms = 20) => {
+      clock.wall += ms;
+      clock.mono += ms;
+      vi.setSystemTime(clock.wall);
+      await keeper['readNeeded']();
+      if (said.needed) {
+        if (keeper['holder'].standing()) await keeper['leaseProofs']!.tick();
+        else await keeper['reentry']!.tick();
+      }
+      await keeper['holder'].tick();
+      keeper['giveWord']();
+    };
+    const stepUntil = (check: () => boolean) => waitForState(async () => { signal.throwIfAborted(); await step(); return check(); });
+    const renewals = () => lease.calls.filter(call => call.method === 'renew').length;
+    const fences = () => lease.calls.filter(call => call.method === 'fence').length;
+    await stepUntil(() => keeper.mode() === 'lead' && renewals() > 3);
+    said.needed = true;
+    await stepUntil(() => p.probes.length > 3);
+    const term = keeper.term();
+    /* The link's tunnel is cut, while the relay keeps the session it held and says so: the lease goes on, under the
+       same term, and its sessions with it, for longer than a lease would last on the link alone. */
+    said.link = 'silent';
+    const before = renewals();
+    for (let ms = 0; ms < 3 * LEASE_MS; ms += 1_000) await step(1_000);
+    expect([keeper.mode(), keeper.term(), fences(), renewals() > before + 3]).toEqual(['lead', term, 0, true]);
+    expect(lines.filter(line => line.startsWith('The lease ended') || line.includes('missing proof'))).toEqual([]);
+    /* The relay lets the name go: nothing renews the lease any more, and it ends within a lease, as before. */
+    said.name = { state: 'empty', client: OWN_CLIENT, generation: 7 };
+    for (let ms = 0; ms < LEASE_MS + 2_000; ms += 1_000) await step(1_000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
   });
 
   it("comes back in through the relay's window, on a registration of its own", async () => {

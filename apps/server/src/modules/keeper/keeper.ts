@@ -78,7 +78,8 @@ export type KeeperOptions = {
      and taken only on its copy's promise or through the relay's window. needed: whether another machine holds such a
      copy. others: the network ids of every other machine that may come to lead, whose word all together renews a
      lease too. probe: a request through the company's link for who answers there. ownTerm: the term this machine's
-     database stands under. poll: one look at the company's name and the relay's health. follow: writes down whom this
+     database stands under. poll: one look at the company's name and the relay's health, which the way back in goes by,
+     and a lease too while the link does not answer (#2449). follow: writes down whom this
      machine follows from here on, and ends the keeper, which starts again as one that follows. Without it the keeper
      leads as a machine that keeps the data alone does. */
   proofs?: {
@@ -421,7 +422,16 @@ export class Keeper {
     const { proofs } = opts;
     this.neededNow = proofs ? null : false;
     this.leaseProofs = proofs
-      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs })
+      ? new LeaseProofs({
+          probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs,
+          /* The relay's word on who holds the company's name, through its API: the look the way back takes too. */
+          name: async () => {
+            const link = this.ownLink();
+            const looked = link ? await proofs.poll(link) : null;
+            return looked && { sent: looked.sent, route: looked.route };
+          },
+          client: () => this.ownLink()?.client ?? null,
+        })
       : null;
     this.reentry = proofs
       ? new Reentry({
