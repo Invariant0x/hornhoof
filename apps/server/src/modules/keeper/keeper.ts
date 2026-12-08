@@ -23,6 +23,7 @@ import { LeaderFiles } from './leader-files.js';
 import { filesFor } from '../files/files.js';
 import { PeerLink, type PeerPorts } from './peer-link.js';
 import type { PeerServices } from '../link/peer-client.js';
+import type { Route } from '../link/relay.js';
 import { Beats, type Beat } from './beats.js';
 import { switchAnswer, switchWord, type SwitchWord } from './switch-word.js';
 import { Reentry } from './entry.js';
@@ -424,13 +425,8 @@ export class Keeper {
     this.leaseProofs = proofs
       ? new LeaseProofs({
           probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs,
-          /* The relay's word on who holds the company's name, through its API: the look the way back takes too. */
-          name: async () => {
-            const link = this.ownLink();
-            const looked = link ? await proofs.poll(link) : null;
-            return looked && { sent: looked.sent, route: looked.route };
-          },
-          client: () => this.ownLink()?.client ?? null,
+          name: () => this.nameAtRelay(proofs),
+          client: () => this.ownClient(),
         })
       : null;
     this.reentry = proofs
@@ -450,7 +446,7 @@ export class Keeper {
             if (looked) this.relayUp = looked.health.up;
             return looked;
           },
-          client: () => this.ownLink()?.client ?? null,
+          client: () => this.ownClient(),
           made: () => this.sync?.lastHeld() ?? null,
           tunnel: { start: () => void (this.entryTunnel = true), stop: () => void (this.entryTunnel = false), runs: () => this.entryTunnel },
           flag: () => (this.sync ? this.sync.flag() !== null : true),
@@ -1005,6 +1001,19 @@ export class Keeper {
       get: (peer, id) => this.backups?.peer().get(peer, id) ?? { status: 404 },
       put: async (peer, id, body) => (this.backups ? this.backups.peer().put(peer, id, body) : 403),
     };
+  }
+
+  /* The id this keeper's own link client goes by at the relay; none without a link. */
+  private ownClient(): string | null {
+    return this.ownLink()?.client ?? null;
+  }
+
+  /* The relay's word on who holds the company's name, through its API, the look the way back in takes too; none without
+     a link (#2449). */
+  private async nameAtRelay(proofs: NonNullable<KeeperOptions['proofs']>): Promise<{ sent: Clocks; route: Route } | null> {
+    const link = this.ownLink();
+    const looked = link ? await proofs.poll(link) : null;
+    return looked && { sent: looked.sent, route: looked.route };
   }
 
   /* The company's link as this keeper's own frpc logs in at the relay, for the sync controller: null without a link,
