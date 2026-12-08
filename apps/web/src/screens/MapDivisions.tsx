@@ -1,6 +1,6 @@
 import { useT } from '../i18n';
 import type { ArrangedDivision } from '../map-arrange';
-import type { OrgDivision } from '../types';
+import type { Org } from '../types';
 import { Chip } from '../ui/Chip';
 import { Edge } from '../ui/Edge';
 import { toD } from '../ui/wires';
@@ -10,10 +10,10 @@ import { arrowD } from './schema';
    and how many departments it holds, its project manager's chip at the top, and the lines of its pipelines between the cards
    of its departments, a hand-off with its arrow and a return back under the row. The cards are the map's own, drawn with
    every other department's; the people beside a division are the map's department people. */
-export function MapDivisions({ divisions, views, onOpenAgent }: { divisions: readonly ArrangedDivision[]; views: readonly OrgDivision[]; onOpenAgent?(id: string): void }) {
+export function MapDivisions({ divisions, org, onOpenAgent }: { divisions: readonly ArrangedDivision[]; org: Org; onOpenAgent?(id: string): void }) {
   const t = useT();
   return divisions.map(d => {
-    const view = views.find(v => v.id === d.id)!;
+    const view = org.divisions!.find(v => v.id === d.id)!;
     const { frame, manager } = d.layout;
     return (
       <div key={d.id} className="frame division" role="group" aria-label={t.map.division(view.name, view.departmentIds.length)} style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}>

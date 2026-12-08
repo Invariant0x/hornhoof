@@ -12,12 +12,20 @@ const AGENTS = 4;
 /* How many departments each responsible person runs, the last one fewer: two of three, five of fifty. */
 const runsOf = (count: number) => Math.max(2, Math.ceil(count / 10));
 
-const employee = (dept: number, i: number): Employee => ({
-  id: uuid(10_000 + dept * 10 + i), name: `Agent ${dept + 1}.${i + 1}`, roleId: i === 0 ? `r${dept}-head` : `r${dept}-member`, teamId: null,
-  title: i === 0 ? { en: 'Head', ru: 'Глава' } : { en: 'Specialist', ru: 'Специалист' }, kind: i === 0 ? 'head' : 'worker',
-  model: 'claude-opus-5-5', modelName: 'Opus 5.5', provider: 'claude', effort: null, state: 'working',
-  status: STATUSES[(dept + i) % STATUSES.length]!, on: true, timer: null, task: null, context: 0.4, program: null, alarm: null, retry: null, failure: null, opens: true,
-});
+/* A department's head first, then its specialists. */
+const RANKS = [
+  { role: 'head', title: { en: 'Head', ru: 'Глава' }, kind: 'head' },
+  { role: 'member', title: { en: 'Specialist', ru: 'Специалист' }, kind: 'worker' },
+] as const;
+
+const employee = (dept: number, i: number): Employee => {
+  const rank = RANKS[Math.min(i, 1)]!;
+  return {
+    id: uuid(10_000 + dept * 10 + i), name: `Agent ${dept + 1}.${i + 1}`, roleId: `r${dept}-${rank.role}`, teamId: null, title: rank.title, kind: rank.kind,
+    model: 'claude-opus-5-5', modelName: 'Opus 5.5', provider: 'claude', effort: null, state: 'working',
+    status: STATUSES[(dept + i) % STATUSES.length]!, on: true, timer: null, task: null, context: 0.4, program: null, alarm: null, retry: null, failure: null, opens: true,
+  };
+};
 
 type Person = PersonView & { deputy?: boolean; departments?: string[] };
 const person = (n: number, name: string, departments: string[]): Person => ({
@@ -41,18 +49,18 @@ function department(i: number, name: string, roleCode: string, people: PersonVie
   };
 }
 
-/* The marketing division over the functions, with its campaign among the first three of them. */
+/* The marketing division over the functions, at least three, with its campaign among the first three of them. */
 function marketing(ids: string[]): OrgDivision {
   const manager: Employee = { ...employee(90, 0), id: uuid(9_000), name: 'Mira', roleId: 'DIV-PRJ', title: { en: 'Project manager', ru: 'Менеджер проекта' }, kind: 'manager', status: 'working' };
-  const [content, video, management] = ids;
-  const stages = [management, content, video].flatMap((id, i) => (id ? [{ id: uuid(9_100 + i), departmentId: id, name: ['Brief', 'Write', 'Film'][i]! }] : []));
-  const link = (from: number, to: number, kind: 'next' | 'return') => {
-    const a = stages[from], b = stages[to];
-    return a && b ? [{ from: a.id, to: b.id, kind }] : [];
-  };
+  const [content, video, management] = ids as [string, string, string];
+  const stage = (n: number, departmentId: string, name: string) => ({ id: uuid(9_100 + n), departmentId, name });
+  const [brief, write, film] = [stage(0, management, 'Brief'), stage(1, content, 'Write'), stage(2, video, 'Film')];
   return {
     id: uuid(9_200), name: 'Marketing', about: 'Campaigns', templateKey: 'marketing', ownerPersonId: CEO.id, managerAgentId: manager.id, manager, departmentIds: ids,
-    pipelines: [{ id: uuid(9_300), name: 'Campaign', isDefault: true, stages, links: [...link(0, 1, 'next'), ...link(1, 2, 'next'), ...link(2, 1, 'return')] }],
+    pipelines: [{
+      id: uuid(9_300), name: 'Campaign', isDefault: true, stages: [brief, write, film],
+      links: [{ from: brief.id, to: write.id, kind: 'next' }, { from: write.id, to: film.id, kind: 'next' }, { from: film.id, to: write.id, kind: 'return' }],
+    }],
   };
 }
 

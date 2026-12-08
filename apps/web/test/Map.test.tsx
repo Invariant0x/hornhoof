@@ -5,7 +5,7 @@ import { ru } from '../src/i18n/ru';
 import { orchestratorStatus, deptLayout, pulsePath, MapScreen, writtenIn } from '../src/screens/Map';
 import type { SubView } from '../src/types';
 import { LanguageProvider } from '../src/i18n';
-import type { Department, Employee, Me } from '../src/types';
+import type { Department, Employee, Me, Org, OrgDivision } from '../src/types';
 import { arcEnd } from '../src/hub-turns';
 import { arrangeMap } from '../src/map-arrange';
 import { DEV_ORG, ME, mockApi, ORG, ORG_WITH_TEAMS, PEOPLE, SUBS, TURN } from './api-mock';
@@ -1577,5 +1577,66 @@ describe('deptLayout', () => {
         for (const b of spots)
           if (a !== b && a.x === b.x) expect(Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h)).toBeGreaterThanOrEqual(32);
     }
+  });
+});
+
+describe('a division on the map (#2477)', () => {
+  /* Development on its own and a Campaigns division: Content hands to Video, which sends it back; Mira manages it, Dan runs
+     Content and stands beside it, and the signed-in person runs Video. Made-up names. */
+  const mira: Employee = { ...head('mira'), name: 'Mira', kind: 'manager' };
+  const dan = { ...PEOPLE[2]!, id: 'p4', name: 'Dan', title: '', status: 'active' as const, access: { whole: false, departments: [{ id: 'd3', name: 'Content' }], teams: [] } };
+  const campaigns: OrgDivision = {
+    id: 'v1', name: 'Campaigns', about: '', templateKey: null, ownerPersonId: ME.person.id, managerAgentId: mira.id, manager: mira, departmentIds: ['d3', 'd4'],
+    pipelines: [{
+      id: 'w1', name: 'Campaign', isDefault: true,
+      stages: [{ id: 's1', departmentId: 'd3', name: 'Write' }, { id: 's2', departmentId: 'd4', name: 'Film' }],
+      links: [{ from: 's1', to: 's2', kind: 'next' }, { from: 's2', to: 's1', kind: 'return' }],
+    }],
+  };
+  const COMPANY: Org = {
+    ...ORG,
+    departments: [
+      dept({ id: 'd2', name: 'Development' }),
+      dept({ id: 'd3', name: 'Content', divisionId: 'v1', ownerPersonId: 'p4', people: [dan] }),
+      dept({ id: 'd4', name: 'Video', divisionId: 'v1', ownerPersonId: ME.person.id }),
+    ],
+    divisions: [campaigns],
+  };
+
+  it('frames the division with its name and count, its manager on top, its pipeline lines and the trace from the hub', async () => {
+    mockApi({ 'GET /api/org': [200, COMPANY] });
+    const opened: string[] = [];
+    const { container } = render(<MapScreen {...PROPS} onOpenAgent={id => opened.push(id)} />);
+    const division = await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
+    expect(within(division).getByText('Campaigns')).toBeInTheDocument();
+    expect(within(division).getByText('2 departments')).toBeInTheDocument();
+    fireEvent.click(within(division).getByRole('button', { name: /Mira/ }));
+    expect(opened).toEqual(['mira']);
+    expect(container.querySelector('.wires [data-wire="v1"]')).toBeInTheDocument();
+    expect(container.querySelectorAll('.wires [data-flow="d3:d4"] .pl')).toHaveLength(1);
+    expect(container.querySelectorAll('.wires [data-flow="d3:d4"] .ah')).toHaveLength(1);
+    expect(container.querySelectorAll('.wires [data-flow="d4:d3"] .rl')).toHaveLength(1);
+    expect(container.querySelectorAll('.wires [data-flow="d4:d3"] .rah')).toHaveLength(1);
+    expect([...container.querySelectorAll('button.dept')].map(b => b.textContent)).toEqual([
+      expect.stringContaining('Development'), expect.stringContaining('Content'), expect.stringContaining('Video'),
+    ]);
+    expect(screen.getByRole('button', { name: 'Move Campaigns' })).toBeInTheDocument();
+  });
+
+  it("dashes the wire of the person who runs a department, and lights only the signed-in person's own cards", async () => {
+    mockApi({ 'GET /api/org': [200, COMPANY] });
+    const { container } = render(<MapScreen {...PROPS} />);
+    await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
+    expect(container.querySelector('.wires path.gate[data-person="p4"]')).toBeInTheDocument();
+    expect([...container.querySelectorAll('button.dept.mine')].map(b => b.textContent)).toEqual([expect.stringContaining('Video')]);
+  });
+
+  it('names a department and a person on their grips with a division on the map', async () => {
+    mockApi({ 'GET /api/org': [200, COMPANY] });
+    render(<MapScreen {...PROPS} />);
+    await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
+    expect(screen.getAllByRole('button', { name: /^Move / }).map(b => b.getAttribute('aria-label'))).toEqual(
+      expect.arrayContaining(['Move Orchestrator', 'Move Development', 'Move Campaigns', 'Move Ivan']),
+    );
   });
 });

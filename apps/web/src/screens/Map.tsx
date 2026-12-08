@@ -294,6 +294,25 @@ function deptClass(d: Department, flashing: boolean): string {
   return `dept${busy ? ' busy' : ''}${waits ? ' waits' : ''}${flashing ? ' flash' : ''}`;
 }
 
+/* The cards of the departments of the map where they stand, on their own or in their division. */
+const placedCards = (depts: readonly Department[], at: ReadonlyMap<string, Rect>) => depts.flatMap(d => (at.has(d.id) ? [{ d, at: at.get(d.id)! }] : []));
+
+/* A department the signed-in person runs (#2477). */
+const ownClass = (d: Department, personId: string) => (d.ownerPersonId === personId ? ' mine' : '');
+
+/* How tall the cards of the map are, for what measures them again when they change. */
+const cardHeightOf = (arr: MapArrangement | null): number => (arr ? ([...cardsOf(arr).values()][0]?.h ?? 0) : 0);
+
+/* What a block's grip names: the orchestrator, the people's row, a department, a division or a person. */
+function nameOfBlock(t: Messages, org: Org, people: readonly MapPerson[], key: string): string {
+  if (key === HUB_KEY) return t.map.orchestrator;
+  if (key === PEOPLE_LINE) return t.map.leaders;
+  const dept = org.departments.find(d => deptKey(d.id) === key);
+  if (dept) return deptLabel(t, dept);
+  const names = new Map([...(org.divisions ?? []).map(v => [deptKey(v.id), v.name] as const), ...people.map(p => [personKey(p.id), p.name] as const)]);
+  return names.get(key) ?? '';
+}
+
 const deptAnimates = (d: Department, flashing: boolean) =>
   flashing || d.employees.some(e => e.status === 'working' || e.status === 'waiting');
 
@@ -894,7 +913,7 @@ export function MapScreen({
   const shown = !!arr;
   const putBack = Object.keys(layout.placed).length > 0 || Object.keys(layout.bends).length > 0 || layout.failed;
   const roomStyle = useMapRoom(box, `${shown}|${windowOpen}|${putBack}`, shellTop);
-  const cardH = (arr && [...cardsOf(arr).values()][0]?.h) ?? 0, chipH = `${arr?.top[0]?.h ?? 0}:${arr?.people.chips[0]?.h ?? 0}`;
+  const cardH = cardHeightOf(arr), chipH = `${arr?.top[0]?.h ?? 0}:${arr?.people.chips[0]?.h ?? 0}`;
   usePauseHiddenMap(box, inside, shown);
   /* Before the first frame, so the map is first drawn where it stands and does not move there. */
   useLayoutEffect(() => {
@@ -989,13 +1008,7 @@ export function MapScreen({
   const hubClass = `hub${hubAsked ? ' attn' : ''}${tag ? ' has-tag' : ''}`;
   const hubPlace = { left: hub.x, top: hub.y, width: hub.w, height: hub.h };
   /* What each grip names: the orchestrator, a department or a person. */
-  const blockName = (key: string): string => {
-    if (key === HUB_KEY) return t.map.orchestrator;
-    if (key === PEOPLE_LINE) return t.map.leaders;
-    const dept = depts.find(d => deptKey(d.id) === key);
-    const division = org.divisions?.find(v => deptKey(v.id) === key);
-    return dept ? deptLabel(t, dept) : (division?.name ?? allPeople.find(p => personKey(p.id) === key)?.name ?? '');
-  };
+  const blockName = (key: string): string => nameOfBlock(t, org, allPeople, key);
   const arranged = Object.keys(layout.placed).length > 0 || Object.keys(layout.bends).length > 0;
   /* Where a point on the screen is on the map. */
   const worldAt = (cx: number, cy: number): Point => {
@@ -1072,7 +1085,7 @@ export function MapScreen({
         >
           <div className="halo" style={{ left: mx - HALO, top: my - HALO, width: 2 * HALO, height: 2 * HALO }} />
           {/* Under the lines and the cards, as a department's schema frames its roles. */}
-          <MapDivisions divisions={arr.divisions} views={org.divisions ?? []} onOpenAgent={onOpenAgent} />
+          <MapDivisions divisions={arr.divisions} org={org} onOpenAgent={onOpenAgent} />
           {/* --k: how far the map is zoomed, for what has to stay one size on the screen and take the pointer there. */}
           <svg className="wires" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" style={{ '--k': view.k } as CSSProperties}>
             <PeopleBridgeMasks placed={placed} prefix={wirePrefix} />
@@ -1125,13 +1138,11 @@ export function MapScreen({
             </div>
           )}
 
-          {depts.map((d: Department) => {
-            const at = cardAt.get(d.id);
-            return at && (
+          {placedCards(depts, cardAt).map(({ d, at }) => (
             <button
               key={d.id}
               type="button"
-              className={`${deptClass(d, flashing.has(d.id))}${turnClass(turns.length > 0, turnOf.has(d.id))}${d.ownerPersonId === me.person.id ? ' mine' : ''}`}
+              className={`${deptClass(d, flashing.has(d.id))}${turnClass(turns.length > 0, turnOf.has(d.id))}${ownClass(d, me.person.id)}`}
               style={{ left: at.x, top: at.y, width: at.w, height: at.h }}
               onClick={() => enter(at, d.id)}
               onMouseEnter={() => setPointed(d.id)}
@@ -1170,8 +1181,7 @@ export function MapScreen({
               </Edge>
               {deptAnimates(d, flashing.has(d.id)) && <FrameBreathe w={at.w} h={at.h} cut={12} corner />}
             </button>
-            );
-          })}
+          ))}
 
           {arr.blocks.map(b => (
             <Grip

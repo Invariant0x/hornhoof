@@ -47,10 +47,11 @@ async function opened(page: Page, count: number, look: Look, me = ME) {
   }
 }
 
-/* Pairs of cards whose boxes on the screen overlap. */
+/* Pairs of cards whose boxes on the screen overlap by more than half a pixel each way. */
 async function overlapping(page: Page): Promise<string[]> {
-  const boxes = await page.locator('.map .dept').evaluateAll(cards => cards.map(c => ({ name: c.querySelector('.dname')?.textContent ?? '', ...c.getBoundingClientRect().toJSON() as DOMRect })));
-  return boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5).map(b => `${a.name} on ${b.name}`));
+  const boxes = await page.locator('.map .dept').evaluateAll(cards => cards.map(c => c.getBoundingClientRect().toJSON() as DOMRect));
+  const over = (a: DOMRect, b: DOMRect) => Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) > 0.5;
+  return boxes.flatMap((a, i) => boxes.slice(i + 1).flatMap((b, k) => (over(a, b) ? [`card ${i + 1} on card ${i + k + 2}`] : [])));
 }
 
 async function shoot(page: Page, name: string) {
