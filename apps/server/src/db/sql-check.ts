@@ -126,3 +126,20 @@ export async function checkAgentSql(text: string): Promise<void> {
   if (READ_DIFFERENTLY.test(text)) throw new SqlRefused('syntax', UNREADABLE);
   refuseWhatTheTreeHolds(await parsed(text));
 }
+
+export const OWN_TRANSACTION =
+  'Hornhoof begins and commits the transaction itself, right after it checks the lease, so this text may not begin, commit, roll back or prepare one; a savepoint may stay.';
+/* What keeps to the transaction Hornhoof began: a savepoint, its release, and going back to it. */
+const STAYS_INSIDE = new Set(['TRANS_STMT_SAVEPOINT', 'TRANS_STMT_RELEASE', 'TRANS_STMT_ROLLBACK_TO']);
+
+/* Stands between the orchestrator's text and the database where the app is fenced (#2130). The text may move the fence's
+   check of the lease to its own statement and then commit by itself later, after the lease ran out, so only Hornhoof ends
+   the transaction, right after the lease's own check: a statement that begins, commits, rolls back or prepares one goes
+   no further, and one the parser names no kind of counts as one. A DO or a CALL inside the transaction Hornhoof began
+   cannot commit, as Postgres refuses it there. Everything else the text holds goes as Hornhoof's own would. */
+export async function checkFencedWrite(text: string): Promise<void> {
+  if (READ_DIFFERENTLY.test(text)) throw new SqlRefused('syntax', UNREADABLE);
+  for (const [key, value] of entriesOf(await parsed(text))) {
+    if (key === 'TransactionStmt' && !STAYS_INSIDE.has(String((value as { kind?: unknown }).kind))) throw new SqlRefused('statement', OWN_TRANSACTION);
+  }
+}

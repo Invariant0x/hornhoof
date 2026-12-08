@@ -3,7 +3,7 @@ import pg from 'pg';
 import { APP_NAME, openPool, stripSettings } from './client.js';
 import { confirmCommits, keepErrors } from './confirm.js';
 import { writeGate } from './gate.js';
-import { REFUSED_FUNCTIONS } from './sql-check.js';
+import { checkFencedWrite, REFUSED_FUNCTIONS } from './sql-check.js';
 
 export { REFUSED_FUNCTIONS };
 
@@ -295,7 +295,10 @@ async function openRoles(admin: pg.Client, url: string, fenced: boolean, pools: 
   pools.push(read);
   const byMode = { write, read };
   return {
-    run: (text, mode, call) => runOn(byMode[mode], text, mode, call),
+    run: async (text, mode, call) => {
+      if (fenced && mode === 'write') await checkFencedWrite(text);
+      return runOn(byMode[mode], text, mode, call);
+    },
     close: async () => {
       await Promise.all(pools.map(p => p.end()));
     },

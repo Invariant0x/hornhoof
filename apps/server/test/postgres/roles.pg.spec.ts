@@ -4,6 +4,7 @@ import pg from 'pg';
 import { formerAgentRole, HIDDEN, NET_LOCAL_GUARD, openAgentSql, orchestratorGrantsFor, orchestratorRole, readerRole, SECRET, type AgentSql, type SqlMode } from '../../src/db/agent-sql.js';
 import { APP_NAME, openPool } from '../../src/db/client.js';
 import { LEASE_REFUSED } from '../../src/db/net.js';
+import { OWN_TRANSACTION } from '../../src/db/sql-check.js';
 import { agents, companies, people } from '../../src/db/schema.js';
 import { keeperSql, leaseStore } from '../../src/modules/keeper/lease-store.js';
 import { privatePostgres } from './helpers.js';
@@ -201,6 +202,23 @@ it('signs the orchestrator in under a login of its own where the app is fenced, 
   const appPool = openPool(fixture.url, () => undefined, APP_NAME, { fenced: true });
   fixture.cleanup(() => appPool.end());
   expect((await appPool.query("UPDATE companies SET name = 'Role fixture'")).rowCount).toBe(1);
+  /* Nor does a write commit after the lease ran out because its text moved the fence's check to the statement and then
+     ended the transaction by itself, later: only Hornhoof ends it, right after the lease's own check. A savepoint keeps to
+     the transaction, and Postgres refuses a COMMIT in a DO block inside the one Hornhoof began. */
+  await fixture.admin.query("UPDATE net_local.lease SET until = clock_timestamp() + interval '3 s'");
+  for (const late of [
+    "SET CONSTRAINTS ALL IMMEDIATE; UPDATE companies SET name = 'Late write'; SELECT pg_sleep(4); COMMIT",
+    "ROLLBACK; SET CONSTRAINTS ALL IMMEDIATE; UPDATE companies SET name = 'Late write'; SELECT pg_sleep(4)",
+  ]) await expect(sql.run(late, 'write'), late).rejects.toMatchObject({ kind: 'statement', message: OWN_TRANSACTION });
+  /* The check moved to the statement alone commits nothing late either: Hornhoof asks the lease again right before its own
+     COMMIT, so SET CONSTRAINTS needs no refusal. */
+  await fixture.admin.query("UPDATE net_local.lease SET until = clock_timestamp() + interval '3 s'");
+  await expect(sql.run("SET CONSTRAINTS ALL IMMEDIATE; UPDATE companies SET name = 'Late write'; SELECT pg_sleep(4)", 'write')).rejects.toMatchObject({ code: LEASE_REFUSED });
+  await fixture.admin.query("UPDATE net_local.lease SET until = clock_timestamp() + interval '1 min'");
+  await expect(sql.run("SET CONSTRAINTS ALL IMMEDIATE; DO $d$ BEGIN UPDATE companies SET name = 'Late write'; COMMIT; END $d$", 'write')).rejects.toMatchObject({ code: '2D000' });
+  const kept = await sql.run("SAVEPOINT kept; UPDATE companies SET name = 'Late write'; ROLLBACK TO SAVEPOINT kept; RELEASE SAVEPOINT kept", 'write');
+  expect(kept.map(answer => answer.changed)).toEqual([0, 1, 0, 0]);
+  expect((await fixture.admin.query('SELECT name FROM companies')).rows).toEqual([{ name: 'Role fixture' }]);
   /* Without the lease nothing commits, whatever the text sets for itself first. */
   await fixture.admin.query("UPDATE net_local.lease SET until = '-infinity'");
   for (const setting of ['SET LOCAL hornhoof.fenced = off', 'RESET hornhoof.fenced', "SET hornhoof.fenced = ''", "SET LOCAL application_name = 'role fixture'"]) {
