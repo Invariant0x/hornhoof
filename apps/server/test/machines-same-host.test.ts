@@ -191,8 +191,11 @@ describe('a server install and the machine joined from its computer (#2162)', ()
       { id: 'j1', machineKey: TWIN_KEY, ownerId: 'p1' },
       { id: 'i2', machineKey: `server:${'6b'.repeat(16)}`, ownerId: 'p1' },
       { id: 'j2', machineKey: OTHER_KEY, ownerId: 'p2' },
+      /* Another install of one owner is no machine joined from a computer, though its key hashes to what i3's keeper said. */
+      { id: 'i3', machineKey: `server:${'7c'.repeat(16)}`, ownerId: 'p3' },
+      { id: 'i4', machineKey: `server:${'8d'.repeat(16)}`, ownerId: 'p3' },
     ];
-    const heard = new Map([['i1', hostIdOf(TWIN_KEY)], ['i2', hostIdOf(OTHER_KEY)], ['j1', hostIdOf(TWIN_KEY)]]);
+    const heard = new Map([['i1', hostIdOf(TWIN_KEY)], ['i2', hostIdOf(OTHER_KEY)], ['j1', hostIdOf(TWIN_KEY)], ['i3', hostIdOf(`server:${'8d'.repeat(16)}`)]]);
     expect([...sameComputers(listed, id => heard.get(id) ?? null)]).toEqual([['i1', 'j1']]);
     expect(computerTold({}, 'i1')).toBeNull();
   });
