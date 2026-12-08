@@ -410,21 +410,39 @@ const chainIntact = (chain: readonly PinnedFolder[]): boolean => chain.every(int
 async function leftBy(walk: Walk, chain: readonly PinnedFolder[], at: readonly string[]): Promise<void> {
   await nextTurn();
   if (!chainIntact(chain)) return;
-  const here = chain.at(-1)!, counted = counts(at, walk.bound), open: OpenFolder[] = [];
-  for (const name of namesOf(here.path, walk.limits.slice)) {
-    if (++walk.looked % walk.limits.slice === 0) await nextTurn();
-    if (name === null) continue;
-    const seen = await othersEntry(walk, chain, name);
-    if (seen === 'own') continue;
-    if (counted && countsAsOthers(seen)) walk.read += 1;
-    if (seen !== null && seen !== 'gone' && openToAll(seen) && !walk.stop && !outside([...at, name], walk.bound)) keepOpen(open, { name, dev: seen.dev, ino: seen.ino }, walk.limits.entries + 2);
-  }
+  const open = await readFolder(walk, chain, at);
   if (!chainIntact(chain)) return;
   for (const one of open.sort(byName)) {
-    if (++walk.looked % walk.limits.slice === 0) await nextTurn();
+    if (turnDue(walk)) await nextTurn();
     await enterOpenFolder(walk, chain, one, [...at, one.name]);
   }
 }
+
+/* Whether the walk gives the event loop its turn now: once every slice of entries and folders it passes. */
+const turnDue = (walk: Walk): boolean => ++walk.looked % walk.limits.slice === 0;
+
+/* Looks at each entry of the folder at the end of the chain as it is read, and keeps the folders open to all in it that the
+   pass may enter. */
+async function readFolder(walk: Walk, chain: readonly PinnedFolder[], at: readonly string[]): Promise<OpenFolder[]> {
+  const counted = counts(at, walk.bound), open: OpenFolder[] = [];
+  for (const name of namesOf(chain.at(-1)!.path, walk.limits.slice)) {
+    if (turnDue(walk)) await nextTurn();
+    if (name !== null) await lookAtEntry(walk, chain, [...at, name], counted, open);
+  }
+  return open;
+}
+
+/* One entry: kept for removal where the user owns it, counted where it counts and the folder does, and kept to enter where
+   it is a folder open to all the pass may still reach. */
+async function lookAtEntry(walk: Walk, chain: readonly PinnedFolder[], at: readonly string[], counted: boolean, open: OpenFolder[]): Promise<void> {
+  const name = at.at(-1)!, seen = await othersEntry(walk, chain, name);
+  if (seen === 'own') return;
+  if (counted && countsAsOthers(seen)) walk.read += 1;
+  if (mayEnter(walk, seen, at)) keepOpen(open, { name, dev: seen.dev, ino: seen.ino }, walk.limits.entries + 2);
+}
+
+const mayEnter = (walk: Walk, seen: Stats | 'gone' | null, at: readonly string[]): seen is Stats =>
+  seen !== null && seen !== 'gone' && openToAll(seen) && !walk.stop && !outside(at, walk.bound);
 
 /* What an entry is, where others own it, gone where it was gone, or null where the node may not look at it; one the user owns
    is kept for removal. */
