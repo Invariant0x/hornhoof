@@ -335,6 +335,84 @@ describe('install.sh on a machine that has the core', () => {
     expect(same.calls.some(call => call.startsWith('docker run -d') || call.startsWith('docker stop'))).toBe(false);
   });
 
+  /* #2426: what the updater of a worker core runs to keep the company's nodes on the core's build. */
+  function workerFromUpdater(env: (dir: string, nodeRef: string) => Record<string, string> = () => ({})) {
+    const { first, shared } = withCore();
+    const core = join(home(first.dir), 'hornhoof-qwerty');
+    const brought = join(first.dir, 'brought');
+    mkdirSync(brought);
+    for (const file of ['compose.yaml', 'compose.worker.yaml']) writeFileSync(join(brought, file), `# the build's ${file}\nservices: {}\n`);
+    const nodeRef = `${APP}-node@sha256:${'5'.repeat(64)}`;
+    const refs = { HORNHOOF_APP_REF: `${APP}@sha256:${'4'.repeat(64)}`, HORNHOOF_NODE_REF: nodeRef, HORNHOOF_UPDATER_REF: `${APP}-updater@sha256:${'6'.repeat(64)}` };
+    const r = install({ args: ['worker'], tty: '', env: { ...shared, ...refs, HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_SERVER_DIR: core, HORNHOOF_VERSION: '0.19.0',
+      HORNHOOF_COMPOSE_FILE: join(brought, 'compose.yaml'), HORNHOOF_PULLED: '1', HORNHOOF_SERVER: '', HORNHOOF_WORKER_NODES: '1', ...env(first.dir, nodeRef) } });
+    return r;
+  }
+  const moved = (calls: string[]) => calls.filter(call => call.startsWith('docker run -d') || call.startsWith('docker stop') || call.startsWith('docker rename'));
+
+  it('leaves a node that runs the core\'s node image by another name, as another install on this computer moved it (#2426)', () => {
+    const other = `${APP}-node:0.19.0`;
+    const r = workerFromUpdater((_dir, nodeRef) => ({ STUB_NODE_IMAGES: `${NODE}=${other}`, STUB_IMAGE_IDS: `${other}=sha256:same ${nodeRef}=sha256:same` }));
+    expect(r.code, r.out).toBe(0);
+    expect(moved(r.calls)).toEqual([]);
+  });
+
+  it('leaves the plan nodes to a server of the company on this computer, which moves them (#2426)', () => {
+    const r = workerFromUpdater(dir => {
+      const server = join(dir, 'server-of-the-company');
+      mkdirSync(server);
+      writeFileSync(join(server, '.env'), `PUBLIC_URL=${SERVER}\nHORNHOOF_PORT=8090\n`);
+      return { STUB_NODE_IMAGES: `${NODE}=${APP}-node:before`, STUB_SERVERS: `hornhoof:${server}:8090`, STUB_DATA_COMPANIES: `hornhoof=${COMPANY}` };
+    });
+    expect(r.code, r.out).toBe(0);
+    expect(moved(r.calls)).toEqual([]);
+    expect(r.out).toContain('A server of this company runs on this computer');
+  });
+
+  it('moves the plan nodes when a co-located server of the company does not answer for the address the core joined (#2426)', () => {
+    const r = workerFromUpdater(dir => {
+      const server = join(dir, 'server-elsewhere');
+      mkdirSync(server);
+      writeFileSync(join(server, '.env'), 'PUBLIC_URL=http://localhost:8090\nHORNHOOF_PORT=8090\n');
+      return { STUB_NODE_IMAGES: `${NODE}=${APP}-node:before`, STUB_SERVERS: `hornhoof:${server}:8090`, STUB_DATA_COMPANIES: `hornhoof=${COMPANY}` };
+    });
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls.some(call => call.startsWith('docker run -d'))).toBe(true);
+  });
+
+  it("moves the plan nodes when the server on this computer is another company's (#2426)", () => {
+    const r = workerFromUpdater(dir => {
+      const server = join(dir, 'server-of-another');
+      mkdirSync(server);
+      writeFileSync(join(server, '.env'), 'PUBLIC_URL=https://other.example.test\nHORNHOOF_PORT=8090\n');
+      return { STUB_NODE_IMAGES: `${NODE}=${APP}-node:before`, STUB_SERVERS: `hornhoof:${server}:8090`, STUB_DATA_COMPANIES: 'hornhoof=0f0f0f0f-0000-4000-8000-00000000000b' };
+    });
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls.some(call => call.startsWith('docker run -d'))).toBe(true);
+  });
+
+  /* #2426: two companies run servers on one computer. The updater of each names the nodes it lets go of, and its install
+     moves only those that joined it, never the other company's, even where a word names one of them. */
+  it("moves only its own company's plan nodes from a server's install, beside another company's server (#2426)", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-two-servers-'));
+    writeFileSync(join(dir, '.env'), 'HORNHOOF_SECRET=s\nNODE_KEY=k\nPUBLIC_URL=http://localhost:8081\nHORNHOOF_PORT=8081\nHORNHOOF_VERSION=0.6.1\n');
+    writeFileSync(join(dir, 'brought.yaml'), 'services: {app: {}}\n');
+    const ours = 'hornhoof-claude-1c07dac4';
+    const theirs = 'hornhoof-codex-9f1e2d3c';
+    const nodeRef = `${APP}-node@sha256:${'c'.repeat(64)}`;
+    const r = install({ args: ['server'], tty: '', env: {
+      HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_PULLED: '1', HORNHOOF_SERVER_DIR: dir, HORNHOOF_VERSION: '0.7.0', HORNHOOF_COMPOSE_FILE: join(dir, 'brought.yaml'),
+      HORNHOOF_APP_REF: `${APP}@sha256:${'b'.repeat(64)}`, HORNHOOF_NODE_REF: nodeRef, HORNHOOF_UPDATER_REF: `${APP}-updater@sha256:${'f'.repeat(64)}`,
+      HORNHOOF_NODES_ONLY: `id-of-${ours} id-of-${theirs}`,
+      STUB_CONTAINERS: `${ours}=http://localhost:8081 ${theirs}=https://other.example.test`,
+      STUB_NODE_IMAGES: `${ours}=${APP}-node:0.6.1 ${theirs}=${APP}-node:0.6.1`,
+    } });
+    expect(r.code, r.out).toBe(0);
+    expect(r.calls.some(call => call.startsWith(`docker run -d --name ${ours} `))).toBe(true);
+    expect(moved(r.calls).filter(call => call.includes(theirs))).toEqual([]);
+    expect(r.calls.some(call => call.includes(`exec ${theirs} `) && call.includes('prepare-stop'))).toBe(false);
+  });
+
   /* Every node's wait starts at once: one with nothing to end moves while another node of the machine still ends its work,
      not after it (#2287). */
   it('moves a node with nothing to end at once, while another node of the machine still ends its work', () => {
