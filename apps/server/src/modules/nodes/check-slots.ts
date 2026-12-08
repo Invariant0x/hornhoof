@@ -6,7 +6,7 @@ import { jobs, nodes, machines, testParts, type RestartCause } from '../../db/sc
 import { identityOfKey, keyOf, nodeIdentity, ownBuiltin, ownMachine, type NodeIdentity, type NodeTransport } from '../nodes/hub.js';
 import { z } from 'zod';
 import { hashToken } from '../../crypto/tokens.js';
-import { CheckCoordinator, checkPartId, type CheckSnapshot } from './check-slots-queue.js';
+import { CheckCoordinator, checkPartId, leaseEndLine, type CheckSnapshot, type LeaseEnd } from './check-slots-queue.js';
 import { hostResources } from './host-load.js';
 import { bookedBudget, bookedParts } from '../testruns/part-budget.js';
 
@@ -16,7 +16,7 @@ function queueFor(ctx: Ctx): CheckCoordinator {
   let queue = queues.get(ctx);
   if (!queue) {
     const node = (key: string) => identityOfKey(key, ownBuiltin(ctx.config));
-    queue = new CheckCoordinator({ send: (key, reply) => { ctx.hub.send(node(key), reply); }, heard: key => ctx.hub.lastSeenAt(node(key)) });
+    queue = new CheckCoordinator({ send: (key, reply) => { ctx.hub.send(node(key), reply); }, heard: key => ctx.hub.lastSeenAt(node(key)), ended: (end, line) => { ctx.log.warn(end, line); } });
     queues.set(ctx, queue);
   }
   return queue;
@@ -51,17 +51,23 @@ export async function receiveCheckRequest(ctx: Ctx, id: NodeIdentity, request: C
     const [job] = await ctx.db.select({ id: jobs.id, agentId: jobs.agentId }).from(jobs).where(and(scope, eq(jobs.status, 'running'),
       request.agentId ? eq(jobs.agentId, request.agentId) : undefined,
       request.jobId ? eq(jobs.id, request.jobId) : undefined)).orderBy(desc(jobs.createdAt)).limit(1);
-    if (!job) { ctx.hub.send(id, { type: 'check.state', id: request.id, state: 'ended', position: 0 }); return; }
+    if (!job) { endClaim(ctx, id, request, 'turn_ended'); return; }
     actor = { ...request, jobId: job.id };
   }
   await checkQueueLoad(ctx, id);
   const partId = checkPartId(actor);
   const cores = partId ? await runningPartCores(ctx, id, partId) : 0;
   if (cores === undefined) {
-    ctx.hub.send(id, { type: 'check.state', id: request.id, state: 'ended', position: 0 });
+    endClaim(ctx, id, request, 'part_ended');
     return;
   }
   queue.acquire(key, actor, cores);
+}
+
+/* Ends a claim the queue does not take: one to resume a lease is said in the log with why (#2450). */
+function endClaim(ctx: Ctx, id: NodeIdentity, request: Extract<CheckQueueRequest, { type: 'check.acquire' }>, reason: LeaseEnd['reason']): void {
+  if (request.resume) ctx.log.warn({ lease: request.id, node: keyOf(id), label: request.label, state: 'running', reason } satisfies LeaseEnd, leaseEndLine(reason));
+  ctx.hub.send(id, { type: 'check.state', id: request.id, state: 'ended', position: 0 });
 }
 
 async function runningPartCores(ctx: Ctx, id: NodeIdentity, partId: string): Promise<number | undefined> {

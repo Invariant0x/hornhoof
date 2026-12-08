@@ -7,6 +7,7 @@ import { PROGRAM_OPERATOR_ROLE } from '@hornhoof/protocol/program-operator';
 import { agents, jobs, machines, type AgentKind } from '../src/db/schema.js';
 import { routeCheckMessage } from '../src/modules/nodes/check-slots.js';
 import { CheckCoordinator } from '../src/modules/nodes/check-slots-queue.js';
+import { keyOf } from '../src/modules/nodes/hub.js';
 import { registerWatchTools } from '../src/modules/tools/watch.js';
 import { operatorCompany } from './program-operator-company.js';
 
@@ -107,5 +108,24 @@ describe("the server lets go of what it held for a node that the node holds no m
     await turn();
     expect(queue.inspect('one')!.holders.map(entry => entry.request.label).sort()).toEqual(['later', 'listed']);
     expect(sent).toContainEqual({ type: 'check.state', id: ghost, state: 'ended', position: 0 });
+  });
+});
+
+describe('the server log says a claim to resume a lease it ends, and why (#2450)', () => {
+  it('names the lease and the node of a claim whose turn is not running, and of one this server does not hold', async () => {
+    const c = await staged();
+    const warn = vi.spyOn(c.ctx.log, 'warn');
+    const [ofTurn, unknown] = [randomUUID(), randomUUID()];
+    await routeCheckMessage(c.ctx, c.identity, { type: 'check.acquire', id: ofTurn, label: 'tsc', agentId: c.agent.id, jobId: randomUUID(), resume: true }, sql`true`);
+    await routeCheckMessage(c.ctx, c.identity, { type: 'check.acquire', id: unknown, label: 'eslint', resume: true }, sql`true`);
+    const node = keyOf(c.identity);
+    expect(warn.mock.calls.filter(([fields]) => (fields as { lease?: string }).lease)).toEqual([
+      [{ lease: ofTurn, node, label: 'tsc', state: 'running', reason: 'turn_ended' }, 'A machine check lease was ended: The node claimed it again, but the turn it was for is not running.'],
+      [{ lease: unknown, node, label: 'eslint', state: 'running', reason: 'not_held' }, 'A machine check lease was ended: The node claimed it again, but this server does not hold it, as one held before this server started.'],
+    ]);
+    expect(c.sent.mock.calls.map(([, frame]) => frame)).toEqual(expect.arrayContaining([
+      { type: 'check.state', id: ofTurn, state: 'ended', position: 0 },
+      { type: 'check.state', id: unknown, state: 'ended', position: 0 },
+    ]));
   });
 });
