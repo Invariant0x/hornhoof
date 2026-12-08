@@ -316,6 +316,8 @@ export function startArtFiles(index: ArtIndex, drawn: ReadonlySet<string>, div: 
   return new Set([...drawn].map(path => artFileAt(path, index.files[path], div).file));
 }
 
+const screenPixelRatio = (): number => (typeof window === 'undefined' ? 1 : window.devicePixelRatio);
+
 const perPack = new WeakMap<WorldPackManifest, WorldArtFiles>();
 
 /* The art files of a pack for this page, one per pack, kept in IndexedDB; null for a pack without art. */
@@ -329,7 +331,7 @@ export function worldArtFiles(pack: WorldPackManifest): WorldArtFiles | null {
       baseUrl,
       store: indexedDbArtFileStore(),
       fetch: url => fetch(url, { cache: 'no-cache' }),
-      wanted: index => startArtFiles(index, drawnArtPaths(pack, index), startDiv(pack, typeof window === 'undefined' ? 1 : window.devicePixelRatio)),
+      wanted: index => startArtFiles(index, drawnArtPaths(pack, index), startDiv(pack, screenPixelRatio())),
     });
     perPack.set(pack, files);
   }

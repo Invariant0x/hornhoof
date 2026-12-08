@@ -190,52 +190,52 @@ async function loadAll(pack: WorldPackManifest): Promise<LoadedTerrainArt | null
   return decodeTerrainArt(pack, fileReader(pack, base));
 }
 
+/* The decoded files of a map's slots by id, without those that did not load; `keep` drops a picture the slot cannot use. */
+async function slotPixels(
+  files: Readonly<Record<string, string>> | undefined,
+  load: Loaders,
+  keep: (p: ArtPixels | null) => ArtPixels | null = p => p,
+): Promise<Map<string, ArtPixels>> {
+  const pairs = await Promise.all(Object.entries(files ?? {}).map(async ([id, file]) => [id, keep(await load.pixels(file))] as const));
+  return new Map(pairs.filter((e): e is readonly [string, ArtPixels] => e[1] !== null));
+}
+
+/* Each plant kind with painted variants, with those that loaded. */
+async function plantPixels(pack: WorldPackManifest, load: Loaders): Promise<Map<string, readonly PlantArtImage[]>> {
+  const kinds = (pack.plants ?? []).filter(k => (k.art?.length ?? 0) > 0);
+  const pairs = await Promise.all(
+    kinds.map(async k => [k.id, (await Promise.all(k.art!.map(a => loadPlant(load, a.image, a.windMask, a.passport)))).filter((x): x is PlantArtImage => x !== null)] as const),
+  );
+  return new Map(pairs.filter(([, list]) => list.length > 0));
+}
+
+/* The liquid's painted bed and ripples, and its ditch water only for a pack that tills plots, where it is drawn. */
+async function liquidPixels(pack: WorldPackManifest, load: Loaders): Promise<LoadedTerrainArt['liquid']> {
+  const liq = pack.terrainArt?.liquid;
+  if (!liq) return null;
+  const [bed, ripples, surface] = await Promise.all([load.pixels(liq.bed), load.pixels(liq.ripples), packTillsPlots(pack) && liq.surface ? load.pixels(liq.surface) : null]);
+  return bed && ripples ? { bed, ripples, surface: squareTexture(surface), baseColor: liq.baseColor } : null;
+}
+
 /* Decodes the painted files the pack names, each once, from `read`, and keeps the result as the pack's art; null when
    the pack names none or none of them loads. The ditch water (liquid.surface) is drawn only in tilled plots, so only a
    pack that tills plots loads it. */
 export async function decodeTerrainArt(pack: WorldPackManifest, read: ReadFile): Promise<LoadedTerrainArt | null> {
-  const spec = pack.terrainArt;
-  const plantKinds = (pack.plants ?? []).filter(k => (k.art?.length ?? 0) > 0);
-  if (!spec && plantKinds.length === 0) return null;
-
   const load = loadersOnce(read);
-  const pixelsOrNull = (path: string | undefined) => (path ? load.pixels(path) : Promise.resolve(null));
-  const groundJobs = Object.entries(spec?.ground ?? {}).map(async ([id, file]) => [id, squareTexture(await load.pixels(file))] as const);
-  const edgeJobs = Object.entries(spec?.edges ?? {}).map(async ([pair, file]) => [pair, await load.pixels(file)] as const);
-  const plantJobs = plantKinds.map(async k => [k.id, (await Promise.all(k.art!.map(a => loadPlant(load, a.image, a.windMask, a.passport)))).filter((x): x is PlantArtImage => x !== null)] as const);
-  const liq = spec?.liquid;
-  const [ground, edges, plants, defaultEdge, shoreEdge, bed, ripples, surface, pathStrip, roadStrips] = await Promise.all([
-    Promise.all(groundJobs),
-    Promise.all(edgeJobs),
-    Promise.all(plantJobs),
-    pixelsOrNull(spec?.defaultEdge),
-    pixelsOrNull(spec?.shoreEdge),
-    pixelsOrNull(liq?.bed),
-    pixelsOrNull(liq?.ripples),
-    pixelsOrNull(packTillsPlots(pack) ? liq?.surface : undefined),
-    pixelsOrNull(spec?.pathStrip),
+  const spec: Partial<TerrainArtSpec> = pack.terrainArt ?? {};
+  const one = (path: string | undefined) => (path ? load.pixels(path) : Promise.resolve(null));
+  const [ground, edges, plants, liquid, defaultEdge, shoreEdge, pathStrip, roads] = await Promise.all([
+    slotPixels(spec.ground, load, squareTexture),
+    slotPixels(spec.edges, load),
+    plantPixels(pack, load),
+    liquidPixels(pack, load),
+    one(spec.defaultEdge),
+    one(spec.shoreEdge),
+    one(spec.pathStrip),
     loadRoadStrips(spec, load.pixels),
   ]);
-
-  const groundMap = new Map<string, ArtPixels>();
-  for (const [id, px] of ground) if (px) groundMap.set(id, px);
-  const edgeMap = new Map<string, ArtPixels>();
-  for (const [pair, px] of edges) if (px) edgeMap.set(pair, px);
-  const plantMap = new Map<string, readonly PlantArtImage[]>();
-  for (const [id, list] of plants) if (list.length > 0) plantMap.set(id, list);
-  if (groundMap.size === 0 && plantMap.size === 0) return null;
-
-  const art: LoadedTerrainArt = {
-    ground: groundMap,
-    texelsPerTile: spec?.texelsPerTile ?? 256,
-    edges: edgeMap,
-    defaultEdge,
-    shoreEdge,
-    liquid: liq && bed && ripples ? { bed, ripples, surface: squareTexture(surface), baseColor: liq.baseColor } : null,
-    pathStrip,
-    roads: roadStrips,
-    plants: plantMap,
-  };
+  if (ground.size === 0 && plants.size === 0) return null;
+  const art: LoadedTerrainArt = { ground, texelsPerTile: spec.texelsPerTile ?? 256, edges, defaultEdge, shoreEdge, liquid, pathStrip, roads, plants };
   loaded.set(pack, art);
   return art;
 }

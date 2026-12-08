@@ -16,6 +16,7 @@ import type {
   Direction8,
   FootprintKey,
   UniqueRenderAngle5,
+  TerrainArtSpec,
   WorldPackManifest,
 } from './manifest';
 import { hashSeed } from './prng';
@@ -737,20 +738,27 @@ export function drawnArtPaths(pack: WorldPackManifest, index: ArtIndex): Readonl
 /* The ground, liquid, street and plant files the pack's manifest names (terrain-art.ts reads them as pixels, at full
    size); with drawnOnly, without the ditch water of a pack that tills no plots. */
 export function terrainArtPaths(pack: WorldPackManifest, opts: Readonly<{ drawnOnly?: boolean }> = {}): ReadonlySet<string> {
-  const t = pack.terrainArt;
+  const t: Partial<TerrainArtSpec> = pack.terrainArt ?? {};
   const named = [
-    ...Object.values(t?.ground ?? {}),
-    ...Object.values(t?.edges ?? {}),
-    ...Object.values(t?.roads ?? {}),
-    t?.defaultEdge,
-    t?.shoreEdge,
-    t?.liquid?.bed,
-    t?.liquid?.ripples,
-    !opts.drawnOnly || packTillsPlots(pack) ? t?.liquid?.surface : undefined,
-    t?.pathStrip,
+    ...mapFiles(t.ground),
+    ...mapFiles(t.edges),
+    ...mapFiles(t.roads),
+    t.defaultEdge,
+    t.shoreEdge,
+    t.pathStrip,
+    ...liquidFiles(pack, opts.drawnOnly === true),
     ...(pack.plants ?? []).flatMap(k => (k.art ?? []).flatMap(a => [a.image, a.windMask])),
   ];
   return new Set(named.filter((f): f is string => Boolean(f)));
+}
+
+const mapFiles = (files: Readonly<Record<string, string | undefined>> | undefined): (string | undefined)[] => Object.values(files ?? {});
+
+/* The liquid's files; with drawnOnly, without the ditch water of a pack that tills no plots. */
+function liquidFiles(pack: WorldPackManifest, drawnOnly: boolean): (string | undefined)[] {
+  const liq = pack.terrainArt?.liquid;
+  if (!liq) return [];
+  return [liq.bed, liq.ripples, !drawnOnly || packTillsPlots(pack) ? liq.surface : undefined];
 }
 
 export function validateArtIndex(pack: WorldPackManifest, index: ArtIndex): ArtIndexReport {

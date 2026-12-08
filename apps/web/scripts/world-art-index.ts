@@ -109,6 +109,10 @@ function distFileProblem(folder: string, label: string, path: string, entry: Art
   if (!entry.hash || entry.bytes === undefined) return `${label}/${path} has no content hash: the web build writes the index, rebuild the dist`;
   const hash = contentHash(data);
   if (entry.hash !== hash || entry.bytes !== data.length) return `${label}/${path} has hash ${entry.hash} in the index, its bytes ${hash}`;
+  return distLevelsProblem(folder, label, entry);
+}
+
+function distLevelsProblem(folder: string, label: string, entry: ArtIndexEntry): string | null {
   for (const level of entry.levels ?? []) {
     const problem = distLevelProblem(folder, label, level);
     if (problem) return problem;
