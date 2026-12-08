@@ -30,10 +30,13 @@ vi.mock('node:fs', async original => {
     },
     closeSync: (fd: number) => { reportFiles.delete(fd); module.closeSync(fd); },
     fstatSync: (fd: number) => { const stat = module.fstatSync(fd); return reportFiles.has(fd) && stat.uid === process.getuid?.() ? Object.assign(stat, { uid: sharedState.jobUid }) : stat; },
-    readdirSync: (path: import('node:fs').PathLike) => {
+    /* The shared folders hold only what the builder left there; the node reads them a few names at a time (Security #2457). */
+    opendirSync: (path: import('node:fs').PathLike, options?: import('node:fs').OpenDirOptions) => {
       const folder = String(path);
-      if (['/tmp', '/var/tmp', '/dev/shm'].includes(folder)) return [...sharedState.builderFiles].filter(file => file.startsWith(folder + '/') && !file.slice(folder.length + 1).includes('/')).map(file => file.slice(folder.length + 1));
-      return module.readdirSync(path);
+      if (!['/tmp', '/var/tmp', '/dev/shm'].includes(folder)) return module.opendirSync(path, options);
+      const names = [...sharedState.builderFiles].filter(file => file.startsWith(folder + '/') && !file.slice(folder.length + 1).includes('/')).map(file => file.slice(folder.length + 1));
+      const as = (name: string) => (options?.encoding === 'latin1' ? Buffer.from(name).toString('latin1') : name);
+      return { readSync: () => { const name = names.shift(); return name === undefined ? null : { name: as(name) }; }, closeSync: () => {} } as unknown as import('node:fs').Dir;
     },
     lstatSync: (path: import('node:fs').PathLike) => { const stat = module.lstatSync(path); return sharedState.builderFiles.has(String(path)) ? Object.assign(stat, { uid: sharedState.builderUid }) : stat; },
   };
