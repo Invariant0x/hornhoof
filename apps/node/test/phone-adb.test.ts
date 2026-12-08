@@ -10,6 +10,26 @@ import { phoneTextSteps } from '../src/phones/text.js';
 /* An adb server as far as it is asked its version: it says OKAY, the length of its version and the version. */
 const serving = (socket: Socket) => { socket.once('data', () => { socket.end('OKAY00040029'); }); };
 
+/* A server on a socket that reads every connection to its end and drops the ones still open when it is stopped: a socket
+   nobody reads never sees its client leave, and closing a server waits for its connections for ever. */
+const connections = new WeakMap<Server, Set<Socket>>();
+function listening(answer: (socket: Socket) => void): Server {
+  const open = new Set<Socket>();
+  const server = createServer(socket => {
+    open.add(socket);
+    socket.on('close', () => { open.delete(socket); });
+    socket.on('error', () => {});
+    socket.resume();
+    answer(socket);
+  });
+  connections.set(server, open);
+  return server;
+}
+const stopped = (server: Server) => new Promise<void>(resolve => {
+  for (const socket of connections.get(server) ?? []) socket.destroy();
+  server.close(() => { resolve(); });
+});
+
 describe('the phone adb boundary', () => {
   it('keeps the adb server off TCP and its keys and trace out of agent users', () => {
     const env = privateAdbEnvironment('/data/phone-adb');
@@ -24,8 +44,8 @@ describe('the phone adb boundary', () => {
     const run = privateAdb(adb, join(dir, 'keys'));
     const server = async () => (await run({ args: ['devices'], signal: new AbortController().signal })).toString();
     expect(await server()).toMatch(/^localfilesystem:\/tmp\/hornhoof-adb-[a-f0-9]+\/server$/);
-    const machinesServer = createServer(serving);
-    onTestFinished(() => { machinesServer.close(); });
+    const machinesServer = listening(serving);
+    onTestFinished(() => stopped(machinesServer));
     await new Promise<void>(resolve => { machinesServer.listen(join(dir, 'keys', 'host.sock'), resolve); });
     expect(await server()).toBe(`localfilesystem:${join(dir, 'keys', 'host.sock')}`);
   });
@@ -38,15 +58,15 @@ describe('the phone adb boundary', () => {
       const keys = join(dir, 'keys'), host = join(keys, 'host.sock'), asked = join(dir, 'asked'), broken = join(dir, 'broken');
       const adb = join(dir, 'adb');
       writeFileSync(adb, `#!/bin/sh\nprintf '%s\\n' "$ADB_SERVER_SOCKET" >> '${asked}'\n[ -e '${broken}' ] && exit 2\nprintf %s "$ADB_SERVER_SOCKET"\n`, { mode: 0o755 });
-      const listening: Server[] = [];
-      onTestFinished(() => { for (const server of listening) server.close(); });
+      const started: Server[] = [];
+      onTestFinished(async () => { await Promise.all(started.map(stopped)); });
       /* The machine's adb server: whatever listens on the socket the machine put into the node's folder. */
       const up = (answering = serving) => new Promise<Server>(resolve => {
-        const server = createServer(answering);
-        listening.push(server);
+        const server = listening(answering);
+        started.push(server);
         server.listen(host, () => { resolve(server); });
       });
-      const down = (server: Server) => new Promise<void>(resolve => { server.close(() => { resolve(); }); });
+      const down = stopped;
       const sockets = () => (existsSyncOrEmpty(asked)).split('\n').filter(Boolean);
       return { adb, keys, host, broken, up, down, sockets };
     }
