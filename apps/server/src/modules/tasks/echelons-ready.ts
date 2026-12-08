@@ -270,6 +270,14 @@ async function sendTakeInToTests(
   return { task: row, wakes: next.wakes };
 }
 
+/* Tests checks what a take-in changed in the task's files, and on a turn the release checks the take-in's commit once more:
+   it finds no Review or Security verdict on it and leaves it to a person. A line of a sub-unit has no turn, so nothing would
+   look at a change its merge brought into the task's files after Review but Tests: such a take-in is refused (#2474). */
+function requireReleaseCheck(at: LineRepository, line: ChosenLine, touched: readonly string[]): void {
+  if (at.turnBranch || !touched.length) return;
+  throw refuse(409, 'task_invalid', `This take-in changes the task's files (${namedPaths([...touched])}) on ${line.branch}, which no turn's release checks, so it needs a fresh Review. Leave the checked candidate as it is: the head integrates it into ${line.branch} itself, or sends the task back to Review.`);
+}
+
 export async function submitReadyTakeIn(
   ctx: Reader,
   agentId: string,
@@ -289,6 +297,7 @@ export async function submitReadyTakeIn(
   const line = await currentLineHead(at, candidate.baseCommit, candidate.commit);
   const fromPrior = await readCheckedMerge(at, verified.priorCommit, candidate.baseCommit, candidate.commit);
   const touched = await touchedTaskFiles(at, verified.parent, candidate, verified.priorBase, verified.priorCommit, line.branch, fromPrior);
+  requireReleaseCheck(at, line, touched);
   if (!touched.length) return recordCleanTakeIn(ctx, agentId, task, route, verified, candidate, line, review, input, operation);
   return sendTakeInToTests(ctx, agentId, task, route, verified, candidate, line, touched, review, input, operation);
 }
