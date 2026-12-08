@@ -171,6 +171,18 @@ const PROBLEMS = `SELECT line FROM (
       WHERE current_setting('max_prepared_transactions') <> '0'
   ) found ORDER BY at, line`;
 
+/* PUBLIC's right to make temporary tables, which every new database gives it, and the orchestrator's login with it. The
+   app's grants take it each time it opens the agents' tool, but a machine whose open failed, or that holds a copy made
+   anew, would read for good: the fence that does not hold keeps it from leading, and only entering lead opens the tool
+   again. So the keeper takes it itself before it looks, as Hornhoof's own role, and the look finds it only where that
+   could not be done, as on a database that refuses a change (#2458). */
+const NO_PUBLIC_TEMP = `DO $temp$
+BEGIN
+  IF pg_catalog.has_database_privilege('public', pg_catalog.current_database(), 'TEMPORARY') THEN
+    EXECUTE pg_catalog.format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', pg_catalog.current_database());
+  END IF;
+END $temp$`;
+
 const COMMIT_SETTING = `SELECT setting, source FROM pg_settings WHERE name = 'synchronous_commit'`;
 
 type ClosableSql = Sql & { close?(): Promise<void> };
@@ -278,6 +290,7 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
     endSessions: () => endSessions(null),
     problems: async () => {
       const roles = await agentRoles(bg);
+      await bg.query(NO_PUBLIC_TEMP).catch(() => undefined);
       return (await bg.query<{ line: string }>(PROBLEMS, [REFUSED_NAME_PATTERN, bothRoles(roles), SOURCE_TABLES, roles.reader, roles.orchestrator])).rows.map(row => row.line);
     },
     async commitSetting() {

@@ -174,6 +174,21 @@ describe('the lease the keeper holds in the database', () => {
     ]);
   });
 
+  /* #2458 review: every new database gives PUBLIC the right to make temporary tables, and the orchestrator's login, made at
+     an earlier start, holds it through PUBLIC: on the first start after an update, or on a copy made anew, until the app
+     opens the agents' tool. A machine whose open failed would then read for good, as only entering lead opens it again, so
+     the keeper takes PUBLIC's right itself; one given to the login itself stays a fence that does not hold. */
+  it("takes PUBLIC's right to make temporary tables itself, so that a failed open of the agents' tool keeps no machine from leading", async () => {
+    const s = await store();
+    const role = orchestratorRole('postgres');
+    await s.run.query(orchestratorGrantsFor(role));
+    await s.run.query('GRANT TEMPORARY ON DATABASE postgres TO PUBLIC');
+    expect(await s.lease.problems()).toEqual([]);
+    expect((await s.run.query<{ temp: boolean }>(`SELECT has_database_privilege('public', 'postgres', 'TEMPORARY') AS temp`)).rows).toEqual([{ temp: false }]);
+    await s.run.query(`GRANT TEMPORARY ON DATABASE postgres TO "${role}"`);
+    expect(await s.lease.problems()).toEqual([`${role} may make temporary tables`]);
+  });
+
   it('prunes journal rows older than a week, a batch at a time, and only while its lease stands under a flag', async () => {
     const s = await store();
     await s.lease.take('normal', FAR);
