@@ -1,13 +1,15 @@
 /* The disk's care runs du, rm and dedupe's worker last in line for the machine's disk and processor (#2393): ionice's idle
    class and nice 19, each where the machine has it, and as before where it has neither, which the node says once. Fake
    ionice and nice on the PATH write down what they were asked to run and run it. Synthetic folders only. */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, type Stats } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkTemp, folderBytes } from '../src/disk/clean.js';
 import { runDedupeForOwner } from '../src/disk/dedupe.js';
 import { LowPriority, lowPriority, removeLowly } from '../src/disk/low-priority.js';
+import { removeOwned, removeOwnedLowly } from '../src/disk/runs.js';
 
 const folders: string[] = [];
 const folder = (name: string) => {
@@ -51,13 +53,30 @@ describe('the commands of the disk care', () => {
     expect(tools.calls()).toEqual([`ionice -c3 ${join(tools.bin, 'nice')} -n 19 du -skx -- ${data}`, `nice -n 19 du -skx -- ${data}`]);
   });
 
-  it('remove what a check left with rm under ionice -c3 and nice -n 19', async () => {
-    const tools = fakeTools(), data = folder('data');
-    fill(join(data, 'runs', 'left', 'out.bin'), 4096);
+  /* The node walks its own folders of runs itself, with no command, and what the user of checks owns there goes with that user's
+     rights alone (#2420): that rm the care runs last in line. */
+  it("remove what the user of checks left in the folder of runs with rm as that user, under ionice -c3 and nice -n 19", async () => {
+    const tools = fakeTools(), data = folder('data'), proc = folder('proc'), runs = join(data, 'runs'), left = join(runs, 'left');
+    fill(join(left, 'out.bin'), 4096);
     withTools(tools.bin);
-    await checkTemp(data, () => false).clean();
-    expect(existsSync(join(data, 'runs', 'left'))).toBe(false);
-    expect(tools.calls()).toContain(`ionice -c3 ${join(tools.bin, 'nice')} -n 19 rm -rf --one-file-system -- ${join(data, 'runs', 'left')}`);
+    /* The node is another user here, whose folder of runs it is, so the test's own folder in it is the user of checks'. */
+    const node = { uid: process.getuid!() + 1, gid: process.getgid!() };
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return path === runs ? Object.assign(Object.create(seen) as Stats, node) : seen;
+    };
+    await checkTemp(data, () => false, undefined, { node, look, proc, remove: removeOwnedLowly }).clean();
+    expect(existsSync(left)).toBe(false);
+    expect(tools.calls()).toContain(`ionice -c3 ${join(tools.bin, 'nice')} -n 19 rm -rf --one-file-system -- ${left}`);
+  });
+
+  it("leave what a part's end removes at the machine's usual priority: rm as the owner, with neither ionice nor nice", async () => {
+    const tools = fakeTools(), data = folder('data'), part = join(data, 'part');
+    fill(join(part, 'out.bin'), 4096);
+    withTools(tools.bin);
+    expect(await removeOwned(part, { uid: process.getuid!(), gid: process.getgid!() }, 60_000)).toBe(true);
+    expect(existsSync(part)).toBe(false);
+    expect(tools.calls()).toEqual([]);
   });
 
   it("start dedupe's worker under ionice -c3 and nice -n 19", async () => {
