@@ -28,12 +28,14 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
 /* The id this keeper's own link client goes by at the relay, and another machine's. */
 const OWN_CLIENT = `acme-${A.slice(0, 8)}-link`;
 const THEIR_CLIENT = `acme-${B.slice(0, 8)}-link`;
-type Holder = 'mine' | 'theirs' | 'free' | 'unknown';
+/* unnamed: the name is held, and the relay names no client. */
+type Holder = 'mine' | 'theirs' | 'unnamed' | 'free' | 'unknown';
+const CLIENT_OF = { mine: OWN_CLIENT, theirs: THEIR_CLIENT, unnamed: null, free: OWN_CLIENT };
 /* What the relay answers about the company's name. */
 function routeOf(holder: Holder): Route {
   if (holder === 'unknown') return { known: false, why: 'unreachable' };
   const sync = { state: 'off' as const, copy: null, epoch: 1, generation: 4, at: null };
-  return { known: true, state: holder === 'free' ? 'empty' : 'held', client: holder === 'theirs' ? THEIR_CLIENT : OWN_CLIENT, since: 0, generation: 4, relayStarted: 100, evictionBound: 30, sync };
+  return { known: true, state: holder === 'free' ? 'empty' : 'held', client: CLIENT_OF[holder], since: 0, generation: 4, relayStarted: 100, evictionBound: 30, sync };
 }
 
 /* The leading keeper A, with a link whose answer the test sets, the beats it heard, and a clock the test moves. relay:
@@ -43,6 +45,8 @@ function proofs(relay = false) {
     now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws' | 'stalls', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[],
     /* Who the relay says holds the company's name: this keeper's own client, another's, nobody, or no answer at all. */
     name: 'mine' as Holder,
+    /* The id this keeper's own link client goes by, or none while it does not know it. */
+    own: OWN_CLIENT as string | null,
   };
   const looks: number[] = [];
   const answers = new Map<string, Heard>();
@@ -64,7 +68,7 @@ function proofs(relay = false) {
         looks.push(said.now);
         return { sent: clocks(said.now), route: routeOf(said.name) };
       },
-      client: () => OWN_CLIENT,
+      client: () => said.own,
     } : {}),
   });
   const beat = (machine: string, stance: Beat['stance'], host = 'mac'): Beat => ({ machine, host, stance, number: 2, reach: null, ready: true, full: false });
@@ -157,6 +161,22 @@ describe('the proofs a leader keeps its lease by', () => {
     void p.it.tick();
     await settled();
     expect([p.looks, p.it.proof()]).toEqual([[3000, 4000], clocks(4000)]);
+  });
+
+  it("proves nothing by the relay's word while this keeper does not know its own link client, also where the relay names no client either (#2449)", async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    p.said.link = 'throws';
+    p.said.own = null;
+    for (const holder of ['mine', 'unnamed'] as const) {
+      p.said.name = holder;
+      p.said.now += 1000;
+      await p.it.tick();
+      await settled();
+      /* No name proof, and no end either: the keeper cannot tell whose the name is. */
+      expect([holder, p.it.proof(), p.it.ended(), p.it.missing()]).toEqual([holder, clocks(1000), null, 'link probe failed; the relay does not answer; no beat answer from sync copy']);
+    }
+    expect(p.looks.length).toBeGreaterThanOrEqual(2);
   });
 
   it('gives a look at the relay up once a question at the link would have been, and asks again (#2449)', async () => {
