@@ -1473,13 +1473,14 @@ pre.secret-code { margin: 0; white-space: pre-wrap; }
 
 /* A department card on the map opens the department. */
 button.dept { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: start; cursor: pointer; -webkit-hyphens: auto; hyphens: auto; }
+/* The cards of the departments the signed-in person runs (#2477): the frame of a check's role on a department's schema, and the
+   glow a card has while it works, still; hover, focus and a card that works or waits show over it. */
+button.dept.mine { --glow: var(--cyan); }
+button.dept.mine > .edge { background: color-mix(in srgb, var(--cyan) 55%, var(--line2)); }
+button.dept.mine > .halo > .halo-glow { display: block; opacity: 1; }
 button.dept:hover > .edge, button.dept:focus-visible > .edge { background: var(--cyan); }
 /* While someone works the frame breathes cyan, while the department waits for people it breathes amber, and it flashes
    once when work reaches or leaves it. Both layers animate opacity outside .edge's clip-path so WebKit composites them. */
-/* The cards of the departments the signed-in person runs keep a weak glow of the halo a card has while it works, still
-   (#2477); one that works or waits breathes in its own colour over it. */
-button.dept.mine { --glow: var(--cyan); }
-button.dept.mine > .halo > .halo-glow { display: block; opacity: .4; }
 button.dept.busy { --glow: var(--cyan); --frame: var(--cyan); }
 button.dept.waits { --glow: var(--amber); --frame: var(--amber); }
 button.dept.flash { --frame: var(--cyan); }

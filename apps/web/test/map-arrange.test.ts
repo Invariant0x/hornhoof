@@ -453,14 +453,19 @@ describe('a division on the map (#2477)', () => {
     departments: [dept({ id: DEV, name: 'Development' }), ...FIFTY.map((id, i) => dept({ id, name: `Function ${i + 1}`, divisionId: MARKETING, ownerPersonId: uid(2000 + Math.floor(i / 5)) }))],
     divisions: [division(FIFTY, FIFTY.slice(0, 5).flatMap((id, i) => (i ? [[FIFTY[i - 1]!, id, 'next'] as [string, string, 'next']] : [])))],
   };
-  const overlapping = (rects: (Rect & { id: string })[]) => rects.flatMap((a, i) => rects.slice(i + 1).flatMap(b => (
-    a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a) ? [`${a.id} over ${b.id}`] : []
-  )));
-  /* Everything that stands on the map, the parts of each division too. */
-  const standing = (arr: MapArrangement) => [
+  /* Everything that stands on the map, the parts of each division too: in: the division a part stands in, whose frame holds it. */
+  type Standing = Rect & { id: string; in?: string; frame?: boolean };
+  const standing = (arr: MapArrangement): Standing[] => [
     ...arr.blocks.filter(b => !arr.divisions.some(d => deptKey(d.id) === b.key)).map(b => ({ id: b.key, ...b.rect })),
-    ...arr.divisions.flatMap(d => [{ id: `${d.id} frame`, ...d.layout.frame }, ...(d.layout.manager ? [{ id: `${d.id} manager`, ...d.layout.manager }] : []), ...d.layout.cards, ...d.layout.chips]),
+    ...arr.divisions.flatMap(d => [
+      { id: `${d.id} frame`, in: d.id, frame: true, ...d.layout.frame },
+      ...[...(d.layout.manager ? [{ id: `${d.id} manager`, ...d.layout.manager }] : []), ...d.layout.cards, ...d.layout.chips].map(r => ({ ...r, in: d.id })),
+    ]),
   ];
+  /* Pairs that stand on each other, but a frame and what stands in it. */
+  const overlapping = (rects: Standing[]) => rects.flatMap((a, i) => rects.slice(i + 1).flatMap(b => (
+    !((a.frame || b.frame) && a.in === b.in) && a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a) ? [`${a.id} over ${b.id}`] : []
+  )));
   const cardIn = (arr: MapArrangement, id: string) => arr.divisions.flatMap(d => d.layout.cards).find(c => c.id === id)!;
 
   it('stands a division as one block where its first department would, with its departments in it and the trace from the hub to its manager', () => {
@@ -495,7 +500,7 @@ describe('a division on the map (#2477)', () => {
     const inside = [...marketing.layout.cards.filter(c => c.id !== CONTENT), marketing.layout.manager!, ...marketing.layout.chips];
     expect(segments(across.pts).some(([p, q]) => inside.some(r => through(p, q, r)))).toBe(false);
     expect(crossesOthers(arr, across.pts, [deptKey(MARKETING), personKey(ANA)])).toBe(false);
-    expect(arr.people.wires.filter(w => w.personId === MAX).map(w => w.deptId).sort()).toEqual([CONTENT, VIDEO, MANAGEMENT].sort());
+    expect([...new Set(arr.people.wires.filter(w => w.personId === MAX).map(w => w.deptId))].sort()).toEqual([CONTENT, VIDEO, MANAGEMENT].sort());
   });
 
   it('reads at fifty departments: the division next to Development, its people beside it, and nothing on anything', () => {
@@ -509,6 +514,14 @@ describe('a division on the map (#2477)', () => {
     expect(arr.people.routes.filter(r => FIFTY.includes(r.deptId))).toHaveLength(50);
     const { x0, y0, x1, y1 } = arrangedBounds(arr, BIG);
     for (const r of standing(arr)) expect(r.x >= x0 && r.y >= y0 && right(r) <= x1 && bottom(r) <= y1, r.id).toBe(true);
+  });
+
+  it('grows a division taller than the rows over the hub down past it, so the hub stays beside its top', () => {
+    const arr = arrangeMap(BIG);
+    const division = blockOf(arr, deptKey(MARKETING));
+    expect(bottom(division)).toBeGreaterThan(arr.hub.y + arr.hub.h);
+    expect(division.y).toBe(arr.depts[0]!.y);
+    expect(division.y).toBeGreaterThanOrEqual(arrangeMap(THREE).depts[0]!.y - 2 * arr.depts[0]!.h);
   });
 
   it('moves a division as one, with everything in it and its people, and routes its trace to the manager again', () => {

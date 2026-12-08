@@ -379,7 +379,7 @@ export type PlanFallback = { subscription: string; model: string | null };
 export type AgentCardView = {
   id: string;
   currentTask: { id: string; number: number; title: string } | null;
-  kind: 'orchestrator' | 'head' | 'worker' | 'assistant';
+  kind: 'orchestrator' | 'head' | 'worker' | 'assistant' | 'manager';
   name: string;
   role: { id: string; title: Lang; description: Lang; effort?: RoleEffort } | null;
   department: { id: string; name: string } | null;
@@ -509,7 +509,7 @@ export type StreamMessage =
   | { type: 'subscription.connecting'; subscriptionId: string; connecting: Connecting | null; owner: string };
 
 export type TaskStatus = 'open' | 'working' | 'review' | 'waiting' | 'blocked' | 'done' | 'cancelled';
-export type AgentRef = { id: string; name: string; kind: 'orchestrator' | 'head' | 'worker' | 'assistant'; role: Lang | null };
+export type AgentRef = { id: string; name: string; kind: 'orchestrator' | 'head' | 'worker' | 'assistant' | 'manager'; role: Lang | null };
 export type TaskPlace = { id: string; name: string } | null;
 export type PersonRef = { id: string; name: string };
 /* What a task's time says, worked out on the server: since when it is in its status, how long its turns ran, and whom it

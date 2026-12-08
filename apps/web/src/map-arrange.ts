@@ -20,6 +20,9 @@ const DEPT_W = 280, DEPT_H = 160, DEPT_H_TURN = 196;
    far apart. Cards never come closer than ROW_GAP, and a person between two cards of a column keeps clear of the people
    docked beside them. */
 const CORNER = 220, ROW = 220, ROW_GAP = 32;
+/* The tallest row that stands over the hub's corner: a single row taller than this, as a large division is, starts where
+   such a row starts and grows down past the hub, so the hub stays beside its top. */
+const TALL = 2 * CORNER - ROW_GAP;
 /* Room between the people and the top row, and above whatever comes below the hub or the lowest row. */
 export const GAP = 28;
 /* Where a department trace turns: 84 out from the hub's middle, under the hub, and the inner side of each column. */
@@ -31,9 +34,11 @@ export type DeptSpot = { x: number; y: number; w: number; h: number; path: Point
 const NO_ROOM: DockRoom = { stack: 0, gutter: 0 };
 
 /* How far above or below the hub each row's middle sits, a row as tall as its tallest block. Up to two rows sit at the corners,
-   further out when they grow taller; more rows stack around the hub, at least ROW apart. */
+   further out when they grow taller, but a single row taller than TALL grows down; more rows stack around the hub, at least
+   ROW apart. */
 function rowOffsets(heights: readonly number[], room = NO_ROOM): number[] {
   const apart = (a: number, b: number) => Math.max((a + b) / 2 + ROW_GAP, room.stack + room.gutter);
+  if (heights.length === 1 && heights[0]! > TALL) return [heights[0]! / 2 - CORNER - TALL / 2];
   if (heights.length <= 2) {
     const corner = Math.max(CORNER, apart(heights[0] ?? 0, heights.at(-1) ?? 0) / 2);
     return [-corner, corner].slice(0, heights.length);
