@@ -9,7 +9,7 @@ import { stuckRecipient } from '../src/modules/tasks/stuck-route.js';
 import { openTurnOf, topDepartment } from '../src/modules/tasks/turn-department.js';
 import { openTestDb } from './helpers-db.js';
 
-/* (а) of #2470: a department in a division works as a department in none does. Its head, turn, slots, owner's rights
+/* (a) of #2470: a department in a division works as a department in none does. Its head, turn, slots, owner's rights
    and the person's list of departments are its own, as they are next door for the same department outside a division
    (#2475). */
 
