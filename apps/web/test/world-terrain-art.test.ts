@@ -86,6 +86,22 @@ describe('ground art of a pack, loaded for the chunk baker and the plant layer',
     expect(drawnArtPaths(EGYPT_WORLD_PACK, index).has(SURFACE)).toBe(false);
   });
 
+  it('reads nothing and gives no art for a pack that paints no ground and no plants', async () => {
+    const { read, reads } = countingReader();
+    const bare: WorldPackManifest = { ...EGYPT_WORLD_PACK, terrainArt: undefined, plants: [] };
+    expect(await decodeTerrainArt(bare, read)).toBeNull();
+    expect(reads.size).toBe(0);
+  });
+
+  it('gives the plants of a pack that paints plants and no ground, at the default 256 texels a tile', async () => {
+    const { read } = countingReader();
+    const art = await decodeTerrainArt({ ...EGYPT_WORLD_PACK, terrainArt: undefined }, read);
+    expect(art?.ground.size).toBe(0);
+    expect(art?.plants.size).toBeGreaterThan(0);
+    expect(art?.texelsPerTile).toBe(256);
+    expect(art?.liquid).toBeNull();
+  });
+
   it('loads and downloads the ditch water for a pack that tills plots', async () => {
     const pack = tillingPack();
     expect(packTillsPlots(pack)).toBe(true);
