@@ -172,6 +172,34 @@ function drawBuildingArtPixi(
   return true;
 }
 
+/* One building through the pool at its own depth among the plants and people: its pictures, or, in a pack with no art
+   index, its flat placeholder. A pack with art draws no stand-in: a building whose pictures are missing or still
+   loading is left out (#2034, Design 07.12). */
+function drawBuildingThroughPool(
+  art: CityArtContext,
+  pack: WorldPackManifest,
+  item: Readonly<{ building: CityBuilding; job: BuildingConstructionState | null }>,
+  districtColors: Readonly<Record<string, string>>,
+  tileW: number,
+  tileH: number,
+): void {
+  const b = item.building;
+  art.pool.depth = cityDepthY(b, tileH);
+  const artIndex = art.library.index;
+  if (!artIndex) {
+    const p = buildingPlaceholder(b, pack, districtColors, item.job, tileW, tileH);
+    fillDiamondPixi(art.pool.graphics(), p.diamond, p.color, p.alpha);
+    return;
+  }
+  const resolved = resolveBuildingArt(pack, artIndex, b, item.job, {
+    upgrading: b.kind === 'house' && Boolean(art.upgradingHouseIds?.has(b.id)),
+    districtColor: b.districtId ? districtColors[b.districtId] : undefined,
+    departmentColor: DEPARTMENT_BANNER_COLOR,
+    variant: art.variants.get(b.id),
+  });
+  if (resolved) drawBuildingArtPixi(art, resolved, b, tileW, tileH);
+}
+
 export type BridgeMark = Readonly<{ road: RoadTile; path: string }>;
 export type RoadMarks = Readonly<{ streets: readonly RoadTile[]; bridge: readonly BridgeMark[] }>;
 
@@ -221,7 +249,6 @@ export function renderCityToPixi(
   art?.pool.begin();
   if (art) art.library.stats.buildingsDrawn = 0;
   if (art?.swaying) art.swaying.length = 0;
-  const artIndex = art?.library.index ?? null;
   const { city } = state;
   const districtColors = state.districtColors ?? {};
 
@@ -295,21 +322,7 @@ export function renderCityToPixi(
   });
   for (const item of renderItems) {
     if (art) {
-      /* Through the pool, art or placeholder, each building at its own depth among the plants and people. */
-      const b = item.building;
-      art.pool.depth = cityDepthY(b, tileH);
-      const resolved = artIndex
-        ? resolveBuildingArt(pack, artIndex, b, item.job, {
-            upgrading: b.kind === 'house' && Boolean(art.upgradingHouseIds?.has(b.id)),
-            districtColor: b.districtId ? districtColors[b.districtId] : undefined,
-            departmentColor: DEPARTMENT_BANNER_COLOR,
-            variant: art.variants.get(b.id),
-          })
-        : null;
-      if (!resolved || !drawBuildingArtPixi(art, resolved, b, tileW, tileH)) {
-        const p = buildingPlaceholder(b, pack, districtColors, item.job, tileW, tileH);
-        fillDiamondPixi(art.pool.graphics(), p.diamond, p.color, p.alpha);
-      }
+      drawBuildingThroughPool(art, pack, item, districtColors, tileW, tileH);
       continue;
     }
     const p = buildingPlaceholder(item.building, pack, districtColors, item.job, tileW, tileH);

@@ -202,6 +202,9 @@ export type WorldArtCatalog = Readonly<{
     tiers: number;
     /* Looks whose prop is a large item (PackRoleLookSpec.largeItem). */
     largeItemLooks?: readonly string[];
+    /* Looks with no sheet of their own yet, each drawn as another look until its sheets come: an explicit list,
+       one line taken out per look as its sheets arrive. */
+    standInLooks?: Readonly<Record<string, string>>;
     /* Sheets accepted before a rule of order v3 4.4 changed, by path, each naming its set: the check warns about them
        instead of rejecting them, until a delivery that meets the rule replaces them. */
     acceptedSheets?: Readonly<Record<string, string>>;
@@ -1321,6 +1324,9 @@ export type ResidentArt = Readonly<{
 }>;
 
 const FACE_ANGLE: Readonly<Record<string, number>> = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
+/* The rows a missing direction may take: a drawn one or its mirror, or for a held large item or load a drawn one only. */
+const WITH_MIRROR: readonly boolean[] = [false, true];
+const NO_MIRROR: readonly boolean[] = [false];
 
 /* The row to show for a resident facing `facing`: the nearest drawn direction or the mirror of one; at the same distance
    a drawn row wins over a mirror (a big carried item keeps its hand), then the earlier row. A facing pose shows its S
@@ -1329,6 +1335,7 @@ export function sheetRowFor(
   directions: readonly Direction8[] | undefined,
   facing: string,
   facingPose: boolean,
+  mirrors: readonly boolean[] = WITH_MIRROR,
 ): { row: number; mirror: boolean } {
   const rows = directions ?? DIRECTION_ROWS;
   if (facingPose) return { row: Math.max(0, rows.indexOf('S')), mirror: false };
@@ -1336,7 +1343,7 @@ export function sheetRowFor(
   let best = { row: 0, mirror: false };
   let bestDiff = Infinity;
   rows.forEach((d, row) => {
-    for (const mirror of [false, true]) {
+    for (const mirror of mirrors) {
       const drawn = FACE_ANGLE[d] ?? 180;
       const angle = mirror ? (360 - drawn) % 360 : drawn;
       const diff = Math.abs(((want - angle + 540) % 360) - 180) + (mirror ? 0.5 : 0);
@@ -1387,12 +1394,20 @@ function sleepLoopLayer(index: ArtIndex, sheet: SheetPassport, timeSec: number):
   };
 }
 
-type FoundSheet = Readonly<{ look: string; tier: number; anim: ResidentAnimationId; body: ResidentBody; path: string; entry: ArtIndexEntry & { passport: SheetPassport } }>;
+type FoundSheet = Readonly<{
+  look: string;
+  tier: number;
+  anim: ResidentAnimationId;
+  body: ResidentBody;
+  path: string;
+  entry: ArtIndexEntry & { passport: SheetPassport };
+  mirrors: readonly boolean[];
+}>;
 
 /* The frame of a found sheet to show now, in the row of the resident's facing, with its cloak and the sleeper's Z. */
 function sheetArt(index: ArtIndex, found: FoundSheet, resident: ResidentEntity, timeSec: number): ResidentArt {
   const s = found.entry.passport;
-  const { row, mirror } = sheetRowFor(s.directions, resident.facing, FACING_ANIMATIONS.has(found.anim));
+  const { row, mirror } = sheetRowFor(s.directions, resident.facing, FACING_ANIMATIONS.has(found.anim), found.mirrors);
   /* The cycle runs on time alone, each resident from its own frame; the walking speed comes from the stride. */
   const frameIdx = (Math.floor(timeSec * s.fps) + (hashSeed(resident.id) % s.frames)) % s.frames;
   const frame: ArtRect = { x: frameIdx * s.frameW, y: row * s.frameH, w: s.frameW, h: s.frameH };
@@ -1419,11 +1434,12 @@ export function resolveResidentArt(
   return found && index ? sheetArt(index, found, resident, timeSec) : null;
 }
 
-/* The sheet a resident shows from the pack's art, its own look first, then its class's. */
+/* The sheet a resident shows from the pack's art: its own look first, then the look standing in for one with no sheet
+   yet (#2034, Design 07.12), then its class's. */
 function residentSheet(pack: WorldPackManifest, index: ArtIndex | null, resident: ResidentEntity): FoundSheet | null {
   const people = pack.art?.people;
   if (!people || !index) return null;
-  const looks = [resident.look.id, pack.classFallbackLooks?.[resident.roleClass]?.id].filter(
+  const looks = [resident.look.id, people.standInLooks?.[resident.look.id], pack.classFallbackLooks?.[resident.roleClass]?.id].filter(
     (id): id is string => Boolean(id) && people.looks.includes(id!),
   );
   return looks.length > 0 ? foundSheet(people, index, resident, looks) : null;
@@ -1440,18 +1456,25 @@ function foundSheet(
   const anims: ResidentAnimationId[] = [wanted];
   if (MOVING_ANIMATIONS.has(wanted) && wanted !== 'walk') anims.push('walk');
   if (wanted !== 'idle') anims.push('idle');
-  const bodies = [...new Set<ResidentBody>([residentBody(resident.agentId), 'male_slim'])];
+  /* Its own body, else the male_slim sheet, else any body of the same look: the look stays its own. */
+  const bodies = [...new Set<ResidentBody>([residentBody(resident.agentId), 'male_slim', ...RESIDENT_BODIES])];
 
   const topTier = Math.max(1, Math.min(people.tiers, resident.outfitTier));
   for (const look of looks) {
     for (const anim of anims) {
       for (let tier = topTier; tier >= 1; tier--) {
         const found = bodySheet(index, look, tier, anim, bodies);
-        if (found) return { look, tier, anim, ...found };
+        if (found) return { look, tier, anim, ...found, mirrors: rowMirrors(people, look, anim) };
       }
     }
   }
   return null;
+}
+
+/* A look with a large item, and every load carried, never shows a mirrored row: the item would jump to the other hand
+   or shoulder. A missing direction takes the nearest drawn row, SW the SE one and NW the NE one (#2034, Design 07.12). */
+function rowMirrors(people: NonNullable<WorldArtCatalog['people']>, look: string, anim: ResidentAnimationId): readonly boolean[] {
+  return people.largeItemLooks?.includes(look) || CARRY_ANIMATIONS.has(anim) ? NO_MIRROR : WITH_MIRROR;
 }
 
 /* Tiles a resident walks per second so the moving sheet it shows covers one stride per cycle; null when it shows no

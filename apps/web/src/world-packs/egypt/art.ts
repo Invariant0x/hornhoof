@@ -59,6 +59,14 @@ export function egyptArtCatalog(roleLooks: Readonly<Record<string, PackRoleLookS
       largeItemLooks: [...new Set(Object.values(roleLooks).filter(look => look.largeItem).map(look => look.id))],
       /* Accepted on #1983 under the earlier rule (carry in 5 rows and a mirror); its export in NE, SE, SW and NW replaces it. */
       acceptedSheets: { 'people/egypt-mason/tier_1/carry.png': 'egypt-mason-t1-r1' },
+      /* Until their own sheets come these looks are drawn as the mason, so the agent stays seen and can be clicked
+         (Design and Ivan AI, 07.12). The gate guard's earlier sheets were turned down (an arm through the shield). */
+      standInLooks: {
+        'egypt-architect': 'egypt-mason',
+        'egypt-scribe': 'egypt-mason',
+        'egypt-day-laborer': 'egypt-mason',
+        'egypt-gate-guard': 'egypt-mason',
+      },
     },
     loops: ['crane', 'hoist_block', 'dust', 'smoke', 'water', 'awning', 'celebration'],
     /* Statues and pyramids carry their scaffolds and ramps in their own stages (order v3, 3.10). */

@@ -80,13 +80,17 @@ A delivered picture stays out of the art folder while the art check refuses it o
 | tier 1 `walk` of `egypt-overseer` and `egypt-pharaoh`, tier 1 `idle` of `egypt-overseer` | 24.11.2026 (residents batch 3), walk drawn NE and SE, idle drawn SE | These looks carry a staff, a large item: their walk draws NE, SE, SW and NW and their idle SE and SW. The looks keep what they had: the look of their class. | The same sheets drawn in NE, SE, SW and NW (walk) and SE and SW (idle) |
 | every sheet of `egypt-machine-keeper` | 24.11.2026 | Withdrawn by the art pipeline: drawn with a metal spanner, which ancient Egypt did not have. The look keeps what it had. | The look drawn again with a wooden mallet |
 | house `mudbrick` v02 and `painted` v06 | 24.11.2026 | Sent for redraw by Design's review: mudbrick v02 finished too smooth, painted v06 with oriental carpets. Their houses take the next delivered variant. (Mudbrick v10 and v13 and painted v07 and v12 came redrawn on 07.12.2026.) | The redrawn variants |
-| `supply/granary`, the round tower | 24.11.2026 | Withdrawn by the art pipeline: it looks like a castle tower. The granary shows the flat stand-in until the new one, a clay silo with a low dome, is wired in its own task. | The new granary in the art folder |
 
-### Delivered in part
+### Stand-in looks
 
-These pictures are in the art folder, and their missing stages, fills or tiers come later under the same names. Until then a building shows the nearest drawn picture of its line, and construction takes a house variant with every stage drawn.
+A look with no sheet of its own yet is drawn as another look, so its agent stays seen and can be clicked (Design and Ivan AI, 07.12.2026). The list is `standInLooks` in `art.ts` of the pack; a line goes when the look's own sheets come.
 
-* `monument` `great_pyramid`, `pyramid` and `pyramid_small`: `tier_05` only.
+| Look | Drawn as | Why |
+|---|---|---|
+| `egypt-architect`, `egypt-scribe`, `egypt-day-laborer` | `egypt-mason` | Not drawn yet |
+| `egypt-gate-guard` | `egypt-mason` | Its earlier sheets were turned down (an arm through the shield), redrawn |
+
+A look that has sheets of its own keeps them: a missing pose takes walking or standing, a missing body another drawn body of the look, and a missing direction the nearest drawn row, mirrored only when the look holds no large item and carries no load (SW then shows the SE row, NW the NE row). In a pack with art nothing is drawn as a flat stand-in: a building or a resident with no picture is left out.
 
 ## Ground and plants
 
@@ -94,7 +98,7 @@ Delivered by the ground and plant artists; the terrain and plant layers load the
 
 * Ground materials: `plain` (golden building sand with wind ripples), `dune`, `bank` (sandy silt bank), `fertile` (green strip and its meadows), `ridge` (rock), `quarry` (limestone), `oasis_grove` (grass under palms), and two liquids, `river` and `oasis_water`, each as surface, `_bed` and `_ripples`.
 * Transitions: `plain_bank`, `bank_fertile`, `plain_dune`, `plain_ridge`, `river_bank`.
-* Roads: `trail` (0.4 tile), `dirt` (0.8), `brick` (1), `stone` (1), `avenue` (2).
+* Roads: `trail` (0.4 tile), `dirt` (0.8), `brick` (1), `stone` (1), `avenue` (2). Streets are trodden earth from the lowest tier (Design, 07.12.2026): a trail street paints the `dirt` strip, and `trail.png`, with its rimmed edges, stays the strip of footpaths.
 * Bridge: the map's one bridge, six pictures of one water tile each through `art-index.json` (contract section 9, Bridge): `bridge/u_start.png`, `u_span.png`, `u_end.png` and the same for `v`. A palm-log deck on limestone piers with reed railings, low at both banks; delivered whole on 24.11.2026.
 * Decals: grass tufts, pebbles, cracks, tracks, sherds, shore bushes.
 * Plants (29): date palms (4 adult, 1 young), doum palms (2), acacias (2), sycamores (2), tamarisks (2), bushes (4), papyrus clumps (3), reeds (3), dry grass tufts (4), desert thorns (2).

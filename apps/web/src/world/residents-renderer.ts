@@ -252,6 +252,47 @@ function altarColor(pack: WorldPackManifest): number {
   return parseHexColor(pack.palette.selectStroke, 0xffd166);
 }
 
+/* The altar from its picture, at its depth; its flat placeholder only in a pack with no art index (#2034). */
+function drawAltar(
+  g: Graphics,
+  art: ResidentArtContext | null,
+  artIndex: ArtIndex | null,
+  sim: ResidentSimulation,
+  pack: WorldPackManifest,
+  depth: number,
+  tileW: number,
+  tileH: number,
+): void {
+  if (art) art.pool.depth = depth;
+  if (art && artIndex) {
+    drawAltarArtPixi(art, artIndex, sim, tileW, tileH);
+    return;
+  }
+  fillDiamondPixi(art ? art.pool.graphics() : g, altarPlaceholder(sim, tileW, tileH), altarColor(pack), PLACEHOLDER_ALPHA);
+}
+
+/* A resident through the pool at the depth of its feet among buildings and plants: its sheet, or, in a pack with no art
+   index, its flat placeholder. A pack with art draws no stand-in: a resident with no sheet is left out (#2034). */
+function drawResidentThroughPool(
+  art: ResidentArtContext,
+  artIndex: ArtIndex | null,
+  r: ResidentEntity,
+  city: CityState | null,
+  pack: WorldPackManifest,
+  timeSec: number,
+  tileW: number,
+  tileH: number,
+  selected: boolean,
+): void {
+  art.pool.depth = feetDepth(city, r, tileH);
+  if (!artIndex) {
+    drawResidentPlaceholderPixi(art.pool.graphics(), r, pack, tileW, tileH, selected);
+    return;
+  }
+  const resolved = resolveResidentArt(pack, artIndex, r, timeSec);
+  if (resolved) drawResidentArtPixi(art, resolved, r, pack, tileW, tileH, selected);
+}
+
 export function renderResidentsToPixi(
   g: Graphics,
   sim: ResidentSimulation,
@@ -297,10 +338,7 @@ export function renderResidentsToPixi(
     if (city.buildings.length > 0) {
       const altarPos = tileCenterToWorld(sim.altarTile.col, sim.altarTile.row, tileW, tileH);
       if (inRect(altarPos.x, altarPos.y, visibleRect, 140)) {
-        if (art) art.pool.depth = altarPos.y;
-        if (!(art && artIndex && drawAltarArtPixi(art, artIndex, sim, tileW, tileH))) {
-          fillDiamondPixi(art ? art.pool.graphics() : g, altarPlaceholder(sim, tileW, tileH), altarColor(pack), PLACEHOLDER_ALPHA);
-        }
+        drawAltar(g, art ?? null, artIndex, sim, pack, altarPos.y, tileW, tileH);
       }
     }
   }
@@ -321,12 +359,7 @@ export function renderResidentsToPixi(
     outDrawnIds?.add(r.id);
     const selected = r.id === selectedResidentId;
     if (art) {
-      /* Through the pool, art or placeholder, at the depth of the feet among buildings and plants. */
-      art.pool.depth = feetDepth(city, r, tileH);
-      const resolved = artIndex ? resolveResidentArt(pack, artIndex, r, sim.timeSec) : null;
-      if (!resolved || !drawResidentArtPixi(art, resolved, r, pack, tileW, tileH, selected)) {
-        drawResidentPlaceholderPixi(art.pool.graphics(), r, pack, tileW, tileH, selected);
-      }
+      drawResidentThroughPool(art, artIndex, r, city, pack, sim.timeSec, tileW, tileH, selected);
       continue;
     }
     drawResidentPlaceholderPixi(g, r, pack, tileW, tileH, selected);
