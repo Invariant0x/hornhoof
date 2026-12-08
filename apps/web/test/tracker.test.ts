@@ -57,7 +57,7 @@ describe('the list', () => {
   });
 
   it('counts the subtasks of a task over all the work under it, whatever the list shows', () => {
-    /* Sam's own open tasks leave out the subtask done and Leo's; a status filter leaves out what does not match. */
+    /* Sam's own tasks leave out Leo's subtask; a status filter leaves out what does not match. */
     const own = listGroups(mine(TASKS, GOALS, 'p2').tasks, undefined, TASKS).find(g => g.status === 'working')!.trees.find(tree => tree.task.id === 't312');
     expect([own!.task.id, own!.done, own!.total]).toEqual(['t312', 1, 2]);
     const working = listGroups(filterTasks(TASKS, { status: 'working' }, GOALS), undefined, TASKS)[0]!.trees.find(tree => tree.task.id === 't312');
@@ -107,7 +107,9 @@ describe('the filters', () => {
     expect(ids(filterTasks(TASKS, { department: 'none' }, GOALS))).toEqual([]);
   });
 
-  it('lists for a person only what they asked for and what waits for their decision, never everything they would decide', () => {
+  /* Ivan's word of 08.12 (#2481): a person's own tasks are all they answer for, with what they asked for and what waits for
+     their decision on top, each once. */
+  it('lists for a person everything they answer for, asked for or decide, each once', () => {
     const DECIDED = task({ id: 'd1', number: 600, title: 'Work an agent started', askedBy: null, responsible: SAM });
     const OF_LEO = task({ id: 'd2', number: 601, title: "Leo's request", askedBy: LEO, responsible: SAM });
     const since = '2026-11-16T09:00:00.000Z';
@@ -116,16 +118,34 @@ describe('the filters', () => {
       time: { inStatusSince: since, workSeconds: 0, waitsOn: [{ kind: 'person', who: { kind: 'person', ...SAM }, reason: null, since }] },
     });
     const own = mine([DECIDED, OF_LEO, WAITING, T312], [], 'p2').tasks;
-    expect(ids(own)).toEqual(['d3', 't312']);
+    expect(ids(own)).toEqual(['d1', 'd2', 'd3', 't312']);
     expect(ids(mine([DECIDED, OF_LEO, WAITING, T312], [], 'p3').tasks)).toEqual(['d2', 'd3']);
   });
 
-  it("finds a person's tasks and goals, only those still open", () => {
+  it("finds a person's tasks, done ones too, and their goals still open", () => {
     const max = mine(TASKS, GOALS, 'p2');
-    expect(ids(max.tasks)).toEqual(['t312', 't319', 't500']);
+    expect(ids(max.tasks)).toEqual(['t312', 's1t', 't319', 't500', 't501', 't502']);
     expect(ids(max.goals)).toEqual(['g2']);
     expect(ids(mine(TASKS, GOALS, 'p3').goals)).toEqual(['g1']);
     expect(ids(mine(TASKS, GOALS, 'p3').tasks)).toEqual(['s2t']);
+  });
+
+  it("counts a person's own tasks by status as the list of what they answer for counts them", () => {
+    const since = '2026-11-16T09:00:00.000Z';
+    const asks = { inStatusSince: since, workSeconds: 0, waitsOn: [{ kind: 'person' as const, who: { kind: 'person' as const, ...SAM }, reason: null, since }] };
+    /* Work an agent started that Sam answers for, a question to him on it, and his own request still waiting for an agent. */
+    const all = [
+      ...TASKS,
+      task({ id: 'a1', number: 700, title: 'Started by an agent', askedBy: null }),
+      task({ id: 'a2', number: 701, title: 'Asks Sam', status: 'waiting', askedBy: null, time: asks }),
+      task({ id: 'a3', number: 702, title: 'Asked by Sam', status: 'open', assignee: null }),
+    ];
+    const counts = (tasks: TaskLine[]) => Object.fromEntries(boardColumns(filterTasks(tasks, {}, GOALS), null, { all }).map(c => [c.id, c.cards.length]));
+    const own = counts(mine(all, GOALS, 'p2').tasks);
+    expect(own).toEqual(counts(filterTasks(all, { responsible: 'p2' }, GOALS)));
+    expect(own).toMatchObject({ working: 2, waits: 1, notStarted: 2, review: 1, done: 1 });
+    /* The side counts them as it counts his row among those who answer: all but the cancelled. */
+    expect(filterTasks(mine(all, GOALS, 'p2').tasks, {}, GOALS)).toHaveLength(all.filter(t => t.responsible?.id === 'p2' && t.status !== 'cancelled').length);
   });
 
   it('finds the tasks whose employees work on them right now', () => {
