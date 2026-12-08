@@ -141,7 +141,7 @@ export class DiskLedger {
      another runs. Either way the turn is written as taken, so a node that stops in its walk goes to the back. */
   claimPass(node: string, { everyMs, force }: { everyMs: number; force: boolean }): Promise<PassClaim> {
     return this.locked(state => {
-      const now = this.now().getTime(), passes = cameNow(state.passes, node, now, everyMs), lease = liveLease(state.pass, now);
+      const now = this.now().getTime(), passes = cameNow(state.passes, node, now, everyMs), lease = liveLease(state.pass, now, everyMs);
       const waits = force ? othersWalk(lease, node) && 'busy' : notMyTurn(lease, passes, node, now, everyMs) && 'read';
       if (waits) return { next: { ...state, passes }, result: waits };
       const at = new Date(now).toISOString();
@@ -154,7 +154,7 @@ export class DiskLedger {
   claimMeasure(node: string, everyMs: number): Promise<'walk' | 'busy'> {
     return this.locked(state => {
       const now = this.now().getTime(), passes = cameNow(state.passes, node, now, everyMs);
-      if (othersWalk(liveLease(state.pass, now), node)) return { next: { ...state, passes }, result: 'busy' as const };
+      if (othersWalk(liveLease(state.pass, now, everyMs), node)) return { next: { ...state, passes }, result: 'busy' as const };
       return { next: { ...state, passes, pass: leaseOf(node, now, everyMs) }, result: 'walk' as const };
     });
   }
@@ -315,8 +315,13 @@ function heldAfter(entries: LedgerEntry[], node: string, measuredFrom: Date | un
   });
 }
 
-/* The lease of a walk that has not run out. */
-const liveLease = (lease: Lease, now: number): Lease => (lease && Date.parse(lease.until) > now ? lease : null);
+/* The lease of a walk that has not run out. A walk's lease ends within an interval by the clock every node on the machine
+   reads, so one that ends further off was written by a clock that went back, or by hand, and holds no node: none waits on
+   it without end. */
+const liveLease = (lease: Lease, now: number, everyMs: number): Lease => {
+  const left = lease ? Date.parse(lease.until) - now : 0;
+  return lease && left > 0 && left <= everyMs ? lease : null;
+};
 
 /* A lease of an interval, ending a little before the next tick of its holder. */
 const leaseOf = (node: string, now: number, everyMs: number) => ({ node, until: new Date(now + everyMs - passSlack(everyMs)).toISOString(), done: false });

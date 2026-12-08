@@ -331,7 +331,8 @@ describe("the node's disk care with its cleaning", () => {
     diskFree = 5 * 1e9;
     const planned = await care.planCleanup();
     await care.cleanNow(planned.at, ['cache', 'tests', 'mirrors']);
-    expect(care.report()?.low).not.toBeNull();
+    /* The look after the cleaning goes on after its answer. */
+    await eventually(() => care.report()?.low != null);
     care.stop();
     expect(held).toEqual([]);
   });

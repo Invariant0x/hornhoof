@@ -647,11 +647,13 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     },
     /* A plan of what may go from the node's own folders now, for the owner to look at first (#2393). */
     planCleanup: (): Promise<CleanupPlan> => cleaning.plan(),
-    /* Carries out the plan the owner looked at, made at planAt, in the areas the owner may clean, and looks at the disk
-       again; a plan that is not the last one made is stale, and nothing goes. */
+    /* Carries out the plan the owner looked at, made at planAt, in the areas the owner may clean, and answers with what
+       went at once; the look at the disk after goes on by itself, as it waits for a walk of another node on the machine,
+       which may last longer than the owner waits for the answer. A plan that is not the last one made is stale, and
+       nothing goes. */
     async cleanNow(planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> {
       const result = await cleaning.clean(planAt, areas);
-      if (result !== 'stale_plan' && result.released.length && !life.signal.aborted) await pass();
+      if (result !== 'stale_plan' && result.released.length && !life.signal.aborted) void pass();
       return result;
     },
     /* The company's open tasks as a turn names them. */
