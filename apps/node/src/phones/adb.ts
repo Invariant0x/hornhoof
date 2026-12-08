@@ -20,8 +20,8 @@ const ADB_TIMEOUT_MS = 15_000;
 /* Remote shell arguments are quoted even though adb itself starts with shell:false. */
 export const shellWord = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
-/* No stdout, stderr, script or adb error object is logged or returned on failure. */
-export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv): AdbRun => call => new Promise((resolve, reject) => {
+/* No stdout, stderr, script or adb error object is logged or returned on failure. heard is given what adb says on stderr. */
+export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv, heard?: (text: string) => void): AdbRun => call => new Promise((resolve, reject) => {
   if (call.signal.aborted) return reject(new Error('phone_cancelled'));
   const child = spawn(executable, call.args, { stdio: ['pipe', 'pipe', 'pipe'], shell: false, signal: call.signal, killSignal: 'SIGKILL', ...(environment ? { env: environment } : {}) });
   const chunks: Buffer[] = [];
@@ -34,7 +34,7 @@ export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv): 
     if (bytes > ADB_MAX_BYTES) fail();
     else chunks.push(chunk);
   });
-  child.stderr.on('data', () => {});
+  child.stderr.on('data', (chunk: Buffer) => { heard?.(chunk.toString('latin1')); });
   child.stdin.on('error', () => {});
   // Abort also emits error before close. The receipt must wait until the process has actually closed.
   child.on('error', () => { failed = true; });
@@ -112,6 +112,31 @@ function machineServer(host: string, usedMark: string, link: ServerLink) {
   };
 }
 
+/* What an adb client says as it starts a server of its own on its socket: it found none there, or one of another version,
+   which it stopped. */
+const OWN_SERVER_STARTED = /^\* daemon (not running|started successfully)/m;
+/* The first words adb says on stderr are enough to know whether it started a server. */
+const HEARD_MAX = 4_096;
+
+/* Calls on the machine's adb server. A client that finds no server on that socket, the machine's gone in the moment after it
+   answered, or one of another version, starts a server of its own there: the node's, which sees no phone and stays, answering
+   in the machine's place. A call that started one stops it at once and says the machine's server did not answer. */
+function machineCalls(executable: string, environment: NodeJS.ProcessEnv): AdbRun {
+  const stop = adbRunner(executable, environment);
+  return async call => {
+    let said = '';
+    const run = adbRunner(executable, environment, text => { if (said.length < HEARD_MAX) said += text; });
+    try {
+      const output = await run(call);
+      if (!OWN_SERVER_STARTED.test(said)) return output;
+    } catch (error) {
+      if (!OWN_SERVER_STARTED.test(said)) throw error;
+    }
+    await stop({ args: ['kill-server'], signal: new AbortController().signal }).catch(() => undefined);
+    throw new Error(ADB_SERVER_DOWN);
+  };
+}
+
 /* The adb server itself must not expose an unrestricted TCP port to the node's agent users. On the machine a phone is
    plugged into by cable, its administrator may put a socket to that machine's own adb server into keyDir as host.sock;
    while it answers, the node uses that server, the only one that sees the phone. Once the node has used it, it never takes
@@ -119,14 +144,14 @@ function machineServer(host: string, usedMark: string, link: ServerLink) {
    the node used it is kept beside its socket, as host.used, so it holds when the node starts again before a machine that
    rebooted put its socket back; removing both gives the node its own server again. A call with the machine's server away
    waits a moment, once, for it to come back, and says it did not answer. Each call looks for the socket afresh, so the
-   machine's server is used again as soon as it answers, and a client never starts a server of its own on a socket nobody
-   listens on. */
+   machine's server is used again as soon as it answers, and no call goes to a socket nobody listens on; a server a client
+   starts of its own there all the same, the machine's gone in the moment after it answered, is stopped at once. */
 export function privateAdb(executable: string, keyDir: string, link: ServerLink = SERVER_LINK): AdbRun {
   const env = privateAdbEnvironment(keyDir);
   prepareAdbDirectories(keyDir, env);
   const host = join(keyDir, 'host.sock');
   const machine = machineServer(host, join(keyDir, 'host.used'), link);
-  const own = adbRunner(executable, env), shared = adbRunner(executable, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
+  const own = adbRunner(executable, env), shared = machineCalls(executable, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
   return async call => {
     if (!machine.wanted()) return own(call);
     await machine.answers(call.signal);

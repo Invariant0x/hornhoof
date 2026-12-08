@@ -130,6 +130,36 @@ describe('the phone adb boundary', () => {
       await expect(ask(run)).rejects.toThrow('phone_adb_failed');
     });
 
+    /* What adb says on stderr as it starts a server of its own on its socket: there was none, or one of another version, which it
+       stopped. A call that started one also fails when the phone it names is not on that server. */
+    const OWN_START = '* daemon not running; starting now at $ADB_SERVER_SOCKET\n* daemon started successfully';
+    const OTHER_VERSION = 'adb server version (40) doesn\'t match this client (41); killing...\n* daemon started successfully';
+    it.for([
+      { found: 'none', started: OWN_START, exit: 0 },
+      { found: 'another version', started: OTHER_VERSION, exit: 0 },
+      { found: 'none, and not the phone', started: OWN_START, exit: 1 },
+    ])('stops a server adb started of its own on the machine\'s socket, the machine\'s gone in the moment after it answered, and says it did not answer ($found)', async ({ started, exit }) => {
+      const m = machine();
+      mkdirSync(m.keys, { recursive: true });
+      writeFileSync(m.host, '');
+      const calls = join(m.keys, '..', 'calls');
+      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s %s\\n' "$ADB_SERVER_SOCKET" "$*" >> '${calls}'\n[ "$1" = kill-server ] && exit 0\necho "${started}" >&2\nprintf 'List of devices attached\\n\\n'\nexit ${exit}\n`, { mode: 0o755 });
+      const run = privateAdb(m.adb, m.keys, { answers: async () => true, pause: async () => {} });
+      await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
+      expect(readFileSync(calls, 'utf8').split('\n').filter(Boolean)).toEqual([`localfilesystem:${m.host} devices`, `localfilesystem:${m.host} kill-server`]);
+    });
+
+    it('stops nothing for what adb says of a phone on the machine\'s server', async () => {
+      const m = machine();
+      mkdirSync(m.keys, { recursive: true });
+      writeFileSync(m.host, '');
+      const calls = join(m.keys, '..', 'calls');
+      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\necho 'error: device offline' >&2\nexit 1\n`, { mode: 0o755 });
+      const run = privateAdb(m.adb, m.keys, { answers: async () => true, pause: async () => {} });
+      await expect(ask(run)).rejects.toThrow('phone_adb_failed');
+      expect(readFileSync(calls, 'utf8')).toBe('devices\n');
+    });
+
     it('keeps the node\'s own server for a node that never had the machine\'s, and a socket that never answered counts as down at once', async () => {
       const m = machine();
       mkdirSync(m.keys, { recursive: true });
