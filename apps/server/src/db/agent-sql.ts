@@ -3,7 +3,7 @@ import pg from 'pg';
 import { APP_NAME, openPool, stripSettings } from './client.js';
 import { confirmCommits, keepErrors } from './confirm.js';
 import { writeGate } from './gate.js';
-import { REFUSED_FUNCTIONS } from './sql-check.js';
+import { checkFencedWrite, REFUSED_FUNCTIONS } from './sql-check.js';
 
 export { REFUSED_FUNCTIONS };
 
@@ -73,6 +73,8 @@ export const RECORD_CALL = "SELECT net.assert_lease('2 s', $1, $2, $3::jsonb)";
 /* One role per database, so two Hornhoofs on one Postgres do not share it. */
 const roleOf = (database: string, suffix: string) => `${database.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 63 - suffix.length)}${suffix}`;
 export const readerRole = (database: string) => roleOf(database, '_reader');
+/* The orchestrator's login where the app is fenced. */
+export const orchestratorRole = (database: string) => roleOf(database, '_orchestrator');
 /* The role builds before 0.32.0 gave the orchestrator, with fewer rights than Hornhoof's own. */
 export const formerAgentRole = (database: string) => roleOf(database, '_agent');
 
@@ -134,6 +136,81 @@ ${readVisible(READER_SECRET, name)}
   CREATE POLICY "${name}_agents" ON agents FOR SELECT TO "${name}" USING (kind <> 'assistant');`,
 );
 
+/* Where the app is fenced, the orchestrator signs in as a plain login of its own: no superuser, a member of no role and the
+   owner of nothing. An owner's right, even one inherited from Hornhoof's role, would let its text take a guard or a trigger
+   of the fence off, or put a body of its own in a function of the fence, which runs as Hornhoof's role, a superuser. So its
+   rights are given to it one by one: it reads every table, its rows in full past any policy, and adds, changes and removes
+   the rows of public and net, which the fence holds to the lease; it reads net_local and the migrations; and of the fence's
+   functions it calls only the lease's own check, which runs before its commit. It makes, changes, drops and empties
+   nothing: an emptied table writes no journal row, and the copies get no change of shape. Made again at each start from
+   none, so tables later updates added are covered, and nothing an earlier build left it stays: its memberships go, what it
+   owns goes to Hornhoof's role, and every right it held. */
+export const orchestratorGrantsFor = (name: string) => `DO $grants$
+DECLARE
+  m record;
+  s text;
+  f regprocedure;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${name}') THEN CREATE ROLE "${name}" NOLOGIN; END IF;
+  ALTER ROLE "${name}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS NOINHERIT;
+  ALTER ROLE "${name}" RESET ALL;
+  FOR m IN SELECT g.rolname AS granted, b.rolname AS grantor FROM pg_auth_members a
+    JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles b ON b.oid = a.grantor WHERE a.member = '${name}'::regrole LOOP
+    EXECUTE format('REVOKE %I FROM %I GRANTED BY %I', m.granted, '${name}', m.grantor);
+  END LOOP;
+  EXECUTE format('REASSIGN OWNED BY %I TO %I', '${name}', session_user);
+  EXECUTE format('DROP OWNED BY %I', '${name}');
+  FOR s IN SELECT nspname FROM pg_namespace WHERE nspname IN ('public', 'net', 'net_local', 'drizzle') LOOP
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', s, '${name}');
+    IF s IN ('public', 'net') THEN
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I', s, '${name}');
+      EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO %I', s, '${name}');
+    ELSE
+      EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO %I', s, '${name}');
+    END IF;
+  END LOOP;
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'net' AND p.proname = 'assert_lease' LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', f, '${name}');
+  END LOOP;
+END $grants$`;
+
+/* net.assert_lease decides from the rows of net_local alone, so one row of the lease written by hand would take any write
+   past the fence. Each table of net_local refuses a change from a session whose own login, session_user, which SET ROLE
+   does not move, is neither the table's owner nor a superuser, as the orchestrator's: a second wall behind the rights it
+   is given, which write none of net_local. The keeper and the app sign in as Hornhoof itself and write as before, and the
+   orchestrator still reads them. Emptying a table fires no trigger of INSERT, UPDATE or DELETE, so it has one of its own.
+   The function is made again at each start and given to Hornhoof's role; a trigger is made only where it is not there as
+   made, so a start takes no lock on the lease the keeper renews. tgtype 30 is BEFORE, each statement, INSERT, DELETE and UPDATE; 34 is BEFORE, each statement,
+   TRUNCATE. */
+export const NET_LOCAL_GUARD = `DO $guard$
+DECLARE
+  t regclass;
+  k record;
+BEGIN
+  IF to_regnamespace('net_local') IS NULL THEN RETURN; END IF;
+  CREATE OR REPLACE FUNCTION net_local.owner_writes_only() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+  BEGIN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
+        AND (r.rolsuper OR r.oid = (SELECT c.relowner FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID))) THEN
+      RAISE EXCEPTION 'Only Hornhoof itself changes %.%, so nothing was changed.', TG_TABLE_SCHEMA, TG_TABLE_NAME USING ERRCODE = '42501';
+    END IF;
+    RETURN NULL;
+  END
+  $fn$;
+  EXECUTE format('ALTER FUNCTION net_local.owner_writes_only() OWNER TO %I', session_user);
+  REVOKE ALL ON FUNCTION net_local.owner_writes_only() FROM PUBLIC;
+  FOR t IN SELECT c.oid::regclass FROM pg_class c WHERE c.relnamespace = 'net_local'::regnamespace AND c.relkind IN ('r', 'p') LOOP
+    FOR k IN SELECT * FROM (VALUES ('net_local_owner_writes', 30, 'INSERT OR UPDATE OR DELETE'), ('net_local_owner_truncate', 34, 'TRUNCATE')) AS v (name, type, events) LOOP
+      IF NOT EXISTS (SELECT FROM pg_trigger g WHERE g.tgrelid = t AND g.tgname = k.name AND g.tgtype = k.type AND g.tgenabled = 'O'
+          AND g.tgfoid = 'net_local.owner_writes_only()'::regprocedure AND g.tgqual IS NULL AND g.tgattr::text = '' AND g.tgnargs = 0) THEN
+        EXECUTE format('CREATE OR REPLACE TRIGGER %I BEFORE %s ON %s FOR EACH STATEMENT EXECUTE FUNCTION net_local.owner_writes_only()', k.name, k.events, t);
+        EXECUTE format('ALTER TABLE %s ENABLE TRIGGER %I', t, k.name);
+      END IF;
+    END LOOP;
+  END LOOP;
+END $guard$`;
+
 const answersOf = (result: pg.QueryResult | pg.QueryResult[]): SqlAnswer[] =>
   (Array.isArray(result) ? result : [result]).map(r => ({ rows: r.rows ?? [], changed: WRITES.has(r.command) ? (r.rowCount ?? 0) : 0 }));
 
@@ -152,15 +229,21 @@ async function beforeCommit(client: pg.ClientBase, answers: SqlAnswer[], call?: 
   await client.query(RECORD_CALL, [call.invocation, call.jobId, JSON.stringify(call.answer(answers))]);
 }
 
-/* The role signs in with a password made fresh at every start and kept only here, over its own small pool. */
-async function poolOfRole(admin: pg.Client, url: string, name: string, grants: string): Promise<pg.Pool> {
+/* The role gets its rights and signs in with a password made fresh at every start and kept only here: the address it signs
+   in at. limit: how many sessions it may hold, -1 for no limit. */
+async function loginOf(admin: pg.Client, url: string, name: string, grants: string, limit: number): Promise<string> {
   const password = randomBytes(24).toString('hex');
   await admin.query(grants);
-  await admin.query(`ALTER ROLE "${name}" WITH LOGIN CONNECTION LIMIT 4 PASSWORD '${password}'`);
+  await admin.query(`ALTER ROLE "${name}" WITH LOGIN CONNECTION LIMIT ${limit} PASSWORD '${password}'`);
   const own = new URL(stripSettings(url));
   own.username = name;
   own.password = password;
-  const pool = new pg.Pool({ connectionString: own.toString(), max: 2, idleTimeoutMillis: 60_000 });
+  return own.toString();
+}
+
+/* Operations' role, over its own small pool. */
+async function poolOfRole(admin: pg.Client, url: string, name: string, grants: string): Promise<pg.Pool> {
+  const pool = new pg.Pool({ connectionString: await loginOf(admin, url, name, grants, 4), max: 2, idleTimeoutMillis: 60_000 });
   pool.on('error', err => console.warn(`Lost an agent's database connection, will open another: ${err.message}`));
   pool.on('connect', client => {
     keepErrors(client);
@@ -188,27 +271,42 @@ async function inOwnTransaction(pool: pg.Pool, text: string, mode: SqlMode, call
   }
 }
 
-/* pools collects each one as it opens, so that the caller can end them when a later step fails. The orchestrator's goes as
-   Hornhoof's own, fenced as the app is. */
+const orchestratorDropped = (err: Error): void => console.warn(`Lost the orchestrator's database connection, will open another: ${err.message}`);
+
+/* The orchestrator's pool goes as the app's, with its name and settings, so the keeper ends its sessions with the app's when
+   the lease goes. Where the app is fenced it signs in as its own login, with no session limit, as Hornhoof's own has none,
+   once net_local is guarded from it; a single machine's signs in as Hornhoof itself. */
+async function orchestratorPool(admin: pg.Client, url: string, database: string, fenced: boolean): Promise<pg.Pool> {
+  if (!fenced) return openPool(url, orchestratorDropped, APP_NAME, { fenced });
+  const name = orchestratorRole(database);
+  await admin.query(NET_LOCAL_GUARD);
+  return openPool(await loginOf(admin, url, name, orchestratorGrantsFor(name), -1), orchestratorDropped, APP_NAME, { fenced });
+}
+
+/* pools collects each one as it opens, so that the caller can end them when a later step fails. */
 async function openRoles(admin: pg.Client, url: string, fenced: boolean, pools: pg.Pool[]): Promise<AgentSql> {
   await admin.connect();
   await admin.query(PUBLIC_REVOKES);
   const database = (await admin.query<{ db: string }>('SELECT current_database() AS db')).rows[0]!.db;
   await admin.query(dropFormerRole(formerAgentRole(database))).catch(err => console.warn(`The orchestrator's former database role stays: ${(err as Error).message}`));
-  const write = openPool(url, err => console.warn(`Lost the orchestrator's database connection, will open another: ${err.message}`), APP_NAME, { fenced });
+  const write = await orchestratorPool(admin, url, database, fenced);
   pools.push(write);
   const read = await poolOfRole(admin, url, readerRole(database), readerGrantsFor(readerRole(database)));
   pools.push(read);
   const byMode = { write, read };
   return {
-    run: (text, mode, call) => runOn(byMode[mode], text, mode, call),
+    run: async (text, mode, call) => {
+      if (fenced && mode === 'write') await checkFencedWrite(text);
+      return runOn(byMode[mode], text, mode, call);
+    },
     close: async () => {
       await Promise.all(pools.map(p => p.end()));
     },
   };
 }
 
-/* Null, with a warning, when the database does not let Hornhoof make the role of Operations. */
+/* Null, with a warning, when the database does not let Hornhoof make the role of Operations, or where the app is fenced the
+   orchestrator's. */
 export async function openAgentSql(url: string, fenced = false): Promise<AgentSql | null> {
   const admin = new pg.Client({ connectionString: url });
   keepErrors(admin);

@@ -30,10 +30,13 @@ vi.mock('node:fs', async original => {
     },
     closeSync: (fd: number) => { reportFiles.delete(fd); module.closeSync(fd); },
     fstatSync: (fd: number) => { const stat = module.fstatSync(fd); return reportFiles.has(fd) && stat.uid === process.getuid?.() ? Object.assign(stat, { uid: sharedState.jobUid }) : stat; },
-    readdirSync: (path: import('node:fs').PathLike) => {
+    /* The shared folders hold only what the builder left there; the node reads them a few names at a time (Security #2457). */
+    opendirSync: (path: import('node:fs').PathLike, options?: import('node:fs').OpenDirOptions) => {
       const folder = String(path);
-      if (['/tmp', '/var/tmp', '/dev/shm'].includes(folder)) return [...sharedState.builderFiles].filter(file => file.startsWith(folder + '/') && !file.slice(folder.length + 1).includes('/')).map(file => file.slice(folder.length + 1));
-      return module.readdirSync(path);
+      if (!['/tmp', '/var/tmp', '/dev/shm'].includes(folder)) return module.opendirSync(path, options);
+      const names = [...sharedState.builderFiles].filter(file => file.startsWith(folder + '/') && !file.slice(folder.length + 1).includes('/')).map(file => file.slice(folder.length + 1));
+      const as = (name: string) => (options?.encoding === 'latin1' ? Buffer.from(name).toString('latin1') : name);
+      return { readSync: () => { const name = names.shift(); return name === undefined ? null : { name: as(name) }; }, closeSync: () => {} } as unknown as import('node:fs').Dir;
     },
     lstatSync: (path: import('node:fs').PathLike) => { const stat = module.lstatSync(path); return sharedState.builderFiles.has(String(path)) ? Object.assign(stat, { uid: sharedState.builderUid }) : stat; },
   };
@@ -44,7 +47,8 @@ vi.mock('../src/isolation.js', async original => {
   return { ...module, userFor: () => ({ uid: sharedState.builderUid, gid: sharedState.builderUid }), ensurePasswd: () => {}, prepareFolder: (path: string) => module.prepareFolder(path, null) };
 });
 import { describeTestEnvironment, readTestEnvironment } from '../src/test-environment.js';
-import { runTests } from '../src/tests.js';
+import { HIDDEN } from '../src/redact.js';
+import { runTests, syncHarness } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 const roots: string[] = [];
 /* Times that never run out: the longest a timer waits, and a part's, whose output may still take a minute past it. */
@@ -192,9 +196,29 @@ it.each([false, true])('sweeps builder shared state after preparation failure=%s
   const shared = join('/tmp', `hh399-builder-${randomUUID()}`); sharedState.builderFiles.add(shared);
   try {
     const f = await fixture(manifest => { manifest.dependencies.install = [command(`require('fs').writeFileSync(${JSON.stringify(shared)}, 'undeclared builder state');${fail ? 'process.exit(9)' : "require('fs').mkdirSync('node_modules');require('fs').writeFileSync('node_modules/ready','dep')"}`)]; });
-    const result = await runTests(f.msg, { dir: f.dir, proc: join(f.root, 'proc'), user: { uid: sharedState.jobUid, gid: sharedState.jobUid }, hidden: [], prepareRepoBrowser: async () => {} });
+    /* What the builder left goes with the builder's rights (#2428); only taking them, which a test cannot, is doubled. */
+    const removedAs: { path: string; uid: number }[] = [];
+    const remove = async (path: string, as: { uid: number }) => { removedAs.push({ path, uid: as.uid }); await rm(path, { recursive: true, force: true }); return true; };
+    const result = await runTests(f.msg, { dir: f.dir, proc: join(f.root, 'proc'), user: { uid: sharedState.jobUid, gid: sharedState.jobUid }, hidden: [], prepareRepoBrowser: async () => {}, runs: { remove } });
     expect(result.ok).toBe(!fail);
     await expect(readFile(shared)).rejects.toThrow();
+    expect(removedAs).toContainEqual({ path: shared, uid: sharedState.builderUid });
+  } finally { sharedState.builderFiles.delete(shared); await rm(shared, { force: true }); }
+});
+
+/* The node's own log hides what the company keeps secret, as a run's output does (#2428): here a secret names the remnant. */
+it('logs shared-folder retention reasons when syncHarness cannot remove builder remnants', async () => {
+  const secret = randomUUID(), shared = join('/tmp', `hh2428-sync-${secret}`); sharedState.builderFiles.add(shared);
+  try {
+    const f = await fixture(manifest => { manifest.dependencies.install = [command(`require('fs').writeFileSync(${JSON.stringify(shared)}, 'sync remnant');require('fs').mkdirSync('node_modules');require('fs').writeFileSync('node_modules/ready','dep')`)]; });
+    const logged: string[] = [];
+    const synced = await syncHarness(
+      { type: 'tests.harness', requestId: 'req-2428', repo: f.msg.repo!, repositoryScope: f.msg.repositoryScope!, commitSha: f.msg.commitSha! },
+      { dir: f.dir, proc: join(f.root, 'proc'), user: { uid: sharedState.jobUid, gid: sharedState.jobUid }, hidden: [secret], prepareRepoBrowser: async () => {}, runs: { remove: async () => false }, log: line => logged.push(line) },
+    );
+    expect(synced.result.status).toBe('ready');
+    expect(logged.some(line => line.includes('What the run left in the shared folders could not all be removed:') && line.includes(join('/tmp', `hh2428-sync-${HIDDEN}`)))).toBe(true);
+    expect(logged.filter(line => line.includes(secret))).toEqual([]);
   } finally { sharedState.builderFiles.delete(shared); await rm(shared, { force: true }); }
 });
 

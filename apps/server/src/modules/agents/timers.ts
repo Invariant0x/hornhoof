@@ -8,6 +8,7 @@ import { agents, jobs, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { agentState } from '../conversation/state.js';
+import { deliverPendingMessages } from '../conversation/pending-messages.js';
 import { insertTurn, pump, pumpWaiting } from '../conversation/queue.js';
 import { liveSubscription } from '../conversation/placement.js';
 import { onAgent } from '../conversation/line.js';
@@ -153,6 +154,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
   await runBounded([
     () => timerTick(ctx, now, failed('timer round failed')).catch(failed('timer tick failed')),
     () => wakeLeftBehind(ctx).catch(failed('queueing left-behind turns failed')),
+    () => deliverPendingMessages(ctx, now).catch(failed('delivering unconfirmed employee messages failed')),
     () => retryCallBatches(ctx, { failOnDeliveryError: true }).catch(failed('recovering one-shot call batches failed')),
     () => sendWaitingCalls(ctx).catch(failed('sending one-shot calls that wait for their machine failed')),
     () => reconcile(ctx, now).catch(failed('recovering stalled task turns failed')),
@@ -198,6 +200,7 @@ async function entrySweeps(ctx: Ctx, failed: (what: string) => (err: unknown) =>
   await checkOperatorHealth(ctx).catch(failed('restoring program operator cases failed'));
   await Promise.all([
     wakeLeftBehind(ctx).catch(failed('queueing left-behind turns failed')),
+    deliverPendingMessages(ctx, new Date(ctx.clock())).catch(failed('delivering unconfirmed employee messages failed')),
     retryCallBatches(ctx, { failOnDeliveryError: true }).catch(failed('recovering one-shot call batches failed')),
     dropOldFiles(ctx, new Date()).catch(failed('removing the files of old turns failed')),
   ]);

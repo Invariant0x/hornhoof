@@ -14,6 +14,7 @@ const KEY = 'node-key-1234567890';
 const waiting = { ready: false, drain: { state: 'waiting', turnsLeft: 2, partsLeft: 1, since: '2026-11-04T18:30:00.000Z' }, pollAfterMs: 7 };
 const ready = { ready: true, drain: { state: 'restarting', since: '2026-11-04T18:46:00.000Z' }, pollAfterMs: 5 };
 
+/* status 0: the server is not there, and the connection drops with no answer. */
 type Answer = { status: number; body?: unknown };
 
 /* A server that gives these answers in turn, and keeps giving the last. */
@@ -22,6 +23,7 @@ async function server(answers: Answer[]) {
   const respond = (req: IncomingMessage, res: ServerResponse, body: string) => {
     requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body });
     const answer = answers[Math.min(requests.length - 1, answers.length - 1)]!;
+    if (answer.status === 0) return void req.socket.destroy();
     res.writeHead(answer.status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(answer.body ?? {}));
   };
@@ -129,20 +131,31 @@ describe('hornhoof-node wait-update', () => {
     expect(s.requests).toHaveLength(4);
   });
 
-  it('gives up with 1 on a server that stays away for 5 minutes, leaving the node as it is', async () => {
-    const s = await server([{ status: 503 }]);
+  /* 07.12: a server restarted for 3 to 6 minutes, this wait gave up at 5, and the node went on with no hold on the server's
+     side. Now the wait goes on however long the server is away; the node keeps its live turn, which the server still
+     counts once it answers, and only its word that the node is free lets the installer replace it (#2426). */
+  it('keeps waiting through 10 minutes of a server that does not answer, while the node has a live turn (#2426)', async () => {
+    const away = Array.from({ length: 25 }, () => ({ status: 503 }));
+    const s = await server([{ status: 200, body: waiting }, ...away, { status: 200, body: waiting }, { status: 200, body: ready }]);
     const t = terminal();
     const naps: number[] = [];
-    expect(await waitUpdate(nodeFolder(s.url), t.io, async ms => void naps.push(ms))).toBe(1);
-    expect(s.requests.length).toBeGreaterThan(5);
-    expect(naps.reduce((a, b) => a + b, 0)).toBe(300_000);
-    expect(t.said()).toContain('503');
+    expect(await waitUpdate(nodeFolder(s.url), t.io, async ms => void naps.push(ms))).toBe(0);
+    /* The server was away for over 10 minutes of the test's clock, and the node was free only once it said so. */
+    expect(naps.slice(1, 26).reduce((a, b) => a + b, 0)).toBeGreaterThan(10 * 60_000);
+    expect(s.requests).toHaveLength(28);
+    expect(t.said()).not.toContain('Could not ask');
+    expect(t.said().match(/does not answer now/g)).toHaveLength(1);
+    expect(t.said()).toContain('This node goes on with its work');
   });
 
-  it('gives up with 1 on a server it cannot reach', async () => {
+  it('waits for a server it cannot reach for a while, and asks again until it answers (#2426)', async () => {
+    const s = await server([...Array.from({ length: 12 }, () => ({ status: 0 })), { status: 200, body: ready }]);
     const t = terminal();
-    expect(await waitUpdate(nodeFolder('http://127.0.0.1:1'), t.io, async () => {})).toBe(1);
-    expect(t.said()).toContain('Could not ask');
+    const naps: number[] = [];
+    expect(await waitUpdate(nodeFolder(s.url), t.io, async ms => void naps.push(ms))).toBe(0);
+    expect(naps).toHaveLength(12);
+    expect(t.said()).not.toContain('Could not ask');
+    expect(t.said()).toContain('does not answer now');
   });
 
   it('is a command of the node, in the folder the node keeps its state in', async () => {

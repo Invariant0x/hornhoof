@@ -31,10 +31,10 @@ export * from './disk-pressure.js';
 export { HarnessClaim, HarnessDone, HarnessFailed, HarnessSynced, HarnessUnit } from './harness.js';
 export * from './phones.js';
 import { PhoneProbe, PhoneList, PhoneBaseline, PhoneOpen, PhoneAction, PhoneRenew, PhoneRevoke, PhoneReply, PhoneFrame } from './phones.js';
-import { CheckAcquire, CheckRelease, CheckQueueReply } from './check-queue.js';
+import { CheckAcquire, CheckRelease, CheckQueueReply, CheckSweep, CheckSwept } from './check-queue.js';
 import { API_PROTOCOLS, PROVIDER_IDS, type ProviderId } from './providers.js';
 import { SIGNIN_STEPS } from './signin.js';
-export { CHECK_LEASE_MS, checkCapacity, fitsCheck, freeCores, machineTurnCeiling, CheckSlotQueue, CheckQueueRequest, CheckQueueReply, type CheckOptions } from './check-queue.js';
+export { CHECK_LEASE_MS, checkCapacity, fitsCheck, freeCores, machineTurnCeiling, CheckSlotQueue, CheckQueueRequest, CheckQueueReply, CheckSweep, CheckSwept, type CheckOptions } from './check-queue.js';
 export { TEST_WORKER_BYTES, vitestMemoryWorkers } from './test-workers.js';
 
 export { NODE_LOG_BYTES, NODE_LOG_LINES, NodeExit, NodeLog, NodeStopReason } from './node-exit.js';
@@ -532,7 +532,7 @@ const WorkError = z.string().max(2000).nullable().optional();
 
 const NodeMessage = z.discriminatedUnion('type', [
   AuthorCheckDone,
-  CheckAcquire, CheckRelease, TestsDescribed, HarnessSynced, PhoneReply, PhoneFrame,
+  CheckAcquire, CheckRelease, CheckSwept, TestsDescribed, HarnessSynced, PhoneReply, PhoneFrame,
   /* terminals: the node runs agents in sessions people can watch and type into. */
   /* tests: the parts of test runs it runs, or ran and Hornhoof has not confirmed. */
   z.object({
@@ -652,6 +652,9 @@ const NodeMessage = z.discriminatedUnion('type', [
     failure: Failure.optional(),
     /* The turn ended before its program started; older nodes send none. */
     unstarted: z.literal(true).optional(),
+    /* The turn ended before its words went in, as its program did not have Hornhoof's tools in time: it may go out again
+       as it was; older nodes send none (#2426). */
+    notSent: z.literal(true).optional(),
     /* The tokens the turn used; null when its program told none, left out by older nodes. */
     tokens: TurnTokens.nullable().optional(),
     /* How the agent's program ended, when the node saw it end: its exit code, or the name of the signal that ended it. */
@@ -785,7 +788,7 @@ export const MAX_JOB_TIMEOUT_MS = 2 ** 31 - 1;
 
 const ServerMessage = z.discriminatedUnion('type', [
   AuthorCheckRun,
-  CheckQueueReply, PhoneProbe, PhoneList, PhoneBaseline, PhoneOpen, PhoneAction, PhoneRenew, PhoneRevoke,
+  CheckQueueReply, CheckSweep, PhoneProbe, PhoneList, PhoneBaseline, PhoneOpen, PhoneAction, PhoneRenew, PhoneRevoke,
   z.object({
     type: z.literal('job.run'),
     jobId: Id,

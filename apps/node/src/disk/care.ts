@@ -19,6 +19,7 @@ import { DiskLedger, type Admissions, type BudgetChange, type PassBook } from '.
 import { testLeftovers } from './leftovers.js';
 import { lowPriority } from './low-priority.js';
 import { recordings } from './recordings.js';
+import { removeOwned } from './runs.js';
 import { DISK_GB, diskResume, diskSettings } from './state.js';
 import { storeDir } from './store.js';
 
@@ -607,7 +608,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     disk,
     settings: diskSettings(env),
     cleaners: [
-      checkTemp(dir, checking, leftovers(tmp, owner.user, checking, proc)),
+      checkTemp(dir, checking, leftovers(tmp, owner.user, checking, proc), { proc, remove: removeOwned, log }),
       workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: storedTasks.get, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
       recordings(dir),
     ],
