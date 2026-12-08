@@ -100,11 +100,13 @@ describe('letters between employees of a division', () => {
     expect(text(next)).not.toContain('orchestrator');
   });
 
-  it('take a head to its project manager, who passes on what goes to the department next to it', async () => {
+  it('take a head to its project manager and to the head next to it, and send it to the manager for an employee next to it', async () => {
     const c = await divisionsCompany();
     const up = await send(c, c.cora, c.mira);
     expect(up.isError, text(up)).toBeFalsy();
-    const next = await send(c, c.cora, c.vic);
+    const head = await send(c, c.cora, c.vic);
+    expect(head.isError, text(head)).toBeFalsy();
+    const next = await send(c, c.cora, c.val);
     expect(next.isError).toBe(true);
     expect(text(next)).toContain('Mira');
     const down = await send(c, c.mira, c.vic);
@@ -123,9 +125,11 @@ describe('letters between employees of a division', () => {
     expect(text(await tell(c.sara, 'The price list is late.'))).toBe('Told the orchestrator.');
   });
 
-  it('send a head of a department in no division to the orchestrator for another department, as before', async () => {
+  it('take a head of a department in no division to the head of another department, and send it to the orchestrator for its employee, as before', async () => {
     const c = await divisionsCompany();
-    const across = await send(c, c.sara, c.cora);
+    const head = await send(c, c.sara, c.cora);
+    expect(head.isError, text(head)).toBeFalsy();
+    const across = await send(c, c.sara, c.wen);
     expect(across.isError).toBe(true);
     expect(text(across)).toContain('orchestrator');
   });
