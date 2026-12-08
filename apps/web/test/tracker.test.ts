@@ -143,7 +143,8 @@ describe('the filters', () => {
     const counts = (tasks: TaskLine[]) => Object.fromEntries(boardColumns(filterTasks(tasks, {}, GOALS), null, { all }).map(c => [c.id, c.cards.length]));
     const own = counts(mine(all, GOALS, 'p2').tasks);
     expect(own).toEqual(counts(filterTasks(all, { responsible: 'p2' }, GOALS)));
-    expect(own).toMatchObject({ working: 2, waits: 1, notStarted: 2, review: 1, done: 1 });
+    /* Task 319 waits for task 312 and so counts as at work, as the board counts it for everyone. */
+    expect(own).toMatchObject({ working: 3, waits: 1, notStarted: 2, review: 0, done: 1 });
     /* The side counts them as it counts his row among those who answer: all but the cancelled. */
     expect(filterTasks(mine(all, GOALS, 'p2').tasks, {}, GOALS)).toHaveLength(all.filter(t => t.responsible?.id === 'p2' && t.status !== 'cancelled').length);
   });
