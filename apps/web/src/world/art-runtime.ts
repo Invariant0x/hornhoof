@@ -93,12 +93,20 @@ export function artTextureBudget(device: Readonly<{ coarsePointer: boolean; shor
   return (small ? 160 : 384) * MB;
 }
 
-function deviceTextureBudget(): number {
-  if (typeof window === 'undefined') return artTextureBudget({ coarsePointer: false, shortSide: 1080 });
+/* What the budget reads of a browser window: deviceMemory is Chromium's own. */
+export type DeviceWindow = Readonly<{
+  matchMedia?: (query: string) => { matches: boolean };
+  screen: { width: number; height: number };
+  navigator: { deviceMemory?: number };
+}>;
+
+/* The budget of this browser window; without one (Node), a desktop's. */
+export function deviceTextureBudget(win: DeviceWindow | null = (globalThis.window as DeviceWindow | undefined) ?? null): number {
+  if (!win) return artTextureBudget({ coarsePointer: false, shortSide: 1080 });
   return artTextureBudget({
-    coarsePointer: window.matchMedia?.('(pointer: coarse)').matches ?? false,
-    shortSide: Math.min(window.screen?.width ?? 1080, window.screen?.height ?? 1080),
-    memoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    coarsePointer: win.matchMedia?.('(pointer: coarse)').matches === true,
+    shortSide: Math.min(win.screen.width, win.screen.height),
+    memoryGb: win.navigator.deviceMemory,
   });
 }
 
@@ -236,13 +244,21 @@ export class WorldArtLibrary {
   texture(path: string): Texture | null {
     const entry = this.index?.files[path];
     if (!entry) return null;
-    let at = artFileAt(path, entry, this.div ?? 1);
-    /* A level that fails gives way to the picture itself. */
-    if (this.textures.get(at.file) === 'failed' && at.file !== path) at = { file: path, div: 1 };
-    const known = this.textures.get(at.file);
-    const ready = held(known);
+    const at = this.fileToRead(path, entry);
+    const ready = held(this.textures.get(at.file));
     if (ready) return this.take(ready);
-    if (!known) this.loadTexture(at.file, at.div);
+    if (!this.textures.has(at.file)) this.loadTexture(at.file, at.div);
+    return this.standIn(path, entry);
+  }
+
+  /* The file of a picture at the level drawn now; a level that failed gives way to the picture itself. */
+  private fileToRead(path: string, entry: ArtIndexEntry): Readonly<{ file: string; div: ArtLevelDiv }> {
+    const at = artFileAt(path, entry, this.div ?? 1);
+    return this.textures.get(at.file) === 'failed' && at.file !== path ? { file: path, div: 1 } : at;
+  }
+
+  /* The picture from any level already decoded, finest first, or null. */
+  private standIn(path: string, entry: ArtIndexEntry): Texture | null {
     for (const other of artFilesOf(path, entry)) {
       const h = held(this.textures.get(other.file));
       if (h) return this.take(h);

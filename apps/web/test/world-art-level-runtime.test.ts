@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ART_CONTRACT_VERSION, type ArtIndex } from '../src/world/art';
 import { WorldArtFiles } from '../src/world/art-files';
-import { artTextureBudget, WorldArtLibrary, type GreyPicture } from '../src/world/art-runtime';
+import { artTextureBudget, deviceTextureBudget, WorldArtLibrary, type GreyPicture } from '../src/world/art-runtime';
 import { EGYPT_WORLD_PACK } from '../src/world-packs/egypt/pack';
 
 /* #2455: the engine draws each picture from the level its zoom needs (art-levels.ts): a level keeps the picture's own
@@ -173,6 +173,20 @@ describe('the engine draws a picture from the level its zoom needs (#2455)', () 
     const tex = await loaded(() => lib.maskedTexture(SHRINE, MASK));
     expect(urls.sort()).toEqual([`/art/${HALF}`, '/art/m.l2.webp']);
     expect([tex.source.pixelWidth, tex.width]).toEqual([W / 2, W]);
+  });
+
+  it('reads the device class from the browser window, and takes a desktop without one', () => {
+    const MB = 1024 * 1024;
+    const win = (coarse: boolean | null, w: number, h: number, memory?: number) => ({
+      ...(coarse === null ? {} : { matchMedia: () => ({ matches: coarse }) }),
+      screen: { width: w, height: h },
+      navigator: memory === undefined ? {} : { deviceMemory: memory },
+    });
+    expect(deviceTextureBudget(win(false, 1920, 1080))).toBe(384 * MB);
+    expect(deviceTextureBudget(win(true, 1920, 1080))).toBe(160 * MB);
+    expect(deviceTextureBudget(win(false, 360, 800))).toBe(160 * MB);
+    expect(deviceTextureBudget(win(null, 1920, 1080, 2))).toBe(160 * MB);
+    expect(deviceTextureBudget(null)).toBe(384 * MB);
   });
 
   it('gives a phone, a touch screen or a small memory less room for pictures than a desktop', () => {
