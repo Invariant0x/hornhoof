@@ -1629,6 +1629,10 @@ describe('a division on the map (#2477)', () => {
     await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
     expect(container.querySelector('.wires path.gate[data-person="p4"]')).toBeInTheDocument();
     expect([...container.querySelectorAll('button.dept.mine')].map(b => b.textContent)).toEqual([expect.stringContaining('Video')]);
+    /* Inside the frame, so a card that works or waits, whose frame its state colors, still shows it is theirs. */
+    expect(decl('button.dept.mine .edge-in', 'background')).toBe('var(--surface2)');
+    expect(decl('button.dept.mine .edge-in', 'box-shadow')).toBe('inset 3px 0 0 var(--cyan)');
+    expect(decl('button.dept.mine .edge-in:dir(rtl)', 'box-shadow')).toBe('inset -3px 0 0 var(--cyan)');
   });
 
   it('names a department and a person on their grips with a division on the map', async () => {
