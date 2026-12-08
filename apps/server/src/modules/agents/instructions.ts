@@ -3,11 +3,11 @@ import type { WorldPackSkillSpec } from '@hornhoof/protocol/world';
 import { eq, inArray } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Ctx } from '../../app.js';
-import { assistants, companies, departments, people, type agents } from '../../db/schema.js';
+import { assistants, companies, departments, divisions, people, type agents } from '../../db/schema.js';
 import { ORCHESTRATOR_INSTRUCTIONS } from '../conversation/prompt.js';
 import { type Book, companyBook, departmentBook, listNotes } from '../notebook/book.js';
 import { deptName } from '../departments/templates.js';
-import { CORE_SKILLS, HEAD_SKILLS, MEMBER_SKILLS, textHash, type Lang, type Role, type Skill, type Templates } from '../templates/load.js';
+import { CORE_SKILLS, HEAD_SKILLS, MANAGER_SKILLS, MEMBER_SKILLS, textHash, type Lang, type ManagerRole, type Role, type Skill, type Templates } from '../templates/load.js';
 import { worldSkillsForTheme } from '../world/packs/index.js';
 import { saying } from '../../locales/index.js';
 
@@ -18,12 +18,16 @@ export type Part = { kind: 'header' | 'base' | 'assignment' | 'skill' | 'noteboo
 export type Rendered = { parts: Part[]; raw: string; text: string; hash: string; skills: SkillFile[] };
 
 type AgentRow = typeof agents.$inferSelect;
-type Place = { company: string; department: string; product: string | null; theme?: string | null };
+/* A project manager works for a division and in none of its departments. */
+type Place = { company: string; department: string; division?: string | null; product: string | null; theme?: string | null };
+/* The role an employee was hired in: a department's, or a division's project manager's. */
+type HiredRole = Role | ManagerRole;
 
 /* Who the employee is and where it works: the one line of its instructions that is no skill. Everything else it knows,
    down to working in Hornhoof, comes in skills its card holds. Always English; it answers in the language people write in. */
 function header(agent: AgentRow, role: string, place: Place): string {
-  const where = `the ${role} of the ${place.department} department at ${place.company}${place.product ? `, working on ${place.product}` : ''}`;
+  const unit = agent.kind === 'manager' ? `${place.division ?? ''} division` : `${place.department} department`;
+  const where = `the ${role} of the ${unit} at ${place.company}${place.product ? `, working on ${place.product}` : ''}`;
   return `You are ${agent.name}, ${where}.`;
 }
 
@@ -59,20 +63,21 @@ const CANONICAL_SKILLS: ReadonlySet<string> = new Set(['hh-run-checks', 'hh-lead
 
 const movedSinceHire = (hired: Record<string, string>, id: string, hash: string): boolean => hired[id] !== undefined && hired[id] !== hash;
 
-function lockedSkillIds(role: Role | undefined, agent: AgentRow): readonly string[] {
-  const head = role ? role.kind === 'head' : agent.kind === 'head';
-  return head ? HEAD_SKILLS : MEMBER_SKILLS;
+function lockedSkillIds(role: HiredRole | undefined, agent: AgentRow): readonly string[] {
+  const kind = role?.kind ?? agent.kind;
+  if (kind === 'manager') return MANAGER_SKILLS;
+  return kind === 'head' ? HEAD_SKILLS : MEMBER_SKILLS;
 }
 
 /* What the role locks on reaches everyone in it with every turn, those hired before it was in the role too. */
-const roleLockedIds = (role: Role | undefined): string[] => (role ? role.skills.filter(s => s.locked).map(s => s.id) : []);
+const roleLockedIds = (role: HiredRole | undefined): string[] => (role ? role.skills.filter(s => s.locked).map(s => s.id) : []);
 
-function effectiveSkillIds(t: Templates, role: Role | undefined, agent: AgentRow): string[] {
+function effectiveSkillIds(t: Templates, role: HiredRole | undefined, agent: AgentRow): string[] {
   const required = [...CORE_SKILLS, ...lockedSkillIds(role, agent), ...roleLockedIds(role)].filter(id => t.skills.has(id));
   return [...new Set([...required, ...agent.skills])];
 }
 
-function basePart(role: Role | undefined, agent: AgentRow): Part | null {
+function basePart(role: HiredRole | undefined, agent: AgentRow): Part | null {
   if (!role) return null;
   return { kind: 'base', id: role.id, title: role.title, text: role.body, overridden: false, templateChanged: movedSinceHire(agent.templateHashes, role.id, role.hash) };
 }
@@ -112,7 +117,7 @@ function renderSkillEntry(t: Templates, agent: AgentRow, id: string): { part: Pa
   return inline(skill) ? { part, kept: part.text } : { part, file: skillFile(id, skill, body) };
 }
 
-function collectSkills(t: Templates, role: Role | undefined, agent: AgentRow): { parts: Part[]; kept: string[]; files: SkillFile[] } {
+function collectSkills(t: Templates, role: HiredRole | undefined, agent: AgentRow): { parts: Part[]; kept: string[]; files: SkillFile[] } {
   const parts: Part[] = [];
   const kept: string[] = [];
   const files: SkillFile[] = [];
@@ -148,7 +153,7 @@ function collectWorldSkills(worldSkills: readonly WorldPackSkillSpec[]): { parts
 
 /* Identity and assignment stay separate; only a skill's own text can replace its template. */
 export function renderInstructions(t: Templates, agent: AgentRow, place: Place, worldSkills: readonly WorldPackSkillSpec[] = []): Rendered {
-  const role = agent.roleKey ? t.roles.get(agent.roleKey) : undefined;
+  const role = agent.roleKey ? (t.roles.get(agent.roleKey) ?? t.managers.get(agent.roleKey)) : undefined;
   const said = header(agent, role?.title.en ?? 'employee', place);
   const parts: Part[] = [{ kind: 'header', id: null, title: null, text: said, overridden: false, templateChanged: false }];
   const base = basePart(role, agent);
@@ -174,7 +179,8 @@ export async function placeOf(db: Ctx['db'], agent: AgentRow): Promise<Place> {
     const d = depts.find(x => x.id === id);
     return d ? deptName(d) : null;
   };
-  return { company: company?.name ?? '', department: nameOf(agent.departmentId) ?? '', product: nameOf(agent.productId), theme: company?.theme ?? null };
+  const [division] = agent.divisionId ? await db.select({ name: divisions.name }).from(divisions).where(eq(divisions.id, agent.divisionId)) : [];
+  return { company: company?.name ?? '', department: nameOf(agent.departmentId) ?? '', division: division?.name ?? null, product: nameOf(agent.productId), theme: company?.theme ?? null };
 }
 
 /* The orchestrator's skills, always on after his standing role: working in Hornhoof as everyone does, leading as every
