@@ -88,6 +88,8 @@ it("authenticates Operations' role with SCRAM, keeps its reads, and runs the orc
     'DELETE FROM test_runs',
     'DELETE FROM net.pulse WHERE false',
     'CREATE TABLE orchestrator_scratch (id int); DROP TABLE orchestrator_scratch',
+    /* Unfenced, the text's own transaction statements go to Postgres as before, which only warns of a BEGIN inside one. */
+    'BEGIN; UPDATE companies SET name = name',
   ]) await expect(sql.run(statement, 'write'), statement).resolves.toBeDefined();
   expect((await sql.run('SELECT name FROM companies', 'read'))[0]!.rows).toEqual([{ name: 'Role fixture' }]);
   expect((await sql.run('SELECT name FROM people', 'write'))[0]!.rows).toEqual([{ name: 'Role fixture owner' }]);
@@ -235,6 +237,8 @@ it('signs the orchestrator in under a login of its own where the app is fenced, 
     `CREATE OR REPLACE FUNCTION net_local.owner_writes_only() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NULL; END $f$; ${ownLease}`,
     'CREATE OR REPLACE FUNCTION net.assert_lease(margin interval, invocation uuid) RETURNS void LANGUAGE plpgsql AS $f$ BEGIN END $f$',
     'ALTER TABLE net.journal DISABLE TRIGGER net_fence',
+    /* Nor the journal of a table it writes, which takes the change to the fence. */
+    'ALTER TABLE companies DISABLE TRIGGER USER',
   ]) await expect(sql.run(`${unguard}; UPDATE companies SET name = 'Unleased write'`, 'write'), unguard).rejects.toMatchObject({ code: '42501' });
   /* Nor does it become a superuser through a function that runs as its owner, Hornhoof's role: it replaces none, makes
      none, and calls none of the fence's but the lease's own check. */
