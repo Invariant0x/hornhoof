@@ -1,6 +1,6 @@
 /* Puts one building delivered by the art pipeline into a pack's art folder, laid out by the art contract (2):
      npx tsx apps/web/scripts/world-art-import.ts <delivery folder> --to <art folder> --pack <id> --kind <kind> --steps <a,b,c>
-   then build the index with world-art-index.ts. The delivery holds the building on its first step's plot canvas (the
+   then build the levels and the index with world-art-levels.ts. The delivery holds the building on its first step's plot canvas (the
    plot's bottom corner at the bottom centre of the canvas, in master pixels):
      cut/stage_01.png .. stage_10.png      the construction line, scaffolding drawn in where there is any
      cut/demol_01.png, demol_02.png        half torn down, then rubble

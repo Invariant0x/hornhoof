@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main, takeSlice } from '../scripts/world-art-slice';
 import { ART_INDEX_FILE } from '../src/world/art';
@@ -67,13 +68,13 @@ const BASE: readonly Row[] = [
 ];
 
 describe('A slice of the art pipeline goes into the art folder in one command (#2034)', () => {
-  it('places the sheets, plants and ground at the engine’s paths, checks the result and writes the index', () => {
+  it('places the sheets, plants and ground at the engine’s paths, checks the result and writes the index', async () => {
     const from = slice(BASE);
     const to = temp('art-');
     put(to, 'buildings/house/hut/v01/complete.png', pngHeader(720, 960));
     const before = readFileSync(join(to, 'buildings/house/hut/v01/complete.png'));
     const lines: string[] = [];
-    const result = takeSlice({ slice: from, to, pack: EGYPT_WORLD_PACK, holds: [], print: l => lines.push(l) });
+    const result = await takeSlice({ slice: from, to, pack: EGYPT_WORLD_PACK, holds: [], print: l => lines.push(l) });
 
     expect(result.placed.sort()).toEqual(
       [
@@ -100,13 +101,13 @@ describe('A slice of the art pipeline goes into the art folder in one command (#
     expect(lines).toContain('placed 7 files from the slice, held 1, left 2 rows outside the areas a slice brings');
   });
 
-  it('places nothing when one file does not match its sha256 or is missing, and names each', () => {
+  it('places nothing when one file does not match its sha256 or is missing, and names each', async () => {
     const rows = [...BASE, { path: 'plants/bush_02.png', verdict: 'TAKE', data: pngHeader(300, 260), listedSha: 'f'.repeat(64) }];
     const from = slice(rows);
     rmSync(join(from, 'ground/textures/plain.png'));
     const to = temp('art-');
     const lines: string[] = [];
-    const result = takeSlice({ slice: from, to, pack: EGYPT_WORLD_PACK, holds: [], print: l => lines.push(l) });
+    const result = await takeSlice({ slice: from, to, pack: EGYPT_WORLD_PACK, holds: [], print: l => lines.push(l) });
     expect(result.ok).toBe(false);
     expect(result.placed).toEqual([]);
     expect(result.mismatched.sort()).toEqual(['ground/textures/plain.png', 'plants/bush_02.png']);
@@ -116,14 +117,14 @@ describe('A slice of the art pipeline goes into the art folder in one command (#
     expect(existsSync(join(to, ART_INDEX_FILE))).toBe(false);
   });
 
-  it('leaves out what a --hold names, takes only rows whose verdict is TAKE, and refuses a path out of the slice', () => {
+  it('leaves out what a --hold names, takes only rows whose verdict is TAKE, and refuses a path out of the slice', async () => {
     const from = slice([
       ...BASE,
       { path: 'plants/bush_03.png', verdict: 'REJECT (arm through the shield)', data: pngHeader(300, 260) },
       { path: 'plants/../../outside.png', verdict: 'TAKE', data: pngHeader(10, 10) },
     ]);
     const to = temp('art-');
-    const result = takeSlice({ slice: from, to, pack: EGYPT_WORLD_PACK, holds: ['roads/'], print: () => undefined });
+    const result = await takeSlice({ slice: from, to, pack: EGYPT_WORLD_PACK, holds: ['roads/'], print: () => undefined });
     expect(result.held).toContain('roads/brick.png: held by --hold roads/');
     expect(existsSync(join(to, 'roads'))).toBe(false);
     expect(existsSync(join(to, 'veg/bush_03.png'))).toBe(false);
@@ -132,18 +133,37 @@ describe('A slice of the art pipeline goes into the art folder in one command (#
     expect(result.placed).toEqual([]);
   });
 
-  it('runs from the command line and tells how to call it', () => {
+  it('builds the levels of the folder’s pictures, the buildings already there too, and lists them in the index (#2455)', async () => {
+    const sheet = await sharp({ create: { width: 768, height: 256, channels: 4, background: { r: 90, g: 60, b: 30, alpha: 1 } } }).png().toBuffer();
+    const from = slice([
+      { path: `${MASON}/idle.png`, verdict: 'TAKE', data: sheet },
+      { path: `${MASON}/idle.json`, verdict: 'TAKE', data: IDLE },
+    ]);
+    const to = temp('art-');
+    const hut = await sharp({ create: { width: 480, height: 680, channels: 4, background: { r: 200, g: 180, b: 120, alpha: 1 } } }).png().toBuffer();
+    put(to, 'buildings/house/hut/v01/complete.png', hut);
+    const corners = { top: [240, 439], right: [480, 559], bottom: [240, 679], left: [0, 559] };
+    put(to, 'buildings/house/hut/v01/complete.json', JSON.stringify({ groundAnchor: [240, 559], corners }));
+    const lines: string[] = [];
+    await takeSlice({ slice: from, to, pack: EGYPT_WORLD_PACK, holds: [], print: l => lines.push(l) });
+    const files = JSON.parse(readFileSync(join(to, ART_INDEX_FILE), 'utf8')).files as Record<string, { levels?: { div: number }[] }>;
+    expect(files[`people/egypt-mason/tier_1/idle.png`]?.levels?.map(l => l.div)).toEqual(expect.arrayContaining([2, 4]));
+    expect(files['buildings/house/hut/v01/complete.png']?.levels?.map(l => l.div)).toEqual(expect.arrayContaining([2, 4]));
+    expect(lines.some(l => /^levels of 2 pictures: made [3-6],/.test(l))).toBe(true);
+  });
+
+  it('runs from the command line and tells how to call it', async () => {
     const from = slice(BASE.slice(0, 2));
     const to = temp('art-');
     const lines: string[] = [];
-    expect(main([from, '--to', to, '--pack', 'egypt', '--hold', 'veg/'], l => lines.push(l))).toBe(0);
+    expect(await main([from, '--to', to, '--pack', 'egypt', '--hold', 'veg/'], l => lines.push(l))).toBe(0);
     expect(existsSync(join(to, 'people/egypt-mason/tier_1/idle.png'))).toBe(true);
-    expect(main([from, '--pack', 'egypt'], l => lines.push(l))).toBe(2);
+    expect(await main([from, '--pack', 'egypt'], l => lines.push(l))).toBe(2);
     expect(lines.at(-1)).toMatch(/^Usage: world-art-slice\.ts <slice folder> --to <art folder> --pack <id>/);
-    expect(main([from, '--to', to, '--pack', 'no-such-pack'], l => lines.push(l))).toBe(2);
-    expect(main(['--to', to, '--pack', 'egypt', from], l => lines.push(l))).toBe(2);
+    expect(await main([from, '--to', to, '--pack', 'no-such-pack'], l => lines.push(l))).toBe(2);
+    expect(await main(['--to', to, '--pack', 'egypt', from], l => lines.push(l))).toBe(2);
     /* A slice that is not the one its manifest lists ends with exit code 1, so nobody misses it. */
     const broken = slice([{ path: 'plants/bush_01.png', verdict: 'TAKE', data: pngHeader(300, 260), listedSha: '0'.repeat(64) }]);
-    expect(main([broken, '--to', to, '--pack', 'egypt'], l => lines.push(l))).toBe(1);
+    expect(await main([broken, '--to', to, '--pack', 'egypt'], l => lines.push(l))).toBe(1);
   });
 });

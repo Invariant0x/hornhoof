@@ -20,9 +20,10 @@ import { pathToFileURL } from 'node:url';
 import { acceptedArtIndex, ART_INDEX_FILE, declaredArtFiles, validateArtIndex, type ArtIndex, type ArtIndexEntry } from '../src/world/art';
 import type { WorldPackManifest } from '../src/world/manifest';
 import { resolveWorldPack } from '../src/world-packs/registry';
-import { buildArtIndexFromFolder, contentHash, readPngSize } from '../world-art-index.config';
+import type { ArtLevel } from '../src/world/art-levels';
+import { buildArtIndexFromFolder, contentHash, readPngSize, readWebpSize } from '../world-art-index.config';
 
-export { buildArtIndexFromFolder, contentHash, normalizePassport, readPngSize, worldArtIndexPlugin, writeDistArtIndexes } from '../world-art-index.config';
+export { buildArtIndexFromFolder, contentHash, normalizePassport, readPngSize, readWebpSize, walkPngs, worldArtIndexPlugin, writeDistArtIndexes } from '../world-art-index.config';
 
 export type ArtCheckOptions = Readonly<{
   folder: string | null;
@@ -84,6 +85,18 @@ function readDistIndex(folder: string, label: string): ArtIndex | string {
   return typeof index?.files === 'object' && index.files ? (index as ArtIndex) : `${label}/${ART_INDEX_FILE} has no files list`;
 }
 
+/* A level the index lists must be in the build at its size, bytes and hash, as its picture is. */
+function distLevelProblem(folder: string, label: string, level: ArtLevel): string | null {
+  const full = join(folder, level.path);
+  const data = existsSync(full) ? readFileSync(full) : null;
+  const size = data ? readWebpSize(data) : null;
+  if (!data || !size) return `${label}/${level.path} is listed but not in the build`;
+  if (size.w !== level.w || size.h !== level.h || contentHash(data) !== level.hash || data.length !== level.bytes) {
+    return `${label}/${level.path} in the build is not the level the index lists: rebuild the dist`;
+  }
+  return null;
+}
+
 function distFileProblem(folder: string, label: string, path: string, entry: ArtIndexEntry): string | null {
   const full = join(folder, path);
   const data = existsSync(full) ? readFileSync(full) : null;
@@ -96,6 +109,10 @@ function distFileProblem(folder: string, label: string, path: string, entry: Art
   if (!entry.hash || entry.bytes === undefined) return `${label}/${path} has no content hash: the web build writes the index, rebuild the dist`;
   const hash = contentHash(data);
   if (entry.hash !== hash || entry.bytes !== data.length) return `${label}/${path} has hash ${entry.hash} in the index, its bytes ${hash}`;
+  for (const level of entry.levels ?? []) {
+    const problem = distLevelProblem(folder, label, level);
+    if (problem) return problem;
+  }
   return null;
 }
 

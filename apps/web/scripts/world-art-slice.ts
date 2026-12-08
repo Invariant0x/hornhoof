@@ -6,9 +6,9 @@
    own pack; frames are only the sources of the sheets. Every file taken is checked against its sha256 first: a file that
    differs or is missing, or a path that leaves the slice, and nothing is placed. A look the pack draws as another
    (people.standInLooks) keeps waiting for its own new sheets, and each --hold leaves out the art paths it starts with.
-   The files placed replace those of the slice before under the same names. Then the art check runs and art-index.json
-   is written, as world-art-index.ts --write does. Art never goes into the repository: the art folder lives outside it
-   (ARTIST_CONTRACT.md, section 1). */
+   The files placed replace those of the slice before under the same names. Then the levels of the folder's pictures are
+   built (world-art-levels.ts, #2455), the art check runs and art-index.json is written with them, as world-art-index.ts
+   --write does. Art never goes into the repository: the art folder lives outside it (ARTIST_CONTRACT.md, section 1). */
 
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import type { WorldPackManifest } from '../src/world/manifest';
 import { resolveWorldPack } from '../src/world-packs/registry';
 import { runArtCheck } from './world-art-index';
+import { buildArtLevels } from './world-art-levels';
 
 export const SLICE_MANIFEST = 'manifest.tsv';
 
@@ -110,7 +111,7 @@ const failed = (plan: SlicePlan, mismatched: string[]): SliceResult => ({
   indexWritten: false,
 });
 
-export function takeSlice(opts: SliceOptions): SliceResult {
+export async function takeSlice(opts: SliceOptions): Promise<SliceResult> {
   const plan = planSlice(readManifest(opts.slice), opts.pack, opts.holds);
   for (const path of plan.refused) opts.print(`REFUSED ${path}: the path leaves the slice`);
   const mismatches = plan.take.map(p => [p.from, mismatchOf(opts.slice, p)] as const).filter(([, m]) => m !== null);
@@ -125,6 +126,7 @@ export function takeSlice(opts: SliceOptions): SliceResult {
   }
   for (const h of plan.held) opts.print(`HELD ${h}`);
   opts.print(`placed ${plan.take.length} files from the slice, held ${plan.held.length}, left ${plan.outside} rows outside the areas a slice brings`);
+  await buildArtLevels(opts.to, opts.pack, opts.print);
   const check = runArtCheck({ folder: opts.to, pack: opts.pack.id, write: true, list: false, print: opts.print });
   return { ok: check.ok, placed: plan.take.map(p => p.to), held: plan.held, mismatched: [], refused: [], indexWritten: check.written };
 }
@@ -148,15 +150,17 @@ function sliceArgs(argv: readonly string[]): Readonly<{ slice: string; to: strin
   return slice && to && pack?.art ? { slice, to, pack } : null;
 }
 
-export function main(argv: readonly string[], print: (line: string) => void = l => console.log(l)): number {
+export async function main(argv: readonly string[], print: (line: string) => void = l => console.log(l)): Promise<number> {
   const args = sliceArgs(argv);
   if (!args) {
     print(USAGE);
     return 2;
   }
-  return takeSlice({ ...args, holds: holdsOf(argv), print }).ok ? 0 : 1;
+  return (await takeSlice({ ...args, holds: holdsOf(argv), print })).ok ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = main(process.argv.slice(2));
+  void main(process.argv.slice(2)).then(code => {
+    process.exitCode = code;
+  });
 }

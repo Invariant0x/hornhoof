@@ -23,6 +23,7 @@ import { tintMaskPath } from './tint-mask';
 import type { ResidentEntity, ResidentPose } from './residents';
 
 import { ART_CONTRACT_VERSION, ART_INDEX_FILE } from './art-contract';
+import type { ArtLevel } from './art-levels';
 
 export { ART_CONTRACT_VERSION, ART_INDEX_FILE };
 /* Two pixels of slack on master 4x geometry: one pixel of anti-aliasing on each side. */
@@ -164,7 +165,8 @@ export type ArtPassport = BuildingPicturePassport | AnchorPassport | SheetPasspo
 
 /* `bytes` and `hash` (16 hex of the SHA-256 of the file) let the browser keep one copy of each version of a file and
    download only the files whose hash changed (art-files.ts, #1947); an index written before them has neither. */
-export type ArtIndexEntry = Readonly<{ w: number; h: number; bytes?: number; hash?: string; passport?: ArtPassport }>;
+/* levels: the smaller copies of the picture the intake build made (art-levels.ts, #2455). */
+export type ArtIndexEntry = Readonly<{ w: number; h: number; bytes?: number; hash?: string; passport?: ArtPassport; levels?: readonly ArtLevel[] }>;
 
 export type ArtIndex = Readonly<{
   contract: number;
@@ -728,6 +730,13 @@ export function drawnArtPaths(pack: WorldPackManifest, index: ArtIndex): Readonl
       out.add(clothMaskPath(lp));
     }
   }
+  for (const f of terrainArtPaths(pack, { drawnOnly: true })) out.add(f);
+  return out;
+}
+
+/* The ground, liquid, street and plant files the pack's manifest names (terrain-art.ts reads them as pixels, at full
+   size); with drawnOnly, without the ditch water of a pack that tills no plots. */
+export function terrainArtPaths(pack: WorldPackManifest, opts: Readonly<{ drawnOnly?: boolean }> = {}): ReadonlySet<string> {
   const t = pack.terrainArt;
   const named = [
     ...Object.values(t?.ground ?? {}),
@@ -737,12 +746,11 @@ export function drawnArtPaths(pack: WorldPackManifest, index: ArtIndex): Readonl
     t?.shoreEdge,
     t?.liquid?.bed,
     t?.liquid?.ripples,
-    packTillsPlots(pack) ? t?.liquid?.surface : undefined,
+    !opts.drawnOnly || packTillsPlots(pack) ? t?.liquid?.surface : undefined,
     t?.pathStrip,
     ...(pack.plants ?? []).flatMap(k => (k.art ?? []).flatMap(a => [a.image, a.windMask])),
   ];
-  for (const f of named) if (f) out.add(f);
-  return out;
+  return new Set(named.filter((f): f is string => Boolean(f)));
 }
 
 export function validateArtIndex(pack: WorldPackManifest, index: ArtIndex): ArtIndexReport {

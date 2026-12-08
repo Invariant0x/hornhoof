@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { ART_CONTRACT_VERSION, ART_INDEX_FILE } from './src/world/art-contract.js';
+import { ART_LEVEL_DIVS, artLevelPath, type ArtLevel } from './src/world/art-levels.js';
 import type { ArtIndex, ArtIndexEntry, ArtPassport, HeldArtFile } from './src/world/art.js';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -18,6 +19,19 @@ export function readPngSize(data: Buffer): { w: number; h: number } | null {
     return null;
   }
   return { w: data.readUInt32BE(16), h: data.readUInt32BE(20) };
+}
+
+/* The size of a WebP file from its header (RIFF, then a VP8L, VP8X or VP8 chunk), or null for any other file. */
+export function readWebpSize(data: Buffer): { w: number; h: number } | null {
+  if (data.length < 30 || data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WEBP') return null;
+  const chunk = data.toString('ascii', 12, 16);
+  if (chunk === 'VP8L' && data[20] === 0x2f) {
+    const bits = data.readUInt32LE(21);
+    return { w: (bits & 0x3fff) + 1, h: ((bits >>> 14) & 0x3fff) + 1 };
+  }
+  if (chunk === 'VP8X') return { w: data.readUIntLE(24, 3) + 1, h: data.readUIntLE(27, 3) + 1 };
+  if (chunk === 'VP8 ') return { w: data.readUInt16LE(26) & 0x3fff, h: data.readUInt16LE(28) & 0x3fff };
+  return null;
 }
 
 const camel = (key: string): string => key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -41,7 +55,8 @@ export function normalizePassport(value: unknown, key = ''): unknown {
   return value;
 }
 
-function walkPngs(root: string, dir = root, out: string[] = []): string[] {
+/* Every PNG under a folder, by its path from there with forward slashes, in a stable order. */
+export function walkPngs(root: string, dir = root, out: string[] = []): string[] {
   for (const name of readdirSync(dir).sort()) {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) walkPngs(root, full, out);
@@ -53,6 +68,21 @@ function walkPngs(root: string, dir = root, out: string[] = []): string[] {
 /* The version of a file's bytes in art-index.json: the browser keeps one copy per hash (art-files.ts, #1947). */
 export function contentHash(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex').slice(0, 16);
+}
+
+/* The levels of a picture the intake build made from these very bytes (art-levels.ts), each at the size it must have. */
+function levelsOf(folder: string, rel: string, size: { w: number; h: number }, hash: string): ArtLevel[] {
+  const levels: ArtLevel[] = [];
+  for (const div of ART_LEVEL_DIVS) {
+    const path = artLevelPath(rel, div, hash);
+    const full = join(folder, path);
+    if (!existsSync(full)) continue;
+    const data = readFileSync(full);
+    const got = readWebpSize(data);
+    if (got?.w !== size.w / div || got.h !== size.h / div) continue;
+    levels.push({ div, path, w: got.w, h: got.h, bytes: data.length, hash: contentHash(data) });
+  }
+  return levels;
 }
 
 export function buildArtIndexFromFolder(folder: string, packId: string): ArtIndex {
@@ -70,7 +100,9 @@ export function buildArtIndexFromFolder(folder: string, packId: string): ArtInde
         passport = undefined;
       }
     }
-    const file = { ...size, bytes: data.length, hash: contentHash(data) };
+    const hash = contentHash(data);
+    const levels = levelsOf(folder, rel, size, hash);
+    const file: ArtIndexEntry = { ...size, bytes: data.length, hash, ...(levels.length > 0 ? { levels } : {}) };
     files[rel] = passport ? { ...file, passport } : file;
   }
   return { contract: ART_CONTRACT_VERSION, pack: packId, files };
