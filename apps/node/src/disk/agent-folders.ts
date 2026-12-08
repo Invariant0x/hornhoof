@@ -4,7 +4,7 @@ import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { JobUser } from '../isolation.js';
 import { keepReason, treesOf, type CloneRun, type KeptWhy } from '../task-copies.js';
-import { folderBytes } from './clean.js';
+import { folderBytes } from './du.js';
 import { DISK_GB } from './state.js';
 
 /* Why an agent's folder stays: where in it (a clone or worktree by its folder, or '.' for the folder itself), and what

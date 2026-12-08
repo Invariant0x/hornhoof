@@ -2,8 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
-import pg from 'pg';
-import { MIGRATIONS, migrateDb } from './db/client.js';
+import { MIGRATE_NAME, MIGRATIONS, migrateDb, openPool } from './db/client.js';
 import { loggable } from './errors.js';
 
 /* A drizzle error only says which query failed; the reason is in the innermost cause, or its code when it has no message (a connect to localhost on two addresses). Both pass through loggable, which
@@ -102,13 +101,12 @@ const databaseAt = (url: string, name: string): string => {
 
 export const handoverDb = (url: string, folder: string): HandoverDb => ({
   async applied() {
-    const client = new pg.Client({ connectionString: url });
-    await client.connect();
+    const pool = openPool(url, err => console.warn(`Lost a connection to the working copy: ${err.message}`), MIGRATE_NAME);
     try {
-      const { rows } = await client.query<{ at: string }>('SELECT created_at AS at FROM drizzle.__drizzle_migrations');
+      const { rows } = await pool.query<{ at: string }>('SELECT created_at AS at FROM drizzle.__drizzle_migrations');
       return rows.map(row => Number(row.at));
     } finally {
-      await client.end();
+      await pool.end();
     }
   },
   migrate: () => migrateDb(url, folder),
