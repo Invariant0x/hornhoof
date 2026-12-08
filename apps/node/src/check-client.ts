@@ -99,8 +99,7 @@ export class CheckClient {
   /* Releases that did not reach the server, retried when the socket reopens. */
   private readonly letGo = new Set<string>();
   private away: NodeJS.Timeout | undefined;
-  /* How the node answers a sweep Operations asked for (#2450); with none, the ask finds no answer. */
-  answer: ((frame: CheckSwept) => boolean) | undefined;
+  private answerer: () => ((frame: CheckSwept) => boolean) | null = () => null;
   constructor(private readonly send: (frame: CheckQueueRequest) => boolean, private readonly graceMs = CHECK_LEASE_MS) {}
 
   online(value: boolean): void {
@@ -227,6 +226,10 @@ export class CheckClient {
     catch (error) { this.release(id); entry.reject(error); }
   }
 
+  /* How the node answers a sweep Operations asked for (#2450), by the connection it has then; with none, the ask finds
+     no answer. */
+  answerVia(transport: () => ((frame: CheckSwept) => boolean) | null): void { this.answerer = transport; }
+
   /* Operations ask for the slots whose processes are gone (#2450): those go now, and the answer names by label what went,
      what a command whose processes live keeps, and the node's own work, which no command's processes hold, with every lease
      and place still held, so the server frees what the node holds no more. */
@@ -236,7 +239,7 @@ export class CheckClient {
     const { freed, alive } = await sweep();
     const watched = new Set([...freed, ...alive]);
     const own = [...this.entries].filter(([id, entry]) => entry.begun && !watched.has(id)).map(([id]) => labelOf(id));
-    try { this.answer?.({ type: 'check.swept', request, freed: freed.map(id => before.get(id) ?? 'Heavy check'), alive: alive.filter(id => this.entries.has(id)).map(labelOf), own, ids: this.leaseIds() }); }
+    try { this.answerer()?.({ type: 'check.swept', request, freed: freed.map(id => before.get(id) ?? 'Heavy check'), alive: alive.filter(id => this.entries.has(id)).map(labelOf), own, ids: this.leaseIds() }); }
     catch { /* The ask finds no answer, and frees nothing more on the server. */ }
   }
 

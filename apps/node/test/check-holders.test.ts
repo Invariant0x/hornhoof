@@ -3,7 +3,7 @@ import type { ServerResponse } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CheckClient } from '../src/check-client.js';
 import { configureCheckCommands, serveCheckCommand } from '../src/check-command-runner.js';
-import { CHECK_IDLE, holdSlot, lookAtHolders, sweepHolders, type GroupUsage } from '../src/check-holders.js';
+import { CHECK_IDLE, holdSlot, lookAndSay, lookAtHolders, sweepHolders, type GroupUsage } from '../src/check-holders.js';
 import { setCheckClient } from '../src/check-queue.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 
@@ -52,6 +52,16 @@ describe('a machine check slot goes with the processes that hold it (#2450)', ()
     forget();
     await looks(3, 4, () => found({}));
     expect(freed).toEqual([]);
+  });
+
+  it("says in the node's log each slot the tick of its load frees, and nothing when the look fails", async () => {
+    const freed = held();
+    const lines: string[] = [];
+    await lookAndSay(line => { lines.push(line); }, async () => { throw new Error('No process table.'); });
+    await lookAndSay(line => { lines.push(line); }, async () => found({}));
+    expect(lines).toEqual([]);
+    await lookAndSay(line => { lines.push(line); }, async () => found({}));
+    expect(lines).toEqual([`A machine check slot was freed: ${freed[0]!}`]);
   });
 });
 
@@ -195,7 +205,7 @@ describe('a node answers Operations with what it freed and what it keeps (#2450)
       return true;
     });
     client.online(true);
-    client.answer = frame => { sent.push(frame); return true; };
+    client.answerVia(() => frame => { sent.push(frame); return true; });
     const [gone, alive, own] = await Promise.all([client.acquire({ label: 'vitest' }), client.acquire({ label: 'tsc' }), client.acquire({ label: 'Run part 7b3c' })]);
     forgets.push(holdSlot(gone.id, { pid: 1, started: '1' }, why => { client.free(gone.id, why); }));
     forgets.push(holdSlot(alive.id, { pid: 2, started: '2' }, why => { client.free(alive.id, why); }));

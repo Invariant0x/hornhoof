@@ -14,7 +14,8 @@ import { connect } from './connection.js';
 import type { ProgramNodeMessage, ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isolation.js';
 import { nodeWorkError, programStartCheck } from './agy-files.js';
-import { lookAtHolders } from './check-holders.js';
+import { lookAndSay } from './check-holders.js';
+import type { CheckClient } from './check-client.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
 import { NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
@@ -215,6 +216,15 @@ const noRunsBecause = (testUser: JobUser | null, browserError: string | null): s
 
 /* A server that never confirms the ends of jobs leaves the node with only the last few. */
 /* A screen's messages go to the sign-in that shows it, else to the agents' host. */
+/* A frame for the node's check queue or a program's operator. Operations free this machine's check slots whose processes
+   are gone with a sweep (#2450). */
+type CheckControl = Parameters<typeof applyProgramControl>[0] | Extract<ProgramServerMessage, { type: 'check.sweep' }>;
+const isCheckControl = (m: ProgramServerMessage): m is CheckControl => m.type === 'check.sweep' || isProgramControl(m);
+function controlOf(m: CheckControl, checks: CheckClient, host: TerminalHost | null): Promise<void> | void {
+  if (m.type === 'check.sweep') return checks.sweep(m.request);
+  return applyProgramControl(m, checks, host);
+}
+
 const shownBy = (login: LoginTerminal | null, host: TerminalHost | null, termId: string) => (login?.owns(termId) ? login : host);
 
 /* What a Codex holder last sealed its sign-in for. */
@@ -291,6 +301,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   let send: ((m: ProgramNodeMessage) => boolean) | null = null;
   let online = false;
   const checks = startCheckClient(dir, terminal, () => send, writeLog);
+  checks.answerVia(() => send);
   /* The kind of sign-in Hornhoof hands this plan, and what that sign-in was when the plan's program refused it, empty when
      Hornhoof gave it none: until it changes, the node stays signed out, so turns do not go round on a sign-in that no
      longer works, each in a terminal, while the program itself still says it is signed in. */
@@ -534,8 +545,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   async function handle(m: ProgramServerMessage) {
     if (m.type === 'author_check.run') return authorChecks.start(m);
     /* Operations free this machine's check slots whose processes are gone (#2450). */
-    if (m.type === 'check.sweep') { checks.answer = frame => send?.(frame) ?? false; return checks.sweep(m.request); }
-    if (isProgramControl(m)) return applyProgramControl(m, checks, host);
+    if (isCheckControl(m)) return controlOf(m, checks, host);
     if (m.type === 'remove') {
       /* Only personal subscriptions are removed this way; the built-in node stays. */
       if (builtin || stopped) return;
@@ -837,7 +847,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     calls.look();
     void recheckWork();
     /* The slots whose processes are gone, or rest, go to the next checks (#2450). */
-    void lookAtHolders().then(freed => { for (const slot of freed) log(`A machine check slot was freed: ${slot.why}`); }, () => {});
+    void lookAndSay(log);
     void lookLive().then(() => send?.({ type: 'load', ...said, ...liveNow(), checkLeases: checkLeases() }));
   }, loadMs);
   reporting.unref();

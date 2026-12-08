@@ -70,6 +70,11 @@ export async function lookAtHolders(at = Date.now(), usage: GroupUsage = checkGr
   return freed;
 }
 
+/* The look of each tick of the node's load: what it frees is said in the node's log. */
+export function lookAndSay(log: (line: string) => void, usage: GroupUsage = checkGroupUsage): Promise<void> {
+  return lookAtHolders(Date.now(), usage).then(freed => { for (const slot of freed) log(`A machine check slot was freed: ${slot.why}`); }, () => {});
+}
+
 /* What Operations ask for a machine (#2450): its slots whose processes are gone now go at once, after two looks a moment
    apart, as one look may fall between two processes of a check; a slot whose processes live stays, whether or not they
    rest. Watched slots only: one a command runs in, never the node's own work. */
