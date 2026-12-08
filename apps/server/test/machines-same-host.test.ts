@@ -19,7 +19,8 @@ const LEADER_ID = 'c3'.repeat(16);
 const keeperOf = (machine: string) => ({ remoteAddress: '127.0.0.1', headers: { [VIA]: machine, 'x-hornhoof-keeper': '1' } });
 
 async function oneCompany() {
-  const { app, db } = await testApp({ HORNHOOF_MACHINE_ID: LEADER_ID });
+  /* A keeper's request comes from the tunnel's address, as in every test of the network routes. */
+  const { app, db } = await testApp({ HORNHOOF_MACHINE_ID: LEADER_ID, TUNNEL_HOST: 'localhost' });
   const ceo = await setUpCompany(app);
   const [company] = await db.select().from(companies);
   const [owner] = await db.select().from(people);
