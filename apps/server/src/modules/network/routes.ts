@@ -9,7 +9,7 @@ import { ApiError } from '../../errors.js';
 import { REPORT_MAX } from '../backups/types.js';
 import { holdsData } from '../copies/holds.js';
 import { gaveUpOf, noteGaveUp, noteReplicaBytes, noteSaving, OLD_DB_WHYS, type GaveUpDetail, type OldDatabase } from '../copies/measured.js';
-import { clearOldDatabaseDrops, copyRetrySent, copyRetryTaken, noteCopyRetrySent, oldDatabasesToDrop, reconcileOldDatabases } from '../copies/retry.js';
+import { clearOldDatabaseDrops, copyRetrySent, copyRetryTaken, forgetOldDatabaseDrops, noteCopyRetrySent, oldDatabasesToDrop, reconcileOldDatabases } from '../copies/retry.js';
 import { notifySchemaChange, schemaNoticeChanged } from '../copies/schema-failures.js';
 import { copyOrder } from '../copies/slots.js';
 import { isPrivate } from '../keeper/addresses.js';
@@ -152,6 +152,13 @@ function stoppedDetailOf(copy: NonNullable<z.infer<typeof ReportBody>['copy']>):
   return copy.stopped?.why === 'state' ? { since: copy.stopped.since, attempts: 0, why: 'state' } : null;
 }
 
+/* What a copy's report settles of what was asked of it: a retry its keeper took up, and, while its state file cannot be
+   read, every drop of a kept old database, which a person asks again once it reads the file. */
+function settleAsked(ctx: Ctx, machineId: string, detail: GaveUpDetail | null): void {
+  if (detail?.why === 'state') forgetOldDatabaseDrops(ctx, machineId);
+  if (!detail || (detail.why === 'state' && copyRetrySent(ctx, machineId))) copyRetryTaken(ctx, machineId);
+}
+
 /* Whether what the screens show of a copy given up changed with this report. */
 function noteCopySide(ctx: Ctx, machineId: string, copy: NonNullable<z.infer<typeof ReportBody>['copy']>): boolean {
   ctx.leftSlots.say(machineId, copy.left);
@@ -159,7 +166,7 @@ function noteCopySide(ctx: Ctx, machineId: string, copy: NonNullable<z.infer<typ
   const before = gaveUpOf(ctx, machineId);
   const detail = stoppedDetailOf(copy);
   noteGaveUp(ctx, machineId, detail);
-  if (!detail || (detail.why === 'state' && copyRetrySent(ctx, machineId))) copyRetryTaken(ctx, machineId);
+  settleAsked(ctx, machineId, detail);
   const after = gaveUpOf(ctx, machineId);
   return before?.since !== after?.since || before?.why !== after?.why;
 }

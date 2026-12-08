@@ -19,7 +19,7 @@ import { linkOf, publicUrl } from '../link/link.js';
 import { buildSoon, type LeaderBuild } from '../network/follow.js';
 import { companyFolder, isServerComputer, issueTicket } from '../network/join.js';
 import { seenAccess } from '../computer/seen.js';
-import { oldDatabasesOf, replicasOf } from '../copies/measured.js';
+import { gaveUpOf, oldDatabasesOf, replicasOf } from '../copies/measured.js';
 import { areaOf } from '../files/area.js';
 import { seats } from '../files/place.js';
 import { askMove, cancelMove, moveView } from '../copies/move.js';
@@ -95,7 +95,8 @@ function oldDatabasesCard(ctx: Ctx, me: Person, machine: { id: string; ownerId: 
   if (!me.isOwner && machine.ownerId !== me.id) return {};
   const list = oldDatabasesOf(ctx, machine.id);
   if (!list?.length) return {};
-  return { oldDatabases: list, canDropOldDatabases: isHumanOwnerOrCeo(me, machine.ownerId) };
+  /* None goes while the machine's copy cannot read its state file (#2411). */
+  return { oldDatabases: list, canDropOldDatabases: isHumanOwnerOrCeo(me, machine.ownerId) && gaveUpOf(ctx, machine.id)?.why !== 'state' };
 }
 
 function assertHumanOwnerOrCeo(me: Person, ownerId: string): void {

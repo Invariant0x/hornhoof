@@ -171,4 +171,39 @@ describe('a copy its keeper gave up', () => {
     expect((await drop(OLD_DB, as(c.tokens.bob))).statusCode).toBe(202);
     expect((await peers()).json<{ dropOld?: string[] }>().dropOld).toEqual([OLD_DB_TWO]);
   });
+
+  it('deletes no kept old database while the machine\'s copy cannot read its state file, and forgets what was asked before (#2411)', async () => {
+    const c = await aclCompany({ TUNNEL_HOST: 'localhost', HORNHOOF_MACHINE_ID: 'a1b2c3d4'.repeat(4) });
+    const [box] = await c.db.insert(machines).values({
+      companyId: c.companyId, personId: c.ids.bob, machineKey: 'parked-db-box-12345', hostname: 'ParkedBox', kind: 'computer', role: 'data', networkId: '77'.repeat(32),
+    }).returning();
+    const oldDatabases = [{ name: OLD_DB, bytes: 15_728_640, createdAt: '2026-11-24T18:30:00.000Z', why: 'unmarked' }];
+    const stateStopped = { state: 'stopped', progress: null, at: null, error: 'setup', name: null, old: null, stopped: { why: 'state', since: SINCE } };
+    const making = { state: 'making', progress: 0, at: null, error: null, name: 'copy_7777777777777777_5', old: null };
+    const report = (body: object) => c.app.inject({ method: 'POST', url: '/api/network/report', ...from(box!.id), payload: { oldDatabases, ...body } });
+    const dropOld = async () => (await c.app.inject({ url: '/api/network/peers', ...from(box!.id) })).json<{ dropOld?: string[] }>().dropOld;
+    const canDrop = async () =>
+      (await c.app.inject({ url: '/api/machines', ...as(c.tokens.ceo) })).json<{ machines: { id: string; canDropOldDatabases?: boolean }[] }>().machines.find(m => m.id === box!.id)?.canDropOldDatabases;
+    const drop = () => c.app.inject({ method: 'POST', url: `/api/machines/${box!.id}/old-databases/drop`, payload: { name: OLD_DB }, ...as(c.tokens.ceo) });
+
+    /* Asked while the copy reads its state file, then the file turns unreadable: the drop is not said any more. */
+    expect((await report({ copy: making })).statusCode).toBe(204);
+    expect((await drop()).statusCode).toBe(202);
+    expect(await dropOld()).toEqual([OLD_DB]);
+    expect((await report({ copy: stateStopped })).statusCode).toBe(204);
+    expect(await dropOld()).toBeUndefined();
+
+    /* While it stays unreadable, nobody is offered a delete and an ask is refused. */
+    expect(await canDrop()).toBe(false);
+    const refused = await drop();
+    expect([refused.statusCode, refused.json<{ error?: { code?: string } }>().error?.code]).toEqual([409, 'conflict']);
+    expect(await dropOld()).toBeUndefined();
+
+    /* Once the copy reads its file again, a person asks again and only then is it said. */
+    expect((await report({ copy: making })).statusCode).toBe(204);
+    expect(await canDrop()).toBe(true);
+    expect(await dropOld()).toBeUndefined();
+    expect((await drop()).statusCode).toBe(202);
+    expect(await dropOld()).toEqual([OLD_DB]);
+  });
 });

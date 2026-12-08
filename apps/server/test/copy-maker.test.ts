@@ -120,7 +120,9 @@ type Sub = { enabled: boolean; slot: string | null; rels: string[]; oid?: number
 /* handed: its time as the leader ended in a handover. passfile: the file the replica role's password is read from is there. */
 /* leftovers: the origins of tables whose first copy was broken off, which Postgres keeps until that table's copy is
    through, and which no worker uses now. */
-type Database = { tables: boolean; led: boolean; handed: boolean; passfile: boolean; migrations: number; size: number; pulse: string | null; subs: Map<string, Sub>; leftovers: string[]; mark?: string | null };
+type Database = { tables: boolean; led: boolean; handed: boolean; passfile: boolean; migrations: number; size: number; pulse: string | null; subs: Map<string, Sub>; leftovers: string[]; mark?: string | null;
+  /* What Postgres says when it refuses to drop it, as for a database a logical replication slot still uses. */
+  undroppable?: string };
 
 /* The copy's own database server, as far as the maker asks it: each statement it knows changes what a test set up, and
    every statement is kept, with the database it ran on. */
@@ -259,6 +261,8 @@ function cluster() {
     if (pattern) return [...databases.keys()].filter(name => new RegExp(pattern).test(name)).sort().map(name => ({ name }));
     if (text.includes('FROM pg_database WHERE datname')) return databases.has(String(params[0])) ? [{ there: 1 }] : [];
     if (text.startsWith('DROP DATABASE')) {
+      const refused = databases.get(nameIn(text))?.undroppable;
+      if (refused) throw new Error(refused);
       databases.delete(nameIn(text));
       return [];
     }
@@ -2007,14 +2011,44 @@ describe('the maker of a copy', () => {
     await maker.tick(ORDER, [unmarked]);
     expect(s.databases.has(unmarked)).toBe(false);
 
-    /* Also drops a confirmed old database while copy-state.json cannot be read, without touching hornhoof or copy-state.json. */
+    /* Drops nothing while copy-state.json cannot be read: the keeper cannot tell then which old database a swap or the
+       leader still holds. Nothing else is touched either. */
     await maker.stop();
     writeFileSync(join(s.dir, COPY_STATE), '{"broken"');
     const parked = s.maker();
+    s.run.length = 0;
     await parked.tick(ORDER, [unmarkedTwo]);
-    expect(s.databases.has(unmarkedTwo)).toBe(false);
+    await parked.tick(ORDER, [unmarkedTwo]);
+    expect(s.run.filter(line => line.includes(unmarkedTwo))).toEqual([]);
+    expect(s.databases.has(unmarkedTwo)).toBe(true);
     expect(s.databases.has('hornhoof')).toBe(true);
     expect(readFileSync(join(s.dir, COPY_STATE), 'utf8')).toBe('{"broken"');
+  });
+
+  it('goes on with its copy while a confirmed old database cannot be dropped, and says so once (#2411)', async () => {
+    const s = stand();
+    const kept = 'hornhoof_old_20261110t081500';
+    const refused = `database "${kept}" is used by an active logical replication slot`;
+    s.add(kept, { tables: true, size: 12 * MIB, undroppable: refused });
+    /* The leader says the drop in each view until the machine stops listing the database: each tick here hears it anew. */
+    const maker = s.maker();
+    await maker.tick(ORDER, [kept]);
+    s.loaded();
+    for (let tries = 0; tries < 8 && (!existsSync(join(s.dir, COPY_STATE)) || s.kept().phase !== 'sync'); tries++) await maker.tick(ORDER, [kept]);
+    expect(existsSync(join(s.dir, COPY_STATE)) && s.kept().phase).toBe('sync');
+    expect(s.databases.has(kept)).toBe(true);
+    expect(s.state.lines.filter(line => line.includes('could not go on'))).toEqual([]);
+    expect(s.state.lines.filter(line => line.includes(kept))).toEqual([expect.stringContaining(refused)]);
+    /* One list is acted on once: the same view on the next tick asks Postgres nothing more. */
+    const heard = [kept];
+    s.run.length = 0;
+    await maker.tick(ORDER, heard);
+    await maker.tick(ORDER, heard);
+    expect(s.run.filter(line => line.includes(`DROP DATABASE "${kept}"`))).toHaveLength(1);
+    /* Once Postgres lets it go, the next tick drops it. */
+    delete s.databases.get(kept)!.undroppable;
+    await maker.tick(ORDER, [kept]);
+    expect(s.databases.has(kept)).toBe(false);
   });
 });
 

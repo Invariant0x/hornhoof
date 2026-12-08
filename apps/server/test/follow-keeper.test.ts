@@ -825,7 +825,7 @@ describe('the keeper of a machine that keeps a copy', () => {
     vi.useRealTimers();
   });
 
-  it('reports kept hornhoof_old_<stamp> databases to the server and drops one only after a human owner confirms it (#2411)', async () => {
+  it('reports kept hornhoof_old_<stamp> databases to the server and drops one only after a human owner confirms it, and none while its state file cannot be read (#2411)', async () => {
     controlledTime();
     const c = await company();
     const oldName = 'hornhoof_old_20261111t091500';
@@ -867,8 +867,21 @@ describe('the keeper of a machine that keeps a copy', () => {
       return card?.oldDatabases?.[0]?.name === oldName && card.data?.copy?.why === 'state';
     });
 
-    const dropRes = await c.app.inject({ method: 'POST', url: `/api/machines/${f.machine}/old-databases/drop`, payload: { name: oldName }, ...as(c.ceo) });
-    expect(dropRes.statusCode).toBe(202);
+    const drop = () => c.app.inject({ method: 'POST', url: `/api/machines/${f.machine}/old-databases/drop`, payload: { name: oldName }, ...as(c.ceo) });
+    const canDrop = async () =>
+      (await c.app.inject({ url: '/api/machines', ...as(c.ceo) })).json<{ machines: { id: string; canDropOldDatabases?: boolean }[] }>().machines.find(m => m.id === f.machine)?.canDropOldDatabases;
+
+    /* While the state file cannot be read, no delete is offered, an ask is refused and nothing is dropped. */
+    expect(await canDrop()).toBe(false);
+    expect((await drop()).statusCode).toBe(409);
+    await rounds(4, 35);
+    expect(dbs.has(oldName)).toBe(true);
+
+    /* Mended, and read again at the CEO's word: the copy reads its state file, and a confirmed delete goes through. */
+    writeFileSync(join(f.config.dir, COPY_STATE), JSON.stringify({ attempt: 1, database: 'hornhoof', phase: 'parked' }));
+    expect((await c.app.inject({ method: 'POST', url: `/api/machines/${f.machine}/copy/retry`, ...as(c.ceo) })).statusCode).toBe(204);
+    await until(async () => (await canDrop()) === true);
+    expect((await drop()).statusCode).toBe(202);
 
     await rounds(4, 35);
     await until(() => !dbs.has(oldName));

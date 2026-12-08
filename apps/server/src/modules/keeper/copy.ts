@@ -278,6 +278,10 @@ export class CopyMaker {
   /* The state file on disk could not be read or parsed: nothing is reset or dropped while it stays so. */
   private unparsed = false;
   private unparsedSince: string | null = null;
+  /* The last list of kept old databases the leader said to drop that was acted on, and those Postgres refused, each
+     said once while it refuses. */
+  private dropsHeard: readonly string[] | null = null;
+  private dropsRefused = new Set<string>();
   private open: { database: string; sql: Closable } | null = null;
   /* The connection to the copy that is still read while the next one is made beside it. */
   private beside: Closable | null = null;
@@ -1080,9 +1084,23 @@ export class CopyMaker {
     }
   }
 
+  /* Each list the leader says is acted on once: it says it again in its next view while the database is still listed.
+     While the state file cannot be read, this keeper cannot tell which old database a swap or the leader still holds, so
+     it drops none. A drop that fails is said and left for the next list: the copy goes on meanwhile. */
   private async applyDropOld(names: readonly string[] | undefined): Promise<void> {
-    if (!names?.length) return;
-    for (const name of names) await this.dropConfirmedOld(name);
+    if (this.unparsed || !names?.length || names === this.dropsHeard) return;
+    this.dropsHeard = names;
+    for (const name of names) await this.tryDropOld(name);
+  }
+
+  private async tryDropOld(name: string): Promise<void> {
+    try {
+      await this.dropConfirmedOld(name);
+      this.dropsRefused.delete(name);
+    } catch (err) {
+      if (!this.dropsRefused.has(name)) this.opts.log(`The kept old database ${name} could not be dropped, and the copy goes on: ${reasonOf(err)}`);
+      this.dropsRefused.add(name);
+    }
   }
 
   private async dropConfirmedOld(name: string): Promise<void> {

@@ -42,6 +42,8 @@ const unknownOldDb = () =>
   new ApiError(409, 'conflict', 'This old database is not listed on this machine.');
 const ledOldDb = () =>
   new ApiError(409, 'conflict', 'This old database once ran the company server without a handover and cannot be deleted here.');
+const stateUnreadable = () =>
+  new ApiError(409, 'conflict', "This machine's copy cannot read its state file, so none of its old databases is deleted until it can.");
 
 function addMachineDbName(store: WeakMap<Ctx, Map<string, Set<string>>>, ctx: Ctx, machineId: string, name: string): void {
   const byMachine = store.get(ctx) ?? new Map<string, Set<string>>();
@@ -56,6 +58,7 @@ function wasDropConfirmed(ctx: Ctx, machineId: string, name: string): boolean {
 }
 
 export function askDropOldDatabase(ctx: Ctx, machineId: string, name: string): void {
+  if (gaveUpOf(ctx, machineId)?.why === 'state') throw stateUnreadable();
   const found = oldDatabasesOf(ctx, machineId)?.find(db => db.name === name);
   if (!found) {
     if (wasDropConfirmed(ctx, machineId, name)) return;
@@ -81,8 +84,14 @@ export function reconcileOldDatabases(ctx: Ctx, machineId: string, list: OldData
   if (pending.size === 0) dropAsked.get(ctx)?.delete(machineId);
 }
 
+/* A machine whose copy cannot read its state file cannot tell which old database a swap or the leader still holds: what
+   was asked of it is forgotten, and a person asks again once it reads the file. */
+export function forgetOldDatabaseDrops(ctx: Ctx, machineId: string): void {
+  dropAsked.get(ctx)?.delete(machineId);
+}
+
 export function clearOldDatabaseDrops(ctx: Ctx, machineId: string): void {
   noteOldDatabases(ctx, machineId, null);
-  dropAsked.get(ctx)?.delete(machineId);
+  forgetOldDatabaseDrops(ctx, machineId);
   dropConfirmed.get(ctx)?.delete(machineId);
 }
