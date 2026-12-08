@@ -8,7 +8,7 @@ import { heldLineage, type CompareResult } from '../testruns/compare.js';
 import { REVIEW_SKIP_ENABLED, requireAuthorReviewSkip } from './author-check.js';
 import { requiredStagesComplete } from './echelons-accept.js';
 import { checkerChoice, departmentHead, producerIdentity, type StandingChecker } from './echelons-assign.js';
-import { standingWait } from './checker-stands.js';
+import { CHECKERS_STAND, standingWait } from './checker-stands.js';
 import { currentCandidate, producedCandidate } from './echelons-candidates.js';
 import { reviewReplacement } from './echelons-handoff.js';
 import { changedPaths, fourCommitTrees, headOfLine, holds, lineRepository, namedPaths, type LineRepository } from './echelons-main.js';
@@ -210,10 +210,10 @@ async function recordCleanTakeIn(
   return { task: row, wakes };
 }
 
-function activatedTestsSteps(stages: EchelonStep[], owner: CheckerIdentity | null, candidateId: string): EchelonStep[] {
+function activatedTestsSteps(stages: EchelonStep[], owner: CheckerIdentity | null, candidateId: string, unowned = 'eligible_owner_required'): EchelonStep[] {
   const activeStep: EchelonStep = {
     stage: 'tests', status: owner ? 'active' : 'pending', ownerAgentId: owner?.agentId ?? null,
-    reason: owner ? null : 'eligible_owner_required', inputCandidateId: candidateId, candidateId: null,
+    reason: owner ? null : unowned, inputCandidateId: candidateId, candidateId: null,
   };
   return stages.map(item => item.stage === 'tests' ? activeStep : item);
 }
@@ -240,7 +240,7 @@ async function testsHandoffState(ctx: Reader, task: Task, route: Route, candidat
   if (skippedAuthorReview(route.state)) return reviewReplacement(ctx, task, route, candidate);
   const { step, ability } = requireTestsStep(route);
   const { owner, standing } = await checkerChoice(ctx, task, candidate.producedBy, ability, step.ownerAgentId);
-  const stages = activatedTestsSteps(route.state.stages, owner, candidate.id);
+  const stages = activatedTestsSteps(route.state.stages, owner, candidate.id, standing.length ? CHECKERS_STAND : undefined);
   const { phase, set } = testsPlacement(owner);
   const state: Route['state'] = { ...route.state, stage: 'tests', phase, candidateId: candidate.id, assignment: owner, stages };
   return { state, set, wakes: [await testsWake(ctx, task, owner, standing)] };

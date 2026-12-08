@@ -37,7 +37,7 @@ import { checkOperatorHealth } from '../program-operator/health.js';
 import { releaseRound } from '../tasks/releases.js';
 import { releaseCiRound } from '../tasks/release-ci-round.js';
 import { closeIdleTurns } from '../tasks/turn-ends.js';
-import { tellOfStandingCheckers } from '../tasks/standing-checkers.js';
+import { standingCheckersRound } from '../tasks/standing-checkers.js';
 
 export { TIMER_MAX, TIMER_MIN, TIMER_ORDER_MAX } from '../templates/load.js';
 /* Hornhoof looks for due rounds this often. */
@@ -177,7 +177,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => tellOfNodesNotBack(ctx).catch(failed('telling of nodes not back from an update failed')),
     () => tellOfNoTakeover(ctx).catch(failed('telling of copies none of which can take the server failed')),
     () => tellOfNodesBehind(ctx).catch(failed('telling of nodes behind the server\'s version failed')),
-    () => tellOfStandingCheckers(ctx, now).catch(failed('telling of checking stages whose owners cannot work failed')),
+    () => standingCheckersRound(ctx, now).catch(failed('resuming and telling of checking stages whose owners cannot work failed')),
   ], MINUTE_ROUND_CONCURRENCY);
 }
 

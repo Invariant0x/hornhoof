@@ -6,16 +6,16 @@ import { and, eq, sql } from 'drizzle-orm';
 import { taskEvents } from '../../db/schema.js';
 import { reviewSkip, type AuthorReviewSkip } from './author-check.js';
 import { barredFromStage, checkerChoice, departmentHead, NO_DEPARTMENT_CHECKER, uncheckable, type StandingChecker } from './echelons-assign.js';
-import { standingWait } from './checker-stands.js';
+import { CHECKERS_STAND, standingWait } from './checker-stands.js';
 import { candidateReceivedAt } from './echelons-candidates.js';
 import type { CheckerIdentity } from './echelons-policy.js';
 import { refuse, type Moved, type Task, type Tx, type Wake } from './state.js';
 import { move } from './transitions.js';
 
-function advancedSteps(route: Route, next: EchelonStep, owner: CheckerIdentity | null, candidateId: string, receivedId: string): EchelonStep[] {
+function advancedSteps(route: Route, next: EchelonStep, owner: CheckerIdentity | null, candidateId: string, receivedId: string, unowned = 'eligible_owner_required'): EchelonStep[] {
   return route.state.stages.map((step): EchelonStep => {
     if (step.stage === route.state.stage) return { ...step, status: 'complete', candidateId };
-    if (step.stage === next.stage) return { ...step, status: owner ? 'active' : 'pending', ownerAgentId: owner?.agentId ?? null, reason: owner ? null : 'eligible_owner_required', inputCandidateId: receivedId };
+    if (step.stage === next.stage) return { ...step, status: owner ? 'active' : 'pending', ownerAgentId: owner?.agentId ?? null, reason: owner ? null : unowned, inputCandidateId: receivedId };
     return step;
   });
 }
@@ -125,7 +125,7 @@ export async function forwardHandoff(ctx: Pick<Ctx, 'db'>, task: Task, route: Ro
     }
     const current: Route = { ...route, state: { ...route.state, stages } };
     const state: Route['state'] = { ...route.state, stage: next.stage, phase: owner ? 'active' : 'waiting', candidateId: candidate.id, assignment: owner,
-      stages: advancedSteps(current, next, owner, candidate.id, received.id),
+      stages: advancedSteps(current, next, owner, candidate.id, received.id, standing.length ? CHECKERS_STAND : undefined),
     };
     return { state, set: handoffTask(next.stage, owner), wakes: [await handoffWake(ctx, task, next.stage, owner, standing)], skipped };
   }

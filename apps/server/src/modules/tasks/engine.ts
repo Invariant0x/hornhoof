@@ -27,6 +27,8 @@ import { sortedUnchecked, type UncheckedItem } from './unchecked.js';
 import { openTurnOf } from './turn-department.js';
 import { createRoute, departmentStages, documentCheck, skippedData } from './echelons-store.js';
 import { routeOf, changeRoute, cancelRoutes, endRoutes, type Route } from './route-records.js';
+import { CHECKERS_STAND } from './checker-stands.js';
+import type { CheckerIdentity } from './echelons-policy.js';
 import { isStaged, type EchelonStage } from '@hornhoof/protocol/echelons';
 import type { StageRoute } from '../templates/load.js';
 import { lastTaskNumber } from './numbers.js';
@@ -738,14 +740,30 @@ async function waitingRouteChecker(ctx: Live, task: Task, route: Route) {
 
 export async function resumeWaitingRoutes(ctx: Live, actor: Actor, agent: Leaver, text: string): Promise<{ wakes: Wake[] }> {
   const rows = await ctx.db.select().from(tasks).where(and(eq(tasks.companyId, agent.companyId), eq(tasks.status, 'waiting'), isNull(tasks.assigneeAgentId))).orderBy(asc(tasks.id));
+  return resumeRoutes(ctx, rows, () => ({ actor, text }));
+}
+
+/* A stage that waited as everyone who fits stood goes on by itself once one of them can work again; the checker it gets is
+   the one that moved it. A stage that waits for another reason stays for the head (#2454). */
+export async function resumeStandingRoutes(ctx: Live): Promise<{ wakes: Wake[] }> {
+  const rows = await ctx.db.select().from(tasks).where(and(eq(tasks.status, 'waiting'), isNull(tasks.assigneeAgentId))).orderBy(asc(tasks.id));
+  const text = 'A checker whose plan can work again takes the stage, which waited while everyone who fits it stood.';
+  return resumeRoutes(ctx, rows, owner => ({ actor: { agentId: owner.agentId }, text }), route => route.state.stages.find(step => step.stage === route.state.stage)?.reason === CHECKERS_STAND);
+}
+
+type ResumeNote = (owner: CheckerIdentity) => { actor: Actor; text: string };
+
+/* Gives each stage that waits for its owner the checker it can have now, where it is one the stage is to take. */
+async function resumeRoutes(ctx: Live, rows: Task[], noteOf: ResumeNote, takes: (route: Route) => boolean = () => true): Promise<{ wakes: Wake[] }> {
   const wakes: Wake[] = [];
   for (const row of rows) await onFresh(ctx, row, async task => {
     const route = await routeOf(ctx.db, task);
-    const owner = await waitingRouteChecker(ctx, task, route);
+    const owner = takes(route) ? await waitingRouteChecker(ctx, task, route) : null;
     if (!owner) return null;
     const state = { ...route.state, phase: 'active' as const, assignment: owner, stages: route.state.stages.map(step => step.stage === route.state.stage ? { ...step, ownerAgentId: owner.agentId, status: 'active' as const, reason: null } : step) };
     /* An owner given a checking stage ran nothing yet: Tests is open work of its owner, the others are reviews. */
     const due: Wake[] = [{ agentId: owner.agentId, taskId: task.id, why: route.state.stage === 'tests' ? 'assigned' : 'review' }];
+    const { actor, text } = noteOf(owner);
     await move(ctx, task, { assigneeAgentId: owner.agentId, status: route.state.stage === 'tests' ? 'open' : 'review' }, { kind: 'updated', actor, text, data: { fields: ['owner'] } }, tx => changeRoute(tx, route, state), due);
     wakes.push(...due);
     return task;

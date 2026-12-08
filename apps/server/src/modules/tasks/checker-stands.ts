@@ -11,6 +11,9 @@ import { fallbackTakes } from '../subscriptions/fallback.js';
 export type StandReason = 'needs_login' | 'needs_setup' | 'limit' | 'budget' | 'machine_offline';
 export type CheckerStand = { reason: StandReason; until: string | null };
 
+/* Why a stage waits with no owner where everyone who fits stands: it goes on by itself once one of them can work. */
+export const CHECKERS_STAND = 'checker_plan_stands';
+
 type Agent = typeof agents.$inferSelect;
 type Plan = typeof subscriptions.$inferSelect;
 
@@ -51,4 +54,4 @@ export const standText = (name: string, stand: CheckerStand): string => `${name}
 
 /* What the head reads of a stage that waits, as everyone who may check it stands now. */
 export const standingWait = (stage: string, standing: readonly { name: string; stand: CheckerStand }[]): string =>
-  `${stage} waits: everyone who may check it stands now. ${standing.map(one => standText(one.name, one.stand)).join('; ')}. Assign the stage with update_task, echelonStage and ownerAgentId to go on before then.`;
+  `${stage} waits: everyone who may check it stands now. ${standing.map(one => standText(one.name, one.stand)).join('; ')}. It goes on by itself once one of them can work; assign the stage with update_task, echelonStage and ownerAgentId to go on before then.`;

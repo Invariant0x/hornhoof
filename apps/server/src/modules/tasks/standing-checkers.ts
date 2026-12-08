@@ -7,15 +7,24 @@ import { loggable } from '../../errors.js';
 import { enqueueTurn } from '../conversation/queue.js';
 import { checkerStands, standText } from './checker-stands.js';
 import { departmentHead } from './echelons-assign.js';
+import { resumeStandingRoutes } from './engine.js';
 import { ownNote } from './events.js';
 import { routeOf } from './route-records.js';
 import { CLOSED, loadTask, type Task } from './state.js';
+import { wakeAll } from './wake.js';
 
 /* How long a checker's turn on its stage waits on a plan that cannot work before the head hears of it. */
 export const STANDING_MS = 60 * 60_000;
 const CHECKING: ReadonlySet<EchelonStage> = new Set(['review', 'cleanup', 'security', 'tests']);
 
 type LongWait = { taskId: string; agentId: string };
+
+/* Each minute: a stage that waited as everyone who fits stood takes a checker whose plan can work again, and the head
+   hears of a stage whose owner's plan has kept it waiting over an hour (#2454). */
+export async function standingCheckersRound(ctx: Ctx, now: Date): Promise<void> {
+  await wakeAll(ctx, (await resumeStandingRoutes(ctx)).wakes);
+  await tellOfStandingCheckers(ctx, now);
+}
 
 /* A checking stage whose owner's turn on the task waited over an hour on a plan that cannot work now: the head hears of it
    once for that task, stage and owner, and the task keeps the line in its history (#2454). */
