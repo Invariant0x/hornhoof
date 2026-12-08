@@ -5,7 +5,7 @@ import { companies, machineAccess, machines, nodes, people } from '../src/db/sch
 import { computerTold, sameComputers } from '../src/modules/network/server-machine.js';
 import { hostIdOf } from '../src/modules/network/join.js';
 import { VIA } from '../src/modules/network/via.js';
-import { appOn, as, setUpCompany, testApp } from './helpers.js';
+import { appOn, as, invitePerson, setUpCompany, testApp } from './helpers.js';
 
 /* #2162: one computer keeps a copy of the company's data in a server install of its own and runs the company's nodes in
    the core of the machine it joined as. The server that leads runs on another computer, so nothing of its own says the
@@ -165,6 +165,24 @@ describe('a server install and the machine joined from its computer (#2162)', ()
     expect(await linked()).toEqual({ ...before, machines: expect.any(Array) });
     const keep = (rows: (typeof machines.$inferSelect)[]) => rows.map(r => [r.id, r.machineKey, r.role, r.networkId, r.personId, r.companyId, r.revokedAt, r.keepsBackups, r.lendsTests]);
     expect(keep((await linked()).machines)).toEqual(keep(before.machines));
+  });
+
+  /* #2162 security: the one card shows the install's computer access beside the machine's and closes it on the install's own
+     record. The server refuses whoever does not own that record, though they see the whole company, and closing it leaves
+     the machine's as it is. */
+  it("closes the install's computer access on its own record for its owner only, and leaves the machine's as it is", async () => {
+    const c = await twoRecords();
+    await c.report(c.install.id, { hostId: hostIdOf(TWIN_KEY) });
+    expect(await c.pairOf(c.install.id)).toBe(c.joined.id);
+    const zed = await invitePerson(c.app, c.ceo, { name: 'Zed', email: 'zed@example.test', access: { whole: true } });
+    const close = (id: string, token: string) => c.app.inject({ method: 'POST', url: `/api/machines/${id}/access/close`, ...as(token) });
+    const closed = async (id: string) => (await c.db.select({ closed: machines.computerClosed }).from(machines).where(eq(machines.id, id)))[0]!.closed;
+
+    const refused = await close(c.install.id, zed);
+    expect([refused.statusCode, refused.json().error.reason]).toEqual([403, 'not_machine_owner']);
+    expect(await closed(c.install.id)).toBe(false);
+    expect((await close(c.install.id, c.ceo)).statusCode).toBe(200);
+    expect([await closed(c.install.id), await closed(c.joined.id)]).toEqual([true, false]);
   });
 
   it('pairs only a server install with a joined machine of its owner, by the key of that machine', () => {

@@ -1412,6 +1412,7 @@ export const en = {
     roles: 'Roles',
     bothRoles: "Keeps a copy of the company's data and runs its nodes",
     access: 'Computer access',
+    installAccess: 'Computer access of the server install on this computer',
     computerConsent: 'Connecting this machine lets the orchestrator run commands with full permissions. You can close access from the machine card.',
     computer: {
       closed: 'Access closed',

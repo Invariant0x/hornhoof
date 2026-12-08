@@ -1445,6 +1445,25 @@ describe('Machines', () => {
     await vi.waitFor(() => expect(calls.filter(c => c.method === 'PATCH').map(c => [c.path, c.body])).toEqual([['/api/machines/d1', { keepsBackups: true }]]));
   });
 
+  /* #2162 security: the server install on the computer has computer access of its own, open to the orchestrator on that
+     very computer. The one card shows it beside the machine's own, and each closes on its own record, so the pairing hides
+     no open access. */
+  it.each([
+    ['en', 'Computer access of the server install on this computer', 'Close access'],
+    ['ru', 'Доступ к машине у установки сервера на этом компьютере', 'Закрыть доступ'],
+  ] as const)("shows in %s the server install's own computer access on the one card beside the machine's, and closes each on its record (#2162)", async (language, title, close) => {
+    const words = { en, ru }[language].machines;
+    const ofInstall = accessView('twin-box', { machine: { id: 'd1', role: 'data', data: true } }), ofMachine = accessView('twin-box', { machine: { id: 'w1' } });
+    const machines = twin({ core: { webPort: 8443, path: 'direct' }, access: ofInstall }, { access: ofMachine });
+    const closed = (view: typeof ofInstall) => [200, { ...view, open: false, scope: null }] as [number, unknown];
+    const { calls } = shown(language, machines, { 'POST /api/machines/d1/access/close': closed(ofInstall), 'POST /api/machines/w1/access/close': closed(ofMachine) });
+    const both = await openSettings('twin-box');
+    const user = userEvent.setup();
+    await user.click(within(within(both).getByRole('region', { name: words.access })).getByRole('button', { name: close }));
+    await user.click(within(within(both).getByRole('region', { name: title })).getByRole('button', { name: close }));
+    await vi.waitFor(() => expect(calls.filter(c => c.method === 'POST').map(c => c.path)).toEqual(['/api/machines/w1/access/close', '/api/machines/d1/access/close']));
+  });
+
   it("keeps the company's install connected", async () => {
     lists({ 'GET /api/machines': [200, { machines: [{ ...MACHINES[1]!, serverInstall: true }, MACHINES[0]!], builtin: null }] });
     render(<Machines me={ME} />);

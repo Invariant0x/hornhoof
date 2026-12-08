@@ -1132,6 +1132,9 @@ function MachineDetails({ row, subs, me, now, order, controls }: DetailsProps) {
       <Blocks>
         <MachineBlock row={row} editable={editable} busy={busy} controls={controls} />
         {row.access && <MachineAccessBlock view={row.access} onChanged={() => void controls.refresh()} />}
+        {/* The server install on the computer has computer access of its own, to that very computer: the one card shows it and
+            changes it on the install's record, so the pairing hides no open access (Security #2162). */}
+        {row.install?.access && <MachineAccessBlock title={t.machines.installAccess} view={row.install.access} onChanged={() => void controls.refresh()} />}
         <ProgramVersions id={row.id} online={row.programsOnline ?? row.online} programs={row.programs} canUpdate={editable} onUpdated={controls.refresh} />
         <CompanyUseBlock row={row} me={me} editable={editable} controls={controls} />
         {m && <MachineDepartments machine={m} editable={editable} controls={controls} />}
