@@ -6,7 +6,7 @@ import type { Person } from '../src/auth/session.js';
 import { companies, departments, divisions, people, personAccess } from '../src/db/schema.js';
 import { openTestDb } from './helpers-db.js';
 
-/* (г) of #2470: a department's responsible person runs their own department and nothing next to it, in the same division
+/* (g) of #2470: a department's responsible person runs their own department and nothing next to it, in the same division
    or not; the division's own level is the CEO's, or its named owner's, who gets no department with it (#2475). */
 
 type Db = Awaited<ReturnType<typeof openTestDb>>['db'];
@@ -70,7 +70,7 @@ describe('the rights of a department in a division (#2475)', () => {
   it("never lets anyone of another company run the division, not even that company's CEO", async () => {
     const { db } = await openTestDb();
     const f = await company(db);
-    expect(await runsDivision(db, { ...f.stranger, isOwner: false, scopeKind: 'listed' }, f.marketing.id)).toBe(false);
+    expect(await runsDivision(db, f.stranger, f.marketing.id)).toBe(false);
     await expect(requireDivisionChanger(db, f.stranger, f.marketing.id)).rejects.toMatchObject({ status: 404 });
   });
 });
