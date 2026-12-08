@@ -1,7 +1,7 @@
 import net, { type AddressInfo } from 'node:net';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { PUBLIC_REVOKES, readerRole } from '../src/db/agent-sql.js';
+import { orchestratorGrantsFor, orchestratorRole, PUBLIC_REVOKES, readerRole } from '../src/db/agent-sql.js';
 import { isLeaseRefused } from '../src/db/net.js';
 import { companies } from '../src/db/schema.js';
 import { keeperSql, leaseOfMachine, leaseStore, UNNAMED_MACHINE, type Sql } from '../src/modules/keeper/lease-store.js';
@@ -151,6 +151,25 @@ describe('the lease the keeper holds in the database', () => {
       `${role} may reach public.applied`,
       `${role} may reach public.tool_calls`,
       /* What PUBLIC may run, every role may. */
+      `${role} may run net.attach_journal()`,
+    ]);
+  });
+
+  /* The orchestrator's own login, where the app is fenced, reads net_local and writes net and the tables of public by right,
+     so what Operations' role is held to there is not its: none is a problem as the app leaves it. What would take its
+     writes past the fence is: a right to change net_local, to make a temporary table, whose triggers could be deferred
+     to the COMMIT, and the rights both roles are held to (#2458). */
+  it("names each fence of the orchestrator's login that does not hold, and none as the app leaves it", async () => {
+    const s = await store();
+    const role = orchestratorRole('postgres');
+    await s.run.query(orchestratorGrantsFor(role));
+    expect(await s.lease.problems()).toEqual([]);
+    await s.run.query(`GRANT pg_signal_backend TO "${role}"; GRANT UPDATE ON net_local.lease TO "${role}"; GRANT TEMPORARY ON DATABASE postgres TO "${role}";
+      GRANT EXECUTE ON FUNCTION net.attach_journal() TO "${role}"`);
+    expect(await s.lease.problems()).toEqual([
+      `${role} may signal other sessions`,
+      `${role} may change net_local.lease`,
+      `${role} may make temporary tables`,
       `${role} may run net.attach_journal()`,
     ]);
   });

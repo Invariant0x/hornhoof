@@ -5,7 +5,7 @@
    The migrated templates the tests copy stay, one for each set of migrations, so no run migrates what an earlier one did. */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -52,8 +52,13 @@ switch (what) {
     if (!existsSync(join(data, 'PG_VERSION'))) {
       execFileSync(join(bin(), 'initdb'), ['-D', data, '-U', USER, '-A', 'trust', '-E', 'UTF8', '--locale=C.UTF-8', '--no-sync'], { stdio: ['ignore', 'inherit', 'inherit'] });
     }
+    /* The cluster's own user signs in on its private socket with no password, as a run's address carries none; every role
+       a test makes signs in by its password, as in production, so that a spec can tell a wrong one refused (#2458).
+       Written at each start, so that a cluster made before, whose own file trusts every role, keeps to it too. */
+    const hba = join(state, 'pg_hba.conf');
+    writeFileSync(hba, `local all ${USER} trust\nlocal all all scram-sha-256\n`, { mode: 0o600 });
     /* Test data need not outlive a crash, and the sessions of five runs at once fit. */
-    const server = spawn(join(bin(), 'postgres'), ['-D', data, '-k', socket, '-c', 'listen_addresses=', '-c', 'unix_socket_permissions=0700',
+    const server = spawn(join(bin(), 'postgres'), ['-D', data, '-k', socket, '-c', `hba_file=${hba}`, '-c', 'listen_addresses=', '-c', 'unix_socket_permissions=0700',
       '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off', '-c', 'max_connections=400', '-c', 'max_locks_per_transaction=256'], { stdio: 'inherit' });
     /* Stopped, it ends its sessions at once instead of waiting for them. */
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => server.kill('SIGINT'));

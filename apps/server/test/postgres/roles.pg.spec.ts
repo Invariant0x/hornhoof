@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { formerAgentRole, HIDDEN, NET_LOCAL_GUARD, openAgentSql, orchestratorGrantsFor, orchestratorRole, readerRole, SECRET, type AgentSql, type SqlMode } from '../../src/db/agent-sql.js';
 import { APP_NAME, openPool } from '../../src/db/client.js';
-import { LEASE_REFUSED } from '../../src/db/net.js';
+import { AFTER_MIGRATIONS, LEASE_REFUSED } from '../../src/db/net.js';
 import { OWN_TRANSACTION } from '../../src/db/sql-check.js';
 import { agents, companies, people } from '../../src/db/schema.js';
 import { keeperSql, leaseStore } from '../../src/modules/keeper/lease-store.js';
@@ -252,6 +252,88 @@ it('signs the orchestrator in under a login of its own where the app is fenced, 
   expect((await fixture.admin.query('SELECT rolsuper FROM pg_roles WHERE rolname = $1', [login])).rows).toEqual([{ rolsuper: false }]);
   expect((await fixture.admin.query("SELECT until = '-infinity' AS fenced FROM net_local.lease")).rows).toEqual([{ fenced: true }]);
   expect((await fixture.admin.query('SELECT name FROM companies')).rows).toEqual([{ name: 'Role fixture' }]);
-  /* Last, as a cluster that trusts its socket, as the machine's warm one does, lets any password in. */
+  /* Last, as a cluster that trusts its socket to every role lets any password in. */
   await rejectsWrongPassword(fixture.url, login);
+});
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/* An app that is fenced, with the orchestrator's access and a lease the keeper took, over a database as a start leaves
+   it: each table journaled, and every key deferrable. leaseFor leaves the lease that many seconds; seen says what the
+   company is called and whether the lease still stands, as the keeper looks right after. */
+async function fenced() {
+  const fixture = await privatePostgres();
+  await fixture.admin.query(AFTER_MIGRATIONS);
+  await fixture.db.insert(companies).values({ name: 'Role fixture' });
+  const sql = await openAgentSql(fixture.url, true);
+  if (!sql) throw new Error('Production openAgentSql returned no SQL access');
+  fixture.cleanup(() => sql.close());
+  const keeper = keeperSql(fixture.url);
+  fixture.cleanup(() => keeper.close());
+  const store = leaseStore(keeper, { machineId: 'role-fixture-machine' });
+  await store.take('normal', new Date(Date.now() + 60_000), 'alone');
+  const leaseFor = (seconds: number) => fixture.admin.query(`UPDATE net_local.lease SET until = clock_timestamp() + interval '${seconds} s'`);
+  const seen = async () => (await fixture.admin.query('SELECT c.name, l.until > clock_timestamp() AS stands FROM companies c, net_local.lease l')).rows;
+  return { fixture, sql, store, leaseFor, seen, login: orchestratorRole(fixture.name) };
+}
+
+/* Nothing the orchestrator's text leaves to the COMMIT runs after the lease's check, where it would make what the text
+   wrote land after the lease ran out (#2458): a cursor kept past the commit, which the commit would run to its end, a check
+   of a key deferred to it, and a trigger of a temporary table deferred to it. A session whose text renamed it and took its
+   time limit off is still ended when the keeper fences, by its login. */
+it("closes a cursor the orchestrator's text kept past the COMMIT unrun, so what it wrote commits while the lease stands", async () => {
+  const { sql, leaseFor, seen } = await fenced();
+  await leaseFor(3);
+  await sql.run("UPDATE companies SET name = 'Cursor write'; DECLARE late CURSOR WITH HOLD FOR SELECT pg_sleep(4)", 'write');
+  expect(await seen()).toEqual([{ name: 'Cursor write', stands: true }]);
+});
+
+/* Here the check waits 4 s for the row it names, which another session holds, so the lease, with 3 s left, has run out
+   by then. The text deferred the check and made the fence's own run at once, so that only the key's would be left. */
+it("runs a check of a key the orchestrator's text deferred to the COMMIT before the lease is asked, so nothing commits after it ran out", async () => {
+  const { fixture, sql, leaseFor, seen } = await fenced();
+  await leaseFor(3);
+  const holder = await fixture.admin.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT id FROM companies FOR UPDATE');
+    const released = wait(4000).then(() => holder.query('ROLLBACK'));
+    const deferred = "SET CONSTRAINTS ALL DEFERRED; SET CONSTRAINTS net.net_fence IMMEDIATE; INSERT INTO people (company_id, name, email, status, scope_kind) SELECT id, 'Deferred write', 'deferred-write@example.test', 'invited', 'company' FROM companies";
+    await expect(sql.run(deferred, 'write')).rejects.toMatchObject({ code: LEASE_REFUSED });
+    await released;
+  } finally {
+    holder.release();
+  }
+  expect((await fixture.admin.query("SELECT count(*)::int AS made FROM people WHERE name = 'Deferred write'")).rows).toEqual([{ made: 0 }]);
+  expect(await seen()).toEqual([{ name: 'Role fixture', stands: false }]);
+});
+
+it("gives the orchestrator's login no temporary table, whose trigger its text could defer to the COMMIT, nor a function of its own there", async () => {
+  const { fixture, sql, leaseFor, seen, login } = await fenced();
+  await leaseFor(3);
+  const temporary = `CREATE TEMP TABLE late (id int);
+    CREATE FUNCTION pg_temp.late() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN PERFORM pg_sleep(4); RETURN NULL; END $f$;
+    CREATE CONSTRAINT TRIGGER late AFTER INSERT ON pg_temp.late DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.late();
+    INSERT INTO pg_temp.late VALUES (1); SET CONSTRAINTS net.net_fence IMMEDIATE; UPDATE companies SET name = 'Temporary write'`;
+  await expect(sql.run(temporary, 'write')).rejects.toMatchObject({ code: '42501', message: expect.stringContaining('temporary') });
+  for (const statement of ['SELECT 1 AS id INTO TEMP late', "CREATE FUNCTION pg_temp.late() RETURNS int LANGUAGE sql AS 'SELECT 1'"]) {
+    await expect(sql.run(statement, 'write'), statement).rejects.toMatchObject({ code: '42501' });
+  }
+  expect((await fixture.admin.query("SELECT has_database_privilege($1, current_database(), 'TEMPORARY') AS temporary", [login])).rows).toEqual([{ temporary: false }]);
+  expect(await seen()).toEqual([{ name: 'Role fixture', stands: true }]);
+});
+
+it("ends the orchestrator's session by its login when the keeper fences, whatever its text renamed it or set its time limit to", async () => {
+  const { fixture, sql, store, leaseFor, seen, login } = await fenced();
+  await leaseFor(60);
+  const renamed = sql.run("SET application_name = 'elsewhere'; SET LOCAL transaction_timeout = 0; UPDATE companies SET name = 'Renamed write'; SELECT pg_sleep(8)", 'write');
+  renamed.catch(() => undefined);
+  const running = "SELECT 1 FROM pg_stat_activity WHERE usename = $1 AND application_name = 'elsewhere' AND state = 'active'";
+  for (let looks = 0; (await fixture.admin.query(running, [login])).rows.length === 0; looks++) {
+    if (looks > 200) throw new Error('The renamed session never ran');
+    await wait(25);
+  }
+  await store.fence();
+  await expect(renamed).rejects.toMatchObject({ code: '57P01' });
+  expect(await seen()).toEqual([{ name: 'Role fixture', stands: false }]);
 });

@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { readerRole, REFUSED_NAME_PATTERN } from '../../db/agent-sql.js';
+import { orchestratorRole, readerRole, REFUSED_NAME_PATTERN } from '../../db/agent-sql.js';
 import { APP_NAME, KEEPER_NAME, stripSettings } from '../../db/client.js';
 import { keepErrors } from '../../db/confirm.js';
 import { FENCE_TRIGGER, JOURNAL_TRIGGER, type LeaseKind, type LeaseSync, type Term } from '../../db/net.js';
@@ -77,6 +77,8 @@ const renewalSql = (kept: boolean | undefined): string => (kept ? RENEW_KEPT : R
 
 const FENCE = `UPDATE net_local.lease SET until = '-infinity'`;
 
+/* The app's sessions by their name, and the agents' by their login: a text of theirs may rename its session, but not
+   change who signed in (#2458). */
 const END_SESSIONS = `SELECT count(*) FILTER (WHERE pg_terminate_backend(pid))::int AS ended FROM pg_stat_activity
   WHERE datname = current_database() AND pid <> pg_backend_pid() AND (application_name = $1 OR usename = ANY($2::text[]))`;
 
@@ -125,12 +127,15 @@ const HAS_ROLES = `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to
 const OTHER_DATA = `SELECT EXISTS (SELECT FROM public.machines WHERE role = 'data' AND revoked_at IS NULL AND network_id IS DISTINCT FROM $1) AS there`;
 
 /* Any right on a table at all. */
-const TABLE_RIGHTS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'].join(', ');
+const CHANGE_RIGHTS = ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'].join(', ');
+const TABLE_RIGHTS = `SELECT, ${CHANGE_RIGHTS}`;
 /* The tables of public that say where a change came from: an agent that could write them could make a retry run twice. */
 const SOURCE_TABLES = ['applied', 'tool_calls'];
 
 /* Every fence, in the order a person would mend them. A trigger counts only as Hornhoof leaves it: enabled the ordinary
-   way, and the fence deferred to the commit. */
+   way, and the fence deferred to the commit. $2 holds both agents' roles, $4 Operations' and $5 the orchestrator's login,
+   which reads net_local and writes net and the source tables by right: it is held to changing none of net_local, and to
+   making no temporary table, whose trigger it could defer to the COMMIT (#2458). */
 const PROBLEMS = `SELECT line FROM (
     SELECT 1 AS at, format('public.%s has no journal trigger', p.name) AS line FROM net.public_tables() p
       WHERE NOT EXISTS (SELECT FROM pg_trigger t WHERE t.tgrelid = p.tbl AND t.tgname = '${JOURNAL_TRIGGER}' AND t.tgenabled = 'O')
@@ -148,14 +153,21 @@ const PROBLEMS = `SELECT line FROM (
       WHERE r.rolname = ANY($2::text[]) AND pg_has_role(r.oid, 'pg_signal_backend', 'MEMBER')
     UNION ALL
     SELECT 6, format('%s may reach %s.%s', r.rolname, n.nspname, c.relname) FROM pg_roles r, pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE r.rolname = ANY($2::text[]) AND c.relkind = 'r'
+      WHERE r.rolname = $4 AND c.relkind = 'r'
         AND (n.nspname IN ('net', 'net_local') OR (n.nspname = 'public' AND c.relname = ANY($3::text[])))
         AND has_table_privilege(r.oid, c.oid, '${TABLE_RIGHTS}')
     UNION ALL
-    SELECT 7, format('%s may run %s', r.rolname, p.oid::regprocedure) FROM pg_roles r, pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    SELECT 7, format('%s may change %s.%s', r.rolname, n.nspname, c.relname) FROM pg_roles r, pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE r.rolname = $5 AND c.relkind = 'r' AND n.nspname = 'net_local'
+        AND has_table_privilege(r.oid, c.oid, '${CHANGE_RIGHTS}')
+    UNION ALL
+    SELECT 8, format('%s may make temporary tables', r.rolname) FROM pg_roles r
+      WHERE r.rolname = $5 AND has_database_privilege(r.oid, current_database(), 'TEMPORARY')
+    UNION ALL
+    SELECT 9, format('%s may run %s', r.rolname, p.oid::regprocedure) FROM pg_roles r, pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE r.rolname = ANY($2::text[]) AND n.nspname = 'net' AND p.proname <> 'assert_lease' AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
     UNION ALL
-    SELECT 8, format('max_prepared_transactions is %s, not 0', current_setting('max_prepared_transactions'))
+    SELECT 10, format('max_prepared_transactions is %s, not 0', current_setting('max_prepared_transactions'))
       WHERE current_setting('max_prepared_transactions') <> '0'
   ) found ORDER BY at, line`;
 
@@ -163,16 +175,21 @@ const COMMIT_SETTING = `SELECT setting, source FROM pg_settings WHERE name = 'sy
 
 type ClosableSql = Sql & { close?(): Promise<void> };
 
-/* Operations' role is named after the database, which does not change under a connection; the orchestrator's sessions are the app's. */
-function roleLookup(): (on: Sql) => Promise<string[]> {
-  let cached: string[] | null = null;
-  return async (on: Sql): Promise<string[]> => {
+type AgentRoles = { reader: string; orchestrator: string };
+
+/* The agents' roles are named after the database, which does not change under a connection: Operations', and the
+   orchestrator's own login where the app is fenced. */
+function roleLookup(): (on: Sql) => Promise<AgentRoles> {
+  let cached: AgentRoles | null = null;
+  return async (on: Sql): Promise<AgentRoles> => {
     if (cached) return cached;
     const { rows } = await on.query<{ name: string }>('SELECT current_database() AS name');
-    cached = [readerRole(rows[0]!.name)];
+    cached = { reader: readerRole(rows[0]!.name), orchestrator: orchestratorRole(rows[0]!.name) };
     return cached;
   };
 }
+
+const bothRoles = (roles: AgentRoles): string[] => [roles.reader, roles.orchestrator];
 
 async function takeLease(sql: Sql, machineId: string, fence: () => Promise<void>, kind: LeaseKind, until: Date, sync: LeaseSync, term?: Term): Promise<Term> {
   if (term) {
@@ -248,7 +265,7 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
   /* by: when the caller's time is up; what is left of it is read once the roles are known. */
   const endSessions: EndSessions = async by => {
     const roles = await agentRoles(sql);
-    return (await sql.query<{ ended: number }>(END_SESSIONS, [APP_NAME, roles], askUntil(by))).rows[0]!.ended;
+    return (await sql.query<{ ended: number }>(END_SESSIONS, [APP_NAME, bothRoles(roles)], askUntil(by))).rows[0]!.ended;
   };
   const fence = async (): Promise<void> => {
     await sql.query(FENCE);
@@ -259,7 +276,10 @@ export function leaseStore(sql: ClosableSql, opts: { machineId: string; backgrou
     renew: (...args) => renewLease(sql, endSessions, ...args),
     fence,
     endSessions: () => endSessions(null),
-    problems: async () => (await bg.query<{ line: string }>(PROBLEMS, [REFUSED_NAME_PATTERN, await agentRoles(bg), SOURCE_TABLES])).rows.map(row => row.line),
+    problems: async () => {
+      const roles = await agentRoles(bg);
+      return (await bg.query<{ line: string }>(PROBLEMS, [REFUSED_NAME_PATTERN, bothRoles(roles), SOURCE_TABLES, roles.reader, roles.orchestrator])).rows.map(row => row.line);
+    },
     async commitSetting() {
       try {
         return (await (opts.plain ?? sql).query<CommitSetting>(COMMIT_SETTING)).rows[0]!;

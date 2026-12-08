@@ -3,6 +3,7 @@ import pg from 'pg';
 import { APP_NAME, openPool, stripSettings } from './client.js';
 import { confirmCommits, keepErrors } from './confirm.js';
 import { writeGate } from './gate.js';
+import { FENCE_TRIGGER } from './net.js';
 import { checkFencedWrite, REFUSED_FUNCTIONS } from './sql-check.js';
 
 export { REFUSED_FUNCTIONS };
@@ -62,9 +63,31 @@ BEGIN
   END LOOP;
 END $revokes$`;
 
+/* Every check the text deferred to the COMMIT runs now, but the fence's own. A check of a key may wait as long as another
+   session holds the row it names, and a trigger may take its time, so in the COMMIT, after the lease's check, they would make
+   what the text wrote land after the lease ran out (#2458). The fence's check stays deferred, so that the COMMIT still asks
+   the lease itself, however late it comes. Every name is looked up in pg_catalog, as the text may have set a search path.
+   A check of another session's temporary table is not this session's to run, and one in a schema this login may not use
+   cannot be named: nothing the text writes can come under it. */
+const DEFERRED_CHECKS_NOW = `DO $now$
+DECLARE named text;
+BEGIN
+  SELECT pg_catalog.string_agg(pg_catalog.format('%I.%I', n.nspname, k.conname), ', ') INTO named
+    FROM (SELECT DISTINCT c.connamespace, c.conname FROM pg_catalog.pg_constraint c WHERE c.condeferrable) k
+    JOIN pg_catalog.pg_namespace n ON n.oid = k.connamespace
+    WHERE NOT (n.nspname = 'net' AND k.conname = '${FENCE_TRIGGER}') AND NOT pg_catalog.pg_is_other_temp_schema(n.oid)
+      AND pg_catalog.has_schema_privilege(n.oid, 'USAGE');
+  IF named IS NOT NULL THEN
+    EXECUTE 'SET CONSTRAINTS ' || named || ' IMMEDIATE';
+  END IF;
+END $now$`;
+
 /* What the orchestrator's call runs right before its COMMIT. Its text may have set any of these for the transaction, and the lease must
-   still hold after what the text took: a margin, as the commit itself still takes a moment. */
-export const PRE_COMMIT_SETTINGS = 'SET LOCAL synchronous_commit = on; SET LOCAL statement_timeout = 0; SET LOCAL client_min_messages = warning';
+   still hold after what the text took: a margin, as the commit itself still takes a moment. Nor may the text leave work to
+   the COMMIT, which runs after the lease's check: its deferred checks run first, and its cursors close unrun, as one kept
+   past the commit would be run to its end in it. The fence's check is deferred again, as the text may have made it run
+   at once, so the rows the call's own record writes are fenced in the COMMIT. */
+export const PRE_COMMIT_SETTINGS = `SET LOCAL synchronous_commit = on; SET LOCAL statement_timeout = 0; SET LOCAL client_min_messages = warning; ${DEFERRED_CHECKS_NOW}; CLOSE ALL; SET CONSTRAINTS net.${FENCE_TRIGGER} DEFERRED`;
 export const PRE_COMMIT = `${PRE_COMMIT_SETTINGS}; SELECT net.assert_lease('2 s', NULL)`;
 /* The same check for a tool call that front gave an id: it also keeps the call's answer and lists the call as applied, in
    the change's own commit. */
@@ -142,9 +165,12 @@ ${readVisible(READER_SECRET, name)}
    rights are given to it one by one: it reads every table, its rows in full past any policy, and adds, changes and removes
    the rows of public and net, which the fence holds to the lease; it reads net_local and the migrations; and of the fence's
    functions it calls only the lease's own check, which runs before its commit. It makes, changes, drops and empties
-   nothing: an emptied table writes no journal row, and the copies get no change of shape. Made again at each start from
-   none, so tables later updates added are covered, and nothing an earlier build left it stays: its memberships go, what it
-   owns goes to Hornhoof's role, and every right it held. */
+   nothing: an emptied table writes no journal row, and the copies get no change of shape. Nor does it make a temporary
+   table, whose trigger it could defer to the COMMIT, or a function of its own in the temporary schema (#2458): that right
+   is PUBLIC's in a new database, so PUBLIC loses it in this one, which only Hornhoof's roles sign in to. Hornhoof's own
+   keeps it as a superuser, and Operations' makes none, as it only reads. Made again at each start from none, so tables
+   later updates added are covered, and nothing an earlier build left it stays: its memberships go, what it owns goes to
+   Hornhoof's role, and every right it held. */
 export const orchestratorGrantsFor = (name: string) => `DO $grants$
 DECLARE
   m record;
@@ -172,6 +198,9 @@ BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'net' AND p.proname = 'assert_lease' LOOP
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', f, '${name}');
   END LOOP;
+  IF has_database_privilege('public', current_database(), 'TEMPORARY') THEN
+    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+  END IF;
 END $grants$`;
 
 /* net.assert_lease decides from the rows of net_local alone, so one row of the lease written by hand would take any write

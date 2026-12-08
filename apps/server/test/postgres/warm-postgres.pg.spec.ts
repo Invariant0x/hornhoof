@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,6 +51,31 @@ it('gives a run a socket address and its prefix, and drops only what its tests m
     expect((await admin.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [`${mine[0]}_reader`])).rowCount).toBe(0);
     expect((await service('list')).stdout.trim()).toBe(OTHER);
   } finally { await admin.end(); }
+});
+
+/* #2458: a role a test makes signs in by its own password only, as in production, so that a spec can tell a wrong one
+   refused; the cluster's own user signs in on its private socket with none, as the address a run gets carries none. */
+it("lets a role a test makes in by its own password only, and the cluster's user by the socket alone", async () => {
+  const given = env((await service('create', '', PIECE)).stdout);
+  const admin = new pg.Pool({ connectionString: given.TEST_DATABASE_URL, max: 1 });
+  const role = `${databaseName(PIECE)}_login`, password = randomBytes(24).toString('hex');
+  const as = (secret: string) => {
+    const url = new URL(given.TEST_DATABASE_URL!);
+    url.username = role;
+    url.password = secret;
+    return new pg.Client({ connectionString: url.toString() });
+  };
+  try {
+    await admin.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${password}'`);
+    const wrong = as(randomBytes(24).toString('hex'));
+    try { await expect(wrong.connect()).rejects.toMatchObject({ code: '28P01' }); } finally { await wrong.end().catch(() => {}); }
+    const right = as(password);
+    await right.connect();
+    try { expect((await right.query('SELECT current_user AS who')).rows).toEqual([{ who: role }]); } finally { await right.end(); }
+  } finally {
+    await admin.end();
+    await service('drop', PIECE);
+  }
 });
 
 it('refuses a piece that is not one of the node\'s names', async () => {
