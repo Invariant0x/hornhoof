@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lchownSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { OUTBOX_FILE } from './outbox.js';
+import { chainIntact, intactOne, pinFolder, pinRoot, type PinnedFolder } from './pinned.js';
 
 /* The built-in node runs every company key's jobs under a Linux user of its own, so one key's agent never reads another's folders or the node's env. */
 
@@ -101,15 +102,43 @@ export type FolderOps = {
   chmod(path: string, mode: number): void;
 };
 
+type Lchown = (path: string, uid: number, gid: number) => void;
+type Handing = { uid: number; gid: number; lchown: Lchown; from: number };
+
 /* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. Nor does a file of more
    than one name go to anyone but root: another name of it may be outside the folder, as the node's stored dependencies
    are, which worktrees take by hard links, read-only and the node's (#2332). Handed over, they would be the agent's to
-   change for every worktree and test part that takes them. To root such a file goes only where takesEntry says. */
-export function chownTree(path: string, uid: number, gid: number, lchown: (path: string, uid: number, gid: number) => void = lchownSync, from = lstatSync(path).uid): void {
+   change for every worktree and test part that takes them. To root such a file goes only where takesEntry says.
+   The tree is walked over pinned folders (#2459): a folder is entered only while it is still the very folder lstat saw at
+   its place, and an entry changes hands only while its folder still is, so a link put in place of a folder is never followed
+   and nothing outside the tree changes hands. Whoever's programs could swap one are stopped before the tree is handed to
+   them. */
+export function chownTree(path: string, uid: number, gid: number, lchown: Lchown = lchownSync, from = lstatSync(path).uid): void {
   const stat = lstatSync(path);
   if (!takesEntry(stat, uid, from)) return;
   lchown(path, uid, gid);
-  if (stat.isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid, lchown, from);
+  const root = stat.isDirectory() ? pinRoot(path) : null;
+  if (root) handFolder([root], { uid, gid, lchown, from });
+}
+
+/* The entries of the folder at the end of the chain, whose names are read while the folders of the chain are the ones they
+   were. */
+function handFolder(chain: readonly PinnedFolder[], handing: Handing): void {
+  if (!chainIntact(chain)) return;
+  const names = readdirSync(chain.at(-1)!.path);
+  if (!chainIntact(chain)) return;
+  for (const name of names) handEntry(chain, name, handing);
+}
+
+/* One entry, while its folder is still the one pinned; a folder in it is pinned at its place, as the very folder seen. */
+function handEntry(chain: readonly PinnedFolder[], name: string, handing: Handing): void {
+  const here = chain.at(-1)!, path = join(here.path, name);
+  if (!intactOne(here)) return;
+  const stat = lstatSync(path);
+  if (!takesEntry(stat, handing.uid, handing.from)) return;
+  handing.lchown(path, handing.uid, handing.gid);
+  const next = stat.isDirectory() ? pinFolder(path, join(here.real, name), stat) : null;
+  if (next) handFolder([...chain, next], handing);
 }
 
 /* Whether a tree handed over takes this entry, from: the tree's owner before. A file of more than one name, another of which

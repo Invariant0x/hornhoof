@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, chownSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Dir, type Dirent, type Stats } from 'node:fs';
+import { chmodSync, chownSync, closeSync, constants, fchownSync, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Dir, type Dirent, type Stats } from 'node:fs';
 import { isUtf8 } from 'node:buffer';
 import { availableParallelism } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -23,6 +23,7 @@ import { currentCheckLease } from './check-queue.js';
 import { deadZombie, liveUsers, REMOVE_MS, removeOne, removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
 import type { Remover } from './disk/leftovers.js';
 import { deadlineSignal, deadlineTimer } from './test-context.js';
+import { chainIntact, pinFolder, pinRoot, type PinnedFolder } from './pinned.js';
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
 export type TestsDone = Extract<NodeMessage, { type: 'tests.done' }>;
@@ -193,7 +194,6 @@ function runIn(bin: string, args: string[], o: { cwd: string; env: NodeJS.Proces
 /* Where every user may write, so what a part leaves there outlives its folder. */
 const SHARED = ['/tmp', '/var/tmp', '/dev/shm'];
 
-type PinnedFolder = { path: string; real: string; dev: number; ino: number; root?: true };
 type FoundShared = { path: string; chain: readonly PinnedFolder[] };
 
 /* How far the node walks into folders of others that every user may write to, nested in one another, and how many entries of
@@ -371,39 +371,6 @@ function nextIn(dir: Dir): Dirent | null {
   }
 }
 
-function pinRoot(place: string): PinnedFolder | null {
-  try {
-    const real = realpathSync(place);
-    const pinned = pinFolder(real, real);
-    return pinned && { ...pinned, path: place, root: true };
-  } catch {
-    return null;
-  }
-}
-
-function pinFolder(path: string, expectedReal: string, expected?: Pick<Stats, 'dev' | 'ino'>): PinnedFolder | null {
-  let fd: number | null = null;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
-    const st = fstatSync(fd);
-    const real = realpathSync(path);
-    return folderMatches(st, real, expectedReal, expected) ? { path, real, dev: st.dev, ino: st.ino } : null;
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) closeSync(fd);
-  }
-}
-
-const folderMatches = (st: Stats, real: string, expectedReal: string, expected?: Pick<Stats, 'dev' | 'ino'>): boolean =>
-  st.isDirectory() && real === expectedReal && (expected === undefined || (st.dev === expected.dev && st.ino === expected.ino));
-
-const intactOne = (one: PinnedFolder): boolean => {
-  const checked = one.root ? pinRoot(one.path) : pinFolder(one.path, one.real);
-  return checked !== null && checked.real === one.real && checked.dev === one.dev && checked.ino === one.ino;
-};
-
-const chainIntact = (chain: readonly PinnedFolder[]): boolean => chain.every(intactOne);
 
 /* What a user owns in a folder, and in the folders of others in it every user may write to, by the order of their names. Each
    entry is looked at as it is read; a folder in it is entered, once the folder is read, while the pass enters it and the
@@ -865,7 +832,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
     const folders = partFolders(root, msg);
     prepareFolder(folders.own, null);
     chmodSync(folders.own, 0o755);
-    for (const folder of folders.user) prepareFolder(folder, user);
+    await handToUser(folders.user, user, proc);
     if (user) ensurePasswd(user, parts);
     const base = partBase(root, dir, currentCheckLease());
     const source = msg.repo;
@@ -879,7 +846,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
     }
     if (source) {
       const checkout: Checkout = { msg, url: source.url, git, stoppedBy, root, repo, out };
-      error = await checkoutForPart(checkout, { dir, user, signal, deadline });
+      error = await checkoutForPart(checkout, { dir, user, signal, deadline, proc });
     }
     if (!error && source) {
       const head = new Output();
@@ -897,8 +864,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
         try {
           if (!files) throw new Error('This node has no way to fetch task files.');
           const path = join(inbox, name);
-          writeFileSync(path, await files.get(msg.partId, name, until(deadline)), { mode: 0o600, flag: 'wx' });
-          if (user) chownSync(path, user.uid, user.gid);
+          writeOwned(path, await files.get(msg.partId, name, until(deadline)), user);
         } catch (err) {
           if (signal?.aborted) {
             out.line('Stopped.');
@@ -949,12 +915,13 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
   return { type: 'tests.done', partId: msg.partId, ok: error === null && exitCode === 0, exitCode, error, commit, log: redact(stripEscapes(out.text()), secrets) };
 }
 
-async function checkoutForPart(checkout: Checkout, options: { dir: string; user: JobUser | null; signal?: AbortSignal; deadline: number }): Promise<TestError | null> {
+async function checkoutForPart(checkout: Checkout, options: { dir: string; user: JobUser | null; signal?: AbortSignal; deadline: number; proc: string }): Promise<TestError | null> {
   const { msg } = checkout;
   if (!msg.repositoryScope || !msg.commitSha || msg.commitSha.length !== 40) return msg.commitSha ? fetchCommit(checkout, msg.commitSha) : cloneBranch(checkout);
   remove(checkout.repo);
   await checkoutCommit(msg.repo!, msg.repositoryScope, msg.commitSha, checkout.repo, { cacheRoot: join(options.dir, 'cache'), deadline: options.deadline, signal: options.signal ?? new AbortController().signal, log: line => checkout.out.line(line) });
-  prepareFolder(checkout.repo, options.user); return null;
+  await handToUser([checkout.repo], options.user, options.proc);
+  return null;
 }
 
 /* The harness of a manual part's commit goes in place before its command, so the command starts with its dependencies there.
@@ -1144,6 +1111,24 @@ async function productPhase<T>(state: ProductState, phase: keyof TestEnvironment
   state.options.activity?.();
   return result;
 }
+/* Folders handed to the checks' user once no program of theirs runs (#2459): root changes the owner of what is in them, and a
+   program of the user still running could swap an entry for a link meanwhile and so be handed a file of another's. */
+export async function handToUser(folders: readonly string[], user: JobUser | null, proc?: string): Promise<void> {
+  if (user) await stopTestUser(user, proc);
+  for (const folder of folders) prepareFolder(folder, user);
+}
+
+/* A new file of the user's, made by root: its owner changes on the file root made, never on a link put in its place. */
+function writeOwned(path: string, content: Uint8Array, user: JobUser | null): void {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, content);
+    if (user) fchownSync(fd, user.uid, user.gid);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export async function stopTestUser(user: JobUser, proc = '/proc'): Promise<void> {
   killUser(user.uid, proc);
   while (productUserAlive(user.uid, proc)) {
