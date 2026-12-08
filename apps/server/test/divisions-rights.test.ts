@@ -6,7 +6,7 @@ import type { Person } from '../src/auth/session.js';
 import { companies, departments, divisions, people, personAccess } from '../src/db/schema.js';
 import { openTestDb } from './helpers-db.js';
 
-/* (г) of #2470: a department's responsible person runs their own department and nothing next to it, in the same division
+/* (g) of #2470: a department's responsible person runs their own department and nothing next to it, in the same division
    or not; the division's own level is the CEO's, or its named owner's, who gets no department with it (#2475). */
 
 type Db = Awaited<ReturnType<typeof openTestDb>>['db'];
@@ -20,11 +20,13 @@ async function company(db: Db) {
   const [ownerRow] = await db.insert(people).values({ companyId: acme!.id, name: 'Olga', email: 'olga@example.com', status: 'active', scopeKind: 'listed' }).returning();
   const [leadRow] = await db.insert(people).values({ companyId: acme!.id, name: 'Lena', email: 'lena@example.com', status: 'active', scopeKind: 'listed' }).returning();
   const [marketing] = await db.insert(divisions).values({ companyId: acme!.id, name: 'Marketing', ownerPersonId: leadRow!.id }).returning();
+  /* Another division of the same company, which nobody is named for. */
+  const [sales] = await db.insert(divisions).values({ companyId: acme!.id, name: 'Sales' }).returning();
   const [content] = await db.insert(departments).values({ companyId: acme!.id, name: 'Content', roleCode: 'MKT', divisionId: marketing!.id, ownerPersonId: ownerRow!.id }).returning();
   const [video] = await db.insert(departments).values({ companyId: acme!.id, name: 'Video', roleCode: 'VID', divisionId: marketing!.id }).returning();
   await db.insert(personAccess).values({ companyId: acme!.id, personId: ownerRow!.id, departmentId: content!.id });
   return {
-    marketing: marketing!, content: content!, video: video!,
+    marketing: marketing!, sales: sales!, content: content!, video: video!,
     ceo: person(ceoRow!.id, acme!.id, { scopeKind: 'company', isOwner: true }),
     owner: person(ownerRow!.id, acme!.id),
     lead: person(leadRow!.id, acme!.id),
@@ -58,6 +60,15 @@ describe('the rights of a department in a division (#2475)', () => {
     expect(await runsDepartment(db, f.lead, f.video.id)).toBe(false);
   });
 
+  it("gives the division's named owner nothing of another division of the company", async () => {
+    const { db } = await openTestDb();
+    const f = await company(db);
+    expect([await runsDivision(db, f.lead, f.marketing.id), await runsDivision(db, f.lead, f.sales.id)]).toEqual([true, false]);
+    await expect(requireDivisionChanger(db, f.lead, f.sales.id)).rejects.toMatchObject({ status: 403 });
+    /* The CEO, and whoever sees the whole company, change it. */
+    await expect(requireDivisionChanger(db, f.ceo, f.sales.id)).resolves.toBeUndefined();
+  });
+
   it('keeps the division for the CEO, and from a named owner who is no longer active or whose division is gone', async () => {
     const { db } = await openTestDb();
     const f = await company(db);
@@ -70,7 +81,7 @@ describe('the rights of a department in a division (#2475)', () => {
   it("never lets anyone of another company run the division, not even that company's CEO", async () => {
     const { db } = await openTestDb();
     const f = await company(db);
-    expect(await runsDivision(db, { ...f.stranger, isOwner: false, scopeKind: 'listed' }, f.marketing.id)).toBe(false);
+    expect(await runsDivision(db, f.stranger, f.marketing.id)).toBe(false);
     await expect(requireDivisionChanger(db, f.stranger, f.marketing.id)).rejects.toMatchObject({ status: 404 });
   });
 });
