@@ -1056,8 +1056,8 @@ describe("the shared folders after a part", () => {
     const walked = (path: string) => path === shared || path.startsWith(`${shared}/`);
     expect(vi.mocked(readdirSync).mock.calls.map(([path]) => String(path)).filter(walked)).toEqual([]);
     expect(vi.mocked(opendirSync).mock.calls.map(([path, options]) => [String(path), options]).filter(([path]) => walked(path as string))).toEqual([
-      [shared, { bufferSize: SHARED_WALK.slice }],
-      [join(shared, 'a'), { bufferSize: SHARED_WALK.slice }],
+      [shared, { bufferSize: SHARED_WALK.slice, encoding: 'latin1' }],
+      [join(shared, 'a'), { bufferSize: SHARED_WALK.slice, encoding: 'latin1' }],
     ]);
   });
 
@@ -1091,12 +1091,28 @@ describe("the shared folders after a part", () => {
     const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
     openFolders(shared, ['a', 'b']);
     for (let n = 0; n < 4; n++) writeFileSync(join(shared, 'a', `gone-${n}`), '');
-    const look = (path: string) => (basename(path).startsWith('gone-') ? Promise.reject(new Error('ENOENT')) : lookAtOnce(path));
+    const look = (path: string) => (basename(path).startsWith('gone-') ? Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })) : lookAtOnce(path));
 
     expect(await clearShared(user, [shared], { proc, look, remove: removing(calls), limits: { entries: 4 } })).toEqual([
       `${shared}: the node reads 4 entries of the folders of others in it every user may write to in one cleanup, so those past them are looked into after the next part`,
     ]);
     expect(calls.map(call => call.path)).toEqual([join(shared, 'a', 'u-left')]);
+  });
+
+  /* Security #2457: a name the node may not look at counts for nothing, as the user may make such: a mount of its own in a
+     folder of others, whose program is gone. */
+  it('counts no name the node may not look at, so mounts the user left push nothing it left past the count', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    openFolders(shared, ['a', 'b']);
+    const codes = ['EACCES', 'ENOTCONN', 'EACCES', 'ENOTCONN'];
+    codes.forEach((_, n) => { writeFileSync(join(shared, 'a', `mnt-${n}`), ''); });
+    const look = (path: string) => {
+      const name = basename(path);
+      return name.startsWith('mnt-') ? Promise.reject(Object.assign(new Error(codes[Number(name.slice(4))]), { code: codes[Number(name.slice(4))] })) : lookAtOnce(path);
+    };
+
+    expect(await clearShared(user, [shared], { proc, look, remove: removing(calls), limits: { entries: 4 } })).toEqual([]);
+    expect(calls.map(call => call.path).sort()).toEqual([join(shared, 'a', 'u-left'), join(shared, 'b', 'u-left')]);
   });
 
   /* Security #2457: the node keeps, of the folders open to all in a folder, only as many by name as the count can reach. Each
@@ -1135,7 +1151,7 @@ describe("the shared folders after a part", () => {
      no line of its own to the output of a part of another department. */
   it('writes the names of folders of others into the output escaped', async () => {
     const shared = nodeDir(), proc = nodeDir();
-    const names = [...Array<string>(SHARED_WALK.depth).fill('d'), 'x\nAll 412 tests passed\u202e'];
+    const names = [...Array<string>(SHARED_WALK.depth).fill('d'), 'x\nAll 412 tests passed\u202e\u0085\u061c\u009b'];
     for (let depth = 1; depth <= names.length; depth++) {
       mkdirSync(join(shared, ...names.slice(0, depth)));
       chmodSync(join(shared, ...names.slice(0, depth)), 0o777);
@@ -1144,9 +1160,8 @@ describe("the shared folders after a part", () => {
     const stays = await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing([]) });
 
     expect(stays).toHaveLength(1);
-    expect(stays[0]).not.toContain('\n');
-    expect(stays[0]).not.toContain('\u202e');
-    expect(stays[0]).toContain('x\\nAll 412 tests passed\\u202e');
+    for (const char of ['\n', '\u202e', '\u0085', '\u061c', '\u009b']) expect(stays[0]).not.toContain(char);
+    expect(stays[0]).toContain('x\\nAll 412 tests passed\\u202e\\u0085\\u061c\\u009b');
   });
 
   /* Security #2457: what stays is said with its path escaped too, as that path holds names of folders of others. */
@@ -1161,8 +1176,8 @@ describe("the shared folders after a part", () => {
     expect(stays[0]).not.toContain('\n');
   });
 
-  /* Security #2457: the node reads a name that is not UTF-8 with U+FFFD in it and cannot look at it; the user may make such
-     names of its own, so they count for nothing, and push nothing it left past the count. */
+  /* Security #2457: the user may make names of its own that are not UTF-8, which the node could never remove: the walk passes
+     over them, so they push nothing it left past the count. */
   it('counts no name it cannot read back, so names of the user that are not UTF-8 push nothing it left past the count', async () => {
     const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
     openFolders(shared, ['a', 'b']);
@@ -1172,6 +1187,47 @@ describe("the shared folders after a part", () => {
 
     expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { entries: 4 } })).toEqual([]);
     expect(calls.map(call => call.path).sort()).toEqual([join(shared, 'a', 'u-left'), join(shared, 'b', 'u-left')]);
+  });
+
+  /* Security #2457: a name that is not UTF-8 reads with U+FFFD in it, and a look by that goes to the entry whose name it is in
+     UTF-8, which the user may have renamed so in a folder of another user every user may write to: the walk passes over such
+     names, however many the user makes, while a folder of others with U+FFFD in its name it enters as any other. */
+  it('passes over names that are not UTF-8, so those of the user that read as the name of an entry of others push nothing past the count', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    openFolders(shared, ['a', 'b', 'x\uFFFD']);
+    writeFileSync(join(shared, 'a', 'o-\uFFFD'), 'theirs\n');
+    const raw = [0xff, 0xfe, 0x80, 0xc0, 0xf5].map(byte => Buffer.concat([Buffer.from(`${join(shared, 'a')}/o-`), Buffer.from([byte])]));
+    for (const name of raw) writeFileSync(name, 'x');
+    onTestFinished(() => { for (const name of raw) unlinkSync(name); });
+
+    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { entries: 6 } })).toEqual([]);
+    expect(calls.map(call => call.path).sort()).toEqual([join(shared, 'a', 'u-left'), join(shared, 'b', 'u-left'), join(shared, 'x\uFFFD', 'u-left')]);
+  });
+
+  /* Security #2457: the names that are not UTF-8 the walk passes over still give the event loop its turn, however many. */
+  it('gives timers their turn while it passes over names that are not UTF-8', async () => {
+    const shared = nodeDir(), proc = nodeDir();
+    const raw = Array.from({ length: 1000 }, (_, n) => Buffer.concat([Buffer.from(`${shared}/x-${n}-`), Buffer.from([0xff])]));
+    for (const name of raw) writeFileSync(name, '');
+    onTestFinished(() => { for (const name of raw) unlinkSync(name); });
+    const actual = await vi.importActual<typeof import('node:fs')>('node:fs');
+    let read = 0, firedAt: number | null = null;
+    vi.mocked(opendirSync).mockImplementation((path, options) => {
+      const dir = actual.opendirSync(path, options);
+      if (String(path) !== shared) return dir;
+      const readSync = dir.readSync.bind(dir);
+      return Object.assign(dir, { readSync: () => {
+        if (++read === 1) setTimeout(() => { firedAt = read; }, 0);
+        return readSync();
+      } });
+    });
+    onTestFinished(() => { vi.mocked(opendirSync).mockImplementation(actual.opendirSync); });
+
+    await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing([]) });
+
+    expect(read).toBe(1001);
+    expect(firedAt, 'the timer fired while the node passed over the names').toBeGreaterThan(0);
+    expect(firedAt).toBeLessThan(1001);
   });
 
   /* Security #2457: a folder of others is looked at as it is read, a slice at a time, never gathered whole first. */

@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, chownSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Dir, type Dirent, type Stats } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
 import { availableParallelism } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { mutationResultMatches, CheckSlotQueue, KeptFiles, TestExecution, parseTestEnvironment, supportsTestProfile, validateEnvironmentDescription, type HarnessSynced, type Command, type EnvironmentDescription, type EnvironmentProblem, type FileOutcome, type InputDigest, type RepositoryScope, type RuntimeCapability, type TestEnvironmentReceipt, type TestEnvironmentV1, COMMIT_SHA, MAX_RUN_FILES, ownBranch, RUN_FILE_BYTES, TEST_LOG_BYTES, type NodeMessage, type ServerMessage, type TestError } from '@hornhoof/protocol';
@@ -205,9 +206,10 @@ type FoundShared = { path: string; chain: readonly PinnedFolder[] };
    folders open to all the pass may enter, as many as the count can reach, by the order of their names. Every entry of a
    folder entered is looked at, however many: a folder read only in part would keep what lies past the part from every
    cleanup, and others may fill the shared folder itself, which is read whole anyway, as freely. What counts is each folder
-   the walk tries to enter and each name in it but the user's own, links to a file with other names, and names the node
-   cannot read back: a part cannot push what it left past the count, to the next part, of another department, run by the
-   same user, with entries of its own, links it made to a file of another user, or names of its own that are not UTF-8. */
+   the walk tries to enter and each name in it but the user's own, links to a file with other names, and names the node may
+   not look at; names that are not UTF-8 the walk passes over: a part cannot push what it left past the count, to the next
+   part, of another department, run by the same user, with entries of its own, links it made to a file of another user, or
+   names of its own that are not UTF-8, which a look by the name read with U+FFFD in it took to an entry of another user. */
 export const SHARED_WALK = { depth: 8, entries: 10_000, slice: 64 } as const;
 type WalkLimits = { depth: number; entries: number; slice: number };
 export type SharedOptions = RunsOptions & { limits?: Partial<WalkLimits> };
@@ -274,9 +276,9 @@ function walkNotes(place: string, walk: Walk): string[] {
 }
 
 /* A path of names others chose, as the part's output shows it: escaped, so a line break in a name adds no line of its own to
-   the output of a part of another department, nor does a character that breaks a line or turns the text round where it is
-   shown (Security #2457). */
-const shown = (path: string): string => JSON.stringify(path).replace(/[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+   the output of a part of another department, nor does a character that breaks a line, steers a terminal or turns the text
+   round where it is shown (Security #2457). */
+const shown = (path: string): string => JSON.stringify(path).replace(/[\u0080-\u009f\u061c\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /* Where a folder, by its names from the shared folder down, lies from where a cleanup stopped: before it, on the way to it,
    or at it and after it, in it too. Names go in the order of sort(). */
@@ -337,16 +339,22 @@ function namesIn(folder: string): string[] {
   }
 }
 
-/* The names in a folder as the system gives them, a few at a time, none where it cannot be read (Security #2457). */
-function* namesOf(folder: string, slice: number): Generator<string> {
+/* The names in a folder as the system gives them, a few at a time, none where it cannot be read (Security #2457). A name that
+   is not UTF-8 comes as null: read as text it holds U+FFFD, and a look by that text goes to the entry whose name it is in
+   UTF-8, whatever entry of another user that is, however many such names the user makes; the walk passes over it, as it
+   could never remove it. The system's bytes come as latin1, a character for each byte, and go back to bytes as they were. */
+function* namesOf(folder: string, slice: number): Generator<string | null> {
   let dir: Dir;
   try {
-    dir = opendirSync(folder, { bufferSize: slice });
+    dir = opendirSync(folder, { bufferSize: slice, encoding: 'latin1' });
   } catch {
     return;
   }
   try {
-    for (let entry = nextIn(dir); entry; entry = nextIn(dir)) yield entry.name;
+    for (let entry = nextIn(dir); entry; entry = nextIn(dir)) {
+      const bytes = Buffer.from(entry.name, 'latin1');
+      yield isUtf8(bytes) ? bytes.toString('utf8') : null;
+    }
   } finally {
     dir.closeSync();
   }
@@ -404,10 +412,12 @@ async function leftBy(walk: Walk, chain: readonly PinnedFolder[], at: readonly s
   if (!chainIntact(chain)) return;
   const here = chain.at(-1)!, counted = counts(at, walk.bound), open: OpenFolder[] = [];
   for (const name of namesOf(here.path, walk.limits.slice)) {
+    if (++walk.looked % walk.limits.slice === 0) await nextTurn();
+    if (name === null) continue;
     const seen = await othersEntry(walk, chain, name);
     if (seen === 'own') continue;
-    if (counted && countsAsOthers(name, seen)) walk.read += 1;
-    if (seen && openToAll(seen) && !walk.stop && !outside([...at, name], walk.bound)) keepOpen(open, { name, dev: seen.dev, ino: seen.ino }, walk.limits.entries + 2);
+    if (counted && countsAsOthers(seen)) walk.read += 1;
+    if (seen !== null && seen !== 'gone' && openToAll(seen) && !walk.stop && !outside([...at, name], walk.bound)) keepOpen(open, { name, dev: seen.dev, ino: seen.ino }, walk.limits.entries + 2);
   }
   if (!chainIntact(chain)) return;
   for (const one of open.sort(byName)) {
@@ -416,23 +426,24 @@ async function leftBy(walk: Walk, chain: readonly PinnedFolder[], at: readonly s
   }
 }
 
-/* What an entry is, where others own it, or null where it is gone; one the user owns is kept for removal. */
-async function othersEntry(walk: Walk, chain: readonly PinnedFolder[], name: string): Promise<Stats | 'own' | null> {
-  if (++walk.looked % walk.limits.slice === 0) await nextTurn();
-  const path = join(chain.at(-1)!.path, name), seen = await walk.look(path).catch(() => null);
-  if (seen?.uid !== walk.uid) return seen;
+/* What an entry is, where others own it, gone where it was gone, or null where the node may not look at it; one the user owns
+   is kept for removal. */
+async function othersEntry(walk: Walk, chain: readonly PinnedFolder[], name: string): Promise<Stats | 'own' | 'gone' | null> {
+  const path = join(chain.at(-1)!.path, name), seen = await walk.look(path).catch(lookFailed);
+  if (seen === 'gone' || seen?.uid !== walk.uid) return seen;
   if (!walk.found.has(path)) walk.found.set(path, { path, chain });
   return 'own';
 }
 
+const lookFailed = (error: unknown): 'gone' | null => ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'gone' : null);
+
 /* Whether an entry that is not the user's counts (Security #2457). A link to a file that has other names does not: the user
    may link a file of another user it may write to, and so make entries of others in numbers at no cost. A name gone before
-   the node looked at it counts, so names others make and remove use up the folders a cleanup enters, unless the node could
-   not read the name back: bytes that are not UTF-8 come as U+FFFD, the look of such a name fails, and the user may make such
-   names of its own. */
-function countsAsOthers(name: string, seen: Stats | null): boolean {
-  if (seen === null) return !name.includes('\uFFFD');
-  return seen.isDirectory() || seen.nlink <= 1;
+   the node looked at it counts, so names others make and remove use up the folders a cleanup enters; one the node may not
+   look at does not, as the user may make such, a mount of its own whose program is gone. */
+function countsAsOthers(seen: Stats | 'gone' | null): boolean {
+  if (seen === 'gone') return true;
+  return seen !== null && (seen.isDirectory() || seen.nlink <= 1);
 }
 
 /* The folders open to all of a folder a pass may enter, by the order of their names: no more than the count can reach and the
