@@ -8,6 +8,7 @@ import { deptName } from '../departments/templates.js';
 import { notStep } from '../tools/steps.js';
 import { identityOf, MACHINE_AWAY_MS, nodeIdentity, ownBuiltin, type NodeIdentity, type NodeHub } from '../nodes/hub.js';
 import { planHostContacts } from '../nodes/machine-contact.js';
+import { confirmedQuota, countsByAccount, planQuotas, type AccountQuota, type QuotaPlan } from '../conversation/account-limits.js';
 import { isBuiltinHost, planNodes, type NodeRow } from '../nodes/nodes.js';
 
 /* listed: a personal plan whose owner has several departments; the name lists them. */
@@ -43,6 +44,8 @@ export type SubView = {
   leaseMachine: string | null;
   /* Where an API connection's program sends its calls and in which protocol; none for a plan. */
   api: ApiEndpoint | null;
+  /* The quota of each account its nodes run on, for a plan whose quota counts by account; empty for any other (#2149). */
+  quotas: PlanQuota[];
   /* The models it runs: an API connection's own, or the ones its node reported. */
   models: ModelOption[];
   /* The place an API connection was given, which its place shows by department: the orchestrator, any department, or one
@@ -51,6 +54,24 @@ export type SubView = {
 };
 
 export type PlanAccount = { nodeId: string; hostname: string; tier: string | null; email?: string | null };
+
+/* An account a plan's nodes run on: the machines on it, whether its provider confirmed it, and its last reading with its
+   time, none before one. Neither the account's key nor its address, so whoever sees the plan sees no more of its accounts
+   than before. */
+export type PlanQuota = { machineIds: string[]; confirmed: boolean; limits: Limits | null; limitsUpdatedAt: string | null };
+
+const quotaView = (q: AccountQuota, machineOf: Map<string, string>): PlanQuota => ({
+  machineIds: q.nodeIds.flatMap(id => machineOf.get(id) ?? []),
+  confirmed: confirmedQuota(q.account),
+  limits: q.limitsUpdatedAt ? q.limits : null,
+  limitsUpdatedAt: q.limitsUpdatedAt?.toISOString() ?? null,
+});
+
+/* The quotas of each plan by its id: none for a plan whose quota is one. */
+async function quotaViews(db: Db, plans: (QuotaPlan & { id: string })[], allNodes: NodeRow[]): Promise<Map<string, PlanQuota[]>> {
+  const machineOf = new Map(allNodes.map(n => [n.id, n.machineId]));
+  return new Map(await Promise.all(plans.map(async (plan): Promise<[string, PlanQuota[]]> => [plan.id, countsByAccount(plan) ? (await planQuotas(db, plan.id)).map(q => quotaView(q, machineOf)) : []])));
+}
 
 /* Who asks for the view: the address of a plan's account goes to its owner and to the CEO. */
 export type Viewer = { id: string; companyId: string; scopeKind: string; isOwner?: boolean; via?: string; viaHead?: true };
@@ -207,6 +228,7 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
   const allNodes = await planNodes(db, rows.filter(r => r.kind === 'personal').map(r => r.id));
   const running = await runningOn(db, rows, isOnline);
   const { accountOf, connections } = await planConnections(db, allNodes, isOnline, viewer, running.nodes);
+  const quotas = await quotaViews(db, rows, allNodes);
   return rows.map(r => {
     const mine = allNodes.filter(n => n.subscriptionId === r.id);
     /* A plan's state is of one machine online, else what the plan was last. So it never shows signed in on one machine and
@@ -236,6 +258,7 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
       signedInOnce: r.kind === 'personal' && r.credVersion > 0,
       leaseMachine: (r.leaseNodeId && mine.find(n => n.id === r.leaseNodeId)?.hostname) || null,
       api: r.kind === 'api_key' ? apiEndpoint(r.provider, { baseUrl: r.baseUrl, protocol: r.apiProtocol }) : null,
+      quotas: quotas.get(r.id)!,
       models: modelsFor(r.provider, r.models),
       target: r.kind === 'api_key' && r.targetKind ? { kind: r.targetKind, id: r.targetId } : null,
     };

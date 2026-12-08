@@ -916,6 +916,18 @@ export const en = {
     groupShare: (group: string, share: string) => `${group}: ${share}`,
     resetUnknown: 'Reset time unknown',
     limitReached: (duration: string | null) => (duration ? `Limit reached, resets in ${duration}` : 'Limit reached'),
+    /* The provider refused a turn for its limit and said no time it starts over: when Hornhoof tries again, no reset (#2149). */
+    probeIn: (duration: string) => `next check in ${duration}`,
+    limitProbe: (duration: string | null) => (duration ? `Limit reached, next check in ${duration}` : 'Limit reached'),
+    /* The window a provider refused a turn for without saying which, so its length is not known. */
+    unknownWindow: 'Window unknown',
+    /* The quota of each account a plan's machines run on, for a plan whose provider counts it by account. */
+    quotas: {
+      title: 'Quota by account',
+      unknown: 'Unknown, no reading yet',
+      unconfirmed: 'The provider did not confirm this account, so its quota counts for this machine alone',
+      offline: (age: string) => `Offline, last reading ${age}`,
+    },
     notOnPlan: 'Not on this plan',
     noPlanLimits: 'Pay as you go, no plan limits',
     share: 'Tasks may use',

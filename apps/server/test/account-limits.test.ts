@@ -8,6 +8,7 @@ import { enqueueTurn, pump } from '../src/modules/conversation/queue.js';
 import { agentState } from '../src/modules/conversation/state.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
+import { onlineIn, subView } from '../src/modules/subscriptions/views.js';
 import { failureCompany } from './failure-company.js';
 
 /* #2149: a Codex plan's quota counts by the account each node runs on, as the provider confirmed it in its answer to a
@@ -71,7 +72,7 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
     const ben = await c.hire('Ben');
     const waiting = await c.turn(ben.id);
     expect(c.sentTo(waiting)).toEqual([]);
-    expect(await agentState(c.ctx, ben.id)).toMatchObject({ queued: 1, limitUntil: probe });
+    expect(await agentState(c.ctx, ben.id)).toMatchObject({ queued: 1, limitUntil: probe, limitProbe: true });
     expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', probeAt: probe });
   });
 
@@ -147,13 +148,32 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
     const two = await c.turn(ben.id);
     expect(new Set([...c.sentTo(one), ...c.sentTo(two)])).toEqual(new Set([c.alpha.id, c.beta.id]));
     /* An absolute time the node read and a week the provider named: each account until its own reset. */
-    await c.refuses(one, 'You’ve hit your usage limit. Try again at Dec 9th, 2099 3:45 PM.', { resetsAt: c.at(30) });
+    await c.refuses(one, 'You\u2019ve hit your usage limit. Try again at Dec 9th, 2099 3:45 PM.', { resetsAt: c.at(30) });
     await c.refuses(two, "You've hit your usage limit.", { window: 'seven_day', resetsAt: c.at(60) });
     const cid = await c.hire('Cid');
     expect(c.sentTo(await c.turn(cid.id))).toEqual([]);
     expect(await agentState(c.ctx, cid.id)).toMatchObject({ queued: 1, limitUntil: c.at(30) });
+    expect(await agentState(c.ctx, cid.id)).not.toHaveProperty('limitProbe');
     expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: UNKNOWN_WINDOW, utilization: 1, resetsAt: c.at(30) }] });
     expect((await c.planRow()).limits).not.toHaveProperty('probeAt');
+  });
+
+  it("shows each account with its machines, whether its provider confirmed it and its last reading, but neither its key nor its address", async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, null, c.used(0.2));
+    const [gamma] = await c.db.insert(machines).values({ companyId: c.companyId, personId: c.sub.ownerPersonId, machineKey: 'machine-of-gamma', hostname: 'gamma-box' }).returning();
+    const third = (await c.db.insert(nodes).values({ companyId: c.companyId, machineId: gamma!.id, subscriptionId: c.plan.id, status: 'ready', version: '0.46.4', keyHash: 'key-of-gamma' }).returning())[0]!;
+    await c.reads(third, ACCOUNT_B, null);
+    const read = new Date(c.now).toISOString();
+    const view = (await subView(c.db, onlineIn(c.ctx.hub, c.ctx.config), c.plan.id))!;
+    expect(view.quotas).toEqual([
+      { machineIds: [c.alpha.machineId], confirmed: true, limits: c.used(0.5), limitsUpdatedAt: read },
+      { machineIds: [c.beta.machineId], confirmed: false, limits: c.used(0.2), limitsUpdatedAt: read },
+      { machineIds: [gamma!.id], confirmed: true, limits: null, limitsUpdatedAt: null },
+    ]);
+    expect(JSON.stringify(view)).not.toContain(ACCOUNT_A);
+    expect(JSON.stringify(view)).not.toContain(ACCOUNT_B);
   });
 
   it('orders the accounts by when they let turns go, then by the room they have', () => {
@@ -186,5 +206,8 @@ describe("the quota of another program's plan (#2149)", () => {
     ]);
     const ben = await c.hire('Ben');
     expect(c.sentTo(await c.turn(ben.id))).toEqual([]);
+    expect(await agentState(c.ctx, ben.id)).toMatchObject({ limitUntil: probe });
+    expect(await agentState(c.ctx, ben.id)).not.toHaveProperty('limitProbe');
+    expect((await subView(c.db, onlineIn(c.ctx.hub, c.ctx.config), c.plan.id))!.quotas).toEqual([]);
   });
 });

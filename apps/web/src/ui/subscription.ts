@@ -1,4 +1,4 @@
-import { limitsStale, limitState, type LimitGroup, type PlanLimit } from '@hornhoof/protocol';
+import { limitsStale, limitState, UNKNOWN_WINDOW, type LimitGroup, type Limits, type PlanLimit } from '@hornhoof/protocol';
 import type { Language, Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
 import type { SubView } from '../types';
@@ -59,10 +59,21 @@ export function untilReset(t: Messages, language: Language, resetsAt: string | n
   return left ? { words: say(keepUnits(left)), title: clock(language, resetsAt)! } : { words: say(null) };
 }
 
-/* Until when a limit holds the employees, under the name of the model group it is about. */
-export function holdingWords(t: Messages, language: Language, limit: PlanLimit, now: number): LimitWords {
+/* When Hornhoof tries a plan, or the group shown for it, again that refused a turn for its limit and said no time the limit
+   starts over: a probe of Hornhoof's, never the provider's reset (#2149). None while a reset is known or nothing holds. */
+export const probeOf = (limits: Limits | null, state: PlanLimit): string | null =>
+  (state.reached && !state.resetsAt ? (state.group ?? limits)?.probeAt ?? null : null);
+
+/* A limit that holds the employees, with when Hornhoof tries again where the provider said no time it ends. */
+export type Holding = PlanLimit & { probeAt?: string | null };
+
+/* Until when a limit holds the employees, under the name of the model group it is about: the provider's reset, or the next
+   check where it said none. */
+export function holdingWords(t: Messages, language: Language, limit: Holding, now: number): LimitWords {
   const reached = t.cards.limitUntil(null);
-  return untilReset(t, language, limit.resetsAt, now, left => ofGroup(t, limit.group, left ? t.subs.usedAndReset(reached, t.subs.resetsIn(left)) : reached));
+  const probe = limit.resetsAt ? null : limit.probeAt ?? null;
+  const until = probe ? t.subs.probeIn : t.subs.resetsIn;
+  return untilReset(t, language, probe ?? limit.resetsAt, now, left => ofGroup(t, limit.group, left ? t.subs.usedAndReset(reached, until(left)) : reached));
 }
 
 const MINUTE = 60_000;
@@ -86,6 +97,7 @@ const WINDOW_MINUTES: Record<string, number> = { five_hour: 300, one_day: 1440, 
    the words after it, as ", Opus". A name with no number is all words. */
 export function windowParts(t: Messages, name: string): [piece: string, words: string] {
   if (name === 'month') return ['', t.subs.month];
+  if (name === UNKNOWN_WINDOW) return ['', t.subs.unknownWindow];
   const model = /^seven_day_([a-z]+)$/.exec(name)?.[1];
   if (model) return [t.subs.days(7), `, ${model[0]!.toUpperCase()}${model.slice(1)}`];
   const minutes = WINDOW_MINUTES[name] ?? Number(/^(\d+)_minutes$/.exec(name)?.[1]);

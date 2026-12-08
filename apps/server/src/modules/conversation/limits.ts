@@ -18,6 +18,13 @@ export function limitUntil(limits: Limits | null, updatedAt: string | Date | nul
 export const modelLimitUntil = (plan: { limits: Limits | null; limitsUpdatedAt: Date | null }, model: string | null, now = Date.now()): string | null =>
   limitUntil(limitsForModel(plan.limits, model), plan.limitsUpdatedAt, now);
 
+/* Whether the time a plan holds turns on this model until is a probe of Hornhoof's, not a reset its provider said: the
+   provider refused it and said no time it starts over (#2149). */
+export function limitIsProbe(plan: { limits: Limits | null; limitsUpdatedAt: Date | null }, model: string | null, now = Date.now()): boolean {
+  const until = modelLimitUntil(plan, model, now);
+  return until !== null && until === limitsForModel(plan.limits, model)?.probeAt;
+}
+
 /* When a window of the plan that used the share set for task turns starts over: the latest such reset still to come. */
 export function budgetUntil(limits: Limits | null, budget: number | null, updatedAt: string | Date | null, now = Date.now()): string | null {
   if (budget === null || budget >= 100) return null;

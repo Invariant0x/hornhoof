@@ -122,6 +122,9 @@ export type SubView = {
   signedInOnce: boolean;
   /* The machine a Codex plan signed in once runs on now, one at a time. */
   leaseMachine: string | null;
+  /* The quota of each account its machines run on, for a plan whose quota counts by account; empty or, from an older
+     server, none for any other (#2149). */
+  quotas?: PlanQuota[];
   /* Included by the subscriptions list only. Other views of a plan omit its agents. */
   agents?: RunningAgent[];
   /* Where an API connection's program sends its calls and in which protocol; none for a plan or on an older server. */
@@ -146,6 +149,9 @@ export type TokenPeriods = { today: TokenSum; week: TokenSum; month: TokenSum; a
 export type ModelTokens = { model: string | null; total: number };
 
 export type PlanAccount = { nodeId: string; hostname: string; tier: string | null; email?: string | null };
+/* An account a plan's machines run on: the machines on it, whether its provider confirmed it, so they share one quota, and
+   its last reading with its time, none before one. */
+export type PlanQuota = { machineIds: string[]; confirmed: boolean; limits: Limits | null; limitsUpdatedAt: string | null };
 
 /* turnkey: each member does a task alone from start to finish, with no stages and nobody else of the department. */
 export type Team = { id: string; name: string; about: string; stage: number; gate: boolean; turnkey: boolean };
@@ -330,6 +336,8 @@ export type OrchestratorState = {
   ready: boolean;
   /* The plan is at its limit until then; its turns wait, and people may still write. */
   limitUntil?: string | null;
+  /* That time is when Hornhoof tries the plan again, as its provider said no time its limit starts over (#2149). */
+  limitProbe?: true;
   /* The plan used the share set for tasks until then; workers' task turns wait, people's messages still go. */
   budgetUntil?: string | null;
   /* The oldest turn its plan holds, and why. */

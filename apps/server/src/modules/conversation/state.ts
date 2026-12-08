@@ -1,5 +1,5 @@
 import { orchestratorOf } from './turn-records.js';
-import { modelLimitUntil, shareUntil } from './limits.js';
+import { limitIsProbe, modelLimitUntil, shareUntil } from './limits.js';
 import { placement, outdated, holdsWork, liveSubscription, programNode, conversationOf, lookRoom, type Placement } from './placement.js';
 import { countOnly, idOnly } from '../../db/selections.js';
 import type { MachineDrain } from '@hornhoof/protocol';
@@ -28,6 +28,8 @@ export type AgentState = FailureState & {
   modelWait?: ModelWait;
   /* Its plan is at its limit until then: its turns wait in line, and people may still write to it. */
   limitUntil: string | null;
+  /* That time is when Hornhoof tries the plan again, as its provider said no time its limit starts over (#2149). */
+  limitProbe?: true;
   /* Its plan used the share set for tasks until then: its turns wait, people's own messages still go. */
   budgetUntil: string | null;
   /* The oldest turn its plan holds, and why. */
@@ -112,10 +114,14 @@ export async function drainInTheWay(ctx: Ctx, agent: { nodeId: string | null } |
 /* What its plan holds back now. */
 export const planHolds = (sub: Awaited<ReturnType<typeof liveSubscription>>, agent: { kind: string; model: string }) => ({
   limitUntil: sub ? modelLimitUntil(sub, agent.model) : null,
+  ...probeNote(sub, agent.model),
   budgetUntil: sub ? budgetHoldUntil(agent, sub) : null,
 });
 
-export async function planState(ctx: Ctx, agent: PlanAgent | undefined, sub: Awaited<ReturnType<typeof liveSubscription>>): Promise<Pick<AgentState, 'limitUntil' | 'budgetUntil' | 'held'>> {
+/* That its plan's hold ends with a probe, where it does. */
+const probeNote = (sub: Awaited<ReturnType<typeof liveSubscription>>, model: string): Pick<AgentState, 'limitProbe'> => (sub && limitIsProbe(sub, model) ? { limitProbe: true } : {});
+
+export async function planState(ctx: Ctx, agent: PlanAgent | undefined, sub: Awaited<ReturnType<typeof liveSubscription>>): Promise<Pick<AgentState, 'limitUntil' | 'limitProbe' | 'budgetUntil' | 'held'>> {
   return {
     ...planHolds(sub, agent ?? { kind: 'worker', model: '' }),
     held: agent ? planHoldView(await planHeld(ctx, agent, sub)) : null,

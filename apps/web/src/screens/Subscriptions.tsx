@@ -21,7 +21,7 @@ import { CardFrame, NameWithSign } from '../ui/Cards';
 import { CardTabs, type CardTab } from '../ui/CardTabs';
 import { PayIcon, ProviderMark } from '../ui/icons';
 import { AgentsCell, agentAmounts, RunningNow } from '../ui/RunningNow';
-import { LimitCell, PlanHeadLimits } from '../ui/PlanLimits';
+import { AccountQuotas, LimitCell, PlanHeadLimits } from '../ui/PlanLimits';
 import { providerFilter, type FilterGroup } from '../ui/TableTools';
 import { HeldTable, SortTable, type TableColumn } from '../ui/SortTable';
 import type { TableSearch } from '../ui/TableTools';
@@ -614,12 +614,13 @@ function MachineOfPlan({ sub: s, machine: m }: { sub: SubView; machine: PlanMach
   );
 }
 
-/* The Machines tab: a block for each machine of the plan. */
-function MachinesPanel({ sub: s }: { sub: SubView }) {
+/* The Machines tab: the quota of each account its machines run on where its provider counts it so, then a block for each
+   machine of the plan. */
+function MachinesPanel({ sub: s, now }: { sub: SubView; now: number }) {
   const t = useT();
   if (s.kind === 'api_key') return <Blocks><Block wide title={t.subs.builtin}><p className="cb-note cb-row">{t.cards.builtinSmall}</p></Block></Blocks>;
   if (!s.machines.length) return <Blocks><Block wide title={t.cards.tabs.machines}><p className="cb-note cb-row">{t.subs.noMachine}</p></Block></Blocks>;
-  return <Blocks>{s.machines.map(m => <MachineOfPlan key={m.id} sub={s} machine={m} />)}</Blocks>;
+  return <Blocks><AccountQuotas sub={s} now={now} />{s.machines.map(m => <MachineOfPlan key={m.id} sub={s} machine={m} />)}</Blocks>;
 }
 
 /* The head of a plan's card: its provider, name and how it is paid, its state, and at the end its limits. */
@@ -642,7 +643,7 @@ function SubscriptionDetails({ sub: s, me, controls, now }: PlanProps & { now: n
   const panels: Record<PlanTab, () => ReactNode> = {
     people: () => <EmployeesPanel sub={s} me={me} controls={controls} fix={fix} />,
     usage: () => <UsagePanel sub={s} />,
-    machines: () => <MachinesPanel sub={s} />,
+    machines: () => <MachinesPanel sub={s} now={now} />,
     settings: () => (
       <Blocks>
         <AccountBlock sub={s} me={me} controls={controls} />

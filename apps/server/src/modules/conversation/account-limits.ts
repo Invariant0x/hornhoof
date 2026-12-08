@@ -14,7 +14,10 @@ export const countsByAccount = (plan: QuotaPlan): boolean => plan.kind === 'pers
 
 /* The account a node's quota counts to: the one its provider confirmed, else the node alone, whose quota no other node
    shares on a match nobody confirmed. */
-export const quotaAccount = (node: { id: string; accountKey: string | null }): string => node.accountKey ?? `node:${node.id}`;
+const OWN = 'node:';
+export const quotaAccount = (node: { id: string; accountKey: string | null }): string => node.accountKey ?? `${OWN}${node.id}`;
+/* Whether the provider confirmed this account, so other nodes on it may share its quota. */
+export const confirmedQuota = (account: string): boolean => !account.startsWith(OWN);
 
 /* The account the quota of this node counts to. */
 export async function nodeQuotaAccount(db: Db, nodeId: string): Promise<string> {
