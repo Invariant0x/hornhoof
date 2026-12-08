@@ -1,8 +1,6 @@
-import { seedCatalogPipelines } from '../tracker/pipelines.js';
 import { idOnly, only } from '../../db/selections.js';
 import { notificationMessage } from '../events/notifications.js';
-import { DEPARTMENT_TEMPLATES, type TemplateKey } from '@hornhoof/protocol';
-import { ensureOpenTurn } from '../tasks/turn-department.js';
+import type { TemplateKey } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNotNull, isNull, max, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -25,7 +23,7 @@ import { orchestratorOf } from '../conversation/turn-records.js';
 import { appendEvent } from '../events/store.js';
 import type { Tx } from '../tasks/state.js';
 import { backOn } from '../tasks/wake.js';
-import { planFor, productRoster, rosterOf, templateRoster, templateTeams } from './roster.js';
+import { planFor, productRoster, templateRoster } from './roster.js';
 import { checkStaff, departmentOf, grantingSkillOn, HireLine, requiredState, servingSubscriptions, spotIn } from '../tools/staff.js';
 import { BuildItem, checkItems, inPlaces, isChange, isDivision, isMove, isNew, isSplit, type TeamChange } from '../tools/structure.js';
 import { buildDivision, newDepartment, staffDepartment, startBuilding, addProducts, hireLines, type Created, type DivisionNote, type Removed } from '../divisions/build.js';
@@ -41,7 +39,6 @@ import { departmentBranches } from './branches.js';
 import { coversEveryPart } from '../testruns/github-status.js';
 import { deptName, TEMPLATE_TEXT } from './templates.js';
 import { nextRevision } from '../tracker/revision.js';
-import { slotCapOfNew } from '../tasks/slots.js';
 
 const IdParams = z.object({ id: z.uuid() });
 const TeamParams = z.object({ id: z.uuid(), teamId: z.uuid() });
