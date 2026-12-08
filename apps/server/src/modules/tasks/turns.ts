@@ -79,16 +79,18 @@ async function placeInDepartment(ctx: Ctx, by: Pick<By, 'agentId'>, companyId: s
   if (!item.department) throw refuse(400, 'task_invalid', `"${item.title}" names no department.`);
   const [dept] = await ctx.db.select().from(departments).where(and(eq(departments.id, item.department), eq(departments.companyId, companyId), isNull(departments.parentId)));
   if (!dept) throw refuse(404, 'department_unknown', `There is no department ${item.department}. Call company for the ids.`);
-  if (item.product) {
-    const [product] = await ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.id, item.product), eq(departments.parentId, dept.id)));
-    if (!product) throw refuse(404, 'department_unknown', `${item.product} is not a product of this department.`);
-  }
+  if (item.product) await requireProduct(ctx, dept.id, item.product);
   const head = await departmentHead(ctx, dept.id, { evenOff: true });
   if (!head) throw refuse(409, 'no_head', `"${item.title}": its department has no head yet. Propose staff for it first.`);
   if (await switchedOff(ctx.db, dept.id, head)) throw refuse(409, 'switched_off', `"${item.title}": its department is switched off right now. Give it no work until people switch it on.`);
   await headMayHold(ctx, by, companyId, item, head);
   const tracker = await newTrackerFields(ctx, companyId, taskSpot({ departmentId: dept.id, productId: item.product ?? null }), null, item, head.id);
   return { ...item, department: dept.id, division: null, head, tracker };
+}
+
+async function requireProduct(ctx: Ctx, departmentId: string, productId: string): Promise<void> {
+  const [product] = await ctx.db.select(idOnly(departments)).from(departments).where(and(eq(departments.id, productId), eq(departments.parentId, departmentId)));
+  if (!product) throw refuse(404, 'department_unknown', `${productId} is not a product of this department.`);
 }
 
 /* Every item has a title and names a department or a division. */
