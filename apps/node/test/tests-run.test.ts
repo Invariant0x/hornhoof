@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
@@ -11,6 +11,12 @@ import type { Remover } from '../src/disk/leftovers.js';
 import { clearShared, partFiles, partFolders, PartsAfterStart, putOutputs, removeOldParts, runTests, SHARED_WALK, stopTestUser, type PartFiles } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 import { listenIn } from '../../../test-support/ports.mjs';
+
+/* The node's reads of folders, watched and passed on as they are (Security #2457). */
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, readdirSync: vi.fn(fs.readdirSync), opendirSync: vi.fn(fs.opendirSync) };
+});
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
 /* A part's time that never runs out: the longest a timer waits, less the minute what a part made may still take to go on
@@ -874,7 +880,7 @@ describe("the shared folders after a part", () => {
 
     expect(await clearShared(user, [shared], { proc: join(shared, 'no-proc'), look: sharedLook, remove: fails })).toEqual([`What user ${user.uid} left in the shared folders stays: the processes of the machine cannot be read`]);
     expect(calls).toEqual([]);
-    expect(await clearShared(user, [shared], { proc, look: sharedLook, remove: fails })).toEqual([`${join(shared, 'u-held')} stays: not all of it could be removed`]);
+    expect(await clearShared(user, [shared], { proc, look: sharedLook, remove: fails })).toEqual([`${JSON.stringify(join(shared, 'u-held'))} stays: not all of it could be removed`]);
     expect(calls).toEqual([{ path: join(shared, 'u-held'), as: user }]);
   });
 
@@ -897,12 +903,13 @@ describe("the shared folders after a part", () => {
     mkdirSync(join(shared, 'open'), { mode: 0o777 });
     chmodSync(join(shared, 'open'), 0o777);
     writeFileSync(join(shared, 'open', 'u-inner.txt'), 'temp\n');
-    writeFileSync(join(shared, 'zz-after'), 'other\n');
     writeFileSync(join(elsewhere, 'u-inner.txt'), 'must-not-delete\n');
     const calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    /* Swapped once the walk looked at what the user left in it (Security #2457: the walk enters a folder after it read the
+       one above, so a swap made while it read that one is a folder it never enters). */
     const look = async (path: string): Promise<Stats> => {
       const seen = await sharedLook(path);
-      if (path === join(shared, 'zz-after')) {
+      if (path === join(shared, 'open', 'u-inner.txt')) {
         rmSync(join(shared, 'open'), { recursive: true, force: true });
         symlinkSync(elsewhere, join(shared, 'open'));
       }
@@ -913,7 +920,7 @@ describe("the shared folders after a part", () => {
 
     expect(calls).toEqual([]);
     expect(readFileSync(join(elsewhere, 'u-inner.txt'), 'utf8')).toBe('must-not-delete\n');
-    expect(stays).toEqual([`${join(shared, 'open', 'u-inner.txt')} stays: its folder changed while the node looked at it`]);
+    expect(stays).toEqual([`${JSON.stringify(join(shared, 'open', 'u-inner.txt'))} stays: its folder changed while the node looked at it`]);
   });
 
   /* #2457: whoever may write where every user writes could nest a thousand folders open to all, and a walk that checked every
@@ -964,7 +971,7 @@ describe("the shared folders after a part", () => {
   });
 
   it('looks at every entry of the shared folder itself, whatever the count: what others left there hides nothing the user left', async () => {
-    const shared = nodeDir(), proc = nodeDir(), limits = { entries: 5, folder: 5 };
+    const shared = nodeDir(), proc = nodeDir(), limits = { entries: 5 };
     for (let n = 0; n < 20; n++) writeFileSync(join(shared, `a-${n}`), 'theirs\n');
     writeFileSync(join(shared, 'u-0'), 'x');
     writeFileSync(join(shared, 'u-1'), 'x');
@@ -1037,35 +1044,79 @@ describe("the shared folders after a part", () => {
   });
 
   /* Security #2457: one folder of others, filled with millions of names, links to one file of theirs that take no room, was
-     read whole at once and every entry of it looked at, as the count only counted it after: the node said nothing while it
-     read, after every part. It looks at no more entries of others in one folder of others than its bound, and says so. */
-  it('looks at no more entries of others in a folder of others than its bound, and says so', async () => {
-    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
-    openFolders(shared, ['small', 'wide']);
-    for (let n = 0; n < 2000; n++) writeFileSync(join(shared, 'wide', `o-${n}`), '');
-    let inWide = 0;
-    const look = (path: string) => {
-      if (path.startsWith(join(shared, 'wide') + '/')) inWide++;
-      return lookAtOnce(path);
-    };
+     read whole at once, and the node said nothing while it read, after every part. It is read a slice at a time. */
+  it('reads the shared folders a slice at a time, never one whole at once', async () => {
+    const shared = nodeDir(), proc = nodeDir();
+    openFolders(shared, ['a']);
+    vi.mocked(readdirSync).mockClear();
+    vi.mocked(opendirSync).mockClear();
 
-    const stays = await clearShared(user, [shared], { proc, look, remove: removing(calls), limits: { folder: 1000 } });
+    await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing([]) });
 
-    /* A thousand of others, the one the user left where the node came to it before them, and that one again as it goes. */
-    expect(inWide).toBeLessThanOrEqual(1002);
-    expect(calls.map(call => call.path)).toContain(join(shared, 'small', 'u-left'));
-    expect(stays).toEqual([`${JSON.stringify(join(shared, 'wide'))}: a folder every user may write to holds 1000 entries of others and more, and the node looks no further in it in one cleanup`]);
+    const walked = (path: string) => path === shared || path.startsWith(`${shared}/`);
+    expect(vi.mocked(readdirSync).mock.calls.map(([path]) => String(path)).filter(walked)).toEqual([]);
+    expect(vi.mocked(opendirSync).mock.calls.map(([path, options]) => [String(path), options]).filter(([path]) => walked(path as string))).toEqual([
+      [shared, { bufferSize: SHARED_WALK.slice }],
+      [join(shared, 'a'), { bufferSize: SHARED_WALK.slice }],
+    ]);
   });
 
-  /* Security #2457: the bound counts entries of others alone, so a part that fills a folder of others with entries of its own
-     makes the node look at no less of it: all of them go. */
-  it("looks at every entry of the user's own in a folder of others, whatever the bound", async () => {
+  /* Security #2457: a folder read only in part keeps what lies past the part from every cleanup, as the system gives its names
+     in the same order each time: every entry of a folder of others is looked at, however many others put there. */
+  it('looks at every entry of a folder of others however many entries of others it holds, so none hides what the user left past them', async () => {
     const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
-    openFolders(shared, ['mine']);
-    for (let n = 0; n < 1500; n++) writeFileSync(join(shared, 'mine', `u-${n}`), 'x');
+    openFolders(shared, ['wide']);
+    for (let n = 1; n <= 12_000; n++) writeFileSync(join(shared, 'wide', `o-${n}`), '');
+    writeFileSync(join(shared, 'wide', 'u-late'), 'x');
 
-    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { folder: 1000 } })).toEqual([]);
-    expect(calls).toHaveLength(1501);
+    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls) })).toEqual([]);
+    expect(calls.map(call => call.path).sort()).toEqual([join(shared, 'wide', 'u-late'), join(shared, 'wide', 'u-left')]);
+  });
+
+  /* Security #2457: a part may link a file of another user it may write to as often as it likes, at no cost; such links count
+     for nothing, as the user's own entries do, so they push nothing it left past the count. */
+  it('counts no link to a file with other names, so links a part made push nothing it left past the count', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    openFolders(shared, ['a', 'b']);
+    writeFileSync(join(shared, 'a', 'o-base'), 'theirs\n');
+    for (let n = 0; n < 10; n++) linkSync(join(shared, 'a', 'o-base'), join(shared, 'a', `o-link-${n}`));
+
+    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { entries: 4 } })).toEqual([]);
+    expect(calls.map(call => call.path).sort()).toEqual([join(shared, 'a', 'u-left'), join(shared, 'b', 'u-left')]);
+  });
+
+  /* Security #2457: a name gone before the node looked at it counts, so whoever makes and removes names cannot keep a cleanup
+     going past the count. */
+  it('counts the names that were gone before the node looked at them', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    openFolders(shared, ['a', 'b']);
+    for (let n = 0; n < 4; n++) writeFileSync(join(shared, 'a', `gone-${n}`), '');
+    const look = (path: string) => (basename(path).startsWith('gone-') ? Promise.reject(new Error('ENOENT')) : lookAtOnce(path));
+
+    expect(await clearShared(user, [shared], { proc, look, remove: removing(calls), limits: { entries: 4 } })).toEqual([
+      `${shared}: the node reads 4 entries of the folders of others in it every user may write to in one cleanup, so those past them are looked into after the next part`,
+    ]);
+    expect(calls.map(call => call.path)).toEqual([join(shared, 'a', 'u-left')]);
+  });
+
+  /* Security #2457: the node keeps, of the folders open to all in a folder, only as many by name as the count can reach. Each
+     folder it tries to enter counts, entered or not, so where the count stops is the next it would have entered, though
+     folders it tried were no longer the ones it looked at. */
+  it('stops where the count stops, though folders it tried to enter were no longer the ones it looked at', async () => {
+    const shared = nodeDir(), proc = nodeDir(), calls: { path: string; as: { uid: number; gid: number } }[] = [];
+    const names = Array.from({ length: 10 }, (_, n) => `f${n}`);
+    openFolders(shared, names);
+    const swapped = new Set(['f0', 'f1', 'f2'].map(name => join(shared, name)));
+    const looksSwapped = async (path: string): Promise<Stats> => {
+      const seen = await lookAtOnce(path);
+      return swapped.has(path) ? Object.assign(Object.create(seen) as Stats, { ino: seen.ino + 1_000_000 }) : seen;
+    };
+    const stopped = `${shared}: the node reads 2 entries of the folders of others in it every user may write to in one cleanup, so those past them are looked into after the next part`;
+
+    expect(await clearShared(user, [shared], { proc, look: looksSwapped, remove: removing(calls), limits: { entries: 2 } })).toEqual([stopped]);
+    expect(calls).toEqual([]);
+    expect(await clearShared(user, [shared], { proc, look: lookAtOnce, remove: removing(calls), limits: { entries: 2 } })).toEqual([stopped]);
+    expect(calls.map(call => call.path)).toEqual([join(shared, 'f2', 'u-left')]);
   });
 
   /* Security #2457: what the user owns does not count, so a part that fills a folder of others with entries of its own cannot
