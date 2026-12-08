@@ -227,7 +227,7 @@ People are drawn with an orthographic camera tilted 19 degrees down, not the 30 
 | `hold_scroll` | Waiting at the altar for a person's answer |
 | `pray` | Facing the camera, hands raised: the limit used up, and by an empty store |
 | `sad_sit` | Sitting on the ground, sad: the limit used up |
-| `broken_tool` | Sitting with a broken tool (a failed turn) |
+| `broken_tool` | Sitting with a broken tool (a failed turn). Not drawn for now: a look without it shows `sad_sit` for a failed turn |
 | `sleep` | Lying asleep (its machine is offline, night in the district, or the limit used up), with the `sleep_z` loop over the head |
 
 A missing animation falls back to `walk` for moving states and to `idle` for the rest.

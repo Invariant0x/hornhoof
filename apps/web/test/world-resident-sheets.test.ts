@@ -124,6 +124,31 @@ describe('Body types of residents (#1975)', () => {
   });
 });
 
+describe('A resident whose turn failed (#2034, Design 08.12)', () => {
+  const at = 'people/egypt-architect/tier_3/';
+  const failed = resident({ pose: 'broken_tool' });
+  const pathOf = (files: Record<string, ArtIndexEntry>) => resolveResidentArt(EGYPT_WORLD_PACK, index(files), failed, 0)?.layers[0]?.path;
+
+  it('sits sad, facing the camera, where its look has no broken-tool sheet, and stands where it has neither', () => {
+    expect(pathOf({ [`${at}idle.png`]: sheet(4), [`${at}sad_sit.png`]: sheet(4, ['S']) })).toBe(`${at}sad_sit.png`);
+    const art = resolveResidentArt(EGYPT_WORLD_PACK, index({ [`${at}sad_sit.png`]: sheet(4, ['S']) }), resident({ pose: 'broken_tool', facing: 'NW' }), 0)!;
+    expect([art.mirror, art.layers[0]!.frame.y]).toEqual([false, 0]);
+    expect(pathOf({ [`${at}idle.png`]: sheet(4) })).toBe(`${at}idle.png`);
+  });
+
+  it('shows the broken tool where the look has that sheet', () => {
+    expect(pathOf({ [`${at}sad_sit.png`]: sheet(4, ['S']), [`${at}broken_tool.png`]: sheet(4) })).toBe(`${at}broken_tool.png`);
+  });
+
+  it('sits sad for every look of the pack, not one alone', () => {
+    for (const look of EGYPT_WORLD_PACK.art!.people!.looks) {
+      const r = resident({ pose: 'broken_tool', look: { id: look, label: 'L', prop: 'none', headgear: 'none' } as ResidentEntity['look'] });
+      const files = index({ [`people/${look}/tier_3/sad_sit.png`]: sheet(4, ['S']), [`people/${look}/tier_3/idle.png`]: sheet(4) });
+      expect(resolveResidentArt(EGYPT_WORLD_PACK, files, r, 0)?.layers[0]?.path, look).toBe(`people/${look}/tier_3/sad_sit.png`);
+    }
+  });
+});
+
 describe('The Z-z-z over a sleeper (#1975)', () => {
   const z: ArtIndexEntry = { w: 64 * 6, h: 96, passport: { frameW: 64, frameH: 96, frames: 6, fps: 3, anchor: { x: 32, y: 90 }, attach: 'head' } };
 

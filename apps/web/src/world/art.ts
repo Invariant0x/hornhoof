@@ -1468,17 +1468,28 @@ function residentSheet(pack: WorldPackManifest, index: ArtIndex | null, resident
   return looks.length > 0 ? foundSheet(people, index, resident, looks) : null;
 }
 
-/* The sheet a resident shows: its pose's animation, else walking or standing, from its outfit tier down. */
+/* A pose a look may have no sheet for, and the sheet it shows instead before standing: a resident whose turn failed
+   sits sad where its look has no broken tool (#2034, Design 08.12: broken_tool is not drawn, for any look). */
+const STAND_IN_ANIMATIONS: Readonly<Partial<Record<ResidentAnimationId, ResidentAnimationId>>> = { broken_tool: 'sad_sit' };
+
+/* The animations a pose looks for, in order: its own, its stand-in, walking for a moving one, then standing. */
+function animationsFor(wanted: ResidentAnimationId): ResidentAnimationId[] {
+  const anims: ResidentAnimationId[] = [wanted];
+  const standIn = STAND_IN_ANIMATIONS[wanted];
+  if (standIn) anims.push(standIn);
+  if (MOVING_ANIMATIONS.has(wanted) && wanted !== 'walk') anims.push('walk');
+  if (wanted !== 'idle') anims.push('idle');
+  return anims;
+}
+
+/* The sheet a resident shows: its pose's animation, else its stand-in, walking or standing, from its outfit tier down. */
 function foundSheet(
   people: NonNullable<WorldArtCatalog['people']>,
   index: ArtIndex,
   resident: ResidentEntity,
   looks: readonly string[],
 ): FoundSheet | null {
-  const wanted = POSE_ANIMATIONS[resident.pose] ?? 'idle';
-  const anims: ResidentAnimationId[] = [wanted];
-  if (MOVING_ANIMATIONS.has(wanted) && wanted !== 'walk') anims.push('walk');
-  if (wanted !== 'idle') anims.push('idle');
+  const anims = animationsFor(POSE_ANIMATIONS[resident.pose] ?? 'idle');
   /* Its own body, else the male_slim sheet, else any body of the same look: the look stays its own. */
   const bodies = [...new Set<ResidentBody>([residentBody(resident.agentId), 'male_slim', ...RESIDENT_BODIES])];
 
