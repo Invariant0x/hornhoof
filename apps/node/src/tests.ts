@@ -192,21 +192,57 @@ const SHARED = ['/tmp', '/var/tmp', '/dev/shm'];
 type PinnedFolder = { path: string; real: string; dev: number; ino: number; root?: true };
 type FoundShared = { path: string; chain: readonly PinnedFolder[] };
 
+/* How far the node walks into folders of others that every user may write to, nested in one another, and how many entries of
+   one shared folder it looks at in one cleanup (#2457). Whoever may write there could nest a thousand such folders, and the
+   walk checks every folder above the one it reads: usual nesting is a folder or two, so what lies deeper stays, and what is
+   past the count waits for the next cleanup, which goes on from where this one stopped. The walk gives the event loop a turn
+   at each folder and every slice of entries, so the node goes on talking to the server while it walks. */
+export const SHARED_WALK = { depth: 8, entries: 10_000, slice: 64 } as const;
+type WalkLimits = { depth: number; entries: number; slice: number };
+export type SharedOptions = RunsOptions & { limits?: Partial<WalkLimits> };
+type Walk = { uid: number; look: (path: string) => Promise<Stats>; limits: WalkLimits; found: FoundShared[]; looked: number; from: readonly string[] | null; stop: readonly string[] | null; deeper: string | null };
+
+/* Where the walk of a shared folder for a user stopped at its limit, by the names from that folder down. */
+const walkedTo = new Map<string, readonly string[]>();
+const nextTurn = (): Promise<void> => new Promise(resolve => { setImmediate(resolve); });
+
 /* Removes what the user of checks left in these folders and in the folders of others inside them every user may write to, so
    the next part, of whatever department, finds none of it. It goes with that user's rights alone, once no program of theirs
    runs: one that slipped past the stop could swap a folder for a link while a removal with the node's rights, which are root's,
    went through it (#2428). A link of theirs goes, never what it points to, and what others own stays. The node only looks,
    never following a link, and walks no folder that is no longer the one it looked at. What stays, and why. */
-export async function clearShared(user: JobUser, places: readonly string[], options: RunsOptions = {}): Promise<string[]> {
-  const look = options.look ?? lookNow, found: FoundShared[] = [];
-  for (const place of places) {
-    const root = pinRoot(place);
-    if (root) await leftBy(user.uid, [root], look, found);
-  }
-  if (!found.length) return [];
+export async function clearShared(user: JobUser, places: readonly string[], options: SharedOptions = {}): Promise<string[]> {
+  const look = options.look ?? lookNow, limits = { ...SHARED_WALK, ...options.limits }, found: FoundShared[] = [], notes: string[] = [];
+  for (const place of places) notes.push(...(await walkShared(user.uid, place, look, limits, found)));
+  if (!found.length) return notes;
   const why = await stillRunning(user.uid, options.proc ?? '/proc');
-  if (why) return [`What user ${user.uid} left in the shared folders stays: ${why}`];
-  return removeLeft(found, user, options.remove ?? removeOwned, look);
+  if (why) return [`What user ${user.uid} left in the shared folders stays: ${why}`, ...notes];
+  return [...(await removeLeft(found, user, options.remove ?? removeOwned, look)), ...notes];
+}
+
+/* One shared folder walked for a user, from where the last cleanup stopped; what the walk did not look at, and why. */
+async function walkShared(uid: number, place: string, look: (path: string) => Promise<Stats>, limits: WalkLimits, found: FoundShared[]): Promise<string[]> {
+  const root = pinRoot(place);
+  if (!root) return [];
+  const key = `${uid}:${place}`, walk: Walk = { uid, look, limits, found, looked: 0, from: walkedTo.get(key) ?? null, stop: null, deeper: null };
+  await leftBy(walk, [root], []);
+  if (walk.stop) walkedTo.set(key, walk.stop);
+  else walkedTo.delete(key);
+  return walkNotes(place, walk);
+}
+
+function walkNotes(place: string, walk: Walk): string[] {
+  const notes: string[] = [];
+  if (walk.deeper) notes.push(`${walk.deeper}: folders every user may write to, nested deeper than ${walk.limits.depth} in one another, are not looked into`);
+  if (walk.stop) notes.push(`${place}: the node looks at ${walk.limits.entries} entries of a shared folder in one cleanup, so the rest is looked at after the next part`);
+  return notes;
+}
+
+/* Whether names, from the shared folder down, come before where the last walk stopped and are not on the way to it: those it
+   looked at already. */
+function before(at: readonly string[], from: readonly string[]): boolean {
+  for (let i = 0; i < Math.min(at.length, from.length); i++) if (at[i] !== from[i]) return at[i]! < from[i]!;
+  return false;
 }
 
 /* Why what a user owns stays this time, or null once no program of theirs runs. */
@@ -280,24 +316,40 @@ const intactOne = (one: PinnedFolder): boolean => {
 
 const chainIntact = (chain: readonly PinnedFolder[]): boolean => chain.every(intactOne);
 
-/* What a user owns in a folder, and in the folders of others in it every user may write to. */
-async function leftBy(uid: number, chain: readonly PinnedFolder[], look: (path: string) => Promise<Stats>, found: FoundShared[]): Promise<void> {
-  const here = chain.at(-1)!, names = namesIn(here.path);
+/* What a user owns in a folder, and in the folders of others in it every user may write to, by the order of their names. The
+   folders above are checked once, after the names are read, not again for each entry (#2457): what is found is checked again
+   before and after its removal, which goes with its owner's rights alone. */
+async function leftBy(walk: Walk, chain: readonly PinnedFolder[], names: readonly string[]): Promise<void> {
+  await nextTurn();
+  const here = chain.at(-1)!, inside = namesIn(here.path).sort();
   if (!chainIntact(chain)) return;
-  for (const name of names) {
-    const path = join(here.path, name), seen = await look(path).catch(() => null);
-    if (!chainIntact(chain)) return;
-    if (seen?.uid === uid) found.push({ path, chain });
-    else if (seen && openToAll(seen)) await enterOpenFolder(uid, chain, name, seen, look, found);
+  for (const name of inside) {
+    const at = [...names, name];
+    if (walk.from && before(at, walk.from)) continue;
+    if (walk.looked >= walk.limits.entries) walk.stop = at;
+    else await lookAt(walk, chain, name, at);
+    if (walk.stop) return;
   }
+}
+
+async function lookAt(walk: Walk, chain: readonly PinnedFolder[], name: string, at: readonly string[]): Promise<void> {
+  if (++walk.looked % walk.limits.slice === 0) await nextTurn();
+  const path = join(chain.at(-1)!.path, name), seen = await walk.look(path).catch(() => null);
+  if (seen?.uid === walk.uid) walk.found.push({ path, chain });
+  else if (seen && openToAll(seen)) await enterOpenFolder(walk, chain, name, seen, at);
 }
 
 const openToAll = (seen: Stats) => seen.isDirectory() && (seen.mode & 0o002) !== 0;
 
-/* Enters a world-writable folder only while it is still a real folder with the same dev/ino and ancestor chain. */
-async function enterOpenFolder(uid: number, chain: readonly PinnedFolder[], name: string, seen: Stats, look: (path: string) => Promise<Stats>, found: FoundShared[]): Promise<void> {
-  const here = chain.at(-1)!, next = pinFolder(join(here.path, name), join(here.real, name), seen);
-  if (next && chainIntact(chain)) await leftBy(uid, [...chain, next], look, found);
+/* Enters a world-writable folder only while it is still a real folder with the same dev/ino, and no deeper than the limit. */
+async function enterOpenFolder(walk: Walk, chain: readonly PinnedFolder[], name: string, seen: Stats, at: readonly string[]): Promise<void> {
+  const here = chain.at(-1)!, path = join(here.path, name);
+  if (chain.length > walk.limits.depth) {
+    walk.deeper ??= path;
+    return;
+  }
+  const next = pinFolder(path, join(here.real, name), seen);
+  if (next) await leftBy(walk, [...chain, next], at);
 }
 
 /* What the user of a part, a build or a sync left where every user writes, once their programs were stopped: only a user of
