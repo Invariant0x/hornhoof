@@ -25,6 +25,7 @@ describe('the project manager role (#2475)', () => {
   it('is a role of a division, with a name in every language the templates have', () => {
     expect(manager).toMatchObject({ id: 'DIV-PRJ', kind: 'manager', title: { en: 'Project manager', ru: 'Менеджер проекта' } });
     expect(manager.body).toContain('division');
+    expect(manager.body).toMatch(/^You are [^\n.!?]+\.$/);
   });
 
   it("is in no department's roster, and is not a product manager", () => {
