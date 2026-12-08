@@ -44,6 +44,7 @@ vi.mock('../src/isolation.js', async original => {
   return { ...module, userFor: () => ({ uid: sharedState.builderUid, gid: sharedState.builderUid }), ensurePasswd: () => {}, prepareFolder: (path: string) => module.prepareFolder(path, null) };
 });
 import { describeTestEnvironment, readTestEnvironment } from '../src/test-environment.js';
+import { HIDDEN } from '../src/redact.js';
 import { runTests, syncHarness } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 const roots: string[] = [];
@@ -202,17 +203,19 @@ it.each([false, true])('sweeps builder shared state after preparation failure=%s
   } finally { sharedState.builderFiles.delete(shared); await rm(shared, { force: true }); }
 });
 
+/* The node's own log hides what the company keeps secret, as a run's output does (#2428): here a secret names the remnant. */
 it('logs shared-folder retention reasons when syncHarness cannot remove builder remnants', async () => {
-  const shared = join('/tmp', `hh2428-sync-${randomUUID()}`); sharedState.builderFiles.add(shared);
+  const secret = randomUUID(), shared = join('/tmp', `hh2428-sync-${secret}`); sharedState.builderFiles.add(shared);
   try {
     const f = await fixture(manifest => { manifest.dependencies.install = [command(`require('fs').writeFileSync(${JSON.stringify(shared)}, 'sync remnant');require('fs').mkdirSync('node_modules');require('fs').writeFileSync('node_modules/ready','dep')`)]; });
     const logged: string[] = [];
     const synced = await syncHarness(
       { type: 'tests.harness', requestId: 'req-2428', repo: f.msg.repo!, repositoryScope: f.msg.repositoryScope!, commitSha: f.msg.commitSha! },
-      { dir: f.dir, proc: join(f.root, 'proc'), user: { uid: sharedState.jobUid, gid: sharedState.jobUid }, hidden: [], prepareRepoBrowser: async () => {}, runs: { remove: async () => false }, log: line => logged.push(line) },
+      { dir: f.dir, proc: join(f.root, 'proc'), user: { uid: sharedState.jobUid, gid: sharedState.jobUid }, hidden: [secret], prepareRepoBrowser: async () => {}, runs: { remove: async () => false }, log: line => logged.push(line) },
     );
     expect(synced.result.status).toBe('ready');
-    expect(logged.some(line => line.includes('What the run left in the shared folders could not all be removed:') && line.includes(shared))).toBe(true);
+    expect(logged.some(line => line.includes('What the run left in the shared folders could not all be removed:') && line.includes(join('/tmp', `hh2428-sync-${HIDDEN}`)))).toBe(true);
+    expect(logged.filter(line => line.includes(secret))).toEqual([]);
   } finally { sharedState.builderFiles.delete(shared); await rm(shared, { force: true }); }
 });
 
