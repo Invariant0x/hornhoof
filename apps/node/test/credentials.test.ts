@@ -1,4 +1,5 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants as bufferLimits } from 'node:buffer';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -405,6 +406,61 @@ describe('a sign-in its program refused, when the node starts again (#2424)', ()
     }
     keepRefusedSignIn(dir, null);
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+/* #2473: the agents own the plan's home, and the node reads a sign-in its program made there, as in a terminal, for its
+   digest. A file of it as long as a string may be, which takes no disk, hung each turn of the plan on its node, and with the
+   mark of a refused sign-in kept it threw as the node started and as it looked again. Only small files of it are read. */
+describe("a program's own sign-in, in which the agents can put anything (#2473)", () => {
+  const job = { type: 'job.run', jobId: 'j1', provider: 'claude', secret: null, subscriptionId: 's1', sessionId: null, model: null, timeoutMs: 2_147_483_647 - 30_000, prompt: 'hi', instructions: null, toolToken: null };
+  /* A node whose plan's program keeps its own sign-in in a file nearly as long as a string may be: read whole, its name
+     before it makes too long a string. */
+  const hugeSignIn = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-own-huge-'));
+    onTestFinished(() => { rmSync(dir, { recursive: true, force: true }); });
+    const file = join(dir, 'home', '.credentials.json');
+    mkdirSync(join(dir, 'home'), { recursive: true });
+    writeFileSync(file, '');
+    truncateSync(file, bufferLimits.MAX_STRING_LENGTH - 8);
+    return dir;
+  };
+
+  it('ends every turn of the plan on its node though the file of its own sign-in is huge', async () => {
+    const { server } = await node({}, hugeSignIn());
+    server.send(job);
+    await server.wait(() => server.received.some(m => m.type === 'job.done'));
+    expect(server.received.find(m => m.type === 'job.done')).toMatchObject({ jobId: 'j1', ok: true });
+  });
+
+  it('starts, and looks again on its timer, with a refused sign-in marked though the file of its own sign-in is huge', async () => {
+    const dir = hugeSignIn();
+    keepRefusedSignIn(dir, 'f'.repeat(64));
+    fakeLooks();
+    const { server, lines } = await node({ loginCheckMs: 30 }, dir);
+    await vi.advanceTimersByTimeAsync(90);
+    await server.marked();
+    expect(server.received.filter(m => m.type === 'hello')).toHaveLength(1);
+    expect(lines.filter(line => line.includes('Invalid string length'))).toEqual([]);
+  });
+
+  it('reads no file of it larger than a sign-in is, no folder of it that is a link, and no folder of more files than a sign-in has', () => {
+    const home = mkdtempSync(join(tmpdir(), 'hh-own-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'hh-own-elsewhere-'));
+    onTestFinished(() => { for (const made of [home, elsewhere]) rmSync(made, { recursive: true, force: true }); });
+    writeFileSync(join(home, '.credentials.json'), 'x'.repeat(64 * 1024 + 1));
+    expect(ownSignIn(home, 'claude_token')).toBeNull();
+    writeFileSync(join(home, '.credentials.json'), 'x'.repeat(64 * 1024));
+    expect(ownSignIn(home, 'claude_token')).not.toBeNull();
+    writeFileSync(join(elsewhere, 'kimi-code.json'), '{"access_token":"two"}');
+    symlinkSync(elsewhere, join(home, 'credentials'));
+    expect(ownSignIn(home, 'kimi_key')).toBeNull();
+    rmSync(join(home, 'credentials'));
+    mkdirSync(join(home, 'credentials'));
+    for (let n = 0; n < 17; n++) writeFileSync(join(home, 'credentials', `s${n}.json`), '{}');
+    expect(ownSignIn(home, 'kimi_key')).toBeNull();
+    rmSync(join(home, 'credentials', 's16.json'));
+    expect(ownSignIn(home, 'kimi_key')).not.toBeNull();
   });
 });
 
