@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agents, companies, departments, tasks, turns } from '../src/db/schema.js';
+import { agents, companies, departments, taskRoutes, tasks, turns } from '../src/db/schema.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
 /* #2437: a turn that ran long holds a thousand goals, and its card opens as fast as one of ten: the newest goals come a page
@@ -31,11 +31,14 @@ async function longTurn() {
     ...done, number: FIRST + i, title: `Goal ${FIRST + i}`, turnId: turn!.id, ...(FIRST + i === LAST ? { assigneeAgentId: helper!.id } : {}),
   }))).returning();
   const newest = goals.filter(g => g.number < LAST).sort((a, b) => b.number - a.number).slice(0, 5);
-  await db.insert(tasks).values(newest.map((goal, i) => ({ ...done, number: 20_000 + i, title: `Part of ${goal.number}`, parentId: goal.id, turnId: turn!.id, ...(i === 4 ? { assigneeAgentId: helper!.id } : {}) })));
-  await db.insert(tasks).values([
+  const parts = await db.insert(tasks).values(newest.map((goal, i) => ({ ...done, number: 20_000 + i, title: `Part of ${goal.number}`, parentId: goal.id, turnId: turn!.id, ...(i === 4 ? { assigneeAgentId: helper!.id } : {}) }))).returning();
+  const away = await db.insert(tasks).values([
     { ...done, number: 30_000, title: 'Of the turn before', turnId: other!.id },
     { ...done, number: 30_001, title: 'Of no turn' },
-  ]);
+  ]).returning();
+  /* Each task keeps its route, closed as the work ended. */
+  const state: typeof taskRoutes.$inferInsert['state'] = { kind: 'development_echelons', version: 1, resultKind: 'coordination', stage: null, phase: 'done', candidateId: null, assignment: null, stages: [], abilities: {}, security: { required: false, reason: null, addedBy: null } };
+  await db.insert(taskRoutes).values([...goals, ...parts, ...away].map(task => ({ taskId: task.id, companyId, state, paths: [] })));
   const page = async (query = '') => {
     const res = await app.inject({ method: 'GET', url: `/api/turns/${turn!.id}/tasks${query}`, ...as(ceoToken) });
     return { status: res.statusCode, body: res.json() as Page };
