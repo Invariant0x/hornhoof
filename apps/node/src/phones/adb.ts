@@ -20,6 +20,9 @@ const ADB_TIMEOUT_MS = 15_000;
 /* Remote shell arguments are quoted even though adb itself starts with shell:false. */
 export const shellWord = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
+/* What adb says on stderr goes, as text, to whoever listens for it, and nowhere else. */
+const stderrTo = (heard?: (text: string) => void) => (chunk: Buffer) => { heard?.(chunk.toString('latin1')); };
+
 /* No stdout, stderr, script or adb error object is logged or returned on failure. heard is given what adb says on stderr. */
 export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv, heard?: (text: string) => void): AdbRun => call => new Promise((resolve, reject) => {
   if (call.signal.aborted) return reject(new Error('phone_cancelled'));
@@ -34,7 +37,7 @@ export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv, h
     if (bytes > ADB_MAX_BYTES) fail();
     else chunks.push(chunk);
   });
-  child.stderr.on('data', (chunk: Buffer) => { heard?.(chunk.toString('latin1')); });
+  child.stderr.on('data', stderrTo(heard));
   child.stdin.on('error', () => {});
   // Abort also emits error before close. The receipt must wait until the process has actually closed.
   child.on('error', () => { failed = true; });
