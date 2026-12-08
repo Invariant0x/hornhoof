@@ -308,6 +308,31 @@ it("runs a check of a key the orchestrator's text deferred to the COMMIT before 
   expect(await seen()).toEqual([{ name: 'Role fixture', stands: false }]);
 });
 
+/* #2458 security review: the same check, deferred by a text whose login may make objects in public, as a database upgraded
+   from a Postgres before 15 still lets PUBLIC. Its own = for names, put first on its search path, must not keep the check
+   of the key from running before the lease is asked: what runs then looks nothing up by name. */
+it("runs a check of a key deferred to the COMMIT before the lease is asked, whatever operator the orchestrator's text put first on its search path", async () => {
+  const { fixture, sql, leaseFor, seen, login } = await fenced();
+  await fixture.admin.query(`GRANT CREATE ON SCHEMA public TO "${login}"`);
+  await leaseFor(3);
+  const holder = await fixture.admin.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT id FROM companies FOR UPDATE');
+    const released = wait(4000).then(() => holder.query('ROLLBACK'));
+    const shadowed = `CREATE FUNCTION public.always(name, name) RETURNS boolean LANGUAGE sql AS 'SELECT true';
+      CREATE OPERATOR public.= (leftarg = name, rightarg = name, function = public.always);
+      SET LOCAL search_path = public, pg_catalog; SET CONSTRAINTS ALL DEFERRED; SET CONSTRAINTS net.net_fence IMMEDIATE;
+      INSERT INTO people (company_id, name, email, status, scope_kind) SELECT id, 'Shadowed write', 'shadowed-write@example.test', 'invited', 'company' FROM companies`;
+    await expect(sql.run(shadowed, 'write')).rejects.toMatchObject({ code: LEASE_REFUSED });
+    await released;
+  } finally {
+    holder.release();
+  }
+  expect((await fixture.admin.query("SELECT count(*)::int AS made FROM people WHERE name = 'Shadowed write'")).rows).toEqual([{ made: 0 }]);
+  expect(await seen()).toEqual([{ name: 'Role fixture', stands: false }]);
+});
+
 it("gives the orchestrator's login no temporary table, whose trigger its text could defer to the COMMIT, nor a function of its own there", async () => {
   const { fixture, sql, leaseFor, seen, login } = await fenced();
   await leaseFor(3);
