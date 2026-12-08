@@ -233,6 +233,14 @@ const GAVE_NONE = 'the database gave no role for it';
 /* The line of a series names no address, as the database's: loggable hides only the password in one. */
 const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 const withoutAddress = (reason: string): string => reason.replace(ADDRESS, 'an address');
+/* A socket's own error, as ECONNREFUSED, ENOTFOUND or ENOENT, names the database's host and port, its socket's path or its
+   host's name: it is said by its code alone. The database's own words name no address of it (Security #2417). */
+const SOCKET_CODE = /^E[A-Z]+$/;
+function reasonOf(err: unknown): string {
+  const { code } = Object(err) as { code?: unknown };
+  if (typeof code === 'string' && SOCKET_CODE.test(code)) return `the database could not be reached (${code})`;
+  return withoutAddress(String(loggable(err).message));
+}
 
 /* Opens the database tool for agents, one open at a time: the change of mode and the retry alike wait for the one on its
    way. The pools of the time before are closed once the open ended. */
@@ -260,7 +268,7 @@ class AgentSqlOpener<A extends AgentAccess> {
   private async replace(): Promise<void> {
     const before = this.holder.agentSql;
     try {
-      this.holder.agentSql = await this.open();
+      this.holder.agentSql = await this.keptOutOfOff(await this.open());
     } catch (err) {
       this.holder.agentSql = null;
       throw err;
@@ -268,6 +276,15 @@ class AgentSqlOpener<A extends AgentAccess> {
       this.holder.agentSqlPending = false;
       await before?.close().catch(() => undefined);
     }
+  }
+
+  /* An open that comes back while the app is off is closed at once: the way out of off opens anew anyway, and a try still
+     on its way when the app stops would else keep its pools, and the orchestrator's login, open after the app closed its
+     own (Security #2417). */
+  private async keptOutOfOff(opened: A | null): Promise<A | null> {
+    if (!opened || this.mode.current() !== 'off') return opened;
+    await opened.close().catch(() => undefined);
+    return null;
   }
 
   /* A failed open while the machine leads: one line says why, and tries follow on the clock until one opens it or the
@@ -323,9 +340,11 @@ export function agentSqlFollowsMode<A extends AgentAccess>(opts: { mode: AppMode
     try {
       await (from === 'off' ? opener.anew() : opener.once());
     } catch (err) {
-      /* Out of lead a failed open says so as any failed hook does; in lead the tries that follow say it once. */
-      if (mode.current() !== 'lead') throw err;
-      return opener.failedInLead(withoutAddress(String(loggable(err).message)));
+      /* Out of lead a failed open says so as any failed hook does; in lead the tries that follow say it once. Either line
+         names no address of the database. */
+      const why = reasonOf(err);
+      if (mode.current() !== 'lead') throw new Error(why);
+      return opener.failedInLead(why);
     }
     if (!holder.agentSql) opener.failedInLead(GAVE_NONE);
   });

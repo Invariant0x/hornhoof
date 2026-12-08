@@ -609,6 +609,43 @@ describe('the database tool for agents while the machine leads after a failed op
     expect(lines.filter(line => /hunter2|postgres:|db:5432/.test(line))).toEqual([]);
   });
 
+  /* A socket's own error names the database's host and port, its socket's path or its host's name: the line says its code
+     alone, in a series and in the failed hook out of lead alike, as both reach the log agents read (Security #2417). */
+  it("says by its code alone that the database could not be reached, in a series and in a failed hook's line, with no host, port or socket of it", async () => {
+    const { mode, lines, holder, to } = leading();
+    const refused = (message: string, code: string) => Object.assign(new Error(message), { code });
+    const open = vi.fn<() => Promise<AgentSql | null>>()
+      .mockRejectedValueOnce(refused('connect ECONNREFUSED 192.0.2.10:5432', 'ECONNREFUSED'))
+      .mockRejectedValue(refused('connect ENOENT /run/postgresql/.s.PGSQL.5432', 'ENOENT'));
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('read');
+    await to('lead');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(open).toHaveBeenCalledTimes(5);
+    expect(lines.filter(line => /192\.0\.2\.10|5432|PGSQL|\/run\//.test(line))).toEqual([]);
+    expect(lines.filter(line => line.includes('could not be reached'))).toEqual([
+      expect.stringMatching(/^A hook of a change of mode failed: the database could not be reached \(ECONNREFUSED\)$/),
+      expect.stringMatching(/did not open: the database could not be reached \(ENOENT\)\. It is tried again/),
+    ]);
+  });
+
+  /* An open that comes back while the app is off is closed at once: the way out of off opens anew anyway, and one still on
+     its way when the app stops would else keep its pools, and the orchestrator's login, open after the app closed them. */
+  it('closes an open that comes back while the app is off, as a try still on its way when the app stops', async () => {
+    const { mode, lines, holder, to } = leading();
+    const late = gate();
+    const landed = pool();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValueOnce(null).mockImplementationOnce(async () => (await late.opened, landed.access));
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(open).toHaveBeenCalledTimes(2);
+    await mode.stop();
+    late.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([mode.current(), holder.agentSql, landed.mine.closed]).toEqual(['off', null, true]);
+  });
+
   it('changes nothing where the first open works: one open, no clock, no line', async () => {
     const { mode, lines, holder, to } = leading();
     const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(access);
