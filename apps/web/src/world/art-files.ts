@@ -2,9 +2,12 @@
    hash of its bytes; a file is downloaded once per hash and kept in the browser (IndexedDB), so a reopen reads it from
    disk and an art version change downloads only the files whose hash changed. Copies the index no longer lists are
    dropped. A file the index gives no hash (an index written before hashes, or a file outside it) is read from the
-   network as before and not kept. Without browser storage everything still loads from the network. */
+   network as before and not kept. Without browser storage everything still loads from the network. A picture's levels
+   (art-levels.ts, #2455) are files of their own, each kept by its own hash; the loading screen downloads each drawn
+   picture at the level the screen starts at, and the others come when a zoom asks for them. */
 
-import { ART_INDEX_FILE, drawnArtPaths, type ArtIndex } from './art';
+import { ART_INDEX_FILE, drawnArtPaths, masterTileW, type ArtIndex } from './art';
+import { artFileAt, divForScale, indexedFiles, type ArtLevelDiv } from './art-levels';
 import type { WorldPackManifest } from './manifest';
 
 export type StoredArtFile = Readonly<{ hash: string; blob: Blob }>;
@@ -101,7 +104,7 @@ export class WorldArtFiles {
     const index = await this.index();
     if (!index) return { paths: [], bytes: 0 };
     const wanted = this.wanted?.(index) ?? null;
-    const hashed = Object.entries(index.files).filter(([p, e]) => e.hash && (!wanted || wanted.has(p)));
+    const hashed = [...indexedFiles(index.files)].filter(([p, e]) => e.hash && (!wanted || wanted.has(p)));
     const kept = await this.readKept(hashed.map(([p]) => p));
     const paths: string[] = [];
     let bytes = 0;
@@ -132,6 +135,7 @@ export class WorldArtFiles {
   private async runFill(): Promise<void> {
     const index = await this.index();
     if (!index) return;
+    const files = indexedFiles(index.files);
     const { paths, bytes } = await this.missing();
     let loadedBytes = 0;
     let loadedFiles = 0;
@@ -148,7 +152,7 @@ export class WorldArtFiles {
       if (busy) {
         theirs.push(
           busy.then(() => {
-            loadedBytes += index.files[path]!.bytes ?? 0;
+            loadedBytes += files.get(path)!.bytes ?? 0;
             loadedFiles++;
             tell();
           }),
@@ -160,7 +164,7 @@ export class WorldArtFiles {
     const queue = [...mine.keys()];
     const worker = async () => {
       for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-        const entry = index.files[path]!;
+        const entry = files.get(path)!;
         let got = 0;
         const blob = await this.download(path, n => {
           got += n;
@@ -177,7 +181,7 @@ export class WorldArtFiles {
     };
     await Promise.all([...Array.from({ length: Math.min(PARALLEL_DOWNLOADS, queue.length) }, worker), ...theirs]);
     if (this.store) {
-      const keep = new Set(Object.entries(index.files).filter(([, e]) => e.hash).map(([p]) => this.key(p)));
+      const keep = new Set([...files].filter(([, e]) => e.hash).map(([p]) => this.key(p)));
       await this.store.prune(`${this.packId}/`, keep).catch(() => undefined);
     }
   }
@@ -194,7 +198,8 @@ export class WorldArtFiles {
   }
 
   private async readBlob(path: string): Promise<Blob | null> {
-    const entry = (await this.index())?.files[path];
+    const index = await this.index();
+    const entry = index ? indexedFiles(index.files).get(path) : undefined;
     if (entry?.hash) {
       const kept = (await this.readKept([path])).get(path);
       if (kept?.hash === entry.hash) return kept.blob;
@@ -299,6 +304,18 @@ export function indexedDbArtFileStore(): ArtFileStore | null {
   };
 }
 
+/* The level a screen of this device draws the pack's pictures at when the map opens at 100 %. */
+export function startDiv(pack: WorldPackManifest, devicePixelRatio: number): ArtLevelDiv {
+  const dpr = Math.min(Math.max(1, devicePixelRatio || 1), 2);
+  return divForScale((pack.projection.defaultTileW / masterTileW(pack)) * dpr);
+}
+
+/* The files the loading screen downloads: each drawn picture at the level `div` (or the nearest finer one the build
+   made), the files without levels as they are. */
+export function startArtFiles(index: ArtIndex, drawn: ReadonlySet<string>, div: ArtLevelDiv): ReadonlySet<string> {
+  return new Set([...drawn].map(path => artFileAt(path, index.files[path], div).file));
+}
+
 const perPack = new WeakMap<WorldPackManifest, WorldArtFiles>();
 
 /* The art files of a pack for this page, one per pack, kept in IndexedDB; null for a pack without art. */
@@ -312,7 +329,7 @@ export function worldArtFiles(pack: WorldPackManifest): WorldArtFiles | null {
       baseUrl,
       store: indexedDbArtFileStore(),
       fetch: url => fetch(url, { cache: 'no-cache' }),
-      wanted: index => drawnArtPaths(pack, index),
+      wanted: index => startArtFiles(index, drawnArtPaths(pack, index), startDiv(pack, typeof window === 'undefined' ? 1 : window.devicePixelRatio)),
     });
     perPack.set(pack, files);
   }

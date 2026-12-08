@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildArtIndexFromFolder, checkDistArt, contentHash, readWebpSize } from '../scripts/world-art-index';
-import { buildArtLevels, main as levelsMain } from '../scripts/world-art-levels';
+import { boxLevel, buildArtLevels, main as levelsMain } from '../scripts/world-art-levels';
 import { ART_INDEX_FILE } from '../src/world/art';
-import { artLevelPath, divForScale, fileAtDiv, indexedFiles, levelDivsFor } from '../src/world/art-levels';
+import { artFileAt, artFilesOf, artLevelPath, divForScale, indexedFiles, levelDivsFor } from '../src/world/art-levels';
 import { EGYPT_WORLD_PACK } from '../src/world-packs/egypt/pack';
 
 /* #2455: the levels of a world picture, smaller lossless WebP copies the intake build makes, listed in art-index.json
@@ -54,19 +54,28 @@ describe('levels of a world picture (#2455)', () => {
     expect(divForScale(2)).toBe(1);
   });
 
-  it('keeps the finer level while the zoom rests near the line, and takes the coarser one well below it', () => {
-    expect(divForScale(0.49, 1)).toBe(1);
-    expect(divForScale(0.42, 1)).toBe(2);
+  it('keeps a level while the zoom rests near its line, and steps down as soon as a coarser level fits', () => {
+    /* Just past the line of 1/2: the finer level stays, the coarser one stays too. */
+    expect(divForScale(0.51, 1)).toBe(1);
+    expect(divForScale(0.52, 2)).toBe(2);
     expect(divForScale(0.6, 2)).toBe(1);
-    expect(divForScale(0.24, 2)).toBe(2);
-    expect(divForScale(0.2, 2)).toBe(4);
+    expect(divForScale(0.26, 2)).toBe(2);
+    expect(divForScale(0.25, 2)).toBe(4);
+    /* From level 1 a zoom out to 50 % goes straight to 1/4 (#2455: it stayed at level 1 in the first live check). */
+    expect(divForScale(0.25, 1)).toBe(4);
+    expect(divForScale(0.4, 1)).toBe(2);
   });
 
   it('reads a level where the index lists one, else the picture itself', () => {
     const entry = { w: 8, h: 8, levels: [{ div: 2 as const, path: 'a.l2.x.webp', w: 4, h: 4, bytes: 10, hash: 'h2' }] };
-    expect(fileAtDiv('a.png', entry, 2)).toBe('a.l2.x.webp');
-    expect(fileAtDiv('a.png', entry, 4)).toBe('a.png');
-    expect(fileAtDiv('a.png', undefined, 2)).toBe('a.png');
+    expect(artFileAt('a.png', entry, 2)).toEqual({ file: 'a.l2.x.webp', div: 2 });
+    /* 4 does not part this picture: the nearest finer level. */
+    expect(artFileAt('a.png', entry, 4)).toEqual({ file: 'a.l2.x.webp', div: 2 });
+    expect(artFileAt('a.png', entry, 1)).toEqual({ file: 'a.png', div: 1 });
+    expect(artFileAt('a.png', undefined, 2)).toEqual({ file: 'a.png', div: 1 });
+    const all = { ...entry, levels: [...entry.levels, { div: 1 as const, path: 'a.l1.x.webp', w: 8, h: 8, bytes: 30, hash: 'h0' }] };
+    expect(artFileAt('a.png', all, 1)).toEqual({ file: 'a.l1.x.webp', div: 1 });
+    expect(artFilesOf('a.png', all).map(f => f.file)).toEqual(['a.l1.x.webp', 'a.png', 'a.l2.x.webp']);
     expect([...indexedFiles({ 'a.png': { ...entry, bytes: 50, hash: 'h1' } })]).toEqual([
       ['a.png', { bytes: 50, hash: 'h1' }],
       ['a.l2.x.webp', { bytes: 10, hash: 'h2' }],
@@ -123,12 +132,22 @@ describe('levels of a world picture (#2455)', () => {
 });
 
 describe('the art intake builds the levels of every picture the engine draws as a texture (#2455)', () => {
-  /* Left half opaque red, right half clear (transparent black): a level keeps the red and its edge never goes dark. */
+  /* Opaque red up to one pixel past the middle, clear (transparent black) after it: a level keeps the red, and the block
+     across the edge fades out in red, never in a darker red. */
   async function twoHalves(w: number, h: number): Promise<Buffer> {
     const raw = Buffer.alloc(w * h * 4);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w / 2; x++) raw.set([220, 30, 20, 255], (y * w + x) * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x <= w / 2; x++) raw.set([220, 30, 20, 255], (y * w + x) * 4);
     return sharp(raw, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
   }
+
+  it('averages each block of the picture with the alpha premultiplied, as the GPU makes mipmaps', () => {
+    /* One 2 x 2 block: opaque red, half-clear blue, two clear pixels. */
+    const block = Buffer.from([255, 0, 0, 255, 0, 0, 255, 127, 9, 9, 9, 0, 0, 0, 0, 0]);
+    const [r, g, b, a] = boxLevel(block, 2, 2, 2);
+    expect(a).toBe(Math.round((255 + 127) / 4));
+    expect([r, g, b]).toEqual([Math.round((255 * 255) / 382), 0, Math.round((255 * 127) / 382)]);
+    expect([...boxLevel(Buffer.alloc(16), 2, 2, 2)]).toEqual([0, 0, 0, 0]);
+  });
 
   it('makes 1/2 and 1/4 of a building picture, level 1 only where smaller, none for the ground the CPU bakes', async () => {
     const root = temp();
@@ -148,14 +167,9 @@ describe('the art intake builds the levels of every picture the engine draws as 
       const at = (x: number, y: number) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
       expect(at(2, 10)).toEqual([220, 30, 20, 255]);
       expect(at(info.width - 3, 10)[3]).toBe(0);
-      /* Resized with the alpha premultiplied: the pixels along the edge fade out in red, not in a darker red. Measured as
-         they show, each colour times its alpha: an edge darkened by straight-alpha resizing is off by 10 and more. */
-      const edge = Array.from({ length: info.width }, (_, x) => at(x, 10)).filter(p => p[3]! > 0 && p[3]! < 255);
-      expect(edge.length).toBeGreaterThan(0);
-      const shown = (c: number, a: number) => (c * a) / 255;
-      for (const [r, g, b, a] of edge) {
-        expect(Math.max(Math.abs(shown(r!, a!) - shown(220, a!)), Math.abs(shown(g!, a!) - shown(30, a!)), Math.abs(shown(b!, a!) - shown(20, a!)))).toBeLessThanOrEqual(2);
-      }
+      /* The block across the edge holds one red column of `div`: its alpha is that share, and averaged with the alpha
+         premultiplied, as the GPU makes mipmaps, its colour stays red (a straight average would give half the red). */
+      expect(at(120 / div, 10)).toEqual([220, 30, 20, Math.round(255 / div)]);
     }
     const one = artLevelPath(rel, 1, hash);
     if (existsSync(join(root, one))) expect(readFileSync(join(root, one)).length).toBeLessThan(master.length);
@@ -165,6 +179,21 @@ describe('the art intake builds the levels of every picture the engine draws as 
 
     /* Again: nothing to make. */
     expect(await buildArtLevels(root, EGYPT_WORLD_PACK, () => undefined)).toMatchObject({ made: 0, kept: built.made, removed: 0 });
+  });
+
+  it('makes the levels of a grey mask (a cloth or tint mask) with its grey kept', async () => {
+    const root = temp();
+    const rel = 'buildings/department/shrine/awning_w.png';
+    const raw = Buffer.alloc(64 * 64);
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) raw[y * 64 + x] = x < 32 ? 40 : 200;
+    const mask = await sharp(raw, { raw: { width: 64, height: 64, channels: 1 } }).png().toBuffer();
+    put(root, rel, mask);
+    expect((await buildArtLevels(root, EGYPT_WORLD_PACK, () => undefined)).failed).toEqual([]);
+    const level = readFileSync(join(root, artLevelPath(rel, 2, contentHash(mask))));
+    const { data, info } = await sharp(level).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.channels]).toEqual([32, 4]);
+    expect([...data.subarray(0, 4)]).toEqual([40, 40, 40, 255]);
+    expect([...data.subarray(31 * 4, 32 * 4)]).toEqual([200, 200, 200, 255]);
   });
 
   it('removes the levels of an older version of a picture and names a picture it cannot decode', async () => {

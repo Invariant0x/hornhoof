@@ -17,7 +17,7 @@ import {
   type ViewportSize,
 } from './camera';
 import { DisplayRunPool, WorldArtLibrary, type WorldArtStats } from './art-runtime';
-import { residentStandsStill, residentWalkSpeed } from './art';
+import { masterTileW, residentStandsStill, residentWalkSpeed } from './art';
 import { bakeChunkCanvas, buildTileLookup, type BakedChunk } from './chunk-baker';
 import { buildChunkGrid, ChunkLruCache, cullVisibleChunks, type ChunkCoord, type ChunkGrid } from './chunks';
 import { FrameQuality, QUALITY_STEPS, type QualityStep } from './frame-quality';
@@ -551,6 +551,7 @@ export class IsometricWorldEngine {
       }
       this.artLibrary.destroy();
       this.artLibrary = library;
+      library.setScale(this.artScale());
       library.onChange(() => {
         this.cityDirty = true;
         this.dirtyScene = true;
@@ -560,6 +561,12 @@ export class IsometricWorldEngine {
       this.cityDirty = true;
       this.dirtyScene = true;
     });
+  }
+
+  /* Screen pixels per pixel of a painted picture as the city is drawn now: the level the pictures are read at follows it
+     (art-levels.ts, #2455). */
+  private artScale(): number {
+    return (this.tileW / masterTileW(this.pack)) * this.camera.zoom * this.dpr * this.qualityStep.resolution;
   }
 
   /* Lays the street over the bridge once all its pictures are in the art folder; without them none crosses water. */
@@ -1476,6 +1483,7 @@ export class IsometricWorldEngine {
       }
     }
 
+    this.artLibrary.setScale(this.artScale());
     const needsSync = this.dirtyScene || this.pendingBakeCount > 0;
     if (needsSync) {
       this.syncScene(BAKE_BUDGET_MS);
@@ -1733,6 +1741,7 @@ export class IsometricWorldEngine {
               nextWindow,
               this.cityArtContext(),
             );
+            this.artLibrary.cityDrawn();
           }
         }
       }

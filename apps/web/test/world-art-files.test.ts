@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { drawnArtPaths, type ArtIndex, type ArtIndexEntry } from '../src/world/art';
-import { memoryArtFileStore, WorldArtFiles, type ArtFilesProgress } from '../src/world/art-files';
+import { memoryArtFileStore, startArtFiles, startDiv, WorldArtFiles, type ArtFilesProgress } from '../src/world/art-files';
 import { EGYPT_WORLD_PACK } from '../src/world-packs/egypt/pack';
 
 /* #1947 item 2, cache by content hash: art-index.json names each file with its size and the hash of its bytes; the
@@ -176,5 +176,72 @@ describe('The files of an art folder the engine draws (#1947)', () => {
     const drawn = drawnArtPaths(EGYPT_WORLD_PACK, index);
     const inFolder = Object.keys(index.files).filter(p => drawn.has(p));
     expect(inFolder.sort()).toEqual(Object.keys(index.files).filter(p => !['veg/veg_sheet.png', 'notes/sketch.png'].includes(p)).sort());
+  });
+});
+
+describe('World art files with levels (#2455)', () => {
+  /* One picture with a 1/2 level of its own bytes and hash, beside a ground file with none. */
+  function levelled() {
+    const files: Record<string, string> = { 'buildings/a/complete.png': 'A-FULL-PICTURE-BYTES', 'buildings/a/complete.l2.h.webp': 'A-HALF', 'ground/plain.png': 'PLAIN' };
+    const index: ArtIndex = {
+      contract: 2,
+      pack: 'test',
+      files: {
+        'buildings/a/complete.png': {
+          w: 8,
+          h: 8,
+          bytes: 20,
+          hash: 'full1',
+          levels: [{ div: 2, path: 'buildings/a/complete.l2.h.webp', w: 4, h: 4, bytes: 6, hash: 'half1' }],
+        },
+        'ground/plain.png': { w: 4, h: 4, bytes: 5, hash: 'plain1' },
+      },
+    };
+    const requests: string[] = [];
+    const fetch = async (url: string): Promise<Response> => {
+      requests.push(url);
+      const path = url.slice(BASE.length);
+      if (path === 'art-index.json') return new Response(JSON.stringify(index), { status: 200 });
+      return files[path] === undefined ? new Response('missing', { status: 404 }) : new Response(bytesOf(files[path]), { status: 200 });
+    };
+    return { index, fetch, requests };
+  }
+
+  it('downloads ahead the level a screen draws at the start, keeps it by its own hash and reads it from there next time', async () => {
+    const site = levelled();
+    const store = memoryArtFileStore();
+    const wanted = () => new Set(['buildings/a/complete.l2.h.webp', 'ground/plain.png']);
+    const first = new WorldArtFiles({ packId: 'test', baseUrl: BASE, store, fetch: site.fetch, wanted });
+    expect(await first.missing()).toEqual({ paths: ['buildings/a/complete.l2.h.webp', 'ground/plain.png'], bytes: 11 });
+    await first.fill();
+    expect(site.requests.filter(u => !u.endsWith('art-index.json')).sort()).toEqual([`${BASE}buildings/a/complete.l2.h.webp`, `${BASE}ground/plain.png`]);
+    expect([...(await store.keys())].sort()).toEqual(['test/buildings/a/complete.l2.h.webp', 'test/ground/plain.png']);
+
+    site.requests.length = 0;
+    const next = new WorldArtFiles({ packId: 'test', baseUrl: BASE, store, fetch: site.fetch, wanted });
+    expect((await next.missing()).paths).toEqual([]);
+    expect(await textOf(await next.blob('buildings/a/complete.l2.h.webp'))).toBe('A-HALF');
+    /* The picture itself, wanted only when the zoom comes close, downloads then and is kept by its hash too. */
+    expect(await textOf(await next.blob('buildings/a/complete.png'))).toBe('A-FULL-PICTURE-BYTES');
+    expect(site.requests.filter(u => !u.endsWith('art-index.json'))).toEqual([`${BASE}buildings/a/complete.png`]);
+    await next.fill();
+    expect([...(await store.keys())].sort()).toEqual(['test/buildings/a/complete.l2.h.webp', 'test/buildings/a/complete.png', 'test/ground/plain.png']);
+  });
+
+  it('the loading screen wants each drawn picture at the level of the start, the ground at full size', () => {
+    const site = levelled();
+    const pack = { ...EGYPT_WORLD_PACK, terrainArt: { ...EGYPT_WORLD_PACK.terrainArt!, ground: { plain: 'ground/plain.png' } } };
+    const drawn = new Set(['buildings/a/complete.png', 'ground/plain.png']);
+    expect([...startArtFiles(site.index, drawn, 2)].sort()).toEqual(['buildings/a/complete.l2.h.webp', 'ground/plain.png']);
+    expect([...startArtFiles(site.index, drawn, 1)].sort()).toEqual(['buildings/a/complete.png', 'ground/plain.png']);
+    /* 4 has no level of its own here: the nearest finer one. */
+    expect([...startArtFiles(site.index, drawn, 4)].sort()).toEqual(['buildings/a/complete.l2.h.webp', 'ground/plain.png']);
+    expect(pack.terrainArt.ground.plain).toBe('ground/plain.png');
+  });
+
+  it('starts at the level a screen of this device draws at 100 %: half the pixels on a plain screen, all of them on a dense one', () => {
+    expect(startDiv(EGYPT_WORLD_PACK, 1)).toBe(2);
+    expect(startDiv(EGYPT_WORLD_PACK, 2)).toBe(1);
+    expect(startDiv(EGYPT_WORLD_PACK, 1.25)).toBe(1);
   });
 });

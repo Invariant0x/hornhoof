@@ -25,20 +25,21 @@ export function levelDivsFor(w: number, h: number): ArtLevelDiv[] {
   return ART_LEVEL_DIVS.filter(div => w % div === 0 && h % div === 0 && (div === 1 || Math.min(w, h) / div >= 32));
 }
 
-/* A level may be drawn up to this much larger than its pixels before the next finer level is taken. */
+/* A level may be drawn up to this much larger than its pixels before the next finer level is taken; a coarser level is
+   taken once it fits with no upscale at all, so a zoom resting between the two never swaps back and forth. */
 const UPSCALE_SLACK = 1.05;
-/* A finer level stays until the scale has fallen this far below the coarser level's own: no swapping back and forth
-   while a zoom rests on the line between two levels. */
-const KEEP_FINER = 0.85;
 
-/* The coarsest level that still gives a pixel for every screen pixel at `scale` (screen pixels per picture pixel), and
-   with `current` the level drawn now, kept while the scale stays near it. */
+/* The coarsest level whose pixels cover the screen's at `scale` (screen pixels per picture pixel) within `slack`. */
+function coarsestFitting(scale: number, slack: number): ArtLevelDiv {
+  return [...ART_LEVEL_DIVS].reverse().find(div => scale * div <= slack) ?? 1;
+}
+
+/* The coarsest level that still gives a pixel for every screen pixel at `scale`, and with `current` the level drawn
+   now: a finer one as soon as the scale needs it, a coarser one once it fits exactly. */
 export function divForScale(scale: number, current?: ArtLevelDiv): ArtLevelDiv {
-  const fits = (div: ArtLevelDiv, slack: number) => scale * div <= slack;
-  const coarsest = [...ART_LEVEL_DIVS].reverse().find(div => fits(div, UPSCALE_SLACK)) ?? 1;
-  if (current === undefined || coarsest <= current) return coarsest;
-  /* Coarser than now: only once the scale is well below what the coarser level holds. */
-  return fits(coarsest, KEEP_FINER) ? coarsest : current;
+  const fit = coarsestFitting(scale, UPSCALE_SLACK);
+  if (current === undefined || fit <= current) return fit;
+  return Math.max(current, coarsestFitting(scale, 1)) as ArtLevelDiv;
 }
 
 /* The level of a picture at `div`, or null where the build made none. */
@@ -46,9 +47,22 @@ export function levelAt(entry: LevelledEntry | undefined, div: ArtLevelDiv): Art
   return entry?.levels?.find(l => l.div === div) ?? null;
 }
 
-/* The file to read for a picture at `div`: its level there, else the picture itself. */
-export function fileAtDiv(path: string, entry: LevelledEntry | undefined, div: ArtLevelDiv): string {
-  return levelAt(entry, div)?.path ?? path;
+/* The file to read for a picture drawn at `div`, with the part it really is: the level there, else the nearest finer
+   level the build made (a picture that 4 does not part evenly), else the picture itself. */
+export function artFileAt(path: string, entry: LevelledEntry | undefined, div: ArtLevelDiv): Readonly<{ file: string; div: ArtLevelDiv }> {
+  const finer = ART_LEVEL_DIVS.filter(d => d <= div).reverse();
+  for (const d of finer) {
+    const level = levelAt(entry, d);
+    if (level) return { file: level.path, div: d };
+  }
+  return { file: path, div: 1 };
+}
+
+/* Every file a picture can be drawn from, finest first: level 1, the picture itself, then the coarser levels. */
+export function artFilesOf(path: string, entry: LevelledEntry | undefined): Readonly<{ file: string; div: ArtLevelDiv }>[] {
+  const levels = [...(entry?.levels ?? [])].sort((a, b) => a.div - b.div);
+  const one = levels.filter(l => l.div === 1).map(l => ({ file: l.path, div: l.div }));
+  return [...one, { file: path, div: 1 }, ...levels.filter(l => l.div !== 1).map(l => ({ file: l.path, div: l.div }))];
 }
 
 /* Every file an index lists, the pictures and their levels, with the bytes and hash each is kept by in the browser. */
