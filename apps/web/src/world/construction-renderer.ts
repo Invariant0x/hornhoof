@@ -30,7 +30,8 @@ export type LoopArtContext = Readonly<{
   variants: ReadonlyMap<string, number>;
 }>;
 
-type LoopAnchors = Readonly<Record<LoopAttachPoint, { x: number; y: number }>>;
+/* Where each kind of loop stands on the map; null where the picture names no such point, and the loop is left off. */
+type LoopAnchors = Readonly<Record<LoopAttachPoint, { x: number; y: number } | null>>;
 
 /* Whether a loop is drawn over a picture with this passport: the awning loop only where the passport asks for it with
    awningLoop and names its awningAnchor, since a house with its own awning painted in would show two (art order, 24.11). */
@@ -38,11 +39,14 @@ export function loopDrawsOn(kind: string, p: BuildingPicturePassport): boolean {
   return kind !== 'awning' || (p.awningLoop === true && p.awningAnchor !== undefined);
 }
 
-/* Where the top loops (smoke, celebration, a sleeper's Z) attach on a picture, in its own pixels: its topAnchor; else the
-   foot of its flag pole, since a finished house names neither a top nor a roof line (art order, 24.11); else its roof line,
-   then its wall top, then the back ground corner of its lot, above the lot centre. */
-export function loopTopPoint(p: BuildingPicturePassport): ArtPoint {
-  return p.topAnchor ?? p.flagAnchor ?? { x: p.groundAnchor.x, y: p.roofLine ?? p.wallTopLine ?? p.corners.top.y };
+/* Where the top loops (smoke, celebration, a sleeper's Z) attach on a picture, in its own pixels: its topAnchor; else its
+   roof line, then its wall top, above the lot centre; null where it names none of them, and the top loops are left off.
+   Not the foot of its flag pole, which stands on the ground by the door (#2444), nor the back corner of its lot: smoke
+   rises over a hearth or a roof only, at a point of its own (Design, 08.12). */
+export function loopTopPoint(p: BuildingPicturePassport): ArtPoint | null {
+  if (p.topAnchor) return p.topAnchor;
+  const line = p.roofLine ?? p.wallTopLine;
+  return line === undefined ? null : { x: p.groundAnchor.x, y: line };
 }
 
 /* Where loops attach on a building drawn from its picture, with the picture's passport; null for placeholders. */
@@ -61,7 +65,8 @@ function artLoopAnchors(
   const p = resolved.passport;
   const s = tileW / resolved.artPxPerTile;
   const at = (pt: ArtPoint) => ({ x: ctr.x + (pt.x - p.groundAnchor.x) * s, y: ctr.y + (pt.y - p.groundAnchor.y) * s });
-  const top = at(loopTopPoint(p));
+  const topPoint = loopTopPoint(p);
+  const top = topPoint && at(topPoint);
   const points: LoopAnchors = {
     top,
     awning: p.awningAnchor ? at(p.awningAnchor) : top,
@@ -90,6 +95,7 @@ function drawLoopSheet(
   const tex = art.library.frame(path, { x: frameIdx * sheet.frameW, y: 0, w: sheet.frameW, h: sheet.frameH });
   if (!tex) return false;
   const at = anchors[sheet.attach ?? 'top'];
+  if (!at) return false;
   const sprite = art.pool.sprite(tex);
   sprite.anchor.set(sheet.anchor.x / sheet.frameW, sheet.anchor.y / sheet.frameH);
   sprite.scale.set(scale);

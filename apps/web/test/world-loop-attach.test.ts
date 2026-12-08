@@ -32,14 +32,14 @@ describe('the top point of a building picture, where smoke, celebration and the 
     expect(loopTopPoint(passport({ topAnchor: { x: 250, y: 90 }, flagAnchor: { x: 238, y: 368 }, roofLine: 400 }))).toEqual({ x: 250, y: 90 });
   });
 
-  it('is the flag pole’s foot on a finished house, which names no topAnchor or roof line, not the back corner of its lot', () => {
-    expect(loopTopPoint(passport({ flagAnchor: { x: 238, y: 368 } }))).toEqual({ x: 238, y: 368 });
+  it('is none on a picture that names no top of its own: not the flag pole’s foot, which stands on the ground by the door since #2444, nor the back corner of its lot (Design, 08.12)', () => {
+    expect(loopTopPoint(passport({ flagAnchor: { x: 238, y: 600 } }))).toBeNull();
+    expect(loopTopPoint(passport())).toBeNull();
   });
 
-  it('falls back to the roof line, then the wall top, then the back ground corner, above the lot centre', () => {
-    expect(loopTopPoint(passport({ roofLine: 400, wallTopLine: 450 }))).toEqual({ x: 240, y: 400 });
+  it('falls back to the roof line, then the wall top, above the lot centre', () => {
+    expect(loopTopPoint(passport({ roofLine: 400, wallTopLine: 450, flagAnchor: { x: 238, y: 600 } }))).toEqual({ x: 240, y: 400 });
     expect(loopTopPoint(passport({ wallTopLine: 450 }))).toEqual({ x: 240, y: 450 });
-    expect(loopTopPoint(passport())).toEqual({ x: 240, y: 520 });
   });
 });
 
@@ -189,12 +189,12 @@ function onMap(hall: ArtIndexEntry, pt: { x: number; y: number }): { x: number; 
 
 describe('the awning loop is opt-in: only a picture whose passport says awningLoop: true gets it, at its awningAnchor', () => {
   it('leaves the awning loop off a building that names an awningAnchor but no awningLoop, as every delivered house does', () => {
-    const hall = hallPicture({ awningAnchor: { x: 300, y: 600 }, flagAnchor: { x: 250, y: 300 } });
+    const hall = hallPicture({ awningAnchor: { x: 300, y: 600 }, topAnchor: { x: 250, y: 300 } });
     expect(drawnLoops(hall).map(d => d.sheet)).toEqual(['loops/smoke.png']);
   });
 
-  it('draws it at the awningAnchor where the passport asks, and the smoke at the flag pole’s foot', () => {
-    const hall = hallPicture({ awningAnchor: { x: 300, y: 600 }, flagAnchor: { x: 250, y: 300 }, awningLoop: true });
+  it('draws it at the awningAnchor where the passport asks, and the smoke at the picture’s topAnchor, not by the flag', () => {
+    const hall = hallPicture({ awningAnchor: { x: 300, y: 600 }, topAnchor: { x: 250, y: 300 }, flagAnchor: { x: 320, y: 700 }, awningLoop: true });
     const drawn = drawnLoops(hall);
     expect(drawn.map(d => d.sheet).sort()).toEqual(['loops/awning.png', 'loops/smoke.png']);
     const awning = drawn.find(d => d.sheet === 'loops/awning.png')!;
@@ -205,6 +205,16 @@ describe('the awning loop is opt-in: only a picture whose passport says awningLo
     expect(awning.y).toBeCloseTo(wantAwning.y, 6);
     expect(smoke.x).toBeCloseTo(wantSmoke.x, 6);
     expect(smoke.y).toBeCloseTo(wantSmoke.y, 6);
+  });
+
+  it('draws no smoke on a finished picture that names no top of its own, rather than along its flag pole on the ground (Design, 08.12)', () => {
+    expect(drawnLoops(hallPicture({ flagAnchor: { x: 320, y: 700 } }))).toEqual([]);
+    const walled = hallPicture({ flagAnchor: { x: 320, y: 700 }, wallTopLine: 420 });
+    const [smoke] = drawnLoops(walled);
+    const want = onMap(walled, { x: (walled.passport as BuildingPicturePassport).groundAnchor.x, y: 420 });
+    expect(smoke).toMatchObject({ sheet: 'loops/smoke.png' });
+    expect(smoke!.x).toBeCloseTo(want.x, 6);
+    expect(smoke!.y).toBeCloseTo(want.y, 6);
   });
 
   it('is checked by the art check: awningLoop must be true or false, and true needs an awningAnchor', () => {
