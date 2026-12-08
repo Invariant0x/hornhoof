@@ -14,6 +14,8 @@ import { connect } from './connection.js';
 import type { ProgramNodeMessage, ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { agentUser, loginUser, secureNode, userFor, type JobUser } from './isolation.js';
 import { nodeWorkError, programStartCheck } from './agy-files.js';
+import { lookAndSay } from './check-holders.js';
+import type { CheckClient } from './check-client.js';
 import { withCheckSlot } from './check-queue.js';
 import { startCheckClient, stopChecks, isProgramControl, applyProgramControl, runQueuedPart } from './check-runtime.js';
 import { NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTestEnvironment, type TestCapabilities } from './test-environment.js';
@@ -213,6 +215,15 @@ const noRunsBecause = (testUser: JobUser | null, browserError: string | null): s
 
 /* A server that never confirms the ends of jobs leaves the node with only the last few. */
 /* A screen's messages go to the sign-in that shows it, else to the agents' host. */
+/* A frame for the node's check queue or a program's operator. Operations free this machine's check slots whose processes
+   are gone with a sweep (#2450). */
+type CheckControl = Parameters<typeof applyProgramControl>[0] | Extract<ProgramServerMessage, { type: 'check.sweep' }>;
+const isCheckControl = (m: ProgramServerMessage): m is CheckControl => m.type === 'check.sweep' || isProgramControl(m);
+function controlOf(m: CheckControl, checks: CheckClient, host: TerminalHost | null): Promise<void> | void {
+  if (m.type === 'check.sweep') return checks.sweep(m.request);
+  return applyProgramControl(m, checks, host);
+}
+
 const shownBy = (login: LoginTerminal | null, host: TerminalHost | null, termId: string) => (login?.owns(termId) ? login : host);
 
 /* What a Codex holder last sealed its sign-in for. */
@@ -289,6 +300,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   let send: ((m: ProgramNodeMessage) => boolean) | null = null;
   let online = false;
   const checks = startCheckClient(dir, terminal, () => send, writeLog);
+  checks.answerVia(() => send);
   /* The kind of sign-in Hornhoof hands this plan, and what that sign-in was when the plan's program refused it, empty when
      Hornhoof gave it none: until it changes, the node stays signed out, so turns do not go round on a sign-in that no
      longer works, each in a terminal, while the program itself still says it is signed in. */
@@ -402,7 +414,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
   /* A list of runtimes the start left incomplete is completed later, and Hornhoof hears of it with the status. */
   const testCapabilities: TestCapabilities = await nodeTestCapabilities(dir, testUser, () => tellStatus()).catch(() => { log('Product test environments are unavailable on this node.'); return {}; });
   const partUser = new PartsAfterStart(oldParts);
-  const authorChecks = new AuthorChecks(dir, testUser, partUser, emit);
+  const authorChecks = new AuthorChecks(dir, testUser, partUser, emit, { log });
   const testMessages = new NodeTestMessages({ dir, describe: describeEnvironment, capabilities: testCapabilities, stopped: () => stopped, testing, unconfirmed: { has: partId => outbox.doneParts().includes(partId) }, run: testOne, harness: syncOne, emit });
   const noRunsNow = () => checks.refused() ?? noRunsBecause(testUser, browserError);
   const tellStatus = () => {
@@ -525,7 +537,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
 
   async function handle(m: ProgramServerMessage) {
     if (m.type === 'author_check.run') return authorChecks.start(m);
-    if (isProgramControl(m)) return applyProgramControl(m, checks, host);
+    /* Operations free this machine's check slots whose processes are gone (#2450). */
+    if (isCheckControl(m)) return controlOf(m, checks, host);
     if (m.type === 'remove') {
       /* Only personal subscriptions are removed this way; the built-in node stays. */
       if (builtin || stopped) return;
@@ -700,13 +713,13 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
 
   /* A product's harness, ahead of any run: it waits its turn like a part does, as it uses the same user. */
   function syncOne(m: HarnessRun, signal: AbortSignal) {
-    return withCheckSlot(granted => partUser.run(granted, () => syncHarness(m, { dir, user: testUser, hidden: [...known], signal: granted, harness, runtimes: testCapabilities.testRuntimes }), () => {}), { signal, label: 'Get a product test harness ready' });
+    return withCheckSlot(granted => partUser.run(granted, () => syncHarness(m, { dir, user: testUser, hidden: [...known], signal: granted, harness, runtimes: testCapabilities.testRuntimes, log }), () => {}), { signal, label: 'Get a product test harness ready' });
   }
 
   /* An agent's worktree gets its commit's dependencies from the company's harness, on a node that builds apart from its agents.
      A build takes the machine's turn for heavy work, as the agent's own install would. */
   const worktreeDependencies = testUser && testCapabilities.testHarness
-    ? (tree: Worktree, signal?: AbortSignal) => oldParts.then(() => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) }))
+    ? (tree: Worktree, signal?: AbortSignal) => oldParts.then(() => worktreeHarness(tree, { dir, hidden: [...known], signal, harness, runtimes: testCapabilities.testRuntimes, log, slot: (granted, run) => withCheckSlot(run, { signal: granted, label: "Put a worktree's dependencies in place" }) }))
     : undefined;
 
   async function runOne(m: JobRun, signal: AbortSignal) {
@@ -832,6 +845,8 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     /* Calls that wait for memory look again as the node looks at its machine. */
     calls.look();
     void recheckWork();
+    /* The slots whose processes are gone, or rest, go to the next checks (#2450). */
+    void lookAndSay(log);
     void lookLive().then(() => send?.({ type: 'load', ...said, ...liveNow(), checkLeases: checkLeases() }));
   }, loadMs);
   reporting.unref();

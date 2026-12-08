@@ -23,6 +23,7 @@ import { LeaderFiles } from './leader-files.js';
 import { filesFor } from '../files/files.js';
 import { PeerLink, type PeerPorts } from './peer-link.js';
 import type { PeerServices } from '../link/peer-client.js';
+import type { Route } from '../link/relay.js';
 import { Beats, type Beat } from './beats.js';
 import { switchAnswer, switchWord, type SwitchWord } from './switch-word.js';
 import { Reentry } from './entry.js';
@@ -78,7 +79,8 @@ export type KeeperOptions = {
      and taken only on its copy's promise or through the relay's window. needed: whether another machine holds such a
      copy. others: the network ids of every other machine that may come to lead, whose word all together renews a
      lease too. probe: a request through the company's link for who answers there. ownTerm: the term this machine's
-     database stands under. poll: one look at the company's name and the relay's health. follow: writes down whom this
+     database stands under. poll: one look at the company's name and the relay's health, which the way back in goes by,
+     and a lease too while the link does not answer (#2449). follow: writes down whom this
      machine follows from here on, and ends the keeper, which starts again as one that follows. Without it the keeper
      leads as a machine that keeps the data alone does. */
   proofs?: {
@@ -421,7 +423,11 @@ export class Keeper {
     const { proofs } = opts;
     this.neededNow = proofs ? null : false;
     this.leaseProofs = proofs
-      ? new LeaseProofs({ probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs })
+      ? new LeaseProofs({
+          probe: nonce => proofs.probe(nonce, this.ownLink() ?? null), beats: this.beating, self: opts.config.machineId ?? '', term: () => this.holder.term(), b: () => this.syncNamed(), recorded: () => this.recordNamed(), others: () => this.holders, now: opts.now, everyMs: proofs.everyMs,
+          name: () => this.nameAtRelay(proofs),
+          client: () => this.ownClient(),
+        })
       : null;
     this.reentry = proofs
       ? new Reentry({
@@ -440,7 +446,7 @@ export class Keeper {
             if (looked) this.relayUp = looked.health.up;
             return looked;
           },
-          client: () => this.ownLink()?.client ?? null,
+          client: () => this.ownClient(),
           made: () => this.sync?.lastHeld() ?? null,
           tunnel: { start: () => void (this.entryTunnel = true), stop: () => void (this.entryTunnel = false), runs: () => this.entryTunnel },
           flag: () => (this.sync ? this.sync.flag() !== null : true),
@@ -995,6 +1001,19 @@ export class Keeper {
       get: (peer, id) => this.backups?.peer().get(peer, id) ?? { status: 404 },
       put: async (peer, id, body) => (this.backups ? this.backups.peer().put(peer, id, body) : 403),
     };
+  }
+
+  /* The id this keeper's own link client goes by at the relay; none without a link. */
+  private ownClient(): string | null {
+    return this.ownLink()?.client ?? null;
+  }
+
+  /* The relay's word on who holds the company's name, through its API, the look the way back in takes too; none without
+     a link (#2449). */
+  private async nameAtRelay(proofs: NonNullable<KeeperOptions['proofs']>): Promise<{ sent: Clocks; route: Route } | null> {
+    const link = this.ownLink();
+    const looked = link ? await proofs.poll(link) : null;
+    return looked && { sent: looked.sent, route: looked.route };
   }
 
   /* The company's link as this keeper's own frpc logs in at the relay, for the sync controller: null without a link,

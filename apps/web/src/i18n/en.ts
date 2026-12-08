@@ -892,7 +892,7 @@ export const en = {
     keyShort: (provider: string, last4: string) => `${provider} ••••${last4}`,
     noMachine: 'No machine yet',
     builtin: 'Built-in node',
-    states: { waiting_machine: 'No machine', needs_login: 'Sign-in needed', needs_setup: 'Setup needed', ready: 'Online', offline: 'Offline' },
+    states: { waiting_machine: 'No machine', needs_login: 'Sign-in needed', needs_setup: 'Setup needed', ready: 'Online', offline: 'Offline', not_connected: "The plan's node is not connected" },
     orchestrator: 'Orchestrator',
     limits: 'Limits',
     minutes: (n: number) => `${n} ${plural('en', n, { one: 'minute', other: 'minutes' })}`,
