@@ -7,7 +7,8 @@ import { taskEvents } from '../../db/schema.js';
 import { heldLineage, type CompareResult } from '../testruns/compare.js';
 import { REVIEW_SKIP_ENABLED, requireAuthorReviewSkip } from './author-check.js';
 import { requiredStagesComplete } from './echelons-accept.js';
-import { checkerFor, departmentHead, producerIdentity } from './echelons-assign.js';
+import { checkerChoice, departmentHead, producerIdentity, type StandingChecker } from './echelons-assign.js';
+import { standingWait } from './checker-stands.js';
 import { currentCandidate, producedCandidate } from './echelons-candidates.js';
 import { reviewReplacement } from './echelons-handoff.js';
 import { changedPaths, fourCommitTrees, headOfLine, holds, lineRepository, namedPaths, type LineRepository } from './echelons-main.js';
@@ -217,9 +218,10 @@ function activatedTestsSteps(stages: EchelonStep[], owner: CheckerIdentity | nul
   return stages.map(item => item.stage === 'tests' ? activeStep : item);
 }
 
-async function testsWake(ctx: Reader, task: Task, owner: CheckerIdentity | null): Promise<Wake> {
+async function testsWake(ctx: Reader, task: Task, owner: CheckerIdentity | null, standing: readonly StandingChecker[]): Promise<Wake> {
   if (owner) return { agentId: owner.agentId, taskId: task.id, why: 'assigned' };
-  return { agentId: await departmentHead(ctx.db, task), taskId: task.id, why: 'blocked', text: 'tests needs an eligible owner with the required ability and a model not weaker than the producer.' };
+  const text = standing.length ? standingWait('tests', standing) : 'tests needs an eligible owner with the required ability and a model not weaker than the producer.';
+  return { agentId: await departmentHead(ctx.db, task), taskId: task.id, why: 'blocked', text };
 }
 
 function testsPlacement(owner: CheckerIdentity | null) {
@@ -237,11 +239,11 @@ function requireTestsStep(route: Route): { step: EchelonStep; ability: string } 
 async function testsHandoffState(ctx: Reader, task: Task, route: Route, candidate: EchelonCandidate) {
   if (skippedAuthorReview(route.state)) return reviewReplacement(ctx, task, route, candidate);
   const { step, ability } = requireTestsStep(route);
-  const owner = await checkerFor(ctx, task, candidate.producedBy, ability, step.ownerAgentId);
+  const { owner, standing } = await checkerChoice(ctx, task, candidate.producedBy, ability, step.ownerAgentId);
   const stages = activatedTestsSteps(route.state.stages, owner, candidate.id);
   const { phase, set } = testsPlacement(owner);
   const state: Route['state'] = { ...route.state, stage: 'tests', phase, candidateId: candidate.id, assignment: owner, stages };
-  return { state, set, wakes: [await testsWake(ctx, task, owner)] };
+  return { state, set, wakes: [await testsWake(ctx, task, owner, standing)] };
 }
 
 async function sendTakeInToTests(

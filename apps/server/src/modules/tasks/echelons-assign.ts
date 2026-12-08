@@ -8,8 +8,11 @@ import type { Task, Tx } from './state.js';
 import type { Route } from './route-records.js';
 import { checkedProducer, lineageProducers } from './echelons-candidates.js';
 import { modelCapability, modelProvider, reviewEligibility, sameChecker, type CheckerIdentity } from './echelons-policy.js';
+import { checkerStands, type CheckerStand } from './checker-stands.js';
 
-type Reader = { db: Ctx['db'] | Tx };
+/* What the selection reads. With the server's own view of the machines it can also tell a checker whose plan cannot work
+   now; without it, as in a write that holds only its transaction, every checker counts as able to work. */
+type Reader = { db: Ctx['db'] | Tx } & Partial<Omit<Ctx, 'db'>>;
 
 export async function departmentHead(db: Reader['db'], task: Task): Promise<string> {
   const [head] = await db.select(idOnly(agents)).from(agents).where(and(eq(agents.companyId, task.companyId), eq(agents.departmentId, task.departmentId!), eq(agents.kind, 'head'), isNull(agents.removedAt), isNull(agents.switchedOffAt))).orderBy(asc(agents.createdAt)).limit(1);
@@ -97,14 +100,46 @@ export const PRODUCER_REVIEW = 'Whoever produced a candidate of this task cannot
 
 /* Selection never changes a subscription, model, employee or skill card. */
 export async function checkerFor(ctx: Reader, task: Task, producer: CheckerIdentity, ability: string, named: string | null, roleKey?: string | null, excluded = NO_ONE): Promise<CheckerIdentity | null> {
-  const staff = await stageStaff(ctx.db, task, named, roleKey);
-  const eligible: CheckerIdentity[] = [];
-  for (const agent of staff) {
+  return (await checkerChoice(ctx, task, producer, ability, named, roleKey, excluded)).owner;
+}
+
+/* An eligible checker passed over, as its plan cannot work now. */
+export type StandingChecker = { agentId: string; name: string; stand: CheckerStand };
+/* The checker chosen, and where none was, those who fit but whose plans cannot work now. */
+export type CheckerChoice = { owner: CheckerIdentity | null; standing: StandingChecker[] };
+
+/* The checker a stage gets. One named, by the head or planned for the stage, keeps it. Picked by Hornhoof, it is one whose
+   plan can work now, of another provider than the producer where one fits; one whose plan cannot work is never picked, and
+   with only such ones the stage waits (#2454). Who may check at all is decided first, by the same rules as before. */
+export async function checkerChoice(ctx: Reader, task: Task, producer: CheckerIdentity, ability: string, named: string | null, roleKey?: string | null, excluded = NO_ONE): Promise<CheckerChoice> {
+  const eligible = await eligibleCheckers(ctx, task, producer, ability, named, roleKey, excluded);
+  const stands = named ? null : standsOf(ctx);
+  if (!stands) return { owner: preferred(eligible.map(one => one.identity), producer), standing: [] };
+  const working: CheckerIdentity[] = [], standing: StandingChecker[] = [];
+  for (const { identity, name } of eligible) {
+    const stand = await stands(identity.agentId);
+    if (stand) standing.push({ agentId: identity.agentId, name, stand });
+    else working.push(identity);
+  }
+  return { owner: preferred(working, producer), standing: working.length ? [] : standing };
+}
+
+async function eligibleCheckers(ctx: Reader, task: Task, producer: CheckerIdentity, ability: string, named: string | null, roleKey: string | null | undefined, excluded: ReadonlySet<string>) {
+  const eligible: { identity: CheckerIdentity; name: string }[] = [];
+  for (const agent of await stageStaff(ctx.db, task, named, roleKey)) {
     if (excluded.has(agent.id) || !canCheckTask(agent, task, ability, named)) continue;
     const identity = await agentIdentity(ctx.db, task.companyId, agent.id);
-    if (identity && !reviewEligibility(producer, identity)) eligible.push(identity);
+    if (identity && !reviewEligibility(producer, identity)) eligible.push({ identity, name: agent.name });
   }
-  return eligible.find(identity => identity.provider !== producer.provider) ?? eligible[0] ?? null;
+  return eligible;
+}
+
+const preferred = (eligible: CheckerIdentity[], producer: CheckerIdentity): CheckerIdentity | null =>
+  eligible.find(identity => identity.provider !== producer.provider) ?? eligible[0] ?? null;
+
+/* How to tell a checker whose plan cannot work, where the server's view of the machines is there to tell it. */
+function standsOf(ctx: Reader): ((agentId: string) => Promise<CheckerStand | null>) | null {
+  return ctx.hub && ctx.config ? agentId => checkerStands(ctx as Ctx, agentId) : null;
 }
 
 async function securityOrigin(db: Reader['db'], task: Task, producer?: CheckerIdentity | null): Promise<CheckerIdentity | null> {

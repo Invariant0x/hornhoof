@@ -361,6 +361,19 @@ async function whereItIs(ctx: Ctx, agentId: string): Promise<Where | null> {
   return home && { agent, kept, home };
 }
 
+/* Whether a plan Hornhoof would move the employee to takes its turns now: its own one back from a fallback, or a fallback
+   with room. It only looks: it moves no one and ends no fallback (#2454). */
+export async function fallbackTakes(ctx: Ctx, agentId: string): Promise<boolean> {
+  const [agent] = await ctx.db.select().from(agents).where(and(eq(agents.id, agentId), isNull(agents.removedAt)));
+  if (!movable(agent)) return false;
+  const kept = (await ctx.db.select().from(agentFallbacks).where(eq(agentFallbacks.agentId, agentId)))[0] ?? null;
+  const home = await planOf(ctx, kept ? kept.homeSubscriptionId : agent.subscriptionId);
+  if (!home) return false;
+  if (kept && agent.subscriptionId !== home.id && (await hasRoom(ctx, agent, home, kept.homeModel))) return true;
+  const now = agent.subscriptionId === home.id ? home : await planOf(ctx, agent.subscriptionId);
+  return (await firstWithRoom(ctx, agent, home, now, kept)) !== null;
+}
+
 /* Hornhoof moves employees that work on a plan, are on and are no one's assistant. */
 const movable = (agent: Agent | undefined): agent is Agent & { subscriptionId: string } => Boolean(agent?.subscriptionId) && agent!.kind !== 'assistant' && !agent!.switchedOffAt;
 
