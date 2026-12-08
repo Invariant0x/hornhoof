@@ -17,7 +17,7 @@ import {
   type ViewportSize,
 } from './camera';
 import { DisplayRunPool, WorldArtLibrary, type WorldArtStats } from './art-runtime';
-import { masterTileW, residentStandsStill, residentWalkSpeed } from './art';
+import { artDrawScale, residentStandsStill, residentWalkSpeed } from './art';
 import { bakeChunkCanvas, buildTileLookup, type BakedChunk } from './chunk-baker';
 import { buildChunkGrid, ChunkLruCache, cullVisibleChunks, type ChunkCoord, type ChunkGrid } from './chunks';
 import { FrameQuality, QUALITY_STEPS, type QualityStep } from './frame-quality';
@@ -566,7 +566,7 @@ export class IsometricWorldEngine {
   /* Screen pixels per pixel of a painted picture as the city is drawn now: the level the pictures are read at follows it
      (art-levels.ts, #2455). */
   private artScale(): number {
-    return (this.tileW / masterTileW(this.pack)) * this.camera.zoom * this.dpr * this.qualityStep.resolution;
+    return artDrawScale(this.pack, this.camera.zoom, this.dpr, this.qualityStep.resolution);
   }
 
   /* Lays the street over the bridge once all its pictures are in the art folder; without them none crosses water. */

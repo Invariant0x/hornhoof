@@ -5,7 +5,8 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildArtIndexFromFolder, checkDistArt, contentHash, readWebpSize } from '../scripts/world-art-index';
 import { boxLevel, buildArtLevels, main as levelsMain } from '../scripts/world-art-levels';
-import { ART_INDEX_FILE } from '../src/world/art';
+import { ART_INDEX_FILE, artDrawScale } from '../src/world/art';
+import { computeEffectiveZoomBounds } from '../src/world/camera';
 import { artFileAt, artFilesOf, artLevelPath, divForScale, indexedFiles, levelDivsFor } from '../src/world/art-levels';
 import { EGYPT_WORLD_PACK } from '../src/world-packs/egypt/pack';
 
@@ -44,26 +45,31 @@ describe('levels of a world picture (#2455)', () => {
     expect(levelDivsFor(24, 24)).toEqual([1]);
   });
 
-  it('draws the coarsest level that still has a pixel for every screen pixel, a little upscale allowed', () => {
+  it('draws the coarsest level that still has a pixel for every screen pixel, never one drawn larger than its pixels', () => {
     /* Buildings are painted at 240 pixels a tile and drawn at 120 a tile at 100 %: half a pixel per picture pixel. */
     expect(divForScale(0.5)).toBe(2);
     expect(divForScale(0.25)).toBe(4);
-    expect(divForScale(0.26)).toBe(4);
-    expect(divForScale(0.3)).toBe(2);
+    expect(divForScale(0.26)).toBe(2);
+    expect(divForScale(0.51)).toBe(1);
     expect(divForScale(1)).toBe(1);
     expect(divForScale(2)).toBe(1);
+    /* Past one screen pixel per picture pixel there is nothing finer than the picture itself. */
+    for (let scale = 0.05; scale <= 3; scale += 0.005) {
+      const div = divForScale(scale);
+      expect(scale * div, `scale ${scale}`).toBeLessThanOrEqual(Math.max(1 + 1e-6, scale));
+      if (div < 4) expect(scale * div * 2, `scale ${scale}`).toBeGreaterThan(1);
+    }
   });
 
-  it('keeps a level while the zoom rests near its line, and steps down as soon as a coarser level fits', () => {
-    /* Just past the line of 1/2: the finer level stays, the coarser one stays too. */
-    expect(divForScale(0.51, 1)).toBe(1);
-    expect(divForScale(0.52, 2)).toBe(2);
-    expect(divForScale(0.6, 2)).toBe(1);
-    expect(divForScale(0.26, 2)).toBe(2);
-    expect(divForScale(0.25, 2)).toBe(4);
-    /* From level 1 a zoom out to 50 % goes straight to 1/4 (#2455: it stayed at level 1 in the first live check). */
-    expect(divForScale(0.25, 1)).toBe(4);
-    expect(divForScale(0.4, 1)).toBe(2);
+  it('draws the pictures themselves at 200 % and at the largest zoom on every screen, and 1/2 at 100 % on a desktop', () => {
+    for (const dpr of [1, 1.25, 1.5, 2, 3]) {
+      const { maxZoom } = computeEffectiveZoomBounds(EGYPT_WORLD_PACK, dpr);
+      for (const zoom of [Math.min(2, maxZoom), maxZoom]) expect(divForScale(artDrawScale(EGYPT_WORLD_PACK, zoom, dpr)), `dpr ${dpr} zoom ${zoom}`).toBe(1);
+    }
+    expect(divForScale(artDrawScale(EGYPT_WORLD_PACK, 1, 1))).toBe(2);
+    expect(divForScale(artDrawScale(EGYPT_WORLD_PACK, 0.5, 1))).toBe(4);
+    /* The lowest frame quality renders half the pixels: the level follows the pixels drawn. */
+    expect(divForScale(artDrawScale(EGYPT_WORLD_PACK, 2, 1, 0.5))).toBe(2);
   });
 
   it('reads a level where the index lists one, else the picture itself', () => {

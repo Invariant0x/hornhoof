@@ -188,7 +188,7 @@ export class WorldArtLibrary {
   /* Screen pixels per picture pixel as the engine draws now (zoom, device pixels, frame quality): picks the level the
      pictures are drawn from, and redraws when it changes. */
   setScale(scale: number): void {
-    const next = divForScale(scale, this.div ?? undefined);
+    const next = divForScale(scale);
     if (next === this.div) return;
     const first = this.div === null;
     this.div = next;

@@ -25,21 +25,14 @@ export function levelDivsFor(w: number, h: number): ArtLevelDiv[] {
   return ART_LEVEL_DIVS.filter(div => w % div === 0 && h % div === 0 && (div === 1 || Math.min(w, h) / div >= 32));
 }
 
-/* A level may be drawn up to this much larger than its pixels before the next finer level is taken; a coarser level is
-   taken once it fits with no upscale at all, so a zoom resting between the two never swaps back and forth. */
-const UPSCALE_SLACK = 1.05;
+/* Rounding of a scale made of zoom, device pixels and quality: no screen shows a millionth of a pixel. */
+const SCALE_ROUNDING = 1e-6;
 
-/* The coarsest level whose pixels cover the screen's at `scale` (screen pixels per picture pixel) within `slack`. */
-function coarsestFitting(scale: number, slack: number): ArtLevelDiv {
-  return [...ART_LEVEL_DIVS].reverse().find(div => scale * div <= slack) ?? 1;
-}
-
-/* The coarsest level that still gives a pixel for every screen pixel at `scale`, and with `current` the level drawn
-   now: a finer one as soon as the scale needs it, a coarser one once it fits exactly. */
-export function divForScale(scale: number, current?: ArtLevelDiv): ArtLevelDiv {
-  const fit = coarsestFitting(scale, UPSCALE_SLACK);
-  if (current === undefined || fit <= current) return fit;
-  return Math.max(current, coarsestFitting(scale, 1)) as ArtLevelDiv;
+/* The coarsest level that still gives a pixel for every screen pixel at `scale` (screen pixels per picture pixel): a
+   level is never drawn larger than its own pixels, so zooming in takes the finer level as soon as the zoom needs it
+   (the head's condition for #2455: at 200 % and the largest zoom no level worse than the screen needs). */
+export function divForScale(scale: number): ArtLevelDiv {
+  return [...ART_LEVEL_DIVS].reverse().find(div => scale * div <= 1 + SCALE_ROUNDING) ?? 1;
 }
 
 /* The level of a picture at `div`, or null where the build made none. */

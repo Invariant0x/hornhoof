@@ -37,6 +37,12 @@ export function masterTileW(pack: WorldPackManifest): number {
   return pack.projection.lods.find(l => l.id === '4x')?.tileW ?? pack.projection.defaultTileW * 2;
 }
 
+/* Screen pixels per pixel of a painted picture at a zoom, a device pixel ratio and a render resolution (the frame
+   quality): the level the pictures are read at follows it (art-levels.ts, #2455). */
+export function artDrawScale(pack: WorldPackManifest, zoom: number, devicePixelRatio: number, resolution = 1): number {
+  return (pack.projection.defaultTileW / masterTileW(pack)) * zoom * devicePixelRatio * resolution;
+}
+
 export const ALTAR_PICTURE = 'buildings/altar/complete.png';
 
 export const ART_FOOTPRINT_KEYS: readonly FootprintKey[] = ['1x1', '2x2', '3x3', '4x4', '5x5', '6x6'];

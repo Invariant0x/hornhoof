@@ -6,7 +6,7 @@
    (art-levels.ts, #2455) are files of their own, each kept by its own hash; the loading screen downloads each drawn
    picture at the level the screen starts at, and the others come when a zoom asks for them. */
 
-import { ART_INDEX_FILE, drawnArtPaths, masterTileW, type ArtIndex } from './art';
+import { ART_INDEX_FILE, artDrawScale, drawnArtPaths, type ArtIndex } from './art';
 import { artFileAt, divForScale, indexedFiles, type ArtLevelDiv } from './art-levels';
 import type { WorldPackManifest } from './manifest';
 
@@ -307,7 +307,7 @@ export function indexedDbArtFileStore(): ArtFileStore | null {
 /* The level a screen of this device draws the pack's pictures at when the map opens at 100 %. */
 export function startDiv(pack: WorldPackManifest, devicePixelRatio: number): ArtLevelDiv {
   const dpr = Math.min(Math.max(1, devicePixelRatio || 1), 2);
-  return divForScale((pack.projection.defaultTileW / masterTileW(pack)) * dpr);
+  return divForScale(artDrawScale(pack, 1, dpr));
 }
 
 /* The files the loading screen downloads: each drawn picture at the level `div` (or the nearest finer one the build
