@@ -305,8 +305,8 @@ async function openRoles(admin: pg.Client, url: string, fenced: boolean, pools: 
   };
 }
 
-/* Throws, and writes nothing, when the database does not let Hornhoof make the role of Operations, or where the app is fenced
-   the orchestrator's: whoever tries again says why, once (#2417). The pools opened on the way are ended. */
+/* Throws when the database does not let Hornhoof make the role of Operations, or where the app is fenced the orchestrator's,
+   with no line of its own for that: whoever tries again says why, once (#2417). The pools opened on the way are ended. */
 export async function openAgentSqlOrThrow(url: string, fenced = false): Promise<AgentSql> {
   const admin = new pg.Client({ connectionString: url });
   keepErrors(admin);

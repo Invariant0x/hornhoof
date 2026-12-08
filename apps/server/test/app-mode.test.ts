@@ -598,6 +598,17 @@ describe('the database tool for agents while the machine leads after a failed op
     expect([open.mock.calls.length, holder.agentSql]).toEqual([3, access]);
   });
 
+  it('writes neither a password nor the address of the database in the line of a series', async () => {
+    const { mode, lines, holder, to } = leading();
+    const open = vi.fn<() => Promise<AgentSql | null>>().mockRejectedValue(new Error('no database at postgres://hornhoof:hunter2@db:5432/hornhoof'));
+    agentSqlFollowsMode({ mode, holder, open, log: line => lines.push(line) });
+    await to('lead');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(open).toHaveBeenCalledTimes(4);
+    expect(lines.slice(1)).toEqual([expect.stringMatching(/did not open: no database at an address\. It is tried again/)]);
+    expect(lines.filter(line => /hunter2|postgres:|db:5432/.test(line))).toEqual([]);
+  });
+
   it('changes nothing where the first open works: one open, no clock, no line', async () => {
     const { mode, lines, holder, to } = leading();
     const open = vi.fn<() => Promise<AgentSql | null>>().mockResolvedValue(access);

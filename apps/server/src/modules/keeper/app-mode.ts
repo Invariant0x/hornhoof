@@ -230,6 +230,9 @@ type AgentSqlHolder<A> = { agentSql?: A | null; agentSqlPending?: boolean };
    each time twice as long, at most once a minute (#2417). */
 export const AGENT_SQL_RETRY = { firstMs: 5_000, mostMs: 60_000 } as const;
 const GAVE_NONE = 'the database gave no role for it';
+/* The line of a series names no address, as the database's: loggable hides only the password in one. */
+const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+const withoutAddress = (reason: string): string => reason.replace(ADDRESS, 'an address');
 
 /* Opens the database tool for agents, one open at a time: the change of mode and the retry alike wait for the one on its
    way. The pools of the time before are closed once the open ended. */
@@ -322,7 +325,7 @@ export function agentSqlFollowsMode<A extends AgentAccess>(opts: { mode: AppMode
     } catch (err) {
       /* Out of lead a failed open says so as any failed hook does; in lead the tries that follow say it once. */
       if (mode.current() !== 'lead') throw err;
-      return opener.failedInLead(String(loggable(err).message));
+      return opener.failedInLead(withoutAddress(String(loggable(err).message)));
     }
     if (!holder.agentSql) opener.failedInLead(GAVE_NONE);
   });
