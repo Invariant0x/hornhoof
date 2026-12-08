@@ -112,7 +112,6 @@ export async function managerOf(tx: Tx, divisionId: string): Promise<typeof agen
 /* Its project manager, in the role given, on the first plan that may serve the whole company and runs the role's tier, or
    waiting for one. A division keeps one. */
 export async function hireDivisionManager(b: Building, division: Division, roleId: string): Promise<void> {
-  if (await managerOf(b.tx, division.id)) return;
   const role = b.ctx.templates.managers.get(roleId)!;
   const plan = planFor(await servingSubscriptions({ db: b.tx }, b.me.companyId, { departmentId: null }), role);
   const line = { role: role.id, name: role.title.en, model: plan ? modelOnPlan(role.tier, plan) : '', subscription: plan?.id ?? null, skills: role.skills.filter(s => s.on).map(s => s.id) };

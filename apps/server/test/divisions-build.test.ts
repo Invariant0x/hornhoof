@@ -1,6 +1,6 @@
 import { eq, inArray, isNotNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, pipelines, turns } from '../src/db/schema.js';
+import { agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, pipelines, subscriptions, turns } from '../src/db/schema.js';
 import { divisionLine } from '../src/modules/divisions/build.js';
 import { companyView } from '../src/modules/tools/company.js';
 import { as, invitePerson, setUpCompany, testApp } from './helpers.js';
@@ -110,6 +110,14 @@ describe('a division from its template (#2484)', () => {
     expect(view.divisions).toEqual([{ id: marketing!.id, name: 'Marketing', about: marketing!.about, template: 'marketing', departments: inside, manager: { id: manager!.id, name: manager!.name } }]);
     expect(view.divisionTemplates).toEqual([{ key: 'marketing', name: 'Marketing', description: app.ctx.templates.divisions.get('marketing')!.description.en, departments: ['Content', 'Video production', 'Management'] }]);
     expect(view.splitHints).toEqual([]);
+  });
+
+  it('hires the project manager to wait for a plan when no subscription serves the whole company', async () => {
+    const { db, build } = await company();
+    await db.update(subscriptions).set({ removedAt: new Date() });
+    await build({ items: [{ division: { template: 'marketing' }, staff: true }] });
+    const [manager] = await db.select().from(agents).where(eq(agents.kind, 'manager'));
+    expect(manager).toMatchObject({ roleKey: 'DIV-PRJ', subscriptionId: null, model: '' });
   });
 
   it('removes a department of a division with its stages, and keeps the rest of the pipeline', async () => {

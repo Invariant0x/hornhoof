@@ -56,6 +56,7 @@ describe('splitting a department (#2484)', () => {
   it('sends each named employee to its part with its open work, and leaves its finished work and the head where they were', async () => {
     const c = await company();
     const m = await marketing(c);
+    await c.db.update(tasks).set({ turnId: m.turn.id }).where(eq(tasks.id, m.open.id));
     await c.build({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] });
     const [search] = await c.db.select().from(departments).where(eq(departments.name, 'Search'));
     expect((await c.db.select().from(agents).where(eq(agents.id, m.seo.id)))[0]).toMatchObject({ departmentId: search!.id, teamId: null });
@@ -63,7 +64,8 @@ describe('splitting a department (#2484)', () => {
     expect(await c.db.select().from(agentChanges).where(and(eq(agentChanges.agentId, m.seo.id), eq(agentChanges.field, 'department')))).toEqual([
       expect.objectContaining({ before: { department: m.dept.id, team: m.seo.teamId }, after: { department: search!.id, team: null } }),
     ]);
-    expect((await c.db.select().from(tasks).where(eq(tasks.id, m.open.id)))[0]).toMatchObject({ departmentId: search!.id, assigneeAgentId: m.seo.id, pipelineId: null });
+    /* Out of the department's turn too: the part keeps no repository, so it has no turn to release it in. */
+    expect((await c.db.select().from(tasks).where(eq(tasks.id, m.open.id)))[0]).toMatchObject({ departmentId: search!.id, assigneeAgentId: m.seo.id, pipelineId: null, turnId: null });
     expect((await c.db.select().from(tasks).where(eq(tasks.id, m.done.id)))[0]!.departmentId).toBe(m.dept.id);
   });
 

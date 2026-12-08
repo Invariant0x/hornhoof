@@ -1,8 +1,8 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { agents, departments, divisions, goals, jobs, pipelines, subscriptions, tasks } from '../src/db/schema.js';
+import { agents, departments, divisions, divisionStages, goals, jobs, pipelines, subscriptions, tasks } from '../src/db/schema.js';
 import { createTask } from '../src/modules/tasks/engine.js';
 import { nudgeTrackerKeepers } from '../src/modules/tracker/nudge.js';
 import { as, listen, mcp, setUpCompany, testApp } from './helpers.js';
@@ -95,5 +95,29 @@ describe("a division's project manager keeps its tracker (#2484)", () => {
     expect(await nudged({ departmentId: content.id })).toBe(true);
     expect(await nudged({ departmentId: null, divisionId: division.id })).toBe(true);
     expect(await nudged({ departmentId: sales.id })).toBe(false);
+  });
+});
+
+describe("a division's pipeline tools, as its project manager calls them (#2484)", () => {
+  it('chooses the way on at a fork and sends a stage back, and answers a wrong call in words it can act on', async () => {
+    const { db, division, pm } = await company();
+    const stages = await db.select().from(divisionStages);
+    const stage = (name: string) => stages.find(s => s.name === name)!;
+    const next = async () => (await db.select({ n: sql<number>`coalesce(max(${tasks.number}), 0)` }).from(tasks))[0]!.n + 1;
+    const [work] = await db.insert(tasks).values({ companyId: division.companyId, number: await next(), title: 'Launch the spring campaign', divisionId: division.id }).returning();
+    const [text] = await db.insert(tasks).values({ companyId: division.companyId, number: await next(), title: 'Text: Launch the spring campaign', parentId: work!.id, departmentId: stage('Text').departmentId, divisionStageId: stage('Text').id, status: 'done', closedAt: new Date() }).returning();
+
+    const chosen = await call(pm, 'next_stage', { task: text!.number, to: 'Video' });
+    const [video] = await db.select().from(tasks).where(eq(tasks.divisionStageId, stage('Video').id));
+    expect(chosen.isError).toBeFalsy();
+    expect(chosen.content[0]!.text).toBe(`#${text!.number} went on to Video as #${video!.number}, with its head.`);
+
+    const back = await call(pm, 'return_stage', { task: video!.number, reason: 'Shorter, please.' });
+    expect(back.isError).toBeFalsy();
+    expect(back.content[0]!.text).toMatch(new RegExp(`^#${video!.number} went back to its earlier stage as #\\d+\\. It waits for that`));
+
+    const again = await call(pm, 'next_stage', { task: text!.number, to: 'Publication' });
+    expect(again).toMatchObject({ isError: true, content: [{ text: `#${text!.number} went on already, as #${video!.number}.` }] });
+    expect((await call(pm, 'next_stage', { task: 99999, to: 'Video' })).content[0]!.text).toBe('There is no task 99999.');
   });
 });

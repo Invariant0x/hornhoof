@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm';
 import { actorOf, employeeChangedBy } from '../../auth/session.js';
 import { agentChanges, agents, departments, tasks } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
@@ -50,14 +50,14 @@ export async function checkSplit(db: Pick<Tx, 'select'>, companyId: string, item
 async function moveEmployees(b: Building, from: Dept, to: Dept, ids: string[]): Promise<void> {
   if (!ids.length) return;
   const { tx, me } = b;
-  const turn = await ensureOpenTurn(tx, me.companyId, to.id);
+  const turnId = (await ensureOpenTurn(tx, me.companyId, to.id))?.id ?? null;
   const moving = await tx.select({ id: agents.id, teamId: agents.teamId }).from(agents).where(inArray(agents.id, ids));
   await tx.update(agents).set({ departmentId: to.id, teamId: null }).where(inArray(agents.id, ids));
   await tx.insert(agentChanges).values(moving.map(a => ({ companyId: me.companyId, agentId: a.id, ...employeeChangedBy(me), field: 'department' as const, before: { department: from.id, team: a.teamId }, after: { department: to.id, team: null } })));
   const open = and(eq(tasks.companyId, me.companyId), eq(tasks.departmentId, from.id), inArray(tasks.assigneeAgentId, ids), notInArray(tasks.status, [...CLOSED]));
-  const moved = await tx.update(tasks).set({ departmentId: to.id, pipelineId: null, pipelineStageId: null, divisionStageId: null, trackerRevision: nextRevision(), updatedAt: new Date() }).where(open).returning();
-  const inTurn = moved.filter(t => t.turnId).map(t => t.id);
-  if (inTurn.length) await tx.update(tasks).set({ turnId: turn?.id ?? null }).where(inArray(tasks.id, inTurn));
+  /* A task in the department's turn goes into the part's, or into none where the part keeps no repository to release. */
+  const turn = sql`case when ${tasks.turnId} is null then null else ${turnId}::uuid end`;
+  const moved = await tx.update(tasks).set({ departmentId: to.id, turnId: turn, pipelineId: null, pipelineStageId: null, divisionStageId: null, trackerRevision: nextRevision(), updatedAt: new Date() }).where(open).returning();
   for (const t of moved) await note(tx, t, { kind: 'updated', actor: actorOf(me), text: `${deptName(from)} was split, and its holder went to ${deptName(to)} with it.`, data: { department: { from: from.id, to: to.id } } });
 }
 
@@ -66,17 +66,31 @@ async function moveEmployees(b: Building, from: Dept, to: Dept, ids: string[]): 
 export async function splitDepartment(b: Building, item: SplitPart): Promise<void> {
   const problem = await checkSplit(b.tx, b.me.companyId, item);
   if (problem) throw new ApiError(400, 'validation', problem, 'structure_invalid');
-  const { tx } = b;
-  const [dept] = await tx.select().from(departments).where(eq(departments.id, item.split)).for('update');
-  const there = dept!.divisionId ? await liveDivision(tx, b.me.companyId, dept!.divisionId) : undefined;
-  const division: Division = there ?? (await newDivision(b, { name: deptName(dept!), about: item.note || dept!.about, templateKey: null }));
-  const [stays] = await tx.update(departments).set({ divisionId: division.id, ...(item.name ? { name: item.name } : {}) }).where(eq(departments.id, dept!.id)).returning();
-  const parts: string[] = [deptName(stays!)];
-  for (const part of item.into) {
-    const made = await newDepartment(b, { template: part.template ?? dept!.templateKey!, name: part.name, note: '', divisionId: division.id });
-    await moveEmployees(b, stays!, made, part.agents);
-    parts.push(deptName(made));
+  const [dept] = await b.tx.select().from(departments).where(eq(departments.id, item.split)).for('update');
+  const { division, made } = await divisionOfSplit(b, dept!, item);
+  const [stays] = await b.tx.update(departments).set({ divisionId: division.id, ...(item.name ? { name: item.name } : {}) }).where(eq(departments.id, dept!.id)).returning();
+  const parts = [deptName(stays!), ...(await makeParts(b, stays!, division, item.into))];
+  b.divisions.push({ id: division.id, name: division.name, made, departments: parts });
+}
+
+/* The division a split makes its parts in: the one the department is in, or a new one named after it, with a project
+   manager when staffed. */
+async function divisionOfSplit(b: Building, dept: Dept, item: SplitPart): Promise<{ division: Division; made: boolean }> {
+  const there = dept.divisionId ? await liveDivision(b.tx, b.me.companyId, dept.divisionId) : undefined;
+  if (there) return { division: there, made: false };
+  const division = await newDivision(b, { name: deptName(dept), about: item.note || dept.about, templateKey: null });
+  if (item.staff) await hireDivisionManager(b, division, DEFAULT_MANAGER);
+  return { division, made: true };
+}
+
+/* Each part a department of its own in the division, of the department's template unless it names another, with the
+   employees named for it. */
+async function makeParts(b: Building, stays: Dept, division: Division, into: SplitPart['into']): Promise<string[]> {
+  const names: string[] = [];
+  for (const part of into) {
+    const made = await newDepartment(b, { template: part.template ?? stays.templateKey!, name: part.name, note: '', divisionId: division.id });
+    await moveEmployees(b, stays, made, part.agents);
+    names.push(deptName(made));
   }
-  if (!there && item.staff) await hireDivisionManager(b, division, DEFAULT_MANAGER);
-  b.divisions.push({ id: division.id, name: division.name, made: !there, departments: parts });
+  return names;
 }

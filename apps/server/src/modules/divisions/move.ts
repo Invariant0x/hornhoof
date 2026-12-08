@@ -100,16 +100,26 @@ export async function moveInto(b: Building, item: MovePart): Promise<void> {
   if (problem) throw new ApiError(400, 'validation', problem, 'structure_invalid');
   const from = (await placeOf(b.tx, b.me.companyId, item.move))!;
   const to = (await placeOf(b.tx, b.me.companyId, item.into))!;
-  if (from.kind === 'division' && to.kind === 'division') return mergeDivision(b, from.division, to.division);
-  if (from.kind !== 'department') return;
-  if (to.kind === 'division') return joinDivision(b, from.dept, to.division);
+  /* checkMove lets a division go only into another division. */
+  if (from.kind === 'division') return mergeDivision(b, from.division, (to as Extract<Place, { kind: 'division' }>).division);
+  return departmentInto(b, from.dept, to, item);
+}
+
+/* A department goes into a division by its one link, or next to a department: into that one's division, or the two of
+   them make one. */
+async function departmentInto(b: Building, dept: Dept, to: Place, item: MovePart): Promise<void> {
+  if (to.kind === 'division') return joinDivision(b, dept, to.division);
   const there = to.dept.divisionId ? await liveDivision(b.tx, b.me.companyId, to.dept.divisionId) : undefined;
-  if (there) return joinDivision(b, from.dept, there);
-  /* Two departments in no division make one, named after the one moved into, with a project manager when staffed. */
-  const division = await newDivision(b, { name: deptName(to.dept), about: item.note, templateKey: null });
-  await b.tx.update(departments).set({ divisionId: division.id }).where(eq(departments.id, to.dept.id));
-  if (from.dept.divisionId) await dropStagesOf(b.tx, b.me.companyId, from.dept.id);
-  await b.tx.update(departments).set({ divisionId: division.id }).where(eq(departments.id, from.dept.id));
+  if (there) return joinDivision(b, dept, there);
+  return pairUp(b, dept, to.dept, item);
+}
+
+/* Two departments in no division make one, named after the one moved into, with a project manager when staffed. */
+async function pairUp(b: Building, moved: Dept, into: Dept, item: MovePart): Promise<void> {
+  const division = await newDivision(b, { name: deptName(into), about: item.note, templateKey: null });
+  await b.tx.update(departments).set({ divisionId: division.id }).where(eq(departments.id, into.id));
+  if (moved.divisionId) await dropStagesOf(b.tx, b.me.companyId, moved.id);
+  await b.tx.update(departments).set({ divisionId: division.id }).where(eq(departments.id, moved.id));
   if (item.staff) await hireDivisionManager(b, division, DEFAULT_MANAGER);
-  b.divisions.push({ id: division.id, name: division.name, made: true, departments: [deptName(to.dept), deptName(from.dept)] });
+  b.divisions.push({ id: division.id, name: division.name, made: true, departments: [deptName(into), deptName(moved)] });
 }
