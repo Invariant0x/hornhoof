@@ -335,9 +335,10 @@ export const EGYPT_WORLD_PACK: WorldPackManifest = {
     shoreEdge: 'ground/edges/river_bank.png',
     liquid: { bed: 'ground/river_bed.png', ripples: 'ground/river_ripples.png', surface: 'ground/river.png', baseColor: '#68A1BA' },
     pathStrip: 'roads/trail.png',
-    /* Streets are trodden earth from the lowest tier (Design, 07.12): the trail tier takes the dirt road's strip, as the
-       path strip's rimmed edges read as markings on a street. */
-    roads: { trail: 'roads/dirt.png', dirt: 'roads/dirt.png', brick: 'roads/brick.png', stone: 'roads/stone.png' },
+    /* No street has lines along its edge (Design, 07.12 and 08.12): trail, dirt and brick streets are the trodden earth
+       of the road to the bridge, the brick strip; stone streets are paving slabs. The rimmed trail and dirt strips read
+       as markings. */
+    roads: { trail: 'roads/brick.png', dirt: 'roads/brick.png', brick: 'roads/brick.png', stone: 'roads/stone.png' },
   },
   paths: {
     color: '#D9B57A',
@@ -370,6 +371,8 @@ export const EGYPT_WORLD_PACK: WorldPackManifest = {
     hoverStroke: '#FFE18C',
     selectFill: 'rgba(255, 202, 88, 0.36)',
     selectStroke: '#FFD166',
+    /* Like the buttons of egypt-ui-kit 1.0 (Design, 08.12): a papyrus disc, a bronze rim, a crescent in dark brown paint. */
+    restingBadge: { disc: '#D2AE7A', rim: '#8A6535', crescent: '#4A2E1A' },
     providers: {
       claude: '#C96A4B',
       codex: '#3FA796',

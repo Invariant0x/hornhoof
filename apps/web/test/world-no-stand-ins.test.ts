@@ -1,12 +1,22 @@
-import { Graphics } from 'pixi.js';
+import { Graphics, Sprite, Texture } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import { ART_CONTRACT_VERSION, RESIDENT_BODIES, residentBody, resolveResidentArt, type ArtIndex, type ArtIndexEntry, type ResidentBody, type SheetPassport } from '../src/world/art';
+import { ART_CONTRACT_VERSION, RESIDENT_BODIES, type BuildingPicturePassport, residentBody, resolveResidentArt, type ArtIndex, type ArtIndexEntry, type ResidentBody, type SheetPassport } from '../src/world/art';
 import { WorldArtFiles } from '../src/world/art-files';
 import { WorldArtLibrary, type DisplayRunPool } from '../src/world/art-runtime';
-import { renderCityToPixi } from '../src/world/city-renderer';
+import {
+  GROUND_SHADOW_DEPTH,
+  placeLayerSprite,
+  renderCityToPixi,
+  RESTING_BADGE_LIFT,
+  restingBadgeAt,
+  restingBadgeColors,
+  type CityArtContext,
+} from '../src/world/city-renderer';
+import { buildingLoopsFor } from '../src/world/construction';
 import { createHornhoofLiveFixture, syncLiveSnapshotToCity } from '../src/world/live-sync';
 import { createResidentSimulation, stepResidentSimulation, type ResidentEntity } from '../src/world/residents';
 import { renderResidentsToPixi } from '../src/world/residents-renderer';
+import { validateWorldPack } from '../src/world/manifest';
 import { generateWorldTerrain } from '../src/world/terrain-engine';
 import { EGYPT_WORLD_PACK } from '../src/world-packs/egypt/pack';
 
@@ -112,6 +122,62 @@ describe('A pack with art draws no flat stand-ins (#2034)', () => {
     expect(sim.residents.length).toBeGreaterThan(0);
     expect(drawn.filter(g => g.context.instructions.length > 0)).toEqual([]);
   });
+
+  it('leaves the district of a machine that is off as it is: no night shade (Ivan 23.11, Design note #33)', async () => {
+    const { live, city } = liveCity();
+    const sim = createResidentSimulation(PACK, city, live);
+    expect(sim.nightDistrictIds.size, 'the fixture has a machine that is off').toBeGreaterThan(0);
+    const library = await libraryWith({});
+    const { pool } = recordingPool();
+    const main = new Graphics();
+    renderResidentsToPixi(main, sim, city, PACK, EVERYWHERE, TILE_W, TILE_H, null, undefined, { library, pool });
+    expect(main.context.instructions).toEqual([]);
+  });
+
+  it('runs no water loop by a granary: it keeps grain, not water (Design 08.12)', () => {
+    const { city } = liveCity();
+    const granary = city.buildings.find(b => b.kind === 'supply')!;
+    expect(buildingLoopsFor({ ...granary, fullness: 0.9, resting: false }, null, PACK).map(l => l.kind)).not.toContain('water');
+  });
+});
+
+describe('Building shadows lie on the ground (#2034, Design 08.12)', () => {
+  it('puts a multiply shadow layer below every building, plant and person, and the picture at its own depth', () => {
+    const depths: { depth: number; blend: string }[] = [];
+    const pool = {
+      depth: 500,
+      sprite() {
+        const sprite = new Sprite(Texture.EMPTY);
+        depths.push({ depth: pool.depth, blend: 'normal' });
+        return sprite;
+      },
+    } as unknown as DisplayRunPool;
+    const ctx = { pool } as unknown as CityArtContext;
+    const base = { path: 'p.png', frame: { x: 0, y: 0, w: 10, h: 10 }, anchor: { x: 5, y: 10 }, offset: { x: 0, y: 0 } };
+    placeLayerSprite(ctx, base, Texture.EMPTY, { x: 0, y: 0 }, 1);
+    placeLayerSprite(ctx, { ...base, blend: 'multiply' }, Texture.EMPTY, { x: 0, y: 0 }, 1);
+    expect(depths[0]!.depth).toBe(500);
+    expect(depths[1]!.depth).toBe(GROUND_SHADOW_DEPTH);
+    expect(GROUND_SHADOW_DEPTH).toBeLessThan(-1e6);
+    expect(pool.depth, 'the pool keeps the building depth for its next layer').toBe(500);
+  });
+});
+
+describe('The sleep badge (#2034, Design 08.12)', () => {
+  it('is a papyrus disc with a bronze rim and a dark brown crescent, on the ground before the door', () => {
+    expect(restingBadgeColors(PACK)).toEqual({ disc: 0xd2ae7a, rim: 0x8a6535, crescent: 0x4a2e1a });
+    const passport = { groundAnchor: { x: 100, y: 200 }, door: { x: 140, y: 230 } } as unknown as BuildingPicturePassport;
+    expect(restingBadgeAt(passport, { x: 1000, y: 2000 }, 0.5)).toEqual({ x: 1020, y: 2015 + RESTING_BADGE_LIFT });
+    expect(RESTING_BADGE_LIFT).toBeGreaterThan(0);
+  });
+
+  it("keeps the engine's colours for a pack that names none, and the pack check refuses a badge colour that is none", () => {
+    const plain = { ...PACK.palette, restingBadge: undefined };
+    expect(restingBadgeColors({ ...PACK, palette: plain })).toEqual({ disc: 0x263244, rim: 0x99b8e0, crescent: 0xcbe0ff });
+    const bad = { ...PACK, palette: { ...PACK.palette, restingBadge: { disc: 'sand', rim: '#8A6535', crescent: '#4A2E1A' } } };
+    expect(validateWorldPack(bad)).toEqual({ ok: false, errors: ['invalid palette.restingBadge.disc colour'] });
+    expect(validateWorldPack(PACK)).toEqual({ ok: true });
+  });
 });
 
 describe('Residents keep their own look and hand (#2034, Design 07.12)', () => {
@@ -163,8 +229,10 @@ describe('Residents keep their own look and hand (#2034, Design 07.12)', () => {
 });
 
 describe('Egypt streets (#2034, Design 07.12)', () => {
-  it('paints the lowest street tier as trodden earth, the strip of the dirt road, not the rimmed path', () => {
-    expect(PACK.terrainArt?.roads?.trail).toBe('roads/dirt.png');
-    expect(PACK.terrainArt?.roads?.dirt).toBe('roads/dirt.png');
+  it('paints every street without lines along its edge: trodden earth, the higher tier paved with slabs', () => {
+    /* Design's sample (08.12) is the road to the bridge and the residence, the brick strip; stone stays paving slabs. */
+    expect(PACK.terrainArt?.roads?.trail).toBe('roads/brick.png');
+    expect(PACK.terrainArt?.roads?.dirt).toBe('roads/brick.png');
+    expect(PACK.terrainArt?.roads?.stone).toBe('roads/stone.png');
   });
 });

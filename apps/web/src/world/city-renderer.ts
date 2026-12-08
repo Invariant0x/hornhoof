@@ -18,6 +18,7 @@ import {
   fillDiamond2D,
   fillDiamondPixi,
   lotDiamond,
+  parseHexColor,
   type FlatDiamond,
 } from './placeholders';
 
@@ -111,17 +112,49 @@ function groundMarks(state: CityRenderState): Array<TileCoord & { color: number;
   return marks;
 }
 
-function drawRestingBadgePixi(g: Graphics, x: number, y: number): void {
-  g.circle(x, y, 8).fill({ color: 0x263244, alpha: 0.88 }).stroke({ color: 0x99b8e0, alpha: 0.9, width: 1.4 });
-  g.circle(x - 1.5, y, 4.2).fill({ color: 0xcbe0ff, alpha: 0.95 });
-  g.circle(x + 1.2, y - 0.8, 3.6).fill({ color: 0x263244, alpha: 1 });
+/* The sleep badge stands on the ground this many world px before the door (Design, 08.12). */
+export const RESTING_BADGE_LIFT = 12;
+
+export type RestingBadgeColors = Readonly<{ disc: number; rim: number; crescent: number }>;
+
+/* The sleep badge's colours from the pack's palette; a pack that names none keeps the engine's night blue. */
+export function restingBadgeColors(pack: WorldPackManifest): RestingBadgeColors {
+  const own = pack.palette.restingBadge;
+  return {
+    disc: parseHexColor(own?.disc, 0x263244),
+    rim: parseHexColor(own?.rim, 0x99b8e0),
+    crescent: parseHexColor(own?.crescent, 0xcbe0ff),
+  };
 }
+
+function drawRestingBadgePixi(g: Graphics, x: number, y: number, c: RestingBadgeColors): void {
+  g.circle(x, y, 8).fill({ color: c.disc, alpha: 0.96 }).stroke({ color: c.rim, alpha: 1, width: 1.8 });
+  g.circle(x - 1.2, y, 4.4).fill({ color: c.crescent, alpha: 1 });
+  g.circle(x + 0.6, y - 1.2, 3.9).fill({ color: c.disc, alpha: 1 });
+}
+
+/* Where the sleep badge stands: on the ground before the picture's door, or, with no door in its passport, by its top. */
+export function restingBadgeAt(passport: BuildingPicturePassport, centre: Point2D, s: number): Point2D {
+  const ground = passport.groundAnchor;
+  if (passport.door) {
+    return { x: centre.x + (passport.door.x - ground.x) * s, y: centre.y + (passport.door.y - ground.y) * s + RESTING_BADGE_LIFT };
+  }
+  const top = passport.topAnchor ?? { x: ground.x, y: 0 };
+  return { x: centre.x + (top.x - ground.x) * s + 12, y: centre.y + (top.y - ground.y) * s + 10 };
+}
+
+/* Building shadows lie on the ground under every building, plant and person (Design, 08.12): a multiply layer goes in
+   at this depth, below anything standing in the pool. */
+export const GROUND_SHADOW_DEPTH = -1e9;
 
 /* Rebuilds the cached static isometric city geometry layer inside a PixiJS Graphics object,
    strictly frustum-culled to cullWindow so off-screen walls/roads/buildings never inflate GPU triangle counts. */
 /* A layer drawn still: a sprite on the picture's registration, tinted or multiplied as the layer says. */
 export function placeLayerSprite(ctx: CityArtContext, layer: BuildingArtLayer, texture: Texture, centre: Point2D, s: number): void {
+  const depth = ctx.pool.depth;
+  if (layer.blend === 'multiply') ctx.pool.depth = GROUND_SHADOW_DEPTH;
   const sprite = ctx.pool.sprite(texture);
+  ctx.pool.depth = depth;
   sprite.anchor.set(layer.anchor.x / layer.frame.w, layer.anchor.y / layer.frame.h);
   sprite.scale.set(s);
   sprite.position.set(centre.x + layer.offset.x * s, centre.y + layer.offset.y * s);
@@ -148,6 +181,7 @@ export function placeCloth(ctx: CityArtContext, layer: BuildingArtLayer, centre:
 /* Draws one building from its pictures; false while any texture is still loading. */
 function drawBuildingArtPixi(
   ctx: CityArtContext,
+  pack: WorldPackManifest,
   art: BuildingArt,
   b: CityBuilding,
   tileW: number,
@@ -161,12 +195,8 @@ function drawBuildingArtPixi(
     if (!placeCloth(ctx, layer, centre, s, b.id)) placeLayerSprite(ctx, layer, textures[i]!, centre, s);
   });
   if (b.resting) {
-    const top = art.passport.topAnchor ?? { x: art.passport.groundAnchor.x, y: 0 };
-    drawRestingBadgePixi(
-      ctx.pool.graphics(),
-      centre.x + (top.x - art.passport.groundAnchor.x) * s + 12,
-      centre.y + (top.y - art.passport.groundAnchor.y) * s + 10,
-    );
+    const at = restingBadgeAt(art.passport, centre, s);
+    drawRestingBadgePixi(ctx.pool.graphics(), at.x, at.y, restingBadgeColors(pack));
   }
   ctx.library.stats.buildingsDrawn++;
   return true;
@@ -197,7 +227,7 @@ function drawBuildingThroughPool(
     departmentColor: DEPARTMENT_BANNER_COLOR,
     variant: art.variants.get(b.id),
   });
-  if (resolved) drawBuildingArtPixi(art, resolved, b, tileW, tileH);
+  if (resolved) drawBuildingArtPixi(art, pack, resolved, b, tileW, tileH);
 }
 
 export type BridgeMark = Readonly<{ road: RoadTile; path: string }>;

@@ -457,7 +457,16 @@ export type WorldPaletteSpec = Readonly<{
   selectFill: string;
   selectStroke: string;
   providers: Readonly<Record<string, string>>;
+  /* The sleep badge over a building that rests: disc, rim and crescent, in the colours of the pack's own UI. */
+  restingBadge?: Readonly<{ disc: string; rim: string; crescent: string }>;
 }>;
+
+/* The sleep badge's colours, when a pack names them, are colours like the rest of its palette. */
+function checkRestingBadge(palette: WorldPaletteSpec, errors: string[]): void {
+  for (const [part, color] of Object.entries(palette.restingBadge ?? {})) {
+    if (!COLOR_PATTERN.test(color)) errors.push(`invalid palette.restingBadge.${part} colour`);
+  }
+}
 
 export type WorldEngineParamsSpec = Readonly<{
   chunkSize: number;
@@ -899,7 +908,7 @@ export function validateWorldPack(pack: WorldPackManifest): WorldPackValidation 
     }
   }
 
-  const paletteKeys: (keyof Omit<WorldPaletteSpec, 'providers'>)[] = [
+  const paletteKeys: (keyof Omit<WorldPaletteSpec, 'providers' | 'restingBadge'>)[] = [
     'backdrop', 'border', 'gridLine', 'chunkLine', 'hoverFill', 'hoverStroke', 'selectFill', 'selectStroke',
   ];
   for (const key of paletteKeys) {
@@ -907,6 +916,7 @@ export function validateWorldPack(pack: WorldPackManifest): WorldPackValidation 
       errors.push(`invalid palette.${key} colour`);
     }
   }
+  checkRestingBadge(pack.palette, errors);
   for (const [provider, color] of Object.entries(pack.palette.providers)) {
     if (!COLOR_PATTERN.test(color)) {
       errors.push(`invalid palette.providers.${provider} colour`);

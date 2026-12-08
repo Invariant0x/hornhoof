@@ -116,9 +116,9 @@ describe('Stage 6 construction stages, building animation loops, work slots, 20-
     expect(doneLoops.map(l => l.kind)).toEqual(expect.arrayContaining(['awning', 'smoke']));
     expect(doneLoops.map(l => l.kind)).not.toContain('crane');
 
-    /* Active supply well/granary -> animated water loop. */
+    /* An active granary -> its awning, no water loop: it keeps grain (Design, 08.12). */
     const supply = makeBuilding({ id: 'sub-1', kind: 'supply', spanCol: 2, spanRow: 2, fullness: 0.75, stage: 5 });
-    expect(buildingLoopsFor(supply, null, EGYPT_WORLD_PACK).map(l => l.kind)).toContain('water');
+    expect(buildingLoopsFor(supply, null, EGYPT_WORLD_PACK).map(l => l.kind)).toEqual(['awning']);
 
     /* Incomplete vs reached goal monument -> construction crane/sleds vs golden capstone celebration! */
     const buildingPyramid = makeBuilding({

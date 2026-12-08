@@ -66,48 +66,6 @@ function fillOctagon(
     .fill({ color, alpha });
 }
 
-/* Draws cool nighttime district wash over offline machines' buildings and crescent markers on their hubs. */
-function drawOfflineNightDistrictsPixi(
-  g: Graphics,
-  sim: ResidentSimulation,
-  city: CityState,
-  rect: WorldVisibleRect,
-  tileW: number,
-  tileH: number,
-): void {
-  if (sim.nightDistrictIds.size === 0) return;
-
-  for (const b of city.buildings) {
-    if (!b.districtId || !sim.nightDistrictIds.has(b.districtId)) continue;
-    const ctr = buildingCenterWorld(b, tileW, tileH);
-    if (!inRect(ctr.x, ctr.y, rect, 260)) continue;
-
-    const pad = 0.85;
-    const top = tileTopVertexToWorld(b.col - pad, b.row - pad, tileW, tileH);
-    const right = tileTopVertexToWorld(b.col + b.spanCol + pad, b.row - pad, tileW, tileH);
-    const bottom = tileTopVertexToWorld(b.col + b.spanCol + pad, b.row + b.spanRow + pad, tileW, tileH);
-    const left = tileTopVertexToWorld(b.col - pad, b.row + b.spanRow + pad, tileW, tileH);
-
-    g.moveTo(top.x, top.y)
-      .lineTo(right.x, right.y)
-      .lineTo(bottom.x, bottom.y)
-      .lineTo(left.x, left.y)
-      .closePath()
-      .fill({ color: 0x0a1536, alpha: 0.44 });
-
-    /* Crescent night moon badge + stars above offline machine hub. */
-    if (b.kind === 'district_hub') {
-      const mx = ctr.x;
-      const my = ctr.y - 68;
-      fillOctagon(g, mx, my, 14, 14, 0x0f1c3b, 0.94);
-      fillOctagon(g, mx - 2.4, my, 7.2, 7.2, 0xdcebff, 0.98);
-      fillOctagon(g, mx + 2.4, my - 1.4, 6.2, 6.2, 0x0f1c3b, 1);
-      fillOctagon(g, mx - 18, my - 12, 2.2, 2.2, 0xe4f0ff, 0.9);
-      fillOctagon(g, mx + 17, my - 16, 1.9, 1.9, 0xe4f0ff, 0.82);
-    }
-  }
-}
-
 /* Reused scratch arrays avoid per-frame allocations when rendering 150 active residents. */
 const visibleScratch: ResidentEntity[] = [];
 
@@ -334,7 +292,6 @@ export function renderResidentsToPixi(
       });
     }
 
-    drawOfflineNightDistrictsPixi(g, sim, city, visibleRect, tileW, tileH);
     if (city.buildings.length > 0) {
       const altarPos = tileCenterToWorld(sim.altarTile.col, sim.altarTile.row, tileW, tileH);
       if (inRect(altarPos.x, altarPos.y, visibleRect, 140)) {

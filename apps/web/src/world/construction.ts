@@ -239,11 +239,8 @@ export function buildingLoopsFor(
     return loops;
   }
 
-  /* Supply silos & wells: animated water ripples / splashes whenever stocked. */
+  /* A granary keeps grain, not water: no water loop by it (Design, 08.12), its awning while it is in use. */
   if (building.kind === 'supply') {
-    if ((building.fullness ?? 0.5) > 0.05 && !building.resting) {
-      add('water', Math.max(0.4, building.fullness ?? 0.5));
-    }
     if (!building.resting) add('awning', 0.6);
     return loops;
   }

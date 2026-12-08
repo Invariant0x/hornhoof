@@ -64,7 +64,6 @@ describe('the art files a build copies', () => {
       'ground/river_ripples.png',
       'ground/river.png',
       'roads/trail.png',
-      'roads/dirt.png',
       'roads/brick.png',
       'roads/stone.png',
       'veg/date_palm_01.png',
