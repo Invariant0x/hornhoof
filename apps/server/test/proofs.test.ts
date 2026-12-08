@@ -207,6 +207,22 @@ describe('the proofs a leader keeps its lease by', () => {
     expect(p.it.ended()).toBeNull();
   });
 
+  /* The relay's word proves the name led here as of when the look went out, not when its answer came: a look that took
+     long says nothing of the time it was on its way, in which the name may have gone free (#2449). */
+  it("dates the relay's word that this keeper's client holds the name by when the look went out (#2449)", async () => {
+    const p = proofs(true);
+    const asked: ((answer: { sent: Clocks; route: Route }) => void)[] = [];
+    p.it['opts'].name = () => new Promise(resolve => asked.push(resolve));
+    p.said.link = 'throws';
+    await p.it.tick();
+    await settled();
+    expect([asked.length, p.it.proof()]).toEqual([1, null]);
+    p.said.now = 4000;
+    asked[0]!({ sent: clocks(1000), route: routeOf('mine') });
+    await settled();
+    expect(p.it.proof()).toEqual(clocks(1000));
+  });
+
   it('takes nothing from a word of the relay that has not come, nor from one asked for before a new take', async () => {
     const p = proofs(true);
     const asked: ((answer: { sent: Clocks; route: Route }) => void)[] = [];
