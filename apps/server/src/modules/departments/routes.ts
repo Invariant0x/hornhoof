@@ -26,7 +26,7 @@ import { backOn } from '../tasks/wake.js';
 import { planFor, productRoster, templateRoster } from './roster.js';
 import { checkStaff, departmentOf, grantingSkillOn, HireLine, requiredState, servingSubscriptions, spotIn } from '../tools/staff.js';
 import { BuildItem, checkItems, inPlaces, isChange, isDivision, isMove, isNew, isSplit, type TeamChange } from '../tools/structure.js';
-import { buildDivision, newDepartment, staffDepartment, startBuilding, addProducts, hireLines, type Created, type DivisionNote, type Removed } from '../divisions/build.js';
+import { buildDivision, divisionLine, newDepartment, staffDepartment, startBuilding, addProducts, hireLines, type Created, type DivisionNote, type Removed } from '../divisions/build.js';
 import { dropStagesOf, moveInto } from '../divisions/move.js';
 import { splitDepartment } from '../divisions/split.js';
 import { linesToHire, tryPlaceOperator, type Present } from '../operations/ensure.js';
@@ -102,9 +102,6 @@ async function clickOf(db: Db, me: Person, changed: readonly { id: string; name:
 
 /* What he reads after the click, so he goes on from there. */
 /* A division as the note after the click says it: made of departments, joined by them, or taking in another. */
-const divisionLine = (d: DivisionNote) =>
-  d.gone ? `${d.gone} went into ${d.name}${d.departments.length ? ` with ${d.departments.join(', ')}` : ''}` : `${d.name} ${d.made ? 'made of' : 'joined by'} ${d.departments.join(', ')}`;
-
 function builtNote(click: string, created: Created[], removed: Removed[], hired: Hired[], waiting: string[], divisions: DivisionNote[]): string {
   const lines = [`Hornhoof applied ${click}.`];
   if (created.length) lines.push(`Created: ${created.map(listed).join('; ')}.`);

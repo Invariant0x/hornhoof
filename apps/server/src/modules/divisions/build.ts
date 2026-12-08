@@ -24,6 +24,10 @@ export type Removed = { id: string; template: TemplateKey | null; name: string |
 /* What a click did to a division, as the orchestrator reads it after: made, or joined by departments, or gone into another. */
 export type DivisionNote = { id: string; name: string; made: boolean; departments: string[]; gone?: string };
 
+/* One line of what a build did to a division, for the orchestrator's note: made, joined, or another one gone into it. */
+export const divisionLine = (d: DivisionNote): string =>
+  d.gone ? `${d.gone} went into ${d.name}${d.departments.length ? ` with ${d.departments.join(', ')}` : ''}` : `${d.name} ${d.made ? 'made of' : 'joined by'} ${d.departments.join(', ')}`;
+
 /* The project manager's role of a division made without a template, by a move or a split. */
 export const DEFAULT_MANAGER = 'DIV-PRJ';
 

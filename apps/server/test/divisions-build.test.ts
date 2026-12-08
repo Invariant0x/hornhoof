@@ -1,6 +1,7 @@
 import { eq, inArray, isNotNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, pipelines, turns } from '../src/db/schema.js';
+import { divisionLine } from '../src/modules/divisions/build.js';
 import { companyView } from '../src/modules/tools/company.js';
 import { as, invitePerson, setUpCompany, testApp } from './helpers.js';
 
@@ -122,5 +123,14 @@ describe('a division from its template (#2484)', () => {
     const links = await db.select().from(divisionLinks);
     const names = new Map(stages.map(s => [s.id, s.name]));
     expect(links.map(l => [names.get(l.fromStageId), names.get(l.toStageId), l.kind]).sort()).toEqual([['Brief and goal', 'Text', 'next'], ['Text', 'Publication', 'next']]);
+  });
+});
+
+describe("the orchestrator's line about a division (#2484)", () => {
+  it('says a division was made, joined, or went into another with its departments or without', () => {
+    expect(divisionLine({ id: 'a', name: 'Marketing', made: true, departments: ['Content', 'Video production'] })).toBe('Marketing made of Content, Video production');
+    expect(divisionLine({ id: 'a', name: 'Marketing', made: false, departments: ['Sales'] })).toBe('Marketing joined by Sales');
+    expect(divisionLine({ id: 'a', name: 'Marketing', made: false, departments: ['Content'], gone: 'Marketing Europe' })).toBe('Marketing Europe went into Marketing with Content');
+    expect(divisionLine({ id: 'a', name: 'Marketing', made: false, departments: [], gone: 'Marketing Europe' })).toBe('Marketing Europe went into Marketing');
   });
 });

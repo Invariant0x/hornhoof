@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agents, departments, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
+import { agents, departments, divisionLinks, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
 import { returnStage } from '../src/modules/divisions/handoff.js';
 import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
 import { loadTask } from '../src/modules/tasks/state.js';
@@ -19,24 +19,27 @@ async function campaign() {
   const [division] = await db.select().from(divisions);
   const inside = await db.select().from(departments).where(eq(departments.divisionId, division!.id));
   const dept = (name: string) => inside.find(d => d.name === name)!;
-  const headOf = async (name: string) => (await db.select().from(agents).where(and(eq(agents.departmentId, dept(name).id), eq(agents.kind, 'head'), isNull(agents.removedAt))))[0]!;
+  const headIn = async (departmentId: string) => (await db.select().from(agents).where(and(eq(agents.departmentId, departmentId), eq(agents.kind, 'head'), isNull(agents.removedAt))))[0]!;
+  const headOf = (name: string) => headIn(dept(name).id);
+  /* A task's route, as create_task gives every task. */
+  const routed = (row: typeof tasks.$inferSelect) => db.transaction(tx => createCoordinationRoute(tx, row));
   const [manager] = await db.select().from(agents).where(eq(agents.divisionId, division!.id));
   const stages = await db.select().from(divisionStages);
   const stage = (name: string) => stages.find(s => s.name === name)!;
   const [work] = await db.insert(tasks).values({ companyId: division!.companyId, number: 1, title: 'Launch the spring campaign', divisionId: division!.id, assigneeAgentId: manager!.id }).returning();
-  await createCoordinationRoute(db, work!);
+  await routed(work!);
   let number = 1;
   /* A stage's task under the division's work, held by the head of the stage's department. */
   const stageTask = async (name: string, holder?: string) => {
     const at = stage(name);
-    const head = holder ?? (await headOf(inside.find(d => d.id === at.departmentId)!.name)).id;
+    const head = holder ?? (await headIn(at.departmentId)).id;
     const [row] = await db.insert(tasks).values({ companyId: division!.companyId, number: ++number, title: `${name}: Launch the spring campaign`, parentId: work!.id, departmentId: at.departmentId, divisionStageId: at.id, assigneeAgentId: head }).returning();
-    await createCoordinationRoute(db, row!);
+    await routed(row!);
     return row!;
   };
   const accept = async (id: string, by: string) => move(app.ctx, await loadTask(db, id), { status: 'done', closedAt: new Date(), assigneeAgentId: null }, { kind: 'done', actor: { agentId: by } });
   const under = async () => db.select().from(tasks).where(eq(tasks.parentId, work!.id));
-  return { app, db, division: division!, dept, headOf, manager: manager!, stage, work: work!, stageTask, accept, under };
+  return { app, db, division: division!, dept, headOf, manager: manager!, stage, work: work!, stageTask, accept, under, routed };
 }
 
 describe("a division's pipeline hands its work on (#2484)", () => {
@@ -69,7 +72,7 @@ describe("a division's pipeline hands its work on (#2484)", () => {
     const c = await campaign();
     const content = await c.headOf('Content');
     const [plain] = await c.db.insert(tasks).values({ companyId: c.division.companyId, number: 9, title: 'Fix a typo', parentId: c.work.id, departmentId: c.dept('Content').id, assigneeAgentId: content.id }).returning();
-    await createCoordinationRoute(c.db, plain!);
+    await c.routed(plain!);
     await c.accept(plain!.id, content.id);
     expect((await c.under()).map(t => t.id)).toEqual([plain!.id]);
   });
@@ -96,6 +99,24 @@ describe("a stage sends its work back along its pipeline's return link (#2484)",
     expect((await c.under()).map(t => t.id).sort()).toEqual([video.id, returned.id].sort());
     expect(await c.db.select().from(taskEvents).where(eq(taskEvents.taskId, video.id))).toContainEqual(expect.objectContaining({ kind: 'started' }));
     expect(await c.db.select().from(pendingWakes).where(and(eq(pendingWakes.taskId, video.id), eq(pendingWakes.why, 'assigned')))).toEqual([expect.objectContaining({ agentId: video.assigneeAgentId })]);
+  });
+
+  it('asks which stage to go back to where there are two, and goes to the one named', async () => {
+    const c = await campaign();
+    const video = await c.stageTask('Video');
+    const brief = c.stage('Brief and goal');
+    await c.db.insert(divisionLinks).values({ companyId: c.division.companyId, pipelineId: brief.pipelineId, fromStageId: c.stage('Video').id, toStageId: brief.id, kind: 'return' });
+    await expect(returnStage(c.app.ctx, { agentId: video.assigneeAgentId! }, video.id, 'Wrong goal')).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^The stage Video goes back to (Text or Brief and goal|Brief and goal or Text): name one as to\.$/) });
+    const { returned } = await returnStage(c.app.ctx, { agentId: video.assigneeAgentId! }, video.id, 'Wrong goal', ' brief and goal ');
+    expect(returned).toMatchObject({ divisionStageId: brief.id, departmentId: c.dept('Management').id });
+  });
+
+  it('refuses work that is closed or carries no stage', async () => {
+    const c = await campaign();
+    const text = await c.stageTask('Text');
+    await c.accept(text.id, text.assigneeAgentId!);
+    await expect(returnStage(c.app.ctx, { agentId: c.manager.id }, text.id, 'Again')).rejects.toMatchObject({ status: 409 });
+    await expect(returnStage(c.app.ctx, { agentId: c.manager.id }, c.work.id, 'Again')).rejects.toMatchObject({ status: 400, message: `#${c.work.number} carries no stage of a division's pipeline, so it has no way back.` });
   });
 
   it('refuses a stage with no way back, and anyone but its holder, its head or the manager', async () => {

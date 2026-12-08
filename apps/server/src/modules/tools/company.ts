@@ -37,6 +37,15 @@ async function leadersOf(db: Db, companyId: string, depts: (typeof departments.$
 }
 
 /* What the company tool shows an agent: names and roles, never emails or keys. */
+/* Groups of departments, each with its project manager (#2470); a move or a split names them by id. */
+async function divisionsView(db: Db, companyId: string, depts: readonly { id: string; divisionId: string | null }[], staff: readonly { id: string; name: string; kind: string; divisionId: string | null }[]) {
+  const groups = await db.select().from(divisions).where(and(eq(divisions.companyId, companyId), isNull(divisions.removedAt))).orderBy(asc(divisions.position), asc(divisions.createdAt));
+  return groups.map(v => {
+    const manager = staff.find(a => a.kind === 'manager' && a.divisionId === v.id);
+    return { id: v.id, name: v.name, about: v.about, template: v.templateKey, departments: depts.filter(d => d.divisionId === v.id).map(d => d.id), manager: manager ? { id: manager.id, name: manager.name } : null };
+  });
+}
+
 export async function companyView(db: Db, templates: Templates, companyId: string) {
   const [company] = await db.select().from(companies).where(eq(companies.id, companyId));
   const depts = await db.select().from(departments).where(eq(departments.companyId, companyId)).orderBy(asc(departments.position), asc(departments.createdAt));
@@ -70,8 +79,6 @@ export async function companyView(db: Db, templates: Templates, companyId: strin
         ownText: ownText(a.overrides),
       }));
   const [gs] = await db.select(idOnly(googleSheets)).from(googleSheets).where(eq(googleSheets.companyId, companyId));
-  const groups = await db.select().from(divisions).where(and(eq(divisions.companyId, companyId), isNull(divisions.removedAt))).orderBy(asc(divisions.position), asc(divisions.createdAt));
-  const manager = (divisionId: string) => staff.find(a => a.kind === 'manager' && a.divisionId === divisionId);
   return {
     name: company?.name ?? '',
     brief: company?.brief ?? '',
@@ -99,8 +106,7 @@ export async function companyView(db: Db, templates: Templates, companyId: strin
       tier: tierOf(s.id),
     })),
     templates: DEPARTMENT_TEMPLATES.map(t => ({ key: t.key, ...TEMPLATE_TEXT[t.key], alwaysOn: t.always })),
-    /* Groups of departments, each with its project manager (#2470); a move or a split names them by id. */
-    divisions: groups.map(v => ({ id: v.id, name: v.name, about: v.about, template: v.templateKey, departments: depts.filter(d => d.divisionId === v.id).map(d => d.id), manager: manager(v.id) ? { id: manager(v.id)!.id, name: manager(v.id)!.name } : null })),
+    divisions: await divisionsView(db, companyId, depts, staff),
     divisionTemplates: [...templates.divisions.values()].map(t => ({ key: t.key, name: t.title.en, description: t.description.en, departments: t.departments.map(d => d.name) })),
     /* Departments that may be better split by function, for a structure card. */
     splitHints: await splitHints(db, companyId),

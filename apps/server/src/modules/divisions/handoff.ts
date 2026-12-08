@@ -117,6 +117,16 @@ async function mayReturn(tx: Pick<Tx, 'select'>, task: Task, at: StageAt, actor:
   return [head?.id, manager?.id].includes(actor.agentId);
 }
 
+/* The stage a return goes to: the one its return link names, or of several the one named as to. */
+function returnTarget(at: StageAt, back: Stage[], to?: string): Stage {
+  const named = to?.trim().toLowerCase();
+  const target = named ? back.find(s => s.name.toLowerCase() === named) : back.length === 1 ? back[0] : undefined;
+  if (target) return target;
+  throw refuse(400, 'task_invalid', back.length
+    ? `The stage ${at.stage.name} goes back to ${back.map(s => s.name).join(' or ')}: name one as to.`
+    : `The stage ${at.stage.name} of ${at.pipeline.name} has no way back. Tell the division's project manager what is missing.`);
+}
+
 /* A stage sends its work back along its pipeline's return link, with why: the stage it leads to gets a task with the reason,
    and this one waits for it and goes on once that is accepted. to: the stage's name, when it has more than one way back. */
 export async function returnStage(ctx: Live, actor: Actor, taskId: string, reason: string, to?: string): Promise<{ task: Task; returned: Task; wakes: Wake[] }> {
@@ -125,13 +135,7 @@ export async function returnStage(ctx: Live, actor: Actor, taskId: string, reaso
   const at = task.divisionStageId ? await stageAt(ctx.db, task.divisionStageId) : undefined;
   if (!at) throw refuse(400, 'task_invalid', `#${task.number} carries no stage of a division's pipeline, so it has no way back.`);
   if (!(await mayReturn(ctx.db, task, at, actor))) throw refuse(403, 'task_not_yours', `#${task.number} is not yours to send back.`);
-  const back = await linkedFrom(ctx.db, at.stage.id, 'return');
-  const target = to ? back.find(s => s.name.toLowerCase() === to.trim().toLowerCase()) : back.length === 1 ? back[0] : undefined;
-  if (!target) {
-    throw refuse(400, 'task_invalid', back.length
-      ? `The stage ${at.stage.name} goes back to ${back.map(s => s.name).join(' or ')}: name one as to.`
-      : `The stage ${at.stage.name} of ${at.pipeline.name} has no way back. Tell the division's project manager what is missing.`);
-  }
+  const target = returnTarget(at, await linkedFrom(ctx.db, at.stage.id, 'return'), to);
   const id = randomUUID();
   let returned: Task | undefined;
   const wakes: Wake[] = [];
