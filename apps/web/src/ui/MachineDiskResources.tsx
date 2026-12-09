@@ -682,7 +682,8 @@ function QuotaBlock({
   const choice = draft ?? String(budget.limitBytes);
   /* Where the size is typed it starts at what lets work in again, else at the budget it has. */
   const over = overBudgetNote(w, language, budget, maxBytes) !== null;
-  const startText = String(Math.ceil((over ? budgetToResume(budget.usedBytes, budget.reservedBytes) : budget.limitBytes) / DISK_GB));
+  const startWhole = Math.ceil((over ? budgetToResume(budget.usedBytes, budget.reservedBytes) : budget.limitBytes) / DISK_GB);
+  const startText = String(over ? Math.min(startWhole, wholeGb(maxBytes)) : startWhole);
   const typed = typedText ?? startText;
   const chosen = choice === OTHER_SIZE ? typedBudget(typed, maxBytes) : Number(choice);
   const total = budget.usedBytes + budget.reservedBytes;

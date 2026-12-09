@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHECK_DISK_RESERVE_BYTES,
   DISK_BUDGETS,
+  DISK_BUDGET_DEFAULT_BYTES,
+  DISK_BUDGET_MIN_BYTES,
   DISK_MEASURE_VALID_MS,
+  DiskBudgetBytes,
   admissionWords,
   admitWrite,
+  budgetCeiling,
+  budgetToResume,
   currentMeasure,
   DiskMeasure,
   hostReserve,
@@ -56,8 +62,34 @@ describe("a measure of one area of a machine's disk (#2374)", () => {
 });
 
 describe('the budgets a machine owner chooses from', () => {
-  it('are 10 and 20 GB, in decimal bytes', () => {
+  it('offers 10 and 20 GB at a click, in decimal bytes, 20 GB until a company chooses', () => {
     expect(DISK_BUDGETS).toEqual([10 * GB, 20 * GB]);
+    expect(DISK_BUDGET_MIN_BYTES).toBe(10 * GB);
+    expect(DISK_BUDGET_DEFAULT_BYTES).toBe(20 * GB);
+  });
+
+  it('takes any whole number of bytes from 10 GB up, and nothing below, fractional or past what a number holds (#2488)', () => {
+    for (const bytes of [10 * GB, 20 * GB, 50 * GB, 50 * GB + 1, Number.MAX_SAFE_INTEGER]) expect(DiskBudgetBytes.safeParse(bytes).success, `${bytes}`).toBe(true);
+    for (const bytes of [0, 10 * GB - 1, -1, 25.5 * GB + 0.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Infinity]) expect(DiskBudgetBytes.safeParse(bytes).success, `${bytes}`).toBe(false);
+  });
+
+  it('allows at most the disk less the computer\'s reserve, and always the 20 GB a company has by default', () => {
+    expect(budgetCeiling(500 * GB, 25 * GB)).toBe(475 * GB);
+    expect(budgetCeiling(30 * GB, 15 * GB), 'a small disk keeps the choices of 10 and 20 GB').toBe(20 * GB);
+    expect(budgetCeiling(null, 15 * GB), 'a disk that was not measured lets nothing above the default in').toBe(20 * GB);
+  });
+
+  it('names the least budget that lets a company that takes more than its own start heavy work again at once', () => {
+    /* A spent budget lets work in only a tenth below its limit, and the first check keeps 2 GB. */
+    expect(CHECK_DISK_RESERVE_BYTES).toBe(2 * GB);
+    expect(budgetToResume(50.1 * GB, 0)).toBe(58 * GB);
+    expect(budgetToResume(50 * GB, 2 * GB)).toBe(60 * GB);
+    const at = budgetToResume(50.1 * GB, 0);
+    const spent = { budget: { limitBytes: 20 * GB, usedBytes: 50.1 * GB, reservedBytes: 0 } };
+    const held = admitWrite(roomy({ ...spent, held: ['budget_exhausted'], request: { bytes: CHECK_DISK_RESERVE_BYTES, weight: 'heavy' } }));
+    expect(held.status).toBe('stopped');
+    expect(admitWrite(roomy({ budget: { ...spent.budget, limitBytes: at }, held: ['budget_exhausted'], request: { bytes: CHECK_DISK_RESERVE_BYTES, weight: 'heavy' } })).status).toBe('allowed');
+    expect(admitWrite(roomy({ budget: { ...spent.budget, limitBytes: at - GB }, held: ['budget_exhausted'], request: { bytes: CHECK_DISK_RESERVE_BYTES, weight: 'heavy' } })).status).toBe('stopped');
   });
 
   it('let the same use go on under 20 GB and stop heavy work under 10 GB', () => {
@@ -239,10 +271,10 @@ describe('what the owner reads of a reason (#2374)', () => {
 
   it('names the spent budget, what is used, the budget and what lets heavy work in again, in decimal GB', () => {
     expect(admissionWords(reason({ budget: { limitBytes: 10 * GB, usedBytes: 9.5 * GB, reservedBytes: 0 } }))).toBe(
-      "Hornhoof's disk budget on this machine is spent: 10.5 GB used or let in, of a budget of 10 GB. Builds, full checks and new working copies wait until at most 9 GB is used: clean up, or choose the 20 GB budget.",
+      "Hornhoof's disk budget on this machine is spent: 10.5 GB used or let in, of a budget of 10 GB. Builds, full checks and new working copies wait until at most 9 GB is used: clean up, or choose a bigger budget on the machine's card, up to the size of its disk less the computer's reserve.",
     );
     expect(admissionWords(reason({ budget: { limitBytes: 20 * GB, usedBytes: 20 * GB, reservedBytes: 0 } }))).toBe(
-      "Hornhoof's disk budget on this machine is spent: 21 GB used or let in, of a budget of 20 GB. Builds, full checks and new working copies wait until at most 18 GB is used: clean up.",
+      "Hornhoof's disk budget on this machine is spent: 21 GB used or let in, of a budget of 20 GB. Builds, full checks and new working copies wait until at most 18 GB is used: clean up, or choose a bigger budget on the machine's card, up to the size of its disk less the computer's reserve.",
     );
   });
 
