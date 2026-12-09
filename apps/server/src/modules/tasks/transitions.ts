@@ -98,10 +98,16 @@ export async function lockClosingParent(tx: Tx, task: Task, set: Partial<Task>):
 /* A change of status says in its line of the log where it went from and to, so the history tells how long each lasted. */
 export const statusNoted = (n: Note, from: Task['status'], to: Task['status']): Note => (from === to ? n : { ...n, data: { ...n.data, fromStatus: from, toStatus: to } });
 
+/* The moves that took the company first before divisions: of turns, of independent parts and of urgency. */
+const turnsTheCompany = (n: Note, set: Partial<Task>): boolean =>
+  Boolean(n.data?.turnCleanup || n.data?.independentPart || set.turnId || set.urgent !== undefined);
+
 /* A stage of a division's pipeline accepted hands its work on in the same move, and one sent back opens its return there:
    both number a new task. */
-const locksCompany = (n: Note, set: Partial<Task>, task: Task): boolean =>
-  Boolean(n.data?.turnCleanup || n.data?.independentPart || n.data?.returnTask || set.turnId || set.urgent !== undefined || (set.status === 'done' && task.divisionStageId));
+const numbersStageTask = (n: Note, set: Partial<Task>, task: Task): boolean =>
+  Boolean(n.data?.returnTask) || (set.status === 'done' && Boolean(task.divisionStageId));
+
+const locksCompany = (n: Note, set: Partial<Task>, task: Task): boolean => turnsTheCompany(n, set) || numbersStageTask(n, set, task);
 
 /* One move: the task changes only if nobody moved it since it was read, and the move is written to its log. */
 /* wakes: the turns the move needs, kept with it until they are queued. hold: the pipelines what goes with the move puts

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lchownSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, constants, existsSync, fchownSync, fstatSync, fsyncSync, lchownSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { OUTBOX_FILE } from './outbox.js';
 
@@ -101,15 +101,62 @@ export type FolderOps = {
   chmod(path: string, mode: number): void;
 };
 
+/* One entry of a tree as the walk reaches it: the file it holds open, or a name in a folder it holds open, at via. */
+export type HeldEntry = { fd: number } | { via: string };
+/* Changes the owner of one entry; path names it in the tree, for whoever watches. */
+export type GiveEntry = (entry: HeldEntry, uid: number, gid: number, path: string) => void;
+const giveEntry: GiveEntry = (entry, uid, gid) => {
+  if ('fd' in entry) fchownSync(entry.fd, uid, gid);
+  else lchownSync(entry.via, uid, gid);
+};
+type Handing = { uid: number; gid: number; give: GiveEntry; from: number };
+
+/* A folder the walk holds open names itself and its entries here, whatever is put at its place meanwhile. */
+const held = (fd: number, name?: string): string => (name === undefined ? `/proc/self/fd/${fd}` : `/proc/self/fd/${fd}/${name}`);
+const FOLDER = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+/* A file opened only to change its owner: never through a link, and with no wait should a fifo take its place. */
+const FILE = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
 /* lchown and lstat, so a link an agent leaves in its folder never hands over a file outside it. Nor does a file of more
    than one name go to anyone but root: another name of it may be outside the folder, as the node's stored dependencies
    are, which worktrees take by hard links, read-only and the node's (#2332). Handed over, they would be the agent's to
-   change for every worktree and test part that takes them. To root such a file goes only where takesEntry says. */
-export function chownTree(path: string, uid: number, gid: number, lchown: (path: string, uid: number, gid: number) => void = lchownSync, from = lstatSync(path).uid): void {
-  const stat = lstatSync(path);
-  if (!takesEntry(stat, uid, from)) return;
-  lchown(path, uid, gid);
-  if (stat.isDirectory()) for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid, lchown, from);
+   change for every worktree and test part that takes them. To root such a file goes only where takesEntry says.
+   The walk holds each folder open from the top down and reaches its entries through it (#2459): no folder above an entry is
+   looked up by its name again, so a link a program puts in place of one, the top one too, is never followed and nothing
+   outside the tree changes hands. A folder or a file changes hands as the very one lstat saw, open; a link, or anything else
+   that opens no file, as the name in the folder held. Whoever's programs could swap one are stopped before the tree is
+   handed to them all the same. */
+export function chownTree(path: string, uid: number, gid: number, give: GiveEntry = giveEntry, from = lstatSync(path).uid): void {
+  handEntry(path, path, { uid, gid, give, from });
+}
+
+/* The entry at via, named path in the tree. */
+function handEntry(via: string, path: string, handing: Handing): void {
+  const stat = lstatSync(via);
+  if (!takesEntry(stat, handing.uid, handing.from)) return;
+  if (!stat.isDirectory() && !stat.isFile()) return handing.give({ via }, handing.uid, handing.gid, path);
+  const fd = openSeen(via, stat, handing);
+  if (fd === null) return;
+  try {
+    handing.give({ fd }, handing.uid, handing.gid, path);
+    if (stat.isDirectory()) for (const name of readdirSync(held(fd))) handEntry(held(fd, name), join(path, name), handing);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/* The folder or file at via, open, where it is the very one lstat saw there and the tree still takes it; else none. */
+function openSeen(via: string, seen: Stats, handing: Handing): number | null {
+  let fd: number;
+  try {
+    fd = openSync(via, seen.isDirectory() ? FOLDER : FILE);
+  } catch {
+    return null;
+  }
+  const now = fstatSync(fd);
+  if (now.dev === seen.dev && now.ino === seen.ino && takesEntry(now, handing.uid, handing.from)) return fd;
+  closeSync(fd);
+  return null;
 }
 
 /* Whether a tree handed over takes this entry, from: the tree's owner before. A file of more than one name, another of which

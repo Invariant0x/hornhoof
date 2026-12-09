@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, type spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { MAX_RUN_FILES, RUN_FILE_BYTES, TEST_LOG_BYTES, type ServerMessage } from '@hornhoof/protocol';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Remover } from '../src/disk/leftovers.js';
-import { clearShared, partFiles, partFolders, PartsAfterStart, putOutputs, removeOldParts, runTests, SHARED_WALK, stopTestUser, type PartFiles } from '../src/tests.js';
+import { clearShared, partFiles, partFolders, PartsAfterStart, putOutputs, removeOldParts, runTests, SHARED_WALK, stopAllOf, stopTestUser, type PartFiles } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
 import { listenIn } from '../../../test-support/ports.mjs';
 
@@ -503,6 +503,20 @@ describe('a part of other work on a node', () => {
     expect(done.log).not.toContain('ran-the-command');
   });
 
+  it("stops what its user still runs before it hands the user the part's folders, so no program of theirs swaps one for a link meanwhile (#2459)", async () => {
+    const dir = nodeDir(), proc = nodeDir();
+    const me = { uid: process.getuid!(), gid: process.getgid!() };
+    /* A program of the user that outlived the part before, which the node finds in /proc. */
+    const left = spawn('sleep', ['30'], { stdio: 'ignore' });
+    onTestFinished(() => void left.kill('SIGKILL'));
+    symlinkSync(`/proc/${left.pid}`, join(proc, String(left.pid)));
+    /* What the command says is worked out as it runs, so the log's copy of the command matches neither. */
+    const look = `if kill -0 ${left.pid} 2>/dev/null && ! grep -q '^State:.Z' /proc/${left.pid}/status; then echo "running-$((40+2))"; else echo "stopped-$((40+2))"; fi`;
+    const done = await runTests(work({ command: look }), { dir, user: me, hidden: [], proc, shared: [] });
+    expect(done.log).toContain('stopped-42');
+    expect(done.log).not.toContain('running-42');
+  });
+
   it("goes at its end with the rights of the user who worked in it, whose folders the node never walks itself (#2420)", async () => {
     const dir = nodeDir(), proc = nodeDir();
     const me = { uid: process.getuid!(), gid: process.getgid!() };
@@ -747,6 +761,43 @@ describe('a part of other work on a node', () => {
     const result = await done;
     expect(result).toMatchObject({ ok: false, exitCode: 0, error: 'files_failed' });
     expect(result.log).toMatch(/These did not go on the task, as Hornhoof could not be reached for 10 min: a\.txt\./);
+  });
+});
+
+/* A look at /proc sees one moment, and a chain of forks outruns it (Security #2459): kill(-1) made as the user reaches every
+   program of theirs at once, and the kernel cancels a fork the signal meets. */
+describe("the programs of a checks' user, stopped", () => {
+  const fakeSpawn = (runs: unknown[][]) => ((...args: unknown[]) => { runs.push(args); return { status: 0 }; }) as unknown as typeof spawnSync;
+
+  it('all at once, and all at once again for as long as /proc still shows one of them (#2459)', async () => {
+    const proc = nodeDir(), user = { uid: 2_000_000_007, gid: 2_000_000_007 }, program = join(proc, '2147483641');
+    mkdirSync(program);
+    writeFileSync(join(program, 'status'), `State: S (sleeping)\nUid:\t${user.uid}\t${user.uid}\t${user.uid}\t${user.uid}\n`);
+    /* The kernel's kill(-1) made as the user: the program the look still finds ends with the second. */
+    const stops: number[] = [];
+    const stopAll = (of: { uid: number }) => { stops.push(of.uid); if (stops.length === 2) rmSync(program, { recursive: true }); };
+    /* Without a stop of them all, nothing else would end the wait. */
+    const late = setTimeout(() => rmSync(program, { recursive: true, force: true }), 2000);
+    onTestFinished(() => clearTimeout(late));
+    await stopTestUser(user, proc, stopAll);
+    expect(stops).toEqual([user.uid, user.uid]);
+  });
+
+  it('as the user, and only by a root node: never as the uid the node itself runs as, whose kill(-1) would stop the node (#2459)', () => {
+    const runs: unknown[][] = [];
+    stopAllOf({ uid: 20_000, gid: 20_000 }, 20_000, fakeSpawn(runs));
+    stopAllOf({ uid: 20_001, gid: 20_001 }, 1_000, fakeSpawn(runs));
+    expect(runs).toEqual([]);
+    stopAllOf({ uid: 20_001, gid: 20_002 }, 0, fakeSpawn(runs));
+    expect(runs).toEqual([['/bin/sh', ['-c', 'kill -9 -1'], expect.objectContaining({ uid: 20_001, gid: 20_002, env: {}, killSignal: 'SIGKILL' })]]);
+  });
+
+  it('only of a user of the range the node gives its users, from uid 20000: never of root or a user of the system (#2459)', () => {
+    const runs: unknown[][] = [];
+    for (const uid of [0, 1_000, 19_999]) stopAllOf({ uid, gid: uid }, 0, fakeSpawn(runs));
+    expect(runs).toEqual([]);
+    stopAllOf({ uid: 20_000, gid: 20_000 }, 0, fakeSpawn(runs));
+    expect(runs).toEqual([['/bin/sh', ['-c', 'kill -9 -1'], expect.objectContaining({ uid: 20_000, gid: 20_000, env: {}, killSignal: 'SIGKILL' })]]);
   });
 });
 
