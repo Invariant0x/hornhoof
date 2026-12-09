@@ -177,11 +177,9 @@ export function useTurns(enabled = true) {
    goal once. next: where the next page starts, none after the last. */
 export function useTurnTasks(turnId: string) {
   const first = useLive(`/api/turns/${turnId}/tasks`, (b: TurnPage) => ({ ...b, tasks: known(b.tasks) }), m => m.type === 'task');
-  const older = useOlderPages(turnId);
+  const older = useOlderPages(turnId, first.data);
   const facts = pageFacts(first.data, older.pages);
-  const { load } = older;
-  const loadMore = useCallback(() => load(facts.next), [load, facts.next]);
-  return { ...facts, loadMore, loaded: first.data !== undefined, busy: older.busy, failure: first.failure ?? older.failure };
+  return { ...facts, loadMore: older.more, loaded: first.data !== undefined, busy: older.busy, failure: first.failure ?? older.failure };
 }
 
 type PageFacts = { lines: TaskLine[]; total: number | null; next: number | null };
@@ -196,23 +194,55 @@ function pageFacts(first: TurnPage | undefined, older: TurnPage[]): PageFacts {
   return { lines, total: first.total, next: last.next };
 }
 
-/* The pages of a turn read on ask, after the newest one. */
-function useOlderPages(turnId: string) {
+/* Up to count pages of a turn's goals, one after the other from before down, and none past the last. */
+async function readPages(turnId: string, before: number, count: number): Promise<TurnPage[]> {
+  const pages: TurnPage[] = [];
+  for (let at: number | null = before; at !== null && pages.length < count; at = pages.at(-1)!.next) {
+    const page = await api.get<TurnPage>(`/api/turns/${turnId}/tasks?before=${at}`);
+    pages.push({ ...page, tasks: known(page.tasks) });
+  }
+  return pages;
+}
+
+/* The pages of a turn after the newest one, as many as the person asked for, read on from where the newest page ends now. A
+   goal that joins the turn moves where the newest page ends, so the older pages are read again each time it is: no goal falls
+   between two pages, and one accepted late shows on the page its number puts it on. Only the last read counts. */
+function useOlderPages(turnId: string, first: TurnPage | undefined) {
   const [pages, setPages] = useState<TurnPage[]>([]);
   const [state, setState] = useState<{ busy: boolean; failure: unknown }>({ busy: false, failure: null });
-  useEffect(() => setPages([]), [turnId]);
-  const load = useCallback(async (before: number | null) => {
-    if (before === null) return;
+  const wanted = useRef(0);
+  const reads = useRef(0);
+  useEffect(() => {
+    wanted.current = 0;
+    reads.current++;
+    setPages([]);
+  }, [turnId]);
+  const read = useCallback(async (from: number | null | undefined) => {
+    const n = ++reads.current;
+    if (from == null) {
+      setPages([]);
+      setState({ busy: false, failure: null });
+      return;
+    }
     setState({ busy: true, failure: null });
     try {
-      const page = await api.get<TurnPage>(`/api/turns/${turnId}/tasks?before=${before}`);
-      setPages(all => [...all, { ...page, tasks: known(page.tasks) }]);
+      const got = await readPages(turnId, from, wanted.current);
+      if (n !== reads.current) return;
+      setPages(got);
       setState({ busy: false, failure: null });
     } catch (err) {
-      setState({ busy: false, failure: err });
+      if (n === reads.current) setState({ busy: false, failure: err });
     }
   }, [turnId]);
-  return { pages, load, ...state };
+  useEffect(() => {
+    if (wanted.current > 0) void read(first?.next);
+  }, [first, read]);
+  const from = first?.next;
+  const more = useCallback(() => {
+    wanted.current += 1;
+    void read(from);
+  }, [read, from]);
+  return { pages, more, ...state };
 }
 
 /* A department by the name the person's screen gives it; a product, or a department the company no longer has, by its own. */

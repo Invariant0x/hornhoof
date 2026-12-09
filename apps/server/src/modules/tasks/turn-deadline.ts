@@ -1,13 +1,14 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { AgentViewer } from '../../auth/agent-view.js';
-import { agents, departments, tasks, turns, type DeadlineCi } from '../../db/schema.js';
+import { agents, departments, tasks, turnReleases, turns, type DeadlineCi } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import type { CiAt } from '../testruns/github-ci.js';
 import { DEFAULT_TURN_HOURS } from '../departments/approval-policy.js';
 import { deptName } from '../departments/templates.js';
 import { cancel, createTask } from './engine.js';
+import { CLOSED } from './state.js';
 import { ciLine, readCiOf } from './release-ci.js';
 import { BranchProofUnavailable, headOf, integrationTarget, type IntegrationTarget } from './turn-integration.js';
 import { seesTask } from './visibility.js';
@@ -15,7 +16,8 @@ import { wakeAll } from './wake.js';
 
 /* #2437: a turn of a department that keeps a repository runs at most as many hours as the people who run the department set,
    48 unless they set 12 to 336, from the moment it opened. Past that, once anything was accepted into it, Hornhoof gives the
-   department's head one task to release what was accepted, and never a second for that turn. The release goes the one way every
+   department's head one task to release what was accepted. A second comes only in place of one closed while no release of
+   the turn was recorded, so a turn past its deadline never stands with nobody asked to release it. The release goes the one way every
    release goes (releases.ts): the record of its exact commit on the repository's green CI and the department's commit rule or
    autonomous release, main fast-forwarded and tagged. Its tag closes the turn and opens the next at once, and what the release
    leaves out and the work still going on go into that one, as every release does. Nothing here records, approves or tags. While
@@ -48,17 +50,29 @@ export async function turnDeadlineRound(ctx: Ctx, now = new Date()): Promise<voi
   }
 }
 
-/* A turn past its deadline that holds an accepted result gets its release task, and then what CI says of its branch. */
+/* A turn past its deadline that holds an accepted result has an open release task, and then what CI says of its branch. */
 async function pastDeadline(ctx: Ctx, turn: Turn, department: Department, now: Date): Promise<void> {
-  if (!turn.deadlineTaskId && !(await holdsAccepted(ctx, turn))) return;
-  if (!turn.deadlineTaskId && !(await giveRelease(ctx, turn, department))) return;
+  if (!(await releaseAsked(ctx, turn)) && !(await askRelease(ctx, turn, department))) return;
   await noteCi(ctx, turn, now);
 }
+
+/* Whether the turn's release is in hand: its release task is open, or a release of the turn was recorded and waits for its
+   tag, whatever became of the task since. */
+async function releaseAsked(ctx: Pick<Ctx, 'db'>, turn: Turn): Promise<boolean> {
+  if (!turn.deadlineTaskId) return false;
+  const [task] = await ctx.db.select({ status: tasks.status }).from(tasks).where(eq(tasks.id, turn.deadlineTaskId));
+  if (task && !CLOSED.includes(task.status)) return true;
+  return (await ctx.db.select(idOnly(turnReleases)).from(turnReleases).where(eq(turnReleases.turnId, turn.id)).limit(1)).length > 0;
+}
+
+/* The release task of a turn that holds an accepted result: the first, or a new one in place of one closed with no release. */
+const askRelease = async (ctx: Ctx, turn: Turn, department: Department): Promise<boolean> =>
+  (await holdsAccepted(ctx, turn)) && giveRelease(ctx, turn, department);
 
 const holdsAccepted = async (ctx: Pick<Ctx, 'db'>, turn: Turn): Promise<boolean> =>
   (await ctx.db.select(idOnly(tasks)).from(tasks).where(and(eq(tasks.companyId, turn.companyId), eq(tasks.turnId, turn.id))).limit(1)).length > 0;
 
-/* The task for the department's head, outside its slots. It is the turn's only one: where another round gave the turn one
+/* The task for the department's head, outside its slots. It is the turn's only open one: where another round gave the turn one
    first, or the turn was released meanwhile, this one is cancelled. A department with no head at work gets none yet. */
 async function giveRelease(ctx: Ctx, turn: Turn, department: Department): Promise<boolean> {
   const [head] = await ctx.db.select(idOnly(agents)).from(agents)
@@ -69,7 +83,8 @@ async function giveRelease(ctx: Ctx, turn: Turn, department: Department): Promis
     title: `Release Turn ${turn.number} by its deadline`, brief: `Turn ${turn.number} ran past its deadline: release what was accepted into it.`, body: releaseBody(turn, department),
     departmentId: department.id, assigneeAgentId: head.id, executor: false, resultKind: 'coordination', small: true, riskClass: 'none',
   });
-  const [kept] = await ctx.db.update(turns).set({ deadlineTaskId: moved.task.id }).where(and(eq(turns.id, turn.id), eq(turns.status, 'open'), isNull(turns.deadlineTaskId))).returning(idOnly(turns));
+  const before = turn.deadlineTaskId ? eq(turns.deadlineTaskId, turn.deadlineTaskId) : isNull(turns.deadlineTaskId);
+  const [kept] = await ctx.db.update(turns).set({ deadlineTaskId: moved.task.id }).where(and(eq(turns.id, turn.id), eq(turns.status, 'open'), before)).returning(idOnly(turns));
   if (!kept) {
     await cancel(ctx, actor, moved.task.id, `Turn ${turn.number} has its release task by its deadline already, or was released meanwhile.`);
     return false;
