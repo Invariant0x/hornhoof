@@ -28,13 +28,15 @@ export type AgentSql = { run: (text: string, mode: SqlMode, call?: SqlCall) => P
    account. */
 export const HIDDEN = ['company_mcp_servers', 'secret_redactions', 'sessions', 'invites', 'node_codes', 'public_links', 'plan_credentials', 'request_internal', 'task_waits', 'wait_policies', 'sign_in_attempts', 'link_tls', 'applied', 'tool_calls', 'authority', 'certificates', 'revoked_certificate_serials', 'peer_secrets', 'machine_tickets', 'machine_online', 'person_keys', 'machine_access', 'computer_runs', 'recovery_keys', 'repo_hosts', 'google_sheets', 'vault_entries', 'vault_log', 'company_phones', 'phone_sessions', 'phone_frames'];
 /* Columns that hold a password, a token or a key, or private words: Operations reads none of them. A machine's key goes with
-   every join from it, so it is one too. The account a node is signed in to names a person's email. A file's hash names
-   its content, so with it a guess at a person's file could be confirmed. */
+   every join from it, so it is one too. The account a node is signed in to names a person's email, and the key of the
+   account its provider confirmed names that account, the same in every company (#2149). A file's hash names its content,
+   so with it a guess at a person's file could be confirmed. */
 export const SECRET: Record<string, string[]> = {
   people: ['password_hash'],
   jobs: ['tool_token_hash'],
   subscriptions: ['secret_enc'],
-  nodes: ['key_hash', 'account'],
+  nodes: ['key_hash', 'account', 'account_key'],
+  plan_account_limits: ['account_key'],
   machines: ['machine_key'],
   departments: ['repo_token_enc', 'repo_token_revision'],
   program_operator_cases: ['capability'],

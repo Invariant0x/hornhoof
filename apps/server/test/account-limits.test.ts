@@ -1,6 +1,7 @@
 import { UNKNOWN_WINDOW, type Failure, type Limits } from '@hornhoof/protocol';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { SqlMode } from '../src/db/agent-sql.js';
 import { agents, nodes, machines, planAccountLimits, subscriptions } from '../src/db/schema.js';
 import { freestQuota, planQuotas } from '../src/modules/conversation/account-limits.js';
 import { LIMIT_PROBE_MS } from '../src/modules/conversation/limits.js';
@@ -11,6 +12,8 @@ import { nodeIdentity, type NodeIdentity } from '../src/modules/nodes/hub.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
 import { onlineIn, subView } from '../src/modules/subscriptions/views.js';
 import { failureCompany } from './failure-company.js';
+import { agentSqlOn } from './helpers.js';
+import { createTestDb } from './helpers-db.js';
 
 /* #2149: a Codex plan's quota counts by the account each node runs on, as the provider confirmed it in its answer to a
    reading of the limits. Nodes on one confirmed account share its quota; another account's is its own; a node whose account
@@ -278,5 +281,20 @@ describe("the quota of another program's plan (#2149)", () => {
     expect(await agentState(c.ctx, ben.id)).toMatchObject({ limitUntil: c.at(3) });
     expect(await agentState(c.ctx, ben.id)).not.toHaveProperty('limitProbe');
     expect((await subView(c.db, onlineIn(c.ctx.hub, c.ctx.config), c.plan.id))!.quotas).toEqual([]);
+  });
+});
+
+/* #2149 Security: an account's key is a hash of its ids, the same in every company, and names the account as its address does,
+   which the head of Operations does not read (agent-sql.ts). Neither does it read the key; the orchestrator does, as the address. */
+describe("the agents' SQL and the account keys", () => {
+  it('hides the key of each account from the head of Operations, and keeps the rest of its quota readable', async () => {
+    const sql = agentSqlOn((await createTestDb()).$client);
+    const run = (mode: SqlMode, statement: string) => sql.run(statement, mode);
+    for (const statement of ['SELECT account_key FROM nodes', 'SELECT account_key FROM plan_account_limits']) {
+      await expect(run('read', statement), statement).rejects.toThrow(/permission denied/);
+      expect((await run('write', statement))[0]!.rows, statement).toEqual([]);
+    }
+    expect((await run('read', 'SELECT subscription_id, limits, limits_updated_at FROM plan_account_limits'))[0]!.rows).toEqual([]);
+    expect((await run('read', 'SELECT id, subscription_id FROM nodes'))[0]!.rows).toEqual([]);
   });
 });
