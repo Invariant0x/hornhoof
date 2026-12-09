@@ -113,7 +113,10 @@ for (const look of LOOKS) {
     const t = DICTIONARIES[look.lang];
     const { card, errors } = await opened(page, look, codex(PROBED, ALL_HELD));
     const unknown = card.locator('.pl-limit').filter({ hasText: t.subs.unknownWindow });
-    await expect(unknown.locator('.pl-reset')).toContainText(t.subs.limitProbe('x').replace('x', '').trim());
+    /* The words before the time of the next check: cut at a mark no language's words hold, as an x of the English "next" was. */
+    const probe = t.subs.limitProbe('@'), before = probe.slice(0, probe.indexOf('@')).trim();
+    expect(before).not.toBe('');
+    await expect(unknown.locator('.pl-reset')).toContainText(before);
     /* Five hours for the window its provider named, and no length for the one it did not. */
     await expect(card.locator('.pl-limit dt')).toHaveText([new RegExp(`^5\\s${t.subs.hours(5).split(' ')[1]}$`), t.subs.unknownWindow]);
     expect(await broken(card.locator('.pl'))).toEqual([]);
