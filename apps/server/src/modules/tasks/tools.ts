@@ -27,6 +27,7 @@ import { Text } from './long-text.js';
 import { Recorded } from './recorded.js';
 import { agentSeesTask as sees, taskLines, type TaskDetail } from './views.js';
 import { checksTask } from './look-checker.js';
+import { placeOf, recipientFor } from '../routing/recipients.js';
 import { taskByRef } from './lookup.js';
 import { editTurn, giveTasks, turnName, turnRows, type Giver, type Scope } from './turns.js';
 import { recordPatchRelease, uncheckedToApprove } from './patch-releases.js';
@@ -153,11 +154,26 @@ const TurnkeyInput = z.strictObject({
 });
 
 /* Whether an agent holds an open internal request of the task, as the head or project manager a stuck request went to does
-   for a task of another department: it reads the task and answers with a comment (#2470). */
-async function triages(db: Ctx['db'], agent: Pick<Agent, 'id'>, task: Pick<Task, 'id'>): Promise<boolean> {
-  const [open] = await db.select({ id: requests.id }).from(requests)
+   for a task of another department: it reads the task and answers with a comment (#2470). Only while the request is still
+   its to answer, as a stuck one goes to whoever stands above its asker now, and never a task a person's own assistant holds,
+   does or gave out, which stays that person's. */
+async function triages(ctx: Pick<Ctx, 'db'>, agent: Pick<Agent, 'id'>, task: Task): Promise<boolean> {
+  const [open] = await ctx.db.select({ kind: requests.kind, asker: requests.agentId }).from(requests)
     .where(and(eq(requests.taskId, task.id), eq(requests.triageAgentId, agent.id), eq(requests.audience, 'internal'), eq(requests.status, 'open'))).limit(1);
-  return Boolean(open);
+  if (!open || (await heldByAssistant(ctx.db, [task.assigneeAgentId, task.executorAgentId, task.createdByAgentId]))) return false;
+  return open.kind !== 'stuck' || (await stuckAddressee(ctx, open.asker, task)) === agent.id;
+}
+
+/* The one a stuck request of this asker goes to now, as answering it reads it. */
+async function stuckAddressee(ctx: Pick<Ctx, 'db'>, askerId: string, task: Task): Promise<string | null> {
+  const [asker] = await ctx.db.select().from(agents).where(eq(agents.id, askerId));
+  return asker ? ((await recipientFor(ctx, { kind: 'escalation', from: asker, ...placeOf(task) }))?.id ?? null) : null;
+}
+
+/* Whether a person's own assistant is one of these: work it is part of stays that person's. */
+async function heldByAssistant(db: Ctx['db'], ids: (string | null)[]): Promise<boolean> {
+  const named = ids.filter((id): id is string => id !== null);
+  return named.length > 0 && (await db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, named), eq(agents.kind, 'assistant'))).limit(1)).length > 0;
 }
 
 const Urgent = z.boolean().optional().describe('Marks this work and its child tasks urgent (child tasks inherit their parent\'s urgency). Urgent work takes no slot and waits for none: it goes past the queue, to the department\'s hotfix lane.');
@@ -288,14 +304,12 @@ class TaskTools {
 
   private async seesFor(sight: 'move' | 'read' | 'comment', agent: Agent, task: Task): Promise<boolean> {
     if (sight === 'move') return false;
-    return (sight === 'read' && await this.canInspect(agent, task)) || (await checksTask(this.db, agent, task)) || triages(this.db, agent, task);
+    return (sight === 'read' && await this.canInspect(agent, task)) || (await checksTask(this.db, agent, task)) || triages(this.ctx, agent, task);
   }
 
   private async canInspect(agent: Agent, task: Task): Promise<boolean> {
     if (!agent.skills.some(id => this.ctx.templates.skills.get(id)?.grants.includes('agents'))) return false;
-    const holders = [task.assigneeAgentId, task.executorAgentId].filter(id => id !== null);
-    const privateHolder = holders.length && (await this.db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, holders), eq(agents.kind, 'assistant')))).length;
-    return !privateHolder;
+    return !(await heldByAssistant(this.db, [task.assigneeAgentId, task.executorAgentId]));
   }
 
   private async where(t: Task): Promise<string> {
