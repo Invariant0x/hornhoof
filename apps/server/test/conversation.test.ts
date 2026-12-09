@@ -3,7 +3,7 @@ import { UNKNOWN_WINDOW, type SkillFile } from '@hornhoof/protocol';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agents, companies, departments, jobs, people, subscriptions, tasks, turns } from '../src/db/schema.js';
+import { agents, companies, departments, jobs, people, planAccountLimits, subscriptions, tasks, turns } from '../src/db/schema.js';
 import { idOnly, only } from '../src/db/selections.js';
 import { renderInstructions } from '../src/modules/agents/instructions.js';
 import { FIRST_TURN, FIRST_TURN_STAFFED, FIRST_TURN_TEMPLATE, ORCHESTRATOR_INSTRUCTIONS } from '../src/modules/conversation/prompt.js';
@@ -652,7 +652,10 @@ describe('the orchestrator\'s conversation', () => {
     const resetsAt = new Date(Date.now() + 3600_000).toISOString();
     mac.send({ type: 'status', loggedIn: true, limits: { status: 'rejected', windows: [{ name: 'five_hour', utilization: 1, resetsAt }] } });
     await until(async () => (await state(app, ceo)).limitUntil === resetsAt);
-    await app.ctx.db.update(subscriptions).set({ limitsUpdatedAt: new Date(Date.now() - 16 * 60_000) }).where(eq(subscriptions.id, node.subscriptionId));
+    /* A reading goes stale for the plan and for the account it was read of alike, the plan's being the account's (#2149). */
+    const aged = new Date(Date.now() - 16 * 60_000);
+    await app.ctx.db.update(subscriptions).set({ limitsUpdatedAt: aged }).where(eq(subscriptions.id, node.subscriptionId));
+    await app.ctx.db.update(planAccountLimits).set({ limitsUpdatedAt: aged }).where(eq(planAccountLimits.subscriptionId, node.subscriptionId));
 
     expect((await state(app, ceo)).limitUntil).toBeNull();
     expect((await say(app, ceo, 'Go on')).statusCode).toBe(202);

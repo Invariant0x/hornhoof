@@ -41,7 +41,7 @@ async function plan(provider: 'codex' | 'claude' = 'codex') {
   const reads = (n: { id: string }, accountKey: string | null | undefined, limits: Limits | null) =>
     handleNodeMessage(c.ctx, nodeIdentity(n.id), { type: 'status', loggedIn: true, limits, ...(accountKey === undefined ? {} : { accountKey }) }, new Date());
   const used = (utilization: number, resetsAt = at(3)): Limits => ({ status: 'allowed', windows: [{ name: 'five_hour', utilization, resetsAt }], complete: true });
-  const hire = async (name: string, kind: 'worker' | 'head' = 'worker') => (await c.db.insert(agents).values({ companyId: c.companyId, name, kind, roleKey: 'DEV-BE', departmentId: c.dev.id, subscriptionId: plan!.id, model: '' }).returning())[0]!;
+  const hire = async (name: string) => (await c.db.insert(agents).values({ companyId: c.companyId, name, kind: 'worker', roleKey: 'DEV-BE', departmentId: c.dev.id, subscriptionId: plan!.id, model: '' }).returning())[0]!;
   const turn = (agentId: string) => enqueueTurn(c.ctx, { companyId: c.companyId, agentId, prompt: 'Start work.', createdBy: null });
   /* The node a job went out to; none while it waits. */
   const sentTo = (jobId: string) => c.sent.mock.calls.flatMap(([to, message]) => (message.type === 'job.run' && message.jobId === jobId && to.kind === 'node' ? [to.nodeId] : []));
@@ -191,7 +191,8 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
     const first = await c.turn(ana.id);
     const [ran] = c.sentTo(first);
     await c.refuses(first);
-    const head = await c.hire('Hal', 'head');
+    /* The department's head, on this plan. */
+    const head = { ...c.head, subscriptionId: c.plan.id };
     const free = c.other(ran!);
     expect(await placement(c.ctx, head, c.plan, node => node.kind !== 'node' || node.nodeId !== free.id)).toBeNull();
     expect(await placement(c.ctx, head, c.plan, () => true)).toMatchObject({ nodeId: free.id });
