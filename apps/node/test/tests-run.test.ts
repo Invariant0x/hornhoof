@@ -789,7 +789,7 @@ describe("the programs of a checks' user, stopped", () => {
     stopAllOf({ uid: 20_001, gid: 20_001 }, 1_000, fakeSpawn(runs));
     expect(runs).toEqual([]);
     stopAllOf({ uid: 20_001, gid: 20_002 }, 0, fakeSpawn(runs));
-    expect(runs).toEqual([['/bin/sh', ['-c', 'kill -9 -1'], expect.objectContaining({ uid: 20_001, gid: 20_002, env: {} })]]);
+    expect(runs).toEqual([['/bin/sh', ['-c', 'kill -9 -1'], expect.objectContaining({ uid: 20_001, gid: 20_002, env: {}, killSignal: 'SIGKILL' })]]);
   });
 
   it('only of a user of the range the node gives its users, from uid 20000: never of root or a user of the system (#2459)', () => {
@@ -797,7 +797,7 @@ describe("the programs of a checks' user, stopped", () => {
     for (const uid of [0, 1_000, 19_999]) stopAllOf({ uid, gid: uid }, 0, fakeSpawn(runs));
     expect(runs).toEqual([]);
     stopAllOf({ uid: 20_000, gid: 20_000 }, 0, fakeSpawn(runs));
-    expect(runs).toEqual([['/bin/sh', ['-c', 'kill -9 -1'], expect.objectContaining({ uid: 20_000, gid: 20_000, env: {} })]]);
+    expect(runs).toEqual([['/bin/sh', ['-c', 'kill -9 -1'], expect.objectContaining({ uid: 20_000, gid: 20_000, env: {}, killSignal: 'SIGKILL' })]]);
   });
 });
 

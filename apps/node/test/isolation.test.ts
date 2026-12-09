@@ -1,8 +1,8 @@
-import { fsyncSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { agentUser, chownTree, ensurePasswd, FIRST_UID, loginUser, prepareFolder, secureNode, takesEntry, userFor, type FolderOps } from '../src/isolation.js';
+import { agentUser, chownTree, ensurePasswd, FIRST_UID, loginUser, prepareFolder, secureNode, takesEntry, userFor, type FolderOps, type HeldEntry } from '../src/isolation.js';
 import { builtinAdapters } from '../src/providers/index.js';
 import { claudeAdapter } from '../src/providers/claude.js';
 import { codexAdapter } from '../src/providers/codex.js';
@@ -60,7 +60,7 @@ describe('a folder handed to a new owner', () => {
     symlinkSync('own.ts', join(agent, 'wt-1', 'alias.ts'));
     const before = statSync(stored);
     const handed: string[] = [];
-    chownTree(agent, 20001, 20001, path => void handed.push(relative(agent, path) || '.'));
+    chownTree(agent, 20001, 20001, (_entry, _uid, _gid, path) => void handed.push(relative(agent, path) || '.'));
     expect(handed.sort()).toEqual(['.', 'wt-1', 'wt-1/alias.ts', 'wt-1/node_modules', 'wt-1/node_modules/pkg', 'wt-1/own.ts', 'wt-2', 'wt-2/node_modules', 'wt-2/node_modules/pkg']);
     /* The stored file, which both worktrees' names are of, stays the node's, read-only. */
     const after = statSync(stored);
@@ -72,40 +72,56 @@ describe('a folder handed to a new owner', () => {
     writeFileSync(join(tree, 'cli.js'), 'run();\n');
     linkSync(join(tree, 'cli.js'), join(tree, 'other-name.js'));
     const handed: string[] = [];
-    chownTree(tree, 0, 0, path => void handed.push(relative(tree, path) || '.'));
+    chownTree(tree, 0, 0, (_entry, _uid, _gid, path) => void handed.push(relative(tree, path) || '.'));
     expect(handed.sort()).toEqual(['.', 'cli.js', 'other-name.js']);
   });
 
-  /* A tree whose folder a is swapped for a link to a folder outside, where the same names wait, once the owner change reached
-     what the swap sets off on. */
-  const swapped = (on: (path: string, a: string) => boolean) => {
-    const root = mkdtempSync(join(tmpdir(), 'hh-chown-')), outside = mkdtempSync(join(tmpdir(), 'hh-chown-outside-'));
-    mkdirSync(join(root, 'a'));
+  /* Which file an owner change reached: the one the walk holds open, or the one at the name it gives in a folder it holds. */
+  const inodeOf = (entry: HeldEntry): number => ('fd' in entry ? fstatSync(entry.fd) : lstatSync(entry.via)).ino;
+
+  /* A tree whose folder `swap` names is swapped for a link to a folder outside, where the same names wait, once the owner change
+     reached what the swap sets off on: a program of the user still running could do so (#2459). */
+  const swapped = (swap: string, on: (path: string, root: string) => boolean) => {
+    const parent = mkdtempSync(join(tmpdir(), 'hh-chown-')), outside = mkdtempSync(join(tmpdir(), 'hh-chown-outside-'));
+    const root = join(parent, 'tree');
+    mkdirSync(join(root, 'a'), { recursive: true });
     for (const name of ['f', 'g']) {
       writeFileSync(join(root, 'a', name), 'own\n');
       writeFileSync(join(outside, name), 'not the tree\'s\n');
+      mkdirSync(join(outside, `${name}-folder`));
     }
     writeFileSync(join(root, 'b'), 'own\n');
-    const handed: string[] = [];
+    const theirs = new Set(readdirSync(outside).map(name => lstatSync(join(outside, name)).ino));
+    const handed: string[] = [], reached: number[] = [];
     let done = false;
-    chownTree(root, 20001, 20001, path => {
+    chownTree(root, 20001, 20001, (entry, _uid, _gid, path) => {
       handed.push(relative(root, path) || '.');
-      if (done || !on(path, join(root, 'a'))) return;
+      reached.push(inodeOf(entry));
+      if (done || !on(path, root)) return;
       done = true;
-      renameSync(join(root, 'a'), join(root, 'a-was'));
-      symlinkSync(outside, join(root, 'a'));
+      const place = join(root, swap);
+      renameSync(place, `${place}-was`);
+      symlinkSync(outside, place);
     });
-    return handed.sort();
+    return { handed: handed.sort(), outside: reached.filter(ino => theirs.has(ino)) };
   };
 
-  it('goes into no folder a program swapped for a link once its owner changed, so nothing outside the tree changes hands (#2459)', () => {
-    expect(swapped((path, a) => path === a)).toEqual(['.', 'a', 'b']);
+  it('goes on in the very folder it holds once a program swapped it for a link, so nothing outside the tree changes hands (#2459)', () => {
+    const { handed, outside } = swapped('a', (path, root) => path === join(root, 'a'));
+    expect(outside).toEqual([]);
+    expect(handed).toEqual(['.', 'a', 'a/f', 'a/g', 'b']);
   });
 
-  it('hands over nothing more of a folder whose place a program took with a link while its entries changed hands (#2459)', () => {
-    const handed = swapped((path, a) => path.startsWith(`${a}/`));
-    expect(handed.filter(path => path.startsWith('a/'))).toHaveLength(1);
-    expect(handed.filter(path => !path.startsWith('a/'))).toEqual(['.', 'a', 'b']);
+  it('reaches every entry of a folder through the folder it holds, not by its name, while a program puts a link at that name between two of them (#2459)', () => {
+    const { handed, outside } = swapped('a', (path, root) => path.startsWith(`${join(root, 'a')}/`));
+    expect(outside).toEqual([]);
+    expect(handed).toEqual(['.', 'a', 'a/f', 'a/g', 'b']);
+  });
+
+  it('walks the very top folder it looked at, though a program puts a link in its place once its owner changed (#2459)', () => {
+    const { handed, outside } = swapped('', (path, root) => path === root);
+    expect(outside).toEqual([]);
+    expect(handed).toEqual(['.', 'a', 'a/f', 'a/g', 'b']);
   });
 
   it("hands root a file of two names only where it was the tree's owner's, never another user's the owner gave a name in it", () => {

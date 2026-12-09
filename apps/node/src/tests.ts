@@ -1144,10 +1144,11 @@ const STOP_ALL_MS = 5_000;
 /* kill(-1) made as the user reaches every program of theirs at once, and the kernel cancels a fork the signal meets. Only a root
    node becomes the user, and only a user of the range it gives its users: never root, nor the uid the node runs as, whose kill(-1)
    would stop the node itself. The shell gets no environment of the node's: it runs as the user, whose programs may read it, and
-   the node's holds its key. */
+   the node's holds its key. A shell the user's programs stopped before its kill ends at the time limit all the same: SIGKILL
+   ends a stopped program, where the SIGTERM spawnSync sends by default would wait for ever, and the node with it. */
 export function stopAllOf(user: JobUser, own = process.getuid?.(), run: typeof spawnSync = spawnSync): void {
   if (own !== 0 || user.uid < FIRST_UID) return;
-  run('/bin/sh', ['-c', 'kill -9 -1'], { uid: user.uid, gid: user.gid, env: {}, stdio: 'ignore', timeout: STOP_ALL_MS });
+  run('/bin/sh', ['-c', 'kill -9 -1'], { uid: user.uid, gid: user.gid, env: {}, stdio: 'ignore', timeout: STOP_ALL_MS, killSignal: 'SIGKILL' });
 }
 const statusUser = (status: string): string | undefined => /^Uid:\s+(\d+)/m.exec(status)?.[1];
 const liveUserStatus = (status: string, uid: number): boolean => statusUser(status) === String(uid) && !deadZombie(status);
