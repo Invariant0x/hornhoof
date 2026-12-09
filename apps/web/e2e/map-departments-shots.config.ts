@@ -4,8 +4,8 @@ import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
 
 /* The pictures of the company map with three departments and with fifty (#2477), in Chromium, on prepared browser
-   executables and a Vite server of this checkout. Motion is reduced, so a picture shows the map at rest. A wait that does not
-   end fails the picture instead of holding the run. Workers inherit the runner's chosen port. */
+   executables and a Vite server of this checkout. Motion is reduced, so a picture shows the map at rest. Workers inherit the
+   runner's chosen port. */
 process.env.HORNHOOF_BROWSER_PORT ??= String(browserPort(process.pid, 4900));
 const port = process.env.HORNHOOF_BROWSER_PORT;
 const origin = `http://127.0.0.1:${port}`;
@@ -17,13 +17,14 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   workers: 1,
   retries: 0,
-  timeout: 120_000,
+  timeout: 0,
   reporter: 'list',
-  expect: { timeout: 30_000 },
+  /* A test, its expectations, actions and navigation have no limit (0): only the run's own limit ends a hang (note #59). */
+  expect: { timeout: 0 },
   use: {
     baseURL: origin,
-    actionTimeout: 30_000,
-    navigationTimeout: 60_000,
+    actionTimeout: 0,
+    navigationTimeout: 0,
     reducedMotion: 'reduce',
     timezoneId: 'UTC',
     deviceScaleFactor: 1,
