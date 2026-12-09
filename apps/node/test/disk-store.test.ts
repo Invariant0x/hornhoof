@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerMessage } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { folderBytes } from '../src/disk/clean.js';
+import { folderBytes } from '../src/disk/du.js';
 import { workingCopies } from '../src/disk/copies.js';
 import { CAS_MAX_AGE_MS, MIN_DEDUPE_BYTES, SETTLE_MS, dedupeNodeModules, pruneCas, runDedupeForOwner } from '../src/disk/dedupe.js';
 import { packageStoreEnv, storeDir } from '../src/disk/store.js';
