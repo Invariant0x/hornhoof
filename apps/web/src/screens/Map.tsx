@@ -97,8 +97,12 @@ function keepView(key: string, { x, y, k }: View): void {
 /* What a plan that is not ready waits for: its owner's machine, the login or the first setup of its program. */
 function planWaits(t: Messages, sub: SubView): string {
   if (sub.status === 'waiting_machine') return t.map.waitingMachine(sub.owner.name);
-  return sub.status === 'needs_setup' ? t.map.waitingSetup(PROVIDER_NAMES[sub.provider]) : t.map.waitingLogin(PROVIDER_NAMES[sub.provider]);
+  return sub.status === 'needs_setup' ? t.map.waitingSetup(PROVIDER_NAMES[sub.provider]) : loginWaits(t, sub);
 }
+
+/* The login a plan waits for: on which machine, and how many turns wait for it meanwhile (#2436). */
+export const loginWaits = (t: Messages, sub: SubView): string =>
+  t.map.waitingLogin(PROVIDER_NAMES[sub.provider], sub.machines.find(m => m.online && m.status === 'needs_login')?.hostname ?? null, sub.signInWaits ?? 0);
 
 /* limitAt: the time his plan's limit resets, while it is at it. planned: whether he has a plan, for a person who is not
    shown which one. */

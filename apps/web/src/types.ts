@@ -102,8 +102,11 @@ export type SubView = {
   last4: string | null;
   owner: { id: string; name: string };
   place: { kind: 'company' | 'department' | 'listed'; id: string | null; name: string };
-  /* The machines the plan runs on, oldest first, with its state on each. */
-  machines: { id: string; hostname: string; status: PlanStatus; online: boolean; hostOnline?: boolean; hostLastSeenAt?: string | null }[];
+  /* The machines the plan runs on, oldest first, with its state on each. checkedAt: when its node last checked the sign-in for
+     the server, null while it has not since the server started; none from an older server. */
+  machines: { id: string; hostname: string; status: PlanStatus; online: boolean; checkedAt?: string | null; hostOnline?: boolean; hostLastSeenAt?: string | null }[];
+  /* The employees' turns that wait on the plan while its node finds no sign-in; none from an older server. */
+  signInWaits?: number;
   limits: Limits | null;
   /* When the last snapshot arrived. Undefined on an older server, null when an old row never recorded it. */
   limitsUpdatedAt?: string | null;

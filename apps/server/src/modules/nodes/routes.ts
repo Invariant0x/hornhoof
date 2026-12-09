@@ -37,6 +37,7 @@ import { connectionRoutes } from './connection-routes.js';
 import { disconnectMachines, refuseLeader } from './disconnect.js';
 import { machineTurns } from '../conversation/subscription-room.js';
 import { builtinOf, nodeIdentity, ownBuiltin, ownMachine as machineOfServer, type NodeHub, type NodeIdentity } from './hub.js';
+import { nodeShownOnline, onlineIn, runningOn, type IsOnline } from '../subscriptions/views.js';
 import { nodeImageOfBuild } from './image.js';
 import { machineContact } from './machine-contact.js';
 import { silenceOnCards } from './machine-silent.js';
@@ -122,6 +123,10 @@ const budgetWord = ({ limitBytes, hostReserveBytes }: z.infer<typeof DiskBudgetB
 });
 
 /* What the company's own nodes on a machine say of their disks. */
+/* The nodes of these plans that a turn goes on right now, as Subscriptions counts them on the line (#2436). */
+const plansNodesAtWork = async (db: Ctx['db'], served: { subscriptionId: string | null }[], isOnline: IsOnline): Promise<Set<string>> =>
+  (await runningOn(db, [...new Set(served.flatMap(n => (n.subscriptionId ? [n.subscriptionId] : [])))].map(id => ({ id, kind: 'personal' as const })), isOnline)).nodes;
+
 const disksOf = (hub: NodeHub, nodes: readonly { id: string }[]) => nodes.map(node => hub.loadOf(nodeIdentity(node.id))?.disk);
 
 type Person = Awaited<ReturnType<typeof requirePerson>>;
@@ -373,6 +378,9 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
       .where(me.scopeKind === 'company' ? live : and(live, eq(machines.personId, me.id)))
       .orderBy(machines.createdAt);
     const served = await machineNodes(db, me.companyId);
+    /* A plan's node is on the line here exactly when Subscriptions shows it so: connected, or with a turn going on it. */
+    const isOnline = onlineIn(hub, config);
+    const nodesAtWork = await plansNodesAtWork(db, served, isOnline);
     const away = await nodesNotBack(ctx, me.companyId, new Date(ctx.clock()));
     const on = (machineId: string) => served.filter(n => n.machineId === machineId);
     /* What runs on each machine now: the employees whose program lives there, busy while a turn of theirs runs, and the
@@ -504,7 +512,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
           ...silence.machine(m),
           ...notBackOn(away, m.id),
           otherBuild: otherBuild(hub, on(m.id).map(n => n.id), config.nodeBuild),
-          plans: on(m.id).flatMap(n => (n.subscriptionId && n.provider ? [{ id: n.subscriptionId, provider: n.provider, status: n.status, online: hub.isOnline(nodeIdentity(n.id)) }] : [])),
+          plans: on(m.id).flatMap(n => (n.subscriptionId && n.provider ? [{ id: n.subscriptionId, provider: n.provider, status: n.status, online: nodeShownOnline(isOnline, nodesAtWork, n.id) }] : [])),
           folders: machineFolders(hub, on(m.id), cardBuiltin(held !== null, m, serverMachine, own)),
           lendsTests: m.lendsTests,
           departments: ticksShown(worksFor, m.id, tickable),

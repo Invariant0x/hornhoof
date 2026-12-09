@@ -365,7 +365,7 @@ describe('the card of a plan that does not work', () => {
     const block = fix(card)!;
     expect(block).toHaveClass('wide');
     expect(title(block)).toBe('Sign in to keep working');
-    expect(lines(block)).toEqual(['On dev-laptop. Only Ivan can sign in.']);
+    expect(lines(block)).toEqual(['On dev-laptop. Only Ivan can sign in.', 'Sign in to Codex on dev-laptop with the Sign in button of this card. A sign-in in a browser or in the desktop app does not count.']);
     expect(buttons(block)).toEqual(['Sign in']);
     expect(within(block).getByRole('button')).toHaveClass('btn');
     /* Said once, in the block, and not in the card's head as well. */

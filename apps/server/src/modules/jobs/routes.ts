@@ -11,7 +11,7 @@ import { ApiError } from '../../errors.js';
 import { cancelJob } from '../tasks/wake.js';
 import { holdsMachine, installingMachines } from '../network/follow.js';
 import { pickBuiltin } from '../nodes/builtin.js';
-import { nodeIdentity, ownBuiltin, ownMachine } from '../nodes/hub.js';
+import { nodeIdentity, ownBuiltin, ownMachine, type NodeHub } from '../nodes/hub.js';
 import { planNodes, type NodeRow } from '../nodes/nodes.js';
 import { dispatchJob, TEST_PROMPT, TEST_TIMEOUT_MS } from './dispatch.js';
 import { jobView, publicJob } from './views.js';
@@ -32,11 +32,18 @@ async function seesAgentOfJob(db: Db, me: Person, agentId: string): Promise<bool
 const notOwner = () => new ApiError(403, 'forbidden', 'Only the owner can do this.', 'not_owner');
 const offline = () => new ApiError(409, 'conflict', 'The machine for this subscription is offline. Start it and try again.', 'machine_offline');
 /* Why none of a plan's machines that are online can run its test: none is signed in, or its program waits for the first
-   setup its owner passes there. */
-const notReady = (online: NodeRow[]) =>
-  online.some(n => n.status === 'needs_setup')
-    ? new ApiError(409, 'conflict', "Finish the first setup of this subscription's program on its machine first.", 'needs_setup')
-    : new ApiError(409, 'conflict', 'Sign in to this subscription on its machine first.', 'needs_login');
+   setup its owner passes there. It names each node, what its check of the sign-in said and when, as the plan's card does
+   (#2436); a node that has said nothing since this server started is not checked yet. */
+function notReady(online: NodeRow[], hub: Pick<NodeHub, 'signInCheckedAt'>): ApiError {
+  const checks = online.map(n => {
+    const at = hub.signInCheckedAt(nodeIdentity(n.id));
+    return { hostname: n.hostname, status: n.status, checkedAt: at === null ? null : new Date(at).toISOString() };
+  });
+  const said = checks.map(c => `${c.hostname}: ${c.status === 'needs_setup' ? 'signed in, its program waits for its first setup' : 'not signed in'}, ${c.checkedAt ? `checked at ${c.checkedAt}` : 'not checked yet since Hornhoof started'}`).join('; ');
+  return online.some(n => n.status === 'needs_setup')
+    ? new ApiError(409, 'conflict', `Finish the first setup of this subscription's program on its machine first (${said}).`, 'needs_setup', { nodes: checks })
+    : new ApiError(409, 'conflict', `Sign in to this subscription on its machine first (${said}). Sign in with the button on the subscription's card, which signs in its program on that machine: a sign-in in a browser or in the app on a computer does not count.`, 'needs_login', { nodes: checks });
+}
 
 const updating = () => new ApiError(409, 'conflict', 'The machine for this subscription is installing a new build of Hornhoof. Try again in a few minutes.', 'machine_updating');
 
@@ -61,7 +68,7 @@ export function jobRoutes(app: FastifyInstance, ctx: Ctx): void {
     const ready = online.filter(n => n.status === 'ready');
     const node = ready.find(n => !installing.has(n.machineId));
     if (ready.length && !node) throw updating();
-    if (sub.kind === 'personal' && !node) throw notReady(online);
+    if (sub.kind === 'personal' && !node) throw notReady(online, hub);
 
     const nodeId = node?.id ?? null;
     /* With the machine's row held, so the check and a word to install never cross. */

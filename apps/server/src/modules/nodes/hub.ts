@@ -134,6 +134,9 @@ export class NodeHub {
   /* The models each node said its account runs, by its last hello or status, kept past its socket as the plan's list is:
      the nodes of one plan may be signed in to accounts that run different models (#2146). */
   private readonly models = new Map<string, ModelOption[]>();
+  /* When each node last told this server process whether its program is signed in, by its hello or a status, kept past its
+     socket (#2436). None for a node that has told it nothing since it started: its row only says what it found before. */
+  private readonly checks = new Map<string, number>();
   private readonly timer: NodeJS.Timeout;
   private leaving = false;
 
@@ -263,6 +266,15 @@ export class NodeHub {
 
   lastSeenAt(id: NodeIdentity): number | null {
     return this.seen.get(keyOf(id)) ?? null;
+  }
+
+  /* The node checked its program's sign-in at this time, as its hello or a status said. */
+  noteSignInCheck(id: NodeIdentity, at: number): void {
+    this.checks.set(keyOf(id), at);
+  }
+
+  signInCheckedAt(id: NodeIdentity): number | null {
+    return this.checks.get(keyOf(id)) ?? null;
   }
 
   greet(

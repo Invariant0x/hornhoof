@@ -339,6 +339,7 @@ async function updatePlanStatus(ctx: Ctx, nodeId: string, msg: Extract<NodeMessa
     .where(and(eq(nodes.id, nodeId), liveNode))
     .returning({ plan: nodes.subscriptionId });
   if (!node?.plan) return false;
+  ctx.hub.noteSignInCheck(nodeIdentity(nodeId), now.getTime());
   await savePlanMetadata(ctx, node.plan, nodeIdentity(nodeId), msg, now);
   await settleAndPlace(ctx, node.plan, true);
   return status === 'ready';
@@ -477,6 +478,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
         if (msg.publicKey && row.node.publicKey && msg.publicKey !== row.node.publicKey) await db.delete(planCredentials).where(eq(planCredentials.nodeId, id.nodeId));
         cut = nodeCut(ctx, id.nodeId, row, msg, now);
         await db.update(nodes).set(helloRow(msg, now, row.node.boot)).where(and(eq(nodes.id, id.nodeId), liveNode));
+        ctx.hub.noteSignInCheck(id, now.getTime());
         await noteWorkFolder(ctx, id.nodeId, msg.workError);
         const plan = row.node.subscriptionId;
         if (plan && msg.models) await db.update(subscriptions).set({ models: await noteNodeModels(ctx, plan, id, msg.models) }).where(eq(subscriptions.id, plan));

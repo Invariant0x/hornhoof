@@ -403,8 +403,8 @@ describe('one plan on several machines', () => {
     const sub = async () => (await app.inject({ url: '/api/subscriptions', ...as(ceo) })).json().subscriptions.find((s: { id: string }) => s.id === plan);
     await until(async () => (await sub()).status === 'ready');
     expect((await sub()).machines).toEqual([
-      { id: mac.machine.id, hostname: 'dev-mac', status: 'needs_login', online: false, hostOnline: false, hostLastSeenAt: null },
-      { id: laptop.machine.id, hostname: 'dev-laptop', status: 'ready', online: true, hostOnline: true, hostLastSeenAt: expect.any(String) },
+      { id: mac.machine.id, hostname: 'dev-mac', status: 'needs_login', online: false, checkedAt: null, hostOnline: false, hostLastSeenAt: null },
+      { id: laptop.machine.id, hostname: 'dev-laptop', status: 'ready', online: true, checkedAt: expect.any(String), hostOnline: true, hostLastSeenAt: expect.any(String) },
     ]);
     const tower = (await join(app, await machineCode(app, ceo), { machineId: 'tower-0003-abcd', hostname: 'dev-tower' })).json();
     expect(await machinesOf(app, ceo)).toMatchObject([

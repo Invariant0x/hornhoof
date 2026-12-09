@@ -90,10 +90,13 @@ function planState(s: SubView) {
   return state === 'offline' && s.machines.some(m => m.hostOnline === true) ? 'not_connected' : state;
 }
 
+/* Its state, and under it the turns that wait for its sign-in meanwhile (#2436). */
 function SubscriptionStatus({ sub }: { sub: SubView }) {
   const t = useT();
   const state = planState(sub);
-  return <span className={`status ${state}`}>{t.subs.states[state]}</span>;
+  const words = <span className={`status ${state}`}>{t.subs.states[state]}</span>;
+  if (!sub.signInWaits) return words;
+  return <span className="cb-stack plan-waits">{words}<span className="muted">{t.subs.waits(sub.signInWaits)}</span></span>;
 }
 
 /* How the connection is paid, as a sign by its name; its words are its name and tooltip. */
@@ -538,12 +541,26 @@ const works = (s: SubView, note: SignNote | null): boolean => s.status === 'read
 const needsFix = (s: SubView, note: SignNote | null): boolean => broken(s) || Boolean(note?.command);
 
 /* Where an offline plan waits, then what keeps one that is not ready from working; the second gives way to the nodes too
-   old for its sign-in. */
+   old for its sign-in. A plan whose node finds no sign-in says what that node's check said and when, where to sign in, and
+   the turns that wait for it (#2436). */
 function fixLines(t: Messages, language: Language, s: SubView, old: boolean): string[] {
   const where = stateOf(s) === 'offline' ? hostContactLine(t, language, s.machines) : null;
   const why = old || s.status === 'ready' ? null : fixWords(t, s);
-  return [where, why].filter((line): line is string => line !== null);
+  const signIn = old || s.status !== 'needs_login' ? [] : signInLines(t, language, s);
+  return [where, why, ...signIn].filter((line): line is string => line !== null);
 }
+
+/* The node of the plan online that found no sign-in: what it said and when, then where to sign in, then who waits. */
+function signInLines(t: Messages, language: Language, s: SubView): (string | null)[] {
+  const there = s.machines.find(m => m.online && m.status === 'needs_login');
+  if (!there) return [];
+  const notes = t.cards.notes;
+  const check = there.checkedAt === undefined ? null
+    : there.checkedAt === null ? notes.signInUnchecked(there.hostname) : notes.signInChecked(there.hostname, timeOf(language, there.checkedAt));
+  return [check, notes.signInWhere(there.hostname, PROGRAM_NAMES[s.provider]), s.signInWaits ? notes.signInWaits(s.signInWaits) : null];
+}
+
+const timeOf = (language: Language, at: string) => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at));
 
 /* What is wrong and where, or the nodes too old for its sign-in with the command that updates them, then what to do
    about it. Its owner sees the steps to its work with the one to take now, unless those nodes come first, and for a plan
@@ -601,17 +618,30 @@ function MachineOfPlan({ sub: s, machine: m }: { sub: SubView; machine: PlanMach
   const { language } = useLanguage();
   const online = m.hostOnline ?? m.online;
   const state = m.online ? m.status : online ? 'not_connected' : 'offline';
-  const heard = !online && m.hostLastSeenAt ? new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(m.hostLastSeenAt)) : null;
   return (
     <Block title={<bdi>{m.hostname}</bdi>}>
       <Rows rows={[
         ['owner', t.tables.owner, s.owner.name],
         ['machine', t.tables.machine, <span className={`status ${online ? 'ready' : 'offline'}`}>{online ? t.machines.online : t.machines.noConnection}</span>],
         ['plan', t.subs.columns.subscription, <span className={`status ${state}`}>{t.subs.states[state]}</span>],
-        heard !== null && ['contact', t.subs.lastContact, <bdi>{heard}</bdi>],
+        ...whenRows(t, language, m, online),
       ]} />
     </Block>
   );
+}
+
+/* When the machine was last heard from while it is not on the line, and when its node last checked the sign-in for
+   Hornhoof while it is: not yet, until it says it since Hornhoof started (#2436). */
+function whenRows(t: Messages, language: Language, m: PlanMachine, online: boolean): (Row | false)[] {
+  const heard = !online && m.hostLastSeenAt ? timeOf(language, m.hostLastSeenAt) : null;
+  const checked = checkedWords(t, language, m);
+  return [heard !== null && ['contact', t.subs.lastContact, <bdi>{heard}</bdi>], checked !== null && ['check', t.subs.signInChecked, <bdi>{checked}</bdi>]];
+}
+
+/* None while the node is not connected or its server keeps no such time, as an older one does. */
+function checkedWords(t: Messages, language: Language, m: PlanMachine): string | null {
+  if (!m.online || m.checkedAt === undefined) return null;
+  return m.checkedAt === null ? t.subs.notChecked : timeOf(language, m.checkedAt);
 }
 
 /* The Machines tab: a block for each machine of the plan. */

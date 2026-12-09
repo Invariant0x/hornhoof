@@ -719,7 +719,9 @@ export const en = {
     hasSubscription: 'Has a subscription to work on',
     runsOnKey: (provider: string, last4: string) => `Ready, on the ${provider} key ending ${last4}`,
     waitingMachine: (owner: string) => `Waiting for ${owner}'s machine`,
-    waitingLogin: (provider: string) => `Waiting for the ${provider} login`,
+    /* host: the machine whose program waits for the sign-in; waits: the turns queued on the plan meanwhile (#2436). */
+    waitingLogin: (provider: string, host: string | null = null, waits = 0) =>
+      `Waiting for the ${provider} login${host ? ` on ${host}` : ''}${waits ? `: ${waits} ${waits === 1 ? 'turn waits' : 'turns wait'}` : ''}`,
     waitingSetup: (provider: string) => `Waiting for the first setup of ${provider}`,
     machineOffline: (owner: string) => `${owner}'s machine is offline`,
     runsOnPersonal: (owner: string, provider: string) => `Ready, on ${owner}'s ${provider} subscription`,
@@ -942,6 +944,9 @@ export const en = {
     servesCompany: 'Whole company',
     orchestratorNotUsed: 'Not used',
     lastContact: 'Last contact',
+    /* When the plan's node on a machine last checked the sign-in for Hornhoof, as each machine of a plan's card says (#2436). */
+    signInChecked: 'Sign-in checked', notChecked: 'Not yet since Hornhoof started',
+    waits: (n: number) => `${n} ${n === 1 ? 'turn waits' : 'turns wait'}`,
     fallbacksAny: 'Any plan of the company with room for the employee',
     fallbackAdd: 'Add a fallback plan',
     fallbackAddLabel: (name: string) => `Add a fallback plan for ${name}`,
@@ -1122,6 +1127,12 @@ export const en = {
       hostContactUnknown: (host: string) => `No recorded contact with ${host}.`,
       hostLastContact: (host: string, at: string) => `Last contact with ${host}: ${at}.`,
       loginOffline: (host: string) => `Sign-in can be checked when the subscription reconnects on ${host}.`,
+      /* What the plan's node said of the sign-in and when, where to sign in and what does not count, and the turns that wait
+         for it meanwhile (#2436). */
+      signInChecked: (host: string, at: string) => `The plan's node on ${host} checked the sign-in at ${at} and found none.`,
+      signInUnchecked: (host: string) => `The plan's node on ${host} has not checked the sign-in since Hornhoof started.`,
+      signInWhere: (host: string, program: string) => `Sign in to ${program} on ${host} with the Sign in button of this card. A sign-in in a browser or in the desktop app does not count.`,
+      signInWaits: (n: number) => `${n} ${n === 1 ? 'turn waits' : 'turns wait'} for this sign-in.`,
       setup: (host: string, owner: string, program: string) => `On ${host}, ${program} asks its owner to accept its terms. Only ${owner} can do it, by running the install command on that machine again.`,
       setupOffline: (host: string) => `Setup can be checked when the subscription reconnects on ${host}.`,
       waiting: (owner: string) => `${owner} has not run the install command yet.`,

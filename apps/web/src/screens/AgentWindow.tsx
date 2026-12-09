@@ -24,7 +24,7 @@ import { framedPanel, type WindowPanel } from '../ui/SidePanels';
 import { StaffCard } from '../ui/StaffCard';
 import { StructureCard } from '../ui/StructureCard';
 import { WindowFoot, type WindowNote } from '../ui/WindowNotes';
-import { orchestratorStatus } from './Map';
+import { loginWaits, orchestratorStatus } from './Map';
 import { clock } from './Subscriptions';
 import { AgentWindowLayout, WordButton, type WindowPlace } from './AgentWindowLayout';
 import { everyVisible, useRenderGuard } from '../guard';
@@ -93,7 +93,7 @@ const named = (t: Messages, d: { template: TemplateKey | null; name: string | nu
 /* Why the agent cannot answer, for the reasons that name its plan. */
 const PLAN_WAITS: Partial<Record<NonNullable<OrchestratorState['reason']>, (t: Messages, sub: SubView) => string>> = {
   waiting_machine: (t, sub) => t.map.waitingMachine(sub.owner.name),
-  needs_login: (t, sub) => t.map.waitingLogin(PROVIDER_NAMES[sub.provider]),
+  needs_login: loginWaits,
   needs_setup: (t, sub) => t.map.waitingSetup(PROVIDER_NAMES[sub.provider]),
   node_outdated: (t, sub) => t.window.nodeOutdated(sub.owner.name),
 };

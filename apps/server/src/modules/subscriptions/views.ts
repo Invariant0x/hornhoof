@@ -1,5 +1,5 @@
 import { apiEndpoint, modelsFor, type Account, type ApiEndpoint, type Limits, type ModelOption } from '@hornhoof/protocol';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { agents, departments, jobs, machines, nodes, people, personAccess, subscriptions, teams, type NodeStatus, type PlanFallback, type Provider, type SUBSCRIPTION_STATUSES, type TARGET_KINDS } from '../../db/schema.js';
 import { only } from '../../db/selections.js';
@@ -23,8 +23,9 @@ export type SubView = {
   last4: string | null;
   owner: { id: string; name: string };
   place: Place;
-  /* The machines the plan runs on, oldest first, with its state on each. */
-  machines: { id: string; hostname: string; status: NodeStatus; online: boolean; hostOnline?: boolean; hostLastSeenAt?: string | null }[];
+  /* The machines the plan runs on, oldest first, with its state on each and when its node last checked the sign-in for this
+     server: none while it has not since the server started (#2436). */
+  machines: PlanMachine[];
   limits: Limits | null;
   limitsUpdatedAt: string | null;
   budget: number | null;
@@ -48,7 +49,11 @@ export type SubView = {
   /* The place an API connection was given, which its place shows by department: the orchestrator, any department, or one
      department or team. None for a plan, which serves wherever its owner works. */
   target: { kind: (typeof TARGET_KINDS)[number]; id: string | null } | null;
+  /* The turns of employees that wait on the plan while its node finds no sign-in: none once it is signed in (#2436). */
+  signInWaits: number;
 };
+
+export type PlanMachine = { id: string; hostname: string; status: NodeStatus; online: boolean; checkedAt: string | null; hostOnline?: boolean; hostLastSeenAt?: string | null };
 
 export type PlanAccount = { nodeId: string; hostname: string; tier: string | null; email?: string | null };
 
@@ -67,9 +72,11 @@ export function agreed(accounts: Account[]): { tier: string | null; differ: bool
 type LocalHost = { key: string; networkId: string | null };
 /* Where a running turn goes: the node of its plan, or for an API key the built-in node of its machine. */
 type TurnPlace = { kind: 'personal' | 'api_key'; nodeId: string | null; builtinMachine: string | null };
-type IsOnline = ((node: NodeIdentity | 'builtin') => boolean) & { localHostConnected?: (host: LocalHost) => boolean; turnGoes?: (turn: TurnPlace) => boolean };
+export type IsOnline = ((node: NodeIdentity | 'builtin') => boolean) & {
+  localHostConnected?: (host: LocalHost) => boolean; turnGoes?: (turn: TurnPlace) => boolean; checkedAt?: (node: NodeIdentity) => number | null;
+};
 
-export const onlineIn = (hub: Pick<NodeHub, 'isOnline' | 'builtins' | 'awaySince'>, config: { machineId: string | null; hostId?: string | null }): IsOnline => {
+export const onlineIn = (hub: Pick<NodeHub, 'isOnline' | 'builtins' | 'awaySince'> & Partial<Pick<NodeHub, 'signInCheckedAt'>>, config: { machineId: string | null; hostId?: string | null }): IsOnline => {
   const own = ownBuiltin(config);
   return Object.assign(
     (node: NodeIdentity | 'builtin') => node === 'builtin' ? hub.isOnline(own) || hub.builtins().length > 0 : hub.isOnline(node),
@@ -83,9 +90,13 @@ export const onlineIn = (hub: Pick<NodeHub, 'isOnline' | 'builtins' | 'awaySince
         const away = hub.awaySince(node);
         return away === null || Date.now() - away <= MACHINE_AWAY_MS;
       },
+      checkedAt: checkTimes(hub),
     },
   );
 };
+
+/* When each node last checked the sign-in for this server, by a hub that keeps it; none by one that does not. */
+const checkTimes = (hub: Partial<Pick<NodeHub, 'signInCheckedAt'>>) => (node: NodeIdentity): number | null => hub.signInCheckedAt?.(node) ?? null;
 
 /* Never selects secret_enc, so it cannot leak into a response. */
 const columns = {
@@ -159,14 +170,18 @@ function accountViews(mine: NodeRow[], accountOf: Map<string, Account | null>, v
    for its program's first setup, else the first. */
 const shownNode = <T extends { status: string }>(up: T[]): T | undefined => up.find(n => n.status === 'ready') ?? up.find(n => n.status === 'needs_setup') ?? up[0];
 
-function connectionView(n: NodeRow, online: boolean, contact?: { online: boolean; lastSeenAt: Date | null }) {
-  return { id: n.machineId, hostname: n.hostname, status: n.status, online,
+function connectionView(n: NodeRow, online: boolean, checkedAt: number | null, contact?: { online: boolean; lastSeenAt: Date | null }): PlanMachine {
+  return { id: n.machineId, hostname: n.hostname, status: n.status, online, checkedAt: checkedAt === null ? null : new Date(checkedAt).toISOString(),
     ...(contact && { hostOnline: contact.online, hostLastSeenAt: contact.lastSeenAt?.toISOString() ?? null }) };
 }
 
+/* Whether a plan's node is on the line, as Subscriptions and Machines both show it: connected, or with a turn going on it
+   (#2161, #2436). */
+export const nodeShownOnline = (isOnline: IsOnline, running: Set<string>, nodeId: string): boolean => isOnline(nodeIdentity(nodeId)) || running.has(nodeId);
+
 /* The plans and their nodes a turn goes on right now: it shows its plan answers, though the connection dropped just then.
    A step of the tools is no turn, and a turn only kept for a machine that is gone proves nothing. */
-async function runningOn(db: Db, plans: { id: string; kind: TurnPlace['kind'] }[], isOnline: IsOnline): Promise<{ plans: Set<string>; nodes: Set<string> }> {
+export async function runningOn(db: Db, plans: { id: string; kind: TurnPlace['kind'] }[], isOnline: IsOnline): Promise<{ plans: Set<string>; nodes: Set<string> }> {
   const kindOf = new Map(plans.map(p => [p.id, p.kind]));
   const rows = plans.length ? await db.select({ subscriptionId: jobs.subscriptionId, nodeId: jobs.nodeId, builtinMachine: jobs.builtinMachine }).from(jobs)
     .where(and(inArray(jobs.subscriptionId, [...kindOf.keys()]), eq(jobs.status, 'running'), notStep)) : [];
@@ -180,7 +195,7 @@ async function planConnections(db: Db, allNodes: NodeRow[], isOnline: IsOnline, 
     .from(nodes).innerJoin(machines, eq(machines.id, nodes.machineId)).where(inArray(nodes.id, allNodes.map(n => n.id))) : [];
   const visibleHosts = told.filter(n => viewer?.scopeKind === 'company' || viewer?.id === n.machineOwnerId);
   const contacts = await planHostContacts(db, visibleHosts, isOnline, isOnline.localHostConnected);
-  const connections = new Map(allNodes.map(n => [n.id, connectionView(n, isOnline(nodeIdentity(n.id)) || running.has(n.id), contacts.get(n.machineId))]));
+  const connections = new Map(allNodes.map(n => [n.id, connectionView(n, nodeShownOnline(isOnline, running, n.id), isOnline.checkedAt?.(nodeIdentity(n.id)) ?? null, contacts.get(n.machineId))]));
   return { connections, accountOf: new Map(told.map(n => [n.id, n.account])) };
 }
 
@@ -207,12 +222,13 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
   const allNodes = await planNodes(db, rows.filter(r => r.kind === 'personal').map(r => r.id));
   const running = await runningOn(db, rows, isOnline);
   const { accountOf, connections } = await planConnections(db, allNodes, isOnline, viewer, running.nodes);
+  const shownOf = shownNodes(rows, allNodes, connections);
+  const waits = await signInWaits(db, rows, shownOf);
   return rows.map(r => {
     const mine = allNodes.filter(n => n.subscriptionId === r.id);
     /* A plan's state is of one machine online, else what the plan was last. So it never shows signed in on one machine and
        online on another, which can take no turn. A turn running on the plan shows it online by itself. */
-    const up = mine.filter(n => connections.get(n.id)!.online);
-    const shown = shownNode(up);
+    const shown = shownOf.get(r.id);
     return {
       id: r.id,
       provider: r.provider,
@@ -238,8 +254,24 @@ export async function subViews(db: Db, isOnline: IsOnline, id?: string, viewer: 
       api: r.kind === 'api_key' ? apiEndpoint(r.provider, { baseUrl: r.baseUrl, protocol: r.apiProtocol }) : null,
       models: modelsFor(r.provider, r.models),
       target: r.kind === 'api_key' && r.targetKind ? { kind: r.targetKind, id: r.targetId } : null,
+      signInWaits: waits(r.id),
     };
   });
+}
+
+/* Of each plan, the machine online whose state it shows. */
+function shownNodes(plans: { id: string }[], allNodes: NodeRow[], connections: Map<string, PlanMachine>): Map<string, NodeRow | undefined> {
+  return new Map(plans.map(r => [r.id, shownNode(allNodes.filter(n => n.subscriptionId === r.id && connections.get(n.id)!.online))]));
+}
+
+/* The turns of employees queued on each plan whose node finds no sign-in, which wait for it. A plan's own test is no
+   one's work. */
+async function signInWaits(db: Db, plans: { id: string; status: string }[], shownOf: Map<string, NodeRow | undefined>): Promise<(plan: string) => number> {
+  const held = plans.filter(r => (shownOf.get(r.id)?.status ?? r.status) === 'needs_login').map(r => r.id);
+  const rows = held.length ? await db.select({ plan: jobs.subscriptionId, n: count() }).from(jobs)
+    .where(and(inArray(jobs.subscriptionId, held), eq(jobs.status, 'queued'), isNotNull(jobs.agentId), notStep)).groupBy(jobs.subscriptionId) : [];
+  const counts = new Map(rows.map(row => [row.plan, row.n]));
+  return plan => counts.get(plan) ?? 0;
 }
 
 /* Nothing of a plan's key, not even its end, reaches someone who sees neither the whole company nor their own plan in it:
