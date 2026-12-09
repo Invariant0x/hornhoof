@@ -12,8 +12,17 @@ export const DISK_MEASURE_SOURCES = ['node', 'updater', 'hostMount'] as const;
 /* How long a measure counts for admission after it was taken. */
 export const DISK_MEASURE_VALID_MS = 15 * 60_000;
 
-/* The budgets a machine's owner chooses from, in decimal bytes. */
+/* The budgets a machine's owner picks at a click, in decimal bytes: any whole number of GB from the first up to what the
+   disk allows may be chosen as well, and the second is the one a company has until it chooses. */
 export const DISK_BUDGETS = [10_000_000_000, 20_000_000_000] as const;
+export const DISK_BUDGET_MIN_BYTES = DISK_BUDGETS[0];
+export const DISK_BUDGET_DEFAULT_BYTES = DISK_BUDGETS[1];
+/* A budget is whole bytes, at least 10 GB. What the disk allows at most is the node's to judge, which knows the disk
+   (budgetCeiling); here and on the server only a figure no number can hold is refused. */
+export const DiskBudgetBytes = z.number().int().min(DISK_BUDGET_MIN_BYTES).max(Number.MAX_SAFE_INTEGER);
+/* What a heavy check keeps of a budget from before it queues until it ends: checks, builds and dependencies that write more
+   than they say before they start, so one size for all (#2374). */
+export const CHECK_DISK_RESERVE_BYTES = 2_000_000_000;
 
 export const DiskMeasure = z.object({
   scope: DiskScope,
@@ -64,10 +73,12 @@ const AdmitReasonSchema = z.object({
   measuredAt: z.iso.datetime().nullable().optional(),
 });
 const AdmissionSchema = z.object({ status: z.enum(['allowed', 'warning', 'stopped']), reasons: z.array(AdmitReasonSchema).max(ADMIT_CODES.length) });
-/* What a node says of its machine's disk as a whole: the budget all installations share, the host's reserve, both areas as
-   measured, and what a turn, a short check and heavy work may start now. */
+/* What a node says of its machine's disk as a whole: the budget of its company, the host's reserve, both areas as measured,
+   and what a turn, a short check and heavy work may start now. */
 export const MachineDisk = z.object({
-  budget: z.object({ limitBytes: Bytes.refine(bytes => (DISK_BUDGETS as readonly number[]).includes(bytes), 'A disk budget is 10 or 20 GB.'), usedBytes: Bytes, reservedBytes: Bytes }),
+  /* The budget of the company the node serves and what that company takes of it: the book counts each company on a machine
+     apart, while the computer's own reserve is one for all. */
+  budget: z.object({ limitBytes: DiskBudgetBytes, usedBytes: Bytes, reservedBytes: Bytes }),
   hostReserveBytes: Bytes,
   /* Since when new turns wait for the disk, while they do; null while they may start. */
   heldSince: z.iso.datetime().nullable(),
@@ -103,6 +114,11 @@ export function currentMeasure(measure: DiskMeasure, now: Date): DiskMeasure {
 export const HOST_RESERVE_SHARE = 0.05;
 export const HOST_RESERVE_MIN_BYTES = 15_000_000_000;
 export const hostReserve = (totalBytes: number): number => Math.max(Math.round(totalBytes * HOST_RESERVE_SHARE), HOST_RESERVE_MIN_BYTES);
+
+/* The most a budget may be: the disk's size less the computer's reserve, never less than the 20 GB a company has by default,
+   so the choices of 10 and 20 GB stay on a small disk, and with the disk's size unknown nothing above that is let in. */
+export const budgetCeiling = (totalBytes: number | null, reserveBytes: number): number =>
+  Math.max(DISK_BUDGET_DEFAULT_BYTES, totalBytes === null ? 0 : totalBytes - reserveBytes);
 
 type StopCode = 'budget_exhausted' | 'host_reserve' | 'vm_threshold';
 /* What each reason stops. Turns go on while Docker's disk is short and the budget is spent, as they did before the budget;
@@ -201,6 +217,12 @@ function countObject(use: PhysicalUse, byCompany: Map<string, CompanyPart>, { by
 const biggestFirst = (a: CompanyPart, b: CompanyPart): number => b.bytes - a.bytes || a.companyId.localeCompare(b.companyId) || a.kind.localeCompare(b.kind);
 
 const DECIMAL_GB = 1_000_000_000;
+
+/* The least budget, in whole GB, at which heavy work starts again for a company that takes so much now: a spent budget lets
+   work in only once a tenth is below its limit, and the first check needs its own room. */
+export const budgetToResume = (usedBytes: number, reservedBytes: number): number =>
+  Math.ceil((usedBytes + reservedBytes + CHECK_DISK_RESERVE_BYTES) / (1 - SPARE) / DECIMAL_GB) * DECIMAL_GB;
+
 /* Bytes in decimal GB to a tenth: what is free or used rounded down, what is needed rounded up, never overstating room. */
 const gbDown = (bytes: number) => `${Math.floor((bytes / DECIMAL_GB) * 10) / 10} GB`;
 const gbUp = (bytes: number) => `${Math.ceil((bytes / DECIMAL_GB) * 10) / 10} GB`;
@@ -219,8 +241,7 @@ export function admissionWords(reason: AdmitReason): string {
 type Words = (reason: AdmitReason, actual: number, resume: number) => string;
 
 function budgetWords(reason: AdmitReason, actual: number, resume: number): string {
-  const bigger = reason.thresholdBytes < DISK_BUDGETS[1] ? `, or choose the ${gbDown(DISK_BUDGETS[1])} budget` : '';
-  return `Hornhoof's disk budget on this machine is spent: ${gbDown(actual)} used or let in, of a budget of ${gbDown(reason.thresholdBytes)}. Builds, full checks and new working copies wait until at most ${gbDown(resume)} is used: clean up${bigger}.`;
+  return `Hornhoof's disk budget on this machine is spent: ${gbDown(actual)} used or let in, of a budget of ${gbDown(reason.thresholdBytes)}. Builds, full checks and new working copies wait until at most ${gbDown(resume)} is used: clean up, or choose a bigger budget on the machine's card, up to the size of its disk less the computer's reserve.`;
 }
 
 const reserveWords: Words = (reason, actual, resume) =>

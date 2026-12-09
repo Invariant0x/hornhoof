@@ -3392,6 +3392,9 @@ th.k-prio .sorth { white-space: nowrap; }
 /* Below the shared .field frame of an invalid control in specificity, so a budget the machine refused stays pink while focused. */
 .disk-budget-form select:is(:focus, :focus-visible) { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
 .disk-budget-form > .btn { margin-inline-start: auto; min-block-size: 44px; min-inline-size: 44px; }
+.disk-budget-size { display: flex; align-items: center; gap: 8px; flex: 1 1 112px; min-inline-size: 0; }
+.disk-budget-size > input { box-sizing: border-box; flex: 1 1 64px; min-inline-size: 0; block-size: 44px; font-variant-numeric: tabular-nums; }
+.disk-budget-form input:is(:focus, :focus-visible) { outline: 2px solid var(--cyan-ink); outline-offset: 2px; border-color: var(--line2); box-shadow: none; }
 .disk-breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; min-inline-size: 0; margin-block-start: 4px; }
 .disk-breakdown { display: grid; gap: 6px; align-content: start; min-inline-size: 0; }
 .disk-breakdown > h5 { margin: 0; padding-block-end: 6px; border-block-end: 1px solid var(--line); font-family: var(--f-display); font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
@@ -3404,7 +3407,7 @@ th.k-prio .sorth { white-space: nowrap; }
   .cb-disk-section .cb-rows > :is(dt, dd) { min-block-size: 0; }
   .cb-disk-section .cb-rows > dd { margin-block-end: 12px; }
   .cb-disk-section .cb-rows > dd:last-child { margin-block-end: 0; }
-  .disk-budget-form > .cb-select { flex: 1 1 100%; }
+  .disk-budget-form > .cb-select, .disk-budget-form > .disk-budget-size { flex: 1 1 100%; }
   .disk-breakdowns { grid-template-columns: minmax(0, 1fr); }
   .disk-breakdown-rows { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .disk-breakdown-rows > :is(dt, dd) { min-block-size: 0; }
