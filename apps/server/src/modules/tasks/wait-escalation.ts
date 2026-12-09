@@ -55,7 +55,7 @@ async function liveAgent(tx: Tx, id: string | undefined): Promise<string | null>
 
 /* The head as it is now, else the one its plan names. */
 async function headToTell(tx: Tx, task: Task, wait: TaskWait): Promise<string | null> {
-  const now = await headIdOf({ db: tx }, task.departmentId);
+  const now = await headIdOf({ db: tx }, task.departmentId, { evenOff: true });
   return now ?? liveAgent(tx, wait.plan?.finalReview.headAgentId);
 }
 

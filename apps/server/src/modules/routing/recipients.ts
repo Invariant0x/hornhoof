@@ -119,7 +119,9 @@ async function candidates(ctx: Reader, ask: Ask): Promise<Agent[]> {
     case 'escalation':
       return ask.from.kind === 'orchestrator' ? belowOrchestrator(ctx, ask, ask.from) : above(await lineOf(ctx, ask, true), ask.from);
     case 'letter':
-      return above(await lineOf(ctx, placeOf(ask.from), true), ask.from);
+      /* An employee's letter goes up through its head, and past a head who is off to the orchestrator: only a head writes to
+         the project manager. */
+      return above(await lineOf(ctx, placeOf(ask.from), ask.from.kind === 'head'), ask.from);
     case 'notice':
       return above(await lineOf(ctx, { ...placeOf(ask.about), divisionId: null }, false), ask.about);
   }

@@ -13,7 +13,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
-import { agents, DECISION_TOPICS, departments, people, SUBTASK_REASONS, tasks, type AgentKind, type DecisionTopic } from '../../db/schema.js';
+import { agents, DECISION_TOPICS, departments, people, requests, SUBTASK_REASONS, tasks, type AgentKind, type DecisionTopic } from '../../db/schema.js';
 import { repoAt } from '../departments/repository.js';
 import { ApiError } from '../../errors.js';
 import { commitApprovalRequired } from './commit-approval.js';
@@ -152,6 +152,14 @@ const TurnkeyInput = z.strictObject({
   baseCommit: z.string().regex(/^[0-9a-f]{40}$/).describe(`The ${START_COMMIT}. It holds where the turn branch was as your work started.`),
 });
 
+/* Whether an agent holds an open internal request of the task, as the head or project manager a stuck request went to does
+   for a task of another department: it reads the task and answers with a comment (#2470). */
+async function triages(db: Ctx['db'], agent: Pick<Agent, 'id'>, task: Pick<Task, 'id'>): Promise<boolean> {
+  const [open] = await db.select({ id: requests.id }).from(requests)
+    .where(and(eq(requests.taskId, task.id), eq(requests.triageAgentId, agent.id), eq(requests.audience, 'internal'), eq(requests.status, 'open'))).limit(1);
+  return Boolean(open);
+}
+
 const Urgent = z.boolean().optional().describe('Marks this work and its child tasks urgent (child tasks inherit their parent\'s urgency). Urgent work takes no slot and waits for none: it goes past the queue, to the department\'s hotfix lane.');
 const TurnItem = z.object({ department: z.uuid().optional().describe('Its department; a head may leave it out.'), division: z.uuid().optional().describe("Instead of a department, a division: its project manager takes the task and hands its parts to the division's departments. A head gives its own division work only as a request."), product: z.uuid().optional(), title: Title, brief: Brief, body: Body, workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: Urgent, small: z.boolean().optional().describe('One place, a clear result: a small addition of the same product may join a running slot of the department\'s turn instead of waiting in the queue.'), askedBy: z.uuid().optional().describe('Orchestrator only: the person whose request this work carries out, as company lists people. It is shown as who asked, goes down the whole tree, and puts the work in that person\'s own list. Name it only for a person\'s request; leave it out for work you started yourself.'), ...TrackerFields });
 const Turn = z.number().int().positive().describe('The turn number, like 2. Each department numbers its own turns.');
@@ -280,7 +288,7 @@ class TaskTools {
 
   private async seesFor(sight: 'move' | 'read' | 'comment', agent: Agent, task: Task): Promise<boolean> {
     if (sight === 'move') return false;
-    return (sight === 'read' && await this.canInspect(agent, task)) || checksTask(this.db, agent, task);
+    return (sight === 'read' && await this.canInspect(agent, task)) || (await checksTask(this.db, agent, task)) || triages(this.db, agent, task);
   }
 
   private async canInspect(agent: Agent, task: Task): Promise<boolean> {
@@ -482,7 +490,7 @@ class TaskTools {
           "Adds a note to a task's log for everyone on it. Whoever gave out a member task that is blocked can answer it with a comment, " +
           'which opens it again and wakes its executor with your words, once in a piece of work: blocked again after that, it opens with the answer written into it by update_task. ' +
           'A comment from a person or another agent also ends an external wait and wakes its holder. A note that should leave the wait standing goes to its holder with message_employee naming no task. ' +
-          'The current head or orchestrator resolves its internal stuck request with a comment. To hand work on, use the task\'s own moves.',
+          'The head, project manager or orchestrator a stuck request went to resolves it with a comment. To hand work on, use the task\'s own moves.',
         inputSchema: { task: Ref, text: Text.trim().min(1) },
       },
       async ({ task: ref, text }) =>

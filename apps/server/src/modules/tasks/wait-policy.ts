@@ -23,7 +23,7 @@ type PolicyPlace = { companyId: string; departmentId: string; kind: WaitSourceKi
    help whoever is refused. */
 export async function setsWaitDates(tx: Tx, companyId: string, departmentId: string): Promise<boolean> {
   const [any] = await tx.select(idOnly(waitPolicies)).from(waitPolicies).where(and(eq(waitPolicies.companyId, companyId), eq(waitPolicies.departmentId, departmentId))).limit(1);
-  return Boolean(any) && (await departmentHead({ db: tx }, departmentId)) !== null;
+  return Boolean(any) && (await departmentHead({ db: tx }, departmentId, { evenOff: true })) !== null;
 }
 
 /* A plan from the newest version a department set for this kind of wait at this stage, its dates counted from when the stage
@@ -33,7 +33,7 @@ export async function planFromPolicy(tx: Tx, place: PolicyPlace): Promise<WaitPl
     eq(waitPolicies.companyId, place.companyId), eq(waitPolicies.departmentId, place.departmentId), eq(waitPolicies.kind, place.kind), eq(waitPolicies.stage, place.stage),
   )).orderBy(desc(waitPolicies.version)).limit(1);
   if (!policy) return null;
-  const headAgentId = await headIdOf({ db: tx }, place.departmentId);
+  const headAgentId = await headIdOf({ db: tx }, place.departmentId, { evenOff: true });
   if (!headAgentId) return null;
   const after = (ms: number) => new Date(place.at.getTime() + ms).toISOString();
   return {

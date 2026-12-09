@@ -78,6 +78,15 @@ describe("what Hornhoof says of a department's task (в)", () => {
     expect(await triageOf(c, plan.id)).toBe(c.orchestrator.id);
   });
 
+  it('is answered by the project manager it went to, with a comment on the task of a department it is not in', async () => {
+    const c = await divisionsCompany();
+    const own = await c.taskOf({ departmentId: c.content.id }, c.cora, 'Editorial plan');
+    await brokeDown(c.ctx, c.cora.id, own, 'Which budget holds?');
+    const answered = await call(await c.tools(c.mira), 'comment', { task: own.number, text: 'The spring budget holds; go on.' });
+    expect(answered.isError, text(answered)).toBeFalsy();
+    expect(await c.db.select({ status: requests.status, answer: requests.answer }).from(requests).where(eq(requests.taskId, own.id))).toEqual([{ status: 'resolved_internal', answer: 'The spring budget holds; go on.' }]);
+  });
+
   it('goes from the head of a department in no division to the orchestrator, as before', async () => {
     const c = await divisionsCompany();
     const own = await c.taskOf({ departmentId: c.sales.id }, c.sara, 'Price list');
@@ -98,6 +107,15 @@ describe('letters between employees of a division', () => {
     expect(next.isError).toBe(true);
     expect(text(next)).toContain('Cora');
     expect(text(next)).not.toContain('orchestrator');
+  });
+
+  it('send an employee whose head is off to the orchestrator, whom it writes to, not to the project manager', async () => {
+    const c = await divisionsCompany();
+    await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.cora.id));
+    const next = await send(c, c.wen, c.val);
+    expect(next.isError).toBe(true);
+    expect(text(next)).toContain('write to the orchestrator');
+    expect(text(next)).not.toContain('Mira');
   });
 
   it('take a head to its project manager and to the head next to it, and send it to the manager for an employee next to it', async () => {
@@ -125,7 +143,9 @@ describe('letters between employees of a division', () => {
     expect(text(await tell(c.sara, 'The price list is late.'))).toBe('Told the orchestrator.');
   });
 
-  it('take a head of a department in no division to the head of another department, and send it to the orchestrator for its employee, as before', async () => {
+  /* New by Ivan's word of 08.12: heads of departments talk to each other directly on substance, a few well-weighed letters.
+     Before, a head wrote only within its own department and to the orchestrator. */
+  it('take a head of a department in no division straight to the head of another department, and send it to the orchestrator for its employee', async () => {
     const c = await divisionsCompany();
     const head = await send(c, c.sara, c.cora);
     expect(head.isError, text(head)).toBeFalsy();

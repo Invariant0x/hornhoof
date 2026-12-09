@@ -49,7 +49,7 @@ export async function bindSource(tx: Tx, task: Task, source: Source): Promise<Ta
 async function answeringFor(tx: Tx, task: Task, named: (string | null)[]): Promise<string | null> {
   const ids = named.filter((id): id is string => id !== null);
   const live = ids.length ? await tx.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, ids), isNull(agents.removedAt))) : [];
-  return ids.find(id => live.some(a => a.id === id)) ?? (await headIdOf({ db: tx }, task.departmentId));
+  return ids.find(id => live.some(a => a.id === id)) ?? (await headIdOf({ db: tx }, task.departmentId, { evenOff: true }));
 }
 
 /* Who can finish a task: whoever holds it, its executor, else the head of its department. */
