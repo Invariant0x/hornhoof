@@ -116,9 +116,15 @@ describe('a turn past its deadline (#2437)', () => {
     f.clock(48 + 2 / 60);
     await turnDeadlineRound(f.ctx);
     expect((await f.deadlineOf())!.ci).toMatchObject({ state: 'red' });
+    /* A read that fails keeps what was said before, and the next round reads again. */
+    f.repo.ci = { state: 'unread', why: "the repository host didn't answer" };
     f.clock(48 + 6 / 60);
     await turnDeadlineRound(f.ctx);
-    expect((await f.deadlineOf())!.ci).toMatchObject({ commit: f.R, state: 'green', at: f.at(48 + 6 / 60).toISOString() });
+    expect((await f.deadlineOf())!.ci).toMatchObject({ commit: f.R, state: 'red', at: f.at(48).toISOString() });
+    f.repo.ci = undefined;
+    f.clock(48 + 7 / 60);
+    await turnDeadlineRound(f.ctx);
+    expect((await f.deadlineOf())!.ci).toMatchObject({ commit: f.R, state: 'green', at: f.at(48 + 7 / 60).toISOString() });
     expect((await f.deadlineOf())!.ci).not.toHaveProperty('check');
     expect(await f.given()).toHaveLength(1);
   });

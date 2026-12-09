@@ -9,7 +9,7 @@ import { DEFAULT_TURN_HOURS } from '../departments/approval-policy.js';
 import { deptName } from '../departments/templates.js';
 import { cancel, createTask } from './engine.js';
 import { ciLine, readCiOf } from './release-ci.js';
-import { BranchProofUnavailable, headOf, integrationTarget } from './turn-integration.js';
+import { BranchProofUnavailable, headOf, integrationTarget, type IntegrationTarget } from './turn-integration.js';
 import { seesTask } from './visibility.js';
 import { wakeAll } from './wake.js';
 
@@ -97,17 +97,29 @@ function releaseBody(turn: Turn, department: Department): string {
 /* What CI says of the head of the turn's branch, kept on the turn and read again every few minutes. A read that failed keeps
    what was said before. */
 async function noteCi(ctx: Ctx, turn: Turn, now: Date): Promise<void> {
-  if (turn.deadlineCi && now.getTime() - Date.parse(turn.deadlineCi.at) < CI_AGAIN_MS) return;
-  const target = await integrationTarget(ctx, { companyId: turn.companyId, productId: null, departmentId: turn.departmentId });
-  if (target?.turn?.id !== turn.id) return;
-  const head = await headOf(ctx, target.repo, target.branch);
+  if (saidLately(turn, now)) return;
+  const head = await turnHead(ctx, turn);
   if (!head) return;
-  const ci = await readCiOf(ctx, target.repo, head);
-  if (ci.state === 'unread' || ci.state === 'limited') return;
-  const said = ciSaid(ci, head, now);
+  const ci = await readCiOf(ctx, head.repo, head.commit);
+  if (!answered(ci)) return;
+  const said = ciSaid(ci, head.commit, now);
   await ctx.db.update(turns).set({ deadlineCi: said }).where(and(eq(turns.id, turn.id), eq(turns.status, 'open')));
   if (turn.deadlineCi?.line !== said.line) ctx.bus.publish(turn.companyId, { type: 'org' });
 }
+
+/* Whether what CI said of the turn is fresh enough to stand. */
+const saidLately = (turn: Turn, now: Date): boolean => !!turn.deadlineCi && now.getTime() - Date.parse(turn.deadlineCi.at) < CI_AGAIN_MS;
+
+/* The repository and the commit at the head of the turn's branch, while it is still where the department's results go. */
+async function turnHead(ctx: Ctx, turn: Turn): Promise<{ repo: IntegrationTarget['repo']; commit: string } | null> {
+  const target = await integrationTarget(ctx, { companyId: turn.companyId, productId: null, departmentId: turn.departmentId });
+  if (target?.turn?.id !== turn.id) return null;
+  const commit = await headOf(ctx, target.repo, target.branch);
+  return commit ? { repo: target.repo, commit } : null;
+}
+
+/* An answer of the host: not a read that failed or that its rate limit held back. */
+const answered = (ci: CiAt): boolean => ci.state !== 'unread' && ci.state !== 'limited';
 
 /* The answer as the turn keeps it: the check that is red or running and its link where it named them. */
 function ciSaid(ci: CiAt, commit: string, now: Date): DeadlineCi {
