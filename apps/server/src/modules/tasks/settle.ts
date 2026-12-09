@@ -19,6 +19,7 @@ import { move } from './transitions.js';
 import { branchHolds, BranchProofUnavailable, headOf, type BranchProofReader } from './turn-integration.js';
 import { versionsNewestFirst } from './turn-tags.js';
 import type { ToolJob } from './tools.js';
+import { headIdOf } from '../routing/recipients.js';
 
 /* A watchdog of the company finds tasks whose work is done or has lost its point, and closes the clear cases itself, in any
    department (#1942). What it may close is what the server proves, never what the watchdog says:
@@ -207,13 +208,6 @@ export async function settleVerdict(ctx: Readers, task: Task): Promise<Verdict> 
   return code ?? recordedVerdict(ctx.db, task, route);
 }
 
-/* The head of the task's department, who hears that the watchdog closed it. */
-async function headOfDepartment(db: Ctx['db'], task: Task): Promise<string | null> {
-  if (!task.departmentId) return null;
-  const [head] = await db.select({ id: agents.id }).from(agents).where(and(eq(agents.departmentId, task.departmentId), eq(agents.kind, 'head'), isNull(agents.removedAt))).orderBy(asc(agents.createdAt)).limit(1);
-  return head?.id ?? null;
-}
-
 /* Only an employee a skill of whose gives the settle grant closes this way: asked of the skills it has now. */
 function mayWatch(ctx: Readers, agent: Pick<typeof agents.$inferSelect, 'skills'>): boolean {
   return agent.skills.some(id => ctx.templates?.skills.get(id)?.grants.includes('settle'));
@@ -231,7 +225,8 @@ export async function settleTask(ctx: Readers, agentId: string, taskId: string, 
   if (!reason) throw refuse(400, 'task_invalid', `Say why #${task.number} closes.`);
   const verdict = await settleVerdict(ctx, task);
   if (!verdict.clear) throw refuse(409, 'task_invalid', verdict.why);
-  const head = await headOfDepartment(ctx.db, task);
+  /* The head of the task's department hears that the watchdog closed it. */
+  const head = await headIdOf(ctx, task.departmentId, { evenOff: true });
   const wakes: Wake[] = head && head !== agentId ? [{ agentId: head, taskId: task.id, why: 'reported', text: `The task watchdog ${watcher.name} closed it as done on the server's own proof (${verdict.settle.rule}), not by an accepted result of its route: ${reason}` }] : [];
   const row = await move(ctx, task, { status: 'done', closedAt: new Date(), assigneeAgentId: null, silent: 0 }, {
     kind: 'done', actor: { agentId }, text: reason, data: { settled: verdict.settle },

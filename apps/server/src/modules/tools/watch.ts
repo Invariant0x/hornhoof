@@ -13,8 +13,8 @@ import { answerBy, wrote } from '../conversation/prompt.js';
 import { stateAfterFallback } from '../subscriptions/fallback.js';
 import { agentState } from '../conversation/state.js';
 import { carrierOf, enqueueTurn, reconnecting } from '../conversation/queue.js';
+import { recipientFor, writesTo } from '../routing/recipients.js';
 import { givingBack, sendOrQueueEmployeeMessage, type DeliveryAttempt } from '../conversation/pending-messages.js';
-import { orchestratorOf } from '../conversation/turn-records.js';
 import { GONE_ALONG } from '../conversation/constants.js';
 import { NO_FAILURE } from '../tasks/failure-records.js';
 import { keepUndelivered, NOT_DELIVERED, UndeliveredRecord, undeliveredLine } from '../conversation/undelivered.js';
@@ -280,6 +280,10 @@ const checkerOf = (ctx: Pick<Ctx, 'db'>, companyId: string, ref: number | string
   return Boolean(task && agentSeesTask(me, task) && await checksTask(ctx.db, target, task));
 };
 
+/* The one an employee writes to about what is outside its department, as a refusal names it. */
+const nextUp = (up: Agent | null): string =>
+  !up || up.kind === 'orchestrator' ? 'the orchestrator' : up.kind === 'manager' ? `${up.name}, the project manager of your division` : `${up.name}, your head`;
+
 async function partiesOf(ctx: Pick<Ctx, 'db'>, job: ToolJob, employee: string, reachable: Reach): Promise<{ me: Agent; target: Agent } | Refusal> {
   const [me] = await ctx.db.select().from(agents).where(eq(agents.id, job.agentId));
   const [target] = await ctx.db.select().from(agents).where(and(eq(agents.id, employee), eq(agents.companyId, job.companyId), isNull(agents.removedAt)));
@@ -288,7 +292,7 @@ async function partiesOf(ctx: Pick<Ctx, 'db'>, job: ToolJob, employee: string, r
   if (!(await reachable(me, target)))
     return target.kind === 'assistant'
       ? { reason: 'personal_assistant', text: `${target.name} is a person's own assistant and works only for that person. Write to the orchestrator instead.` }
-      : { reason: 'other_department', text: `${target.name} works in another department. Do not send it again: write to the orchestrator, who passes it on, or put the words in a comment on a task ${target.name} sees.` };
+      : { reason: 'other_department', text: `${target.name} works in another department. Do not send it again: write to ${nextUp(await recipientFor(ctx, { kind: 'letter', from: me }))}, who passes it on, or put the words in a comment on a task ${target.name} sees.` };
   if (target.switchedOffAt) return { reason: 'switched_off', text: `${target.name} is switched off and takes no work until a person switches it on.` };
   return { me, target };
 }
@@ -539,12 +543,15 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
     );
   }
 
-  if (job.agentKind === 'head') {
+  /* A head tells the one above its department, a project manager the orchestrator: only what a department or a division did not
+     settle itself goes up, and a manager's daily summary (#2470). */
+  if (job.agentKind === 'head' || job.agentKind === 'manager') {
     server.registerTool(
       'tell_orchestrator',
       {
         description:
-          'Writes to the orchestrator, as you, into its window, which the CEO reads: what came of your work outside the tasks it gave you, such as a timer round, what you need decided beyond your department, what blocks it. ' +
+          'Writes to the one above you, as you, into its window: the project manager of your division, or the orchestrator, which the CEO reads, for a department in no division and for a project manager. ' +
+          'What came of your work outside the tasks it gave you, such as a timer round or a daily summary, what you need decided beyond your department or division, what blocks it. ' +
           'Not for your department\'s own staff, units, products, tasks, approval and wait policies: what a person who runs it decides, you do yourself. ' +
           'It decides with the CEO or the employee concerned.',
         inputSchema: { text: Text.trim().min(1) },
@@ -552,34 +559,29 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
       async ({ text }) => {
         if (carriesFile(text)) return say(encodedHint(), true);
         const [me] = await db.select().from(agents).where(eq(agents.id, job.agentId));
-        const orchestrator = await orchestratorOf(ctx, job.companyId);
-        if (!me || !orchestrator) return say('This company has no orchestrator.', true);
-        const back = givingBack(ctx, job.companyId, me.id, orchestrator.id);
+        const above = me ? await recipientFor(ctx, { kind: 'letter', from: me }) : null;
+        if (!me || !above) return say('This company has no orchestrator.', true);
+        const back = givingBack(ctx, job.companyId, me.id, above.id);
         await enqueueTurn(ctx, {
           companyId: job.companyId,
-          agentId: orchestrator.id,
+          agentId: above.id,
           prompt: `${wrote({ name: me.name, title: roleTitle(me.roleKey) ?? '' }, text)}\n\n${answerBy(me)}`,
           createdBy: null,
           message: { personId: null, text, from: 'agent', name: me.name, by: me.id },
           withMessage: back.withMessage,
         });
         back.told();
-        if (me.departmentId) ctx.bus.publish(job.companyId, { type: 'pulse', from: { kind: 'department', id: me.departmentId }, to: { kind: 'orchestrator' } });
-        return say('Told the orchestrator.');
+        if (me.departmentId && above.kind === 'orchestrator') ctx.bus.publish(job.companyId, { type: 'pulse', from: { kind: 'department', id: me.departmentId }, to: { kind: 'orchestrator' } });
+        return say(above.kind === 'orchestrator' ? 'Told the orchestrator.' : `Told ${above.name}, the project manager of your division.`);
       },
     );
   }
 
-  /* Everyone talks to the people of its own department directly; writing across departments is a skill's grant. */
+  /* Everyone talks to the people of its own department directly, a head and the project manager of its division to each
+     other, and everyone to the orchestrator, who helps everyone; writing across departments is a skill's grant. A person's
+     own assistant works only for that person. */
   const anywhere = grants.has('message_employee');
-  const topOf = async (departmentId: string | null) => {
-    if (!departmentId) return null;
-    const [d] = await db.select({ id: departments.id, parentId: departments.parentId }).from(departments).where(eq(departments.id, departmentId));
-    return d ? (d.parentId ?? d.id) : null;
-  };
-  /* The orchestrator helps everyone, so everyone writes to it; a person's own assistant works only for that person. */
-  const inReach = async (me: Agent, target: Agent) =>
-    target.kind === 'orchestrator' || (target.kind !== 'assistant' && (anywhere || (await topOf(target.departmentId)) === (await topOf(me.departmentId))));
+  const inReach = async (me: Agent, target: Agent) => target.kind !== 'assistant' && (anywhere || (await writesTo(ctx, me, target)));
   /* Whoever wrote to me last gets one answer wherever it works: an answer in my window reaches only people, so an agent's
      question is answered with a message or not at all. Notices Hornhoof passes on ask nothing. */
   const owesAnswer = async (me: Agent, target: Agent): Promise<boolean> => {

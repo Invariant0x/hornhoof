@@ -10,7 +10,7 @@ The one-shot stage declarations, judge briefs and stage-owner guidance are Hornh
 
 The first-contact offer and setup procedures in `skills/orch-interview.md` and `skills/orch-company.md` are Hornhoof's own text. Telegram's bot guide explains the BotFather and Start steps.
 
-The ready pipelines in `pipelines/` and the setup skill `skills/orch-pipelines.md` are Hornhoof's own procedure. The Marketing, Sales and Operations catalogs draw on the work of two live companies: their task handoffs, department notes and the roles that do the work. The catalog text generalizes the practice for any company.
+The ready pipelines in `pipelines/` and the setup skill `skills/orch-pipelines.md` are Hornhoof's own procedure. So are the division templates in `divisions/`, which group department templates and link their stages, and the project manager's role in `roles/division/` with its skills. The Marketing, Sales and Operations catalogs draw on the work of two live companies: their task handoffs, department notes and the roles that do the work. The catalog text generalizes the practice for any company.
 
 Each catalog has one department, a default pipeline key and an ordered list of pipelines. Each pipeline names when it fits and gives ordered tracker stages with role owners. A stage can add a brief and map to an echelon for one-shot calls. Stock defaults inherit their department route's one-shot calls. Alternatives declare the calls that suit their work while preserving the department's checks.
 
@@ -336,6 +336,7 @@ The development testing and environment procedures are project-owned adaptations
 | `pipelines/operations.md` | Written for Hornhoof | Generalized live company practice | Hornhoof |
 | `pipelines/sales.md` | Written for Hornhoof | Generalized live company practice | Hornhoof |
 | `pipelines/support.md` | Written for Hornhoof | Hornhoof's own procedure | Hornhoof |
+| `divisions/marketing.md` | Written for Hornhoof | Hornhoof's own procedure | Hornhoof |
 | `roles/video_production/VID-BOARD.md` | Written for Hornhoof | No outside source: Hornhoof's own text | Hornhoof |
 | `roles/video_production/VID-COLOR.md` | Written for Hornhoof | No outside source: Hornhoof's own text | Hornhoof |
 | `roles/video_production/VID-EDIT.md` | Written for Hornhoof | No outside source: Hornhoof's own text | Hornhoof |

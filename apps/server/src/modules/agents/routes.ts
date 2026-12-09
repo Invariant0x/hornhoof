@@ -21,7 +21,7 @@ import { checkRemoval, tryPlaceOperator } from '../operations/ensure.js';
 import { keyEndFor, onlineIn, subViews, type SubView } from '../subscriptions/views.js';
 import { endFallback, fallbackOf } from '../subscriptions/fallback.js';
 import { agentFailureState, type FailureState } from '../tasks/failure-records.js';
-import { CLOSED } from '../tasks/state.js';
+import { CLOSED, type Tx } from '../tasks/state.js';
 import { leaveWork } from '../tasks/engine.js';
 import { agentProgramState } from '../tasks/program-state.js';
 import { type TurnAlarm, type TurnProgram } from '../tasks/silent.js';
@@ -563,6 +563,20 @@ async function resetAgent(ctx: Ctx, { me, agent: found }: AgentRequest): Promise
   return card(ctx, reset, me);
 }
 
+/* What an employee's leave writes: it is removed with its history kept, its bot goes with it, and with the bot what it
+   still owed to chats, its waiting turns end and its outside tool steps fail. The jobs ended, for their steps to stop. */
+export async function leaveCompany(tx: Tx, agent: Pick<AgentRow, 'id' | 'companyId'>, by: ReturnType<typeof employeeChangedBy>) {
+  await tx.update(agents).set({ removedAt: new Date() }).where(eq(agents.id, agent.id));
+  await tx.delete(telegramBots).where(eq(telegramBots.agentId, agent.id));
+  const ended = await tx
+    .update(jobs)
+    .set({ status: sql`case when ${jobs.status} = 'queued' then 'obsolete' else 'failed' end`, error: 'removed', finishedAt: new Date() })
+    .where(and(eq(jobs.agentId, agent.id), or(eq(jobs.status, 'queued'), and(eq(jobs.status, 'running'), eq(jobs.kind, 'tools')))))
+    .returning({ id: jobs.id, kind: jobs.kind, subscriptionId: jobs.subscriptionId, nodeId: jobs.nodeId, builtinMachine: jobs.builtinMachine });
+  await tx.insert(agentChanges).values({ companyId: agent.companyId, agentId: agent.id, ...by, field: 'removed', before: null, after: null });
+  return ended;
+}
+
 /* An employee leaves the company: its history stays, its waiting turns end. Never while it works, never the orchestrator.
    The whole company removes any, a department's owner those of their department. */
 async function removeAgent(ctx: Ctx, { me, agent: found }: AgentRequest, reply: FastifyReply) {
@@ -585,16 +599,7 @@ async function removeAgent(ctx: Ctx, { me, agent: found }: AgentRequest, reply: 
     }
     const ended = await db.transaction(async tx => {
       await checkRemoval(ctx, tx, agent);
-      await tx.update(agents).set({ removedAt: new Date() }).where(eq(agents.id, agent.id));
-      /* Its bot goes with it, and with the bot what it still owed to chats. */
-      await tx.delete(telegramBots).where(eq(telegramBots.agentId, agent.id));
-      const ended = await tx
-        .update(jobs)
-        .set({ status: sql`case when ${jobs.status} = 'queued' then 'obsolete' else 'failed' end`, error: 'removed', finishedAt: new Date() })
-        .where(and(eq(jobs.agentId, agent.id), or(eq(jobs.status, 'queued'), and(eq(jobs.status, 'running'), eq(jobs.kind, 'tools')))))
-        .returning({ id: jobs.id, kind: jobs.kind, subscriptionId: jobs.subscriptionId, nodeId: jobs.nodeId, builtinMachine: jobs.builtinMachine });
-      await tx.insert(agentChanges).values({ companyId: agent.companyId, agentId: agent.id, ...employeeChangedBy(me), field: 'removed', before: null, after: null });
-      return ended;
+      return leaveCompany(tx, agent, employeeChangedBy(me));
     });
     await stopSteps(ctx, ended.filter(job => job.kind === 'tools'));
     const left = await leaveWork(ctx, actorOf(me), agent);
