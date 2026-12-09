@@ -2,7 +2,8 @@ import { and, asc, eq, inArray, notInArray } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agents, jobs, tasks } from '../../db/schema.js';
 import { ApiError, loggable } from '../../errors.js';
-import { agentIdentity, checkerFor, departmentHead, keptFromReview, PRODUCER_REVIEW } from './echelons-assign.js';
+import { agentIdentity, checkerFor, keptFromReview, PRODUCER_REVIEW } from './echelons-assign.js';
+import { headOfTask } from '../routing/recipients.js';
 import { checkedProducer, currentHanded } from './echelons-candidates.js';
 import { reviewEligibility, sameChecker, type CheckerIdentity } from './echelons-policy.js';
 import { changeRoute, routeOf, type Route } from './route-records.js';
@@ -68,7 +69,7 @@ async function repinOne(ctx: Ctx, actor: Actor, holder: Holder, task: Task): Pro
   const text = `${holder.name} changed its plan or model and can no longer hold the ${stage} stage of #${task.number}. ${reason} Assign the stage to an eligible employee.`;
   const state: Route['state'] = { ...route.state, phase: 'waiting', assignment: null,
     stages: route.state.stages.map(step => step.stage === stage ? { ...step, ownerAgentId: null, status: 'pending', reason: 'eligible_owner_required' } : step) };
-  const head = await departmentHead(ctx.db, task).catch(() => null);
+  const head = await headOfTask(ctx, task).catch(() => null);
   const wakes: Wake[] = head ? [{ agentId: head, taskId: task.id, why: 'switched', text }] : giver(task, 'switched', undefined, text);
   await move(ctx, task, { assigneeAgentId: null, status: 'waiting' }, { kind: 'updated', actor, text, data: { fields: ['owner'] } }, tx => changeRoute(tx, route, state), wakes);
   return { released: true, wakes };

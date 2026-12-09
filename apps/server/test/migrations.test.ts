@@ -407,7 +407,7 @@ describe('migration 0086 composable skills', () => {
        0125 the address and protocol of an API connection, empty on every plan, 0131 each plan's fallbacks, none yet, the
        tracker's 0138 each card's timer nudge, none yet, and 0160 the name an agent had before a world renamed it, none yet.
        0175 sets the turn limit of each existing plan to four. */
-    const cards = async () => (await db.execute<{ name: string; data: string }>(sql`select name, (to_jsonb(a) - 'role_key' - 'builtin_machine' - 'inbox_mode' - 'timer_nudged_at' - 'original_name')::text as data from agents a order by name`)).rows;
+    const cards = async () => (await db.execute<{ name: string; data: string }>(sql`select name, (to_jsonb(a) - 'role_key' - 'builtin_machine' - 'inbox_mode' - 'timer_nudged_at' - 'original_name' - 'division_id')::text as data from agents a order by name`)).rows;
     const plans = async () => (await db.execute<{ data: string }>(sql`select (to_jsonb(s) - 'base_url' - 'api_protocol' - 'fallbacks' - 'turn_limit')::text as data from subscriptions s order by id`)).rows;
     const before = { cards: await cards(), plans: await plans() };
 
@@ -457,7 +457,7 @@ describe('migration 0086 composable skills', () => {
     }
     /* Later migrations add the machine of an employee's built-in node and each card's own inbox mode, empty on every row,
        the tracker's 0138 each card's timer nudge, none yet, and 0160 the name an agent had before a world renamed it. */
-    const unchanged = async () => (await db.execute<{ name: string; data: string }>(sql`select name, (to_jsonb(a) - 'skills' - 'builtin_machine' - 'inbox_mode' - 'timer_nudged_at' - 'original_name')::text as data from agents a order by name`)).rows;
+    const unchanged = async () => (await db.execute<{ name: string; data: string }>(sql`select name, (to_jsonb(a) - 'skills' - 'builtin_machine' - 'inbox_mode' - 'timer_nudged_at' - 'original_name' - 'division_id')::text as data from agents a order by name`)).rows;
     const before = await unchanged();
 
     await migrate(db, { migrationsFolder: MIGRATIONS });

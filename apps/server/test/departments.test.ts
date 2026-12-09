@@ -297,7 +297,7 @@ describe('removing a department of a company with a long history', () => {
     const h = await longHistory();
     const { app, db, ceo, acme, dev, mascot, characters } = h;
     const [open] = await db.insert(tasks).values({ companyId: acme.id, number: 99_999, departmentId: dev.id, productId: characters.id, title: 'Open on Characters', status: 'open' }).returning();
-    const check = (department: string) => rowsRead(db, ['tasks'], () => checkItems(db, acme.id, [{ department, note: '', remove: true }]));
+    const check = (department: string) => rowsRead(db, ['tasks'], () => checkItems(db, acme.id, [{ department, note: '', remove: true }], app.ctx.templates));
     /* Whether work is open there: Development's 41 tasks at most, for a product found through the department holding it,
        not the 2000 of the other departments. */
     const busy = await check(characters.id);

@@ -23,6 +23,7 @@ import { heldLineage } from '../testruns/compare.js';
 import { withRepoCompany } from '../testruns/github-limit.js';
 import { requireCi, type CiResult } from './release-ci.js';
 import { startCi, type CiStarted } from './release-dispatch.js';
+import { departmentHead } from '../routing/recipients.js';
 
 /* A turn is a release of its department. Its holder records the release before main moves: the exact commit R of
    turn-<number>, its head or one the branch went past while R was checked, main under it, what the repository's CI says of R
@@ -473,7 +474,7 @@ async function releaseOne(ctx: Reader, turn: Turn, repo: Repo): Promise<void> {
    only its head hears. */
 async function tellOfTag(ctx: Reader, turn: Turn, version: string, commit: string, why: 'unrecorded' | 'stale'): Promise<void> {
   const [goal] = await ctx.db.select().from(tasks).where(and(eq(tasks.turnId, turn.id), isNull(tasks.parentId))).orderBy(asc(tasks.number)).limit(1);
-  const [head] = await ctx.db.select(idOnly(agents)).from(agents).where(and(eq(agents.companyId, turn.companyId), eq(agents.departmentId, turn.departmentId!), eq(agents.kind, 'head'), isNull(agents.removedAt), isNull(agents.switchedOffAt))).limit(1);
+  const head = await departmentHead(ctx, turn.departmentId!);
   const [ceo] = await ctx.db.select(idOnly(people)).from(people).where(and(eq(people.companyId, turn.companyId), eq(people.isOwner, true), eq(people.status, 'active'))).limit(1);
   const [department] = await ctx.db.select().from(departments).where(eq(departments.id, turn.departmentId!));
   const on = goal ? [{ id: goal.id, number: goal.number }] : [];

@@ -1,5 +1,5 @@
 {
-  "id": "68fd6a59-fa34-4416-82fe-c8aae7017c01",
+  "id": "1e41c4cb-1e12-4607-bf53-d5491a07ea52",
   "prevId": "e9c033c0-690d-4b77-9bf8-4334ad106a32",
   "version": "7",
   "dialect": "postgresql",
@@ -978,6 +978,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "division_id": {
+          "name": "division_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "team_id": {
           "name": "team_id",
           "type": "uuid",
@@ -1127,6 +1133,22 @@
           "method": "btree",
           "with": {}
         },
+        "agents_one_manager": {
+          "name": "agents_one_manager",
+          "columns": [
+            {
+              "expression": "division_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "kind = 'manager' AND removed_at IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "agents_one_orchestrator": {
           "name": "agents_one_orchestrator",
           "columns": [
@@ -1235,12 +1257,31 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "agents_division": {
+          "name": "agents_division",
+          "tableFrom": "agents",
+          "tableTo": "divisions",
+          "columnsFrom": [
+            "company_id",
+            "division_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "agents_manager_of_division": {
+          "name": "agents_manager_of_division",
+          "value": "(kind = 'manager') = (division_id IS NOT NULL) AND (kind <> 'manager' OR department_id IS NULL)"
+        },
         "agents_builtin_machine": {
           "name": "agents_builtin_machine",
           "value": "builtin_machine ~ '^[0-9a-f]{32}([0-9a-f]{32})?$'"
@@ -3673,6 +3714,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "division_id": {
+          "name": "division_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "about": {
           "name": "about",
           "type": "text",
@@ -3796,6 +3843,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "departments_division_id": {
+          "name": "departments_division_id",
+          "columns": [
+            {
+              "expression": "division_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -3837,6 +3899,21 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "departments_division": {
+          "name": "departments_division",
+          "tableFrom": "departments",
+          "tableTo": "divisions",
+          "columnsFrom": [
+            "company_id",
+            "division_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3852,6 +3929,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "departments_product_in_no_division": {
+          "name": "departments_product_in_no_division",
+          "value": "\"departments\".\"parent_id\" IS NULL OR \"departments\".\"division_id\" IS NULL"
+        },
         "departments_repo_token_revision": {
           "name": "departments_repo_token_revision",
           "value": "\"departments\".\"repo_token_revision\" > 0"
@@ -3861,6 +3942,551 @@
           "value": "\"departments\".\"slot_cap\" is null or \"departments\".\"slot_cap\" >= 1"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.division_links": {
+      "name": "division_links",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pipeline_id": {
+          "name": "pipeline_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_stage_id": {
+          "name": "from_stage_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_stage_id": {
+          "name": "to_stage_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "division_links_pipeline_id": {
+          "name": "division_links_pipeline_id",
+          "columns": [
+            {
+              "expression": "pipeline_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "division_links_company_id_companies_id_fk": {
+          "name": "division_links_company_id_companies_id_fk",
+          "tableFrom": "division_links",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "division_links_pipeline": {
+          "name": "division_links_pipeline",
+          "tableFrom": "division_links",
+          "tableTo": "division_pipelines",
+          "columnsFrom": [
+            "company_id",
+            "pipeline_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "division_links_from": {
+          "name": "division_links_from",
+          "tableFrom": "division_links",
+          "tableTo": "division_stages",
+          "columnsFrom": [
+            "pipeline_id",
+            "from_stage_id"
+          ],
+          "columnsTo": [
+            "pipeline_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "division_links_to": {
+          "name": "division_links_to",
+          "tableFrom": "division_links",
+          "tableTo": "division_stages",
+          "columnsFrom": [
+            "pipeline_id",
+            "to_stage_id"
+          ],
+          "columnsTo": [
+            "pipeline_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "division_links_once": {
+          "name": "division_links_once",
+          "nullsNotDistinct": false,
+          "columns": [
+            "from_stage_id",
+            "to_stage_id",
+            "kind"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "division_links_kind": {
+          "name": "division_links_kind",
+          "value": "\"division_links\".\"kind\" IN ('next', 'return')"
+        },
+        "division_links_not_to_itself": {
+          "name": "division_links_not_to_itself",
+          "value": "\"division_links\".\"from_stage_id\" <> \"division_links\".\"to_stage_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.division_pipelines": {
+      "name": "division_pipelines",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "division_id": {
+          "name": "division_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_default": {
+          "name": "is_default",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "division_pipelines_division_id": {
+          "name": "division_pipelines_division_id",
+          "columns": [
+            {
+              "expression": "division_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "division_pipelines_default": {
+          "name": "division_pipelines_default",
+          "columns": [
+            {
+              "expression": "division_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"division_pipelines\".\"is_default\" AND \"division_pipelines\".\"archived_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "division_pipelines_company_id_companies_id_fk": {
+          "name": "division_pipelines_company_id_companies_id_fk",
+          "tableFrom": "division_pipelines",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "division_pipelines_division": {
+          "name": "division_pipelines_division",
+          "tableFrom": "division_pipelines",
+          "tableTo": "divisions",
+          "columnsFrom": [
+            "company_id",
+            "division_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "division_pipelines_company_id": {
+          "name": "division_pipelines_company_id",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.division_stages": {
+      "name": "division_stages",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pipeline_id": {
+          "name": "pipeline_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "department_id": {
+          "name": "department_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "division_stages_pipeline_id": {
+          "name": "division_stages_pipeline_id",
+          "columns": [
+            {
+              "expression": "pipeline_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "division_stages_department_id": {
+          "name": "division_stages_department_id",
+          "columns": [
+            {
+              "expression": "department_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "division_stages_company_id_companies_id_fk": {
+          "name": "division_stages_company_id_companies_id_fk",
+          "tableFrom": "division_stages",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "division_stages_pipeline": {
+          "name": "division_stages_pipeline",
+          "tableFrom": "division_stages",
+          "tableTo": "division_pipelines",
+          "columnsFrom": [
+            "company_id",
+            "pipeline_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "division_stages_department": {
+          "name": "division_stages_department",
+          "tableFrom": "division_stages",
+          "tableTo": "departments",
+          "columnsFrom": [
+            "company_id",
+            "department_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "division_stages_pipeline_stage": {
+          "name": "division_stages_pipeline_stage",
+          "nullsNotDistinct": false,
+          "columns": [
+            "pipeline_id",
+            "id"
+          ]
+        },
+        "division_stages_company_id": {
+          "name": "division_stages_company_id",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.divisions": {
+      "name": "divisions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "about": {
+          "name": "about",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "template_key": {
+          "name": "template_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "owner_person_id": {
+          "name": "owner_person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "removed_at": {
+          "name": "removed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "divisions_owner_person_id": {
+          "name": "divisions_owner_person_id",
+          "columns": [
+            {
+              "expression": "owner_person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "divisions_company_id_companies_id_fk": {
+          "name": "divisions_company_id_companies_id_fk",
+          "tableFrom": "divisions",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "divisions_owner_person_id_people_id_fk": {
+          "name": "divisions_owner_person_id_people_id_fk",
+          "tableFrom": "divisions",
+          "tableTo": "people",
+          "columnsFrom": [
+            "owner_person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "divisions_company_id": {
+          "name": "divisions_company_id",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.feedback_inbox": {
@@ -7206,99 +7832,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.plan_account_limits": {
-      "name": "plan_account_limits",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "subscription_id": {
-          "name": "subscription_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account_key": {
-          "name": "account_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "limits": {
-          "name": "limits",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "limits_updated_at": {
-          "name": "limits_updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "plan_account_limits_company_id_companies_id_fk": {
-          "name": "plan_account_limits_company_id_companies_id_fk",
-          "tableFrom": "plan_account_limits",
-          "tableTo": "companies",
-          "columnsFrom": [
-            "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "plan_account_limits_subscription_id_subscriptions_id_fk": {
-          "name": "plan_account_limits_subscription_id_subscriptions_id_fk",
-          "tableFrom": "plan_account_limits",
-          "tableTo": "subscriptions",
-          "columnsFrom": [
-            "subscription_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "plan_account_limits_key": {
-          "name": "plan_account_limits_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "subscription_id",
-            "account_key"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.node_connections": {
       "name": "node_connections",
       "schema": "",
@@ -7530,12 +8063,6 @@
         "account": {
           "name": "account",
           "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "account_key": {
-          "name": "account_key",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -13089,6 +13616,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "division_id": {
+          "name": "division_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "division_stage_id": {
+          "name": "division_stage_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "title": {
           "name": "title",
           "type": "text",
@@ -13391,6 +13930,36 @@
           "method": "btree",
           "with": {}
         },
+        "tasks_division_id": {
+          "name": "tasks_division_id",
+          "columns": [
+            {
+              "expression": "division_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "tasks_division_stage_id": {
+          "name": "tasks_division_stage_id",
+          "columns": [
+            {
+              "expression": "division_stage_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "tasks_assignee": {
           "name": "tasks_assignee",
           "columns": [
@@ -13678,6 +14247,36 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "tasks_division": {
+          "name": "tasks_division",
+          "tableFrom": "tasks",
+          "tableTo": "divisions",
+          "columnsFrom": [
+            "company_id",
+            "division_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tasks_division_stage": {
+          "name": "tasks_division_stage",
+          "tableFrom": "tasks",
+          "tableTo": "division_stages",
+          "columnsFrom": [
+            "company_id",
+            "division_stage_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -13704,6 +14303,14 @@
         "tasks_subtask_reason_known": {
           "name": "tasks_subtask_reason_known",
           "value": "\"tasks\".\"subtask_reason\" is null or \"tasks\".\"subtask_reason\" in ('independent_result', 'other_owner', 'parallel_block')"
+        },
+        "tasks_division_or_department": {
+          "name": "tasks_division_or_department",
+          "value": "\"tasks\".\"division_id\" IS NULL OR \"tasks\".\"department_id\" IS NULL"
+        },
+        "tasks_division_stage_of_department": {
+          "name": "tasks_division_stage_of_department",
+          "value": "\"tasks\".\"division_stage_id\" IS NULL OR \"tasks\".\"department_id\" IS NOT NULL"
         },
         "tasks_counts": {
           "name": "tasks_counts",

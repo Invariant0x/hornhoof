@@ -408,6 +408,23 @@ for (const width of [1440, 375] as const) {
     await expect(save).toBeFocused();
     await capturePiece(page, budgetRegion, info, `budget-field-saved-${width}.png`);
 
+    /* 1b. Another size (#2488): a size the disk cannot take leaves Save off, says the range and marks the field, with its ring
+       when focused; a whole size it can take brings Save back. */
+    await select.selectOption('other');
+    const size = budgetRegion.getByLabel(w.sizeLabel(w.unit));
+    await size.fill('9999');
+    await expect(size).toHaveAttribute('aria-invalid', 'true');
+    await expect(save).toBeDisabled();
+    await size.focus();
+    await expect(size).toBeFocused();
+    expect(await focusRing(page)).toBe('ring');
+    expect(await geometryIssues(budgetRegion)).toEqual([]);
+    await capturePiece(page, budgetRegion, info, `budget-size-error-${width}.png`);
+    await size.fill('50');
+    await expect(size).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(save).toBeEnabled();
+    await capturePiece(page, budgetRegion, info, `budget-size-valid-${width}.png`);
+
     /* 2. Cleanup preview alertdialog (#29: Cancel focused first, standard button order, focus trapped) -> report dialog. */
     const previewBtn = card.getByRole('region', { name: w.cleanup.title, exact: true }).getByRole('button', { name: w.cleanup.previewAction, exact: true });
     await previewBtn.click();

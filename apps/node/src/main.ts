@@ -564,6 +564,7 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
     if (m.type === 'programs.update') return programs.update(tellStatus, onMachine);
     if (isNodeTestMessage(m)) return testMessages.handle(m);
     if (m.type === 'tasks.open') {
+      diskCare.noteCompany(m.companyId);
       for (const waiter of tasksWaiters.splice(0)) waiter(m.tasks);
       return;
     }

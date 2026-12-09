@@ -88,10 +88,14 @@ export class SignInWatch {
   }
 
   /* The plan's sign-in as its digest: the one Hornhoof gave, or else the one the program made on the machine, as in a
-     terminal; empty with none. */
+     terminal; empty with none, and with one that cannot be read, so a turn, the node's start and its looks go on (#2473). */
   signInNow(): string {
-    const held = this.credKind ? (heldCredential(this.opts.credHome, this.credKind) ?? ownSignIn(this.opts.credHome, this.credKind)) : null;
-    return held ? digestOf(held) : '';
+    try {
+      const held = this.credKind ? (heldCredential(this.opts.credHome, this.credKind) ?? ownSignIn(this.opts.credHome, this.credKind)) : null;
+      return held ? digestOf(held) : '';
+    } catch {
+      return '';
+    }
   }
 
   /* Wraps a terminal launch so the node remembers which token a live agent session started with. */

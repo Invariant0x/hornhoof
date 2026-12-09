@@ -81,6 +81,7 @@ export const en = {
     noTakeover: (machines: string) => `${machines}: connection too slow to take the server over`,
     nodeBehind: (machine: string, version: string) => `${machine}: a node is still on ${version}, and nothing moves it`,
     keptFolders: (machine: string) => `${machine}: employees' folders with work not pushed`,
+    phoneTrouble: (machine: string) => `${machine}: phones its computer does not list ready`,
     marked: { read: 'read', done: 'done' },
     machineNoName: 'a machine with no name',
     versionUnknown: 'a version it does not name',

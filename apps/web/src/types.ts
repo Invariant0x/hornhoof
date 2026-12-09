@@ -8,6 +8,7 @@ import type { Notification } from '@hornhoof/protocol';
 import type { ConnectionEnd, DepartmentTurnProgress, DiskReport, FailureKind, Limits, MachineDrain, MachineReplicas, MaterialManifest, ModelOption, NodeWait, NodeDisconnectCause, NodeLoad, NodeReconnect, ProgramInfo, ProviderId, TemplateKey, TurnThrottle } from '@hornhoof/protocol';
 import type { RoleEffort } from '@hornhoof/protocol/efforts';
 import type { RiskClass, WorkKind } from '@hornhoof/protocol/pipeline-report';
+import type { DivisionView } from '@hornhoof/protocol/divisions';
 import type { ProgramRetry, TurnAlarm, TurnProgram, TurnRetry, WorkLine } from '@hornhoof/protocol/map';
 
 export type { MaterialManifest, MaterialView } from '@hornhoof/protocol';
@@ -179,7 +180,8 @@ export type Employee = {
   teamId?: string | null;
   turnkey?: boolean;
   title: Lang | null;
-  kind: 'head' | 'worker';
+  /* A division's project manager belongs to no department: the map shows it at the top of its division (#2470). */
+  kind: 'head' | 'worker' | 'manager';
   model: string;
   modelName: string | null;
   provider: ProviderId | null;
@@ -240,8 +242,11 @@ export type Department = {
   keepsRepository?: boolean;
   /* The GitHub key its repositories are created with, for the people who set them; none when no key is saved. */
   repoHost?: RepoHost | null;
-  /* The person who takes its approvals and runs it as the CEO does; none means the CEO. */
+  /* The person who takes its approvals and runs it as the CEO does; none means the CEO. Inside a division, its responsible
+     person. */
   ownerPersonId?: string | null;
+  /* The division it stands in; none at the top of the company, as from an older server. */
+  divisionId?: string | null;
   /* The results accepted into its open turn, the next release, as far as this person sees them; none while it runs no turn
      or out of reach. */
   turnProgress?: DepartmentTurnProgress | null;
@@ -255,7 +260,6 @@ export type DepartmentStage = PipelineStage & {
   echelon?: EchelonStage;
   oneShot?: { fanOut: number; judge: boolean };
   ownerTitle?: Lang;
-  handoffs?: Pick<Department, 'id' | 'name' | 'templateKey'>[];
 };
 export type CallMark = { id: string; number: number; judge: boolean; task: number; by: string; pipelineId?: string | null; stage: string | null; startedAt: string | null };
 
@@ -324,12 +328,18 @@ export type Org = {
   /* People who see the whole company, and deputies whose reach spans more than one top-level department. */
   people: (PersonView & { deputy?: boolean; departments?: string[] })[];
   departments: Department[];
+  /* The company's divisions, each a group of its departments; none from an older server. */
+  divisions?: OrgDivision[];
   turn?: { id: string; number: number; goal: string } | null;
   /* The server's clock when it read the lines, which times how long a yellow line burns. */
   serverNow?: string;
   /* The lines from the orchestrator to each department's head, as the server keeps them. */
   workLines?: WorkLine[];
 };
+
+/* A division of the company as the map reads it (#2470): its departments, pipelines and people as the contract says, and its
+   project manager as an employee, as the map draws one. */
+export type OrgDivision = DivisionView & { manager: Employee | null };
 
 /* Whether the orchestrator can take a turn now, and what he is doing. */
 export type OrchestratorState = {
@@ -377,7 +387,7 @@ export type PlanFallback = { subscription: string; model: string | null };
 export type AgentCardView = {
   id: string;
   currentTask: { id: string; number: number; title: string } | null;
-  kind: 'orchestrator' | 'head' | 'worker' | 'assistant';
+  kind: 'orchestrator' | 'head' | 'worker' | 'assistant' | 'manager';
   name: string;
   role: { id: string; title: Lang; description: Lang; effort?: RoleEffort } | null;
   department: { id: string; name: string } | null;
@@ -437,11 +447,18 @@ export type StaffLine = { role: string; name?: string; product?: string | null; 
 /* The default roster of a department and what its card can pick from. */
 export type Roster = { people: StaffLine[]; roles: RoleOption[]; products: { id: string; name: string }[]; subscriptions: Serving[] };
 
-/* An item of the orchestrator's card: a department to create from a template, or a change to one that exists. */
-/* staff: the department comes with the people of its template. */
-export type NewItem = { template: TemplateKey; name?: string; checked: boolean; note: string; products?: string[]; staff?: boolean };
+/* An item of the orchestrator's card: a department to create from a template, a change to one that exists, a division from a
+   division template, a department split into a division of its parts, or a department or division moved (#2470). */
+/* staff: the department comes with the people of its template. division: the division it is made in. */
+export type NewItem = { template: TemplateKey; name?: string; division?: string; checked: boolean; note: string; products?: string[]; staff?: boolean };
 export type ChangeItem = { department: string; checked: boolean; note: string; products?: string[]; remove?: boolean };
-export type StructureItem = NewItem | ChangeItem;
+/* name only when the division template is used a second time. */
+export type DivisionItem = { division: { template: string; name?: string }; checked: boolean; note: string; staff?: boolean };
+/* The department stays one of the parts, renamed by name; into: the other parts, new departments. */
+export type SplitItem = { split: string; name?: string; into: { name: string; template?: TemplateKey; agents: string[] }[]; checked: boolean; note: string; staff?: boolean };
+/* move: a department or a division; into: the division it goes into, or a department it makes a new division with. */
+export type MoveItem = { move: string; into: string; checked: boolean; note: string; staff?: boolean };
+export type StructureItem = NewItem | ChangeItem | DivisionItem | SplitItem | MoveItem;
 
 /* Who a pulse on the map runs between. */
 export type Endpoint = { kind: 'person'; id: string } | { kind: 'orchestrator' } | { kind: 'department'; id: string } | { kind: 'agent'; id: string; departmentId: string };
@@ -507,7 +524,7 @@ export type StreamMessage =
   | { type: 'subscription.connecting'; subscriptionId: string; connecting: Connecting | null; owner: string };
 
 export type TaskStatus = 'open' | 'working' | 'review' | 'waiting' | 'blocked' | 'done' | 'cancelled';
-export type AgentRef = { id: string; name: string; kind: 'orchestrator' | 'head' | 'worker' | 'assistant'; role: Lang | null };
+export type AgentRef = { id: string; name: string; kind: 'orchestrator' | 'head' | 'worker' | 'assistant' | 'manager'; role: Lang | null };
 export type TaskPlace = { id: string; name: string } | null;
 export type PersonRef = { id: string; name: string };
 /* What a task's time says, worked out on the server: since when it is in its status, how long its turns ran, and whom it

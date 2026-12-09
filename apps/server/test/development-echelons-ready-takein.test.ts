@@ -383,6 +383,22 @@ describe('submitting and accepting a take-in merge in phase ready (#2308)', () =
     expect(detail.log.findLast(e => e.kind === 'submitted')?.data).toMatchObject({ touchedTaskPaths: OWN });
   });
 
+  it.each(['author', 'head'] as const)('refuses a take-in by the %s that changes the task files on a line no turn release checks, as it needs a fresh Review (#2474)', async submitter => {
+    const f = await readyTakeInFixture({ inTurn: false });
+    f.edges[`${BASE}..${TURN_HEAD}`] = { ...f.edges[`${BASE}..${TURN_HEAD}`]!, paths: [...FROM_TURN, ...OWN] };
+    f.edges[`${HEAD}..${MERGED}`] = { ...f.edges[`${HEAD}..${MERGED}`]!, paths: [...FROM_TURN, ...OWN] };
+    const submitted = (await f.detail(f.task.id)).log.filter(e => e.kind === 'submitted').length;
+
+    await expect(submit(f.ctx, submitter === 'author' ? f.author.id : f.head.id, f.task.id, {
+      summary: 'Merged main with an overlapping logic/totals.ts.', evidence: 'Local vitest passed.', review: { baseCommit: TURN_HEAD },
+    })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('fresh Review') as unknown });
+
+    const after = await f.detail(f.task.id);
+    expect(after.echelons).toMatchObject({ phase: 'ready', candidateId: f.initialReady.candidateId });
+    expect(after.log.filter(e => e.kind === 'submitted')).toHaveLength(submitted);
+    expect((await loadTask(f.db, f.task.id)).assigneeAgentId).toBe(f.head.id);
+  });
+
   it('handles a 300-file capped comparison via whole trees and fails closed when a tree is incomplete', async () => {
     const LINE = Array.from({ length: 301 }, (_, i) => `logic/turn/${i}.ts`);
     const blob = (path: string, c: string) => ({ path, type: 'blob', mode: '100644', sha: c.repeat(40) });

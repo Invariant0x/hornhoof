@@ -1,8 +1,6 @@
-import { seedCatalogPipelines } from '../tracker/pipelines.js';
 import { idOnly, only } from '../../db/selections.js';
 import { notificationMessage } from '../events/notifications.js';
-import { DEPARTMENT_TEMPLATES, type TemplateKey } from '@hornhoof/protocol';
-import { ensureOpenTurn } from '../tasks/turn-department.js';
+import type { TemplateKey } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNotNull, isNull, max, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -25,9 +23,12 @@ import { orchestratorOf } from '../conversation/turn-records.js';
 import { appendEvent } from '../events/store.js';
 import type { Tx } from '../tasks/state.js';
 import { backOn } from '../tasks/wake.js';
-import { planFor, productRoster, rosterOf, templateRoster, templateTeams } from './roster.js';
+import { planFor, productRoster, templateRoster } from './roster.js';
 import { checkStaff, departmentOf, grantingSkillOn, HireLine, requiredState, servingSubscriptions, spotIn } from '../tools/staff.js';
-import { BuildItem, checkItems, inPlaces, isNew, type TeamChange } from '../tools/structure.js';
+import { BuildItem, checkItems, inPlaces, isChange, isDivision, isMove, isNew, isSplit, type TeamChange } from '../tools/structure.js';
+import { buildDivision, divisionLine, newDepartment, staffDepartment, startBuilding, addProducts, hireLines, type Created, type DivisionNote, type Removed } from '../divisions/build.js';
+import { afterLeaving, dropStagesOf, lockForMoves, moveInto } from '../divisions/move.js';
+import { splitDepartment } from '../divisions/split.js';
 import { linesToHire, tryPlaceOperator, type Present } from '../operations/ensure.js';
 import { approvalPolicyRoutes } from './approval-policy.js';
 import { repoHostRoutes } from './repo-hosts.js';
@@ -38,7 +39,6 @@ import { departmentBranches } from './branches.js';
 import { coversEveryPart } from '../testruns/github-status.js';
 import { deptName, TEMPLATE_TEXT } from './templates.js';
 import { nextRevision } from '../tracker/revision.js';
-import { slotCapOfNew } from '../tasks/slots.js';
 
 const IdParams = z.object({ id: z.uuid() });
 const TeamParams = z.object({ id: z.uuid(), teamId: z.uuid() });
@@ -86,11 +86,6 @@ export function releaseWorkflowPatch(given: string | null | undefined): { repoRe
   return { repoReleaseWorkflow: path };
 }
 
-type Created = { id: string; template: TemplateKey | null; name: string | null; products: string[] };
-type Removed = { id: string; template: TemplateKey | null; name: string | null };
-
-const roleOf = (key: TemplateKey) => DEPARTMENT_TEMPLATES.find(t => t.key === key)!.roleCode;
-
 const listed = (d: { name: string | null; template: TemplateKey | null; products?: string[] }) => {
   const name = d.name ?? (d.template ? TEMPLATE_TEXT[d.template].name : '');
   return d.products?.length ? `${name} (products: ${d.products.join(', ')})` : name;
@@ -106,9 +101,11 @@ async function clickOf(db: Db, me: Person, changed: readonly { id: string; name:
 }
 
 /* What he reads after the click, so he goes on from there. */
-function builtNote(click: string, created: Created[], removed: Removed[], hired: Hired[], waiting: string[]): string {
+/* A division as the note after the click says it: made of departments, joined by them, or taking in another. */
+function builtNote(click: string, created: Created[], removed: Removed[], hired: Hired[], waiting: string[], divisions: DivisionNote[]): string {
   const lines = [`Hornhoof applied ${click}.`];
   if (created.length) lines.push(`Created: ${created.map(listed).join('; ')}.`);
+  if (divisions.length) lines.push(`Divisions: ${divisions.map(divisionLine).join('; ')}.`);
   if (removed.length) lines.push(`Removed: ${removed.map(listed).join('; ')}.`);
   if (hired.length) lines.push(`Hired with their departments, by the templates: ${hired.map(h => `${h.name} (${h.title})`).join(', ')}.`);
   if (waiting.length) lines.push(`No subscription serves these yet, so they wait for one: ${waiting.join(', ')}.`);
@@ -137,7 +134,8 @@ async function structureSubject(db: Db, companyId: string, body: z.infer<typeof 
   if (body.proposalId || body.brief !== undefined) return CARD;
   const changed: string[] = [];
   for (const item of body.items) {
-    if (isNew(item)) return CARD;
+    /* A new department or division, a split and a move change what the company is made of. */
+    if (!isChange(item)) return CARD;
     const [dept] = await db.select(only(departments, 'parentId')).from(departments).where(and(eq(departments.id, item.department), eq(departments.companyId, companyId)));
     if (item.remove && !dept?.parentId) return CARD;
     changed.push(dept?.parentId ?? item.department);
@@ -275,6 +273,7 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
     }
 
     const result = await lockedFor(ctx, on, () => db.transaction(async tx => {
+      await lockForMoves(tx, me.companyId, body.items);
       await stillDecides(tx, me.companyId, me.id, subject, on, standingPrincipal);
       let brief = body.brief;
       let agentId: string | null = null;
@@ -288,55 +287,31 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
         brief ??= taken.brief;
         agentId = taken.agentId;
       }
-      const problem = await checkItems(tx, me.companyId, body.items);
+      const problem = await checkItems(tx, me.companyId, body.items, ctx.templates);
       if (problem) throw new ApiError(400, 'validation', problem, 'structure_invalid');
 
-      const [last] = await tx.select({ n: max(departments.position) }).from(departments).where(eq(departments.companyId, me.companyId));
-      let position = (last?.n ?? -1) + 1;
-      /* created also lists a department that got products, with just the new ones; fresh holds the new top-level ids. */
-      const created: Created[] = [];
+      const b = await startBuilding(ctx, tx, me);
       const removed: Removed[] = [];
-      const fresh: string[] = [];
       const freed: string[] = [];
-      const hired: Hired[] = [];
-      const waiting: string[] = [];
-      /* A new department asked for with its people gets the default staff, pipeline owners and teams of its template. */
-      const hireTemplate = async (inside: Tx, dept: typeof departments.$inferSelect): Promise<Hired[]> => {
-        const within = { db: inside, templates: ctx.templates };
-        const { lines } = await linesToHire(ctx, inside, dept, await rosterOf(within, me.companyId, dept), false);
-        /* Each team of the template becomes a sub-unit with its members. */
-        lines.push(...(await templateTeams(ctx, inside, dept, await servingSubscriptions(within, me.companyId, spotIn(dept)))));
-        return hireLines(inside, dept, lines);
-      };
-      const hireLines = async (inside: Tx, dept: typeof departments.$inferSelect, lines: HireLine[]): Promise<Hired[]> => {
-        const out: Hired[] = [];
-        for (const line of lines) out.push(await hireEmployee(ctx, inside, { companyId: me.companyId, departmentId: dept.id }, line, employeeChangedBy(me)));
-        waiting.push(...lines.filter(line => !line.subscription).map(line => line.name));
-        return out;
-      };
-      const addProducts = async (parent: { id: string; roleCode: string }, names: string[]) => {
-        const made: (typeof departments.$inferSelect)[] = [];
-        for (const name of names) {
-          const [row] = await tx.insert(departments).values({ companyId: me.companyId, name, parentId: parent.id, roleCode: parent.roleCode, position: position++ }).returning();
-          made.push(row!);
-        }
-        return made;
-      };
 
       for (const item of body.items) {
         if (isNew(item)) {
-          const [dept] = await tx
-            .insert(departments)
-            .values({ companyId: me.companyId, templateKey: item.template, name: item.name ?? null, roleCode: roleOf(item.template), about: item.note, position: position++, slotCap: slotCapOfNew(item.template) })
-            .returning();
-          await tx.select(idOnly(companies)).from(companies).where(eq(companies.id, me.companyId)).for('no key update');
-          await ensureOpenTurn(tx, me.companyId, dept!.id);
-          await seedCatalogPipelines(ctx, tx, dept!, { personId: me.id });
-          await addProducts(dept!, item.products ?? []);
-          await applyTeams(tx, me, dept!.id, item.teams);
-          if (item.staff) hired.push(...(await hireTemplate(tx, dept!)));
-          created.push({ id: dept!.id, template: item.template, name: dept!.name, products: item.products ?? [] });
-          fresh.push(dept!.id);
+          const dept = await newDepartment(b, { template: item.template, name: item.name ?? null, note: item.note, divisionId: item.division ?? null, products: item.products });
+          await applyTeams(tx, me, dept.id, item.teams);
+          /* A new department asked for with its people gets the default staff, pipeline owners and teams of its template. */
+          if (item.staff) await staffDepartment(b, dept, null);
+          continue;
+        }
+        if (isDivision(item)) {
+          await buildDivision(b, item);
+          continue;
+        }
+        if (isSplit(item)) {
+          await splitDepartment(b, item);
+          continue;
+        }
+        if (isMove(item)) {
+          await moveInto(b, item);
           continue;
         }
         const [dept] = await tx.select().from(departments).where(eq(departments.id, item.department));
@@ -355,6 +330,8 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
           /* Finished tasks keep their log without the department. A product's tasks are in the department that holds
              the product, so they are found through the department, not among all the tasks there are. */
           await tx.update(tasks).set({ productId: null }).where(and(inPlaces(me.companyId, dept, inside), inArray(tasks.productId, inside)));
+          /* Its stages in a division's pipelines go with it: a task keeps a stage only in a department (#2470). */
+          await dropStagesOf(tx, me.companyId, dept.id);
           await tx.update(tasks).set({ departmentId: null }).where(inArray(tasks.departmentId, inside));
           /* Its goals stay as the company's, with their history; its pipelines go, and the tasks on them leave them. */
           await tx.update(goals).set({ departmentId: null }).where(inArray(goals.departmentId, inside));
@@ -375,15 +352,16 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
         if (item.products?.length) {
           /* A product added to a department comes with the people its template keeps one of for each product. */
           const serving = await servingSubscriptions({ db: tx }, me.companyId, spotIn(dept));
-          const made = await addProducts(dept, item.products);
-          hired.push(...(await hireLines(tx, dept, made.flatMap(product => productRoster(ctx, dept, product, serving)))));
-          created.push({ id: dept.id, template: dept.templateKey, name: dept.name, products: item.products });
+          const made = await addProducts(b, dept, item.products);
+          b.hired.push(...(await hireLines(b, dept, made.flatMap(product => productRoster(ctx, dept, product, serving)))));
+          b.created.push({ id: dept.id, template: dept.templateKey, name: dept.name, products: item.products });
         }
         freed.push(...(await applyTeams(tx, me, dept.id, item.teams)));
       }
       if (brief) await tx.update(companies).set({ brief }).where(eq(companies.id, me.companyId));
-      return { created, removed, fresh, freed, agentId, hired, waiting };
+      return { created: b.created, removed, fresh: b.fresh, freed, agentId, hired: b.hired, waiting: b.waiting, divisions: b.divisions, left: b.left };
     }));
+    await afterLeaving(ctx, me, result.left);
     await wakeFreed(ctx, me, result.freed);
     if (result.hired.length) await tryPlaceOperator(ctx, me.companyId);
 
@@ -394,7 +372,7 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
         companyId: me.companyId,
         agentId,
         kind: 'applied',
-        data: { proposalId: body.proposalId ?? null, created: result.created, removed: result.removed, ...forWhom(on) },
+        data: { proposalId: body.proposalId ?? null, created: result.created, removed: result.removed, ...(result.divisions.length ? { divisions: result.divisions } : {}), ...forWhom(on) },
         personId: personOf(me),
       });
     }
@@ -405,12 +383,12 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
     /* The orchestrator that built it reads the outcome in its tool's answer. */
     if (agentId && !me.via && (await orchestratorState(ctx, me.companyId)).ready) {
       const changed = subject.source === 'proposal' && subject.departments ? await db.select().from(departments).where(inArray(departments.id, subject.departments)) : [];
-      const note = builtNote(await clickOf(db, me, changed), result.created, result.removed, result.hired, result.waiting);
+      const note = builtNote(await clickOf(db, me, changed), result.created, result.removed, result.hired, result.waiting, result.divisions);
       const message = await notificationMessage(ctx, me.companyId, 'structure', note, { actor: { personId: me.id } });
       await enqueueTurn(ctx, { companyId: me.companyId, agentId, prompt: message.text, createdBy: null, message });
     }
     reply.code(201);
-    return { created: result.fresh, removed: result.removed.map(r => r.id), hired: result.hired.map(h => h.id) };
+    return { created: result.fresh, removed: result.removed.map(r => r.id), hired: result.hired.map(h => h.id), divisions: [...new Set(result.divisions.map(d => d.id))] };
   });
 
   /* What a repository's save writes besides its token: the address and branch as checked, and the author and test settings

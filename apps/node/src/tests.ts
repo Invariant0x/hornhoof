@@ -1,6 +1,7 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, chownSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, chownSync, closeSync, constants, fchownSync, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, type Dir, type Dirent, type Stats } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
 import { availableParallelism } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { mutationResultMatches, CheckSlotQueue, KeptFiles, TestExecution, parseTestEnvironment, supportsTestProfile, validateEnvironmentDescription, type HarnessSynced, type Command, type EnvironmentDescription, type EnvironmentProblem, type FileOutcome, type InputDigest, type RepositoryScope, type RuntimeCapability, type TestEnvironmentReceipt, type TestEnvironmentV1, COMMIT_SHA, MAX_RUN_FILES, ownBranch, RUN_FILE_BYTES, TEST_LOG_BYTES, type NodeMessage, type ServerMessage, type TestError } from '@hornhoof/protocol';
@@ -22,6 +23,7 @@ import { currentCheckLease } from './check-queue.js';
 import { deadZombie, liveUsers, REMOVE_MS, removeOne, removeOwned, removeRuns, type RunsOptions } from './disk/runs.js';
 import type { Remover } from './disk/leftovers.js';
 import { deadlineSignal, deadlineTimer } from './test-context.js';
+import { chainIntact, pinFolder, pinRoot, type PinnedFolder } from './pinned.js';
 
 type TestRun = Extract<ServerMessage, { type: 'tests.run' }>;
 export type TestsDone = Extract<NodeMessage, { type: 'tests.done' }>;
@@ -55,6 +57,9 @@ type Options = {
   proc?: string;
   /* How the folder of a part is looked at and another user's removed once the part has ended; tests pass fakes. */
   runs?: RunsOptions;
+  /* The folders every user writes to, where what the part's user left goes at the part's end: /tmp, /var/tmp and /dev/shm.
+     Tests pass their own, as one that runs as a user of the node's own would clear the machine's. */
+  shared?: readonly string[];
   cpus?: number;
   /* The machine's load average over the last minute and the memory a new program can get, in bytes, when a part starts. */
   load?: number;
@@ -189,24 +194,115 @@ function runIn(bin: string, args: string[], o: { cwd: string; env: NodeJS.Proces
 /* Where every user may write, so what a part leaves there outlives its folder. */
 const SHARED = ['/tmp', '/var/tmp', '/dev/shm'];
 
-type PinnedFolder = { path: string; real: string; dev: number; ino: number; root?: true };
 type FoundShared = { path: string; chain: readonly PinnedFolder[] };
+
+/* How far the node walks into folders of others that every user may write to, nested in one another, and how many entries of
+   such folders it reads in one cleanup (#2457). Whoever may write there could nest a thousand such folders, or fill them, and
+   the walk checks every folder above the one it reads: usual nesting is a folder or two, so what lies deeper stays, and the
+   folders past the count wait for the next cleanup, which goes on from where this one stopped to the end, and then from the
+   start. Each entry of a folder the walk reads it looks at, the shared folder's own first: the names are read anyway, and a
+   part would otherwise hide what it leaves behind entries of others. The walk gives the event loop a turn at each folder and
+   every slice of entries, so the node goes on talking to the server while it walks.
+   Security #2457: a folder is read a slice at a time and each entry looked at as it comes, never read whole at once nor its
+   names sorted: whoever may write there could put millions of names in it, links to one file of theirs that take no room, and
+   one read of them all held the node for many seconds after every part. Only the user's own entries are kept, and the
+   folders open to all the pass may enter, as many as the count can reach, by the order of their names. Every entry of a
+   folder entered is looked at, however many: a folder read only in part would keep what lies past the part from every
+   cleanup, and others may fill the shared folder itself, which is read whole anyway, as freely. What counts is each folder
+   the walk tries to enter and each name in it but the user's own, links to a file with other names, and names the node may
+   not look at; names that are not UTF-8 the walk passes over: a part cannot push what it left past the count, to the next
+   part, of another department, run by the same user, with entries of its own, links it made to a file of another user, or
+   names of its own that are not UTF-8, which a look by the name read with U+FFFD in it took to an entry of another user. */
+export const SHARED_WALK = { depth: 8, entries: 10_000, slice: 64 } as const;
+type WalkLimits = { depth: number; entries: number; slice: number };
+export type SharedOptions = RunsOptions & { limits?: Partial<WalkLimits> };
+/* Which folders a pass enters: from where the last cleanup stopped to the end, then from the start up to there; all of them
+   where the last cleanup did not stop. */
+type Bound = { from: readonly string[] } | { until: readonly string[] } | null;
+type Walk = { uid: number; look: (path: string) => Promise<Stats>; limits: WalkLimits; found: Map<string, FoundShared>; looked: number; read: number; bound: Bound; stop: readonly string[] | null; deeper: string | null };
+/* A folder open to all the walk may enter, as it looked when the node read its name. */
+type OpenFolder = { name: string; dev: number; ino: number };
+/* Where the next cleanup of a shared folder for a user is to go on from, once this one removed what it found. */
+type Walked = { key: string; to: readonly string[] | null; notes: string[] };
+
+/* Where the walk of a shared folder for a user stopped at its limit, by the names from that folder down. */
+const walkedTo = new Map<string, readonly string[]>();
+const nextTurn = (): Promise<void> => new Promise(resolve => { setImmediate(resolve); });
 
 /* Removes what the user of checks left in these folders and in the folders of others inside them every user may write to, so
    the next part, of whatever department, finds none of it. It goes with that user's rights alone, once no program of theirs
    runs: one that slipped past the stop could swap a folder for a link while a removal with the node's rights, which are root's,
    went through it (#2428). A link of theirs goes, never what it points to, and what others own stays. The node only looks,
    never following a link, and walks no folder that is no longer the one it looked at. What stays, and why. */
-export async function clearShared(user: JobUser, places: readonly string[], options: RunsOptions = {}): Promise<string[]> {
-  const look = options.look ?? lookNow, found: FoundShared[] = [];
+export async function clearShared(user: JobUser, places: readonly string[], options: SharedOptions = {}): Promise<string[]> {
+  const look = options.look ?? lookNow, limits = { ...SHARED_WALK, ...options.limits }, found = new Map<string, FoundShared>(), walked: Walked[] = [];
   for (const place of places) {
-    const root = pinRoot(place);
-    if (root) await leftBy(user.uid, [root], look, found);
+    const one = await walkShared(user.uid, place, look, limits, found);
+    if (one) walked.push(one);
   }
-  if (!found.length) return [];
+  const notes = walked.flatMap(one => one.notes);
+  if (!found.size) return goOnFrom(walked, notes);
   const why = await stillRunning(user.uid, options.proc ?? '/proc');
-  if (why) return [`What user ${user.uid} left in the shared folders stays: ${why}`];
-  return removeLeft(found, user, options.remove ?? removeOwned, look);
+  /* Nothing goes: the next cleanup walks the same folders again. */
+  if (why) return [`What user ${user.uid} left in the shared folders stays: ${why}`, ...notes];
+  return goOnFrom(walked, [...(await removeLeft([...found.values()], user, options.remove ?? removeOwned, look)), ...notes]);
+}
+
+function goOnFrom(walked: readonly Walked[], said: string[]): string[] {
+  for (const { key, to } of walked) {
+    if (to) walkedTo.set(key, to);
+    else walkedTo.delete(key);
+  }
+  return said;
+}
+
+/* One shared folder walked for a user, from where the last cleanup stopped to the end and then from the start up to there, as
+   far as the count goes; where the next one is to go on from, and what the walk did not look into, and why. */
+async function walkShared(uid: number, place: string, look: (path: string) => Promise<Stats>, limits: WalkLimits, found: Map<string, FoundShared>): Promise<Walked | null> {
+  const root = pinRoot(place);
+  if (!root) return null;
+  const key = `${uid}:${place}`, from = walkedTo.get(key) ?? null;
+  const walk: Walk = { uid, look, limits, found, looked: 0, read: 0, bound: from && { from }, stop: null, deeper: null };
+  await leftBy(walk, [root], []);
+  if (from && !walk.stop) {
+    walk.bound = { until: from };
+    await leftBy(walk, [root], []);
+  }
+  return { key, to: walk.stop, notes: walkNotes(place, walk) };
+}
+
+function walkNotes(place: string, walk: Walk): string[] {
+  const notes: string[] = [];
+  if (walk.deeper) notes.push(`${shown(walk.deeper)}: folders every user may write to, nested deeper than ${walk.limits.depth} in one another, are not looked into`);
+  if (walk.stop) notes.push(`${place}: the node reads ${walk.limits.entries} entries of the folders of others in it every user may write to in one cleanup, so those past them are looked into after the next part`);
+  return notes;
+}
+
+/* A path of names others chose, as the part's output shows it: escaped, so a line break in a name adds no line of its own to
+   the output of a part of another department, nor does a character that breaks a line, steers a terminal or turns the text
+   round where it is shown (Security #2457). */
+const shown = (path: string): string => JSON.stringify(path).replace(/[\u0080-\u009f\u061c\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/* Where a folder, by its names from the shared folder down, lies from where a cleanup stopped: before it, on the way to it,
+   or at it and after it, in it too. Names go in the order of sort(). */
+function order(at: readonly string[], to: readonly string[]): 'before' | 'way' | 'after' {
+  for (let i = 0; i < Math.min(at.length, to.length); i++) if (at[i] !== to[i]) return at[i]! < to[i]! ? 'before' : 'after';
+  return at.length < to.length ? 'way' : 'after';
+}
+
+/* Whether a pass leaves a folder alone: the pass from where the last cleanup stopped those before it, the pass from the start
+   those at it and after it, which the first entered. Both enter the folders on the way to it. */
+function outside(at: readonly string[], bound: Bound): boolean {
+  if (!bound) return false;
+  const from = 'from' in bound, where = order(at, from ? bound.from : bound.until);
+  return where !== 'way' && (where === 'before') === from;
+}
+
+/* Whether the entries of a folder count: not the shared folder's own, and not those of a folder on the way to where the last
+   cleanup stopped, which counted then; so each cleanup enters at least the folder it stopped at. */
+function counts(at: readonly string[], bound: Bound): boolean {
+  if (!at.length || !bound) return at.length > 0;
+  return order(at, 'from' in bound ? bound.from : bound.until) !== 'way';
 }
 
 /* Why what a user owns stays this time, or null once no program of theirs runs. */
@@ -227,11 +323,11 @@ async function removeLeft(found: FoundShared[], user: JobUser, remove: Remover, 
 }
 
 async function removeOneShared(item: FoundShared, user: JobUser, remove: Remover, look: (path: string) => Promise<Stats>): Promise<string | null> {
-  if (!chainIntact(item.chain)) return `${item.path} stays: its folder changed while the node looked at it`;
+  if (!chainIntact(item.chain)) return `${shown(item.path)} stays: its folder changed while the node looked at it`;
   await remove(item.path, { uid: user.uid, gid: user.gid }, REMOVE_MS).catch(() => false);
-  if (!chainIntact(item.chain)) return `${item.path} stays: its folder changed while the node looked at it`;
+  if (!chainIntact(item.chain)) return `${shown(item.path)} stays: its folder changed while the node looked at it`;
   const kept = await look(item.path).then(left => left.uid === user.uid, () => false);
-  return kept ? `${item.path} stays: not all of it could be removed` : null;
+  return kept ? `${shown(item.path)} stays: not all of it could be removed` : null;
 }
 
 /* What a path is, never following a link, read at once as the node always read the shared folders. */
@@ -246,65 +342,137 @@ function namesIn(folder: string): string[] {
   }
 }
 
-function pinRoot(place: string): PinnedFolder | null {
+/* The names in a folder as the system gives them, a few at a time, none where it cannot be read (Security #2457). A name that
+   is not UTF-8 comes as null: read as text it holds U+FFFD, and a look by that text goes to the entry whose name it is in
+   UTF-8, whatever entry of another user that is, however many such names the user makes; the walk passes over it, as it
+   could never remove it. The system's bytes come as latin1, a character for each byte, and go back to bytes as they were. */
+function* namesOf(folder: string, slice: number): Generator<string | null> {
+  let dir: Dir;
   try {
-    const real = realpathSync(place);
-    const pinned = pinFolder(real, real);
-    return pinned && { ...pinned, path: place, root: true };
+    dir = opendirSync(folder, { bufferSize: slice, encoding: 'latin1' });
   } catch {
-    return null;
+    return;
   }
-}
-
-function pinFolder(path: string, expectedReal: string, expected?: Stats): PinnedFolder | null {
-  let fd: number | null = null;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
-    const st = fstatSync(fd);
-    const real = realpathSync(path);
-    return folderMatches(st, real, expectedReal, expected) ? { path, real, dev: st.dev, ino: st.ino } : null;
-  } catch {
-    return null;
+    for (let entry = nextIn(dir); entry; entry = nextIn(dir)) {
+      const bytes = Buffer.from(entry.name, 'latin1');
+      yield isUtf8(bytes) ? bytes.toString('utf8') : null;
+    }
   } finally {
-    if (fd !== null) closeSync(fd);
+    dir.closeSync();
   }
 }
 
-const folderMatches = (st: Stats, real: string, expectedReal: string, expected?: Stats): boolean =>
-  st.isDirectory() && real === expectedReal && (expected === undefined || (st.dev === expected.dev && st.ino === expected.ino));
+function nextIn(dir: Dir): Dirent | null {
+  try {
+    return dir.readSync();
+  } catch {
+    return null;
+  }
+}
 
-const intactOne = (one: PinnedFolder): boolean => {
-  const checked = one.root ? pinRoot(one.path) : pinFolder(one.path, one.real);
-  return checked !== null && checked.real === one.real && checked.dev === one.dev && checked.ino === one.ino;
-};
 
-const chainIntact = (chain: readonly PinnedFolder[]): boolean => chain.every(intactOne);
-
-/* What a user owns in a folder, and in the folders of others in it every user may write to. */
-async function leftBy(uid: number, chain: readonly PinnedFolder[], look: (path: string) => Promise<Stats>, found: FoundShared[]): Promise<void> {
-  const here = chain.at(-1)!, names = namesIn(here.path);
+/* What a user owns in a folder, and in the folders of others in it every user may write to, by the order of their names. Each
+   entry is looked at as it is read; a folder in it is entered, once the folder is read, while the pass enters it and the
+   count allows. The folders above are checked once before the folder is read and once after, not again for each entry
+   (#2457): what is found is checked again before and after its removal, which goes with its owner's rights alone. Every
+   entry is looked at, the shared folder's own too. */
+async function leftBy(walk: Walk, chain: readonly PinnedFolder[], at: readonly string[]): Promise<void> {
+  await nextTurn();
   if (!chainIntact(chain)) return;
-  for (const name of names) {
-    const path = join(here.path, name), seen = await look(path).catch(() => null);
-    if (!chainIntact(chain)) return;
-    if (seen?.uid === uid) found.push({ path, chain });
-    else if (seen && openToAll(seen)) await enterOpenFolder(uid, chain, name, seen, look, found);
+  const open = await readFolder(walk, chain, at);
+  if (!chainIntact(chain)) return;
+  for (const one of open.sort(byName)) {
+    if (turnDue(walk)) await nextTurn();
+    await enterOpenFolder(walk, chain, one, [...at, one.name]);
   }
 }
+
+/* Whether the walk gives the event loop its turn now: once every slice of entries and folders it passes. */
+const turnDue = (walk: Walk): boolean => ++walk.looked % walk.limits.slice === 0;
+
+/* Looks at each entry of the folder at the end of the chain as it is read, and keeps the folders open to all in it that the
+   pass may enter. */
+async function readFolder(walk: Walk, chain: readonly PinnedFolder[], at: readonly string[]): Promise<OpenFolder[]> {
+  const counted = counts(at, walk.bound), open: OpenFolder[] = [];
+  for (const name of namesOf(chain.at(-1)!.path, walk.limits.slice)) {
+    if (turnDue(walk)) await nextTurn();
+    if (name !== null) await lookAtEntry(walk, chain, [...at, name], counted, open);
+  }
+  return open;
+}
+
+/* One entry: kept for removal where the user owns it, counted where it counts and the folder does, and kept to enter where
+   it is a folder open to all the pass may still reach. */
+async function lookAtEntry(walk: Walk, chain: readonly PinnedFolder[], at: readonly string[], counted: boolean, open: OpenFolder[]): Promise<void> {
+  const name = at.at(-1)!, seen = await othersEntry(walk, chain, name);
+  if (seen === 'own') return;
+  if (counted && countsAsOthers(seen)) walk.read += 1;
+  if (mayEnter(walk, seen, at)) keepOpen(open, { name, dev: seen.dev, ino: seen.ino }, walk.limits.entries + 2);
+}
+
+const mayEnter = (walk: Walk, seen: Stats | 'gone' | null, at: readonly string[]): seen is Stats =>
+  seen !== null && seen !== 'gone' && openToAll(seen) && !walk.stop && !outside(at, walk.bound);
+
+/* What an entry is, where others own it, gone where it was gone, or null where the node may not look at it; one the user owns
+   is kept for removal. */
+async function othersEntry(walk: Walk, chain: readonly PinnedFolder[], name: string): Promise<Stats | 'own' | 'gone' | null> {
+  const path = join(chain.at(-1)!.path, name), seen = await walk.look(path).catch(lookFailed);
+  if (seen === 'gone' || seen?.uid !== walk.uid) return seen;
+  if (!walk.found.has(path)) walk.found.set(path, { path, chain });
+  return 'own';
+}
+
+const lookFailed = (error: unknown): 'gone' | null => ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'gone' : null);
+
+/* Whether an entry that is not the user's counts (Security #2457). A link to a file that has other names does not: the user
+   may link a file of another user it may write to, and so make entries of others in numbers at no cost. A name gone before
+   the node looked at it counts, so names others make and remove use up the folders a cleanup enters; one the node may not
+   look at does not, as the user may make such, a mount of its own whose program is gone. */
+function countsAsOthers(seen: Stats | 'gone' | null): boolean {
+  if (seen === 'gone') return true;
+  return seen !== null && (seen.isDirectory() || seen.nlink <= 1);
+}
+
+/* The folders open to all of a folder a pass may enter, by the order of their names: no more than the count can reach and the
+   one it stops at, as each the walk tries to enter counts, so however many others make, the node keeps and sorts no more than
+   twice that. */
+function keepOpen(open: OpenFolder[], one: OpenFolder, keep: number): void {
+  open.push(one);
+  if (open.length < 2 * keep) return;
+  open.sort(byName);
+  open.length = keep;
+}
+
+/* The order of sort(), which order() follows. */
+const byName = (a: OpenFolder, b: OpenFolder): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 const openToAll = (seen: Stats) => seen.isDirectory() && (seen.mode & 0o002) !== 0;
 
-/* Enters a world-writable folder only while it is still a real folder with the same dev/ino and ancestor chain. */
-async function enterOpenFolder(uid: number, chain: readonly PinnedFolder[], name: string, seen: Stats, look: (path: string) => Promise<Stats>, found: FoundShared[]): Promise<void> {
-  const here = chain.at(-1)!, next = pinFolder(join(here.path, name), join(here.real, name), seen);
-  if (next && chainIntact(chain)) await leftBy(uid, [...chain, next], look, found);
+/* Enters a world-writable folder only while it is still a real folder with the same dev/ino, no deeper than the limit, and
+   while the count allows; the first it does not enter for the count is where the next cleanup goes on from. Each it tries to
+   enter counts, entered or not, so the folders kept by name are always enough to reach where the count stops. */
+async function enterOpenFolder(walk: Walk, chain: readonly PinnedFolder[], seen: OpenFolder, at: readonly string[]): Promise<void> {
+  const here = chain.at(-1)!, name = seen.name, path = join(here.path, name);
+  if (outside(at, walk.bound)) return;
+  if (chain.length > walk.limits.depth) {
+    walk.deeper ??= path;
+    return;
+  }
+  if (walk.stop || walk.read >= walk.limits.entries) {
+    walk.stop ??= at;
+    return;
+  }
+  if (counts(at, walk.bound)) walk.read += 1;
+  const next = pinFolder(path, join(here.real, name), seen);
+  if (next) await leftBy(walk, [...chain, next], at);
 }
 
 /* What the user of a part, a build or a sync left where every user writes, once their programs were stopped: only a user of
    the node's own, never the node's or a person's. */
-async function clearSharedOf(user: JobUser, options: Pick<Options, 'proc' | 'runs'>, tell: (line: string) => void): Promise<void> {
+async function clearSharedOf(user: JobUser, options: Pick<Options, 'proc' | 'runs' | 'shared'>, tell: (line: string) => void): Promise<void> {
   if (user.uid < FIRST_UID) return;
-  const stays = await clearShared(user, SHARED, { proc: options.proc, ...options.runs });
+  const stays = await clearShared(user, options.shared ?? SHARED, { proc: options.proc, ...options.runs });
   if (stays.length) tell(`What the run left in the shared folders could not all be removed: ${stays.join('; ')}`);
 }
 
@@ -664,7 +832,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
     const folders = partFolders(root, msg);
     prepareFolder(folders.own, null);
     chmodSync(folders.own, 0o755);
-    for (const folder of folders.user) prepareFolder(folder, user);
+    await handToUser(folders.user, user, proc);
     if (user) ensurePasswd(user, parts);
     const base = partBase(root, dir, currentCheckLease());
     const source = msg.repo;
@@ -678,7 +846,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
     }
     if (source) {
       const checkout: Checkout = { msg, url: source.url, git, stoppedBy, root, repo, out };
-      error = await checkoutForPart(checkout, { dir, user, signal, deadline });
+      error = await checkoutForPart(checkout, { dir, user, signal, deadline, proc });
     }
     if (!error && source) {
       const head = new Output();
@@ -696,8 +864,7 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
         try {
           if (!files) throw new Error('This node has no way to fetch task files.');
           const path = join(inbox, name);
-          writeFileSync(path, await files.get(msg.partId, name, until(deadline)), { mode: 0o600, flag: 'wx' });
-          if (user) chownSync(path, user.uid, user.gid);
+          writeOwned(path, await files.get(msg.partId, name, until(deadline)), user);
         } catch (err) {
           if (signal?.aborted) {
             out.line('Stopped.');
@@ -748,12 +915,13 @@ export async function runTests(msg: TestRun, options: Options): Promise<TestsDon
   return { type: 'tests.done', partId: msg.partId, ok: error === null && exitCode === 0, exitCode, error, commit, log: redact(stripEscapes(out.text()), secrets) };
 }
 
-async function checkoutForPart(checkout: Checkout, options: { dir: string; user: JobUser | null; signal?: AbortSignal; deadline: number }): Promise<TestError | null> {
+async function checkoutForPart(checkout: Checkout, options: { dir: string; user: JobUser | null; signal?: AbortSignal; deadline: number; proc: string }): Promise<TestError | null> {
   const { msg } = checkout;
   if (!msg.repositoryScope || !msg.commitSha || msg.commitSha.length !== 40) return msg.commitSha ? fetchCommit(checkout, msg.commitSha) : cloneBranch(checkout);
   remove(checkout.repo);
   await checkoutCommit(msg.repo!, msg.repositoryScope, msg.commitSha, checkout.repo, { cacheRoot: join(options.dir, 'cache'), deadline: options.deadline, signal: options.signal ?? new AbortController().signal, log: line => checkout.out.line(line) });
-  prepareFolder(checkout.repo, options.user); return null;
+  await handToUser([checkout.repo], options.user, options.proc);
+  return null;
 }
 
 /* The harness of a manual part's commit goes in place before its command, so the command starts with its dependencies there.
@@ -943,12 +1111,44 @@ async function productPhase<T>(state: ProductState, phase: keyof TestEnvironment
   state.options.activity?.();
   return result;
 }
-export async function stopTestUser(user: JobUser, proc = '/proc'): Promise<void> {
+/* Folders handed to the checks' user once no program of theirs runs (#2459): root changes the owner of what is in them, and a
+   program of the user still running could swap an entry for a link meanwhile and so be handed a file of another's. */
+export async function handToUser(folders: readonly string[], user: JobUser | null, proc?: string): Promise<void> {
+  if (user) await stopTestUser(user, proc);
+  for (const folder of folders) prepareFolder(folder, user);
+}
+
+/* A new file of the user's, made by root: its owner changes on the file root made, never on a link put in its place. */
+function writeOwned(path: string, content: Uint8Array, user: JobUser | null): void {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, content);
+    if (user) fchownSync(fd, user.uid, user.gid);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/* A look at /proc sees one moment, and a chain of forks outruns it (Security #2459): each look that still finds a program of
+   the user stops all of theirs at once as well. */
+export async function stopTestUser(user: JobUser, proc = '/proc', stopAll: (user: JobUser) => void = stopAllOf): Promise<void> {
+  stopAll(user);
   killUser(user.uid, proc);
   while (productUserAlive(user.uid, proc)) {
+    stopAll(user);
     killUser(user.uid, proc);
     await new Promise(resolve => setTimeout(resolve, 10));
   }
+}
+const STOP_ALL_MS = 5_000;
+/* kill(-1) made as the user reaches every program of theirs at once, and the kernel cancels a fork the signal meets. Only a root
+   node becomes the user, and only a user of the range it gives its users: never root, nor the uid the node runs as, whose kill(-1)
+   would stop the node itself. The shell gets no environment of the node's: it runs as the user, whose programs may read it, and
+   the node's holds its key. A shell the user's programs stopped before its kill ends at the time limit all the same: SIGKILL
+   ends a stopped program, where the SIGTERM spawnSync sends by default would wait for ever, and the node with it. */
+export function stopAllOf(user: JobUser, own = process.getuid?.(), run: typeof spawnSync = spawnSync): void {
+  if (own !== 0 || user.uid < FIRST_UID) return;
+  run('/bin/sh', ['-c', 'kill -9 -1'], { uid: user.uid, gid: user.gid, env: {}, stdio: 'ignore', timeout: STOP_ALL_MS, killSignal: 'SIGKILL' });
 }
 const statusUser = (status: string): string | undefined => /^Uid:\s+(\d+)/m.exec(status)?.[1];
 const liveUserStatus = (status: string, uid: number): boolean => statusUser(status) === String(uid) && !deadZombie(status);
@@ -984,8 +1184,8 @@ async function productBuilder(state: PreparationState, inputs: InputDigest[], de
   const quiesce = () => stopTestUser(user, state.options.proc);
   try {
     await builderInputs(inputs, state.repo, root, context);
-    /* The builder gets its folder first: what comes linked stays the node's and read-only. */
-    for (const path of [root, join(root, '.home'), join(root, '.tmp')]) prepareFolder(path, user);
+    /* The builder gets its folder first, once no program of its user runs (#2459): what comes linked stays the node's and read-only. */
+    await handToUser([root, join(root, '.home'), join(root, '.tmp')], user, state.options.proc);
     if (dependencies) await restoreCache(dependencies, root, context, { link: setup.link, owner: user });
     ensurePasswd(user, partsFolder(state.options.dir));
     const env = { ...state.base, ...setupEnv(setup, root, state.base.PATH), HOME: join(root, '.home'), TMPDIR: join(root, '.tmp'), CI: 'true' };
@@ -1180,7 +1380,7 @@ async function executeProduct(msg: TestRun, state: ProductState, hidden: string[
     restoreProductKept(msg, execution, state);
     /* The job user gets its checkout with what a suite kept, and before anything else is restored into it: a handover afterwards
        would reach through shared links into the files every part reads. */
-    prepareFolder(state.repo, state.user);
+    await handToUser([state.repo], state.user, state.options.proc);
     const dependencies = await productPhase(state, 'dependenciesMs', () => prepareDependencies(description, context)); state.receipt.dependencies = dependencies.receipt;
     await productPhase(state, 'servicesMs', () => prepareBrowsers(description, state.repo, state.options.prepareRepoBrowser ?? (folder => ensureRepoBrowser(state.options.dir, folder, state.user))));
     const prepared = await productPhase(state, 'environmentMs', () => prepareEnvironment(description, dependencies, context)); state.receipt.environments = prepared.receipts;
@@ -1204,7 +1404,7 @@ async function productState(msg: TestRun, options: Options, out: Output): Promis
 }
 async function productFolders(state: PreparationState): Promise<void> {
   await privateCacheRoot(join(state.options.dir, 'cache')); remove(state.root); prepareFolder(state.root, null); chmodSync(state.root, 0o755);
-  for (const path of ['home', 'tmp', 'reports']) prepareFolder(join(state.root, path), state.user);
+  await handToUser(['home', 'tmp', 'reports'].map(path => join(state.root, path)), state.user, state.options.proc);
   ensurePasswd(state.user, partsFolder(state.options.dir));
 }
 const productSecrets = (msg: Pick<TestRun, 'repo'>, hidden: string[]): string[] => [...hidden, ...(msg.repo?.token ? [msg.repo.token] : [])];
@@ -1300,7 +1500,7 @@ async function syncedHarness(msg: HarnessRequest, state: PreparationState, hidde
   const marker = syncedFile(dir, version, JSON.stringify(description.runtimeCapabilities)), known = await alreadySynced(marker, context.cacheRoot);
   if (known) return { version, keys: known };
   await checkoutCommit(msg.repo, msg.repositoryScope, msg.commitSha, state.repo, context);
-  prepareFolder(state.repo, state.user);
+  await handToUser([state.repo], state.user, state.options.proc);
   const dependencies = await prepareDependencies(description, context);
   await prepareBrowsers(description, state.repo, prepareRepoBrowser);
   const keys = new Set([dependencies.receipt.key]);

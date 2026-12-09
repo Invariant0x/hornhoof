@@ -8,7 +8,8 @@ import { candidates } from './decision-people.js';
 import { decisionOwner } from './decisions.js';
 import { routeOf, type Route } from './route-records.js';
 import { CLOSED, refuse, requestSubject, type Actor, type Request, type Task, type Tx } from './state.js';
-import { departmentHead, planFromPolicy, setsWaitDates } from './wait-policy.js';
+import { planFromPolicy, setsWaitDates } from './wait-policy.js';
+import { headIdOf } from '../routing/recipients.js';
 import { afterSourceKey, endOpenSource, endTaskWaits, lastOfSource, moveWaitOwner, recordLegacyWait, requestSourceKey, reviewSourceKey, syncSourceWaits, type TaskWait } from './wait-state.js';
 
 /* strict: false for what Hornhoof asks or moves by itself and for what someone must be able to say, which go on with no dates
@@ -48,7 +49,7 @@ export async function bindSource(tx: Tx, task: Task, source: Source): Promise<Ta
 async function answeringFor(tx: Tx, task: Task, named: (string | null)[]): Promise<string | null> {
   const ids = named.filter((id): id is string => id !== null);
   const live = ids.length ? await tx.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, ids), isNull(agents.removedAt))) : [];
-  return ids.find(id => live.some(a => a.id === id)) ?? (task.departmentId ? departmentHead(tx, task.departmentId) : null);
+  return ids.find(id => live.some(a => a.id === id)) ?? (await headIdOf({ db: tx }, task.departmentId, { evenOff: true }));
 }
 
 /* Who can finish a task: whoever holds it, its executor, else the head of its department. */
