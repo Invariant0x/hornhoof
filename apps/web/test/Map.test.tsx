@@ -1610,7 +1610,16 @@ describe('a division on the map (#2477)', () => {
     const division = await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
     expect(within(division).getByText('Campaigns')).toBeInTheDocument();
     expect(within(division).getByText('2 departments')).toBeInTheDocument();
-    fireEvent.click(within(division).getByRole('button', { name: /Mira/ }));
+    const mira = within(division).getByRole('button', { name: /Mira/ });
+    /* A pan that starts on the manager's chip moves the map and opens nothing. */
+    fireEvent.pointerDown(mira, { clientX: 400, clientY: 300, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(mira, { clientX: 440, clientY: 300, pointerId: 1 });
+    fireEvent.pointerUp(mira, { clientX: 440, clientY: 300, pointerId: 1 });
+    fireEvent.click(mira, { clientX: 440, clientY: 300 });
+    expect(opened).toEqual([]);
+    fireEvent.pointerDown(mira, { clientX: 440, clientY: 300, pointerId: 2, button: 0 });
+    fireEvent.pointerUp(mira, { clientX: 440, clientY: 300, pointerId: 2 });
+    fireEvent.click(mira, { clientX: 440, clientY: 300 });
     expect(opened).toEqual(['mira']);
     expect(container.querySelector('.wires [data-wire="v1"]')).toBeInTheDocument();
     expect(container.querySelectorAll('.wires [data-flow="d3:d4"] .pl')).toHaveLength(1);

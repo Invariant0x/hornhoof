@@ -297,6 +297,11 @@ function deptClass(d: Department, flashing: boolean): string {
 /* The cards of the departments of the map where they stand, on their own or in their division. */
 const placedCards = (depts: readonly Department[], at: ReadonlyMap<string, Rect>) => depts.flatMap(d => (at.has(d.id) ? [{ d, at: at.get(d.id)! }] : []));
 
+/* What a chip opens on a click, and not at the end of a pan that started on it. */
+const unlessDragged = (dragged: () => boolean, open?: (id: string) => void) => (id: string) => {
+  if (!dragged()) open?.(id);
+};
+
 /* A department the signed-in person runs (#2477). */
 const ownClass = (d: Department, personId: string) => (d.ownerPersonId === personId ? ' mine' : '');
 
@@ -1085,7 +1090,7 @@ export function MapScreen({
         >
           <div className="halo" style={{ left: mx - HALO, top: my - HALO, width: 2 * HALO, height: 2 * HALO }} />
           {/* Under the lines and the cards, as a department's schema frames its roles. */}
-          <MapDivisions divisions={arr.divisions} org={org} onOpenAgent={onOpenAgent} />
+          <MapDivisions divisions={arr.divisions} org={org} onOpenAgent={unlessDragged(dragged, onOpenAgent)} />
           {/* --k: how far the map is zoomed, for what has to stay one size on the screen and take the pointer there. */}
           <svg className="wires" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" style={{ '--k': view.k } as CSSProperties}>
             <PeopleBridgeMasks placed={placed} prefix={wirePrefix} />
