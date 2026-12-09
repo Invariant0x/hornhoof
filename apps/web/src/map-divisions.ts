@@ -66,13 +66,25 @@ function closeLoops(id: string, links: readonly DepartmentLink[], state: Map<str
   state.set(id, 'done');
 }
 
+/* Where the walk for loops starts: each pipeline's first stages, those no hand-off leads to, then its other stages in their
+   order, then the division's other departments. So the hand-off that goes back is the one against the pipeline, whatever
+   order the company keeps its departments in. */
+function walkOrder(ids: readonly string[], pipelines: readonly DivisionPipeline[]): string[] {
+  const known = new Set(ids);
+  const stages = pipelines.flatMap(p => {
+    const led = new Set(p.links.filter(l => l.kind === 'next').map(l => l.to));
+    return [...p.stages.filter(s => !led.has(s.id)), ...p.stages];
+  });
+  return [...new Set([...stages.map(s => s.departmentId).filter(id => known.has(id)), ...ids])];
+}
+
 /* The lines between departments of all the division's pipelines, each pair and kind once. A hand-off back to a department
-   still on the way to it (text, video, then text again) is drawn as a return. */
+   still on the way to it from the pipeline's start (text, video, then text again) is drawn as a return. */
 function flowLines(ids: readonly string[], pipelines: readonly DivisionPipeline[]): DepartmentLink[] {
   const known = new Set(ids);
   const links = pipelines.flatMap(departmentLinks).filter(l => known.has(l.from) && known.has(l.to));
   const state = new Map<string, 'open' | 'done'>(), back = new Set<DepartmentLink>();
-  for (const id of ids) if (!state.has(id)) closeLoops(id, links, state, back);
+  for (const id of walkOrder(ids, pipelines)) if (!state.has(id)) closeLoops(id, links, state, back);
   const drawn = new Map<string, DepartmentLink>();
   for (const l of links) {
     const kind: DivisionLinkKind = back.has(l) ? 'return' : l.kind;

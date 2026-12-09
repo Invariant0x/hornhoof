@@ -78,6 +78,17 @@ describe('a division on the company map (#2477)', () => {
     expect(l.lines.find(x => x.from === 'content')!.pts).toEqual([[right(content!), midY(content!)], [video!.x, midY(video!)]]);
   });
 
+  it("finds the pipeline's return from where it starts, whatever order the company keeps its departments in", () => {
+    for (const departmentIds of [['video', 'content', 'management'], ['management', 'video', 'content'], ['video', 'management', 'content']]) {
+      const l = divisionLayout({ ...MARKETING, departmentIds }, placing());
+      expect(broken(l)).toEqual([]);
+      const [management, content, video] = ['management', 'content', 'video'].map(id => cardOf(l, id));
+      expect(management!.x).toBeLessThan(content!.x);
+      expect(content!.x).toBeLessThan(video!.x);
+      expect(l.lines.map(x => `${x.kind} ${x.from}-${x.to}`)).toEqual(['next management-content', 'next content-video', 'return video-content']);
+    }
+  });
+
   it('puts its manager at the top on the side towards the hub, where the way from the hub comes in', () => {
     const toRight = divisionLayout(MARKETING, placing({ towards: 1 }));
     expect(right(toRight.manager!)).toBeGreaterThan(toRight.frame.x + toRight.frame.w / 2);
