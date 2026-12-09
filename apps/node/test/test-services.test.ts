@@ -184,6 +184,17 @@ async function stopping<T>(start: () => Promise<T>, marker: string): Promise<{ r
   return { running, pid: (JSON.parse(readFileSync(marker, 'utf8')) as { pid: number }).pid };
 }
 
+/* Why a preparation ended: its message and, where several stops failed, each of theirs. */
+const reasonsOf = (error: unknown): string[] =>
+  error instanceof AggregateError ? [error.message, ...(error.errors as unknown[]).flatMap(reasonsOf)] : [error instanceof Error ? error.message : String(error)];
+/* It ended as a stop forced at its deadline or cancellation, and never as the unclean stop of a server that died of a
+   signal it did not yet take, which CI met (#2490): that one rejects too. */
+async function forcedStop(running: Promise<unknown>): Promise<void> {
+  const reasons = await running.then(() => ['it ended without a forced stop'], reasonsOf);
+  expect(reasons.some(reason => /forced stop|cancelled or deadline exceeded/.test(reason)), reasons.join(' | ')).toBe(true);
+  expect(reasons.filter(reason => /did not stop cleanly/.test(reason))).toEqual([]);
+}
+
 beforeEach(() => {
   procVisibility.readable = true;
   procVisibility.ending = '';
@@ -507,7 +518,7 @@ describe('prepared native services', () => {
       if (mode === 'cancellation') controller.abort(); else vi.advanceTimersByTime(2 * HOUR);
       /* The supervisor's own stop grace, whatever it is, runs out on the fake clock. */
       vi.advanceTimersToNextTimer();
-      await expect(prepared.running).rejects.toThrow();
+      await forcedStop(prepared.running);
     } finally { vi.useRealTimers(); }
     expect(() => process.kill(pid, 0)).toThrow();
     expect(existsSync(join(root, 'cache', 'a'.repeat(64), 'READY.json'))).toBe(false);
@@ -535,7 +546,7 @@ describe('prepared native services', () => {
       vi.advanceTimersByTime(2 * HOUR);
       /* The supervisor's own stop grace, whatever it is, runs out on the fake clock. */
       vi.advanceTimersToNextTimer();
-      await expect(prepared.running).rejects.toThrow();
+      await forcedStop(prepared.running);
     } finally { vi.useRealTimers(); }
     expect(() => process.kill(pid, 0)).toThrow();
     expect(existsSync(join(root, 'cache', 'a'.repeat(64), 'READY.json'))).toBe(false);
@@ -698,7 +709,7 @@ describe('managed process services', () => {
       if (mode === 'cancellation') controller.abort(); else vi.advanceTimersByTime(2 * HOUR);
       /* The supervisor's own stop grace, whatever it is, runs out on the fake clock. */
       vi.advanceTimersToNextTimer();
-      await expect(prepared.running).rejects.toThrow();
+      await forcedStop(prepared.running);
     } finally { vi.useRealTimers(); }
     expect(() => process.kill(pid, 0)).toThrow();
     expect(existsSync(join(root, 'cache', 'c'.repeat(64), 'READY.json'))).toBe(false);
