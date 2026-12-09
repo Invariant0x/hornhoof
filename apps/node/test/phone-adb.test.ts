@@ -143,10 +143,26 @@ describe('the phone adb boundary', () => {
       mkdirSync(m.keys, { recursive: true });
       writeFileSync(m.host, '');
       const calls = join(m.keys, '..', 'calls');
-      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s %s\\n' "$ADB_SERVER_SOCKET" "$*" >> '${calls}'\n[ "$1" = kill-server ] && exit 0\necho "${started}" >&2\nprintf 'List of devices attached\\n\\n'\nexit ${exit}\n`, { mode: 0o755 });
+      /* A server that starts on a socket removes its file and makes its own there. */
+      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s %s\\n' "$ADB_SERVER_SOCKET" "$*" >> '${calls}'\n[ "$1" = kill-server ] && exit 0\nrm -f '${m.host}' && : > '${m.host}'\necho "${started}" >&2\nprintf 'List of devices attached\\n\\n'\nexit ${exit}\n`, { mode: 0o755 });
       const run = privateAdb(m.adb, m.keys, { answers: async () => true, pause: async () => {} });
       await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
       expect(readFileSync(calls, 'utf8').split('\n').filter(Boolean)).toEqual([`localfilesystem:${m.host} devices`, `localfilesystem:${m.host} kill-server`]);
+    });
+
+    it.for([{ exit: 0 }, { exit: 1 }])('stops nothing for daemon words a phone writes on stderr while the machine\'s socket stays as it was (exit $exit)', async ({ exit }) => {
+      const m = machine();
+      mkdirSync(m.keys, { recursive: true });
+      writeFileSync(m.host, '');
+      const calls = join(m.keys, '..', 'calls');
+      /* With adb's shell protocol, what the phone's shell writes on stderr comes out on adb's own stderr: a phone, or whatever
+         answers at an address a person registered, can write the words adb says as it starts a server. */
+      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n{ echo 'getprop: x'; echo "${OWN_START}"; } >&2\nprintf R58M123\nexit ${exit}\n`, { mode: 0o755 });
+      const run = privateAdb(m.adb, m.keys, { answers: async () => true, pause: async () => {} });
+      const call = run({ args: ['-s', 'R58M123', 'shell', 'getprop', 'ro.serialno'], signal: new AbortController().signal });
+      if (exit) await expect(call).rejects.toThrow('phone_adb_failed');
+      else expect((await call).toString()).toBe('R58M123');
+      expect(readFileSync(calls, 'utf8')).toBe('-s R58M123 shell getprop ro.serialno\n');
     });
 
     it('stops nothing for what adb says of a phone on the machine\'s server', async () => {

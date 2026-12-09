@@ -116,24 +116,38 @@ function machineServer(host: string, usedMark: string, link: ServerLink) {
 }
 
 /* What an adb client says as it starts a server of its own on its socket: it found none there, or one of another version,
-   which it stopped. */
+   which it stopped. A phone can say these words too: with adb's shell protocol, what the phone's shell writes on stderr comes
+   out on adb's own stderr, so they alone never stop a server. */
 const OWN_SERVER_STARTED = /^\* daemon (not running|started successfully)/m;
+/* The socket file as it is now, or none: a server that starts on a socket removes its file and makes its own there, which no
+   words of a phone do. */
+const socketFile = (path: string): string => {
+  try {
+    const { dev, ino, ctimeNs } = lstatSync(path, { bigint: true });
+    return [dev, ino, ctimeNs].join(':');
+  } catch {
+    return '';
+  }
+};
 /* The first words adb says on stderr are enough to know whether it started a server. */
 const HEARD_MAX = 4_096;
 
 /* Calls on the machine's adb server. A client that finds no server on that socket, the machine's gone in the moment after it
    answered, or one of another version, starts a server of its own there: the node's, which sees no phone and stays, answering
-   in the machine's place. A call that started one stops it at once and says the machine's server did not answer. */
-function machineCalls(executable: string, environment: NodeJS.ProcessEnv): AdbRun {
+   in the machine's place. A call that started one, as adb says and as its socket file made anew shows, stops it at once and
+   says the machine's server did not answer. */
+function machineCalls(executable: string, host: string, environment: NodeJS.ProcessEnv): AdbRun {
   const stop = adbRunner(executable, environment);
   return async call => {
     let said = '';
     const run = adbRunner(executable, environment, text => { if (said.length < HEARD_MAX) said += text; });
+    const before = socketFile(host);
+    const startedOwn = () => OWN_SERVER_STARTED.test(said) && socketFile(host) !== before;
     try {
       const output = await run(call);
-      if (!OWN_SERVER_STARTED.test(said)) return output;
+      if (!startedOwn()) return output;
     } catch (error) {
-      if (!OWN_SERVER_STARTED.test(said)) throw error;
+      if (!startedOwn()) throw error;
     }
     await stop({ args: ['kill-server'], signal: new AbortController().signal }).catch(() => undefined);
     throw new Error(ADB_SERVER_DOWN);
@@ -154,7 +168,7 @@ export function privateAdb(executable: string, keyDir: string, link: ServerLink 
   prepareAdbDirectories(keyDir, env);
   const host = join(keyDir, 'host.sock');
   const machine = machineServer(host, join(keyDir, 'host.used'), link);
-  const own = adbRunner(executable, env), shared = machineCalls(executable, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
+  const own = adbRunner(executable, env), shared = machineCalls(executable, host, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
   return async call => {
     if (!machine.wanted()) return own(call);
     await machine.answers(call.signal);
