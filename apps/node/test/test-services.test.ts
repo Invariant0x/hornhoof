@@ -146,24 +146,32 @@ function executable(name: string, body: string): void {
 
 /* What every fake PostgreSQL program does first: it reads its arguments and answers --version as version 17. */
 const common = `const fs=require('node:fs'); const p=require('node:path'); const a=process.argv.slice(2); if(a.includes('--version')) { console.log(p.basename(process.argv[1])+' (PostgreSQL) 17.4'); process.exit(0); }`;
+/* How a fake server says it is up, as a real one listens: a file in place of its socket, made once it takes its signals and
+   has published its pid (#2490). */
+const SERVER_UP = "const up=()=>{const d=a.find(x=>x.startsWith('unix_socket_directories='))?.slice(24);if(d)fs.writeFileSync(p.join(d,'.s.PGSQL.5432'),'')};";
+/* How the fake psql reaches the server, as a real one connects: it answers once the server is up, waiting in its own process
+   for as long as the server takes, so no clock of the test decides it. It says so in PSQL_ASKED when it has to wait, and
+   gives up with exit code 2 once the server of its folder is gone. */
+const WHEN_UP = "const whenUp=go=>{const s=p.join(process.env.PGHOST||'/nonexistent','.s.PGSQL.5432');if(fs.existsSync(s))return go();if(process.env.PSQL_ASKED)fs.writeFileSync(process.env.PSQL_ASKED,'');const t=setInterval(()=>{if(fs.existsSync(s)){clearInterval(t);go();return}try{process.kill(Number(fs.readFileSync(p.join(process.cwd(),'postmaster.pid'),'utf8')),0)}catch(e){if(e.code==='ESRCH'){console.error('psql: the server is gone');process.exit(2)}}},5)};";
 function fakePostgres(): void {
   executable('initdb', `${common} if(process.env.INIT_MARKER) fs.appendFileSync(process.env.INIT_MARKER,'init\\n'); const dir=a[a.indexOf('-D')+1]; fs.mkdirSync(dir,{recursive:true}); fs.writeFileSync(p.join(dir,'PG_VERSION'),'17'); fs.writeFileSync(p.join(dir,'pg_hba.conf'),''); fs.writeFileSync(p.join(dir,'postgresql.conf'),'');`);
-  executable('postgres', `${common} if(a.includes('--single')) {const swap=p.join(p.dirname(process.argv[1]),'link-hba-to'); if(fs.existsSync(swap)){const hba=p.join(a[a.indexOf('-D')+1],'pg_hba.conf'); fs.rmSync(hba); fs[fs.existsSync(swap+'.hard')?'linkSync':'symlinkSync'](fs.readFileSync(swap,'utf8'),hba);} process.stdin.resume(); process.stdin.on('end',()=>process.exit(0));} else { if(process.env.SERVER_ARGS) fs.appendFileSync(process.env.SERVER_ARGS,JSON.stringify(a)+'\\n'); const dir=a[a.indexOf('-D')+1]; fs.writeFileSync(p.join(dir,'postmaster.pid'),String(process.pid)); process.on('SIGTERM',()=>{fs.unlinkSync(p.join(dir,'postmaster.pid'));process.exit(0)}); setInterval(()=>{},100); }`);
+  executable('postgres', `${common}${SERVER_UP} if(a.includes('--single')) {const swap=p.join(p.dirname(process.argv[1]),'link-hba-to'); if(fs.existsSync(swap)){const hba=p.join(a[a.indexOf('-D')+1],'pg_hba.conf'); fs.rmSync(hba); fs[fs.existsSync(swap+'.hard')?'linkSync':'symlinkSync'](fs.readFileSync(swap,'utf8'),hba);} process.stdin.resume(); process.stdin.on('end',()=>process.exit(0));} else { if(process.env.SERVER_ARGS) fs.appendFileSync(process.env.SERVER_ARGS,JSON.stringify(a)+'\\n'); const dir=a[a.indexOf('-D')+1]; process.on('SIGTERM',()=>{fs.unlinkSync(p.join(dir,'postmaster.pid'));process.exit(0)}); fs.writeFileSync(p.join(dir,'postmaster.pid'),String(process.pid)); up(); setInterval(()=>{},100); }`);
   executable('pg_ctl', `${common} const dir=a[a.indexOf('-D')+1]; const file=p.join(dir,'postmaster.pid'); if(fs.existsSync(file)) process.kill(Number(fs.readFileSync(file,'utf8')),'SIGTERM');`);
-  executable('psql', `${common} let input=''; process.stdin.on('data',x=>input+=x); process.stdin.on('end',()=>{if(process.env.SOCKET_TRACE) fs.writeFileSync(process.env.SOCKET_TRACE,process.env.PGHOST); if(process.env.FAIL_SQL==='1') {console.error('SQL failed '+process.env.PGPASSWORD);process.exit(9)} console.log(input.includes('SELECT 1')?'1':'OK');});`);
+  executable('psql', `${common}${WHEN_UP} let input=''; process.stdin.on('data',x=>input+=x); process.stdin.on('end',()=>whenUp(()=>{if(process.env.SOCKET_TRACE) fs.writeFileSync(process.env.SOCKET_TRACE,process.env.PGHOST); if(process.env.FAIL_SQL==='1') {console.error('SQL failed '+process.env.PGPASSWORD);process.exit(9)} console.log(input.includes('SELECT 1')?'1':'OK');}));`);
 }
 
 const HOUR = 3_600_000;
 const onFakeClock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 /* A server whose stop lasts an hour on the test's fake clock: it takes its first stop request, writes STOP_MARKER with its
    pid and stops only once the test writes STOP_RELEASE, after the clock has run through the hour. Later signals, but SIGKILL,
-   do not hurry it. */
+   do not hurry it. Like every fake server here it takes its signals before it publishes its pid, and is up only after; with
+   START_GATE, only once that file exists, as a server a loaded machine is slow to start. */
 const HOUR_LONG_STOP = "let asked=false;const stopping=done=>{if(asked)return;asked=true;fs.writeFileSync(process.env.STOP_MARKER+'.tmp',JSON.stringify({pid:process.pid}));fs.renameSync(process.env.STOP_MARKER+'.tmp',process.env.STOP_MARKER);setInterval(()=>{if(fs.existsSync(process.env.STOP_RELEASE))done()},5)};";
 /* PostgreSQL with such a stop, and a pg_ctl that does what the real one does: it asks the server for a fast stop and, with
    -W, returns at once. Otherwise it waits -t seconds (60 by default), and for a stop longer than that (STOP_MS) gives up at
    once, as the real one does once they have passed. It records its arguments in PG_CTL_CALLS. */
 function hourLongPostgres(): void {
-  executable('postgres', `${common}${HOUR_LONG_STOP}if(a.includes('--single')){process.stdin.resume();process.stdin.on('end',()=>process.exit(0))}else{const pid=p.join(a[a.indexOf('-D')+1],'postmaster.pid');fs.writeFileSync(pid,String(process.pid));const stop=()=>stopping(()=>{fs.unlinkSync(pid);process.exit(0)});const take=()=>{process.on('SIGINT',stop);process.on('SIGTERM',stop)};const gate=process.env.START_GATE;if(!gate)take();else{const t=setInterval(()=>{if(fs.existsSync(gate)){clearInterval(t);take()}},5)}setInterval(()=>{},100)}`);
+  executable('postgres', `${common}${SERVER_UP}${HOUR_LONG_STOP}if(a.includes('--single')){process.stdin.resume();process.stdin.on('end',()=>process.exit(0))}else{const pid=p.join(a[a.indexOf('-D')+1],'postmaster.pid');const stop=()=>stopping(()=>{fs.unlinkSync(pid);process.exit(0)});process.on('SIGINT',stop);process.on('SIGTERM',stop);fs.writeFileSync(pid,String(process.pid));const gate=process.env.START_GATE;if(!gate)up();else{const t=setInterval(()=>{if(fs.existsSync(gate)){clearInterval(t);up()}},5)}setInterval(()=>{},100)}`);
   executable('pg_ctl', `${common}fs.appendFileSync(process.env.PG_CTL_CALLS,JSON.stringify(a)+'\\n');const pid=p.join(a[a.indexOf('-D')+1],'postmaster.pid');if(!fs.existsSync(pid)){console.error('pg_ctl: PID file does not exist');process.exit(1)}process.kill(Number(fs.readFileSync(pid,'utf8')),'SIGINT');if(a.includes('-W')){console.log('server shutting down');process.exit(0)}const seconds=a.includes('-t')?Number(a[a.indexOf('-t')+1]):60;if(Number(process.env.STOP_MS)>seconds*1000){console.error('pg_ctl: server does not shut down');process.exit(1)}setInterval(()=>{if(!fs.existsSync(pid))process.exit(0)},5);`);
 }
 /* Starts what ends in a stop of an hour and returns once that stop has reached the server, with the server's pid. */
@@ -453,7 +461,7 @@ describe('prepared native services', () => {
   });
   it('removes a private socket even when PostgreSQL requires a forced stop', async () => {
     const version = "if(process.argv.includes('--version')){console.log('postgres (PostgreSQL) 17.4');process.exit(0)}";
-    executable('postgres', `${version}const fs=require('node:fs'),p=require('node:path');const a=process.argv.slice(2);fs.writeFileSync(p.join(a[a.indexOf('-D')+1],'postmaster.pid'),String(process.pid));process.on('SIGTERM',()=>{});setInterval(()=>{},100);`);
+    executable('postgres', `${version}const fs=require('node:fs'),p=require('node:path');const a=process.argv.slice(2);${SERVER_UP}process.on('SIGTERM',()=>{});fs.writeFileSync(p.join(a[a.indexOf('-D')+1],'postmaster.pid'),String(process.pid));up();setInterval(()=>{},100);`);
     executable('pg_ctl', `${version}process.exit(1);`);
     const trace = join(root, 'socket');
     await expect(prepareServiceArtifacts(definitions, root, { ...context, graces: { ...LASTING, stopMs: 1 }, env: { SOCKET_TRACE: trace }, cacheRoot: join(root, 'cache'), envKey: 'a'.repeat(64), inputDigest: 'b'.repeat(64) })).rejects.toThrow(/stop|cleanup|failed/i);
