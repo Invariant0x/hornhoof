@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, jobs, tasks, testFileResults, testParts, testRuns, testSuiteMemory, turns } from '../src/db/schema.js';
 import { only } from '../src/db/selections.js';
-import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
+import { createCoordinationRoute } from '../src/modules/tasks/coordination-route.js';
 import { BUILTIN } from './builtin.js';
 import { acceptDescription, newEnvironmentRequest, noteTestCapabilities, repositoryScope, testCapabilities } from '../src/modules/testruns/describe.js';
 import { keptFor, rememberKept } from '../src/modules/testruns/reuse.js';

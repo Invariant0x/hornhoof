@@ -8,6 +8,7 @@ import { catalogRoute, type StageRoute } from '../templates/load.js';
 import { refuse, type Task, type Tx } from './state.js';
 import { validScopePaths } from './review-schema.js';
 import { throughEchelons } from './turnkey.js';
+import { createCoordinationRoute, NO_SECURITY } from './coordination-route.js';
 import { NO_DEPARTMENT_CHECKER, populateSecurityOwner, uncheckable } from './echelons-assign.js';
 type RouteInput = { resultKind?: 'code' | 'document' | 'coordination'; architectAgentId?: string; reviewerAgentId?: string; securityAgentId?: string; testsAgentId?: string; cleanup?: boolean; paths?: string[] };
 
@@ -33,7 +34,6 @@ function securityState(task: Task, input: RouteInput, current: EchelonStep['stag
   return { step, security: { required, reason: required ? task.riskClass : null, addedBy: required ? task.createdByAgentId : null } };
 }
 
-const NO_SECURITY: Route['state']['security'] = { required: false, reason: null, addedBy: null };
 
 /* A stage the route of the department lacks takes no owner, and Cleanup cannot be asked for where there is none. */
 function requireStages(task: Task, plan: StageRoute, input: RouteInput, cleanup: boolean): void {
@@ -115,13 +115,6 @@ export async function departmentStages(ctx: Pick<Ctx, 'db' | 'templates'>, depar
     ? await ctx.db.select({ catalogKey: pipelines.catalogKey }).from(pipelines).where(and(eq(pipelines.id, pipelineId), eq(pipelines.departmentId, departmentId)))
     : [];
   return catalogRoute(ctx.templates, department?.key ?? null, pipeline?.catalogKey ?? null);
-}
-
-/* A result made of the accepted results under it: no stage and no candidate of its own. */
-export async function createCoordinationRoute(tx: Tx, task: Task): Promise<void> {
-  await tx.insert(taskRoutes).values({ taskId: task.id, companyId: task.companyId, paths: [], state: {
-    kind: 'development_echelons', version: 1, resultKind: 'coordination', stage: null, phase: 'active', candidateId: null, assignment: null, stages: [], abilities: {}, security: NO_SECURITY,
-  } });
 }
 
 /* The checks of a new route nobody in its department can do, skipped: the head accepts the result in their place. A
