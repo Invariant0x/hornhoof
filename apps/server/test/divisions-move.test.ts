@@ -158,7 +158,7 @@ describe('moving a division into another (#2484)', () => {
     const [open] = await db.insert(tasks).values({ companyId: goes!.companyId, number: 1, title: 'Plan the launch', divisionId: goes!.id, assigneeAgentId: leaving.id }).returning();
     await db.transaction(tx => createCoordinationRoute(tx, open!));
     const moved = await db.select().from(departments).where(eq(departments.divisionId, goes!.id));
-    await withWork(db, moved[0]!.name, 2);
+    await withWork(db, moved[0]!.name!, 2);
     /* A tool step of the leaving manager still runs: it ends with its leaving, as its bot does. */
     const [sub] = await db.select().from(subscriptions);
     const [running] = await db.insert(jobs).values({ companyId: goes!.companyId, subscriptionId: sub!.id, agentId: leaving.id, kind: 'tools', prompt: 'step', timeoutMs: 900000, status: 'running', startedAt: new Date() }).returning();
