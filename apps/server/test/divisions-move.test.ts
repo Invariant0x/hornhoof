@@ -122,6 +122,26 @@ describe('moving a department (#2484)', () => {
     ]);
   });
 
+  it('bridges a run of its stages, through a loop of theirs, to the stage after, and never a stage to itself', async () => {
+    const { db, build } = await company();
+    await build({ items: [{ division: { template: 'marketing' } }, { division: { template: 'marketing', name: 'Marketing Europe' } }] });
+    const [first, second] = await db.select().from(divisions).orderBy(divisions.position);
+    const [video] = (await db.select().from(departments).where(eq(departments.divisionId, first!.id))).filter(d => d.name === 'Video production');
+    const [campaign] = await db.select().from(divisionPipelines).where(eq(divisionPipelines.divisionId, first!.id));
+    const stages = await db.select().from(divisionStages).where(eq(divisionStages.pipelineId, campaign!.id));
+    const id = (name: string) => stages.find(st => st.name === name)!.id;
+    /* Video hands on to an Edit of its own department, which may send it back to Video or on back to Text, and goes on to
+       Publication: Text reaches Publication only through the two stages that go. */
+    const [edit] = await db.insert(divisionStages).values({ companyId: campaign!.companyId, pipelineId: campaign!.id, departmentId: video!.id, name: 'Edit', position: 9 }).returning();
+    await db.delete(divisionLinks).where(and(eq(divisionLinks.pipelineId, campaign!.id), eq(divisionLinks.kind, 'next'), eq(divisionLinks.toStageId, id('Publication'))));
+    const next = (from: string, to: string) => ({ companyId: campaign!.companyId, pipelineId: campaign!.id, fromStageId: from, toStageId: to, kind: 'next' as const });
+    await db.insert(divisionLinks).values([next(id('Video'), edit!.id), next(edit!.id, id('Video')), next(edit!.id, id('Text')), next(edit!.id, id('Publication'))]);
+    await build({ items: [{ move: video!.id, into: second!.id }] });
+    const names = new Map([...stages.map(st => [st.id, st.name] as const), [edit!.id, 'Edit']]);
+    const links = await db.select().from(divisionLinks).where(and(eq(divisionLinks.pipelineId, campaign!.id), eq(divisionLinks.kind, 'next')));
+    expect(links.map(l => `${names.get(l.fromStageId)} > ${names.get(l.toStageId)}`).sort()).toEqual(['Brief and goal > Text', 'Text > Publication']);
+  });
+
   it("refuses to move a department while work is open at its stages of its division's pipeline", async () => {
     const { db, build, refused } = await company();
     await build({ items: [{ division: { template: 'marketing' } }, { division: { template: 'marketing', name: 'Marketing Europe' } }] });
