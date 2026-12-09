@@ -1,7 +1,7 @@
 import { eq, like } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { departments, tasks, turns } from '../src/db/schema.js';
-import { answer, ask, loadTask } from '../src/modules/tasks/engine.js';
+import { answer, ask, cancel, loadTask } from '../src/modules/tasks/engine.js';
 import { recordRelease, releaseRound } from '../src/modules/tasks/releases.js';
 import type { Task } from '../src/modules/tasks/state.js';
 import { turnDeadlineRound, type DeadlineView } from '../src/modules/tasks/turn-deadline.js';
@@ -95,6 +95,31 @@ describe('a turn past its deadline (#2437)', () => {
     await turnDeadlineRound(f.ctx);
     expect(await f.given()).toHaveLength(1);
     expect(await f.deadlineOf(next.id)).toMatchObject({ at: f.at(97).toISOString(), passed: false, task: null });
+  });
+
+  it('gives a new task in place of one closed with no release, and none once a release of the turn is recorded', async () => {
+    const f = await turnOf();
+    const open = async () => (await f.given()).filter(t => t.status !== 'done' && t.status !== 'cancelled');
+    f.clock(48);
+    await turnDeadlineRound(f.ctx);
+    const [first] = await open();
+    /* The head lets it go while CI is red: the turn must not stand past its deadline with nobody asked to release it. */
+    await cancel(f.ctx, { agentId: f.head.id }, first!.id, 'CI is red; the release waits for it.');
+    f.clock(48.5);
+    await turnDeadlineRound(f.ctx);
+    const [second, ...more] = await open();
+    expect(more).toEqual([]);
+    expect(second).toMatchObject({ assigneeAgentId: f.head.id, title: `Release Turn ${f.turn.number} by its deadline` });
+    expect(second!.id).not.toBe(first!.id);
+    expect((await f.openTurn()).deadlineTaskId).toBe(second!.id);
+    /* The release recorded on it waits for its tag: closing the task meanwhile asks for no third. */
+    await f.record(second!);
+    await cancel(f.ctx, { agentId: f.head.id }, second!.id, 'Recorded; the tag follows.');
+    f.clock(49);
+    await turnDeadlineRound(f.ctx);
+    expect(await open()).toEqual([]);
+    expect(await f.given()).toHaveLength(2);
+    expect((await f.openTurn()).deadlineTaskId).toBe(second!.id);
   });
 
   it('releases nothing while CI is red on the head of the turn branch, and the turn says why until it is green', async () => {

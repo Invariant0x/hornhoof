@@ -8,6 +8,7 @@ import type { ApprovalPolicyView, TaskLine, TurnDeadline, TurnDeadlineCi, TurnPa
 import { ApprovalPolicy } from '../src/ui/ApprovalPolicy';
 import { TurnsAndReleases } from '../src/ui/TurnsAndReleases';
 import { mockApi, TASKS, TURN } from './api-mock';
+import { fakeStream } from './fake-stream';
 
 /* #2437: the card of a turn says when it is due; once past it, the task that releases what was accepted and why the release
    waits. A long turn shows its newest goals a page at a time. The people who run a department set how long its turn runs.
@@ -21,12 +22,13 @@ const due = (over: Partial<TurnDeadline> = {}): TurnDeadline => ({ at: '2099-12-
 const ci = (over: Partial<TurnDeadlineCi>): TurnDeadlineCi => ({ commit: SHA, state: 'green', line: 'Said.', at: '2099-12-10T07:05:00.000Z', ...over });
 const turnWith = (deadline: TurnDeadline | null): TurnView => ({ ...TURN, messages: [], deadline });
 
-function openTurns(turn: TurnView, pages: Record<string, TurnPage>, tasks: TaskLine[] = [], language: 'en' | 'ru' = 'en') {
+/* pages: each page by its query, or how it reads now where it changes as goals join the turn. */
+function openTurns(turn: TurnView, pages: Record<string, TurnPage | (() => TurnPage)>, tasks: TaskLine[] = [], language: 'en' | 'ru' = 'en') {
   localStorage.setItem('hh-lang', language);
   onTestFinished(() => localStorage.removeItem('hh-lang'));
   const calls = mockApi({
     'GET /api/turns': [200, { turns: [turn] }],
-    ...Object.fromEntries(Object.entries(pages).map(([query, page]) => [`GET /api/turns/${turn.id}/tasks${query}`, [200, page]])),
+    ...Object.fromEntries(Object.entries(pages).map(([query, page]) => [`GET /api/turns/${turn.id}/tasks${query}`, typeof page === 'function' ? () => [200, page()] : [200, page]])),
   });
   const opened: string[] = [];
   render(
@@ -107,6 +109,27 @@ describe('the goals of a long turn, a page at a time (#2437)', () => {
     expect(within(next).getAllByRole('listitem')).toHaveLength(100);
     expect(within(next).getByRole('button', { name: 'Show older goals (100 of 1000 shown)' })).toBeInTheDocument();
     expect(calls.filter(c => c.path.startsWith('/api/turns/u3/tasks')).map(c => c.path)).toContain('/api/turns/u3/tasks?before=951');
+  });
+
+  it('loses no goal between pages as a new one joins the turn: the older pages are read again from where the newest ends now', async () => {
+    const user = userEvent.setup();
+    const stream = fakeStream();
+    let joined = false;
+    openTurns(turnWith(due()), {
+      '': () => (joined ? { tasks: goals(101, 50), next: 52, total: 101 } : { tasks: goals(100, 50), next: 51, total: 100 }),
+      '?before=51': { tasks: goals(50, 50), next: null, total: 100 },
+      '?before=52': { tasks: goals(51, 50), next: 2, total: 101 },
+    });
+    const next = await screen.findByRole('region', { name: heading });
+    await user.click(await within(next).findByRole('button', { name: 'Show older goals (50 of 100 shown)' }));
+    expect(await within(next).findByRole('listitem', { name: '#1 Goal 1' })).toBeInTheDocument();
+    joined = true;
+    stream.send({ type: 'task', id: 'g101' });
+    expect(await within(next).findByRole('listitem', { name: '#101 Goal 101' })).toBeInTheDocument();
+    /* #51 left the newest page for the next one, and the next one shows it. */
+    expect(await within(next).findByRole('listitem', { name: '#51 Goal 51' })).toBeInTheDocument();
+    expect(within(next).getAllByRole('listitem')).toHaveLength(100);
+    expect(within(next).getByRole('button', { name: 'Show older goals (100 of 101 shown)' })).toBeInTheDocument();
   });
 
   it('pages the tasks the screen has where the server pages none, and says no failure of it', async () => {
