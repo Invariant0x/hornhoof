@@ -122,11 +122,11 @@ const budgetWord = ({ limitBytes, hostReserveBytes }: z.infer<typeof DiskBudgetB
   ...(hostReserveBytes === undefined ? {} : { hostReserveBytes }),
 });
 
-/* What the company's own nodes on a machine say of their disks. */
 /* The nodes of these plans that a turn goes on right now, as Subscriptions counts them on the line (#2436). */
 const plansNodesAtWork = async (db: Ctx['db'], served: { subscriptionId: string | null }[], isOnline: IsOnline): Promise<Set<string>> =>
   (await runningOn(db, [...new Set(served.flatMap(n => (n.subscriptionId ? [n.subscriptionId] : [])))].map(id => ({ id, kind: 'personal' as const })), isOnline)).nodes;
 
+/* What the company's own nodes on a machine say of their disks. */
 const disksOf = (hub: NodeHub, nodes: readonly { id: string }[]) => nodes.map(node => hub.loadOf(nodeIdentity(node.id))?.disk);
 
 type Person = Awaited<ReturnType<typeof requirePerson>>;

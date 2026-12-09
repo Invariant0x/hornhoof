@@ -264,10 +264,10 @@ function shownNodes(plans: { id: string }[], allNodes: NodeRow[], connections: M
   return new Map(plans.map(r => [r.id, shownNode(allNodes.filter(n => n.subscriptionId === r.id && connections.get(n.id)!.online))]));
 }
 
-/* The turns of employees queued on each plan whose node finds no sign-in, which wait for it. A plan's own test is no
-   one's work. */
-async function signInWaits(db: Db, plans: { id: string; status: string }[], shownOf: Map<string, NodeRow | undefined>): Promise<(plan: string) => number> {
-  const held = plans.filter(r => (shownOf.get(r.id)?.status ?? r.status) === 'needs_login').map(r => r.id);
+/* The turns of employees queued on each plan whose node on the line finds no sign-in, which wait for it. A plan's own test
+   is no one's work, and the turns of a plan none of whose nodes is on the line wait for its machine, not a sign-in. */
+async function signInWaits(db: Db, plans: { id: string }[], shownOf: Map<string, NodeRow | undefined>): Promise<(plan: string) => number> {
+  const held = plans.filter(r => shownOf.get(r.id)?.status === 'needs_login').map(r => r.id);
   const rows = held.length ? await db.select({ plan: jobs.subscriptionId, n: count() }).from(jobs)
     .where(and(inArray(jobs.subscriptionId, held), eq(jobs.status, 'queued'), isNotNull(jobs.agentId), notStep)).groupBy(jobs.subscriptionId) : [];
   const counts = new Map(rows.map(row => [row.plan, row.n]));

@@ -317,10 +317,13 @@ async function settleHelloFallbacks(ctx: Ctx, loggedIn: boolean): Promise<void> 
   if (loggedIn) await settleFallbacks(ctx);
 }
 
-async function afterTurnWaits(ctx: Ctx, id: NodeIdentity, finishedCount: number, msg: Extract<NodeMessage, { type: 'job.done' }>): Promise<string | null> {
+/* A turn whose program found no sign-in, or a first setup to pass, sets its node waiting for it; what the program found then
+   is the node's latest check of its sign-in, and its plan's card says it of that time (#2436). */
+async function afterTurnWaits(ctx: Ctx, id: NodeIdentity, finishedCount: number, msg: Extract<NodeMessage, { type: 'job.done' }>, now: Date): Promise<string | null> {
   const waits = waitOf(msg);
   if (!finishedCount || !waits || id.kind !== 'node') return null;
   const [node] = await ctx.db.update(nodes).set({ status: waits }).where(eq(nodes.id, id.nodeId)).returning({ plan: nodes.subscriptionId });
+  ctx.hub.noteSignInCheck(id, now.getTime());
   const plan = node?.plan ?? null;
   await settlePlans(ctx.db, [plan]);
   return plan && (await planState(ctx, plan))?.status !== 'ready' ? plan : null;
@@ -547,7 +550,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       await publishEnded(ctx, finished);
       /* The login ran out on this machine, or its program asks for its first setup: the machine waits for that before the
          next turn could go out and fail too. */
-      const unready = await afterTurnWaits(ctx, id, finished.length, msg);
+      const unready = await afterTurnWaits(ctx, id, finished.length, msg, now);
       /* A program that stopped at the plan's usage limit holds the plan's turns, as a plan that says so itself does, and the
          map says until when. */
       let refused: string | null = null;

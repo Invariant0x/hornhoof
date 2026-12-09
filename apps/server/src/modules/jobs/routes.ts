@@ -55,7 +55,8 @@ export function jobRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.post('/api/subscriptions/:id/test', async (req, reply) => {
     const me = await requirePerson(req, db);
     const { id } = IdParams.parse(req.params);
-    const [sub] = await db.select().from(subscriptions).where(and(eq(subscriptions.id, id), isNull(subscriptions.removedAt)));
+    /* A plan of another company is none here: its test would name that company's machines (#2436). */
+    const [sub] = await db.select().from(subscriptions).where(and(eq(subscriptions.id, id), eq(subscriptions.companyId, me.companyId), isNull(subscriptions.removedAt)));
     if (!sub) throw new ApiError(404, 'not_found', 'This subscription does not exist.', 'subscription_unknown');
     if (sub.ownerPersonId !== me.id && me.scopeKind !== 'company') throw notOwner();
     const online = sub.kind === 'api_key' ? [] : (await planNodes(db, [sub.id])).filter(n => hub.isOnline(nodeIdentity(n.id)));
