@@ -13,7 +13,7 @@ import { hostIdOf } from '../src/modules/network/join.js';
 import { checkTestTimes, placesOf, pumpTests } from '../src/modules/testruns/runs.js';
 import { as, connectNode, TEST_COMMIT, until, type FakeNode } from './helpers.js';
 import { company, done, gets, GIB, idle, nextOf, NODE_KEY } from './test-runs-company.js';
-import { BUILTIN } from './builtin.js';
+import { BUILTIN, overPeerLink } from './builtin.js';
 
 type TestsRun = Extract<ServerMessage, { type: 'tests.run' }>;
 
@@ -240,6 +240,29 @@ describe('a test run', () => {
     expect(JSON.parse((await call('test_run', { run: 1 })).text)).toMatchObject({ parts: [{ status: 'passed', machine: 'dev-mac', ranAgain: ['ann-pc restarted and lost it'] }] });
   });
 
+  /* #2295: Hornhoof's update cuts the machine check slot a part runs in, and its node ends the part as stopped, which nobody
+     asked for; a stop a person or the author asked for stays a stop (above). */
+  it('runs a part again that its node stopped though nobody asked, as when Hornhoof restarted for its update, and says so', async () => {
+    const c = await company();
+    const ivan = await c.machine(c.ceo, 'dev-mac');
+    const { call } = await c.turn(c.bruno);
+    await call('run_tests', { branch: 'main', command: 'make test' });
+    const cut = await nextOf(ivan.node, 'tests.run');
+    ivan.node.send(done(cut, { ok: false, exitCode: null, error: 'cancelled', log: 'Stopped.\n' }));
+    /* The part may go out again before its stop is acknowledged: what comes before the acknowledgement is kept. */
+    let again: Extract<ServerMessage, { type: 'tests.run' }> | undefined;
+    for (let said = await ivan.node.next(); said.type !== 'tests.ack'; said = await ivan.node.next()) if (said.type === 'tests.run') again = said;
+    const [part] = await c.db.select().from(testParts);
+    expect(part).toMatchObject({ part: 1, status: expect.stringMatching(/^(queued|running)$/) });
+    expect(part!.id).not.toBe(cut.partId);
+    expect(await c.wokeWith(c.bruno.id)).toBeNull();
+    again ??= await nextOf(ivan.node, 'tests.run');
+    expect(again).toMatchObject({ partId: part!.id, command: 'make test' });
+    ivan.node.send(done(again));
+    await until(async () => (await c.wokeWith(c.bruno.id)) !== null);
+    expect(await c.wokeWith(c.bruno.id)).toMatch(/Test run 1 passed[\s\S]*It ran again after dev-mac stopped it though nobody asked\./);
+  });
+
   it('keeps a part through a 60-second disconnect and accepts its result after return', async () => {
     const c = await company();
     const ivan = await c.machine(c.ceo, 'dev-mac');
@@ -340,15 +363,15 @@ describe('a test run', () => {
   });
 
   it('offers each built-in node as a place', async () => {
-    const c = await company();
+    const c = await company({ TUNNEL_HOST: 'localhost' });
     const own = await c.builtin();
     /* Another machine of the company keeps a copy of its data, and its own built-in node is there too. */
     const MACHINE = 'c0'.repeat(16);
-    const [row] = await c.db.select({ companyId: machines.companyId, personId: machines.personId }).from(machines).limit(1);
-    const owner = row ?? { companyId: c.task.companyId, personId: (await c.db.select().from(people))[0]!.id };
-    const [copy] = await c.db.insert(machines).values({ ...owner, machineKey: 'copy-box-0001', hostname: 'copy-box', role: 'data', networkId: MACHINE }).returning();
+    /* Its owner owns the company, as one who may hold its keys. */
+    const [owner] = await c.db.select({ companyId: people.companyId, personId: people.id }).from(people).where(eq(people.isOwner, true));
+    const [copy] = await c.db.insert(machines).values({ ...owner!, machineKey: 'copy-box-0001', hostname: 'copy-box', role: 'data', networkId: MACHINE }).returning();
     const key = `builtin.${MACHINE}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${MACHINE}`).digest('hex')}`;
-    const other = await connectNode(c.url, key);
+    const other = await connectNode(c.url, key, { headers: overPeerLink(copy!.id) });
     other.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], load: idle(), tests: [] });
     await until(() => c.app.ctx.hub.loadOf(builtinOf(MACHINE)) !== null);
     const places = (await placesOf(c.app.ctx, c.task.companyId)).filter(place => place.builtin);
@@ -379,13 +402,13 @@ describe('a test run', () => {
   /* A machine taken back from the company's runs lends none of its nodes, its built-in node with them; lent again, it
      takes parts as before. */
   it('gives no part to the built-in node of a machine its owner took back, and one again once it is lent', async () => {
-    const c = await company();
+    const c = await company({ TUNNEL_HOST: 'localhost' });
     const ivan = await c.machine(c.ceo, 'dev-mac');
     const MACHINE = 'd0'.repeat(16);
     const [row] = await c.db.select({ companyId: machines.companyId, personId: machines.personId }).from(machines).limit(1);
     const [box] = await c.db.insert(machines).values({ ...row!, machineKey: 'mac-box-0001', hostname: 'mac-box', role: 'worker', networkId: MACHINE, lendsTests: false }).returning();
     const key = `builtin.${MACHINE}.${createHmac('sha256', NODE_KEY).update(`hornhoof builtin node ${MACHINE}`).digest('hex')}`;
-    const builtin = await connectNode(c.url, key);
+    const builtin = await connectNode(c.url, key, { headers: overPeerLink(box!.id) });
     builtin.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], load: idle(), tests: [] });
     await until(() => c.app.ctx.hub.loadOf(builtinOf(MACHINE)) !== null);
     expect((await placesOf(c.app.ctx, c.task.companyId)).find(place => place.builtinMachine === MACHINE)).toMatchObject({ machineId: box!.id, lent: false });

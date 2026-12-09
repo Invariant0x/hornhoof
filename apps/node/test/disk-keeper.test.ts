@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DiskReport } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkTemp, folderBytes } from '../src/disk/clean.js';
+import { checkTemp } from '../src/disk/clean.js';
+import { folderBytes } from '../src/disk/du.js';
 import { DiskKeeper } from '../src/disk/keeper.js';
 
 const MB = 1024 * 1024;
@@ -122,6 +123,16 @@ describe("a part's cleaning that fails", () => {
     expect(report?.parts.recordings).toBeUndefined();
     expect(lines.some(line => line.includes('recordings') && line.includes('no access'))).toBe(true);
   });
+
+  it('still empties the folder of runs when the leftovers of the test helpers could not be cleaned, and says why', async () => {
+    const dir = folder(), lines: string[] = [];
+    fill(join(dir, 'runs', 'part-1', 'x'), 2 * MB);
+    const leftovers = { size: async () => 0, clean: () => Promise.reject(new Error('no look at the processes')) };
+    const keeper = new DiskKeeper({ disk: diskOf(dir), settings: NEEDS_3_MB, cleaners: [checkTemp(dir, () => false, leftovers)], now: () => at, log: line => lines.push(line) });
+    await keeper.pass();
+    expect(await folderBytes(join(dir, 'runs'))).toBeLessThan(MB / 10);
+    expect(lines.some(line => line.includes('checkTemp') && line.includes('no look at the processes'))).toBe(true);
+  });
 });
 
 describe('what a cleaning leaves because it cannot come back', () => {
@@ -154,5 +165,74 @@ describe('what a cleaning leaves because it cannot come back', () => {
   it('is empty where nothing stays', async () => {
     const keeper = new DiskKeeper({ disk: async () => ({ total: 10 * MB, free: 9 * MB }), settings: NEEDS_3_MB, cleaners: [], now: () => at });
     expect((await keeper.pass())?.kept).toEqual([]);
+  });
+});
+
+describe('what a quick look keeps and what it reads again', () => {
+  const part = (calls: string[]) => ({
+    part: 'checkTemp' as const, size: async () => 7, clean: async () => { calls.push('clean'); return 5; }, quick: async () => { calls.push('quick'); return 3; },
+  });
+  const other = (calls: string[]) => ({ part: 'recordings' as const, size: async () => 9, clean: async () => { calls.push('clean-other'); return 1; } });
+
+  it('runs only what a part can clean in a moment, keeps what the last full pass measured, and reads the disk again', async () => {
+    const calls: string[] = [];
+    let free = 2 * MB;
+    const keeper = new DiskKeeper({ disk: async () => ({ total: 10 * MB, free }), settings: NEEDS_3_MB, cleaners: [part(calls), other(calls)], now: () => at });
+    expect((await keeper.pass())?.parts).toEqual({ checkTemp: 7, recordings: 9 });
+    expect(keeper.low).toBe(true);
+    calls.length = 0;
+    free = 6 * MB;
+    const report = await keeper.pass(true);
+    expect(calls).toEqual(['quick']);
+    expect(report?.parts).toEqual({ checkTemp: 7, recordings: 9 });
+    expect(report?.free).toBe(6 * MB);
+    expect(report?.low).toBeNull();
+    expect(report?.cleaned).toContainEqual({ part: 'checkTemp', bytes: 3, at: at.toISOString() });
+  });
+
+  it('is a full pass when none came before it, as it has nothing to keep', async () => {
+    const calls: string[] = [];
+    const keeper = new DiskKeeper({ disk: async () => ({ total: 10 * MB, free: 9 * MB }), settings: NEEDS_3_MB, cleaners: [part(calls), other(calls)], now: () => at });
+    const report = await keeper.pass(true);
+    expect(calls).toEqual(['clean', 'clean-other']);
+    expect(report?.parts).toEqual({ checkTemp: 7, recordings: 9 });
+  });
+});
+
+describe('the room a light check needs', () => {
+  const settings = { share: 0, amount: 8 * MB, light: 3 * MB };
+  const keeperAt = (free: () => number | null) => new DiskKeeper({ disk: async () => (free() === null ? null : { total: 10 * MB, free: free()! }), settings, cleaners: [], now: () => at });
+
+  it('is none before the first pass, and none where the disk cannot be read', async () => {
+    let free: number | null = 2 * MB;
+    const keeper = keeperAt(() => free);
+    expect(keeper.light).toBeNull();
+    await keeper.pass();
+    expect(keeper.light).not.toBeNull();
+    free = null;
+    await keeper.pass();
+    expect(keeper.light).toBeNull();
+  });
+
+  it('is short under its own amount, which is less than what heavy work needs, and is back a tenth above it', async () => {
+    let free = 5 * MB;
+    const keeper = keeperAt(() => free);
+    expect((await keeper.pass())?.low).toEqual({ since: at.toISOString() });
+    expect(keeper.light).toEqual({ free: 5 * MB, threshold: 3 * MB, low: null });
+    free = 2 * MB;
+    await keeper.pass();
+    expect(keeper.light).toEqual({ free: 2 * MB, threshold: 3 * MB, low: { since: at.toISOString() } });
+    free = 3.2 * MB;
+    await keeper.pass();
+    expect(keeper.light?.low).toEqual({ since: at.toISOString() });
+    free = 3.4 * MB;
+    await keeper.pass();
+    expect(keeper.light?.low).toBeNull();
+  });
+
+  it('is never more than what heavy work needs', async () => {
+    const keeper = new DiskKeeper({ disk: async () => ({ total: 10 * MB, free: 5 * MB }), settings: { share: 0, amount: 2 * MB, light: 3 * MB }, cleaners: [], now: () => at });
+    await keeper.pass();
+    expect(keeper.light).toEqual({ free: 5 * MB, threshold: 2 * MB, low: null });
   });
 });

@@ -133,7 +133,7 @@ async function builtOn(client: PGlite, env: NodeJS.ProcessEnv, logger?: Deps['lo
   const db = recordSources(drizzle(client, { schema }) as unknown as Db);
   /* Tests never reach the real registry or a real CA unless they ask. */
   const config = loadConfig({ HORNHOOF_SECRET: TEST_SECRET, UPDATE_CHECK_MS: '0', ACME_DIRECTORY: 'off', ...env });
-  const app = await timed('setupMs', () => buildApp({ db, config, logger, templates: templatesFor(config), agentSql: agentSqlOn(client), readCommit: atTestCommit, markCommit: markedInTest, createRepository: noGitHost, createIssue: noIssues, readModels: noApis, readCi: async () => ({ state: 'none', why: 'Tests reach no repository host.' }), dispatchCi: async () => ({ state: 'refused', why: 'Tests reach no repository host.' }), readCompare: async () => ({ complete: true, baseSha: TEST_COMMIT, headSha: TEST_COMMIT, paths: [], diff: '' }), readTree: async () => ({ complete: false, reason: 'no-repository-in-tests' }), readBranches: async () => ({ heads: {} }), createBranch: noBranches, readTags: async () => ({ tags: {} }), readMerged: async () => null, readGitAncestry: async () => null }));
+  const app = await timed('setupMs', () => buildApp({ db, config, logger, templates: templatesFor(config), agentSql: agentSqlOn(client), readCommit: atTestCommit, markCommit: markedInTest, createRepository: noGitHost, createIssue: noIssues, readModels: noApis, readCi: async () => ({ state: 'none', why: 'Tests reach no repository host.' }), dispatchCi: async () => ({ state: 'refused', why: 'Tests reach no repository host.' }), readCompare: async () => ({ complete: true, baseSha: TEST_COMMIT, headSha: TEST_COMMIT, paths: [], diff: '' }), readTree: async () => ({ complete: false, reason: 'no-repository-in-tests' }), readRepoFile: async () => ({ problem: 'Tests reach no repository host.' }), readBranches: async () => ({ heads: {} }), createBranch: noBranches, readTags: async () => ({ tags: {} }), readMerged: async () => null, readGitAncestry: async () => null }));
   return { app, db, config };
 }
 
@@ -202,10 +202,11 @@ export async function nextOf<T extends ServerMessage['type']>(node: FakeNode, ty
   }
 }
 
-/* A stand-in for a node: connects with a key and collects what the server sends. */
-export function connectNode(url: string, key: string, opts: { autoPong?: boolean } = {}): Promise<FakeNode> {
+/* A stand-in for a node: connects with a key and collects what the server sends. headers: what a keeper would write on
+   its request. */
+export function connectNode(url: string, key: string, opts: { autoPong?: boolean; headers?: Record<string, string> } = {}): Promise<FakeNode> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${key}` }, autoPong: opts.autoPong ?? true });
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${key}`, ...opts.headers }, autoPong: opts.autoPong ?? true });
     const queue: ServerMessage[] = [];
     const waiters: ((m: ServerMessage) => void)[] = [];
     const acks: string[] = [];

@@ -9,11 +9,11 @@ import { box, serveApi } from './api';
 import { focusRing, offences, sizes } from './owner-screens-look';
 import type { Measured } from './owner-screens-sizes';
 
-/* The lower part of a working plan's card on Subscriptions & API (#1444), built from Design's variant B of #1432 with its
-   amendments: Settings and Fallback plans as bands across the card, the fallback plans numbered with a labelled model
-   field whose whole value shows, and one foot of the card's actions with one filled button and Remove apart at its end.
-   Every answer of the server is the test's own. Run in Chromium, Firefox and WebKit by plan-card-lower.config.ts, which
-   compares the sizes each test leaves between the engines. */
+/* The Settings tab of a working plan's card on Subscriptions & API (#2249), by Design's variant A of #2223: the Account
+   block with Run a test, the one filled button, and Remove in its title, the fallback plans numbered in a block of their
+   own with Add in its title and each model's whole value shown, and the Tasks block. Every answer of the server is the
+   test's own. Run in Chromium, Firefox and WebKit by plan-card-lower.config.ts, which compares the sizes each test leaves
+   between the engines. */
 
 type Lang = 'en' | 'ru';
 type Theme = 'light' | 'dark';
@@ -43,8 +43,8 @@ const FALLBACKS: Record<Lang, SubView[]> = {
 const CHOSEN = [{ subscription: 's-claude', model: 'sonnet' }, { subscription: 's-codex', model: 'research' }, { subscription: 's-glm', model: null }];
 /* One more plan of the company, which Add offers. */
 const SPARE = plan('s-agy', 'antigravity', 'Team reserve', []);
-/* The card's plan: Ivan's own Kimi, ready on its machine, so its foot has Run a test, Use for the orchestrator, Paste the key
-   and Remove, as Design's reference. */
+/* The card's plan: Ivan's own Kimi, ready on its machine, so its Account block has Run a test and Remove in its title,
+   Paste the key and Use for the orchestrator in its rows, as Design's reference. */
 const KIMI: SubView = { ...SUB, id: 's-kimi', provider: 'kimi', label: 'Kimi', owner: { id: 'p1', name: 'Ivan' }, agents: [], fallbacks: CHOSEN,
   machines: [{ id: 'm1', hostname: 'example-node-01', status: 'ready', online: true }] };
 
@@ -65,26 +65,28 @@ async function opened(page: Page, look: Look, kimi: SubView = KIMI): Promise<{ c
   await page.getByRole('navigation').getByRole('button', { name: t.shell.tabs.subscriptions, exact: true }).click();
   await page.getByRole('button', { name: t.tables.openCard('Kimi') }).click();
   if (look.dir === 'rtl') await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
-  await page.evaluate(async () => { await document.fonts.ready; });
   const card = page.getByRole('article', { name: 'Kimi, Ivan' });
-  await expect(card.locator('.plan-card-actions')).toBeVisible();
+  await card.getByRole('tab', { name: new RegExp(`^${t.tables.settings}`) }).click();
+  await expect(blockOf(card, t.cards.account)).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; });
   return { card, errors };
 }
 
-/* What breaks the lower part as drawn: a piece out of the card, a name cut or ended in dots, a page wider than its window. */
+const blockOf = (card: Locator, name: string) => card.getByRole('region', { name, exact: true });
+
+/* What breaks the tab as drawn: a piece out of the card, a name cut or ended in dots, a page wider than its window. */
 async function whole(card: Locator): Promise<string[]> {
   return card.evaluate(root => {
     const out: string[] = [];
     const frame = root.getBoundingClientRect();
     const name = (el: Element) => `${el.tagName.toLowerCase()}.${el.className} "${(el.textContent ?? '').trim().slice(0, 40)}"`;
-    const parts = root.querySelectorAll(':is(.plan-settings, .plan-fallbacks, .plan-card-actions) :not(.sr, .sr *)');
-    for (const el of parts) {
+    for (const el of root.querySelectorAll('.cb-blocks :not(.sr, .sr *, option)')) {
       const r = el.getBoundingClientRect();
       if (r.width && (r.left < frame.left - 0.5 || r.right > frame.right + 0.5)) out.push(`${name(el)} stands out of the card`);
     }
-    for (const el of root.querySelectorAll('.fallback-name, .model-value, .model-choice, .plan-settings select, :is(.plan-settings, .plan-fallbacks, .plan-card-actions) button')) {
+    for (const el of root.querySelectorAll('.fallback-name, .model-value, .model-choice, .cb-rows > :is(dt, dd), .cb-block button')) {
       const s = getComputedStyle(el);
-      if (s.textOverflow === 'ellipsis' && el.tagName !== 'SELECT') out.push(`${name(el)} ends its words in dots`);
+      if (s.textOverflow === 'ellipsis') out.push(`${name(el)} ends its words in dots`);
       if (el.scrollWidth > el.clientWidth + 1) out.push(`${name(el)} is cut: ${el.scrollWidth} in ${el.clientWidth}`);
     }
     if (document.documentElement.scrollWidth > innerWidth) out.push(`the page is ${document.documentElement.scrollWidth}px wide in ${innerWidth}`);
@@ -107,35 +109,6 @@ async function valueStarts(card: Locator): Promise<number[]> {
   }));
 }
 
-/* Where Remove stands in the foot: its gap to the button before it on its row, the line between them, and how far it is
-   from the foot's end edge. */
-async function removePlace(card: Locator) {
-  return card.locator('.plan-card-actions .form-foot').evaluate(foot => {
-    const remove = foot.querySelector<HTMLElement>('.plan-remove')!;
-    const before = remove.previousElementSibling as HTMLElement | null;
-    const rtl = getComputedStyle(foot).direction === 'rtl';
-    const r = remove.getBoundingClientRect();
-    const f = foot.getBoundingClientRect();
-    const b = before?.getBoundingClientRect();
-    const line = getComputedStyle(remove, '::before');
-    const probe = document.body.appendChild(document.createElement('span'));
-    probe.style.color = 'var(--line)';
-    const lineInk = getComputedStyle(probe).color;
-    probe.style.color = 'var(--pink-ink)';
-    const pink = getComputedStyle(probe).color;
-    probe.remove();
-    return {
-      last: remove === foot.lastElementChild,
-      sameRow: b ? Math.abs(b.top - r.top) <= 1 : false,
-      gap: b ? Math.round((rtl ? b.left - r.right : r.left - b.right) * 10) / 10 : null,
-      fromEnd: Math.round((rtl ? r.left - f.left : f.right - r.right) * 10) / 10,
-      line: { width: line.width, height: Math.round(parseFloat(line.height)), ink: line.backgroundColor === lineInk },
-      height: Math.round(r.height),
-      danger: getComputedStyle(remove).color === pink && getComputedStyle(remove).boxShadow.includes(pink),
-    };
-  });
-}
-
 /* A picture of a piece in a window as tall as the page's longest scrolling part, so none of the card scrolls away inside
    the page; the window is given back as it was. */
 async function shoot(page: Page, piece: Locator, path: string): Promise<void> {
@@ -146,11 +119,21 @@ async function shoot(page: Page, piece: Locator, path: string): Promise<void> {
   await page.setViewportSize(size);
 }
 
-const filledButtons = (card: Locator) => card.locator('.plan-card-actions .form-foot > button:not(.ghost)');
+const filledButtons = (card: Locator) => card.locator('.cb-block .btn');
+const titleButtons = (card: Locator, name: string) => blockOf(card, name).locator('.cb-acts').first().locator('button');
+
+/* How far the buttons of a block's rows and title stand from the block's end edge, on its end side, each in whole pixels. */
+async function ends(card: Locator, selector: string): Promise<number[]> {
+  return card.locator(selector).evaluateAll(all => all.map(el => {
+    const block = el.closest('.cb-block')!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return Math.round(getComputedStyle(el).direction === 'rtl' ? r.left - block.left : block.right - r.right);
+  }));
+}
 
 const PIECES = {
-  settings: '.plan-settings', fallbacks: '.plan-fallbacks', entry: '.fallback-list > .entry', name: '.fallback-name', model: '.fallback-model.field',
-  moves: '.fallback-moves', add: '.fallback-add > button', foot: '.plan-card-actions', action: '.plan-card-actions .form-foot > button',
+  account: '.cb-blocks > .cb-block', entry: '.fallback-list > .entry', name: '.fallback-name', model: '.fallback-model.field',
+  moves: '.fallback-moves', action: '.cb-block .cb-acts > button', row: '.cb-rows > dd',
 };
 
 async function expectFallbackControlPlacement(entry: Locator, layout: 'inline' | 'stacked') {
@@ -177,48 +160,36 @@ const FULL: Look[] = [
 ];
 
 for (const look of FULL) {
-  test(`the lower part of a plan's card with three fallback plans, in ${lookName(look)}`, async ({ page, browserName }, info) => {
+  test(`the settings of a plan's card with three fallback plans, in ${lookName(look)}`, async ({ page, browserName }, info) => {
     const t = MESSAGES[look.lang];
     const { card, errors } = await opened(page, look);
     const entries = card.locator('.fallback-list > .entry');
     await expect(entries).toHaveCount(3);
     await expect(entries.locator('.fallback-position')).toHaveText(['1', '2', '3']);
-    await expect(entries.locator('.fallback-model label')).toHaveText([t.subs.fallbackModelField, t.subs.fallbackModelField, t.subs.fallbackModelField]);
     const models = FALLBACKS[look.lang].map((p, i) => p.models!.find(m => m.id === CHOSEN[i]!.model)?.name ?? t.subs.fallbackModel);
     await expect(entries.locator('.model-value')).toHaveText(models);
     expect(await whole(card)).toEqual([]);
     for (const start of await valueStarts(card)) expect(Math.abs(start - 12), `the model's words start ${start}px inside its field`).toBeLessThanOrEqual(1);
 
-    /* Each record's moves stand in one row at the end edge, the same edge for all; Add stands at that edge after the list. */
-    const fallbacks = card.locator('.plan-fallbacks');
+    /* Each record's moves stand in one row at the end edge of the block's rows, the edge its title's Add ends on too. */
+    const fallbacks = blockOf(card, t.subs.fallbacks);
     await shoot(page, fallbacks, info.outputPath(`fallback-controls-${fileName(look)}-${browserName}.png`));
     for (const entry of await entries.all()) await expectFallbackControlPlacement(entry, look.width === 375 ? 'stacked' : 'inline');
-    const band = await box(fallbacks);
-    const ends = await card.locator('.fallback-moves').evaluateAll(groups => groups.map(g => {
-      const r = [...g.children].map(b => b.getBoundingClientRect());
-      const rtl = getComputedStyle(g).direction === 'rtl';
-      return { rows: new Set(r.map(b => Math.round(b.top))).size, end: Math.round(rtl ? Math.min(...r.map(b => b.left)) : Math.max(...r.map(b => b.right))) };
-    }));
-    for (const end of ends) expect(end).toEqual({ rows: 1, end: ends[0]!.end });
-    const add = await box(card.locator('.fallback-add > button'));
-    const bandEnd = look.dir === 'rtl' ? band.x : band.x + band.width;
-    expect(Math.abs((look.dir === 'rtl' ? add.x : add.x + add.width) - bandEnd)).toBeLessThanOrEqual(1);
-    expect(Math.abs(ends[0]!.end - bandEnd)).toBeLessThanOrEqual(1);
+    const rows = await card.locator('.fallback-moves').evaluateAll(groups => groups.map(g => new Set([...g.children].map(b => Math.round(b.getBoundingClientRect().top))).size));
+    expect(rows).toEqual([1, 1, 1]);
+    const edge = (await ends(card, '.fallback-moves'))[0]!;
+    expect(await ends(card, '.fallback-moves')).toEqual([edge, edge, edge]);
+    await expect(titleButtons(card, t.subs.fallbacks)).toHaveText([t.subs.fallbackAdd]);
 
-    /* One filled button, Run a test; Remove last at the end edge, apart from the rest. */
+    /* One filled button, Run a test; Remove last in the Account block's title; the row buttons end on its edge. */
     await expect(filledButtons(card)).toHaveText([t.subs.runTest]);
-    await expect(card.locator('.plan-card-actions .form-foot > button')).toHaveText([t.subs.runTest, t.subs.useForOrchestrator, t.subs.pasteKey, t.subs.remove]);
-    const remove = await removePlace(card);
-    expect(remove).toMatchObject({ last: true, danger: true });
-    expect(Math.abs(remove.fromEnd)).toBeLessThanOrEqual(1);
-    if (remove.sameRow) {
-      expect(Math.abs(remove.gap! - 16)).toBeLessThanOrEqual(1);
-      expect(remove.line).toEqual({ width: '1px', height: remove.height, ink: true });
-    }
+    await expect(titleButtons(card, t.cards.account)).toHaveText([t.subs.runTest, t.subs.remove]);
+    const rowEnds = await ends(card, '.cb-rows .cb-end');
+    expect(rowEnds).toHaveLength(2);
+    const titleEnd = (await ends(card, '.cb-head .cb-acts > .danger'))[0]!;
+    for (const end of [...rowEnds, edge]) expect(Math.abs(end - titleEnd), 'on one vertical with the title\'s buttons').toBeLessThanOrEqual(1);
     /* Design's rules for the screen: targets, groups at their end edge, Remove in pink and last. */
-    expect.soft(await offences(card.locator('.plan-card-actions'), { danger: [t.subs.remove], groups: '.form-foot' })).toEqual([]);
-    expect.soft(await offences(card.locator('.plan-fallbacks'), { danger: [], groups: '.fallback-moves' })).toEqual([]);
-    expect.soft(await offences(card.locator('.plan-settings'), { danger: [], groups: '.form-foot' })).toEqual([]);
+    expect.soft(await offences(blockOf(card, t.cards.account), { danger: [t.subs.remove], groups: '.cb-acts', target: look.width === 375 ? 44 : 32 })).toEqual([]);
 
     const measured: Measured[] = [{ browser: browserName, look: lookName(look), screen: 'plan card, three fallback plans', sizes: await sizes(card, PIECES) }];
     writeFileSync(info.outputPath('sizes.json'), JSON.stringify(measured));
@@ -231,7 +202,7 @@ for (const look of FULL) {
    to right, so that end is the right side of the line, after the last word, on a page of either direction. A page that runs
    right to left must not put the full stop or the closing bracket of such a sentence before its first word (#1482). */
 async function hintEnds(card: Locator): Promise<{ text: string; atEnd: boolean }[]> {
-  const ends = await card.evaluate(root => [...root.querySelectorAll('.part-note:not(.fallback-model), .empty > span')].map(el => {
+  const ends = await card.evaluate(root => [...root.querySelectorAll('.cb-note, .cb-empty span')].map(el => {
     const texts: Text[] = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) if ((node as Text).data.trim()) texts.push(node as Text);
@@ -253,12 +224,9 @@ for (const look of [...FULL.filter(look => look.dir === 'rtl'), { lang: 'en', th
   test(`ends each hint of the card with its last character after its last word, in ${lookName(look)}`, async ({ page }) => {
     const t = MESSAGES[look.lang];
     const { card, errors } = await opened(page, look);
-    const signedInHint = t.subs.signedInOnce('Ivan', 1);
-    const onlineHint = look.lang === 'en'
-      ? signedInHint.replace('1 online', '1\u00a0online')
-      : signedInHint.replace(': 1)', ':\u00a01)');
-    const hints = [t.subs.fallbacksHint, t.cards.noAgentsHint, onlineHint].sort((a, b) => a.localeCompare(b));
-    expect(await hintEnds(card)).toEqual(hints.map(text => ({ text, atEnd: true })));
+    expect(await hintEnds(card)).toEqual([{ text: t.subs.fallbacksHint, atEnd: true }]);
+    await card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.employees}`) }).click();
+    expect(await hintEnds(card)).toEqual([{ text: t.cards.noAgentsHint, atEnd: true }]);
     expect(errors).toEqual([]);
   });
 }
@@ -266,16 +234,14 @@ for (const look of [...FULL.filter(look => look.dir === 'rtl'), { lang: 'en', th
 const EMPTY = FULL.filter(look => look.dir === 'ltr');
 
 for (const look of EMPTY) {
-  test(`the lower part of a plan's card with no fallback plan named, in ${lookName(look)}`, async ({ page, browserName }, info) => {
+  test(`the settings of a plan's card with no fallback plan named, in ${lookName(look)}`, async ({ page, browserName }, info) => {
     const t = MESSAGES[look.lang];
     const { card, errors } = await opened(page, look, { ...KIMI, fallbacks: [] });
-    const band = card.locator('.plan-fallbacks');
+    const block = blockOf(card, t.subs.fallbacks);
     /* The rule that any plan with room serves stands in place of the explanation and the list. */
-    await expect(band.locator('.part-note')).toHaveText([t.subs.fallbacksAny]);
-    await expect(band.locator('ol')).toHaveCount(0);
-    const add = await box(band.locator('.fallback-add > button'));
-    const frame = await box(band);
-    expect(Math.abs(add.x + add.width - (frame.x + frame.width))).toBeLessThanOrEqual(1);
+    await expect(block.locator('.cb-note')).toHaveText([t.subs.fallbacksAny]);
+    await expect(block.locator('ol')).toHaveCount(0);
+    await expect(titleButtons(card, t.subs.fallbacks)).toHaveText([t.subs.fallbackAdd]);
     expect(await whole(card)).toEqual([]);
     await expect(filledButtons(card)).toHaveText([t.subs.runTest]);
     const measured: Measured[] = [{ browser: browserName, look: lookName(look), screen: 'plan card, no fallback plan', sizes: await sizes(card, PIECES) }];
@@ -288,47 +254,45 @@ for (const look of EMPTY) {
 for (const width of [1440, 375]) {
   const look: Look = { lang: 'en', theme: 'light', width, dir: 'ltr' };
 
-  test(`fills only the first action when the plan cannot run a test, in ${lookName(look)}`, async ({ page, browserName }, info) => {
+  /* Offline, the plan runs no test, but it still goes to the orchestrator from its account and takes a pasted key above
+     its employees, as it did before its tabs (#2249). */
+  test(`offers no test while the plan is offline, still the orchestrator and Paste the key, and fills no other button, in ${lookName(look)}`, async ({ page }) => {
     const { card, errors } = await opened(page, look, { ...KIMI, online: false });
-    await expect(card.locator('.plan-card-actions .form-foot > button')).toHaveText([en.subs.useForOrchestrator, en.subs.pasteKey, en.subs.remove]);
-    await expect(filledButtons(card)).toHaveText([en.subs.useForOrchestrator]);
-    expect((await removePlace(card)).last).toBe(true);
-    await card.locator('.plan-card-actions').screenshot({ path: info.outputPath(`foot-no-test-${fileName(look)}-${browserName}.png`) });
+    await expect(titleButtons(card, en.cards.account)).toHaveText([en.subs.remove]);
+    await expect(filledButtons(card)).toHaveCount(0);
+    await expect(blockOf(card, en.cards.account).getByRole('button', { name: en.subs.useForOrchestratorLabel('Kimi'), exact: true })).toBeVisible();
+    await card.getByRole('tab', { name: new RegExp(`^${en.cards.tabs.employees}`) }).click();
+    await expect(card.getByRole('button', { name: en.subs.pasteKeyLabel('Kimi'), exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 
-  test(`asks before removing in place of the foot, and gives the focus back to Remove on cancel, in ${lookName(look)}`, async ({ page, browserName }, info) => {
+  test(`asks before removing under the account, and gives the focus back to Remove on cancel, in ${lookName(look)}`, async ({ page, browserName }, info) => {
     const { card, errors } = await opened(page, look);
-    const foot = card.locator('.plan-card-actions');
-    const remove = foot.getByRole('button', { name: en.subs.removeLabel('Kimi'), exact: true });
-    /* Where a piece stands in the card, which keeps its place however far the page scrolled to show the focus. */
-    const inCard = async (piece: Locator) => (await box(piece)).y - (await box(card)).y;
+    const account = blockOf(card, en.cards.account);
+    const remove = account.getByRole('button', { name: en.subs.removeLabel('Kimi'), exact: true });
     await remove.focus();
-    const before = await inCard(foot.locator('.form-foot'));
     await page.keyboard.press('Enter');
-    await expect(foot.getByText(en.subs.removeAsk('Kimi'))).toBeVisible();
-    await expect(foot.locator('.form-foot')).toHaveCount(0);
-    expect(Math.abs(await inCard(foot.locator('.ask')) - before), 'the question stands where the foot stood').toBeLessThanOrEqual(1);
-    const cancel = foot.getByRole('button', { name: en.common.cancel, exact: true });
+    await expect(account.getByText(en.subs.removeAsk('Kimi'))).toBeVisible();
+    const cancel = account.getByRole('button', { name: en.common.cancel, exact: true });
     await expect(cancel).toBeFocused();
-    await foot.screenshot({ path: info.outputPath(`remove-question-${fileName(look)}-${browserName}.png`) });
+    const [rows, asked] = [await box(account.locator('.cb-rows')), await box(account.locator('.ask'))];
+    expect(asked.y, 'the question stands under the rows').toBeGreaterThanOrEqual(rows.y + rows.height - 1);
+    await account.screenshot({ path: info.outputPath(`remove-question-${fileName(look)}-${browserName}.png`) });
     await page.keyboard.press('Enter');
-    await expect(foot.locator('.form-foot')).toHaveCount(1);
+    await expect(account.locator('.ask')).toHaveCount(0);
     await expect(remove).toBeFocused();
     expect(errors).toEqual([]);
   });
 
-  test(`shows the focus on every control of the lower part, in the order of the card, in ${lookName(look)}`, async ({ page, browserName }, info) => {
+  test(`shows the focus on every control of the tab, in the order of the card, in ${lookName(look)}`, async ({ page, browserName }, info) => {
     const { card, errors } = await opened(page, look);
-    const settings = card.locator('.plan-settings select');
-    await settings.focus();
-    await page.keyboard.press('Shift+Tab');
+    await card.getByRole('tabpanel').focus();
     const seen: string[] = [];
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 24; i++) {
       await page.keyboard.press('Tab');
-      const inside = await page.evaluate(() => Boolean(document.activeElement?.closest(':is(.plan-settings, .plan-fallbacks, .plan-card-actions)')));
+      const inside = await page.evaluate(() => Boolean(document.activeElement?.closest('.cb-blocks')));
       if (!inside) break;
-      const named = await page.evaluate(() => document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.textContent ?? '');
+      const named = await page.evaluate(() => document.activeElement!.getAttribute('aria-label') ?? (document.activeElement as HTMLInputElement).labels?.[0]?.textContent ?? document.activeElement!.textContent ?? '');
       /* Past the page's last control Firefox leaves the focus where it was, as it goes to the browser's own bar. */
       if (named === seen.at(-1)) break;
       seen.push(named);
@@ -341,32 +305,13 @@ for (const width of [1440, 375]) {
       }
     }
     expect(seen).toEqual([
-      en.subs.shareLabel('Kimi'),
+      en.subs.runTestLabel('Kimi'), en.subs.removeLabel('Kimi'), en.subs.pasteKeyLabel('Kimi'), en.subs.useForOrchestratorLabel('Kimi'),
+      en.subs.fallbackAddLabel('Kimi, Ivan'),
       en.subs.fallbackModelLabel('Claude, Design team'), en.subs.fallbackDownLabel('Claude, Design team'), en.subs.fallbackRemoveLabel('Claude, Design team'),
       en.subs.fallbackModelLabel('Codex, Product research'), en.subs.fallbackUpLabel('Codex, Product research'), en.subs.fallbackDownLabel('Codex, Product research'), en.subs.fallbackRemoveLabel('Codex, Product research'),
       en.subs.fallbackModelLabel('GLM, Evening reserve'), en.subs.fallbackUpLabel('GLM, Evening reserve'), en.subs.fallbackRemoveLabel('GLM, Evening reserve'),
-      en.subs.fallbackAddLabel('Kimi, Ivan'),
-      en.subs.runTestLabel('Kimi'), en.subs.useForOrchestratorLabel('Kimi'), en.subs.pasteKeyLabel('Kimi'), en.subs.removeLabel('Kimi'),
+      en.subs.shareLabel('Kimi'), en.subs.turnLimit,
     ]);
-    expect(errors).toEqual([]);
-  });
-}
-
-for (const look of [{ lang: 'en', theme: 'light', width: 375, dir: 'ltr' }, { lang: 'ru', theme: 'light', width: 375, dir: 'ltr' }, { lang: 'en', theme: 'dark', width: 375, dir: 'rtl' }] as Look[]) {
-  test(`keeps Remove apart and on the end edge of its row on a phone, in ${lookName(look)}`, async ({ page, browserName }, info) => {
-    const { card, errors } = await opened(page, look);
-    const remove = await removePlace(card);
-    expect(remove.last).toBe(true);
-    expect(Math.abs(remove.fromEnd), 'Remove ends its row at the end edge').toBeLessThanOrEqual(1);
-    if (remove.sameRow) expect(Math.abs(remove.gap! - 16)).toBeLessThanOrEqual(1);
-    expect(remove.danger).toBe(true);
-    /* Every button of the foot is a finger's target. */
-    for (const b of await card.locator('.plan-card-actions .form-foot > button').all()) {
-      const r = await box(b);
-      expect(Math.round(r.height)).toBeGreaterThanOrEqual(44);
-      expect(Math.round(r.width)).toBeGreaterThanOrEqual(44);
-    }
-    await card.locator('.plan-card-actions').screenshot({ path: info.outputPath(`foot-${fileName(look)}-${browserName}.png`) });
     expect(errors).toEqual([]);
   });
 }

@@ -4,8 +4,8 @@
 # computer that run another image end: the server keeps new work off them, says of each when it is free, and goes on
 # saying one is not past its deadline, when it told Operations. The installer of the build that runs replaces each as
 # soon as it is free itself, whatever the others wait for. A server from before this says so only of all of them
-# together. Requests marked immediate or urgent replace them with the app at once. The same goes for an update an updater
-# from before this ran, and for install.sh server by hand.
+# together. Requests marked immediate or urgent wait for them the same way, so no turn is cut (#2426); only install.sh
+# server --urgent, by hand, replaces them with the app at once.
 #
 # On a computer that is not the server's own, install.sh starts one updater for each server's nodes there, in a container
 # of the updater image of the server's build with this computer's Docker, and with the hash that computer goes by
@@ -99,12 +99,14 @@ ask_nodes() {
 replace_nodes() {
   WORK=$(mktemp -d)
   NODES_FREE=1
+  NODES_DRAINED=1
   NODES_ONLY=${1:-}
   if ! install "$(env_value HORNHOOF_VERSION)" "$(env_value HORNHOOF_APP_REF)" "$(env_value HORNHOOF_NODE_REF)" "$(env_value HORNHOOF_UPDATER_REF)"; then
     printf 'Could not replace the nodes: %s\n' "$(tail -n 3 "$WORK/install.log" 2> /dev/null | tr '\n' ' ')"
     NODES_AT=$(($(date +%s) + NODES_RETRY))
   fi
   NODES_FREE=''
+  NODES_DRAINED=''
   NODES_ONLY=''
   ask_nodes DELETE /dev/null "${1:-}" > /dev/null || true
   rm -rf "$WORK"
@@ -219,9 +221,12 @@ catch_up_nodes() {
 
 # --- A server's nodes on another computer ------------------------------------------------------
 
-# How often the updater of a server's nodes looks at them, and how long it waits after a look that failed, in seconds.
+# How often the updater of a server's nodes looks at them, and how long it waits after a look that failed, in seconds. A
+# server it could not reach is most often one that restarts for its own update, after which its nodes are behind: that
+# look comes again soon.
 NODES_EVERY=300
 NODES_BACKOFF=900
+NODES_UNREACHED=60
 SAID=''
 
 # Each thing once until something else is said, so a look every few minutes keeps the log short.
@@ -288,14 +293,14 @@ fill_installer() {
 }
 
 # nodes_look <server> <image> <host>: one look at that server's nodes here. The installers of several nodes wait for them
-# side by side, each replacing only its own. Fails when the server did not answer, the move to the server's updater did not
-# start, or an installer failed.
+# side by side, each replacing only its own. Fails with 2 when the server did not answer, and with 1 when the move to the
+# server's updater did not start or an installer failed.
 nodes_look() {
   local served build updater server_host behind plan pids='' pid failed=''
   served="$WORK/served"
   if ! curl -fsS --max-time 30 -o "$served" "$1/install.sh" 2> /dev/null; then
     tell "Could not reach $1, so its nodes here stay as they are for now."
-    return 1
+    return 2
   fi
   build=$(served BUILD_IMAGE "$served")
   updater=$(served UPDATER_BUILD "$served")
@@ -330,7 +335,8 @@ nodes_look() {
   [ -z "$failed" ]
 }
 
-# nodes_mode <server> <image> <host> [--once]: a look at the nodes every few minutes, and a longer wait after one that failed.
+# nodes_mode <server> <image> <host> [--once]: a look at the nodes every few minutes, a short wait after one that could not
+# reach the server, and a longer one after one that failed otherwise.
 nodes_mode() {
   local code
   if ! plain_server "$1" || ! by_digest "$UPDATER_IMAGE" "$2" || ! plain_host "$3"; then
@@ -341,11 +347,15 @@ nodes_mode() {
   while true; do
     WORK=$(mktemp -d)
     code=0
-    nodes_look "$1" "$2" "$3" || code=1
+    nodes_look "$1" "$2" "$3" || code=$?
     rm -rf "$WORK"
     if [ "${4:-}" = --once ]; then exit "$code"; fi
     disk_care || printf 'Could not look after the Docker disk.\n'
-    if [ "$code" = 0 ]; then sleep "$NODES_EVERY"; else sleep "$NODES_BACKOFF"; fi
+    case "$code" in
+      0) sleep "$NODES_EVERY" ;;
+      2) sleep "$NODES_UNREACHED" ;;
+      *) sleep "$NODES_BACKOFF" ;;
+    esac
   done
 }
 

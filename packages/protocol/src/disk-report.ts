@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MachineDisk } from './disk-admission.js';
 
 /* What of a machine's disk is Hornhoof's, part by part, in the order the screens show them: Docker's images, containers,
    volumes and build cache, in the order Docker itself counts them, then the working copies of tasks, the recordings of
@@ -45,6 +46,9 @@ export const DiskReport = z.object({
     .array(z.object({ agent: z.string().max(64), path: z.string().max(300), task: z.number().int().positive().nullable(), bytes: Bytes }))
     .max(DISK_COPIES_MAX)
     .optional(),
+  /* The machine's shared budget, both measured areas and what each weight of work may start (#2374); an older node leaves
+     it out. */
+  machine: MachineDisk.optional(),
 });
 export type DiskReport = z.infer<typeof DiskReport>;
 

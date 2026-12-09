@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, randomUUID, webcrypto } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,8 +29,12 @@ import {
   APP_AUTHORITY,
   cutOnceAnswered,
   DB_AUTHORITY,
+  MAX_SESSIONS_PER_MACHINE,
+  MAX_UNREAD_BYTES_PER_MACHINE,
   OncePerMinute,
   PEER_PATHS,
+  PEER_WINDOW,
+  PeerLimiter,
   PeerServer,
   refusalOf,
   routeOf,
@@ -218,6 +222,15 @@ function statusOf(stream: ClientHttp2Stream): Promise<number | null> {
   });
 }
 
+/* The headers the server answered with, or null when the stream ended without an answer. */
+function headersOf(stream: ClientHttp2Stream): Promise<http2.IncomingHttpHeaders | null> {
+  return new Promise(resolve => {
+    stream.on('error', ignore);
+    stream.once('response', headers => resolve(headers));
+    stream.once('close', () => resolve(null));
+  });
+}
+
 async function textOf(stream: Readable): Promise<string> {
   let text = '';
   for await (const chunk of stream) text += String(chunk);
@@ -229,6 +242,11 @@ async function textOf(stream: Readable): Promise<string> {
 function closeOf(emitter: NodeJS.EventEmitter): Promise<void> {
   if ((emitter as { closed?: boolean }).closed === true) return Promise.resolve();
   return new Promise(resolve => emitter.once('close', () => resolve()));
+}
+
+/* Whether it happens within so many milliseconds: a check that fails says so, where a wait for it would hang. */
+function within(ms: number, happens: Promise<unknown>): Promise<boolean> {
+  return Promise.race([happens.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), ms))]);
 }
 
 function watched(server: Http2SecureServer): { refused: () => number; secure: () => number; sessions: () => number } {
@@ -318,7 +336,7 @@ describe('cutOnceAnswered', () => {
     expect(s.closed).toEqual([http2.constants.NGHTTP2_NO_ERROR]);
   });
 
-  it('cuts a stream whose answer never leaves after a while, so a peer that reads nothing holds no stream open', async () => {
+  it('resets a stream whose answer never leaves after a while, so a peer that reads nothing holds no stream open', async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     const s = streamOf(() => false);
@@ -326,10 +344,82 @@ describe('cutOnceAnswered', () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(s.closed).toEqual([]);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(s.closed).toEqual([http2.constants.NGHTTP2_NO_ERROR]);
+    /* Not NO_ERROR, whose reset Node holds back until the answer has left, which it never does (#2416). */
+    expect(s.closed).toEqual([http2.constants.NGHTTP2_CANCEL]);
     /* And it is looked at no more. */
     await vi.advanceTimersByTimeAsync(10_000);
     expect(s.closed).toHaveLength(1);
+  });
+});
+
+describe('PeerLimiter', () => {
+  const MACHINE = 'bbbbbbbb-0000-4000-8000-00000000000b';
+  /* A stream as far as the limiter looks at it. gone: the stream is destroyed, as Node does once its reset is out. */
+  class LimitedStream extends EventEmitter {
+    destroyed = false;
+    closed = false;
+    headersSent = false;
+    readableLength = 0;
+    writableLength = 0;
+    readonly answered: number[] = [];
+    push(): boolean {
+      return true;
+    }
+    read(): null {
+      return null;
+    }
+    unpipe(): void {}
+    respond(headers: http2.OutgoingHttpHeaders): void {
+      this.headersSent = true;
+      this.answered.push(Number(headers[':status']));
+    }
+    close(): void {
+      this.closed = true;
+    }
+    gone(): void {
+      this.closed = true;
+      this.destroyed = true;
+      this.emit('close');
+    }
+  }
+  const limiterOf = (limits: ConstructorParameters<typeof PeerLimiter>[0]) => new PeerLimiter(limits, new Map(), () => new Date(), () => {});
+  const sessionOf = () => Object.assign(new EventEmitter(), { destroyed: false }) as unknown as http2.Http2Session;
+  const tracked = (limiter: PeerLimiter, session: http2.Http2Session) => {
+    const stream = new LimitedStream();
+    limiter.trackStream(session, stream as unknown as http2.ServerHttp2Stream, MACHINE);
+    return stream;
+  };
+
+  it('counts a stream it closed until the stream is gone: its place on the session and what it holds unread (#2416)', () => {
+    const limiter = limiterOf({ maxStreamsPerSession: 1, maxUnreadBytesPerMachine: 100 });
+    const session = sessionOf();
+    const stream = tracked(limiter, session);
+    stream.readableLength = 60;
+    /* Closed, and its reset not out yet: a peer may still send on it until it is. */
+    stream.closed = true;
+    expect(limiter.unreadBytes(MACHINE)).toBe(60);
+    expect(limiter.checkNewStream(session, MACHINE)).toBe('streams');
+    stream.gone();
+    expect(limiter.unreadBytes(MACHINE)).toBe(0);
+    expect(limiter.checkNewStream(session, MACHINE)).toBeNull();
+  });
+
+  it('keeps counting the streams of a machine that come after a shed stream, however late the shed one ends (#2416)', () => {
+    const limiter = limiterOf({ maxUnreadBytesPerMachine: 100 });
+    const session = sessionOf();
+    const shed = tracked(limiter, session);
+    const other = tracked(limiter, session);
+    shed.readableLength = 80;
+    other.readableLength = 30;
+    other.push();
+    expect(shed.answered, 'the stream holding the most goes').toEqual([429]);
+    /* The peer resets its other stream, and opens a new one before the shed stream has ended. */
+    other.gone();
+    const next = tracked(limiter, session);
+    shed.gone();
+    next.readableLength = 150;
+    next.push();
+    expect(next.answered, 'the new stream is counted, and goes over the cap').toEqual([429]);
   });
 });
 
@@ -439,6 +529,14 @@ describe('peerHeaders', () => {
     expect(peerHeaders(asked({ [VIA]: WORKER_ID, [MARK]: '1' }), peer)).not.toHaveProperty(MARK);
   });
 
+  it("passes on the mark of the peer's own built-in node, which only the peer's keeper writes (#2313)", () => {
+    const NODE = 'x-hornhoof-node';
+    expect(peerHeaders(asked({ [NODE]: '1' }), peer)).toMatchObject({ [VIA]: WORKER_ID, [NODE]: '1' });
+    /* What came through the peer's front door from anyone else has none. */
+    expect(peerHeaders(asked({}), peer)).not.toHaveProperty(NODE);
+    expect(peerHeaders(asked({ [NODE]: 'yes' }), peer)).not.toHaveProperty(NODE);
+  });
+
   it('passes an invocation only when it is a uuid', () => {
     expect(peerHeaders(asked({ 'x-hornhoof-invocation': INVOCATION }), peer)['x-hornhoof-invocation']).toBe(INVOCATION);
     expect(peerHeaders(asked({ 'x-hornhoof-invocation': 'not-a-uuid' }), peer)).not.toHaveProperty('x-hornhoof-invocation');
@@ -446,6 +544,37 @@ describe('peerHeaders', () => {
 });
 
 describe('PeerServer', () => {
+  it('closes a stream it answered short, by 404, a refusal or hello, without reading what the peer still sends on it', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const session = clientOf(stand, door.port, stand.worker);
+    const asked: [string, http2.OutgoingHttpHeaders, number][] = [
+      ['a path nobody serves', { ':method': 'GET', ':path': '/' }, 404],
+      ["the database, which a worker may not reach", { ':method': 'CONNECT', ':authority': DB_AUTHORITY }, 403],
+      ['hello', HELLO, 200],
+    ];
+    for (const [what, headers, answered] of asked) {
+      const stream = session.request(headers, { endStream: false });
+      stream.on('error', ignore);
+      stream.write(Buffer.alloc(32 * 1024, 0x61));
+      expect(await statusOf(stream), what).toBe(answered);
+      /* The answer is read whole, as a peer reads it; only what the peer itself sends stays unread. */
+      stream.resume();
+      await closeOf(stream);
+      expect(stream.rstCode, what).toBe(http2.constants.NGHTTP2_NO_ERROR);
+    }
+    /* A switch's short answer, to a data machine that sends on after asking. */
+    const switching = await standUp({ switches: { handle: async () => ({ status: 200, body: { ok: true } }) } });
+    const at = await switching.open('peer');
+    const state = clientOf(switching, at.port, switching.data).request({ ':method': 'GET', ':path': `/peer/switch/state?switch=${INVOCATION}` }, { endStream: false });
+    state.on('error', ignore);
+    state.write(Buffer.alloc(32 * 1024, 0x61));
+    expect(await statusOf(state)).toBe(200);
+    state.resume();
+    await closeOf(state);
+    expect(state.rstCode).toBe(http2.constants.NGHTTP2_NO_ERROR);
+  });
+
   it('refuses at the handshake every client without a valid certificate', async () => {
     const stand = await standUp();
     const other = await makeAuthority(OTHER_COMPANY);
@@ -667,17 +796,25 @@ describe('PeerServer', () => {
     expect(await statusOf(misnamed)).toBe(400);
   });
 
-  /* A stand whose keeper takes uploads from the worker's machine, into a control folder of the test's. */
-  async function standWithUploads(max = 1024 * 1024) {
-    const controlDir = mkdtempSync(join(tmpdir(), 'hh-control-'));
+  /* A stand whose keeper takes uploads from the worker's machine, into a control folder of the test's, as a build of the
+     app it names. */
+  async function standWithUploads(max = 1024 * 1024, build = 'build-one', controlDir = mkdtempSync(join(tmpdir(), 'hh-control-'))) {
     const lines: string[] = [];
     const networkId = `99bb2233aabbccdd${'2'.repeat(48)}`;
     const allowed = [{ machine: WORKER_ID, networkId, max, unpackMax: 4 * max }];
-    const taker = new UploadTaker({ controlDir, allowed: () => allowed, log: line => lines.push(line), now: () => new Date('2026-11-11T12:00:05Z') });
+    const taker = new UploadTaker({ controlDir, build, allowed: () => allowed, log: line => lines.push(line), now: () => new Date('2026-11-11T12:00:05Z') });
     const stand = await standUp({ uploads: taker.peer() });
     const door = await stand.open('peer');
+    const clients = new Map<Machine, ClientHttp2Session>();
+    const sessionFor = (machine: Machine) => {
+      const held = clients.get(machine);
+      if (held && !held.destroyed && !held.closed) return held;
+      const opened = clientOf(stand, door.port, machine);
+      clients.set(machine, opened);
+      return opened;
+    };
     const put = (id: string, length: number | null, machine = stand.worker) =>
-      clientOf(stand, door.port, machine).request({ ':method': 'PUT', ':path': `${PEER_PATHS.upload}${id}`, ...(length === null ? {} : { 'content-length': length }) });
+      sessionFor(machine).request({ ':method': 'PUT', ':path': `${PEER_PATHS.upload}${id}`, ...(length === null ? {} : { 'content-length': length }) });
     const files = () => (existsSync(join(controlDir, UPLOADS_DIR)) ? readdirSync(join(controlDir, UPLOADS_DIR)).sort() : []);
     return { stand, taker, controlDir, networkId, allowed, put, files, lines };
   }
@@ -690,7 +827,9 @@ describe('PeerServer', () => {
     sent.end(bytes);
     expect(await statusOf(sent)).toBe(201);
     const name = `${u.networkId}-${id}.tar.gz`;
-    expect(u.files()).toEqual([name]);
+    /* Beside it, the build that took it. */
+    expect(u.files()).toEqual([`${u.networkId}-${id}.taken`, name]);
+    expect(readFileSync(join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${id}.taken`), 'utf8')).toBe('build-one');
     const file = join(u.controlDir, UPLOADS_DIR, name);
     expect(readFileSync(file).equals(bytes)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -753,7 +892,7 @@ describe('PeerServer', () => {
     /* A part an earlier keeper left is no upload, and goes when the keeper starts; an upload whose load is asked stays. */
     writeFileSync(join(u.controlDir, UPLOADS_DIR, 'left-over.tar.gz.part'), 'half');
     u.taker.start();
-    expect(u.files()).toEqual([`${u.networkId}-${id}.tar.gz`]);
+    expect(u.files()).toEqual([`${u.networkId}-${id}.taken`, `${u.networkId}-${id}.tar.gz`]);
     /* One a keeper took and asked no load of is none either. */
     rmSync(join(u.controlDir, LOAD_FILE));
     u.taker.start();
@@ -779,16 +918,8 @@ describe('PeerServer', () => {
       three.end(randomBytes(1024));
       expect(await statusOf(three)).toBe(409);
     }
-    /* The load failed: the same upload is taken again. */
-    const place = join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${first}`);
-    rmSync(join(u.controlDir, LOAD_FILE));
-    rmSync(`${place}.tar.gz`);
-    writeFileSync(`${place}.failed`, 'The upload could not be loaded.\n');
-    const four = u.put(first, 1024);
-    four.end(randomBytes(1024));
-    expect(await statusOf(four)).toBe(201);
-    expect(u.files()).toEqual([`${u.networkId}-${first}.tar.gz`]);
     /* The load went through: offered again, it is answered as taken, and nothing is taken or loaded twice. */
+    const place = join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${first}`);
     rmSync(join(u.controlDir, LOAD_FILE));
     rmSync(`${place}.tar.gz`);
     writeFileSync(`${place}.done`, '');
@@ -796,13 +927,89 @@ describe('PeerServer', () => {
     five.on('error', ignore);
     five.end(randomBytes(1024));
     expect(await statusOf(five)).toBe(201);
-    expect([u.files(), existsSync(join(u.controlDir, LOAD_FILE))]).toEqual([[`${u.networkId}-${first}.done`], false]);
+    expect([u.files().filter(name => !name.endsWith('.taken')), existsSync(join(u.controlDir, LOAD_FILE))]).toEqual([[`${u.networkId}-${first}.done`], false]);
     /* What was said of a machine that owes nothing any more goes when the next one comes. */
     u.allowed[0] = { ...u.allowed[0]!, machine: DATA_ID, networkId: 'ab'.repeat(32) };
     const six = u.put(randomUUID(), 1024, u.stand.data);
     six.end(randomBytes(1024));
     expect(await statusOf(six)).toBe(201);
     expect(u.files().filter(name => name.endsWith('.done'))).toEqual([]);
+  });
+
+  /* The updater's line for a load that failed, as the leader names it to the machine and to its card: each line
+     apps/updater/lib/handoff.sh gives once it took the upload. */
+  const LOAD_FAILS: Record<string, string> = {
+    'The folder to unpack the upload in could not be made.': 'server',
+    'The upload unpacks to more than it may.': 'content',
+    'The upload cannot be read.': 'content',
+    'The upload holds a file that is no table of the company.': 'content',
+    'The upload holds a table twice.': 'content',
+    'The upload holds what is no file.': 'content',
+    'The upload holds a table this server has none of.': 'schema',
+    'A file of the upload names a column its table has none of.': 'schema',
+    'A table of the upload could not be loaded.': 'rows',
+    'The database for the upload could not be made.': 'server',
+    "This server's schema could not be loaded into the database for the upload.": 'server',
+    'The database for the upload could not be asked.': 'server',
+    'The database of the upload could not be given its name.': 'server',
+    'The request names no database of an upload.': 'server',
+  };
+
+  /* What a machine is answered when it offers an upload: the status, and the body as JSON when there is one. */
+  async function answerOf(stream: ClientHttp2Stream): Promise<[number | null, unknown]> {
+    const status = await statusOf(stream);
+    const text = await textOf(stream).catch(() => '');
+    return [status, text ? JSON.parse(text) : null];
+  }
+
+  it('refuses an upload again, saying why, once its load failed on this build, and takes it once more on another build', async () => {
+    const u = await standWithUploads();
+    const id = randomUUID();
+    const taken = u.put(id, 1024);
+    taken.end(randomBytes(1024));
+    expect(await statusOf(taken)).toBe(201);
+    /* The updater could not load it: its table names a column the leader's schema has none of. */
+    const place = join(u.controlDir, UPLOADS_DIR, `${u.networkId}-${id}`);
+    rmSync(join(u.controlDir, LOAD_FILE));
+    rmSync(`${place}.tar.gz`);
+    writeFileSync(`${place}.failed`, 'A file of the upload names a column its table has none of.\n');
+    /* Offered again, it is refused before a byte is kept, with why in a word of the leader's, and no load is asked. */
+    const again = u.put(id, 2048);
+    again.end(randomBytes(2048));
+    expect(await answerOf(again)).toEqual([422, { why: 'schema' }]);
+    expect([u.files().filter(name => !name.startsWith(`${u.networkId}-${id}.`)), existsSync(`${place}.tar.gz`), existsSync(join(u.controlDir, LOAD_FILE))]).toEqual([[], false, false]);
+    /* The leader's word to its app names it, with since when, for the machine's card; the line itself goes to the log, once. */
+    expect(u.taker.failed()).toEqual([{ machine: u.networkId, why: 'schema', since: statSync(`${place}.failed`).mtime.toISOString() }]);
+    const twice = u.put(id, 1024);
+    twice.end(randomBytes(1024));
+    expect(await statusOf(twice)).toBe(422);
+    expect(u.lines.filter(line => line.includes('A file of the upload names a column its table has none of.'))).toHaveLength(1);
+    /* Each line the updater gives has a word of its own. */
+    const shell = readFileSync(new URL('../../updater/lib/handoff.sh', import.meta.url), 'utf8');
+    const loading = shell.slice(shell.indexOf('\nunpack_upload() {'), shell.indexOf('\ndb_volume() {'));
+    const said = new Set([...loading.matchAll(/UPLOAD_WHY=(['"])(.+?)\1/g)].map(found => found[2]!));
+    expect([...said].sort()).toEqual(Object.keys(LOAD_FAILS).sort());
+    for (const [line, why] of Object.entries(LOAD_FAILS)) {
+      writeFileSync(`${place}.failed`, `${line}\n`);
+      const offered = u.put(id, 1024);
+      offered.end(randomBytes(1024));
+      expect(await answerOf(offered), line).toEqual([422, { why }]);
+    }
+    /* Another build of the leader takes it once more, and refuses it again only once that one's load failed too. */
+    const next = await standWithUploads(1024 * 1024, 'build-two', u.controlDir);
+    const retaken = next.put(id, 1024);
+    retaken.end(randomBytes(1024));
+    expect(await statusOf(retaken)).toBe(201);
+    expect([existsSync(`${place}.failed`), existsSync(`${place}.tar.gz`), next.taker.failed()]).toEqual([false, true, []]);
+    rmSync(join(u.controlDir, LOAD_FILE));
+    rmSync(`${place}.tar.gz`);
+    writeFileSync(`${place}.failed`, 'The upload cannot be read.\n');
+    const refused = next.put(id, 1024);
+    refused.end(randomBytes(1024));
+    expect(await answerOf(refused)).toEqual([422, { why: 'content' }]);
+    /* A machine that owes nothing any more takes what was said of its upload with it. */
+    next.allowed.length = 0;
+    expect(next.taker.failed()).toEqual([]);
   });
 
   it('passes the paths of a switch to what handles them, with the body as JSON', async () => {
@@ -1194,6 +1401,396 @@ describe('PeerServer', () => {
     await closed;
     await gaveUp;
     expect(await connectFails(door.port)).toBe(true);
+  });
+
+  it('opens a four-megabyte receive window on both the session and each stream, and disables Nagle', async () => {
+    const burstBytes = 2 * 1024 * 1024;
+    let received = 0;
+    const stand = await standUp({
+      uploads: {
+        put: async (_peer, _id, body) => {
+          for await (const chunk of body) received += (chunk as Buffer).length;
+          return { status: 201 };
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    expect((door.tls as { noDelay?: boolean }).noDelay).toBe(true);
+
+    /* A relay hop whose return path holds back WINDOW_UPDATE frames once the upload body starts flowing. */
+    let holdReturn = false;
+    const heldReturn: Buffer[] = [];
+    let releaseReturn = (): void => {};
+    const proxy = net.createServer({ noDelay: true }, client => {
+      const upstream = net.connect({ host: '127.0.0.1', port: door.port, noDelay: true });
+      client.on('error', ignore);
+      upstream.on('error', ignore);
+      client.pipe(upstream);
+      upstream.on('data', (chunk: Buffer) => {
+        if (holdReturn) heldReturn.push(Buffer.from(chunk));
+        else client.write(chunk);
+      });
+      upstream.once('end', () => client.end());
+      releaseReturn = () => {
+        holdReturn = false;
+        for (const chunk of heldReturn.splice(0)) if (!client.destroyed) client.write(chunk);
+      };
+      onTestFinished(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+    });
+    const relay = await listening(proxy);
+
+    const session = clientOf(stand, relay.target.port, stand.data);
+    expect(await statusOf(session.request(HELLO))).toBe(200);
+    await until(() => (session.state.remoteWindowSize ?? 0) >= 4 * 1024 * 1024 || (session.remoteSettings.initialWindowSize ?? 0) === 65_535);
+    expect(session.remoteSettings.initialWindowSize).toBe(4 * 1024 * 1024);
+
+    holdReturn = true;
+    const upload = session.request({
+      ':method': 'PUT',
+      ':path': `${PEER_PATHS.upload}${randomUUID()}`,
+      'content-length': burstBytes,
+    });
+    upload.on('error', ignore);
+    upload.end(Buffer.alloc(burstBytes, 0x62));
+
+    await until(() => received === burstBytes || session.state.remoteWindowSize === 0);
+    expect(received).toBe(burstBytes);
+    releaseReturn();
+    expect(await statusOf(upload)).toBe(201);
+  });
+
+  it('refuses sessions past 16 per machine and streams past 64 per session with 429 without dropping live connections', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const sessions = Array.from({ length: 16 }, () => clientOf(stand, door.port, stand.worker));
+    const initial = await Promise.all(sessions.map(s => statusOf(s.request(HELLO))));
+    expect(initial).toEqual(Array.from({ length: 16 }, () => 200));
+
+    /* Live WebSocket over session 0 stays open while a 17th session from the same machine is refused. */
+    const liveTunnel = sessions[0]!.request(CONNECT_APP);
+    expect(await statusOf(liveTunnel)).toBe(200);
+    const liveWs = new WebSocket('ws://app.hornhoof.test/socket', { createConnection: (() => liveTunnel) as never });
+    liveWs.on('error', ignore);
+    await once(liveWs, 'open');
+
+    const extraSession = clientOf(stand, door.port, stand.worker);
+    expect(await statusOf(extraSession.request(HELLO))).toBe(429);
+    await closeOf(extraSession);
+
+    /* Another machine is unaffected by worker's session limit. */
+    const otherMachine = clientOf(stand, door.port, stand.data);
+    expect(await statusOf(otherMachine.request(HELLO))).toBe(200);
+
+    /* Open 63 more streams on session 0 (reaching 64 concurrent streams alongside liveTunnel). */
+    const openStreams = await Promise.all(
+      Array.from({ length: 63 }, async () => {
+        const s = sessions[0]!.request(CONNECT_APP);
+        expect(await statusOf(s)).toBe(200);
+        return s;
+      }),
+    );
+    /* The 65th stream on session 0 is refused cleanly with 429, while the live WebSocket and other sessions work. */
+    const excessStream = sessions[0]!.request(CONNECT_APP);
+    expect(await statusOf(excessStream)).toBe(429);
+
+    liveWs.send('still-alive');
+    const [reply] = (await once(liveWs, 'message')) as [Buffer];
+    expect(String(reply)).toBe(`${WORKER_ID}: still-alive`);
+    expect(await statusOf(sessions[1]!.request(HELLO))).toBe(200);
+
+    /* Closing one stream frees a slot so the next stream on session 0 succeeds. */
+    openStreams[0]!.close(http2.constants.NGHTTP2_CANCEL);
+    await closeOf(openStreams[0]!);
+    await until(async () => (await statusOf(sessions[0]!.request(HELLO))) === 200);
+    expect(stand.server.limitEpisodes()).toMatchObject([
+      { machine: WORKER_ID, kinds: ['sessions', 'streams'], refused: 2 },
+    ]);
+    /* Once sessions drop below the cap and 5 quiet minutes pass, the recovered episode is pruned. */
+    sessions[15]!.destroy();
+    await closeOf(sessions[15]!);
+    stand.state.now = new Date(stand.state.now.getTime() + 6 * 60_000);
+    expect(stand.server.limitEpisodes()).toEqual([]);
+    liveWs.terminate();
+  });
+
+  it('caps unread stream data per machine at its cap when a hostile certified client opens many streams and never reads', async () => {
+    const heldBodies: Readable[] = [];
+    const stand = await standUp({
+      uploads: {
+        /* Simulates an upload/stream target paused while the peer refuses to drain or while another stage holds backpressure. */
+        put: (_peer, _id, body) => {
+          heldBodies.push(body);
+          return new Promise(() => {});
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    const served: http2.ServerHttp2Stream[] = [];
+    door.tls.on('stream', s => void served.push(s));
+    const sessionA = clientOf(stand, door.port, stand.worker);
+    const sessionB = clientOf(stand, door.port, stand.worker);
+    const otherSession = clientOf(stand, door.port, stand.data);
+
+    /* Live interactive WebSocket on sessionA that IS read by the peer. */
+    const liveTunnel = sessionA.request(CONNECT_APP);
+    expect(await statusOf(liveTunnel)).toBe(200);
+    const liveWs = new WebSocket('ws://app.hornhoof.test/socket', { createConnection: (() => liveTunnel) as never });
+    liveWs.on('error', ignore);
+    await once(liveWs, 'open');
+
+    /* Hostile peer blasts 3 MiB into more streams across two sessions than the cap holds, without reading. */
+    const chunk = Buffer.alloc(3 * 1024 * 1024, 0x63);
+    const floodStreams: ClientHttp2Stream[] = [];
+    const floodAnswers: Promise<http2.IncomingHttpHeaders | null>[] = [];
+    for (let i = 0; i < Math.ceil(MAX_UNREAD_BYTES_PER_MACHINE / chunk.length) + 2; i++) {
+      const target = i % 2 === 0 ? sessionA : sessionB;
+      const s = target.request({
+        ':method': 'PUT',
+        ':path': `${PEER_PATHS.upload}${randomUUID()}`,
+        'content-length': 4 * 1024 * 1024,
+      });
+      floodAnswers.push(headersOf(s));
+      s.write(chunk);
+      floodStreams.push(s);
+    }
+
+    /* Wait for frames to arrive on the server, then verify unread bytes stay within the cap and excess streams are refused/shed. */
+    const totalUnread = () =>
+      served.reduce((sum, s) => sum + (s.destroyed || s.closed ? 0 : s.readableLength + s.writableLength), 0) +
+      heldBodies.reduce((sum, b) => sum + (b.destroyed ? 0 : b.readableLength + (b as PassThrough).writableLength), 0);
+    await until(
+      () =>
+        floodStreams.some(s => s.closed || s.destroyed) ||
+        totalUnread() > MAX_UNREAD_BYTES_PER_MACHINE,
+    );
+    expect(totalUnread()).toBeLessThanOrEqual(MAX_UNREAD_BYTES_PER_MACHINE);
+
+    /* The stream that held the most is shed, answered 429 for unread data. */
+    const shed = floodStreams.findIndex(s => s.closed || s.destroyed);
+    expect(shed).toBeGreaterThanOrEqual(0);
+    expect(await floodAnswers[shed]).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'unread' });
+    expect(totalUnread()).toBeLessThanOrEqual(MAX_UNREAD_BYTES_PER_MACHINE);
+
+    /* Neither the live WebSocket on the same machine nor another machine's traffic is dropped. */
+    liveWs.send('check');
+    const [wsMsg] = (await once(liveWs, 'message')) as [Buffer];
+    expect(String(wsMsg)).toBe(`${WORKER_ID}: check`);
+    expect(await statusOf(otherSession.request(HELLO))).toBe(200);
+    liveWs.terminate();
+  });
+
+  it('counts a session its client closed with GOAWAY while a stream of it is still open, so the next one is still refused (#2416)', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const onServer: http2.ServerHttp2Session[] = [];
+    door.tls.on('session', session => void onServer.push(session));
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_MACHINE }, () => clientOf(stand, door.port, stand.worker));
+    const tunnels = await Promise.all(
+      sessions.map(async session => {
+        const tunnel = session.request(CONNECT_APP);
+        expect(await statusOf(tunnel)).toBe(200);
+        return tunnel;
+      }),
+    );
+    /* Each client says GOAWAY and stays: its tunnel is still open, so the server's session is closed but not gone. */
+    for (const session of sessions) session.close();
+    await until(() => onServer.filter(session => session.closed && !session.destroyed).length === MAX_SESSIONS_PER_MACHINE);
+    const answer = await headersOf(clientOf(stand, door.port, stand.worker).request(HELLO));
+    expect(answer).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'sessions' });
+    expect(tunnels.filter(tunnel => tunnel.closed)).toEqual([]);
+  });
+
+  it('resets a hello whose peer opens no window for its answer, so the stream holds nothing the peer sends after (#2416)', async () => {
+    const stand = await standUp();
+    const door = await stand.open('peer');
+    const served: http2.ServerHttp2Stream[] = [];
+    door.tls.on('stream', s => void served.push(s));
+    /* A peer that lets nothing the server sends leave: the answer's headers come, its body never does. */
+    const session = clientOf(stand, door.port, stand.worker, { settings: { initialWindowSize: 0 } });
+    const hello = session.request(HELLO, { endStream: false });
+    expect(await statusOf(hello)).toBe(200);
+    expect(await within(10_000, closeOf(hello)), 'the stream is reset, not left waiting for an answer that never leaves').toBe(true);
+    expect(hello.rstCode).toBe(http2.constants.NGHTTP2_CANCEL);
+    await until(() => served.every(stream => stream.destroyed));
+  });
+
+  it('ends a session that brings nothing for a while, as one whose machine went away without a word, so it holds no place of that machine for good (#2416)', async () => {
+    const stand = await standUp({ limits: { maxSessionsPerMachine: 2, silentSessionMs: 400 } });
+    const door = await stand.open('peer');
+    /* One session pings, as every machine's does; the other went silent with its link. */
+    const live = clientOf(stand, door.port, stand.worker);
+    const pinging = setInterval(() => live.ping(ignore), 100);
+    onTestFinished(() => clearInterval(pinging));
+    const silent = clientOf(stand, door.port, stand.worker);
+    /* Each reads its answer whole, as a machine does: a Node client that leaves one unread does not see its session end. */
+    const hello = (session: ClientHttp2Session) => {
+      const stream = session.request(HELLO);
+      stream.resume();
+      return headersOf(stream);
+    };
+    expect(await hello(live)).toMatchObject({ ':status': 200 });
+    expect(await hello(silent)).toMatchObject({ ':status': 200 });
+    expect(await hello(clientOf(stand, door.port, stand.worker))).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'sessions' });
+    expect(await within(5_000, closeOf(silent)), 'the silent session is ended').toBe(true);
+    expect(live.closed || live.destroyed, 'the session that pings stays').toBe(false);
+    expect(await hello(live)).toMatchObject({ ':status': 200 });
+    expect(await hello(clientOf(stand, door.port, stand.worker))).toMatchObject({ ':status': 200 });
+  });
+
+  it('sheds the stream with the most unread data when a machine goes over its cap, and keeps a newer live WebSocket whose message is in flight (#2416)', async () => {
+    const cap = PEER_WINDOW / 2;
+    const heldBodies: Readable[] = [];
+    const stand = await standUp({
+      limits: { maxUnreadBytesPerMachine: cap },
+      uploads: {
+        put: (_peer, _id, body) => {
+          heldBodies.push(body);
+          return new Promise(() => {});
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    const served: http2.ServerHttp2Stream[] = [];
+    door.tls.on('stream', s => void served.push(s));
+    const unread = () =>
+      served.reduce((sum, s) => sum + (s.destroyed || s.closed ? 0 : s.readableLength + s.writableLength), 0) +
+      heldBodies.reduce((sum, b) => sum + (b.destroyed ? 0 : b.readableLength + (b as PassThrough).writableLength), 0);
+
+    /* An upload whose taker stalls holds all of the cap but 64 KiB. */
+    const held = cap - 64 * 1024;
+    const big = clientOf(stand, door.port, stand.worker).request({ ':method': 'PUT', ':path': `${PEER_PATHS.upload}${randomUUID()}`, 'content-length': cap });
+    const bigAnswer = headersOf(big);
+    big.write(Buffer.alloc(held, 0x62));
+    await until(() => unread() >= held - 64 * 1024);
+
+    /* A newer WebSocket of the same machine says 256 KiB: while that is on its way, the machine is over its cap. */
+    const tunnel = clientOf(stand, door.port, stand.worker).request(CONNECT_APP);
+    expect(await statusOf(tunnel)).toBe(200);
+    const ws = new WebSocket('ws://app.hornhoof.test/socket', { createConnection: (() => tunnel) as never });
+    ws.on('error', ignore);
+    await once(ws, 'open');
+    const said = 'w'.repeat(256 * 1024);
+    const echoed = once(ws, 'message');
+    ws.send(said);
+
+    await until(() => big.closed || tunnel.closed);
+    expect(tunnel.closed, 'the live WebSocket with the small buffer stays').toBe(false);
+    expect(await bigAnswer).toMatchObject({ ':status': 429, 'x-hornhoof-limit': 'unread' });
+    const [echo] = (await echoed) as [Buffer];
+    expect(String(echo)).toBe(`${WORKER_ID}: ${said}`);
+    ws.terminate();
+  });
+
+  it('keeps nine transfers of a machine that all stall at once, the most its bulk session was measured to hold, each with most of its window unread (#2416)', async () => {
+    const MEASURED_BULK_PEAK = 9;
+    const heldBodies: Readable[] = [];
+    const stand = await standUp({
+      uploads: {
+        put: (_peer, _id, body) => {
+          heldBodies.push(body);
+          return new Promise(() => {});
+        },
+      },
+    });
+    const door = await stand.open('peer');
+    const served: http2.ServerHttp2Stream[] = [];
+    door.tls.on('stream', s => void served.push(s));
+    const unread = () =>
+      served.reduce((sum, s) => sum + (s.destroyed || s.closed ? 0 : s.readableLength + s.writableLength), 0) +
+      heldBodies.reduce((sum, b) => sum + (b.destroyed ? 0 : b.readableLength + (b as PassThrough).writableLength), 0);
+    const sessions = [clientOf(stand, door.port, stand.worker), clientOf(stand, door.port, stand.worker)];
+    const each = PEER_WINDOW - 64 * 1024;
+    const transfers = Array.from({ length: MEASURED_BULK_PEAK }, (_, i) => {
+      const stream = sessions[i % sessions.length]!.request({ ':method': 'PUT', ':path': `${PEER_PATHS.upload}${randomUUID()}`, 'content-length': PEER_WINDOW });
+      stream.on('error', ignore);
+      stream.write(Buffer.alloc(each, 0x74));
+      return stream;
+    });
+    await until(() => unread() >= MEASURED_BULK_PEAK * (each - 64 * 1024) || transfers.some(stream => stream.closed));
+    expect(transfers.filter(stream => stream.closed), 'no stalled transfer is shed').toEqual([]);
+    expect(stand.server.limitEpisodes()).toEqual([]);
+  });
+
+  it('serves concurrent app, WebSocket, database replication, backup and file transfers under normal load without hitting any limit', async () => {
+    const bundleId = randomUUID();
+    const fileSha = 'd'.repeat(64);
+    const payload = randomBytes(512 * 1024);
+    const stand = await standUp({
+      backups: {
+        get: (_peer, id) => (id === bundleId ? { status: 200, length: payload.length, stream: () => Readable.from([payload]) } : { status: 404 }),
+        put: async (_peer, _id, body) => (await buffer(body), 201),
+      },
+      files: {
+        get: async (_peer, sha) => (sha === fileSha ? { status: 200, length: payload.length, stream: () => Readable.from([payload]) } : { status: 404 }),
+        put: async (_peer, _sha, body) => (await buffer(body), 201),
+      },
+      uploads: {
+        put: async (_peer, _id, body) => (await buffer(body), { status: 201 }),
+      },
+    });
+    const door = await stand.open('peer');
+    const primary = clientOf(stand, door.port, stand.data);
+    const bulk = clientOf(stand, door.port, stand.data);
+
+    /* 4 live node WebSockets + 16 concurrent HTTP app requests on primary session. */
+    const sockets = await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        const tunnel = primary.request(CONNECT_APP);
+        expect(await statusOf(tunnel)).toBe(200);
+        const ws = new WebSocket('ws://app.hornhoof.test/socket', { createConnection: (() => tunnel) as never });
+        ws.on('error', ignore);
+        await once(ws, 'open');
+        return ws;
+      }),
+    );
+    const appCalls = Promise.all(
+      Array.from({ length: 16 }, async (_, i) => {
+        const tunnel = primary.request(CONNECT_APP);
+        expect(await statusOf(tunnel)).toBe(200);
+        const res = await requestOver(tunnel, { 'x-req': String(i) });
+        expect(res.headers[VIA]).toBe(DATA_ID);
+      }),
+    );
+
+    /* 6 concurrent DB copy/replication streams + bundle GET + file PUT + upload PUT on bulk session. */
+    const dbCalls = Promise.all(
+      Array.from({ length: 6 }, async (_, i) => {
+        const dbStream = bulk.request(CONNECT_DB);
+        expect(await statusOf(dbStream)).toBe(200);
+        const msg = Buffer.alloc(128 * 1024, 0x41 + i);
+        let got = 0;
+        dbStream.on('data', (c: Buffer) => (got += c.length));
+        dbStream.write(msg);
+        await until(() => got === msg.length);
+        dbStream.end();
+      }),
+    );
+    const bundleGet = (async () => {
+      const s = bulk.request({ ':path': `${PEER_PATHS.backups}${bundleId}` });
+      expect(await statusOf(s)).toBe(200);
+      expect((await buffer(s)).length).toBe(payload.length);
+    })();
+    const filePut = (async () => {
+      const s = bulk.request({ ':method': 'PUT', ':path': `${PEER_PATHS.files}${fileSha}` });
+      s.end(payload);
+      expect(await statusOf(s)).toBe(201);
+    })();
+    const uploadPut = (async () => {
+      const s = bulk.request({ ':method': 'PUT', ':path': `${PEER_PATHS.upload}${randomUUID()}`, 'content-length': payload.length });
+      s.end(payload);
+      expect(await statusOf(s)).toBe(201);
+    })();
+
+    await Promise.all([appCalls, dbCalls, bundleGet, filePut, uploadPut]);
+    for (const ws of sockets) {
+      ws.send('ok');
+      const [m] = (await once(ws, 'message')) as [Buffer];
+      expect(String(m)).toBe(`${DATA_ID}: ok`);
+      ws.terminate();
+    }
   });
 });
 

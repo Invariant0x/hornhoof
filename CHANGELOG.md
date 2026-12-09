@@ -5,6 +5,203 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.47.1] - 2026-12-09
+
+### Fixed
+
+- A machine's disk budget is no longer only 10 or 20 GB: each company on the machine has a budget of its own, any whole number of GB from 10 up to the size of the disk less the host reserve, with 20 GB as the default.
+- A company that already uses more than its budget sees on the machine card how much it uses and of how much, and the budget that starts builds and full checks again at once; where no budget the disk allows is enough, the card says to free space.
+- Work is let in by a budget only up to what the disk allows now, and by 20 GB while no disk reading counts; a node of the release before reads a budget it does not know as 20 GB and keeps the rest of the machine's disk account.
+- A phone on a USB cable no longer stays offline after the machine's adb server restarts: the node finds that server again, reconnects the phone and keeps the server across its own restarts, and the phone comes back by itself whenever it can.
+- The phone card says in plain words why a phone is away: the computer does not see its phones, debugging must be allowed on the phone, or the phone does not answer and its cable should be plugged in again; Operations is told once each time a phone goes away.
+
+### Added
+
+- Divisions: a division groups as many departments as it needs by function, each with its own head, employees, turns and limits, and one person answering for it.
+- Each division has a project manager, a new role that takes the division's tasks and hands them to the heads of its departments, keeps the plan, deadlines and hand-offs between departments, and writes a daily summary.
+- A division's pipeline is made of its departments, with any number of stages, forks and returns: the project manager starts a task on it, each accepted stage hands its work with the result to the next department's head, the manager picks the way at a fork, and a stage can send its work back along a return link.
+- A structure card can make a division from a template with its departments, pipeline and project manager, add a department to a division, split a department by function, and move a department or a whole division into another without losing tasks, people, history or turns.
+- Hornhoof suggests splitting a department with more than ten employees or with independent pipelines of different functions.
+- The company map shows a division as a group of its departments with its project manager and pipeline lines, a dashed line from each responsible person to their departments, and a soft glow on the departments of the person signed in; it stays readable from three departments to fifty.
+
+### Changed
+
+- Letters, notices and tasks follow departments and divisions: an employee writes to the head of their department, reports, checks and waiting work go to the head of the department whose task it is, a task for a division and requests between departments go to its project manager, what a department cannot settle goes up to the manager, and heads write to each other directly.
+- A responsible person runs their own department in full and nothing outside it, and a division's own level is run by the CEO or the division's named owner alone.
+- On the map, a division's pipeline lines take the place of the stage hand-off labels.
+
+## [0.47.0] - 2026-12-08
+
+### Fixed
+
+- Updating a node no longer ends the turns running on it: a server installed on the same machine, an urgent install or a long server outage leaves a node with a live turn alone until the turn ends, a node that already runs the target image is not replaced again, a turn cut short by an update starts again, and a node takes no turn until the agent's Hornhoof tools have loaded.
+- A leading server keeps its lease through a short break in its link to the relay while the relay still says the name is held by its own client, and gives the lease up at once when another client holds the name.
+- A leading server's lease survives a short disk stall without weakening the guarantee of a single leader, and every lease renewal leaves a trace that says why it went through or was skipped.
+- The machine's turn ceiling drops while its disk is under heavy I/O pressure or running hot, before the disk stalls.
+- A plan whose provider refused its sign-in stays signed out after its node restarts, until a new sign-in or a successful turn or recheck clears it, and reading the program's own sign-in never holds a turn or stops the node.
+- The orchestrator's database tool works again after a restart, and in network mode it writes rows only under the lease, without owner rights or a way to commit on its own.
+- A machine check slot is freed together with the process that held it, a check that has used almost no CPU for ten minutes is stopped with its reason, a long clean-up no longer refuses the whole queue, and Operations can free slots no process holds.
+- Folders the user of checks leaves in runs, author checks and the shared temporary folders are removed with that user's rights, so a swapped link cannot lead the removal elsewhere, and clearing a deep or crowded shared folder never stalls the node.
+- A message to an employee is no longer lost when the database did not confirm the write: it waits and is delivered once the database is back.
+- A person's My tasks list shows every task the person answers for, the same count as their row among those who answer.
+- The installer started without a terminal no longer fails at a node's sign-in: it says to sign in once in Hornhoof under Subscriptions or to run it again in a terminal.
+- A data copy whose state file cannot be read is neither reset nor allowed to remove an old database that was not merged.
+- Database merges that hung now finish and no longer hold the journal; an update no longer drops test runs, queue places, calls or temporary files.
+- Data copies over the relay are no longer throttled to about 75 KB/s, a machine with an older schema hands its data over only after the database reaches the leader's schema, and the second copy that gave up comes back.
+- A data server limits the HTTP/2 streams and sessions each machine may hold open, so one machine cannot exhaust it.
+- Codex turns and one-shot calls go only to machines where the chosen model is available.
+- Work that took in a newer turn branch or main is handed in without being refused for other people's changes.
+- A checker moved to a fallback plan can still hand in its check.
+- The plan row and the map show the exhausted note at 100% and draw the map's limit bar by the refusal window.
+- A node recognises Antigravity's empty input line while it recovers, and the program screen sees the live program.
+
+### Added
+
+- Machines keep one shared disk account across companies and installations: a 10 or 20 GB budget and a host reserve, heavy writes held when either runs out with the reason shown, and a safe clean-up plan with the bytes it actually freed.
+- The machine card shows the shared budget, the physical disk and clean-up results.
+- Machines and Subscriptions tell a machine that is offline from a machine that is online while the plan's node on it is not connected.
+- A head can mark a task urgent in create_task and update_task and give it to the urgent lane.
+- The owner of a checked candidate can hand in its merge with a turn branch that moved on, without a new check of unchanged work.
+
+### Changed
+
+- A patch released after turn N belongs to turn N, and its tasks are accepted with an ordinary report.
+- A take-in handed in while a task is ready, on a line no turn release checks, goes through Review again before it is accepted.
+
+## [0.46.5] - 2026-12-07
+
+### Fixed
+
+- A personal plan node rechecks a provider-refused sign-in with exponential backoff and on retry, clears the refusal as soon as a live turn succeeds, and restores a missing Claude token file while a live session on the node still runs with it.
+- Waiting work and employees move onto an eligible fallback plan within its usage limit and task share when their home plan loses its sign-in, waits for first setup, or loses its machines on a plan with configured fallbacks, return home once the plan is ready again, and notify the orchestrator once with the waiting turn count and recovery step when no fallback has room.
+
+## [0.46.4] - 2026-12-07
+
+### Fixed
+
+- Type, style and named test file checks on a node wait only for a few GB of free disk, not the 20 GB of builds and browser suites, and leftover test folders that no running process holds are removed before a check is refused.
+- A refused check names the free space it waits for and the space there is now, both in GB.
+
+## [0.46.3] - 2026-12-07
+
+### Added
+
+- A machine card offers Install again for a lost node of the owner's own plan: after a confirm, the node's old key stops working, a command for that machine alone installs the node again, and the node keeps its id; a connected node, a plan with no node on the machine and other people are refused.
+
+## [0.46.2] - 2026-12-07
+
+### Fixed
+
+- Agents on Antigravity CLI 1.5.19 no longer fail their turns at the start: the node closes the startup banners, takes the dimmed mode hint in the input line as an empty prompt, and waits for Hornhoof's tools to load before typing.
+- A plan's node keeps its company's data connection across an update when the machine's IP address changes or one machine serves two companies; a node update never takes another company's server for its own.
+
+## [0.46.1] - 2026-12-06
+
+### Fixed
+
+- A repository with no GitHub Actions can be released again when the only status left on its commit is an old Hornhoof test mark; empty, linked or partly read workflow listings and status contexts keep the release refused.
+- A machine runs no more turns at once than its processors and memory allow, counted over all its departments, plans and its built-in node's API key turns; urgent work still goes first, then heads and the orchestrator.
+
+### Added
+
+- A machine card shows the machine's turns against its ceiling in the Resources tab.
+
+## [0.46.0] - 2026-12-01
+
+### Fixed
+
+- When a provider refuses a plan or model group before any window reaches 100%, the subscription list, plan card, machine card, employee card and map mark the waiting limit as reached in pink with its reset time.
+- Subscription list entries omit window labels and token counts that have no value, and employee tiles omit empty role lines.
+- Assigning a machine to a department requires whole-department access for both the person changing it and the machine's active owner; if the owner loses access, the assignment stops counting for files and turns and shows why on the card.
+- Turns and one-shot calls that use a company API key run on another machine's built-in node only while that machine's active owner can see the whole company.
+- Updating a machine waits for all of its nodes in parallel and updates each node as soon as its own live work ends, and a node updater on another computer retries after a minute when it could not reach the server.
+- Stopping a worker keeper logs once when a disk probe write takes over five seconds, and exiting to switch keeper role no longer waits on that write.
+- Before removing a closed task's worktree or task clone, the node checks directly with the remote that all commits, worktree refs and submodules are pushed and that no process or git lock uses the folder, while treating regenerated author-check metrics as disposable.
+- Test run parts receive their core share in `HH_PART_CORES`, and Hornhoof's browser test runs use at most half of that share instead of half of the whole machine.
+- An unstarted task assigned to a busy worker waits for them instead of moving to a peer, and moves to a free peer of the same role only when the worker cannot start because of a plan limit, a missing plan, sign-in or machine, or machines away for over five minutes.
+- Task-scoped computer access stays active when a turn picks up that task's waiting turn along the way, without extending to side tool steps.
+- Silent test or work parts and runs waiting over 30 minutes without a free machine alert the starter's department head, or Operations when there is none, and hold those alerts while the task is paused.
+- The `agents` view marks paused tasks so Operations leaves them alone until resumed, and `failures` omits stale turns from failure lists and blocked tasks.
+- Messaging your own department head about a task that moved on sends the note without the task tag, message refusals suggest a route that works, and interrupted database reads or unconfirmed sends tell the agent how to retry safely.
+- Candidate scope refusals list the out-of-scope paths, comments that leave a task blocked say so, blank phone captures note when an app may block screenshots, and terminal logs record who closed each view.
+
+### Added
+
+- One-shot calls with `read: true` in `start_calls` check out only the folders their branch changed against the default branch, skip package and browser setup, and read other files through git.
+- Operations is alerted once per server version when a connected node stays on another version for 20 minutes with no update waiting.
+- The node image includes `pstree`, `ffmpeg`, `ffprobe`, `numpy`, `imageio-ffmpeg` and the Python `playwright` package matched to the node's browsers.
+
+### Changed
+
+- Machine and subscription cards open directly into tabs under the header using shared blocks and one employee grid (`Employees`, `Resources`, `Plans`, `Settings` and `Connection` on machines; `Employees`, `Usage`, `Machines` and `Settings` on subscriptions), with counts and attention marks on tabs and plan limits in the header.
+- Agent worktrees with a matching lockfile reuse the node's cached dependency build through read-only hard links instead of copying the full install into each worktree.
+- Development skills keep tasks with their own Review, Security or Tests stages on the task branch via `submit` until the head fast-forwards the turn branch, while tasks without those stages keep the batch turn-branch flow.
+
+## [0.45.20] - 2026-12-01
+
+### Fixed
+
+- A plan's row, card, machine view and map show the same limit: the model group its employees run on, or the exhausted one, with the same numbers and reset time everywhere.
+- A limit window the provider did not report is no longer shown as 100% with an unknown reset.
+
+## [0.45.19] - 2026-12-01
+
+### Fixed
+
+- The leading server keeps its lease through a slow or stalled database while no other machine could take the lead.
+- Stopping the keeper waits for its last disk write, so nothing is written to its folder after it stops.
+
+## [0.45.18] - 2026-12-01
+
+### Fixed
+
+- The server verifies built-in node connections before accepting them.
+- When an agent's program stays silent for five minutes without starting a turn, Hornhoof retries that turn up to twice and then alerts Operations.
+- Task status changes no longer bring forward a manager's scheduled tracker check when it runs daily or less often.
+- The leading server can stay in charge when the relay is silent and every other eligible machine confirms it is following.
+
+## [0.45.17] - 2026-12-01
+
+### Fixed
+
+- Claude gets its first instruction only once Hornhoof's tools are ready, and waits for them as long as Claude Code allows.
+- Two checks nested in one slot each get their own warm service data, so one no longer deletes the other's.
+- The node reads an agent's repository for warm checks without following links, as the agents' user, within size limits and without blocking; with no agents' user it runs nothing a repository declares.
+- A warm service that stopped is started again from the current repository, and a stopped check releases the node's reader and the service's start lock.
+- The PGlite test template is built under a lock, and cleanup leaves templates a running check uses.
+
+## [0.45.16] - 2026-12-01
+
+### Fixed
+
+- Database reconciliation can finish when the machine that supplied the earlier database now leads and its earlier changes are already present.
+- The installer avoids 192.168.x.x for Hornhoof Docker networks. The installation guide explains how to replace an overlapping network.
+
+## [0.45.15] - 2026-12-01
+
+### Fixed
+
+- One slow read of the database on a busy disk no longer ends the server's lease: the renewal has its own connection and tries again within the lease's time.
+- An employee in a plan's queue is ranked by the most urgent of its waiting turns.
+
+## [0.45.14] - 2026-12-01
+
+### Fixed
+
+- A machine that comes back after being away starts its app again.
+- The files of Antigravity's first setup belong to the agent's user, and the setup no longer walks folders as root.
+- The timer of the turn queue writes nothing to the database once the app has left lead.
+
+## [0.45.13] - 2026-11-30
+
+### Fixed
+
+- The limit of turns on a subscription is counted for each department on its own, not once for the whole company.
+
+### Added
+
+- The updater brings back a permanent service of an installation that stopped, even with exit code 0, or stayed unhealthy for minutes; after repeated failures it waits longer between tries and tells the company. Services stopped on purpose stay stopped.
+
 ## [0.45.12] - 2026-11-30
 
 ### Fixed

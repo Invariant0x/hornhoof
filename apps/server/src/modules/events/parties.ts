@@ -11,7 +11,7 @@ const LangText = z.object({ en: z.string() }).catchall(z.string().optional());
 const Party = z.object({
   kind: z.enum(['person', 'agent', 'hornhoof']), id: z.string().nullable(), name: z.string(),
   role: LangText.nullable(), department: z.object({ id: z.string(), name: LangText, templateKey: z.string().nullable().optional() }).nullable(),
-  agentKind: z.enum(['orchestrator', 'head', 'worker', 'assistant']).optional(),
+  agentKind: z.enum(['orchestrator', 'head', 'worker', 'assistant', 'manager']).optional(),
 });
 /* channel: the way a person's message came when not from the agent's window. assistant: the person's assistant that wrote it
    for them. */

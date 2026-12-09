@@ -206,6 +206,16 @@ it('frames every invalid field control in pink by one shared .field rule while k
   ]);
 });
 
+/* The disk budget's own focus ring is less specific than the shared frame of an invalid control (two classes and an element
+   against three classes and an element), so a budget the machine refused keeps its pink frame while focused, by that rule alone. */
+it("lets the disk budget's own focus ring yield to the shared .field frame of an invalid control", () => {
+  expect(RULES.filter(r => r.selectors.some(s => s.startsWith('.disk-budget-form') && /[\s>]select\b/.test(s))).map(r => r.selectors)).toEqual([
+    ['.disk-budget-form > .cb-select > select'],
+    ['.disk-budget-form select:is(:focus, :focus-visible)'],
+  ]);
+  expect(decl('.disk-budget-form select:is(:focus, :focus-visible)', 'border-color')).toBe('var(--line2)');
+});
+
 it('lets a finger take a line of the company map and a bend on it as easily as a block\'s grip', () => {
   /* In the map's own units, against its zoom: a browser finds what a pointer is on without vector-effect, by the drawn width. */
   expect(decl('.wires .hit', 'stroke-width')).toBe('calc(12px / var(--k, 1))');
@@ -221,6 +231,7 @@ it('lets a finger take a line of the company map and a bend on it as easily as a
 it("sets the percent sign of a share on the Machines pool and on a meter in the text font at the size and weight of its figure", () => {
   expect(decl('.pool-facts .pct', 'font-family')).toBe('var(--f-body)');
   expect(decl('.g-f .pct', 'font-family')).toBe('var(--f-body)');
+  expect(decl('.pl-value .pct', 'font-family')).toBe('var(--f-body)');
   /* The sign has no figures to line up; the figures beside it keep their line's font and its tabular figures. */
   expect(decl('.pool-facts .pct', 'font-variant-numeric')).toBeUndefined();
   expect(decl('.g-f .pct', 'font-variant-numeric')).toBeUndefined();

@@ -37,7 +37,7 @@ export function computerState(place: ComputerPlace, running: Occupied[], reports
   };
 }
 
-export type RunBlock = 'node' | 'memory' | 'cores' | 'limit';
+export type RunBlock = 'node' | 'heat' | 'memory' | 'cores' | 'limit';
 
 /* A computer that runs no part takes the next one, however many cores it names: the load counts the computer's agents
    too, and a part that waited for that many free cores stood for hours on a computer that ran nothing. The parts after
@@ -47,8 +47,12 @@ const fitsCores = (usage: Usage, need: PartNeed, load: NodeLoad): boolean => {
   return !usage.parts || usage.cores + need.cores <= freeCores(host.cpus, host.load);
 };
 
+/* A disk too hot, as its node says by the limit the disk names itself, takes no new part until it cooled (#2295). */
+const tooHot = (load: NodeLoad | null): boolean => load?.diskHeat?.hot === true;
+
 export function runBlock({ busy, load, usage }: RunRoom, need: PartNeed, limit?: number): RunBlock | null {
   if (busy) return 'node';
+  if (tooHot(load)) return 'heat';
   if (limit !== undefined && usage.parts >= limit) return 'limit';
   if (!load || availableMemory(load, usage.memoryBytes) < need.memoryBytes) return 'memory';
   return fitsCores(usage, need, load) ? null : 'cores';

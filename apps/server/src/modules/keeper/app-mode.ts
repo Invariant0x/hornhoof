@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { loggable, modeRefusal, type ModeRefusal } from '../../errors.js';
-import { FRESH_MS, freshState, type KeeperState, type Mode } from './state.js';
+import { FRESH_MS, freshState, type KeeperState, type Mode, type OffReason } from './state.js';
 
 const CHECK_EVERY_MS = 1000;
 /* How long the app waits, once it left lead for read with its keeper on the way back, for lead to come back before what
@@ -26,6 +26,8 @@ type AppModeOptions = {
    (tests, a compose file of an older build) leads. Work only a leader does registers with whenLead. */
 export class AppMode {
   private mode: Mode = 'off';
+  /* Why the keeper keeps the app off on purpose, by its last word while that is fresh; null with any other word. */
+  private offReason: OffReason | null = null;
   private readonly hooks: Hook[] = [];
   private readonly atLeaving: (() => unknown)[] = [];
   private readonly atGone: (() => unknown)[] = [];
@@ -43,6 +45,11 @@ export class AppMode {
 
   current(): Mode {
     return this.mode;
+  }
+
+  /* Why the app is off on purpose, while it is; null while it is not off, or is off only until it comes out of it. */
+  offWhy(): OffReason | null {
+    return this.mode === 'off' ? this.offReason : null;
   }
 
   start(): void {
@@ -71,12 +78,17 @@ export class AppMode {
     const now = (this.opts.now ?? Date.now)();
     const word = this.opts.fromKeeper ? freshState(this.opts.dir, now, this.opts.staleMs) : null;
     if (word) this.heard(word);
-    else if (this.keeperWentSilent(now)) this.change('read');
+    else {
+      /* Off on purpose only while the keeper says so: one that stopped speaking may be gone, and a check should see it. */
+      this.offReason = null;
+      if (this.keeperWentSilent(now)) this.change('read');
+    }
     await this.pending;
   }
 
   private heard(word: KeeperState): void {
     this.heardAt = Date.parse(word.at);
+    this.offReason = word.mode === 'off' ? (word.off ?? null) : null;
     this.change(word.mode, word.rejoin === true);
   }
 
@@ -132,14 +144,23 @@ export class AppMode {
     this.mode = next;
     this.opts.log(`Hornhoof now runs in ${next} mode.`);
     for (const hook of this.atChange) this.pending = this.pending.then(() => this.attempt('change', () => hook(was, next)));
+    this.moved(was, next, rejoin);
+  }
+
+  /* What the move from one mode to another starts and ends: a stay in lead, or the way back after it. */
+  private moved(was: Mode, next: Mode, rejoin: boolean): void {
     if (next === 'lead') {
       this.endWayBack(true);
       this.beginStay();
-    } else if (was === 'lead') {
-      this.endStay();
-      if (next === 'read' && rejoin) this.beginWayBack();
-      else this.gone();
-    } else if (this.wayBack) this.gone();
+    } else if (was === 'lead') this.leftLead(next, rejoin);
+    else if (this.wayBack) this.gone();
+  }
+
+  /* Lead is over: the app waits for it on the way back only for read with its keeper's word that it rejoins. */
+  private leftLead(next: Mode, rejoin: boolean): void {
+    this.endStay();
+    if (next === 'read' && rejoin) this.beginWayBack();
+    else this.gone();
   }
 
   private beginWayBack(): void {
@@ -207,16 +228,22 @@ type AgentAccess = { close(): Promise<void> };
 /* Where a keeper runs, the agents' database roles get their rights each time the app comes out of off, not when its
    process starts: a machine that keeps a copy starts on an empty database, and its tables and their rights come later,
    and again each time the copy is made anew. Until the first time, holder.agentSqlPending says the roles are on their
-   way. The pools of the time before are closed once the new ones are there. */
+   way. A grant that gave none, or failed, as one of a start that came up in maintenance may, is tried again each time the
+   app enters lead, so the database tool comes back without a restart. The pools of the time before are closed once the
+   new ones are there. */
 export function agentSqlFollowsMode<A extends AgentAccess>(opts: { mode: AppMode; holder: { agentSql?: A | null; agentSqlPending?: boolean }; open: () => Promise<A | null> }): void {
   const { mode, holder, open } = opts;
   holder.agentSql = null;
   holder.agentSqlPending = true;
   mode.onChange(async (from, to) => {
-    if (from !== 'off' || to === 'off') return;
+    if (to === 'off') return;
+    if (from !== 'off' && !(to === 'lead' && !holder.agentSql)) return;
     const before = holder.agentSql;
-    holder.agentSql = await open();
-    holder.agentSqlPending = false;
+    try {
+      holder.agentSql = await open();
+    } finally {
+      holder.agentSqlPending = false;
+    }
     await before?.close().catch(() => undefined);
   });
 }

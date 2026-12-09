@@ -48,8 +48,8 @@ export type RunInput = {
   env?: Record<string, string>;
 };
 /* tokens: what the turn used, as its program reported it; none when it reports nothing. unstarted: the turn ended before its
-   program started. */
-export type RunResult = { ok: boolean; sessionId: string | null; result: string; output: string; error: JobError | null; limits: Limits | null; programOutput?: ProgramOutput; failure?: Failure; wordsWaiting?: boolean; tokens?: TurnTokens | null; privateValues?: PrivateValues; unstarted?: boolean };
+   program started. notSent: it ended before its words went in, as its program had no Hornhoof tools yet (#2426). */
+export type RunResult = { ok: boolean; sessionId: string | null; result: string; output: string; error: JobError | null; limits: Limits | null; programOutput?: ProgramOutput; failure?: Failure; wordsWaiting?: boolean; tokens?: TurnTokens | null; privateValues?: PrivateValues; unstarted?: boolean; notSent?: boolean };
 
 /* What kept an adapter from launching the turn's program at all, so the turn ended before its program started. */
 export class ProgramNotStarted extends Error {
@@ -95,6 +95,9 @@ type JobRepo = NonNullable<NonNullable<JobRun['workspace']>['repo']>;
 
 const failed = (output: string, error: JobError): RunResult => ({ ok: false, sessionId: null, result: '', output, error, limits: null });
 
+/* A failed turn whose words never went in, which Hornhoof may send again; a stopped one is not sent again. */
+const notSentOf = (res: RunResult): { notSent?: true } => (res.notSent && !res.ok && res.error !== 'cancelled' ? { notSent: true } : {});
+
 /* Both dispatched and typed turns use the same redaction and tail boundary. */
 export function jobDone(jobId: string, res: RunResult, secrets: string[]): JobDone {
   const program = res.programOutput;
@@ -107,6 +110,7 @@ export function jobDone(jobId: string, res: RunResult, secrets: string[]): JobDo
     result: mask(res.result), tail: lastBytes(output), error: res.error, tokens: res.tokens ?? null,
     ...(res.wordsWaiting ? { wordsWaiting: true } : {}),
     ...(res.unstarted && res.error !== 'cancelled' ? { unstarted: true as const } : {}),
+    ...notSentOf(res),
     ...(res.failure ? { failure: { ...res.failure, text: mask(res.failure.text).slice(0, 2000) } } : {}),
     ...(program ? { exit: { code: program.code, signal: signalName(program.signal) } } : {}),
   };
@@ -243,18 +247,21 @@ type Opening = Pick<RunOptions, 'git' | 'retryPauseMs'> & Required<Pick<RunOptio
 
 const gitOwner = ({ owner }: ProviderAdapter) => ({ user: owner?.user ?? null, home: owner?.home ?? null });
 
-/* A one-shot call's clone comes from the node's mirror of the repository, where calls can share one. */
-async function openCallRepo(adapter: ProviderAdapter, jobId: string, repo: JobRepo, workDir: string, { dir, git, signal, log, retryPauseMs }: Opening): Promise<Record<string, string>> {
+/* A one-shot call's clone comes from the node's mirror of the repository, where calls can share one; a reading call's holds
+   only the folders its branch changed. */
+async function openCallRepo(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo, workDir: string, { dir, git, signal, log, retryPauseMs }: Opening): Promise<Record<string, string>> {
   const mirrors = adapter.owner?.perJobUser ? null : mirrorsFolder(dir);
   if (mirrors) await readyWorkDir(adapter, mirrors);
-  return withOwnFs(adapter, fs => prepareCallRepo(workDir, repo, gitOwner(adapter), { mirrors, jobId, fs, git, signal, log, retryPauseMs }));
+  return withOwnFs(adapter, fs => prepareCallRepo(workDir, repo, gitOwner(adapter), { mirrors, jobId: msg.jobId, fs, git, signal, log, retryPauseMs, read: msg.workspace?.read === true }));
 }
 
 /* The repository a turn or call works in, with its lockfile's browser. A browser that cannot start is told in browser-error,
    and the turn goes on. */
 async function openRepo(adapter: ProviderAdapter, msg: JobRun, repo: JobRepo, workDir: string, opening: Opening): Promise<Record<string, string>> {
   const { dir, git, signal, prepareRepoBrowser } = opening;
-  const env = msg.call ? await openCallRepo(adapter, msg.jobId, repo, workDir, opening) : await prepareRepo(workDir, repo, gitOwner(adapter), git, signal);
+  const env = msg.call ? await openCallRepo(adapter, msg, repo, workDir, opening) : await prepareRepo(workDir, repo, gitOwner(adapter), git, signal);
+  /* A call that only reads runs nothing of the repository's, so it gets no browser either (#2332). */
+  if (msg.workspace?.read === true) return env;
   await prepareRepoBrowser(join(workDir, repoFolder(repo.url)), adapter.owner?.user ?? null).catch((err: unknown) =>
     writeBrowserError(dir, message(err).replace(/^Playwright browsers could not start:\s*/, '')),
   );
@@ -294,12 +301,13 @@ async function endCall(adapter: ProviderAdapter, jobId: string, dir: string, sta
 }
 
 /* The agent's worktrees of closed tasks go before its turn starts, so their dependencies do not fill the machine's disk.
-   What stays, and why, goes to the node's log; nothing of it keeps the turn from starting. */
-async function removeCopies(adapter: ProviderAdapter, msg: JobRun, workDir: string, git: Git | undefined, log: (line: string) => void): Promise<void> {
+   What stays, and why, goes to the node's log; nothing of it keeps the turn from starting. reach: the turn's way to its
+   repository's host, so the remote can be asked whether it has their commits. */
+async function removeCopies(adapter: ProviderAdapter, msg: JobRun, workDir: string, git: Git | undefined, log: (line: string) => void, reach: Record<string, string> = {}): Promise<void> {
   const repo = msg.workspace?.repo, tasks = msg.workspace?.tasks;
   if (!repo || !tasks) return;
   const owner = gitOwner(adapter);
-  const lines = await removeClosedCopies(join(workDir, repoFolder(repo.url)), workDir, tasks, owner, git).catch((err: unknown) => [`The worktrees of closed tasks stay this turn: ${message(err)}`]);
+  const lines = await removeClosedCopies(join(workDir, repoFolder(repo.url)), workDir, tasks, owner, git, reach).catch((err: unknown) => [`The worktrees of closed tasks stay this turn: ${message(err)}`]);
   for (const line of lines) log(line);
 }
 
@@ -348,7 +356,7 @@ export async function runJob(adapter: ProviderAdapter, msg: JobRun, dir: string,
   try {
     const place = await placeOfTurn(adapter, msg, dir);
     const repoEnv = repo ? await openRepoInTime(adapter, msg, repo, place.workDir, limitMs, { dir, git, signal, prepareRepoBrowser, log, retryPauseMs }) : undefined;
-    await removeCopies(adapter, msg, place.workDir, git, log);
+    await removeCopies(adapter, msg, place.workDir, git, log, repoEnv);
     const placed = await placeDependencies(adapter, msg, place, { dependencies, dependenciesMs, git, signal });
     if (placed) emit({ kind: 'text', text: placed });
     /* hh-attach sends the turn's pictures with its token. The name has no KEY, SECRET or TOKEN in it, so Codex passes it on. */

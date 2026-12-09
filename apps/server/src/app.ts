@@ -108,7 +108,7 @@ import { overLink } from './auth/tunnel.js';
 import type { AgentSql } from './db/agent-sql.js';
 import type { Db } from './db/client.js';
 
-import { githubReaders, type CiDispatcher, type CiReader, type CompareReader, type MergeReader, type TreeReader } from './modules/testruns/compare.js';
+import { githubReaders, type CiDispatcher, type CiReader, type CompareReader, type FileReader, type MergeReader, type TreeReader } from './modules/testruns/compare.js';
 import { readGitAncestry, type GitAncestryReader } from './modules/testruns/git-ancestry.js';
 import { GitHubLimits, limitRecord, repoScopeOf, type ScopedRepo } from './modules/testruns/github-limit.js';
 import { MergedAnswers } from './modules/departments/branches.js';
@@ -131,7 +131,7 @@ import { modelsReader, type ModelsReader } from './modules/subscriptions/api-mod
 /* logger is off unless given: tests stay quiet, main.ts turns it on so errors reach the container log. templates are read
    from config.templatesDir unless given: a test file reads them once for all its servers. onRoute is called for every
    route before any is added; a test uses it to ask each route what it tells a stranger. */
-export type Deps = { db: Db; config: Config; logger?: FastifyServerOptions['logger']; agentSql?: AgentSql | null; onRoute?: (route: { method: string | string[]; url: string }) => void; vendorUrls?: Partial<Record<ProviderId, string>>; readCommit?: CommitReader; markCommit?: CommitMarker; readCompare?: CompareReader; readTree?: TreeReader; readCi?: CiReader; dispatchCi?: CiDispatcher; readBranches?: BranchReader; createBranch?: BranchCreator; readTags?: TagReader; readMerged?: MergeReader; readGitAncestry?: GitAncestryReader; createRepository?: RepositoryCreator; createSpreadsheet?: SpreadsheetCreator; createIssue?: IssueCreator; readModels?: ModelsReader; clock?: () => number; templates?: Templates; released?: readonly Released[]; worldPacks?: WorldPackRegistry };
+export type Deps = { db: Db; config: Config; logger?: FastifyServerOptions['logger']; agentSql?: AgentSql | null; onRoute?: (route: { method: string | string[]; url: string }) => void; vendorUrls?: Partial<Record<ProviderId, string>>; readCommit?: CommitReader; markCommit?: CommitMarker; readCompare?: CompareReader; readTree?: TreeReader; readRepoFile?: FileReader; readCi?: CiReader; dispatchCi?: CiDispatcher; readBranches?: BranchReader; createBranch?: BranchCreator; readTags?: TagReader; readMerged?: MergeReader; readGitAncestry?: GitAncestryReader; createRepository?: RepositoryCreator; createSpreadsheet?: SpreadsheetCreator; createIssue?: IssueCreator; readModels?: ModelsReader; clock?: () => number; templates?: Templates; released?: readonly Released[]; worldPacks?: WorldPackRegistry };
 
 /* What routes get: the deps, the live node connections, the live stream to browsers, the terminals people watch, the
    check for newer builds, access to the computer the server runs on, the company's public link, its ACME answers and
@@ -213,14 +213,15 @@ declare module 'fastify' {
 
 /* The few routes that answer without a session. Over the link they say nothing a stranger could use to tell which
    company or which build is behind the name beyond what the page at / already shows. The health answer is 503 while the
-   app is off, so a check can tell it has not started. */
+   app is off, so a check can tell it has not started; one its keeper keeps off on purpose is well, and says why. */
 function publicRoutes(app: FastifyInstance, { config, db, mode }: Ctx): void {
   const { version, commit, migrations } = config;
   const build = pageBuild(config.webDist);
   app.get('/api/health', async (req, reply) => {
-    const ok = mode.current() !== 'off';
+    const off = mode.offWhy();
+    const ok = mode.current() !== 'off' || off !== null;
     if (!ok) reply.code(503);
-    return req.overLink ? { ok } : { ok, version, commit, mode: mode.current() };
+    return req.overLink ? { ok } : { ok, version, commit, mode: mode.current(), ...(off ? { off } : {}) };
   });
   app.get('/api/version', async req => {
     if (req.overLink) await requirePerson(req, db);

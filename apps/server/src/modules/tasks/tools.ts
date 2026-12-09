@@ -13,7 +13,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
-import { agents, DECISION_TOPICS, departments, people, SUBTASK_REASONS, tasks, type AgentKind, type DecisionTopic } from '../../db/schema.js';
+import { agents, DECISION_TOPICS, departments, people, requests, SUBTASK_REASONS, tasks, type AgentKind, type DecisionTopic } from '../../db/schema.js';
 import { repoAt } from '../departments/repository.js';
 import { ApiError } from '../../errors.js';
 import { commitApprovalRequired } from './commit-approval.js';
@@ -27,9 +27,11 @@ import { Text } from './long-text.js';
 import { Recorded } from './recorded.js';
 import { agentSeesTask as sees, taskLines, type TaskDetail } from './views.js';
 import { checksTask } from './look-checker.js';
+import { placeOf, recipientFor } from '../routing/recipients.js';
 import { taskByRef } from './lookup.js';
-import { editTurn, giveTasks, turnName, turnRows, type Scope } from './turns.js';
-import { recordRelease, uncheckedInRelease } from './releases.js';
+import { editTurn, giveTasks, turnName, turnRows, type Giver, type Scope } from './turns.js';
+import { recordPatchRelease, uncheckedToApprove } from './patch-releases.js';
+import { recordRelease } from './releases.js';
 import type { UncheckedItem } from './unchecked.js';
 import { topDepartment } from './turn-department.js';
 import { setUrgent } from './urgency.js';
@@ -129,7 +131,7 @@ const uncheckedCard = (unchecked?: UncheckedItem[] | null): { unchecked?: Unchec
 
 /* What the release of the commit an approval is asked of brings that no check covers; a choice names no commit. */
 const uncheckedAsked = (ctx: Ctx, task: Task, commit?: string, options?: unknown[]): Promise<UncheckedItem[] | null> =>
-  commit && !options?.length ? uncheckedInRelease(ctx, task, commit) : Promise.resolve(null);
+  commit && !options?.length ? uncheckedToApprove(ctx, task, commit) : Promise.resolve(null);
 
 /* An approval of a commit that the department's rule or autonomous release lets go, where it does. A release that brings
    what no check covers always goes to a person, who sees that on the card. */
@@ -151,7 +153,31 @@ const TurnkeyInput = z.strictObject({
   baseCommit: z.string().regex(/^[0-9a-f]{40}$/).describe(`The ${START_COMMIT}. It holds where the turn branch was as your work started.`),
 });
 
-const TurnItem = z.object({ department: z.uuid().optional().describe('Its department; a head may leave it out.'), product: z.uuid().optional(), title: Title, brief: Brief, body: Body, workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: z.boolean().optional().describe('Marks this work and its child tasks urgent. Urgent work takes no slot and waits for none: it goes past the queue, to the department\'s hotfix lane.'), small: z.boolean().optional().describe('One place, a clear result: a small addition of the same product may join a running slot of the department\'s turn instead of waiting in the queue.'), askedBy: z.uuid().optional().describe('Orchestrator only: the person whose request this work carries out, as company lists people. It is shown as who asked, goes down the whole tree, and puts the work in that person\'s own list. Name it only for a person\'s request; leave it out for work you started yourself.'), ...TrackerFields });
+/* Whether an agent holds an open internal request of the task, as the head or project manager a stuck request went to does
+   for a task of another department: it reads the task and answers with a comment (#2470). Only while the request is still
+   its to answer, as a stuck one goes to whoever stands above its asker now, and never a task a person's own assistant holds,
+   does or gave out, which stays that person's. */
+async function triages(ctx: Pick<Ctx, 'db'>, agent: Pick<Agent, 'id'>, task: Task): Promise<boolean> {
+  const [open] = await ctx.db.select({ kind: requests.kind, asker: requests.agentId }).from(requests)
+    .where(and(eq(requests.taskId, task.id), eq(requests.triageAgentId, agent.id), eq(requests.audience, 'internal'), eq(requests.status, 'open'))).limit(1);
+  if (!open || (await heldByAssistant(ctx.db, [task.assigneeAgentId, task.executorAgentId, task.createdByAgentId]))) return false;
+  return open.kind !== 'stuck' || (await stuckAddressee(ctx, open.asker, task)) === agent.id;
+}
+
+/* The one a stuck request of this asker goes to now, as answering it reads it. */
+async function stuckAddressee(ctx: Pick<Ctx, 'db'>, askerId: string, task: Task): Promise<string | null> {
+  const [asker] = await ctx.db.select().from(agents).where(eq(agents.id, askerId));
+  return asker ? ((await recipientFor(ctx, { kind: 'escalation', from: asker, ...placeOf(task) }))?.id ?? null) : null;
+}
+
+/* Whether a person's own assistant is one of these: work it is part of stays that person's. */
+async function heldByAssistant(db: Ctx['db'], ids: (string | null)[]): Promise<boolean> {
+  const named = ids.filter((id): id is string => id !== null);
+  return named.length > 0 && (await db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, named), eq(agents.kind, 'assistant'))).limit(1)).length > 0;
+}
+
+const Urgent = z.boolean().optional().describe('Marks this work and its child tasks urgent (child tasks inherit their parent\'s urgency). Urgent work takes no slot and waits for none: it goes past the queue, to the department\'s hotfix lane.');
+const TurnItem = z.object({ department: z.uuid().optional().describe('Its department; a head may leave it out.'), division: z.uuid().optional().describe("Instead of a department, a division: its project manager takes the task and hands its parts to the division's departments. A head gives its own division work only as a request."), product: z.uuid().optional(), title: Title, brief: Brief, body: Body, workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: Urgent, small: z.boolean().optional().describe('One place, a clear result: a small addition of the same product may join a running slot of the department\'s turn instead of waiting in the queue.'), askedBy: z.uuid().optional().describe('Orchestrator only: the person whose request this work carries out, as company lists people. It is shown as who asked, goes down the whole tree, and puts the work in that person\'s own list. Name it only for a person\'s request; leave it out for work you started yourself.'), ...TrackerFields });
 const Turn = z.number().int().positive().describe('The turn number, like 2. Each department numbers its own turns.');
 /* The tools an agent gets for tasks, by its kind. Each one checks that the task is the agent's to move. */
 export function registerTaskTools(server: McpServer, ctx: Ctx, job: ToolJob): void {
@@ -222,6 +248,14 @@ class TaskTools {
     return top.id;
   }
 
+  /* Whose work this agent gives out: a project manager the departments of its division's, anyone else as it lays out turns. */
+  private async giveScope(): Promise<Giver> {
+    if (this.job.agentKind !== 'manager') return this.turnScope();
+    const { divisionId } = await this.me();
+    if (!divisionId) throw refuse(403, 'task_not_yours', 'You run no division, so you give no work.');
+    return { division: divisionId };
+  }
+
   private registerManagementTools(): void {
     this.registerUpdateTask();
     this.registerCancelTask();
@@ -270,14 +304,12 @@ class TaskTools {
 
   private async seesFor(sight: 'move' | 'read' | 'comment', agent: Agent, task: Task): Promise<boolean> {
     if (sight === 'move') return false;
-    return (sight === 'read' && await this.canInspect(agent, task)) || checksTask(this.db, agent, task);
+    return (sight === 'read' && await this.canInspect(agent, task)) || (await checksTask(this.db, agent, task)) || triages(this.ctx, agent, task);
   }
 
   private async canInspect(agent: Agent, task: Task): Promise<boolean> {
     if (!agent.skills.some(id => this.ctx.templates.skills.get(id)?.grants.includes('agents'))) return false;
-    const holders = [task.assigneeAgentId, task.executorAgentId].filter(id => id !== null);
-    const privateHolder = holders.length && (await this.db.select(idOnly(agents)).from(agents).where(and(inArray(agents.id, holders), eq(agents.kind, 'assistant')))).length;
-    return !privateHolder;
+    return !(await heldByAssistant(this.db, [task.assigneeAgentId, task.executorAgentId]));
   }
 
   private async where(t: Task): Promise<string> {
@@ -472,7 +504,7 @@ class TaskTools {
           "Adds a note to a task's log for everyone on it. Whoever gave out a member task that is blocked can answer it with a comment, " +
           'which opens it again and wakes its executor with your words, once in a piece of work: blocked again after that, it opens with the answer written into it by update_task. ' +
           'A comment from a person or another agent also ends an external wait and wakes its holder. A note that should leave the wait standing goes to its holder with message_employee naming no task. ' +
-          'The current head or orchestrator resolves its internal stuck request with a comment. To hand work on, use the task\'s own moves.',
+          'The head, project manager or orchestrator a stuck request went to resolves it with a comment. To hand work on, use the task\'s own moves.',
         inputSchema: { task: Ref, text: Text.trim().min(1) },
       },
       async ({ task: ref, text }) =>
@@ -481,6 +513,7 @@ class TaskTools {
           this.plain(task, text);
           const moved = (await resolveStuckComment(this.ctx, this.job, task.id, text)) ?? (await comment(this.ctx, { agentId: this.job.agentId }, task.id, text));
           if ('held' in moved && moved.held) return { text: `Noted on #${task.number}. It stays blocked: its executor blocked it again after a comment opened it. Write the answer into the task with update_task, which opens it again, give it to someone else, or cancel it.`, moved };
+          if (moved.task.status === 'blocked' && !moved.wakes.length) return { text: `Noted on #${task.number}. It stays blocked: this comment did not open it. The head of its department or the orchestrator writes the answer into it with update_task, which opens it again.`, moved };
           return { text: moved.wakes.length ? `Noted on #${task.number}. It is open again, and its executor goes on with your answer.` : `Noted on #${task.number}.`, moved };
         }),
     );
@@ -651,15 +684,18 @@ class TaskTools {
       'add_tasks',
       {
         description:
-          (this.boss ? 'Gives tasks to the heads of their departments, each task naming its department, ' : 'Gives tasks of your own department to you as its head, ') +
+          (this.boss || this.job.agentKind === 'manager'
+            ? `Gives tasks to the heads of their departments${this.boss ? '' : ' of your division'}, each task naming its department, `
+            : 'Gives tasks of your own department to you as its head, ') +
           'who take them on at once, unless every slot of the department\'s turn is busy: then the task waits in the department\'s queue for the next turn, with no one woken, and the answer says which. Work flows, nothing else waits for a turn. No turn holds a task: it joins its department\'s open turn, the next release, as its result is accepted into the turn branch. Follow the shared admission rule in hh-lead-tasks. ' +
           'A member of a turnkey team does a task end to end alone; everybody else\'s goes through the route of its department.',
         inputSchema: { tasks: z.array(TurnItem), improvement: Improvement.optional(), backlog: Backlog.optional() },
       },
       async input =>
         this.run(async () => {
-          const scope = await this.turnScope();
-          await this.urgentFromCeo(input.tasks.map(t => ({ ...t, department: t.department ?? scope ?? '' })));
+          const scope = await this.giveScope();
+          const own = typeof scope === 'string' ? scope : null;
+          await this.urgentFromCeo(input.tasks.filter(t => !t.division).map(t => ({ ...t, department: t.department ?? own ?? '' })));
           const items = await Promise.all(input.tasks.map(async ({ goal, responsible, why, due, pipeline, stage, priority, askedBy, ...item }) => ({ ...item, askedByPersonId: askedBy, ...(await trackerInputOf(this.ctx, this.job.companyId, { goal, responsible, why, due, pipeline, stage, priority })) })));
           const given = await giveTasks(this.ctx, { companyId: this.job.companyId, agentId: this.job.agentId, jobId: this.job.id }, items, input.improvement, input.backlog, scope);
           return { text: given.text, moved: { wakes: given.wakes } };
@@ -672,7 +708,7 @@ class TaskTools {
       'set_urgent',
       {
         description:
-          'Says whether a task with nothing above it is urgent, with all the work under it: as the company owner in any turn. Nobody is woken and nothing else of the work changes.',
+          'Says whether a task with nothing above it is urgent, with all the work under it: as the company owner in any turn. Nobody is woken and nothing else of the work changes. Clearing is refused while a member of a team that takes only urgent work still holds work of the tree: hand that work on first.',
         inputSchema: { task: Ref, urgent: z.boolean() },
       },
       async ({ task: ref, urgent }) =>
@@ -704,13 +740,15 @@ class TaskTools {
       {
         description:
           "Records the release of your department's open turn before main moves, on the release task you hold: commit is a commit of the turn branch turn-<number>, its head or one the branch went past while it was checked. The release relies on the repository's CI for that exact commit: the GitHub Actions runs of it, which Hornhoof reads from github.com, never from your word; commit statuses and the checks of other apps prove nothing. Green CI, every job of every full run of the release workflow finished with success and no test job skipped, records it with no run, while a run of any other workflow, and a run of the release workflow that was not started by hand with its input full, counts for nothing; red CI, CI still under way and CI that ran nothing that succeeded refuse, naming the check and its link, so push the fix or let CI finish and record it again; a repository with no CI at all records with no run; a host that cannot be read now, or whose request limit is used up, records nothing and says so, and a repository on another host than github.com is refused as unreadable. Where no full run of the release workflow is on the commit yet, it starts that workflow with the input full set on the turn branch itself, once for each commit, which must be the head of the branch, and answers 'CI started, run N; the release records when it\'s green' with recorded false: the minute round then records the release when CI is green on that exact commit and tells you, or tells you why it did not, so start no run yourself and record nothing by hand. A token that cannot start workflows, or a repository whose settings name no release workflow (a person names it there, by the path of its file; Hornhoof never works it out, and says: name the release workflow in the repository settings), refuses and says why. The department's commit rule says whether the task needs approval of that exact commit. An unset rule needs no approval, but a release that brings what no check covers is recorded only once a person approved a card naming exactly that, whatever the rule, and autonomous release never approves it. When required, ask_person with commit asks the person responsible, or the orchestrator can answer for the owner. With autonomous release on, proof of each change can satisfy the approval rule and is recorded in its log. It uses an independent checker or, for turnkey work, the holder's own review, security check and tests, which cover only the first-parent line from the commit its holder named down to where its branch started. " +
-          'It says what the release brings, whether each of its commits was checked, and which results of the turn it leaves out because they joined the branch after the commit. The turn branch never stops for a release: keep taking finished work into it. Then fast-forward main to the commit and tag it vX.Y.Z, the next version of your department\'s repository after its own last version tag, which the answer names, or its first version tag where it has none: the tag closes the turn, and what the release left out goes into the next turn, whose branch you create from the head of this one.',
-        inputSchema: { task: Ref, commit: z.string().regex(/^[a-f0-9]{40}$/).describe("The exact commit of the turn branch: its head, where CI is to start on it, or one the repository's CI checked.") },
+          'It says what the release brings, whether each of its commits was checked, and which results of the turn it leaves out because they joined the branch after the commit. The turn branch never stops for a release: keep taking finished work into it. Then fast-forward main to the commit and tag it vX.Y.Z, the next version of your department\'s repository after its own last version tag, which the answer names, or its first version tag where it has none: the tag closes the turn, and what the release left out goes into the next turn, whose branch you create from the head of this one. ' +
+          "With branch, it records instead a patch X.N.k of your department's last release, Turn N tagged vX.N.0, before main moves: branch is release-X.N.k, whose commit names X.N.k in package.json, holds vX.N.0 and main, and brings nothing of the open turn's branch. A patch brings only the checked candidates of your department's tasks that passed all their stages, merges and the version commit, which changes nothing but our own versions in package.json files and package-lock.json and adds the [X.N.k] section to CHANGELOG.md; anything else refuses the record, with no approval to let it in. CI and the commit rule are as for a turn's release. Its tag vX.N.k belongs to Turn N, closes nothing and leaves the open turn open, and each task it brought is then closed with report on a commit of it.",
+        inputSchema: { task: Ref, commit: z.string().regex(/^[a-f0-9]{40}$/).describe("The exact commit of the turn branch: its head, where CI is to start on it, or one the repository's CI checked."), branch: z.string().regex(/^release-\d+\.\d+\.\d+$/).optional().describe('Only for a patch of the last release: its branch release-X.N.k, whose commit this then is.') },
       },
       async input =>
         this.run(async () => {
           const ref = typeof input.task === 'number' ? input.task : Number(String(input.task).replace(/^#/, ''));
-          const recorded = await recordRelease(this.ctx, this.job.agentId, this.job.companyId, { task: ref, commit: input.commit });
+          const asked = { task: ref, commit: input.commit };
+          const recorded = input.branch ? await recordPatchRelease(this.ctx, this.job.agentId, this.job.companyId, { ...asked, branch: input.branch }) : await recordRelease(this.ctx, this.job.agentId, this.job.companyId, asked);
           return { text: JSON.stringify(recorded) };
         }),
     );
@@ -720,8 +758,8 @@ class TaskTools {
     this.server.registerTool(
       'create_task',
       {
-        description: 'Assigns one whole result in your department. Code follows Architecture (unless small or shared with its Development owner), Development, Review, risk-based Security, then Tests on the final candidate. Coordination has only a checked report over accepted child results. Optional Cleanup is enabled only by the head and runs after Review. A code task needs its repository paths (paths), and the product whose repository it changes when that is not the department\'s own; one task changes one repository, so a change across repositories is a task per repository. checker ids are optional, otherwise eligible skill owners are selected. Without an explicit result kind, a repository means code; work without a repository finishes with a checked report and no invented Git candidate. A document is files, not code, even where the department keeps a repository: no paths and no commit, its holder attaches the files and hands them in with submit, and the head closes it with report. A task given to a member of a turnkey team goes through no echelons, whatever its text says: its holder does it end to end alone and closes it with report, with no checker, Cleanup or paths; everybody else\'s goes through the route of its department. No task is in a turn until its result is accepted into the open turn\'s branch. Never write the echelons into a task\'s text: the route is the server\'s.',
-        inputSchema: { title: Title, brief: Brief, body: Body, executor: z.uuid(), architectAgentId: z.uuid().optional().describe('Optional distinct Architecture owner; when omitted or equal to executor, Architecture collapses into Development.'), resultKind: z.enum(['code', 'document', 'coordination']).optional(), reviewerAgentId: z.uuid().optional(), securityAgentId: z.uuid().optional(), testsAgentId: z.uuid().optional(), cleanup: z.boolean().optional(), paths: z.array(z.string().min(1).max(500)).max(100).optional(), parent: Ref.optional(), product: Product.optional(), after: After.optional(), afterPlans: AfterPlans.optional(), independentPart: IndependentPart.optional(), independentNone: IndependentNone.optional(), workKind: WorkKind.optional(), riskClass: RiskClass.optional(), small: z.boolean().optional(), subtaskReason: z.enum(SUBTASK_REASONS).optional().describe('Required with parent, and only then: why this is a task of its own and not a step in its parent\'s body. independent_result: a result a person can check on its own. other_owner: other skills, another department or an independent checker. parallel_block: work that runs at the same time as its siblings and shortens the whole. At most 3 sub-tasks per task without the head, 5 under any parent, 3 levels deep; no coordination task holds one sub-task only: assign that task directly.'), ...TrackerFields },
+        description: 'Assigns one whole result in your department. Code follows Architecture (unless small or shared with its Development owner), Development, Review, risk-based Security, then Tests on the final candidate. Coordination has only a checked report over accepted child results. Optional Cleanup is enabled only by the head and runs after Review. A code task needs its repository paths (paths), and the product whose repository it changes when that is not the department\'s own; one task changes one repository, so a change across repositories is a task per repository. checker ids are optional, otherwise eligible skill owners are selected. Without an explicit result kind, a repository means code; work without a repository finishes with a checked report and no invented Git candidate. A document is files, not code, even where the department keeps a repository: no paths and no commit, its holder attaches the files and hands them in with submit, and the head closes it with report. A task given to a member of a turnkey team goes through no echelons, whatever its text says: its holder does it end to end alone and closes it with report, with no checker, Cleanup or paths; everybody else\'s goes through the route of its department. Set urgent on a top-level task to send urgent work past the queue to the urgent lane (including members of urgentOnly teams); child tasks inherit their parent\'s urgency. No task is in a turn until its result is accepted into the open turn\'s branch. Never write the echelons into a task\'s text: the route is the server\'s.',
+        inputSchema: { title: Title, brief: Brief, body: Body, executor: z.uuid(), architectAgentId: z.uuid().optional().describe('Optional distinct Architecture owner; when omitted or equal to executor, Architecture collapses into Development.'), resultKind: z.enum(['code', 'document', 'coordination']).optional(), reviewerAgentId: z.uuid().optional(), securityAgentId: z.uuid().optional(), testsAgentId: z.uuid().optional(), cleanup: z.boolean().optional(), paths: z.array(z.string().min(1).max(500)).max(100).optional(), parent: Ref.optional(), product: Product.optional(), after: After.optional(), afterPlans: AfterPlans.optional(), independentPart: IndependentPart.optional(), independentNone: IndependentNone.optional(), workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: Urgent, small: z.boolean().optional(), subtaskReason: z.enum(SUBTASK_REASONS).optional().describe('Required with parent, and only then: why this is a task of its own and not a step in its parent\'s body. independent_result: a result a person can check on its own. other_owner: other skills, another department or an independent checker. parallel_block: work that runs at the same time as its siblings and shortens the whole. At most 3 sub-tasks per task without the head, 5 under any parent, 3 levels deep; no coordination task holds one sub-task only: assign that task directly.'), ...TrackerFields },
       },
       async input =>
         this.run(async () => {
@@ -735,7 +773,7 @@ class TaskTools {
           const after = await this.afterIds(input.after);
           await this.checkCreatedScope(agent, executor, input);
           await requireTreeRules(this.ctx, { id: agent.id, kind: agent.kind, departmentId: agent.departmentId }, parent, input.subtaskReason);
-          const moved = await createTask(this.ctx, { agentId: agent.id }, { subtaskReason: input.subtaskReason, title: input.title, brief: input.brief, body: input.body, departmentId: agent.departmentId, productId: input.product ?? null, parentId: parent?.id ?? null, assigneeAgentId: executor.id, architectAgentId: architect?.id, executor: input.resultKind !== 'coordination', resultKind: input.resultKind, reviewerAgentId: input.reviewerAgentId, securityAgentId: input.securityAgentId, testsAgentId: input.testsAgentId, cleanup: input.cleanup, paths: input.paths, after, afterPlans: await this.afterPlansOf(input.afterPlans), independentPart: input.independentPart, independentNone: input.independentNone, workKind: input.workKind, riskClass: input.riskClass, small: input.small, ...(await trackerInputOf(this.ctx, this.job.companyId, input)) });
+          const moved = await createTask(this.ctx, { agentId: agent.id }, { subtaskReason: input.subtaskReason, title: input.title, brief: input.brief, body: input.body, departmentId: agent.departmentId, productId: input.product ?? null, parentId: parent?.id ?? null, assigneeAgentId: executor.id, architectAgentId: architect?.id, executor: input.resultKind !== 'coordination', resultKind: input.resultKind, reviewerAgentId: input.reviewerAgentId, securityAgentId: input.securityAgentId, testsAgentId: input.testsAgentId, cleanup: input.cleanup, paths: input.paths, after, afterPlans: await this.afterPlansOf(input.afterPlans), independentPart: input.independentPart, independentNone: input.independentNone, workKind: input.workKind, riskClass: input.riskClass, urgent: input.urgent, small: input.small, ...(await trackerInputOf(this.ctx, this.job.companyId, input)) });
           return { text: await this.createdTaskText(moved.task, executor, architect), moved };
         }),
     );
@@ -743,8 +781,8 @@ class TaskTools {
 
   private registerUpdateTask(): void {
     this.server.registerTool('update_task', {
-      description: 'The department head revises the current task or checking owner without returning it to the author. With echelonStage and ownerAgentId, assigns an eligible owner to a future pending echelon stage without moving or waking the current owner; producer, model capability, ability and scope rules still apply. stage is the stage of the tracker pipeline, not an echelon stage. An eligible owner resumes a waiting stage on its current candidate. Optional Cleanup is decided before Review hands forward; cleanupForTurn applies the same explicit choice to this department in the turn, including new tasks.',
-      inputSchema: { task: Ref, title: Title.optional(), brief: Brief.optional(), body: Body.optional(), executor: z.uuid().optional(), echelonStage: z.enum(ECHELON_STAGES).optional().describe('A future pending echelon stage of this task to give ownerAgentId in advance.'), ownerAgentId: z.uuid().optional(), paths: z.array(z.string().min(1).max(500)).max(100).optional(), cleanup: z.boolean().optional(), cleanupForTurn: z.boolean().optional(), after: After.optional(), afterPlans: AfterPlans.optional(), independentPart: IndependentPart.optional(), independentNone: IndependentNone.optional(), workKind: WorkKind.optional(), riskClass: RiskClass.optional(), small: z.boolean().optional(), ...TrackerFields },
+      description: 'The department head revises the current task or checking owner without returning it to the author. Set or clear urgent on a top-level task (propagating to child tasks) to move work into or out of the urgent lane, including alongside executor for an urgentOnly team. Clearing is refused while a member of an urgentOnly team still holds work of the tree or owns a stage of it still to run: hand that work on first. With echelonStage and ownerAgentId, assigns an eligible owner to a future pending stage or refreshes the active checking assignment for its current owner after a fallback. An assignment on its own wakes nobody. Producer, model capability, ability and scope rules still apply. stage is the stage of the tracker pipeline, not an echelon stage. An eligible owner resumes a waiting stage on its current candidate. Optional Cleanup is decided before Review hands forward; cleanupForTurn applies the same explicit choice to this department in the turn, including new tasks.',
+      inputSchema: { task: Ref, title: Title.optional(), brief: Brief.optional(), body: Body.optional(), executor: z.uuid().optional(), echelonStage: z.enum(ECHELON_STAGES).optional().describe('A future pending stage to assign, or the active checking stage to refresh for its current owner.'), ownerAgentId: z.uuid().optional(), paths: z.array(z.string().min(1).max(500)).max(100).optional(), cleanup: z.boolean().optional(), cleanupForTurn: z.boolean().optional(), after: After.optional(), afterPlans: AfterPlans.optional(), independentPart: IndependentPart.optional(), independentNone: IndependentNone.optional(), workKind: WorkKind.optional(), riskClass: RiskClass.optional(), urgent: z.boolean().optional().describe('Sets or clears urgent on a top-level task and all child tasks under it; with urgent true, queued work goes past the queue and executor may name a member of an urgentOnly team in the same call; urgent false is refused while a member of an urgentOnly team still holds work of the tree.'), small: z.boolean().optional(), ...TrackerFields },
     }, async ({ task: ref, after, afterPlans, goal, responsible, why, due, pipeline, stage, priority, ...changes }) => this.run(async () => {
       const { agent, task } = await this.find(ref);
       const tracker = { goal, responsible, why, due, pipeline, stage, priority };
@@ -836,7 +874,7 @@ class TaskTools {
     this.server.registerTool(
       'submit',
       {
-        description: 'Hands the current Development or checking-stage candidate forward. Where task.echelons says document: attach the files to the task, give summary and evidence, and name no review. Review and Security fix findings themselves on the same branch, without returning to the author. At Tests, submit a new test-only repair on the same branch and base: the delta from the current candidate may change only test, tests or e2e directories, or *.test.* and *.spec.* files. Source repairs use report with done false and verification.delta, preserving the task and candidate history. When the candidate\'s own change passed and it only needs the main line, or the open turn branch of its department that went on (the turn takes a candidate only by fast-forward), its owner merges that line into the candidate branch and submits the merge with review.baseCommit naming the commit taken in: the candidate stays at Tests to be checked again, unless its previous Review was skipped on an author receipt. A new commit then needs Review. summary: what you did; evidence: the command you ran and what it printed, the link, the check. review.baseCommit is the commit the change starts from. The server reads the head of the branch named after the task (task-<number> or the only task-<number>-...), or of review.branch when the work is on another branch; a repair stays on the branch of the candidate it repairs. review.commit, when given, must be that head. Without a readable commit the submission is refused with the reason. Check the change before handing it forward. Where task.echelons says document, recorded names where the result is recorded (a path in the department\'s repository, or the name of a file attached to the task), and the hand-in is refused without it. Submitting starts no test run.',
+        description: 'Hands the current Development or checking-stage candidate forward. Where task.echelons says document: attach the files to the task, give summary and evidence, and name no review. Review and Security fix findings themselves on the same branch, without returning to the author. At Tests, submit a new test-only repair on the same branch and base: the delta from the current candidate may change only test, tests or e2e directories, or *.test.* and *.spec.* files. Source repairs use report with done false and verification.delta, preserving the task and candidate history. When the candidate\'s own change passed and it only needs the main line, or the open turn branch of its department that went on (the turn takes a candidate only by fast-forward), its owner merges that line into the candidate branch and submits the merge with review.baseCommit naming the commit taken in: at Tests the candidate stays at Tests to be checked again, unless its previous Review was skipped on an author receipt; in ready, the executor or the head submits a two-parent merge of the verified candidate with the current turn or main head, which stays ready when the task\'s files are unchanged (with type and lint proof in evidence) and returns to Tests when the merge changes them. A new commit after a skipped Review needs Review. summary: what you did; evidence: the command you ran and what it printed, the link, the check. review.baseCommit is the commit the change starts from. The server reads the head of the branch named after the task (task-<number> or the only task-<number>-...), or of review.branch when the work is on another branch; a repair stays on the branch of the candidate it repairs, and when it merges a newer main or open-turn commit into that candidate, review.baseCommit moves to the commit taken in so scope is checked from it. review.commit, when given, must be that head. Without a readable commit the submission is refused with the reason. Check the change before handing it forward. Where task.echelons says document, recorded names where the result is recorded (a path in the department\'s repository, or the name of a file attached to the task), and the hand-in is refused without it. Submitting starts no test run.',
         inputSchema: { task: Ref, summary: Text.trim().min(1), evidence: Text.trim().min(1), review: ReviewSubmission.optional(), recorded: Recorded.optional(), operationId: z.uuid().optional() },
       },
       async ({ task: ref, summary, evidence, review, recorded, operationId }) =>

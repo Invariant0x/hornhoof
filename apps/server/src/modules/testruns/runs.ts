@@ -1,6 +1,6 @@
 import { taskFor, logName, type Run } from './run-records.js';
 import { OLD_NODE_REFUSAL_MARK } from '../../locales/ru.js';
-import { WORK_MEMORY_GB, TEST_MINUTES, UNMEASURED_QUIET_MS, OPEN_RUNS, WAIT_MS, AWAY_MS, RERUNS } from './constants.js';
+import { WORK_MEMORY_GB, TEST_MINUTES, UNMEASURED_QUIET_MS, OPEN_RUNS, WAIT_MS, QUEUED_NOTICE_MS, AWAY_MS, RERUNS } from './constants.js';
 import type { KeptFiles, NodeMessage, RunKind, Workspace } from '@hornhoof/protocol';
 import { countOnly, idOnly, only } from '../../db/selections.js';
 import { refusePaused } from '../tasks/pause.js';
@@ -34,7 +34,7 @@ import { pickMachine } from './pick.js';
 import { runPurpose, runScope, scopeSource, scopeWords } from './purpose.js';
 import { closeFileCache, keptFor, recordPartFiles, rememberKept, reuseLines, reuseView } from './reuse.js';
 import { keepPartTimings } from './timings.js';
-import { alertSilentPart } from './part-silence.js';
+import { alertQueuedRun, alertSilentPart } from './part-silence.js';
 import { heldMachines, holdsBuiltin, holdsMachine } from '../network/follow.js';
 import { builtinName } from '../nodes/builtin.js';
 import { endPartChecks, partsOfNode as ofNode, reconcilePartChecks } from '../nodes/check-slots.js';
@@ -103,9 +103,11 @@ const ENDED_HOW: Record<string, (run: Pick<Run, 'timeoutMs' | 'commitSha'>, p: P
   silent: () => 'it was stopped after too long without output or results',
   upper_limit: run => `it reached the upper time limit of ${took(run.timeoutMs)}`,
   clone_failed: run => (run.commitSha ? 'the pinned commit could not be fetched' : 'the branch could not be cloned'),
-  files_failed: () => "the task's files could not be fetched onto its machine",
+  /* Before the command, the task's files did not come; after a command that passed, what it made did not go (#2295). */
+  files_failed: (_run, p) => (p.exitCode === 0 ? 'its command passed, but what it made did not go on the task, as Hornhoof could not be reached' : "the task's files could not be fetched onto its machine"),
   cancelled: () => 'it was stopped on its machine',
   machine_restarted: () => 'its machine restarted and lost it',
+  machine_interrupted: () => 'its machine stopped it though nobody asked',
   machine_offline: () => 'its machine went offline',
   machine_disconnected: () => 'its machine was disconnected from the company',
   subscription_removed: () => 'its machine lost the plan its node ran for',
@@ -128,12 +130,14 @@ function lostHow(run: Pick<Run, 'timeoutMs' | 'commitSha'>, p: Part): string {
 /* How a machine lost a part, after its name. */
 const LOST_HOW: Record<string, string> = {
   machine_restarted: 'restarted and lost it',
+  machine_interrupted: 'stopped it though nobody asked',
   machine_offline: 'went offline',
   machine_disconnected: 'was disconnected from the company',
   subscription_removed: 'lost the plan its node ran for',
 };
-/* A part lost in any way but a restart its node reported may still run on its machine. */
-const mayStillRun = (why: string) => why in LOST_HOW && why !== 'machine_restarted';
+/* A part lost in any way but a restart its node reported, or a stop it made itself, may still run on its machine. */
+const ENDED_THERE: ReadonlySet<string> = new Set(['machine_restarted', 'machine_interrupted']);
+const mayStillRun = (why: string) => why in LOST_HOW && !ENDED_THERE.has(why);
 /* A part of a test run runs again wherever it was lost; a part of work, which may publish, deploy or send something, only
    when it cannot still run, or when its agent said it may run twice. */
 const mayRepeat = (run: Pick<Run, 'kind' | 'repeatable'>, why: string) => run.kind === 'tests' || run.repeatable || !mayStillRun(why);
@@ -593,31 +597,42 @@ async function keepPartResults(ctx: Ctx, run: Run, part: Part, ended: Part, msg:
   catch (err) { ctx.log.error({ error: loggable(err), runId: run.id }, 'The file times of a test part could not be kept.'); }
 }
 
+/* A part its node ended as stopped while it still runs here: nobody stopped it, as a stop of a person, of its author or of
+   Hornhoof ends it here first. Its node stopped it itself, as when the machine check slot it ran in was lost while Hornhoof
+   restarted for its update, so it runs again as a part a machine lost does (#2295). */
+const stoppedUnasked = (part: Part, msg: TestsDone): boolean => part.status === 'running' && !msg.ok && msg.error === 'cancelled';
+
 /* The node's end of a part: its result, and its log on the task, also for a part that ended here first. */
 export async function partDone(ctx: Ctx, id: NodeIdentity, msg: TestsDone): Promise<void> {
   const { db } = ctx;
   if (isId(msg.partId)) {
     const [found] = await db.select({ part: testParts, run: testRuns }).from(testParts).innerJoin(testRuns, eq(testRuns.id, testParts.runId)).where(and(eq(testParts.id, msg.partId), ofNode(ctx, id)));
-    if (found && found.part.status !== 'queued') {
-      /* The node may have lost its connection before sending the live alert. Its final result survives reconnect. */
-      if (!msg.ok && msg.error === 'silent') await alertSilentPart(ctx, id, msg.partId)
-        .catch((err: unknown) => ctx.log.error({ error: loggable(err), partId: msg.partId }, 'The silent part alarm could not be sent.'));
-      const [ended] = await db
-        .update(testParts)
-        .set({ ...productPartEnd(ctx, id, found.run, found.part, msg), commit: msg.commit, exitCode: msg.exitCode, tail: tailOf(msg.log), finishedAt: new Date() })
-        .where(and(eq(testParts.id, msg.partId), eq(testParts.status, 'running')))
-        .returning();
-      endPartChecks(ctx, id, msg.partId, true);
-      await keepLog(ctx, found.run, found.part, msg.log);
-      if (ended) await keepPartResults(ctx, found.run, found.part, ended, msg);
-      if (ended) await stopWithPreparation(ctx, ended);
-      /* Also when the part had ended: the end the node sends again ends the run the first one did not reach. */
-      await settleRun(ctx, found.run.id);
-    } else endPartChecks(ctx, id, msg.partId, true);
+    if (found && stoppedUnasked(found.part, msg)) await loseParts(ctx, and(eq(testParts.id, msg.partId), ofNode(ctx, id))!, 'machine_interrupted');
+    else if (found && found.part.status !== 'queued') await recordPartEnd(ctx, id, found, msg);
+    else endPartChecks(ctx, id, msg.partId, true);
   }
   /* The node keeps the end until it hears this, and sends it again after a reconnect; a second one changes nothing. */
   ctx.hub.send(id, { type: 'tests.ack', partId: msg.partId });
   await pumpTests(ctx);
+}
+
+/* A part that ran here, as its node ended it: its result, its log on the task, also for a part that ended here first. */
+async function recordPartEnd(ctx: Ctx, id: NodeIdentity, found: { part: Part; run: Run }, msg: TestsDone): Promise<void> {
+  const { db } = ctx;
+  /* The node may have lost its connection before sending the live alert. Its final result survives reconnect. */
+  if (!msg.ok && msg.error === 'silent') await alertSilentPart(ctx, id, msg.partId)
+    .catch((err: unknown) => ctx.log.error({ error: loggable(err), partId: msg.partId }, 'The silent part alarm could not be sent.'));
+  const [ended] = await db
+    .update(testParts)
+    .set({ ...productPartEnd(ctx, id, found.run, found.part, msg), commit: msg.commit, exitCode: msg.exitCode, tail: tailOf(msg.log), finishedAt: new Date() })
+    .where(and(eq(testParts.id, msg.partId), eq(testParts.status, 'running')))
+    .returning();
+  endPartChecks(ctx, id, msg.partId, true);
+  await keepLog(ctx, found.run, found.part, msg.log);
+  if (ended) await keepPartResults(ctx, found.run, found.part, ended, msg);
+  if (ended) await stopWithPreparation(ctx, ended);
+  /* Also when the part had ended: the end the node sends again ends the run the first one did not reach. */
+  await settleRun(ctx, found.run.id);
 }
 
 /* A node said hello: parts it ran and no longer knows were lost with a restart, and parts it still has that ended here
@@ -669,11 +684,16 @@ export async function checkTestTimes(ctx: Ctx, now = new Date()): Promise<void> 
     const node = part.status === 'running' ? nodeOf(ctx, part) : null;
     const away = node && ctx.hub.awaySince(node);
     if (away && away + AWAY_MS < now.getTime()) await loseParts(ctx, eq(testParts.id, part.id), 'machine_offline');
-    if (part.status === 'queued' && part.queuedAt.getTime() + WAIT_MS < now.getTime()) {
-      await endParts(ctx, and(eq(testParts.id, part.id), eq(testParts.status, 'queued'))!, 'no_machine');
-    }
+    if (part.status === 'queued') await watchQueuedPart(ctx, run, part, now);
   }
   await pumpTests(ctx);
+}
+
+/* A part that waits for a machine is told of to who can bring one, and ends once it waited its longest. */
+async function watchQueuedPart(ctx: Ctx, run: Run, part: Part, now: Date): Promise<void> {
+  const waited = now.getTime() - part.queuedAt.getTime();
+  if (waited > WAIT_MS) return void (await endParts(ctx, and(eq(testParts.id, part.id), eq(testParts.status, 'queued'))!, 'no_machine'));
+  if (waited > QUEUED_NOTICE_MS) await alertQueuedRun(ctx, run, part.queuedAt).catch((err: unknown) => ctx.log.error({ error: loggable(err), runId: run.id }, 'The wait of a test run could not be told.'));
 }
 
 /* files: the task's files a part of work takes in; memory: the free memory, in GB, it needs; repeatable: it may run twice. */

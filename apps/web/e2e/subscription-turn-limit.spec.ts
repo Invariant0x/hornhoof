@@ -6,8 +6,8 @@ import { chooseTerminal } from './api';
 import { serveAgentWindow, SUB } from './agent-window-api';
 
 const words = {
-  en: { table: en, field: 'Concurrent turns per machine', problem: 'Enter a whole number from 1 to 5.', wait: 'Waiting for room on Codex (4 of 4)' },
-  ru: { table: ru, field: 'Одновременные ходы на одной машине', problem: 'Введите целое число от 1 до 5.', wait: 'Ждет места на подписке Codex (4 из 4)' },
+  en: { table: en, field: 'Department turns per machine', problem: 'Enter a whole number from 1 to 5.', wait: 'Waiting for room on Codex (4 of 4 in the department)' },
+  ru: { table: ru, field: 'Ходы отдела на машине', problem: 'Введите целое число от 1 до 5.', wait: 'Ждет места на подписке Codex (4 из 4 в отделе)' },
 };
 
 for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [1440, 375]) {
@@ -35,6 +35,7 @@ for (const lang of ['en', 'ru'] as const) for (const theme of ['light', 'dark'] 
     await page.getByRole('button', { name: ui.table.tables.openCard('Codex'), exact: true }).click();
     const card = page.getByRole('article', { name: 'Codex, Ivan', exact: true });
     await expect(card).toBeVisible();
+    await card.getByRole('tab', { name: new RegExp(`^${ui.table.tables.settings}`) }).click();
     const input = card.getByRole('spinbutton', { name: ui.field });
     expect(await input.count()).toBe(1);
     const settings = card.locator('form').filter({ has: page.getByRole('spinbutton', { name: ui.field }) });

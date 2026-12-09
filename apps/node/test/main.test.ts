@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, type Stats } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir, uptime } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ import { TerminalHost, type TermJob } from '../src/terminal/host.js';
 import { StreamMask } from '../src/terminal/mask.js';
 import { claudeProgram } from '../src/providers/claude-terminal.js';
 import { Tmux } from '../src/terminal/tmux.js';
-import type { ProviderAdapter, RunInput } from '../src/runner.js';
+import { ProgramNotStarted, type ProviderAdapter, type RunInput } from '../src/runner.js';
 import { isRemoved, writeState } from '../src/state.js';
 import type { runTests } from '../src/tests.js';
 import { eventually } from '../../../test-support/eventually.mjs';
@@ -1317,14 +1318,68 @@ describe('runNode', () => {
     await server.wait(() => server.received.some(m => m.type === 'load' && Array.isArray(m.live) && m.live.length === 0));
   });
 
-  it('removes the folder older nodes ran their parts in as it comes up', async () => {
+  it('removes the folder older nodes ran their parts in as it comes up, and connects without waiting for that to end', async () => {
     const server = await fakeServer();
-    const dir = nodeDir(server.url);
-    mkdirSync(join(dir, 'tests', 'part-0'), { recursive: true });
-    const node = await runNode({ dir, adapter, log: () => {} });
+    const dir = nodeDir(server.url), proc = mkdtempSync(join(tmpdir(), 'hh-proc-'));
+    const clone = join(dir, 'tests', 'part-0', 'repo');
+    mkdirSync(clone, { recursive: true });
+    /* The clone is the user of checks', as the node is told when it looks at it, and its removal as that user ends only when
+       the test lets it. */
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return path === clone ? Object.assign(Object.create(seen) as Stats, { uid: 4242, gid: 4242 }) : seen;
+    };
+    let end!: () => void;
+    const ended = new Promise<void>(resolve => { end = resolve; });
+    const asked: string[] = [];
+    const remove = async (path: string) => {
+      asked.push(path);
+      await ended;
+      rmSync(path, { recursive: true, force: true });
+      return true;
+    };
+    const node = await runNode({ dir, adapter, log: () => {}, oldRuns: { look, remove, proc } });
     onTestFinished(() => node.stop());
-    expect(existsSync(join(dir, 'tests'))).toBe(false);
+    await eventually(() => asked.length > 0);
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+    expect(asked).toEqual([clone]);
+    expect(existsSync(clone)).toBe(true);
+    end();
+    await eventually(() => !existsSync(join(dir, 'tests')));
     expect(existsSync(join(dir, 'work', 'file'))).toBe(true);
+  });
+
+  it('runs no part until what a restart left has gone, though it connects at once', async () => {
+    const server = await fakeServer(), ran: string[] = [];
+    const dir = nodeDir(server.url), proc = mkdtempSync(join(tmpdir(), 'hh-proc-'));
+    onTestFinished(() => rmSync(proc, { recursive: true, force: true }));
+    const clone = join(dir, 'runs', 'part-0', 'repo');
+    mkdirSync(clone, { recursive: true });
+    /* The clone is the user of checks', as the node is told when it looks at it, and its removal ends when the test lets it. */
+    const look = async (path: string): Promise<Stats> => {
+      const seen = await lstat(path);
+      return path === clone ? Object.assign(Object.create(seen) as Stats, { uid: 4242, gid: 4242 }) : seen;
+    };
+    let end!: () => void;
+    const ended = new Promise<void>(resolve => { end = resolve; });
+    const remove = async (path: string) => {
+      await ended;
+      rmSync(path, { recursive: true, force: true });
+      return true;
+    };
+    const runPart: typeof runTests = async m => (ran.push(m.partId), { type: 'tests.done', partId: m.partId, ok: true, exitCode: 0, error: null, commit: null, log: 'checked' });
+    const node = await runNode({ dir, adapter, log: () => {}, runPart, testUser: { uid: 20001, gid: 20001 }, oldRuns: { look, remove, proc } });
+    onTestFinished(() => node.stop());
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+    server.send({ type: 'tests.run', partId: 'early-part', repo: null, branch: null, task: 3, command: 'check', part: 1, parts: 1, timeoutMs: 60000 });
+    await server.wait(() => server.received.some(m => m.type === 'check.acquire'));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(ran, 'the part waits for the removal').toEqual([]);
+    expect(existsSync(clone)).toBe(true);
+    end();
+    await server.wait(() => server.received.some(m => m.type === 'tests.done'));
+    expect(ran).toEqual(['early-part']);
+    expect(existsSync(join(dir, 'runs', 'part-0'))).toBe(false);
   });
 
   it('offers no part of any run without a user of its own for them, says why, and turns down a part sent anyway', async () => {
@@ -1494,6 +1549,27 @@ describe('runNode', () => {
     await vi.advanceTimersByTimeAsync(40);
     await server.wait(() => server.received.some(m => m.type === 'status' && m.workError === null));
     expect(lines).toContain('This machine writes its work folder again and takes turns.');
+  });
+
+  /* agy cannot read its own files once another user owns them: its turn ends before agy starts, and the node says why, which
+     opens a case for Operations on Hornhoof (#2207). */
+  it('ends a turn before its program starts when the program cannot use its own files, and says why as its work error', async () => {
+    const server = await fakeServer();
+    const dir = nodeDir(server.url);
+    const foreign = 'Antigravity CLI cannot read its own files, which belong to another user than the agents\' user 1000: /data/home/.gemini/antigravity-cli/jetski_state.pbtxt.';
+    const ran: string[] = [];
+    const own: ProviderAdapter = { ...adapter, run: async input => { ran.push(input.prompt); return adapter.run(input); } };
+    fakeRounds();
+    const node = await runNode({ dir, adapter: own, log: () => {}, checkWork: async () => foreign, startCheck: () => { throw new ProgramNotStarted(foreign); }, loadMs: 40 });
+    onTestFinished(() => node.stop());
+    await server.wait(() => server.received.some(m => m.type === 'hello'));
+
+    server.send({ type: 'job.run', jobId: 'j-agy', subscriptionId: 's1', provider: 'antigravity', prompt: 'hello', sessionId: null, model: null, timeoutMs: NO_LIMIT, secret: null, instructions: null, toolToken: null, workspace: { key: 'a1', repo: null } });
+    await server.wait(() => server.received.some(m => m.type === 'job.done' && m.jobId === 'j-agy'));
+    const done = server.received.findIndex(m => m.type === 'job.done' && m.jobId === 'j-agy');
+    expect(server.received[done]).toMatchObject({ ok: false, unstarted: true, tail: expect.stringContaining('jetski_state.pbtxt') });
+    expect(server.received.slice(0, done).findLast(m => m.type === 'status')).toMatchObject({ workError: foreign });
+    expect(ran).toEqual([]);
   });
 
   it('checks Playwright Chromium before greeting Hornhoof, logs and reports a named failure, and clears it once healthy', async () => {

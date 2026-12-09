@@ -10,7 +10,8 @@ import type { Beat, Heard } from '../src/modules/keeper/beats.js';
 import { Keeper } from '../src/modules/keeper/keeper.js';
 import type { Clocks } from '../src/modules/keeper/lease.js';
 import { LEASE_MS } from '../src/modules/keeper/lease.js';
-import { LeaseProofs, othersFinished } from '../src/modules/keeper/proofs.js';
+import { LeaseProofs, otherHolders, othersFinished } from '../src/modules/keeper/proofs.js';
+import type { Route } from '../src/modules/link/relay.js';
 import { fakeLease } from './fake-lease.js';
 import { createTestSql, ownDatabases, TEST_SECRET } from './helpers.js';
 
@@ -22,22 +23,53 @@ const B = 'b0'.repeat(16);
 const C = 'c0'.repeat(16);
 const TERM: Term = { number: 7, machine: A, split: false };
 const clocks = (mono: number): Clocks => ({ wall: 1_000_000 + mono, mono });
+/* Whatever has answered by now is taken in. */
+const settled = () => new Promise(resolve => setImmediate(resolve));
+/* The id this keeper's own link client goes by at the relay, and another machine's. */
+const OWN_CLIENT = `acme-${A.slice(0, 8)}-link`;
+const THEIR_CLIENT = `acme-${B.slice(0, 8)}-link`;
+/* unnamed: the name is held, and the relay names no client. */
+type Holder = 'mine' | 'theirs' | 'unnamed' | 'free' | 'unknown';
+const CLIENT_OF = { mine: OWN_CLIENT, theirs: THEIR_CLIENT, unnamed: null, free: OWN_CLIENT };
+/* What the relay answers about the company's name. */
+function routeOf(holder: Holder): Route {
+  if (holder === 'unknown') return { known: false, why: 'unreachable' };
+  const sync = { state: 'off' as const, copy: null, epoch: 1, generation: 4, at: null };
+  return { known: true, state: holder === 'free' ? 'empty' : 'held', client: CLIENT_OF[holder], since: 0, generation: 4, relayStarted: 100, evictionBound: 30, sync };
+}
 
-/* The leading keeper A, with a link whose answer the test sets, the beats it heard, and a clock the test moves. */
-function proofs() {
-  const said = { now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws', term: TERM as Term | null, b: B as string | null };
+/* The leading keeper A, with a link whose answer the test sets, the beats it heard, and a clock the test moves. relay:
+   it also asks the relay who holds the company's name, which answers what the test sets. */
+function proofs(relay = false) {
+  const said = {
+    now: 1000, link: 'self' as 'self' | 'other' | 'stale' | 'silent' | 'throws' | 'stalls', term: TERM as Term | null, b: B as string | null, recorded: null as string | null, others: [] as string[],
+    /* Who the relay says holds the company's name: this keeper's own client, another's, nobody, or no answer at all. */
+    name: 'mine' as Holder,
+    /* The id this keeper's own link client goes by, or none while it does not know it. */
+    own: OWN_CLIENT as string | null,
+  };
+  const looks: number[] = [];
   const answers = new Map<string, Heard>();
   const lasts = new Map<string, Heard>();
   const nonces: string[] = [];
   const it = new LeaseProofs({
     probe: async nonce => {
       nonces.push(nonce);
+      /* A tunnel that stalls: the question gets no answer at all, until the probe's time is up. */
+      if (said.link === 'stalls') return new Promise<never>(() => {});
       if (said.link === 'throws') throw new Error('no route');
       if (said.link === 'silent') return null;
       return { machine: said.link === 'other' ? B : A, nonce: said.link === 'stale' ? 'n'.repeat(22) : nonce };
     },
     beats: { answer: id => answers.get(id) ?? null, all: () => lasts },
-    self: A, term: () => said.term, b: () => said.b, now: () => clocks(said.now),
+    self: A, term: () => said.term, b: () => said.b, recorded: () => said.recorded, others: () => said.others, now: () => clocks(said.now),
+    ...(relay ? {
+      name: async () => {
+        looks.push(said.now);
+        return { sent: clocks(said.now), route: routeOf(said.name) };
+      },
+      client: () => said.own,
+    } : {}),
   });
   const beat = (machine: string, stance: Beat['stance'], host = 'mac'): Beat => ({ machine, host, stance, number: 2, reach: null, ready: true, full: false });
   /* The copy's answer to a beat this keeper sent at that moment. */
@@ -47,7 +79,7 @@ function proofs() {
     lasts.set(machine, heard);
   };
   const hears = (machine: string, stance: Beat['stance'], host?: string) => void lasts.set(machine, { beat: beat(machine, stance, host), at: said.now, sent: null });
-  return { it, said, nonces, answer, hears };
+  return { it, said, nonces, answer, hears, looks };
 }
 
 describe('the proofs a leader keeps its lease by', () => {
@@ -71,6 +103,193 @@ describe('the proofs a leader keeps its lease by', () => {
     }
   });
 
+  it("proves by the relay's word that its own client holds the company's name, asked only while the link does not answer (#2449)", async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    p.said.now = 2000;
+    await p.it.tick();
+    /* The link answers: the relay is not asked. */
+    expect([p.it.proof(), p.looks]).toEqual([clocks(2000), []]);
+    /* The link stops answering while the relay still says this keeper's client holds the name: nobody else can register
+       it while it does, and once it is free another machine waits as long as after a link answer, so the word proves as
+       much as an answer at the link, as of when the look went out. */
+    p.said.link = 'throws';
+    p.said.now = 3000;
+    await p.it.tick();
+    await settled();
+    /* The first miss asks the relay at once, and each tick after it asks again. */
+    expect([p.it.proof(), p.looks]).toEqual([clocks(3000), [3000]]);
+    p.said.now = 4000;
+    await p.it.tick();
+    const sources: string[] = [];
+    expect([p.it.proof(source => sources.push(source)), sources, p.looks, p.it.ended()]).toEqual([clocks(4000), ['name'], [3000, 4000], null]);
+    /* A name that is free, or not known, proves nothing, and says why; neither ends the lease. */
+    for (const [holder, why] of [['free', 'the relay says the name is free'], ['unknown', 'the relay does not answer']] as const) {
+      p.said.name = holder;
+      p.said.now += 1000;
+      await p.it.tick();
+      expect([holder, p.it.proof(), p.it.missing(), p.it.ended()]).toEqual([holder, clocks(4000), `link probe failed; ${why}; no beat answer from sync copy`, null]);
+    }
+    /* The link answers again: the relay is not asked any more. */
+    p.said.link = 'self';
+    p.said.now += 1000;
+    await p.it.tick();
+    const asked = p.looks.length;
+    p.said.now += 1000;
+    await p.it.tick();
+    expect([p.it.proof(), p.looks.length]).toEqual([clocks(p.said.now), asked]);
+  });
+
+  it('asks the relay from the first tick a question at the link still waits for its answer, before the probe gives it up (#2449)', async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    expect(p.it.proof()).toEqual(clocks(1000));
+    /* The link's tunnel stalls: its questions get no answer, and the probe gives each up only once its time is up. */
+    p.said.link = 'stalls';
+    p.said.now = 2000;
+    void p.it.tick();
+    await settled();
+    /* Its first question may just be slow: the relay is not asked yet. */
+    expect(p.looks).toEqual([]);
+    /* A tick later it still waits: the relay is asked now, a lease's worth of proof ahead of when the probe gives up. */
+    p.said.now = 3000;
+    void p.it.tick();
+    await settled();
+    const sources: string[] = [];
+    expect([p.looks, p.it.proof(source => sources.push(source)), sources, p.it.ended()]).toEqual([[3000], clocks(3000), ['name'], null]);
+    p.said.now = 4000;
+    void p.it.tick();
+    await settled();
+    expect([p.looks, p.it.proof()]).toEqual([[3000, 4000], clocks(4000)]);
+  });
+
+  it("proves nothing by the relay's word while this keeper does not know its own link client, also where the relay names no client either (#2449)", async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    p.said.link = 'throws';
+    p.said.own = null;
+    for (const holder of ['mine', 'unnamed'] as const) {
+      p.said.name = holder;
+      p.said.now += 1000;
+      await p.it.tick();
+      await settled();
+      /* No name proof, and no end either: the keeper cannot tell whose the name is. */
+      expect([holder, p.it.proof(), p.it.ended(), p.it.missing()]).toEqual([holder, clocks(1000), null, 'link probe failed; the relay does not answer; no beat answer from sync copy']);
+    }
+    expect(p.looks.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('gives a look at the relay up once a question at the link would have been, and asks again (#2449)', async () => {
+    const p = proofs(true);
+    let looked = 0;
+    p.it['opts'].name = () => new Promise(() => void (looked += 1));
+    p.it['opts'].probeMs = 20;
+    p.said.link = 'throws';
+    await p.it.tick();
+    expect(looked).toBe(1);
+    /* The look never answers: once the probe's time is up it counts as failed, which says why and proves nothing, and the
+       next tick looks again. */
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect([p.it.proof(), p.it.missing()]).toEqual([null, 'link probe failed; the relay does not answer; no beat answer from sync copy']);
+    p.said.now = 2000;
+    await p.it.tick();
+    expect(looked).toBe(2);
+  });
+
+  it("ends when the relay says another machine's client holds the name, and forgets that at a new take", async () => {
+    const p = proofs(true);
+    p.said.link = 'throws';
+    p.said.name = 'theirs';
+    await p.it.tick();
+    await settled();
+    expect([p.it.proof(), p.it.ended(), p.it.missing()]).toEqual([null, "another machine's client holds the company's name", "link probe failed; the relay names another machine's client; no beat answer from sync copy"]);
+    p.it.clear();
+    expect(p.it.ended()).toBeNull();
+  });
+
+  /* The relay's word proves the name led here as of when the look went out, not when its answer came: a look that took
+     long says nothing of the time it was on its way, in which the name may have gone free (#2449). */
+  it("dates the relay's word that this keeper's client holds the name by when the look went out (#2449)", async () => {
+    const p = proofs(true);
+    const asked: ((answer: { sent: Clocks; route: Route }) => void)[] = [];
+    p.it['opts'].name = () => new Promise(resolve => asked.push(resolve));
+    p.said.link = 'throws';
+    await p.it.tick();
+    await settled();
+    expect([asked.length, p.it.proof()]).toEqual([1, null]);
+    p.said.now = 4000;
+    asked[0]!({ sent: clocks(1000), route: routeOf('mine') });
+    await settled();
+    expect(p.it.proof()).toEqual(clocks(1000));
+  });
+
+  it('takes nothing from a word of the relay that has not come, nor from one asked for before a new take', async () => {
+    const p = proofs(true);
+    const asked: ((answer: { sent: Clocks; route: Route }) => void)[] = [];
+    p.it['opts'].name = () => new Promise(resolve => asked.push(resolve));
+    p.said.link = 'throws';
+    await p.it.tick();
+    p.said.now = 2000;
+    await p.it.tick();
+    /* The look went out at the first miss and has no answer yet: one look at a time, and nothing proved meanwhile. */
+    p.said.now = 3000;
+    await p.it.tick();
+    await settled();
+    expect([asked.length, p.it.proof(), p.it.ended()]).toEqual([1, null, null]);
+    /* A new take comes before the answer, which then says nothing for the new lease, mine or another machine's. */
+    p.it.clear();
+    asked[0]!({ sent: clocks(2000), route: routeOf('theirs') });
+    await new Promise(resolve => setImmediate(resolve));
+    expect([p.it.proof(), p.it.ended()]).toEqual([null, null]);
+  });
+
+  it("forgets the relay's word at a new take, and takes none asked before it", async () => {
+    const p = proofs(true);
+    p.said.link = 'silent';
+    await p.it.tick();
+    await settled();
+    p.said.now = 2000;
+    await p.it.tick();
+    expect(p.it.proof()).toEqual(clocks(2000));
+    /* A look goes out before the new take, and its word that this keeper's client holds the name comes after it. */
+    const asked: ((answer: { sent: Clocks; route: Route }) => void)[] = [];
+    p.it['opts'].name = () => new Promise(resolve => asked.push(resolve));
+    p.said.now = 3000;
+    void p.it.tick();
+    await settled();
+    p.it.clear();
+    expect(p.it.proof()).toBeNull();
+    asked[0]!({ sent: clocks(3000), route: routeOf('mine') });
+    await settled();
+    expect([asked.length, p.it.proof()]).toEqual([1, null]);
+  });
+
+  it("says why a lease is not renewed while the relay is asked again and again, once it answered (#2449)", async () => {
+    const p = proofs(true);
+    await p.it.tick();
+    const until = clocks(1000).wall + LEASE_MS;
+    /* Each look at the relay is answered, that the name is free, a tick and a half after it went out. */
+    const asked: { due: number; give: () => void }[] = [];
+    p.it['opts'].name = () => new Promise(resolve => {
+      const answer = { sent: clocks(p.said.now), route: routeOf('free') };
+      asked.push({ due: p.said.now + 1500, give: () => resolve(answer) });
+    });
+    p.said.link = 'throws';
+    const lines: string[] = [];
+    for (p.said.now = 2000; p.said.now <= 8000; p.said.now += 1000) {
+      for (const one of asked.filter(look => look.due <= p.said.now)) {
+        asked.splice(asked.indexOf(one), 1);
+        one.give();
+      }
+      await settled();
+      void p.it.tick();
+      await settled();
+      p.it.reportMissing(until, line => void lines.push(line));
+    }
+    /* A look is out at each of these moments; the line waits only for the first answer. */
+    expect(lines).toEqual(['Lease renewal skipped (missing proof: link probe failed; the relay says the name is free; no beat answer from sync copy).']);
+  });
+
   it('proves by B', () => {
     const p = proofs();
     p.answer(B, { kind: 'follow', term: TERM }, 900);
@@ -92,6 +311,117 @@ describe('the proofs a leader keeps its lease by', () => {
     p.answer(B, { kind: 'follow', term: TERM }, 1100);
     p.said.term = null;
     expect([p.it.proof(), p.it.ended()]).toEqual([null, null]);
+  });
+
+  it('tells whether every machine that may lead said within a lease that it follows a term, by the list it is asked about', () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    p.said.b = null;
+    p.answer(B, follow, 900);
+    p.answer(C, follow, 950);
+    expect([p.it.allFollow(TERM, [B, C]), p.it.allFollow({ ...TERM, number: 8 }, [B, C]), p.it.allFollow(TERM, [B, C, 'd0'.repeat(16)])]).toEqual([true, false, false]);
+    /* A list with nobody on it says nothing, whatever the copy the record names says. */
+    p.said.b = B;
+    expect(p.it.allFollow(TERM, [])).toBe(false);
+    /* The copy the record names is one of them, listed or not. */
+    p.said.recorded = 'd0'.repeat(16);
+    expect(p.it.allFollow(TERM, [B, C])).toBe(false);
+    p.said.recorded = null;
+    /* The oldest of the answers counts, and for no longer than a lease. */
+    p.said.now = 900 + LEASE_MS - 1;
+    expect(p.it.allFollow(TERM, [B, C])).toBe(true);
+    p.said.now = 900 + LEASE_MS;
+    expect(p.it.allFollow(TERM, [B, C])).toBe(false);
+  });
+
+  it('proves by every other machine that holds the data, as of the oldest of their newest answers', () => {
+    const p = proofs();
+    p.said.b = null;
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* With no other machine known, nobody has said anything. */
+    p.answer(B, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    /* One that has answered nothing keeps the others' word from proving anything. */
+    p.said.others = [B, C];
+    expect(p.it.proof()).toBeNull();
+    p.answer(C, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(900));
+    p.answer(B, follow, 1200);
+    expect(p.it.proof()).toEqual(clocks(950));
+    const otherwise: Beat['stance'][] = [
+      { kind: 'follow', term: { ...TERM, number: 6 } }, { kind: 'follow', term: null }, { kind: 'attempting' },
+      { kind: 'idle', term: TERM }, { kind: 'handing', to: A }, { kind: 'lead', term: TERM, lease: 'normal', sync: null, until: 0 },
+      /* The same number of another machine's term, or of another split, is another term. */
+      { kind: 'follow', term: { ...TERM, machine: C } }, { kind: 'follow', term: { ...TERM, split: !TERM.split } },
+    ];
+    for (const stance of otherwise) {
+      p.answer(C, stance, 1300);
+      expect(p.it.proof(), JSON.stringify(stance)).toBeNull();
+    }
+    p.answer(C, follow, 1300);
+    expect(p.it.proof()).toEqual(clocks(1200));
+    /* A newer beat of its own that says otherwise takes its word back; one that follows still counts the answer. */
+    p.hears(C, { kind: 'attempting' });
+    expect(p.it.proof()).toBeNull();
+    p.hears(C, follow);
+    expect(p.it.proof()).toEqual(clocks(1200));
+    p.hears(C, { kind: 'follow', term: { ...TERM, number: 8 } });
+    expect(p.it.proof()).toBeNull();
+    p.hears(C, follow);
+    /* A beat it sent itself is no answer: it does not say when it heard this keeper. */
+    p.said.others = [B, C, 'd0'.repeat(16)];
+    p.hears('d0'.repeat(16), follow);
+    expect(p.it.proof()).toBeNull();
+    p.said.others = [B, C];
+    p.said.term = null;
+    expect(p.it.proof()).toBeNull();
+  });
+
+  it('asks the copy the relay names too, though the list of machines that hold the data has it no more', () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* B, revoked while the relay could not change its record, is still the copy it names, and the record lets it take
+       over: the others following prove nothing while it is silent. */
+    p.said.b = B;
+    p.said.others = [C];
+    p.answer(C, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    p.answer(B, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(950));
+  });
+
+  it("asks the copy the relay's record names at another generation too, but never this keeper itself", () => {
+    const p = proofs();
+    const follow: Beat['stance'] = { kind: 'follow', term: TERM };
+    /* B, named by a record stored at another generation, may still come to lead: C following proves nothing alone. */
+    p.said.b = null;
+    p.said.recorded = B;
+    p.said.others = [C];
+    p.answer(C, follow, 900);
+    expect(p.it.proof()).toBeNull();
+    p.answer(B, follow, 950);
+    expect(p.it.proof()).toEqual(clocks(900));
+    /* A record from before this keeper led names this keeper itself: it does not wait for its own answer. */
+    p.said.recorded = A;
+    p.answer(B, { kind: 'attempting' }, 1000);
+    expect(p.it.proof()).toEqual(clocks(900));
+  });
+
+  it('writes no missing-proof line while every other machine that holds the data vouches each second', async () => {
+    const p = proofs();
+    const lines: string[] = [];
+    p.said.b = null;
+    p.said.others = [B];
+    p.said.link = 'throws';
+    p.said.now = 2000;
+    await p.it.tick();
+    p.answer(B, { kind: 'follow', term: TERM }, 2000);
+    p.said.now = 3000;
+    p.it.reportMissing(clocks(2000).wall + LEASE_MS, line => void lines.push(line));
+    expect(lines).toEqual([]);
+    p.said.now = 4000;
+    p.it.reportMissing(clocks(2000).wall + LEASE_MS, line => void lines.push(line));
+    expect(lines).toEqual(['Lease renewal skipped (missing proof: link probe failed; no sync copy named).']);
   });
 
   it('takes the newer of the two', async () => {
@@ -194,7 +524,7 @@ describe('the proofs a leader keeps its lease by', () => {
     const it = new LeaseProofs({
       probe: nonce => new Promise(resolve => setTimeout(() => resolve({ machine: A, nonce }), delayMs)),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const first = it.tick();
@@ -217,7 +547,7 @@ describe('the proofs a leader keeps its lease by', () => {
     const it = new LeaseProofs({
       probe: nonce => new Promise(resolve => setTimeout(() => resolve({ machine: A, nonce }), 1500)),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const old = it.tick();
@@ -234,7 +564,7 @@ describe('the proofs a leader keeps its lease by', () => {
     const it = new LeaseProofs({
       probe: nonce => new Promise(resolve => setTimeout(() => resolve({ machine: B, nonce }), 1500)),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const old = it.tick();
@@ -257,7 +587,7 @@ describe('the proofs a leader keeps its lease by', () => {
           setTimeout(() => resolve({ machine: A, nonce }), 500);
         }),
       beats: { answer: () => null, all: () => new Map() },
-      self: A, term: () => TERM, b: () => null,
+      self: A, term: () => TERM, b: () => null, others: () => [],
       now: () => ({ wall: Date.now(), mono: performance.now() }),
     });
     const dropped = it.tick();
@@ -305,17 +635,32 @@ describe('whether a lease takes a proof', () => {
     const [own, other] = ['0f0f0f0f-0000-4000-8000-0000000000a1', '0f0f0f0f-0000-4000-8000-0000000000b1'];
     await row(own, A, { copy: 'ready' });
     /* Alone, its own row counts for nothing. */
-    expect(await othersFinished(sql, A)).toBe(false);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
     /* A copy still being made needs none; one that finished once does, whatever became of it since. */
     for (const [copy, needed] of [[null, false], ['making', false], ['ready', true], ['remaking', true], ['stopped', true], ['saving', true]] as const) {
       await row(other, B, { copy });
-      expect([copy, await othersFinished(sql, A)]).toEqual([copy, needed]);
+      expect([copy, await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([copy, needed, [B]]);
     }
-    /* A machine that holds no data, or was disconnected, counts for nothing. */
+    /* A machine that no longer holds the data needs no proof. One that held a copy and has not said it holds nothing now
+       may still come to lead all the same, so it is asked: one moved off the data... */
     await row(other, B, { copy: 'ready', role: 'worker' });
-    expect(await othersFinished(sql, A)).toBe(false);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, [B]]);
+    await row(other, B, { copy: null, role: 'worker' });
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
+    /* ...and one disconnected, while the company's link has not taken the key it changes to then. */
     await row(other, B, { copy: 'ready', revoked: true });
-    expect(await othersFinished(sql, A)).toBe(false);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, []]);
+    await sql.query(`INSERT INTO public_links (company_id, name, url, key_enc, tunnel_enc, next_key_enc) VALUES ($1, 'acme', 'https://acme.example', 'k', 't', 'n')`, [company]);
+    expect([await othersFinished(sql, A), await otherHolders(sql, A)]).toEqual([false, [B]]);
+    await sql.query('UPDATE public_links SET next_key_enc = NULL');
+    expect(await otherHolders(sql, A)).toEqual([]);
+    /* One that may come to lead but has no network id cannot be asked: there is no list then. */
+    const third = '0f0f0f0f-0000-4000-8000-0000000000c1';
+    await row(other, B, { copy: 'ready' });
+    await row(third, null, { copy: 'ready' });
+    expect(await otherHolders(sql, A)).toEqual([]);
+    await row(third, null, { copy: null, role: null });
+    expect(await otherHolders(sql, A)).toEqual([B]);
     /* The machine the newest handover names as the leader before holds a database that led. */
     await row(other, B, { copy: null });
     await sql.query(`INSERT INTO net.handovers (id, from_machine_id, term_number, term_machine, applied, to_machine_id, at, kind) VALUES (gen_random_uuid(), $1, 7, $2, '0/1', $3, now(), 'takeover')`, [other, B, own]);
@@ -331,7 +676,7 @@ describe('whether a lease takes a proof', () => {
     expect(await othersFinished(older, A)).toBe(false);
     await older.query('ALTER TABLE net.handovers_of_later RENAME TO handovers');
     await older.query('ALTER TABLE machines RENAME COLUMN copy_state TO copy_state_of_later');
-    expect(await othersFinished(older, A)).toBe(false);
+    expect([await othersFinished(older, A), await otherHolders(older, A)]).toEqual([false, []]);
   });
 });
 
@@ -347,9 +692,22 @@ async function slowLinkStand(opts: {
   const appPort = (app.address() as AddressInfo).port;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   vi.setSystemTime(new Date('2026-11-14T01:14:00.000Z'));
-  const state = { needed: false, link: 'self' as 'self' | 'silent' | 'blackhole' };
+  const state = {
+    needed: false, link: 'self' as 'self' | 'silent' | 'blackhole',
+    /* The other machines that hold the data, and whether that can be read: slow is a read that runs out of its time,
+       true one the database refuses. */
+    others: [] as string[], unread: false as boolean | 'slow',
+    /* Whether a copy finished can be read, in the same words. */
+    neededUnread: false as boolean | 'slow',
+    /* The database stands still: nothing asked of it is answered in its time. */
+    still: false,
+  };
+  /* A statement given up after that long, as the keeper's own sessions give one up. */
+  const unanswered = (ms: number): Promise<never> => new Promise((_resolve, reject) => void setTimeout(() => reject(new Error('Query read timeout')), ms));
   const lines: string[] = [];
-  const lease = fakeLease({ renew: async () => (opts.renew ? await opts.renew() : true) });
+  const lease = fakeLease({ renew: async allowedMs => (state.still ? unanswered(allowedMs!) : opts.renew ? await opts.renew() : true) });
+  const take = lease.take;
+  lease.take = (...asked) => (state.still ? unanswered(2000) : take(...asked));
   const keeper = new Keeper({
     config: loadConfig({ HORNHOOF_SECRET: TEST_SECRET, HORNHOOF_CONTROL_DIR: controlDir, HORNHOOF_MACHINE_ID: A, ACME_DIRECTORY: 'off' }),
     db: null,
@@ -368,7 +726,16 @@ async function slowLinkStand(opts: {
     computer: { openEveryMs: 3_600_000, closedEveryMs: 3_600_000 },
     throughput: { start: () => undefined, stop: () => undefined, best: () => ({}) },
     proofs: {
-      needed: async () => state.needed,
+      needed: async () => {
+        if (state.still || state.neededUnread === 'slow') return unanswered(5000);
+        if (state.neededUnread) throw new Error('the database does not answer');
+        return state.needed;
+      },
+      others: async () => {
+        if (state.still || state.unread === 'slow') return unanswered(5000);
+        if (state.unread) throw new Error('the database does not answer');
+        return state.others;
+      },
       probe: nonce =>
         new Promise(resolve => {
           if (state.link === 'blackhole') return;
@@ -517,5 +884,248 @@ describe('keeping the lease when the first copy finishes on a slow link', () => 
     }
     expect(lease.calls.filter(call => call.method === 'fence')).toEqual([]);
     expect(lines.filter(line => line.includes('missing proof'))).toEqual([]);
+  });
+});
+
+const D = 'd0'.repeat(16);
+type Says = (machine: string, term: Term) => Beat['stance'] | null;
+const followsIt: Says = (_machine, term) => ({ kind: 'follow', term });
+
+/* The keeper above, leading, with one other machine that holds the data and answers each beat with what the test says.
+   Then the relay falls silent, with no copy named for its commits, while that machine's copy is not whole. */
+async function silentRelay(others: string[] = [B]) {
+  const stand = await slowLinkStand({ probeMs: 100 });
+  const { keeper, state } = stand;
+  const said = { says: followsIt as Says };
+  const beats = keeper.beats()['opts'];
+  beats.peers = () => others.map(networkId => ({ machine: networkId, networkId }));
+  beats.ask = async networkId => {
+    const stance = said.says(networkId, keeper.term() ?? TERM);
+    return stance && { status: 200, body: { machine: networkId, host: 'copy', stance, number: 2, reach: null, ready: false, full: false } };
+  };
+  keeper.beats().start();
+  await vi.advanceTimersByTimeAsync(2000);
+  state.others = others;
+  state.link = 'blackhole';
+  state.needed = true;
+  const fences = () => stand.lease.calls.filter(call => call.method === 'fence').length;
+  return { ...stand, said, fences };
+}
+
+describe('keeping the lease while the relay is silent', () => {
+  it('leads on while every other machine that holds the data answers that it follows its term', async () => {
+    const { keeper, said, fences, lines } = await silentRelay([B, D]);
+    for (let step = 0; step < 60; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([step, keeper.mode(), keeper.term()?.number]).toEqual([step, 'lead', 1]);
+    }
+    expect([fences(), lines.filter(line => line.includes('missing proof'))]).toEqual([0, []]);
+    /* The answers stop: the lease ends within a lease of the last one. */
+    said.says = () => null;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + 1000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  const cannotVouch: [string, Says, string[]][] = [
+    ['says nothing', () => null, [B]],
+    ['is taking the server', () => ({ kind: 'attempting' }), [B]],
+    ['follows another term', (_machine, term) => ({ kind: 'follow', term: { ...term, number: term.number + 5 } }), [B]],
+    ['holds no lease and would lead', (_machine, term) => ({ kind: 'idle', term }), [B]],
+    ['is one of two, and the other follows', (machine, term) => (machine === B ? { kind: 'follow', term } : null), [B, D]],
+  ];
+  it.each(cannotVouch)('ends its lease as before while another machine %s', async (_what, says, others) => {
+    const { keeper, said, fences } = await silentRelay(others);
+    said.says = says;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  it('ends its lease once one machine\'s answer is older than a lease, though the other answers each second', async () => {
+    const { keeper, said, fences } = await silentRelay([B, D]);
+    await vi.advanceTimersByTimeAsync(LEASE_MS);
+    said.says = (machine, term) => (machine === B ? { kind: 'follow', term } : null);
+    await vi.advanceTimersByTimeAsync(LEASE_MS / 2);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    await vi.advanceTimersByTimeAsync(LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  it('ends its lease at once when another machine says it leads under a higher term', async () => {
+    const { keeper, said, lines } = await silentRelay();
+    await vi.advanceTimersByTimeAsync(LEASE_MS);
+    expect(keeper.mode()).toBe('lead');
+    said.says = (machine, term) => ({ kind: 'lead', term: { number: term.number + 1, machine, split: false }, lease: 'normal', sync: null, until: 0 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(keeper.mode()).toBe('read');
+    expect(lines.some(line => line.startsWith('The lease ended (copy leads under term 2)'))).toBe(true);
+  });
+
+  it('ends its lease when which machines hold the data cannot be read', async () => {
+    const { keeper, state, fences } = await silentRelay();
+    await vi.advanceTimersByTimeAsync(LEASE_MS);
+    expect(keeper.mode()).toBe('lead');
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+});
+
+describe('keeping the lease while the database stands still', () => {
+  const kept = (lines: string[]) => lines.filter(line => line.startsWith('The lease is kept'));
+  const leading = (keeper: Keeper) => [keeper.mode(), keeper.term()?.number, keeper.linkWanted()];
+
+  it('leads on, with its link, while no other machine could lead, and renews the same term once the database answers', async () => {
+    const { keeper, lease, lines, state } = await slowLinkStand({ probeMs: 100 });
+    state.still = true;
+    for (let step = 0; step < 60; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([step, ...leading(keeper)]).toEqual([step, 'lead', 1, true]);
+      /* It tells the others it leads, as it does. */
+      expect(keeper.beats().own().stance).toMatchObject({ kind: 'lead', term: { number: 1 } });
+    }
+    expect(lease.calls.filter(call => call.method === 'fence')).toEqual([]);
+    expect(kept(lines)).toEqual([expect.stringContaining('Query read timeout), and no other machine could lead.')]);
+
+    state.still = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect(leading(keeper)).toEqual(['lead', 1, true]);
+    expect((keeper.beats().own().stance as { until: number }).until).toBeGreaterThan(Date.now() + LEASE_MS / 2);
+    expect(lease.calls.filter(call => call.method === 'take')).toHaveLength(1);
+  });
+
+  it('keeps it as the only machine that could lead only by a word asked for within a minute of its last renewal', async () => {
+    const { keeper, lease, state } = await slowLinkStand({ probeMs: 100 });
+    const fences = () => lease.calls.filter(call => call.method === 'fence').length;
+    await vi.advanceTimersByTimeAsync(5000);
+    /* Whether a copy finished cannot be read in its time for a while, though renewals commit: the word read before that
+       none did still says no other machine could lead. */
+    state.neededUnread = 'slow';
+    await vi.advanceTimersByTimeAsync(40_000);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(3 * LEASE_MS);
+    expect([...leading(keeper), fences()]).toEqual(['lead', 1, true, 0]);
+    /* Read once more, and then not for longer than a minute: a copy may have finished since (#2335). */
+    state.still = false;
+    state.neededUnread = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    state.neededUnread = 'slow';
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
+  });
+
+  it('keeps it as the only machine that could lead by no word read before one the database refused, though renewals commit since', async () => {
+    const { keeper, lease, state } = await slowLinkStand({ probeMs: 100 });
+    const fences = () => lease.calls.filter(call => call.method === 'fence').length;
+    await vi.advanceTimersByTimeAsync(5000);
+    /* The database answers, but not whether a copy finished: that is no slow database, and one may finish meanwhile. */
+    state.neededUnread = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
+  });
+
+  it('ends a lease it keeps at once when another machine says it leads under a higher term, though none was known to be able to', async () => {
+    const { keeper, lease, state } = await slowLinkStand({ probeMs: 100 });
+    const said = { says: followsIt as Says };
+    const beats = keeper.beats()['opts'];
+    beats.peers = () => [{ machine: B, networkId: B }];
+    beats.ask = async networkId => ({ status: 200, body: { machine: networkId, host: 'copy', stance: said.says(networkId, keeper.term() ?? TERM), number: 2, reach: null, ready: false, full: false } });
+    keeper.beats().start();
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(3 * LEASE_MS);
+    expect(keeper.mode()).toBe('lead');
+    said.says = (machine, term) => ({ kind: 'lead', term: { number: term.number + 1, machine, split: false }, lease: 'normal', sync: null, until: 0 });
+    /* It stands no more from the beat that says so; the fence comes once the renewal on its way is given up. */
+    await vi.advanceTimersByTimeAsync(2000);
+    expect([keeper.mode(), keeper.term()]).toEqual(['read', null]);
+    await vi.advanceTimersByTimeAsync(LEASE_MS / 2);
+    expect(lease.calls.filter(call => call.method === 'fence')).toHaveLength(1);
+  });
+
+  /* The relay silent too, so nothing but the others' word could keep the lease. */
+  async function stillWithOthers(link: 'self' | 'blackhole') {
+    const stand = await silentRelay([B, D]);
+    stand.state.link = link;
+    await vi.advanceTimersByTimeAsync(5000);
+    stand.state.still = true;
+    for (let step = 0; step < 60; step++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect([step, ...leading(stand.keeper)]).toEqual([step, 'lead', 1, true]);
+    }
+    expect([stand.fences(), kept(stand.lines)]).toEqual([0, [expect.stringContaining('and every machine that may lead follows this term.')]]);
+    return stand;
+  }
+
+  it.each(['self', 'blackhole'] as const)('leads on while every machine that holds the data follows its term (the link probe: %s), and renews the same term once the database answers', async link => {
+    const { keeper, lease, state, fences } = await stillWithOthers(link);
+    state.still = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([...leading(keeper), fences()]).toEqual(['lead', 1, true, 0]);
+    expect((keeper.beats().own().stance as { until: number }).until).toBeGreaterThan(Date.now() + LEASE_MS / 2);
+    expect(lease.calls.filter(call => call.method === 'take')).toHaveLength(1);
+  });
+
+  it('keeps it only by a list of the machines that hold the data asked for within a minute of its last renewal', async () => {
+    const { keeper, state, fences } = await silentRelay([B, D]);
+    state.link = 'self';
+    await vi.advanceTimersByTimeAsync(5000);
+    /* The list cannot be read in its time for a while, though renewals commit: the one read before still says who may lead. */
+    state.unread = 'slow';
+    await vi.advanceTimersByTimeAsync(40_000);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(3 * LEASE_MS);
+    expect([...leading(keeper), fences()]).toEqual(['lead', 1, true, 0]);
+    /* Read once more, and then not for longer than a minute: a machine may have joined that the list does not name. */
+    state.still = false;
+    state.unread = false;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    state.unread = 'slow';
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), fences()]).toEqual(['read', 1]);
+  });
+
+  it('keeps it by no list read before one the database refused, though renewals commit since', async () => {
+    const { keeper, state, fences } = await silentRelay([B, D]);
+    state.link = 'self';
+    await vi.advanceTimersByTimeAsync(5000);
+    /* The database answers, but not with the list: that is no slow database, and a machine may join that no list names. */
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([keeper.mode(), fences()]).toEqual(['lead', 0]);
+    state.still = true;
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
+  });
+
+  it('ends a lease it keeps once the database answers again, though not with the list, so nothing renews it', async () => {
+    const { keeper, state, fences } = await stillWithOthers('blackhole');
+    /* No proof but the others' word, and no list to ask them by: the lease ends as it would have, and is not kept on. */
+    state.still = false;
+    state.unread = true;
+    await vi.advanceTimersByTimeAsync(2 * LEASE_MS);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
+  });
+
+  const mayLead: [string, Says][] = [
+    ['says nothing', machine => (machine === B ? { kind: 'follow', term: null } : null)],
+    ['is taking the server', () => ({ kind: 'attempting' })],
+    ['follows another term', (_machine, term) => ({ kind: 'follow', term: { ...term, number: term.number + 5 } })],
+    ['holds no lease and would lead', (_machine, term) => ({ kind: 'idle', term })],
+    ['is one of two, and the other follows', (machine, term) => (machine === B ? { kind: 'follow', term } : null)],
+  ];
+  it.each(mayLead)('ends the lease it keeps, as it would have, once another machine %s', async (_what, says) => {
+    const { keeper, said, fences } = await stillWithOthers('self');
+    said.says = says;
+    /* Within a lease of the last word that vouched, and the time of a renewal on its way. */
+    await vi.advanceTimersByTimeAsync(LEASE_MS + LEASE_MS / 2 + 1000);
+    expect([keeper.mode(), keeper.term(), fences()]).toEqual(['read', null, 1]);
   });
 });

@@ -116,6 +116,15 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(refused.calls.some(c => c.startsWith('docker compose up'))).toBe(false);
   });
 
+  it('never takes a subnet of 192.168 for its own networks, where a wide block covers home networks', () => {
+    /* 10.0.0.0/8 and 172.16.0.0/12 are routed on the computer, as under a VPN, and its home network is one of 192.168. */
+    const computer = makeComputer(LAN_ADDR_A, [LAN_ROUTE_A, '10.0.0.0/8 dev wg0', '172.16.0.0/12 dev wg1'].join('\n'));
+    const refused = computer.runServer();
+    expect(refused.code, refused.out).toBe(1);
+    expect(refused.out).toContain('Free a part of 10.200.0.0 to 10.254.255.255 or 172.29.0.0 to 172.31.255.255, then run this command again.');
+    expect(refused.calls.some(c => c.startsWith('docker compose up'))).toBe(false);
+  });
+
   it('makes the networks of a server from before subnets again with the subnets they have, once, before it starts anything', () => {
     const machine = makeComputer(LAN_ADDR_B, LAN_ROUTE_B);
     mkdirSync(machine.folder(), { recursive: true });
@@ -313,6 +322,11 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     expect(guide).toContain('HORNHOOF_SUBNET');
     expect(guide).toContain('hornhoof-ports');
     expect(guide).toContain('docker network ls');
+    /* The pools it suggests for Docker are valid settings and leave 192.168 to home networks. */
+    const example = /```json\n(.*default-address-pools.*)\n```/.exec(guide)?.[1] ?? '{}';
+    const pools = (JSON.parse(example) as { 'default-address-pools'?: { base: string; size: number }[] })['default-address-pools'] ?? [];
+    expect(pools.length).toBeGreaterThan(0);
+    for (const pool of pools) expect(cidrsOverlap(pool.base, '192.168.0.0/16'), pool.base).toBe(false);
   });
 
   it('matches interface and bridge names containing regex metacharacters as literal strings', () => {
@@ -463,5 +477,51 @@ describe('Docker subnet selection outside host networks and multi-project isolat
     });
     expect(cleanFromContainer.code).toBe(0);
     expect(cleanFromContainer.out).not.toContain("overlaps this computer's network");
+  });
+
+  it('keeps a separate worker update isolated from a neighbor company whose data install shares the host', () => {
+    const machine = makeComputer(LAN_ADDR_A, LAN_ROUTE_A);
+    const companyA = '0a0a0a0a-0000-4000-8000-00000000000a';
+    const companyB = '0b0b0b0b-0000-4000-8000-00000000000b';
+    const serverA = 'https://alpha.example.test';
+    const serverB = 'https://beta.example.test';
+    const nodeA = `hornhoof-claude-${SUB_A.slice(0, 8)}`;
+
+    /* Neighbor Company B holds a joined HORNHOOF_ROLE=data installation on port 8080, while Company A has only a
+       HORNHOOF_ROLE=worker installation on port 8081. Company A's node must stay on hornhoof-awork_nodes and never
+       attach to Company B's hornhoof-bdata_nodes. */
+    const joinB = machine.runJoin(['--server', serverB], {
+      STUB_JOIN_BODY: `core hornhoof-bdata ${'B'.repeat(43)} 8080 ${companyB}\n`,
+    });
+    expect(joinB.code, joinB.out).toBe(0);
+    const bDir = machine.folder('hornhoof-bdata');
+    writeFileSync(join(bDir, '.env'), `${readFileSync(join(bDir, '.env'), 'utf8').replace('HORNHOOF_ROLE=worker', 'HORNHOOF_ROLE=data')}COMPOSE_PROFILES=data,builtin\n`);
+
+    const joinA = machine.runJoin(['--server', serverA], {
+      STUB_JOIN_BODY: `core hornhoof-awork ${'A'.repeat(43)} 8080 ${companyA}\n${SUB_A} claude node-key-aaaaaaaaaaaaaaaa\n`,
+      STUB_CORES: `hornhoof-bdata:${bDir}:8080`,
+    });
+    expect(joinA.code, joinA.out).toBe(0);
+    const aDir = machine.folder('hornhoof-awork');
+    expect(joinA.calls.find(c => c.startsWith('docker run -d '))).toContain('--network hornhoof-awork_nodes');
+    expect(joinA.calls.some(c => c.includes('hornhoof-bdata_nodes'))).toBe(false);
+
+    const updateA = install({
+      args: ['worker'],
+      tty: '',
+      env: {
+        HOME: machine.home, HORNHOOF_HOME: join(machine.home, '.hornhoof'), HORNHOOF_DIR: join(machine.home, 'hornhoof'),
+        STUB_PORTS_DIR: machine.portsDir, STUB_REAL_COMPOSE: '1', STUB_HOSTNAME: 'updater-awork',
+        HORNHOOF_FROM_UPDATER: '1', HORNHOOF_UPDATER_REV: '2', HORNHOOF_SERVER_DIR: aDir, HORNHOOF_PULLED: '1',
+        HORNHOOF_NODE_REF: 'ghcr.io/invariant0x/hornhoof-node:next', HORNHOOF_SERVER: '',
+        STUB_CORES: `hornhoof-bdata:${bDir}:8080 hornhoof-awork:${aDir}:8081`,
+        STUB_CONTAINERS: `${nodeA}=${serverA}`,
+        STUB_NODE_IMAGES: `${nodeA}=ghcr.io/invariant0x/hornhoof-node:before`,
+        STUB_NODE_SERVERS: `${nodeA}=http://host.docker.internal:8081`,
+      },
+    });
+    expect(updateA.code, updateA.out).toBe(0);
+    expect(updateA.calls.find(c => c.startsWith('docker run -d '))).toContain('--network hornhoof-awork_nodes');
+    expect(updateA.calls.some(c => c.includes('hornhoof-bdata_nodes'))).toBe(false);
   });
 });

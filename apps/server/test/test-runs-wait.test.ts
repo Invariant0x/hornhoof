@@ -94,6 +94,17 @@ describe('a run that ends while the one who started it waits', () => {
       expect(prompt).toContain('FAIL cart.test.ts');
     });
 
+    /* #2295: the command passed, and what it made could not go on the task, as Hornhoof was out of reach for long. */
+    it('says the files of a part that passed did not go on the task, not that it could not fetch them', async () => {
+      const c = await company();
+      const ivan = await c.machine(c.ceo, 'dev-mac');
+      await waitingOn(c, run);
+      ivan.node.send(done(await nextOf(ivan.node, 'tests.run'), { ok: false, exitCode: 0, error: 'files_failed', log: 'These did not go on the task: shots.zip.\n' }));
+      const prompt = await endedOnce(c, new RegExp(`${run.name} 1 failed`));
+      expect(prompt).toContain('what it made did not go on the task');
+      expect(prompt).not.toContain('could not be fetched');
+    });
+
     it('ends the wait and wakes the agent once when it runs out of time', async () => {
       const c = await company();
       const ivan = await c.machine(c.ceo, 'dev-mac');
@@ -175,6 +186,31 @@ describe('a run that ends while the one who started it waits', () => {
     await until(() => !c.app.ctx.hub.isOnline({ kind: 'node', nodeId: ivan.nodeId }));
     await checkTestTimes(c.app.ctx, new Date(Date.now() + 4 * 60_000));
     await endedOnce(c, /Work run 1 failed[\s\S]*its machine went offline/);
+  });
+
+  it('tells the head once of a run that has waited half an hour for a machine, before it ends unserved', async () => {
+    const c = await company();
+    await waitingOn(c, RUN_TOOLS[0]);
+    const alarms = async () => (await c.db.select(only(agentEvents, 'data')).from(agentEvents).where(and(eq(agentEvents.agentId, c.head.id), eq(agentEvents.kind, 'message'))))
+      .map(row => row.data as { silentJob?: string; text: string }).filter(data => data.silentJob?.startsWith('run-queue:'));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 29 * 60_000));
+    expect(await alarms()).toEqual([]);
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 31 * 60_000));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 40 * 60_000));
+    expect(await alarms()).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Hornhoof: Test run 1 of task #\d+ has waited for a machine since .+ UTC\. A part that waits 2 hours ends unserved\./) })]);
+  });
+
+  it('tells nobody of a waiting run while its task is paused, and tells the head once it is resumed', async () => {
+    const c = await company();
+    await waitingOn(c, RUN_TOOLS[0]);
+    const alarms = async () => (await c.db.select(only(agentEvents, 'data')).from(agentEvents).where(eq(agentEvents.kind, 'message')))
+      .map(row => row.data as { silentJob?: string }).filter(data => data.silentJob?.startsWith('run-queue:'));
+    await c.db.update(tasks).set({ paused: { at: new Date().toISOString(), reason: 'Held for a decision.', by: { agentId: c.head.id }, root: c.task.id } }).where(eq(tasks.id, c.task.id));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 31 * 60_000));
+    expect(await alarms()).toEqual([]);
+    await c.db.update(tasks).set({ paused: null }).where(eq(tasks.id, c.task.id));
+    await checkTestTimes(c.app.ctx, new Date(Date.now() + 32 * 60_000));
+    expect(await alarms()).toHaveLength(1);
   });
 
   it('wakes the agent when a test run was lost as often as it may be', async () => {

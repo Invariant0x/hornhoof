@@ -948,3 +948,52 @@ describe('updater nodes mode, Docker disk care', () => {
     expect(existsSync(SCRIPT)).toBe(true);
   });
 });
+
+describe("updater, the computer's own disk for every node of the machine (#2374)", () => {
+  /* A df that says the disk of whatever folder it is asked of holds so much, in 1024-byte blocks, and notes the folder. */
+  const hostDisk = (totalKb: number, freeKb: number) => {
+    const dir = mkdtempSync(join(tmpdir(), 'hh-updater-host-'));
+    dirs.push(dir);
+    const bin = join(dir, 'bin');
+    const shared = join(dir, 'disk');
+    mkdirSync(bin);
+    mkdirSync(shared);
+    const asked = join(dir, 'asked');
+    writeFileSync(join(bin, 'df'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${asked}'\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho '/dev/disk3s5 ${totalKb} ${totalKb - freeKb} ${freeKb} 96% /host'\n`, { mode: 0o755 });
+    const jqDir = JQ ? `${dirname(JQ)}:` : '';
+    const env = (extra: Record<string, string> = {}) => ({ PATH: `${bin}:${jqDir}${process.env.PATH ?? '/usr/bin:/bin'}`, HORNHOOF_DISK_DIR: shared, HORNHOOF_HOST_DISK_EVERY: '0', ...extra });
+    const said = () => JSON.parse(readFileSync(join(shared, 'host-disk.json'), 'utf8')) as Record<string, unknown>;
+    const askedOf = () => (existsSync(asked) ? readFileSync(asked, 'utf8').trim().split('\n') : []);
+    return { shared, env, said, askedOf };
+  };
+
+  it("writes the total and free bytes of the install folder's disk into the shared volume, whole or not at all", async () => {
+    const s = stand();
+    const h = hostDisk(482_797_652, 20_507_812);
+    expect((await runUpdaterStep(s, 'disk_host_measure', h.env())).code).toBe(0);
+    expect(h.said()).toEqual({ at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/), total: 482_797_652 * 1024, free: 20_507_812 * 1024 });
+    expect(h.askedOf()).toEqual([`-Pk -- ${s.server}`]);
+    expect(statSync(join(h.shared, 'host-disk.json')).mode & 0o777).toBe(0o644);
+    expect(readdirSync(h.shared)).toEqual(['host-disk.json']);
+  });
+
+  it('says how to put it right where the install folder cannot be read, and writes nothing where no shared volume is mounted', async () => {
+    const h = hostDisk(100, 50);
+    const s = stand();
+    expect((await runUpdaterStep(s, 'disk_host_measure', h.env({ HORNHOOF_SERVER_DIR: join(s.dir, 'gone') }))).code).toBe(0);
+    expect(h.said()).toEqual({ at: expect.any(String), why: expect.stringContaining('run install.sh again') });
+    const none = hostDisk(100, 50);
+    expect((await runUpdaterStep(stand(), 'disk_host_measure', none.env({ HORNHOOF_DISK_DIR: join(none.shared, 'missing') }))).code).toBe(0);
+    expect(readdirSync(none.shared)).toEqual([]);
+    expect(none.askedOf()).toEqual([]);
+  });
+
+  it('looks at most once per its pace, five minutes unless set, and is part of the loop', async () => {
+    const h = hostDisk(100, 50);
+    expect((await runUpdaterStep(stand(), 'disk_host_measure; disk_host_measure', h.env({ HORNHOOF_HOST_DISK_EVERY: '' }))).code).toBe(0);
+    expect(h.askedOf()).toHaveLength(1);
+    expect((await runUpdaterStep(stand(), 'disk_host_measure; disk_host_measure', h.env())).code).toBe(0);
+    expect(h.askedOf()).toHaveLength(3);
+    expect(readFileSync(SCRIPT, 'utf8')).toMatch(/disk_host_measure \|\| /);
+  });
+});

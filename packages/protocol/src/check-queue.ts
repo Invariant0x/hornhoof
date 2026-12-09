@@ -12,6 +12,14 @@ export const CheckQueueReply = z.object({
   state: z.enum(['queued', 'running', 'ended']), position: z.number().int().nonnegative(),
 }).refine(reply => reply.state === 'queued' ? reply.position > 0 : reply.position === 0);
 export type CheckQueueReply = z.infer<typeof CheckQueueReply>;
+/* Operations ask a node to give back now the machine check slots whose processes are gone, and never one whose processes
+   live (#2450). A node of a release before reads nothing of it, so the ask finds no answer. */
+export const CheckSweep = z.object({ type: z.literal('check.sweep'), request: Id });
+const Labels = z.array(z.string().max(100)).max(200);
+/* What the node freed and what it keeps, by the labels of the checks: a command whose processes live, and the node's own
+   work, which no command's processes hold; ids: every lease and place it holds after, so the server frees the rest. */
+export const CheckSwept = z.object({ type: z.literal('check.swept'), request: Id, freed: Labels, alive: Labels, own: Labels, ids: z.array(Id).max(1000) });
+export type CheckSwept = z.infer<typeof CheckSwept>;
 
 /* Benchmarks passed two concurrent checks on nine CPUs and failed at four.
    Reserve five CPU equivalents per unbounded check, falling back to one while load is high.
@@ -22,6 +30,19 @@ export function checkCapacity(cpus: number, load: number): number {
 }
 
 export const freeCores = (cpus: number, load: number): number => Math.max(0, Math.floor(cpus - load));
+
+/* #2309: the agent turns a machine runs at once, of all its plans and departments together. Its processors run
+   TURNS_PER_CORE turns each once one check has its CHECK_CORES, so a machine of CHECK_CORES or fewer runs one turn: a turn
+   mostly waits for its model, and on 8 cores 13 to 16 turns left a check no room. Its memory holds a program with its tools,
+   PROGRAM_MEMORY, for each turn once one check has CHECK_MEMORY, Vitest's own and five workers'. Its memory in all, not
+   what is free now, so the ceiling does not move with the work. At least one turn. */
+const TURNS_PER_CORE = 3;
+const PROGRAM_MEMORY = 2 ** 30;
+const CHECK_MEMORY = 6 * 2 ** 30;
+export function machineTurnCeiling({ cpus, memTotal }: { cpus: number; memTotal: number }): number {
+  const byCores = Math.floor((cpus - CHECK_CORES) * TURNS_PER_CORE);
+  return Math.max(1, Math.min(byCores, Math.floor((memTotal - CHECK_MEMORY) / PROGRAM_MEMORY)));
+}
 
 /* Zero names an unbounded check. Its one-slot fallback is for hosts running only unbounded checks.
    A host that runs no check takes the next one, however many cores it names: the load counts the host's agents too,

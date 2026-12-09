@@ -43,7 +43,7 @@ async function stand() {
   };
   const keeper = (copies: KeeperCopy[], at = NOW) => writeKeeperState(control, { mode: 'lead', at: at.toISOString(), link: null, copies });
   const lineOf = async (id: string) => (await dataViews(app.ctx, NOW)).get(id)?.copy;
-  return { app, db, acme: acme!, owner: owner!, leader, copy, keeper, lineOf, slots };
+  return { app, db, acme: acme!, owner: owner!, leader, control, copy, keeper, lineOf, slots };
 }
 
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
@@ -67,6 +67,26 @@ describe("what the Machines tab says of the company's data", () => {
     /* A machine that was just given the data and has said nothing of a copy yet is making one, not asleep. */
     const fresh = await s.copy('m-fresh', { copyName: null }, false);
     expect(await s.lineOf(fresh.id)).toEqual({ line: 'making', progress: 0 });
+  });
+
+  it('says of a copy that is whole over a path too weak for commits to wait on that it will not take the server by itself', async () => {
+    const s = await stand();
+    const slow = await s.copy('m-slow', { copyState: 'ready', copyAt: NOW, linkMbps: 1, linkRttMs: 20 });
+    const late = await s.copy('m-late', { copyState: 'ready', copyAt: NOW, linkMbps: 40, linkRttMs: 1600 });
+    const strong = await s.copy('m-strong', { copyState: 'ready', copyAt: NOW, linkMbps: 40, linkRttMs: 20 });
+    const unmeasured = await s.copy('m-unmeasured', { copyState: 'ready', copyAt: NOW });
+    /* A copy that is being made says what it does, and no more. */
+    const making = await s.copy('m-making', { copyState: 'making', copyProgress: 5, linkMbps: 1 });
+    s.keeper([slow, late, strong, unmeasured].map(copy => ({ name: copy.name, state: 'pace' as const })));
+    const views = await dataViews(s.app.ctx, NOW);
+    expect([slow, late, strong, unmeasured, making].map(copy => views.get(copy.id)?.slowPath ?? false)).toEqual([true, true, false, false, false]);
+    /* The line of who holds the company says the same of them. */
+    expect((await copiesView(s.app.ctx, NOW))?.copies.map(copy => copy.slowPath ?? false)).toEqual([true, true, false, false, false]);
+    /* One that commits wait on now, as the leader names a weak copy while no strong one keeps pace, may take it. */
+    s.keeper([{ name: slow.name, state: 'sync' }, ...[late, strong, unmeasured].map(copy => ({ name: copy.name, state: 'pace' as const }))]);
+    const now = await dataViews(s.app.ctx, NOW);
+    expect([slow, late, strong, unmeasured, making].map(copy => now.get(copy.id)?.slowPath ?? false)).toEqual([false, true, false, false, false]);
+    expect((await copiesView(s.app.ctx, NOW))?.copies.map(copy => [copy.sync, copy.slowPath ?? false])).toEqual([[true, false], [false, true], [false, false], [false, false], [false, false]]);
   });
 
   it('tells a copy that sleeps from one that is behind, catches up or is up to date', async () => {
@@ -119,6 +139,20 @@ describe("what the Machines tab says of the company's data", () => {
     expect(views.get(phone!.id)).toEqual({ number: null, why: null, pin: null, unfit: { why: 'phone' }, copy: null, leftAt: null, led: null });
     expect(views.get(small!.id)).toEqual({ number: null, why: null, pin: null, unfit: null, copy: null, leftAt: null, led: null });
     expect(views.get(left!.id)).toMatchObject({ number: null, copy: null, leftAt: ago(86_400_000).toISOString() });
+  });
+
+  it('says the company server could not load what a machine gave back, why in a word of its own, and since when, as its keeper says it', async () => {
+    const s = await stand();
+    const gave = await s.copy('m-gave', { role: 'worker', uploadState: 'waiting', serverOrder: null });
+    const other = await s.copy('m-other', { role: 'worker', uploadState: 'waiting', serverOrder: null });
+    const since = ago(600_000).toISOString();
+    const word = (at: Date) => writeKeeperState(s.control, { mode: 'lead', at: at.toISOString(), link: null, uploads: [{ machine: '1'.repeat(64), why: 'schema', since }] });
+    word(NOW);
+    const views = await dataViews(s.app.ctx, NOW);
+    expect([views.get(gave.id)?.upload, views.get(other.id)?.upload, views.get(s.leader.id)?.upload]).toEqual([{ why: 'schema', since }, undefined, undefined]);
+    /* A keeper that stopped speaking is not taken at its word. */
+    word(ago(60_000));
+    expect((await dataViews(s.app.ctx, NOW)).get(gave.id)?.upload).toBeUndefined();
   });
 
   it('says why a machine that holds the data has no place', async () => {

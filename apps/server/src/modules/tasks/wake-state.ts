@@ -8,6 +8,7 @@ import { agentEvents, agents, jobs, taskEvents, tasks, TASK_STATUSES } from '../
 import { idOnly, only } from '../../db/selections.js';
 import { routeOf, routeSnapshot } from './route-records.js';
 import { CLOSED, type Task, type Tx, type Wake } from './state.js';
+import { headIdOf } from '../routing/recipients.js';
 
 /* Kept in the wake's existing message JSON, so its purpose and phase survive a server restart. */
 const State = z.object({ why: z.string(), status: z.enum(TASK_STATUSES), stage: z.enum(ECHELON_STAGES).nullable(), candidateId: z.uuid().nullable(), version: z.number().int().nonnegative().optional(), to: z.string().optional() });
@@ -54,8 +55,7 @@ function recipient(task: Task, agentId: string, why = ''): boolean {
 /* Escalations reach the live department head even when a worker created the task. */
 async function wakeRecipient(db: Store, task: Task, agentId: string, why = ''): Promise<boolean> {
   if (why === 'blocked' && !recipient(task, agentId, why)) {
-    const [head] = await db.select(idOnly(agents)).from(agents).where(and(eq(agents.id, agentId), eq(agents.companyId, task.companyId), eq(agents.departmentId, task.departmentId!), eq(agents.kind, 'head'), isNull(agents.removedAt), isNull(agents.switchedOffAt)));
-    return head !== undefined;
+    return (await headIdOf({ db }, task.departmentId)) === agentId;
   }
   if (why !== 'after_cancelled') return recipient(task, agentId, why);
   if (task.createdByAgentId) return task.createdByAgentId === agentId;
@@ -127,15 +127,24 @@ async function stateOf(db: Store, jobId: string): Promise<TaskWake | null> {
   return wakeIn(message?.data);
 }
 
-/* Retain an unsent job and its explanation; it neither starts work nor triggers afterJob's continuation logic. */
-export async function discardStaleTurn(db: Store, job: TaskTurn): Promise<boolean> {
-  if (!job.taskId || !job.agentId) return false;
+/* What a queued task turn that no longer applies was for; nothing for one that still does. */
+async function staleTurn(db: Store, job: TaskTurn): Promise<{ agentId: string; task: Task; run: string } | null> {
+  if (!job.taskId || !job.agentId) return null;
   const [row] = await db.select({ task: tasks, kind: agents.kind, job: jobs }).from(tasks)
     .innerJoin(agents, eq(agents.id, job.agentId)).innerJoin(jobs, eq(jobs.id, job.id)).where(eq(tasks.id, job.taskId));
   if (!row) throw new Error('A queued task turn lost its task or agent.');
   const state = await stateOf(db, job.id);
-  if (await applies(db, row.task, job.agentId, state)) return false;
-  await recordStale(db, job.id, job.agentId, row.task, runOf(row.job, state), 'queued');
+  return (await applies(db, row.task, job.agentId, state)) ? null : { agentId: job.agentId, task: row.task, run: runOf(row.job, state) };
+}
+
+/* Whether a queued turn would be discarded as stale if it were sent now, asked without discarding it. */
+export const isStaleTurn = async (db: Store, job: TaskTurn): Promise<boolean> => (await staleTurn(db, job)) !== null;
+
+/* Retain an unsent job and its explanation; it neither starts work nor triggers afterJob's continuation logic. */
+export async function discardStaleTurn(db: Store, job: TaskTurn): Promise<boolean> {
+  const stale = await staleTurn(db, job);
+  if (!stale) return false;
+  await recordStale(db, job.id, stale.agentId, stale.task, stale.run, 'queued');
   return true;
 }
 

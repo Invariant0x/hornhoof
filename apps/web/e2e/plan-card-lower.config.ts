@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The lower part of a working plan's card on Subscriptions & API (#1444) in all three engines, on prepared browser
    executables and a Vite server of this checkout, with the sizes of its pieces compared between the engines afterwards.
@@ -16,6 +17,7 @@ export default defineConfig({
   outputDir: 'results/plan-card-lower',
   globalTeardown: './plan-card-lower-sizes.ts',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',
   timeout: 0,

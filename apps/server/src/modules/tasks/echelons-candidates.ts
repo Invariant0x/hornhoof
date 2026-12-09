@@ -1,23 +1,20 @@
-import { pathInScope } from './review-schema.js';
+import { outOfScope } from './review-schema.js';
 import { randomUUID } from 'node:crypto';
 import { DocumentCandidate, EchelonCandidate, type HandedCandidate, type EchelonStage } from '@hornhoof/protocol/echelons';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
-import type { Ctx } from '../../app.js';
 import type { Tx } from './state.js';
 import { taskEvents } from '../../db/schema.js';
-import { repoAt } from '../departments/repository.js';
 import { refuse, type Task } from './state.js';
 import type { Route } from './route-records.js';
 import type { CheckerIdentity } from './echelons-policy.js';
-import { heldLineage } from '../testruns/compare.js';
 import type { Review } from './review-context.js';
 
 export function producedCandidate(route: Route, producer: CheckerIdentity, review: Review): EchelonCandidate {
   if (!review.commit || !review.branch || !review.source) throw refuse(409, 'task_invalid', 'A handoff needs the exact candidate commit, branch and base comparison.');
-  const inScope = review.source.paths.every(path => pathInScope(path, route.paths));
-  if (!inScope) throw refuse(403, 'task_not_yours', 'The candidate changes paths outside the head-approved scope. Ask the head to revise the scope.');
+  const outside = outOfScope(review.source.paths, route.paths);
+  if (outside !== null) throw refuse(403, 'task_not_yours', `The candidate changes paths outside the head-approved scope: ${outside}. Ask the head to revise the scope.`);
   return EchelonCandidate.parse({ id: randomUUID(), parentId: route.state.candidateId, revision: route.revision + 1,
     baseCommit: review.source.baseCommit, commit: review.commit, branch: review.branch, paths: review.source.paths,
     producedBy: { ...producer, stage: route.state.stage },
@@ -90,17 +87,4 @@ export async function checkedProducer(db: Db | Tx, task: Task, route: Route, can
   const input = route.state.stages.find(step => step.stage === route.state.stage)?.inputCandidateId ?? null;
   const received = route.state.resultKind === 'document' ? await handedOf(db, task, input, DocumentCandidate) : await handedOf(db, task, input, EchelonCandidate);
   return received.producedBy;
-}
-
-/* A repair extends the assigned branch while keeping the full change relative to the original base. */
-export async function requireRepairHistory(ctx: Pick<Ctx, 'db'> & Partial<Pick<Ctx, 'config' | 'readCompare'>>, task: Task, parent: EchelonCandidate, candidate: EchelonCandidate): Promise<void> {
-  if (candidate.branch !== parent.branch || candidate.baseCommit !== parent.baseCommit) throw refuse(409, 'task_changed', 'A repair must keep the assigned branch and original candidate base.');
-  if (!ctx.config || !ctx.readCompare) throw refuse(409, 'task_changed', 'The repair ancestry cannot be verified.');
-  const found = await repoAt({ db: ctx.db, config: ctx.config }, [task.productId, task.departmentId]);
-  let verified = false;
-  if (found) {
-    try { verified = !!heldLineage(await ctx.readCompare(found.repo, { base: parent.commit, head: candidate.commit }, 10_000), parent.commit, candidate.commit); }
-    catch { /* An unavailable comparison never proves that the assigned candidate was preserved. */ }
-  }
-  if (!verified) throw refuse(409, 'task_changed', 'The repair must include the assigned candidate commit.');
 }

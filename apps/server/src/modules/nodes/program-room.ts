@@ -51,6 +51,14 @@ export function livePrograms(ctx: Ctx, node: NodeIdentity): { agents: ReadonlySe
   return room?.live ? { agents: room.live, at: room.liveAt } : null;
 }
 
+/* Whether the node says the program of this agent runs there, or one sent there starts; null while it names none of its
+   programs. */
+export function programThere(ctx: Ctx, node: NodeIdentity, agentId: string, now = Date.now()): boolean | null {
+  const room = rooms.get(ctx.hub)?.get(keyOf(node));
+  if (!room?.live) return null;
+  return room.live.has(agentId) || starting(room, now).includes(agentId);
+}
+
 /* Whether a turn of this agent may go to the node now. After a report that the machine's kernel killed a process for want
    of memory, a turn that would start a new program there waits, and goes on by itself with the first report that finds
    no new kill. One whose program runs or starts there goes all the same, so nothing that runs loses anything, the

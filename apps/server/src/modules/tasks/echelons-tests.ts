@@ -7,7 +7,9 @@ import { currentCandidate, producedCandidate } from './echelons-candidates.js';
 import { AUTHOR_CHECK_PASSED, changeRoute, skippedAuthorReview, type Route } from './route-records.js';
 import { REVIEW_SKIP_ENABLED } from './author-check.js';
 import { reopenAuthorReview } from './echelons-handoff.js';
-import { checkingIdentity, departmentHead, heldCheckingIdentity } from './echelons-assign.js';
+import { checkingIdentity, heldCheckingIdentity } from './echelons-assign.js';
+import { headOfTask } from '../routing/recipients.js';
+import { sameChecker, type CheckerIdentity } from './echelons-policy.js';
 import { isTestPath, RepoPath, ReviewSha } from './review-schema.js';
 import { captureReview, exactComparison, type Review } from './review-context.js';
 import { repoAt } from '../departments/repository.js';
@@ -29,15 +31,19 @@ export type Verification = z.input<typeof Verification>;
 const Verified = z.object({ candidateId: z.uuid(), commit: ReviewSha, routeRevision: z.number().int().positive() });
 type Reader = Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'templates' | 'readCompare' | 'readCommit'>>;
 
+function fallbackCheckerRecord(route: Route, checker: CheckerIdentity) {
+  return sameChecker(checker, route.state.assignment) ? {} : { checker };
+}
+
 /* A failed check goes to the head with the candidate: Tests checks it locally, and only the release runs the full suite. */
-async function failedTestsReport(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, candidate: EchelonCandidate): Promise<Moved> {
-  const headId = await departmentHead(ctx.db, task);
+async function failedTestsReport(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, candidate: EchelonCandidate, checker: CheckerIdentity): Promise<Moved> {
+  const headId = await headOfTask(ctx, task);
   const wakes = [{ agentId: headId, taskId: task.id, why: 'blocked' as const, text: summary }];
-  const state: Route['state'] = { ...route.state, phase: 'escalated', stages: route.state.stages.map(step => step.stage === 'tests' ? { ...step, reason: 'tests_failed' } : step) };
+  const state: Route['state'] = { ...route.state, phase: 'escalated', assignment: checker, stages: route.state.stages.map(step => step.stage === 'tests' ? { ...step, reason: 'tests_failed' } : step) };
   const row = await move(ctx, task, { status: 'blocked', assigneeAgentId: null, silent: 0 }, {
-    kind: 'report', actor: { agentId }, text: summary, data: { failedVerification: { candidateId: candidate.id, routeRevision: route.revision } }, returned: true,
+    kind: 'report', actor: { agentId }, text: summary, data: { ...fallbackCheckerRecord(route, checker), failedVerification: { candidateId: candidate.id, routeRevision: route.revision } }, returned: true,
   }, async tx => {
-    await heldCheckingIdentity(tx, task, route, candidate);
+    await heldCheckingIdentity(tx, task, route, candidate, checker);
     await changeRoute(tx, route, state);
   }, wakes);
   return { task: row, wakes };
@@ -86,7 +92,7 @@ function executorInScope(owner: typeof agents.$inferSelect | undefined, task: Ta
   return Boolean(owner?.subscriptionId && owner.kind !== 'assistant' && owner.departmentId === task.departmentId && (!owner.productId || owner.productId === task.productId));
 }
 
-async function availableExecutor(db: Reader['db'], task: Task): Promise<string | null> {
+export async function availableExecutor(db: Reader['db'], task: Task): Promise<string | null> {
   if (!task.executorAgentId) return null;
   const [owner] = await db.select().from(agents).where(and(eq(agents.id, task.executorAgentId), eq(agents.companyId, task.companyId), isNull(agents.removedAt), isNull(agents.switchedOffAt)));
   return executorInScope(owner, task) && !(await turnkeyTeamOf(db, task.companyId, owner.id)) ? owner.id : null;
@@ -110,27 +116,26 @@ function returnedState(route: Route, executorId: string | null, candidateId: str
 
 async function returnWake(db: Reader['db'], task: Task, executorId: string | null, delta: string): Promise<Wake> {
   if (executorId) return { agentId: executorId, taskId: task.id, why: 'assigned', note: `Returned from Tests for source repair: ${delta}` };
-  return { agentId: await departmentHead(db, task), taskId: task.id, why: 'blocked', text: `Tests returned #${task.number} for source repair (${delta}), and Development needs an available executor.` };
+  return { agentId: await headOfTask({ db }, task), taskId: task.id, why: 'blocked', text: `Tests returned #${task.number} for source repair (${delta}), and Development needs an available executor.` };
 }
 
-async function returnCandidateToExecutor(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, input: z.output<typeof Verification> & { delta: string }): Promise<Moved> {
-  const candidate = await currentCandidate(ctx.db, task, route);
+async function returnCandidateToExecutor(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, delta: string, candidate: EchelonCandidate, checker: CheckerIdentity): Promise<Moved> {
   const executorId = await availableExecutor(ctx.db, task);
   const state = returnedState(route, executorId, candidate.id);
-  const wakes = [await returnWake(ctx.db, task, executorId, input.delta)];
+  const wakes = [await returnWake(ctx.db, task, executorId, delta)];
   const row = await move(ctx, task, { status: executorId ? 'open' : 'waiting', assigneeAgentId: executorId, silent: 0 }, {
     kind: 'report', actor: { agentId }, text: summary, returned: true,
-    data: { rework: true, returnedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, fromRevision: route.revision, executorAgentId: executorId, delta: input.delta } },
+    data: { ...fallbackCheckerRecord(route, checker), rework: true, returnedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, fromRevision: route.revision, executorAgentId: executorId, delta } },
   }, async tx => {
-    await heldCheckingIdentity(tx, task, route, candidate);
+    await heldCheckingIdentity(tx, task, route, candidate, checker);
     await changeRoute(tx, route, state);
   }, wakes);
   return { task: row, wakes };
 }
 
-async function failedVerificationReport(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, input: z.output<typeof Verification>, candidate: EchelonCandidate): Promise<Moved> {
-  if (input.delta === undefined) return failedTestsReport(ctx, task, route, agentId, summary, candidate);
-  return returnCandidateToExecutor(ctx, task, route, agentId, summary, { ...input, delta: input.delta });
+async function failedVerificationReport(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, delta: string | undefined, candidate: EchelonCandidate, checker: CheckerIdentity): Promise<Moved> {
+  if (delta === undefined) return failedTestsReport(ctx, task, route, agentId, summary, candidate, checker);
+  return returnCandidateToExecutor(ctx, task, route, agentId, summary, delta, candidate, checker);
 }
 
 export async function testsReport(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, value: Verification | undefined, done = true): Promise<Moved> {
@@ -138,19 +143,19 @@ export async function testsReport(ctx: Reader, task: Task, route: Route, agentId
   const input = Verification.safeParse(value);
   if (!input.success || input.data.candidateId !== route.state.candidateId || input.data.revision !== route.revision) throw refuse(409, 'task_changed', 'Name the exact current candidate and route revision.');
   const candidate = await currentCandidate(ctx.db, task, route);
-  await checkingIdentity({ db: ctx.db }, task, route, candidate);
-  if (!done) return failedVerificationReport(ctx, task, route, agentId, summary, input.data, candidate);
+  const checker = await checkingIdentity(ctx, task, route, candidate);
+  if (!done) return failedVerificationReport(ctx, task, route, agentId, summary, input.data.delta, candidate, checker);
   if (input.data.delta !== undefined) throw refuse(400, 'task_invalid', 'A passing Tests report cannot carry a return delta.');
   if (!REVIEW_SKIP_ENABLED && skippedAuthorReview(route.state)) {
-    return reopenAuthorReview(ctx, task, route, candidate, agentId, tx => heldCheckingIdentity(tx, task, route, candidate));
+    return reopenAuthorReview(ctx, task, route, candidate, agentId, tx => heldCheckingIdentity(tx, task, route, candidate, checker));
   }
-  const headId = await departmentHead(ctx.db, task);
+  const headId = await headOfTask(ctx, task);
   const wakes = [{ agentId: headId, taskId: task.id, why: 'reviewed' as const }];
   const state: Route['state'] = { ...route.state, phase: 'ready', assignment: null, stages: route.state.stages.map(step => step.stage === 'tests' ? { ...step, status: 'complete', candidateId: candidate.id } : step) };
   const row = await move(ctx, task, { status: 'open', assigneeAgentId: headId, silent: 0 }, {
-    kind: 'report', actor: { agentId }, text: summary, data: { verifiedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, testedRevision: route.revision } }, returned: true,
+    kind: 'report', actor: { agentId }, text: summary, data: { ...fallbackCheckerRecord(route, checker), verifiedCandidate: { candidateId: candidate.id, commit: candidate.commit, routeRevision: route.revision + 1, testedRevision: route.revision } }, returned: true,
   }, async tx => {
-    await heldCheckingIdentity(tx, task, route, candidate);
+    await heldCheckingIdentity(tx, task, route, candidate, checker);
     await changeRoute(tx, route, state);
   }, wakes);
   return { task: row, wakes };

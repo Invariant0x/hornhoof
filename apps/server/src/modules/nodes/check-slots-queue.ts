@@ -11,8 +11,22 @@ type Member = { host: string; sample: Sample; online: boolean; at: number; lastR
 export type CheckClaim = { node: string; request: Acquire; position: number; queuedAt: number; startedAt: number | null; retired: boolean };
 export type CheckSnapshot = { capacity: number; holders: CheckClaim[]; queue: CheckClaim[] };
 type Entry = CheckClaim & { state: CheckQueueReply['state']; stop: AbortController; finish(): void };
-/* heard: when the server last took in a frame from the node, whether or not it has handled it yet (#1060). */
-type Options = { send(node: string, reply: CheckQueueReply): void; now?(): number; warmupMs?: number; heard?(node: string): number | null };
+/* Why this server ends a lease or place a node may still count on (#2450). Its log names the lease, the node and one of
+   these, so a check told "lease was lost" can be matched to its cause; the node is told only that it ended. */
+export const LEASE_ENDS = {
+  not_heard: `The node was not heard for ${CHECK_LEASE_MS / 1000} s.`,
+  not_held: 'The node claimed it again, but this server does not hold it, as one held before this server started.',
+  node_restarted: 'The node started again, so the leases of its process before end.',
+  part_ended: 'The run part it was for ended.',
+  turn_ended: 'The node claimed it again, but the turn it was for is not running.',
+  not_listed: "The node's report of what it holds no longer listed it.",
+  swept: 'Operations freed the slots of the node, and the node no longer held it.',
+} as const;
+export type LeaseEnd = { lease: string; node: string; label: string; state: 'queued' | 'running'; reason: keyof typeof LEASE_ENDS };
+export const leaseEndLine = (reason: LeaseEnd['reason']): string => `A machine check lease was ended: ${LEASE_ENDS[reason]}`;
+/* heard: when the server last took in a frame from the node, whether or not it has handled it yet (#1060). ended: the
+   log of each lease this server ends. */
+type Options = { send(node: string, reply: CheckQueueReply): void; now?(): number; warmupMs?: number; heard?(node: string): number | null; ended?(end: LeaseEnd, line: string): void };
 
 export function checkPartId(request: Acquire): string | undefined {
   if (request.agentId || request.jobId) return undefined;
@@ -46,19 +60,24 @@ export class CheckCoordinator {
     this.refresh();
   }
 
+  /* What the node holds is what counts, older than a report's way here: a lease or a place it does not hold any more is
+     freed, so no slot is held and no place stands ahead of others for nobody (#2295). A grant it holds is told again, as
+     one that did not reach it, around a restart, leaves it waiting for a slot the server counts as held. */
   private reconcile(node: string, member: Member, { linkId, sequence, receivedAt, ids }: Report): void {
     const last = member.lastReport;
     if (last && last.linkId === linkId && last.sequence >= sequence) return;
     member.lastReport = { linkId, sequence };
     const held = new Set(ids);
     const cutoff = receivedAt - LOAD_MS;
-    for (const entry of this.entries.values()) {
-      if (entry.node !== node) continue;
-      if (entry.startedAt === null) continue;
-      if (entry.startedAt >= cutoff) continue;
-      if (held.has(entry.request.id)) continue;
+    for (const entry of this.entries.values()) if (entry.node === node) this.settle(entry, held, cutoff);
+  }
+
+  private settle(entry: Entry, held: ReadonlySet<string>, cutoff: number): void {
+    if (entry.stop.signal.aborted || (entry.startedAt ?? entry.queuedAt) >= cutoff) return;
+    if (!held.has(entry.request.id)) {
+      this.ending(entry, 'not_listed');
       this.releaseEntry(entry);
-    }
+    } else if (entry.state === 'running' && !entry.retired) this.tell(entry);
   }
 
   acquire(node: string, request: Acquire, cores = 0): void {
@@ -66,7 +85,7 @@ export class CheckCoordinator {
     if (previous && !previous.retired) { this.tell(previous); return; }
     const member = this.nodes.get(node);
     /* A claim to resume a lease this machine no longer holds here is late, or not its own: it is ended, never queued anew. */
-    if (previous || !member?.online || request.resume) { this.options.send(node, { type: 'check.state', id: request.id, state: 'ended', position: 0 }); return; }
+    if (previous || !member?.online || request.resume) { this.refuse(node, request, !previous); return; }
     const entry: Entry = { node, request, state: 'queued', position: 1, queuedAt: this.now(), startedAt: null, stop: new AbortController(), finish: () => {}, retired: false };
     this.entries.set(key, entry);
     const run = this.pools.get(member.host)!.withSlot(() => new Promise<void>(resolve => {
@@ -79,6 +98,34 @@ export class CheckCoordinator {
       this.entries.delete(key);
       this.tell(entry);
     });
+  }
+
+  /* Ends a claim this server does not take; a claim to resume a lease it never held is said in its log, as one held before
+     a restart of this server is. */
+  private refuse(node: string, request: Acquire, unknown: boolean): void {
+    if (request.resume && unknown) this.said({ lease: request.id, node, label: request.label, state: 'running', reason: 'not_held' });
+    this.options.send(node, { type: 'check.state', id: request.id, state: 'ended', position: 0 });
+  }
+
+  /* Says in the log why a lease or place a node counts on ends, once, as long as it is not over already. */
+  private ending(entry: Entry, reason: LeaseEnd['reason']): void {
+    if (entry.retired || entry.stop.signal.aborted) return;
+    this.said({ lease: entry.request.id, node: entry.node, label: entry.request.label, state: entry.state === 'running' ? 'running' : 'queued', reason });
+  }
+
+  private said(end: LeaseEnd): void { this.options.ended?.(end, leaseEndLine(end.reason)); }
+
+  /* Frees what this server holds for a node that the node, asked when, holds no more: a lease or place older than the ask,
+     as Operations free a machine's slots (#2450). How many it freed. */
+  dropUnheld(node: string, held: ReadonlySet<string>, asked: number): number {
+    let dropped = 0;
+    for (const entry of [...this.entries.values()]) {
+      if (entry.node !== node || entry.stop.signal.aborted || held.has(entry.request.id) || (entry.startedAt ?? entry.queuedAt) >= asked) continue;
+      this.ending(entry, 'swept');
+      this.releaseEntry(entry);
+      dropped++;
+    }
+    return dropped;
   }
 
   release(node: string, id: string): void {
@@ -96,6 +143,7 @@ export class CheckCoordinator {
   restart(node: string): void {
     for (const entry of this.entries.values()) {
       if (entry.node !== node) continue;
+      this.ending(entry, 'node_restarted');
       entry.retired = true;
       this.releaseEntry(entry);
     }
@@ -106,6 +154,7 @@ export class CheckCoordinator {
       if (entry.node !== node) continue;
       const partId = checkPartId(entry.request);
       if (!partId || !matches(partId)) continue;
+      this.ending(entry, 'part_ended');
       if (cleaned) this.releaseEntry(entry);
       else this.retire(entry);
     }
@@ -122,7 +171,11 @@ export class CheckCoordinator {
     const member = this.nodes.get(node);
     if (!member?.online) return;
     member.online = false;
-    for (const entry of this.entries.values()) if (entry.node === node) this.retire(entry);
+    for (const entry of this.entries.values()) {
+      if (entry.node !== node) continue;
+      this.ending(entry, 'not_heard');
+      this.retire(entry);
+    }
   }
 
   waiting(jobId: string, now = this.now()): boolean {

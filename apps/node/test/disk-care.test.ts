@@ -1,14 +1,28 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { TaskStates } from '@hornhoof/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { DISK_BUDGETS, type Admission, type CheckQueueRequest, type TaskStates } from '@hornhoof/protocol';
+import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { WebSocketServer } from 'ws';
 import { CheckClient } from '../src/check-client.js';
-import { setCheckClient } from '../src/check-queue.js';
-import { diskReason, startDiskCare } from '../src/disk/care.js';
+import { setCheckClient, suspendCheckSlots, withCheckSlot } from '../src/check-queue.js';
+import { CHECK_DISK_RESERVE_BYTES, DISK_PASS_MS, diskReason, isDiskWord, startDiskCare, takeDiskWord, type DiskWord } from '../src/disk/care.js';
+import { HOST_DISK_FILE } from '../src/disk/host.js';
+import { DiskLedger } from '../src/disk/ledger.js';
+import { OWNER_FILE } from '../src/disk/leftovers.js';
+import { nodeIdentity } from '../src/keys.js';
+import { runNode } from '../src/main.js';
+import type { ProviderAdapter } from '../src/runner.js';
+import { writeState } from '../src/state.js';
+import { eventually } from '../../../test-support/eventually.mjs';
+import { testPort } from '../../../test-support/ports.mjs';
 
 const GB = 1_000_000_000;
+/* The company the nodes of these tests serve: its budget is the one they count against (#2488). */
+const COMPANY = 'company-a';
 const folders: string[] = [];
 const cares: { stop(): void }[] = [];
 afterEach(() => {
@@ -17,20 +31,23 @@ afterEach(() => {
   for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true });
 });
 
-function care(dir: string, free: () => number, extra: { total?: number; env?: Record<string, string>; readTasks?: () => Promise<TaskStates | null> } = {}) {
-  const total = extra.total ?? 100 * GB;
-  const started = startDiskCare({
-    dir,
-    owner: { user: null, home: null },
-    env: extra.env ?? { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' },
-    checking: () => false,
-    log: () => {},
-    disk: () => ({ total, free: free() }),
-    firstMs: 60_000,
-    ...(extra.readTasks ? { readTasks: extra.readTasks } : {}),
-  } as Parameters<typeof startDiskCare>[0]);
+/* The temporary folder of a care is a folder of its own, never the machine's. */
+function care(dir: string, free: () => number, extra: { total?: number; env?: Record<string, string>; readTasks?: () => Promise<TaskStates | null> } & Partial<Parameters<typeof startDiskCare>[0]> = {}) {
+  const { total = 100 * GB, env = { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' }, ...more } = extra;
+  const started = startDiskCare({ dir, tmp: join(dir, 'os-tmp'), owner: { user: null, home: null }, env, checking: () => false, log: () => {}, disk: () => ({ total, free: free() }), firstMs: 60_000, company: COMPANY, ...more });
   cares.push(started);
   return started;
+}
+
+/* A client whose server grants every slot at once, as the checks of an agent's turn get theirs. */
+function granting(): CheckClient {
+  const checks: CheckClient = new CheckClient((frame: CheckQueueRequest) => {
+    if (frame.type === 'check.acquire') queueMicrotask(() => checks.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
+    return true;
+  });
+  checks.online(true);
+  setCheckClient(checks);
+  return checks;
 }
 
 const node = () => {
@@ -46,7 +63,7 @@ describe("a node's disk care", () => {
     let free = 5 * GB;
     const disk = care(node(), () => free);
     await disk.pass();
-    expect(checks.refused()).toMatch(/short of disk space: 5 GB free, and it needs 20 GB for checks and builds/);
+    expect(checks.refused()).toMatch(/short of disk space: it has 5 of the 22 GB free that builds and browser runs wait for/);
     await expect(checks.acquire()).rejects.toThrow(/short of disk space/);
     free = 50 * GB;
     await disk.pass();
@@ -77,12 +94,12 @@ describe("a node's disk care", () => {
     /* Fall below 20 GB, then recover into the 10% hysteresis band (20.4 GB < 22 GB): text names 22 GB, never "20.4 GB free, needs 20 GB". */
     free = 18.5 * GB;
     await disk.pass();
-    expect(checks.refused()).toContain('18.5 GB free, and it needs 20 GB');
+    expect(checks.refused()).toContain('it has 18.5 of the 22 GB free');
 
     free = 20.4 * GB;
     await disk.pass();
     expect(disk.report()?.low).not.toBeNull();
-    expect(checks.refused()).toContain('20.4 GB free, and it needs 22 GB');
+    expect(checks.refused()).toContain('it has 20.4 of the 22 GB free');
 
     /* Disk recovers to 26.9 GB between 10-minute passes: acquiring a check slot rechecks live room and clears the hold immediately. */
     free = 26.9 * GB;
@@ -182,5 +199,769 @@ describe("a node's disk care", () => {
     await disk.pass();
     expect(disk.report()?.parts).toMatchObject({ images: 2 * GB, containers: 100, volumes: 4 * GB, buildCache: GB });
     expect(disk.report()?.cleaned).toEqual([{ part: 'images', bytes: GB, at }]);
+  });
+
+  it('holds the checks of types, style and tests back below a few GB only, and builds and browser runs below their level', async () => {
+    const checks = granting();
+    let free = 19 * GB;
+    const disk = care(node(), () => free);
+    await disk.pass();
+    (await checks.acquire({ light: true })).release();
+    await expect(checks.acquire()).rejects.toThrow(/short of disk space/);
+    await expect(checks.acquire({ light: false })).rejects.toThrow(/short of disk space/);
+    free = 2 * GB;
+    await disk.pass();
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out of disk space/);
+    await expect(checks.acquire()).rejects.toThrow(/nearly out of disk space|short of disk space/);
+    free = 50 * GB;
+    await disk.pass();
+    (await checks.acquire({ light: true })).release();
+    (await checks.acquire()).release();
+  });
+
+  it('takes a light check at 21.8 GB free on a disk that waits for 22 for heavy work, and says what heavy work waits for', async () => {
+    const checks = granting();
+    let free = 19 * GB;
+    const disk = care(node(), () => free);
+    await disk.pass();
+    free = 21.8 * GB;
+    await disk.pass();
+    (await checks.acquire({ light: true })).release();
+    await expect(checks.acquire()).rejects.toThrow('it has 21.8 of the 22 GB free that builds and browser runs wait for');
+    free = 22 * GB;
+    await disk.pass();
+    expect(checks.refused()).toBeNull();
+    (await checks.acquire()).release();
+  });
+
+  it('refuses a light check only below its floor, keeps refusing until a tenth above it, and names that level and the space it has', async () => {
+    const checks = granting();
+    let free = 5 * GB;
+    const disk = care(node(), () => free);
+    await disk.pass();
+    expect(checks.refused(true)).toBeNull();
+    free = 2.9 * GB;
+    await disk.pass();
+    /* It waits for a tenth above its floor, and says so from the first: 3.3 GB, not the 3 GB it fell under. */
+    expect(checks.refused(true)).toBe('This machine is nearly out of disk space: it has 2.9 of the 3.3 GB free that types, style and test checks wait for. It takes no check until it has room again; turns go on.');
+    free = 3.2 * GB;
+    await disk.pass();
+    expect(checks.refused(true)).toMatch(/it has 3\.2 of the 3\.3 GB free that types, style and test checks wait for/);
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/it has 3\.2 of the 3\.3 GB free/);
+    free = 3.4 * GB;
+    await disk.pass();
+    expect(checks.refused(true)).toBeNull();
+    (await checks.acquire({ light: true })).release();
+  });
+
+  it('names the space it has and the level it waits for in decimal GB alone, the unit said once, for a light check and for heavy work', async () => {
+    const checks = granting();
+    const disk = care(node(), () => 1.5 * GB);
+    await disk.pass();
+    for (const words of [checks.refused(true), checks.refused()]) {
+      expect(words).toMatch(/it has 1\.5 of the \d+(\.\d)? GB free that /);
+      expect(words!.match(/\bGB\b/g)).toHaveLength(1);
+      expect(words).not.toMatch(/GiB/);
+    }
+  });
+
+  it('says, once not even a light check has room, that types, style and test checks wait too, and not that they go on', async () => {
+    const checks = granting();
+    const disk = care(node(), () => 2 * GB);
+    await disk.pass();
+    expect(checks.refused()).toMatch(/short of disk space: it has 2 of the 22 GB free that builds and browser runs wait for/);
+    expect(checks.refused()).toMatch(/types, style and test checks wait for room too/);
+    expect(checks.refused()).not.toMatch(/checks and turns go on/);
+    expect(diskReason(disk.report() ?? null)).toMatch(/types, style and test checks and turns go on/);
+  });
+
+  it('keeps what a stuck check group refuses for every class, beside what the disk holds', async () => {
+    const checks = granting();
+    const disk = care(node(), () => 19 * GB);
+    await disk.pass();
+    suspendCheckSlots(777, 'Check group 777 has not stopped.');
+    await expect(checks.acquire({ light: true })).rejects.toThrow('Check group 777 has not stopped.');
+    suspendCheckSlots(777, null);
+    (await checks.acquire({ light: true })).release();
+    await expect(checks.acquire()).rejects.toThrow(/short of disk space/);
+  });
+
+  it('reads the disk again and goes on with a refusal it lifted, once a pass ends or a check meets it', async () => {
+    const checks = granting();
+    let free = 2 * GB;
+    const disk = care(node(), () => free, { settleMs: 0 });
+    await disk.pass();
+    free = 50 * GB;
+    (await checks.acquire({ light: true })).release();
+    expect(checks.refused(true)).toBeNull();
+  });
+
+  /* The temporary folder of the machine, as the tests of this repository leave it after a run that was killed. */
+  const OLD = 5 * 60 * 60_000;
+  /* The machine's processes as the care reads them: this one, a test runner, and whichever hold the folders named, and nothing
+     else, so what runs on the machine that runs the test, and what of it cannot be read, never decides what it says. */
+  const STARTED = '4242';
+  function processes(dir: string, held: string[] = []): string {
+    const proc = join(dir, 'proc');
+    const fake = (pid: number, cmdline: string) => {
+      mkdirSync(join(proc, String(pid), 'fd'), { recursive: true });
+      writeFileSync(join(proc, String(pid), 'cmdline'), `${cmdline}\0`);
+      writeFileSync(join(proc, String(pid), 'environ'), '');
+      writeFileSync(join(proc, String(pid), 'stat'), `${pid} (node) S 1 1 1 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 ${STARTED} 0 0`);
+    };
+    fake(process.pid, 'node\0vitest\0run');
+    if (held.length) fake(process.pid + 1, 'node');
+    held.forEach((folder, i) => symlinkSync(folder, join(proc, String(process.pid + 1), 'fd', String(i))));
+    return proc;
+  }
+  function leftover(tmp: string, name: string, ageMs: number, owner?: string): string {
+    const made = join(tmp, name);
+    mkdirSync(made, { recursive: true });
+    writeFileSync(join(made, 'migrated.tar'), Buffer.alloc(1024 * 1024, 7));
+    if (owner !== undefined) writeFileSync(join(made, OWNER_FILE), owner);
+    const at = new Date(Date.now() - ageMs);
+    utimesSync(made, at, at);
+    return made;
+  }
+
+  it.runIf(process.platform === 'linux')('removes the leftovers of test runs that nothing holds before it refuses a check, keeps what lives, and decides again', async () => {
+    const dir = node(), tmp = join(dir, 'os-tmp');
+    mkdirSync(tmp);
+    const checks = granting();
+    let appeared = false, stale = '';
+    const free = () => (2 + (appeared && !existsSync(stale) ? 10 : 0)) * GB;
+    let clock = Date.now();
+    const disk = care(dir, free, { now: () => clock, proc: processes(dir) });
+    await disk.pass();
+    expect(checks.refused(true)).toMatch(/it has 2 of the 3\.3 GB free/);
+    const dead = 4_000_000;
+    stale = leftover(tmp, 'hh-test-db-AbCd12', OLD);
+    const gone = leftover(tmp, 'hh-installs-ZzZz99', 60_000, `${dead} 1`);
+    const live = leftover(tmp, 'hh-test-initdb-LiVe12', OLD, `${process.pid} ${STARTED}`);
+    const young = leftover(tmp, 'hh-test-db-YoUnG1', 60_000);
+    const other = leftover(tmp, 'keep-me-AbCd12', OLD);
+    const target = join(dir, 'precious');
+    mkdirSync(target); writeFileSync(join(target, 'data'), 'keep');
+    symlinkSync(target, join(tmp, 'hh-test-db-LnK123'));
+    appeared = true;
+    clock += 60_000;
+    (await checks.acquire({ light: true })).release();
+    expect([stale, gone].map(made => existsSync(made))).toEqual([false, false]);
+    expect([live, young, other, join(target, 'data')].map(made => existsSync(made))).toEqual([true, true, true, true]);
+    expect(checks.refused(true)).toBeNull();
+    expect(Object.keys(disk.report()!.parts).sort()).toEqual(['checkTemp', 'recordings', 'workingCopies']);
+    expect(disk.report()!.cleaned[0]).toMatchObject({ part: 'checkTemp' });
+    expect(disk.report()!.cleaned[0]!.bytes).toBeGreaterThanOrEqual(2 * 1024 * 1024);
+  });
+
+  it.runIf(process.platform === 'linux')('reads the processes where it is told to, and keeps what one of them has open, so the check is refused as it was', async () => {
+    const dir = node(), tmp = join(dir, 'os-tmp');
+    mkdirSync(tmp);
+    const checks = granting();
+    const held = leftover(tmp, 'hh-test-db-HeLd12', OLD);
+    let clock = Date.now();
+    const disk = care(dir, () => (2 + (existsSync(held) ? 0 : 10)) * GB, { now: () => clock, proc: processes(dir, [held]) });
+    await disk.pass();
+    clock += 60_000;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/it has 2 of the 3\.3 GB free/);
+    expect(existsSync(held)).toBe(true);
+  });
+
+  it('refuses with the level and the space it has when cleaning freed nothing', async () => {
+    const dir = node();
+    mkdirSync(join(dir, 'os-tmp'));
+    const checks = granting();
+    const disk = care(dir, () => 2 * GB, { settleMs: 0 });
+    await disk.pass();
+    await expect(checks.acquire({ light: true })).rejects.toThrow('it has 2 of the 3.3 GB free that types, style and test checks wait for');
+  });
+
+  it.runIf(process.platform === 'linux')("looks again before the room a light check of types keeps in the machine's budget is refused, so what test runs left goes first and the check goes on with its room (#2083 inside #2374)", async () => {
+    const dir = node(), tmp = join(dir, 'os-tmp');
+    mkdirSync(tmp);
+    granting();
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 20 * GB });
+    /* Docker's disk has 4.5 GB free: over the 3.3 GB a light check waits for, not with the 2 GB its room in the budget takes;
+       a test run left 10 GB of it, which appears after the last pass. */
+    let appeared = false, stale = '';
+    let clock = Date.now();
+    const disk = care(dir, () => (4.5 + (appeared && !existsSync(stale) ? 10 : 0)) * GB, { shared, node: 'node-a', now: () => clock, proc: processes(dir) });
+    await disk.pass();
+    stale = leftover(tmp, 'hh-test-db-AbCd12', OLD);
+    appeared = true;
+    clock += 60_000;
+    const kept = await withCheckSlot(async () => (await new DiskLedger({ dir: shared }).read()).entries.map(e => e.bytes), { label: 'tsc', light: true });
+    expect(existsSync(stale), 'the leftover of a test run goes before the room is refused').toBe(false);
+    expect(kept, 'the light check keeps its room in the budget while it runs').toEqual([CHECK_DISK_RESERVE_BYTES]);
+  });
+
+  it('refuses the room of a light check with the free space and the level it waits for, once a look freed nothing (#2083 inside #2374)', async () => {
+    const dir = node();
+    mkdirSync(join(dir, 'os-tmp'));
+    granting();
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 20 * GB });
+    const disk = care(dir, () => 4.5 * GB, { shared, node: 'node-a', settleMs: 0 });
+    await disk.pass();
+    await expect(withCheckSlot(async () => {}, { label: 'tsc', light: true })).rejects.toThrow(/Docker's disk is short: 2\.5 GB free after this write/);
+    expect((await new DiskLedger({ dir: shared }).read()).entries, 'a refused check keeps no room').toEqual([]);
+  });
+
+  it('looks again at most once in the time it is given, so many refused checks do not read the disk each time', async () => {
+    const dir = node();
+    const checks = granting();
+    let clock = Date.now();
+    const disk = care(dir, () => 2 * GB, { now: () => clock, settleMs: 30_000 });
+    await disk.pass();
+    const passed = disk.report();
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    expect(disk.report()).toBe(passed);
+    clock += 31_000;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    const looked = disk.report();
+    expect(looked).not.toBe(passed);
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out/);
+    expect(disk.report()).toBe(looked);
+  });
+
+  it('shares a look that is under way, and a pass that is, among the checks that meet a refusal together', async () => {
+    const disk = care(node(), () => 2 * GB, { settleMs: 0 });
+    await disk.pass();
+    const look = disk.settle();
+    expect(disk.settle()).toBe(look);
+    expect(disk.pass()).not.toBe(look);
+    await look;
+  });
+
+  it('gives a check that meets a refusal the full pass that is under way, which does not end before it is done', async () => {
+    const disk = care(node(), () => 2 * GB, { settleMs: 0 });
+    const full = disk.pass();
+    expect(disk.settle()).toBe(full);
+    await full;
+    expect(disk.settle()).not.toBe(full);
+  });
+
+  it('does not clean or read again for a check refused by a stuck check group while the disk has room', async () => {
+    const checks = granting();
+    let reads = 0;
+    const disk = care(node(), () => { reads++; return 50 * GB; }, { settleMs: 0 });
+    await disk.pass();
+    const passed = disk.report(), readsAfter = reads;
+    suspendCheckSlots(777, 'Check group 777 has not stopped.');
+    await expect(checks.acquire({ light: true })).rejects.toThrow('Check group 777 has not stopped.');
+    expect(disk.report()).toBe(passed);
+    expect(reads).toBe(readsAfter);
+  });
+
+  it('still looks for a check it refuses when the disk cannot be read for the moment, and refuses it as it was', async () => {
+    const checks = granting();
+    let readable = true, free = 2 * GB;
+    const disk = care(node(), () => { if (!readable) throw new Error('statfs failed'); return free; }, { settleMs: 0 });
+    await disk.pass();
+    readable = false;
+    await expect(checks.acquire({ light: true })).rejects.toThrow(/nearly out of disk space/);
+    readable = true;
+    free = 50 * GB;
+    (await checks.acquire({ light: true })).release();
+  });
+});
+
+describe("a node's care of the machine's disk as a whole (#2374)", () => {
+  /* The machine's shared volume, with what the updater measured of the computer's own disk a minute ago. */
+  const sharedWith = (host: { total: number; free: number } | null) => {
+    const dir = node();
+    if (host) writeFileSync(join(dir, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), ...host }));
+    return dir;
+  };
+  const connected = () => {
+    const checks = new CheckClient(frame => {
+      if (frame.type === 'check.acquire') queueMicrotask(() => checks.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
+      return true;
+    });
+    checks.online(true);
+    setCheckClient(checks);
+    return checks;
+  };
+
+  it("holds back new turns and every check while the computer's disk is under its reserve, though Docker's disk has room (#2367)", async () => {
+    const checks = connected();
+    const disk = care(node(), () => 560 * GB, { total: 960 * GB, shared: sharedWith({ total: 494_384_795_648, free: 21 * GB }) });
+    await disk.pass();
+    const machine = disk.report()?.machine;
+    expect(machine?.measures.dockerVm).toMatchObject({ state: 'measured', freeBytes: 560 * GB });
+    expect(machine?.hostReserveBytes).toBe(24_719_239_782);
+    for (const weight of ['turn', 'light', 'heavy'] as const) {
+      expect(machine?.admission[weight]).toMatchObject({ status: 'stopped', reasons: [{ code: 'host_reserve', scope: 'host', actualBytes: 21 * GB, thresholdBytes: 24_719_239_782 }] });
+    }
+    expect(checks.refused()).toContain("The computer's own disk is short: 21 GB free after this write, and Hornhoof keeps 24.8 GB free there.");
+    await expect(checks.acquire({ weight: 'light' })).rejects.toThrow("computer's own disk is short");
+  });
+
+  it('holds back only heavy work while the shared budget is spent, counting what the other nodes of the machine take', async () => {
+    const checks = connected();
+    const shared = sharedWith({ total: 500 * GB, free: 200 * GB });
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 11 * GB }, () => ({ turn: { status: 'allowed', reasons: [] }, light: { status: 'allowed', reasons: [] }, heavy: { status: 'allowed', reasons: [] } }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    await disk.pass();
+    /* What node-b said, and the little node-a's own empty folders take. */
+    expect(disk.report()?.machine?.budget.usedBytes).toBeGreaterThanOrEqual(11 * GB);
+    expect(disk.report()?.machine?.budget.usedBytes).toBeLessThan(11 * GB + 1_000_000);
+    expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 10 * GB }, admission: { turn: { status: 'warning' }, light: { status: 'warning' }, heavy: { status: 'stopped' } } });
+    expect(checks.refused()).toContain("Hornhoof's disk budget on this machine is spent: 11 GB used or let in, of a budget of 10 GB.");
+    await expect(checks.acquire()).rejects.toThrow('budget on this machine is spent');
+    (await checks.acquire({ weight: 'light' })).release();
+  });
+
+  it('warns and holds nothing back where the computer could not be measured, saying how to put it right', async () => {
+    const checks = connected();
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared: null });
+    await disk.pass();
+    expect(disk.report()?.machine?.admission.turn).toMatchObject({ status: 'warning', reasons: [{ code: 'measure_unavailable', scope: 'host', why: expect.stringContaining('run install.sh again') }] });
+    expect(checks.refused()).toBeNull();
+  });
+
+  it('lets every check go again once the computer has room past the margin', async () => {
+    const checks = connected();
+    const shared = sharedWith({ total: 500 * GB, free: 20 * GB });
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.pass();
+    expect(checks.refused()).not.toBeNull();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 26 * GB }));
+    await disk.pass();
+    expect(checks.refused()).toContain('until 27.5 GB is free');
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 28 * GB }));
+    await disk.pass();
+    expect(checks.refused()).toBeNull();
+    expect(disk.report()?.machine?.admission.turn.status).toBe('allowed');
+  });
+});
+
+describe("the owner's choice of a machine's disk budget (#2374)", () => {
+  it('is kept in the machine\'s book for every installation and counts from the next look on', async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.setBudget({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
+    expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 10 * GB }, hostReserveBytes: 30 * GB, heldSince: null });
+    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limitBytes: 20 * GB, limits: { [COMPANY]: 10 * GB }, hostReserveBytes: 30 * GB });
+  });
+
+  it("never keeps more than half the computer's disk free for the reserve the owner set, so no word holds every installation for good", async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 300 * GB }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.setBudget({ hostReserveBytes: 9_007_199_254_740_991 });
+    expect(disk.report()?.machine).toMatchObject({ hostReserveBytes: 250 * GB, admission: { turn: { status: 'allowed' }, heavy: { status: 'allowed' } } });
+  });
+
+  it("takes the owner's word from Hornhoof: a budget with the fields given, a new look now, and says when a budget was not kept", async () => {
+    const asked: ({ companyId?: string | undefined; limitBytes?: number | null | undefined; hostReserveBytes?: number | null | undefined } | 'look')[] = [];
+    const lines: string[] = [];
+    const fake = {
+      setBudget: (change: { companyId?: string | undefined; limitBytes?: number | null | undefined; hostReserveBytes?: number | null | undefined }) => {
+        asked.push(change);
+        return change.limitBytes === DISK_BUDGETS[1] ? Promise.reject(new Error('the book is locked')) : Promise.resolve();
+      },
+      pass: () => {
+        asked.push('look');
+        return Promise.resolve();
+      },
+    };
+    const words: DiskWord[] = [{ type: 'disk.budget', limitBytes: DISK_BUDGETS[0] }, { type: 'disk.measure' }, { type: 'disk.budget', limitBytes: DISK_BUDGETS[1], hostReserveBytes: null }];
+    for (const word of words) {
+      expect(isDiskWord(word)).toBe(true);
+      await takeDiskWord(fake, word, line => lines.push(line));
+    }
+    expect(asked).toEqual([{ limitBytes: DISK_BUDGETS[0] }, 'look', { limitBytes: DISK_BUDGETS[1], hostReserveBytes: null }]);
+    expect(lines).toEqual(['The disk budget could not be kept: the book is locked']);
+    const other: ProgramServerMessage = { type: 'jobs.check', jobIds: ['00000000-0000-4000-8000-000000002374'] };
+    expect(isDiskWord(other)).toBe(false);
+  });
+
+  it('says since when new turns wait, the same while they do', async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 10 * GB }));
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.pass();
+    const since = disk.report()?.machine?.heldSince;
+    expect(since).toEqual(expect.any(String));
+    await disk.pass();
+    expect(disk.report()?.machine?.heldSince).toBe(since);
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 100 * GB }));
+    await disk.pass();
+    expect(disk.report()?.machine?.heldSince).toBeNull();
+  });
+});
+
+describe("the budget of each company on a machine (#2488)", () => {
+  const ALL: Admission = { status: 'allowed', reasons: [] };
+  const allowedAll = () => ({ turn: ALL, light: ALL, heavy: ALL });
+  /* The machine's shared volume, with a computer disk of 500 GB the updater measured a minute ago: its reserve by default is a twentieth, 25 GB. */
+  const measuredShared = () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), total: 500 * GB, free: 200 * GB }));
+    return shared;
+  };
+
+  it("counts a node's folders against its company's budget alone: another company's use never stops it, and its own budget stays its own", async () => {
+    const shared = measuredShared();
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-z', company: 'company-z' }, { ownBytes: 50 * GB, dockerBytes: GB }, allowedAll);
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    await disk.pass();
+    expect(disk.report()?.machine?.budget.usedBytes, "only the Docker part both take, and the little node-a's own empty folders take").toBeLessThan(GB + 1_000_000);
+    expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 20 * GB }, admission: { heavy: { status: 'allowed' } } });
+    await disk.setBudget({ limitBytes: 60 * GB });
+    expect(disk.report()?.machine?.budget.limitBytes).toBe(60 * GB);
+    const other = await new DiskLedger({ dir: shared }).pass({ node: 'node-z', company: 'company-z' }, { ownBytes: 50 * GB, dockerBytes: GB }, allowedAll);
+    expect(other.book, 'the other company keeps the default, and its 51 GB is over it').toMatchObject({ limitBytes: 20 * GB, usedBytes: 51 * GB });
+  });
+
+  it("lets a budget of any whole bytes up to the computer's disk less the reserve it keeps in, and refuses one above that for the node to say", async () => {
+    const shared = measuredShared();
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.setBudget({ limitBytes: 475 * GB });
+    expect(disk.report()?.machine?.budget.limitBytes, 'the disk of 500 GB less the reserve of 25 GB').toBe(475 * GB);
+    await expect(disk.setBudget({ limitBytes: 475 * GB + 1 })).rejects.toThrow('at most 475 GB');
+    await expect(disk.setBudget({ limitBytes: 401 * GB, hostReserveBytes: 100 * GB }), 'for the reserve the word sets with it').rejects.toThrow('at most 400 GB');
+    await disk.setBudget({ limitBytes: 400 * GB, hostReserveBytes: 100 * GB });
+    await expect(disk.setBudget({ limitBytes: 251 * GB, hostReserveBytes: 9_007_199_254_740_991 }), 'the reserve is never more than half of the disk').rejects.toThrow('at most 250 GB');
+    expect(disk.report()?.machine?.budget.limitBytes).toBe(400 * GB);
+    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limits: { [COMPANY]: 400 * GB }, hostReserveBytes: 100 * GB });
+  });
+
+  it("lets nothing above 20 GB in while the computer's disk is not measured, nor a budget below 10 GB or in fractions of a byte", async () => {
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared: null });
+    await expect(disk.setBudget({ limitBytes: 30 * GB })).rejects.toThrow('at most 20 GB');
+    await disk.setBudget({ limitBytes: 20 * GB });
+    await expect(disk.setBudget({ limitBytes: 9 * GB })).rejects.toThrow('at least 10 GB');
+    await expect(disk.setBudget({ limitBytes: 25.5 * GB + 0.5 })).rejects.toThrow('whole number of bytes');
+  });
+
+  it("keeps the budget of the company the word names, which a node that does not know its company yet takes for its own, and says when a budget was not kept", async () => {
+    const shared = measuredShared();
+    const lines: string[] = [];
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, company: null, node: 'node-a' });
+    await takeDiskWord(disk, { type: 'disk.budget', companyId: 'company-z', limitBytes: 50 * GB }, line => lines.push(line));
+    await takeDiskWord(disk, { type: 'disk.budget', companyId: 'company-z', hostReserveBytes: 30 * GB }, line => lines.push(line));
+    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limits: { 'company-z': 50 * GB }, hostReserveBytes: 30 * GB });
+    await takeDiskWord(disk, { type: 'disk.budget', companyId: 'company-z', limitBytes: 480 * GB }, line => lines.push(line));
+    expect(lines).toEqual(['The disk budget could not be kept: A disk budget is at most 470 GB on this machine: the size of its disk less the computer\'s reserve.']);
+    expect((await new DiskLedger({ dir: shared }).read()).limits, 'nothing else changed').toEqual({ 'company-z': 50 * GB });
+  });
+
+  it('counts a node under the company Hornhoof names, and again after a restart that has heard nothing yet', async () => {
+    const shared = measuredShared();
+    const dir = node();
+    const disk = care(dir, () => 500 * GB, { total: 960 * GB, shared, company: null, node: 'node-a' });
+    await disk.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage)).toEqual(['node:node-a']);
+    disk.noteCompany('company-a');
+    await disk.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage)).toEqual(['company:company-a/node:node-a']);
+    disk.stop();
+    const restarted = care(dir, () => 500 * GB, { total: 960 * GB, shared, company: null, node: 'node-a' });
+    await restarted.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage)).toEqual(['company:company-a/node:node-a']);
+    restarted.noteCompany(null);
+    restarted.noteCompany(undefined);
+    await restarted.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage), 'a word with no company changes nothing').toEqual(['company:company-a/node:node-a']);
+  });
+});
+
+describe("a heavy check's room in the machine's budget (#2374)", () => {
+  const ALLOWED: Admission = { status: 'allowed', reasons: [] };
+  const allowedAll = () => ({ turn: ALLOWED, light: ALLOWED, heavy: ALLOWED });
+  /* A budget of 10 GB of which another installation's node takes 6.5 GB: room for one heavy check's 2 GB at a time. */
+  const tight = async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 6.5 * GB }, allowedAll);
+    return shared;
+  };
+  const gate = () => {
+    let open!: () => void;
+    const shut = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    return { shut, open };
+  };
+  const useControlledTimers = (withDate = false) => {
+    vi.useFakeTimers({ toFake: withDate ? ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] : ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+  };
+  const reserved = async (shared: string) => (await new DiskLedger({ dir: shared }).read()).entries.map(e => e.bytes);
+  const connected = () => {
+    const checks = new CheckClient(frame => {
+      if (frame.type === 'check.acquire') queueMicrotask(() => checks.receive({ type: 'check.state', id: frame.id, state: 'running', position: 0 }));
+      return true;
+    });
+    checks.online(true);
+    setCheckClient(checks);
+  };
+
+  it('keeps 2 GB for each heavy check while it runs: a second waits where only one fits, and starts once the first ends', async () => {
+    useControlledTimers();
+    connected();
+    const shared = await tight();
+    const lines: string[] = [];
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a', log: line => lines.push(line) });
+    await disk.pass();
+    expect(CHECK_DISK_RESERVE_BYTES).toBe(2 * GB);
+    const first = gate();
+    const started: string[] = [];
+    const one = withCheckSlot(async () => {
+      started.push('one');
+      await first.shut;
+    }, { label: 'part one' });
+    await eventually(() => started.includes('one'));
+    expect(await reserved(shared)).toEqual([2 * GB]);
+    const two = withCheckSlot(async () => {
+      started.push('two');
+    }, { label: 'part two' });
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    expect(started, 'the second heavy check waits for room').toEqual(['one']);
+    /* A short check of named files keeps nothing and does not wait. */
+    await withCheckSlot(async () => {
+      started.push('light');
+    }, { label: 'vitest', weight: 'light' });
+    expect(started).toEqual(['one', 'light']);
+    first.open();
+    await one;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await two;
+    expect(started).toEqual(['one', 'light', 'two']);
+    expect(await reserved(shared)).toEqual([]);
+  });
+
+  it('keeps a second heavy check waiting through a pass of the node, which does not take its wait for a spent budget', async () => {
+    useControlledTimers();
+    connected();
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
+    /* Another installation's node takes 7.5 GB: with one heavy check's 2 GB the book holds 9.5 GB, inside the budget of 10
+       but over the 9 that would let a held budget go. */
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 7.5 * GB }, allowedAll);
+    const lines: string[] = [];
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a', log: line => lines.push(line) });
+    await disk.pass();
+    const first = gate();
+    const started: string[] = [];
+    const one = withCheckSlot(async () => {
+      started.push('one');
+      await first.shut;
+    }, { label: 'part one' });
+    await eventually(() => started.includes('one'));
+    let refused: unknown = null;
+    const two = withCheckSlot(async () => {
+      started.push('two');
+    }, { label: 'part two' }).catch((err: unknown) => {
+      refused = err;
+    });
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    await disk.pass();
+    expect(disk.report()?.machine?.admission.heavy.status, 'the budget is not spent: 9.5 of 10 GB').toBe('allowed');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(refused).toBeNull();
+    expect(started).toEqual(['one']);
+    first.open();
+    await one;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await two;
+    expect(refused, 'the second heavy check waited for room').toBeNull();
+    expect(started).toEqual(['one', 'two']);
+    disk.stop();
+  });
+
+  it("sees what a node of another installation on the same book keeps, and waits for it", async () => {
+    useControlledTimers();
+    const shared = await tight();
+    const lines: string[] = [];
+    const a = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    const b = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-c', log: line => lines.push(line) });
+    await a.pass();
+    await b.pass();
+    const giveBack = await a.reserve();
+    let gotB = false;
+    const waiting = b.reserve().then(release => {
+      gotB = true;
+      return release;
+    });
+    await eventually(() => lines.some(line => line.includes('waits for room')));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(gotB).toBe(false);
+    giveBack();
+    await vi.advanceTimersByTimeAsync(5_000);
+    (await waiting)();
+    expect(gotB).toBe(true);
+  });
+
+  it('keeps the room under a lease it renews while the check runs, which gives it back half an hour after a check that was cut off', async () => {
+    useControlledTimers(true);
+    const shared = await tight();
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a', everyMs: 60 * 60_000 } as Parameters<typeof care>[2]);
+    await disk.pass();
+    await disk.reserve();
+    const [entry] = (await new DiskLedger({ dir: shared }).read()).entries;
+    await vi.advanceTimersByTimeAsync(DISK_PASS_MS);
+    const [renewed] = (await new DiskLedger({ dir: shared }).read()).entries;
+    expect(Date.parse(renewed!.leaseUntil)).toBeGreaterThan(Date.parse(entry!.leaseUntil));
+    disk.stop();
+    /* The node stopped without giving it back: 31 minutes on, the book holds none of it. */
+    const later = new DiskLedger({ dir: shared, now: () => new Date(Date.now() + 31 * 60_000) });
+    expect((await later.read()).entries).toEqual([]);
+  });
+
+  it('refuses a heavy check right away when its 2 GB does not fit with no active reservation to wait for, or when a fresh host measure drops below reserve between passes, and cleans up abort listeners after waiting', async () => {
+    useControlledTimers();
+    connected();
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
+    /* 8.5 GB persistent use leaves 1.5 GB under the 10 GB budget: decide() (0 B) allows, but a 2 GB heavy check cannot fit and nothing is reserved to wait on. */
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 8.5 * GB }, allowedAll);
+    const lines: string[] = [];
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a', log: line => lines.push(line) });
+    await disk.pass();
+    expect(disk.report()?.machine?.admission.heavy.status).toBe('allowed');
+    let deadZoneOutcome: 'pending' | string = 'pending';
+    void withCheckSlot(async () => {}, { label: 'dead-zone heavy' }).then(
+      () => { deadZoneOutcome = 'resolved'; },
+      (err: unknown) => { deadZoneOutcome = err instanceof Error ? err.message : String(err); },
+    );
+    await eventually(() => deadZoneOutcome !== 'pending' || lines.some(line => line.includes('waits for room')));
+    expect(deadZoneOutcome).toMatch(/budget on this machine is spent: 10\.5 GB used or let in, of a budget of 10 GB/);
+
+    /* A fresh host-disk.json drop below the 25 GB reserve between passes also refuses 2 GB right away instead of using the cached 200 GB measure. */
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 2 * GB }, allowedAll);
+    await disk.pass();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 25.5 * GB }));
+    await expect(disk.reserve()).rejects.toThrow(/computer's own disk is short: 23\.5 GB free after this write/);
+
+    /* When waiting on a real active reservation, each retry removes its abort listener and aborting cancels the wait. */
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 6.5 * GB }, allowedAll);
+    await disk.pass();
+    const held = await disk.reserve();
+    const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, 'addEventListener');
+    const removed = vi.spyOn(controller.signal, 'removeEventListener');
+    const waiting = disk.reserve(controller.signal);
+    await eventually(() => added.mock.calls.length === 1);
+    for (let retry = 1; retry <= 3; retry++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await eventually(() => added.mock.calls.length === retry + 1);
+      expect(removed.mock.calls.length).toBe(retry);
+    }
+    held();
+    await new Promise(resolve => setImmediate(resolve));
+    await eventually(async () => (await reserved(shared)).length === 0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    (await waiting)();
+    await new Promise(resolve => setImmediate(resolve));
+    await eventually(async () => (await reserved(shared)).length === 0);
+    expect(removed.mock.calls.length).toBe(added.mock.calls.length);
+
+    const heldAgain = await disk.reserve();
+    const aborting = new AbortController();
+    const waitLines2 = lines.length;
+    const doomed = disk.reserve(aborting.signal);
+    await eventually(() => lines.slice(waitLines2).some(line => line.includes('waits for room')));
+    aborting.abort(new Error('check cancelled'));
+    await expect(doomed).rejects.toThrow('check cancelled');
+    heldAgain();
+    await new Promise(resolve => setImmediate(resolve));
+    await eventually(async () => (await reserved(shared)).length === 0);
+  });
+
+  it("lets a light check of types in with the few GB of the node's disk it needs where builds wait for that disk, keeping its room in the machine's budget all the same, and holds it back once that budget is spent (#2083 inside #2374)", async () => {
+    connected();
+    const shared = await tight();
+    /* Docker's disk has 6 GB free: under the 20 GB builds wait for, over the 3 GB a light check needs. */
+    const disk = care(node(), () => 6 * GB, { total: 100 * GB, shared, node: 'node-a' });
+    await disk.pass();
+    await expect(withCheckSlot(async () => {}, { label: 'vite' })).rejects.toThrow(/short of disk space/);
+    const kept = await withCheckSlot(() => reserved(shared), { label: 'tsc', light: true });
+    expect(kept, "the light check of types keeps a heavy check's room in the budget while it runs").toEqual([CHECK_DISK_RESERVE_BYTES]);
+    await eventually(async () => (await reserved(shared)).length === 0);
+    /* Another installation's node now takes more than the budget. */
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 11 * GB }, allowedAll);
+    await disk.pass();
+    await expect(withCheckSlot(async () => {}, { label: 'tsc', light: true })).rejects.toThrow(/budget on this machine is spent/);
+    expect(await withCheckSlot(async () => 'ran', { label: 'vitest', light: true, weight: 'light' }), 'a short check of named files keeps no room and goes on').toBe('ran');
+    disk.stop();
+  });
+
+  it("keys a node's share in the machine's book by its persistent node identity rather than the container hostname, keeping two nodes on one host apart and a restarted node uncounted twice", async () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
+    const previousShared = process.env.HORNHOOF_DISK_DIR;
+    process.env.HORNHOOF_DISK_DIR = shared;
+    onTestFinished(() => {
+      if (previousShared === undefined) delete process.env.HORNHOOF_DISK_DIR;
+      else process.env.HORNHOOF_DISK_DIR = previousShared;
+    });
+
+    const server = new WebSocketServer({ port: await testPort(), host: '127.0.0.1' });
+    onTestFinished(() => server.close());
+    server.on('connection', socket => {
+      socket.on('message', data => {
+        const message = JSON.parse(String(data)) as { type?: string };
+        if (message.type === 'hello') socket.send(JSON.stringify({ type: 'disk.measure' }));
+        if (message.type === 'tasks.read') socket.send(JSON.stringify({ type: 'tasks.open', tasks: { open: [], upTo: 0 } }));
+      });
+    });
+    await new Promise(resolve => server.once('listening', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const adapter: ProviderAdapter = {
+      install: async () => {},
+      loggedIn: async () => true,
+      login: async () => {},
+      secrets: async () => [],
+      run: async () => ({ ok: true, sessionId: null, result: '', output: '', error: null, limits: null }),
+    };
+
+    const dirA = node();
+    const dirB = node();
+    mkdirSync(join(dirA, '.hh-recordings'), { recursive: true });
+    writeFileSync(join(dirA, '.hh-recordings', 'kept.bin'), Buffer.alloc(128 * 1024, 1));
+    writeState(dirA, { server: url, subscriptionId: 's-a', provider: 'claude', key: 'node-key-aaaa-123456' });
+    writeState(dirB, { server: url, subscriptionId: 's-b', provider: 'claude', key: 'node-key-bbbb-123456' });
+    const idA = (await nodeIdentity(dirA)).recipient;
+    const idB = (await nodeIdentity(dirB)).recipient;
+
+    const ledger = new DiskLedger({ dir: shared });
+    const runA1 = await runNode({ dir: dirA, adapter, log: () => {} });
+    onTestFinished(() => runA1.stop());
+    await eventually(async () => Object.keys((await ledger.read()).usage).length >= 1);
+    expect(Object.keys((await ledger.read()).usage)).toEqual([`node:${idA}`]);
+
+    const runB = await runNode({ dir: dirB, adapter, log: () => {} });
+    onTestFinished(() => runB.stop());
+    await eventually(async () => Boolean((await ledger.read()).usage[`node:${idB}`]));
+    const firstRead = await ledger.read();
+    expect(firstRead.usage[`node:${idA}`]!.bytes).toBeGreaterThanOrEqual(128 * 1024);
+    expect(firstRead.usage[`node:${idB}`]!.bytes).toBeLessThan(128 * 1024);
+
+    /* Recreate node A on the same persistent folder with an extra file: its usage updates in place without creating a second entry. */
+    runA1.stop();
+    await eventually(() => server.clients.size === 1);
+    writeFileSync(join(dirA, '.hh-recordings', 'second.bin'), Buffer.alloc(64 * 1024, 1));
+    const runA2 = await runNode({ dir: dirA, adapter, log: () => {} });
+    onTestFinished(() => runA2.stop());
+    await eventually(async () => ((await ledger.read()).usage[`node:${idA}`]?.bytes ?? 0) > firstRead.usage[`node:${idA}`]!.bytes);
+    const secondRead = await ledger.read();
+    expect(Object.keys(secondRead.usage).sort()).toEqual([`node:${idA}`, `node:${idB}`].sort());
+    expect(secondRead.usage[`node:${idA}`]!.bytes).toBeGreaterThanOrEqual(192 * 1024);
+    expect(secondRead.usage[`node:${idA}`]!.bytes).toBeLessThan(256 * 1024);
   });
 });

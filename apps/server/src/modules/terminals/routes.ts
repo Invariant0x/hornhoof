@@ -90,15 +90,17 @@ export function terminalRoutes(app: FastifyInstance, ctx: Ctx): void {
       const { personId, agentId, node, write, message } = found.get(req)!;
       const { cols, rows } = Size.parse(req.query ?? {});
       const termId = randomUUID();
-      if (!node) return socket.close(...CLOSE.noTerminal);
+      /* One line for every view that closes, so a view that broke is named by the log. */
+      socket.on('close', (code, reason) => ctx.log.info({ agent: agentId, ...ctx.terminals.closing(socket, code, String(reason)) }, 'A terminal view closed.'));
+      if (!node) return ctx.terminals.end(socket, CLOSE.noTerminal);
       /* A node that is away comes back; the browser tries again. */
-      if (!ctx.hub.isReady(node)) return socket.close(...CLOSE.nodeOffline);
-      if (!ctx.hub.hasTerminals(node)) return socket.close(...CLOSE.noTerminal);
+      if (!ctx.hub.isReady(node)) return ctx.terminals.end(socket, CLOSE.nodeOffline);
+      if (!ctx.hub.hasTerminals(node)) return ctx.terminals.end(socket, CLOSE.noTerminal);
       ctx.terminals.add(termId, { socket, node, agentId, personId });
       /* The node takes keys from everyone who may send any: they were looked at here first. */
       if (!ctx.hub.send(node, { type: 'term.open', termId, agentKey: agentId, cols, rows, write: write || message })) {
         ctx.terminals.remove(termId);
-        return socket.close(...CLOSE.nodeOffline);
+        return ctx.terminals.end(socket, CLOSE.nodeOffline);
       }
       socket.send(JSON.stringify({ type: 'ready', write, message }));
       const view = { ...found.get(req)!, node, termId };

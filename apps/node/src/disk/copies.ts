@@ -7,7 +7,8 @@ import { leftCallFolders } from '../call-folder.js';
 import { expireMirrors } from '../call-mirror.js';
 import { closedCopies, standaloneClosedCopy, taskOfTree, treesOf, type ClosedCopy, type CloneRun, type Tree } from '../task-copies.js';
 import { goneFolder, plainFolder, removerAs, sweepGone, type FolderStay, type Idle, type Remove } from './agent-folders.js';
-import { folderBytes, type Cleaner, type ListedCopy, type Stay } from './clean.js';
+import type { Cleaner, ListedCopy, Stay } from './clean.js';
+import { folderBytes } from './du.js';
 import { runDedupeForOwner, type DedupeTarget } from './dedupe.js';
 import { dropDependencies } from './dependencies.js';
 import type { StoreOwner } from './store.js';
@@ -159,9 +160,20 @@ async function restDependencies(pass: Pass, idle: Idle, agent: string, trees: Tr
   }
 }
 
+/* The standalone clones of closed tasks one folder down, in a folder of the agent's that is no clone: design-<n>-src/repo. */
+async function nestedPass(pass: Pass, agent: string, agentDir: string, holder: string): Promise<void> {
+  if (!pass.states) return;
+  for (const name of await folders(holder)) {
+    const clone = join(holder, name), sizes = new Map<string, number>();
+    if (!(await isClone(clone))) continue;
+    const copy = await standaloneClosedCopy(clone, agentDir, pass.states, pass.git, async path => void sizes.set(path, await folderBytes(path).catch(() => 0)), pass.remove);
+    if (copy) await recordOutcome(pass, agent, agentDir, copy, sizes);
+  }
+}
+
 async function clonePass(pass: Pass, agent: string, agentDir: string, name: string, resting: boolean): Promise<void> {
   const clone = join(agentDir, name);
-  if (!(await isClone(clone))) return;
+  if (!(await isClone(clone))) return nestedPass(pass, agent, agentDir, clone);
   if (pass.states && (await closedPass(pass, pass.states, agent, agentDir, clone))) return;
   const trees = await liveCloneTrees(clone, agentDir, pass.git);
   await listTrees(pass, agent, agentDir, name, trees);

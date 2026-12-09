@@ -183,10 +183,10 @@ for (const lang of ['en', 'ru'] as const) for (const skin of BUILTIN_SKINS.map(s
     await expect(claraCard).not.toContainText(/Unknown,|Неизвестно,/);
 
     for (const card of [ivanCard, claraCard]) {
-      const blocks = await box(card.locator('.blocks'));
-      for (const blk of await card.locator('.blocks > .blk').all()) {
-        const own = await box(blk);
-        expect(own.x + own.width).toBeLessThanOrEqual(blocks.x + blocks.width + 1);
+      const frame = await box(card);
+      for (const piece of await card.locator('.pl-limit, .emp-tile, .cb-block').all()) {
+        const own = await box(piece);
+        expect(own.x + own.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
       }
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

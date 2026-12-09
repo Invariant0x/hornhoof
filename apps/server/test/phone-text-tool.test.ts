@@ -69,6 +69,31 @@ it.each(outcomes)('passes the %o typing outcome through the phone action tool wi
   }
 });
 
+it.each([
+  ['says that no picture came when an app protects its screen', null, 0, true],
+  ['adds nothing to a capture that has its picture', 'AAAA', 4, false],
+] as const)('%s', async (_name, jpeg, width, told) => {
+  const server = new McpServer({ name: 'phone-test', version: '1' });
+  const client = new Client({ name: 'phone-test', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  vi.mocked(phoneAction).mockResolvedValueOnce({ type: 'phone.reply', requestId: id, status: 'ok', capture: { jpeg, width, height: width, elements: [] } });
+  registerPhoneTools(server, {} as Ctx, { id, companyId: id, jobId: id });
+  try {
+    await server.connect(a);
+    await client.connect(b);
+    const result = CallToolResultSchema.parse(await client.callTool({ name: 'phone_action', arguments: { session: id, operation: { kind: 'capture' } } }));
+    const block = result.content[0];
+    if (block?.type !== 'text') throw new Error('Expected a phone action result');
+    const value = JSON.parse(block.text) as { note?: string };
+    if (told) expect(value.note).toContain('an app may protect its screen from capture. Reset nothing for it');
+    else expect(value).not.toHaveProperty('note');
+    expect(result.content).toHaveLength(told ? 1 : 2);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 it('keeps typing metadata in the phone privacy policy and rejects free text in that metadata', () => {
   expect(toolPrivacy('phone_action')?.secretOutput).toContain('typing');
   const base = { type: 'phone.reply', requestId: id, status: 'failed' };
@@ -109,7 +134,7 @@ it('returns a partial typing position through the server before its request time
   const executor = new PhoneExecutor({
     adb: {
       connect: async () => 'connected', pair: async () => 'paired',
-      devices: async () => [{ serial, status: 'device', model: null }], identity: async () => grant.binding.hardwareKey,
+      devices: async () => [{ serial, status: 'device', model: null }], reconnect: async () => {}, identity: async () => grant.binding.hardwareKey,
       tree: adb.tree.bind(adb), type: adb.type.bind(adb), screenshot: async () => Buffer.alloc(0),
       act: async () => {}, readiness: async () => [],
     },

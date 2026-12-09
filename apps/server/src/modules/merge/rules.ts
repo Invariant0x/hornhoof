@@ -138,6 +138,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   tasks: rows('work', { number: ['company_id'], task: 'id' }),
   goals: rows('work', { number: ['company_id'] }),
   ...each(['pipelines', 'pipeline_stages'], rows('work')),
+  ...each(['divisions', 'division_pipelines', 'division_stages', 'division_links'], rows('work')),
   turns: rows('work', { number: ['company_id', 'department_id'], task: 'task_id' }),
   test_runs: rows('work', { number: ['company_id'], task: 'task_id' }),
   notebook_notes: rows('work', { number: ['company_id', 'department_id'] }),

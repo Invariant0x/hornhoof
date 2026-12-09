@@ -5,7 +5,8 @@ import { EchelonCandidate } from '@hornhoof/protocol/echelons';
 import { and, eq, sql } from 'drizzle-orm';
 import { taskEvents } from '../../db/schema.js';
 import { reviewSkip, type AuthorReviewSkip } from './author-check.js';
-import { checkerFor, departmentHead, keptFromReview, NO_DEPARTMENT_CHECKER, uncheckable } from './echelons-assign.js';
+import { barredFromStage, checkerFor, NO_DEPARTMENT_CHECKER, uncheckable } from './echelons-assign.js';
+import { headOfTask } from '../routing/recipients.js';
 import { candidateReceivedAt } from './echelons-candidates.js';
 import type { CheckerIdentity } from './echelons-policy.js';
 import { refuse, type Moved, type Task, type Tx, type Wake } from './state.js';
@@ -23,7 +24,7 @@ async function handoffWake(ctx: Pick<Ctx, 'db'>, task: Task, stage: EchelonStage
   /* The owner of a checking stage ran nothing yet: 'tests' tells of a run of its own that ended. Tests is open work of its owner,
      never handed to another once it has a candidate. */
   if (owner) return { agentId: owner.agentId, taskId: task.id, why: stage === 'tests' ? 'assigned' : 'review' };
-  return { agentId: await departmentHead(ctx.db, task), taskId: task.id, why: 'blocked', text: `${stage} needs an eligible owner with the required ability and a model not weaker than the producer.` };
+  return { agentId: await headOfTask(ctx, task), taskId: task.id, why: 'blocked', text: `${stage} needs an eligible owner with the required ability and a model not weaker than the producer.` };
 }
 
 function handoffTask(stage: EchelonStage, owner: CheckerIdentity | null): Partial<Task> {
@@ -32,7 +33,7 @@ function handoffTask(stage: EchelonStage, owner: CheckerIdentity | null): Partia
 
 /* Past its last stage the result is ready, and the head of the department accepts it. */
 async function readyHandoff(ctx: Pick<Ctx, 'db'>, task: Task, route: Route, candidate: HandedCandidate): Promise<Omit<Handoff, 'skipped'>> {
-  const headId = await departmentHead(ctx.db, task);
+  const headId = await headOfTask(ctx, task);
   const state: Route['state'] = { ...route.state, phase: 'ready', candidateId: candidate.id, assignment: null,
     stages: route.state.stages.map(step => step.stage === route.state.stage ? { ...step, status: 'complete', candidateId: candidate.id } : step),
   };
@@ -112,8 +113,8 @@ export async function forwardHandoff(ctx: Pick<Ctx, 'db'>, task: Task, route: Ro
     const ability = route.state.abilities[next.stage];
     if (!ability) throw refuse(409, 'task_invalid', 'This stage needs its authorized work assignment.');
     const received = await candidateReceivedAt(ctx.db, task, route, candidate, next.stage);
-    /* A planned reviewer who produced a candidate of the lineage gives way to an independent one; with none, Review waits. */
-    const excluded = await keptFromReview(ctx.db, task, next.stage, candidate);
+    /* The stage handing forward completes in this write, so its checker counts as an earlier checker. */
+    const excluded = await barredFromStage(ctx.db, task, route.state, next.stage, candidate, route.state.stage);
     const named = plannedOwner(next.ownerAgentId, excluded);
     const owner = await checkerFor(ctx, task, received.producedBy, ability, named, undefined, excluded);
     if (!owner && await skipsUnstaffed(ctx.db, task, next.stage, ability, route.state.security, requireReview)) {

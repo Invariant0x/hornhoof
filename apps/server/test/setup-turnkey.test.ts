@@ -186,7 +186,6 @@ describe('every ready-made company', () => {
     expect(res.statusCode).toBe(200);
     const { departments: org } = res.json();
     expect(org.map((d: { templateKey: string }) => d.templateKey)).toEqual(listed.map(d => d.template));
-    const destinations = org.map(({ id, name, templateKey }: { id: string; name: string | null; templateKey: string }) => ({ id, name, templateKey }));
     const tracker = (await app.inject({ url: '/api/pipelines', ...as(ceo) })).json().pipelines;
     for (const [index, { template: key, products }] of listed.entries()) {
       const dept = org[index];
@@ -205,7 +204,9 @@ describe('every ready-made company', () => {
           const stage = pipeline.stages[i];
           expect(stage, step.name).toMatchObject({ name: step.name, ownerRole: step.ownerRole, parentId: step.parent ? pipeline.stages[stock.stages.findIndex(s => s.name === step.parent)].id : i ? pipeline.stages[i - 1].id : null });
           expect(stage.ownerTitle, step.name).toEqual(app.ctx.templates.roles.get(step.ownerRole)?.title);
-          expect(stage.handoffs, step.name).toEqual(destinations.filter((d: { id: string; templateKey: typeof key }) => d.id !== dept.id && step.handoffTo?.includes(d.templateKey)));
+          /* A hand-off between departments is a link of a division's pipeline now (#2470): a stage names none. */
+          expect(stage, step.name).not.toHaveProperty('handoffs');
+          expect(stage, step.name).not.toHaveProperty('handoffTo');
           if (key !== unstaffed) {
             const staff = dept.employees.filter((employee: { teamId?: string }) => !employee.teamId);
             expect(staff, `${stock.key}: ${step.ownerRole}`).toContainEqual(expect.objectContaining({ roleId: step.ownerRole, model: '', provider: null }));
@@ -216,11 +217,6 @@ describe('every ready-made company', () => {
         }
       }
     }
-    const ops = org.find((d: { templateKey: string }) => d.templateKey === 'operations');
-    const target = org.find((d: { templateKey: string }) => d.templateKey === 'development') ?? org.find((d: { templateKey: string }) => d.templateKey === 'home_devices' || d.templateKey === 'support');
-    const recovery = ops.pipelines.find((p: { catalogKey: string }) => p.catalogKey === 'operations-incidents');
-    if (target) expect(recovery.stages.at(-1).handoffs).toContainEqual(expect.objectContaining({ id: target.id }));
-    else expect(recovery.stages.at(-1).handoffs).toEqual([]);
   }
 
   it.each([...COMPANY_TEMPLATE_KEYS])('%s has products and all linked route stages with agents and call places before any subscription', async template => {

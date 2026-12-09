@@ -245,10 +245,14 @@ remove_unnamed() {
 
 # run_installer <tag> <app> <node> <updater>: the installer of that build. It takes as long as it takes: no clock ends it.
 run_installer() {
-  local tag=$1 dir="$WORK/$1"
+  local tag=$1 dir="$WORK/$1" free=$NODES_FREE copy_nodes=''
+  if worker && ! joined; then
+    free=1
+    copy_nodes=1
+  fi
   installer_control "$WORK/control" || true
   HORNHOOF_CONTROL_DIR="$WORK/control" HORNHOOF_SERVER_DIR="$SERVER_DIR" HORNHOOF_VERSION="$tag" HORNHOOF_FROM_UPDATER=1 HORNHOOF_UPDATER_REV="$UPDATER_REV" HORNHOOF_COMPOSE_FILE="$dir/compose.yaml" HORNHOOF_PULLED=1 \
-    HORNHOOF_APP_REF="$2" HORNHOOF_NODE_REF="$3" HORNHOOF_UPDATER_REF="$4" HORNHOOF_NODES_FREE="$NODES_FREE" HORNHOOF_NODES_ONLY="$NODES_ONLY" bash "$dir/install.sh" "$(install_mode)" >> "$WORK/install.log" 2>&1
+    HORNHOOF_APP_REF="$2" HORNHOOF_NODE_REF="$3" HORNHOOF_UPDATER_REF="$4" HORNHOOF_NODES_FREE="$free" HORNHOOF_NODES_DRAINED="${NODES_DRAINED:-}" HORNHOOF_COPY_NODES="$copy_nodes" HORNHOOF_NODES_ONLY="$NODES_ONLY" bash "$dir/install.sh" "$(install_mode)" >> "$WORK/install.log" 2>&1
 }
 
 # What the installer is run as: a server's, or that of a machine that joined.
@@ -406,6 +410,8 @@ wait_turn() {
       stop_with failed "The company server did not give this machine its turn within a day." finished
       return 1
     fi
+    # The word comes through the keeper, so one that stopped meanwhile is started again.
+    watch_services || true
     waited=$((waited + 2))
     sleep 2
   done
@@ -566,11 +572,13 @@ go_back() {
     SAYS_MIGRATIONS=1
     write_status running rollback
     drop_slots || {
+      hold_services app
       stop_with failed "Could not drop the copies' slots, so the database was not put back. Run install.sh server in $SERVER_DIR, and see docker compose logs keeper." finished
       return 0
     }
     keep_link
     restore || {
+      hold_services app
       stop_with failed "Could not put the database back from backups/$(basename "$BACKUP"). Run install.sh server in $SERVER_DIR, and see docker compose logs app." finished
       return 0
     }
@@ -580,6 +588,8 @@ go_back() {
     keep_backups
     stop_with rolled_back "$back" finished
   else
+    # The database went back to the copy, and no build answers on it: the app, of whichever build, waits for a person.
+    [ -z "$RESTORE" ] || hold_services app
     stop_with failed "Could not go back to $PREVIOUS either. Run install.sh server in $SERVER_DIR, and see docker compose logs app." finished
   fi
 }
@@ -597,7 +607,9 @@ handle_request() {
   digest=$(jq -r '.digest // empty' <<< "$request")
   node=$(jq -r '.nodeDigest // empty' <<< "$request")
   updater=$(jq -r '.updaterDigest // empty' <<< "$request")
-  NODES_FREE=$(jq -r 'if .immediate == true or .urgent == true then "1" else "" end' <<< "$request")
+  # An urgent or a confirmed update moves the app alone, as a planned one does: each node on this computer goes once the
+  # server says its work ended, so no turn is cut (#2426).
+  NODES_FREE=''
   WORK=$(mktemp -d)
   update "$tag" "$digest" "$node" "$updater"
   rm -rf "$WORK"

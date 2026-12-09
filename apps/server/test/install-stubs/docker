@@ -120,16 +120,86 @@ next_pool_subnet() {
 # of each one started with the label hornhoof.network, and $PORTS/attached "network|name" of each that is on it now.
 on_it() { grep -q "^$1|" "$PORTS/attached" 2> /dev/null; }
 drop_line() { [ ! -f "$2" ] || { { grep -vx "$1" "$2" || true; } > "$2.new" && mv "$2.new" "$2"; }; }
+node_subnet_of() {
+  local want=$1 cidr=''
+  if [ "$want" = bridge ]; then
+    printf '172.17.0.0/16'
+    return 0
+  fi
+  init_networks
+  cidr=$(awk -F'|' -v n="$want" '$2 == n { sub(/,.*/, "", $4); print $4; exit }' "$PORTS/networks" 2> /dev/null)
+  printf '%s' "${cidr:-10.253.0.0/24}"
+}
+init_endpoints() {
+  [ -f "$PORTS/endpoints" ] && return 0
+  : > "$PORTS/endpoints"
+  local item
+  for item in ${STUB_INITIAL_ENDPOINTS:-}; do
+    printf '%s\n' "$item" >> "$PORTS/endpoints"
+  done
+}
+next_ip_on() {
+  local net=$1 sub base seq
+  init_endpoints
+  sub=$(node_subnet_of "$net")
+  base=$(awk -F. '{ printf "%d.%d.%d", $1, $2, $3 }' <<< "${sub%%/*}")
+  seq=$(($(awk -F'|' -v k="$net" '$1 == k { print $2 }' "$PORTS/ip-seq" 2> /dev/null || echo 1) + 1))
+  if [ "$seq" -eq 2 ] && grep -Fq "|$net|${base}.2|" "$PORTS/endpoints" 2> /dev/null; then seq=3; fi
+  { awk -F'|' -v k="$net" '$1 != k' "$PORTS/ip-seq" 2> /dev/null || true; printf '%s|%s\n' "$net" "$seq"; } > "$PORTS/ip-seq.new"
+  mv "$PORTS/ip-seq.new" "$PORTS/ip-seq"
+  printf '%s.%s' "$base" "$seq"
+}
+saved_node_server() {
+  local want=$1 found='' n
+  if [ -f "$STUB_STATE/node-servers" ]; then
+    found=$(awk -F'|' -v c="$want" '$1 == c { val = $2 } END { print val }' "$STUB_STATE/node-servers" 2> /dev/null)
+  fi
+  if [ -z "$found" ]; then
+    for n in ${STUB_NODE_SERVERS:-}; do [ "${n%%=*}" = "$want" ] && found=${n#*=}; done
+  fi
+  if [ -z "$found" ] && [ -f "$PORTS/node-servers" ]; then
+    found=$(awk -F'|' -v c="$want" '$1 == c { val = $2 } END { print val }' "$PORTS/node-servers" 2> /dev/null)
+  fi
+  printf '%s' "$found"
+}
+# STUB_DOCKER_USER_ALLOW words are "ip:port", the hand-made DOCKER-USER rules that let one bridge address reach a host port.
+endpoint_reaches_front() {
+  local net=$1 ip=$2 front_url=$3 own=$4 proj port
+  [ -n "${STUB_DOCKER_USER_ALLOW:-}" ] || return 0
+  if [ "$net" != bridge ] && [ "$front_url" = 'http://front:8080' ]; then
+    proj=${net%_nodes}
+    [ "$proj" != "$net" ] && awk -F'|' -v p="$proj" -v want="$net" '$1 == p && (" " $3 " ") ~ (" " want " ") { ok = 1 } END { exit !ok }' "$PORTS/fronts" 2> /dev/null
+    return $?
+  fi
+  case "$own" in
+    http://host.docker.internal:*)
+      port=${own#http://host.docker.internal:}
+      port=${port%%/*}
+      case " $STUB_DOCKER_USER_ALLOW " in *" $ip:$port "*) return 0 ;; esac
+      return 1 ;;
+  esac
+  return 0
+}
 node_starts() {
-  local net='' name='' labelled='' prev='' a
+  local net='' name='' labelled='' front_url='' prev='' a used ip
+  init_endpoints
   for a in "$@"; do
-    case "$prev" in --network) net=$a ;; --name) name=$a ;; --label) case "$a" in hornhoof.network=*) labelled=${a#*=} ;; esac ;; esac
+    case "$prev" in
+      --network) net=$a ;;
+      --name) name=$a ;;
+      --label) case "$a" in hornhoof.network=*) labelled=${a#*=} ;; esac ;;
+      -e) case "$a" in HORNHOOF_FRONT_URL=*) front_url=${a#*=} ;; esac ;;
+    esac
     prev=$a
   done
   [ -n "$name" ] || return 0
   if [ -f "$PORTS/attached" ]; then { grep -v "|$name\$" "$PORTS/attached" || true; } > "$PORTS/attached.new" && mv "$PORTS/attached.new" "$PORTS/attached"; fi
   [ -z "$net" ] || echo "$net|$name" >> "$PORTS/attached"
   [ -z "$labelled" ] || { grep -qx "$labelled|$name" "$PORTS/node-nets" 2> /dev/null || echo "$labelled|$name" >> "$PORTS/node-nets"; }
+  used=${net:-bridge}
+  ip=$(next_ip_on "$used")
+  { awk -F'|' -v c="$name" '$1 != c' "$PORTS/endpoints" 2> /dev/null || true; printf '%s|%s|%s|%s\n' "$name" "$used" "$ip" "$front_url"; } > "$PORTS/endpoints.new"
+  mv "$PORTS/endpoints.new" "$PORTS/endpoints"
 }
 ensure_compose_network() {
   local project=$1 suffix=$2 var=$3 internal=$4 name sub='' has_gw=1 n id made=''
@@ -379,11 +449,40 @@ case "$1" in
     case "${!#}" in
       front-*)
         target=${!#}
-        awk -F'|' -v p="${target#front-}" '$1 == p { print $1, $3; found = 1 } END { exit !found }' "$PORTS/fronts" 2> /dev/null
+        awk -F'|' -v p="${target#front-}" -v fmt="${3:-}" '$1 == p { print $1 (fmt ~ /NetworkSettings/ ? " " $3 : ""); found = 1 } END { exit !found }' "$PORTS/fronts" 2> /dev/null
         exit $? ;;
     esac
+    case "${3:-}" in
+      *.NetworkSettings.Networks*)
+        target=${!#}
+        [ -n "$(container_line "$target")" ] || exit 1
+        nets=$(awk -F'|' -v c="$target" '$2 == c { printf "%s ", $1 }' "$PORTS/attached" 2> /dev/null)
+        printf '%s\n' "${nets:-bridge}"
+        exit 0 ;;
+      *hornhoof.network*)
+        target=${!#}
+        [ -n "$(container_line "$target")" ] || exit 1
+        awk -F'|' -v c="$target" '$2 == c { val = $1 } END { if (val != "") print val }' "$PORTS/node-nets" 2> /dev/null
+        exit 0 ;;
+    esac
     # STUB_NODE_ENV: the settings a node was started with, one per line.
-    case "${3:-}" in *.Config.Env*) printf '%b' "${STUB_NODE_ENV:-}"; exit 0 ;; esac
+    case "${3:-}" in
+      *.Config.Env*)
+        target=${!#}
+        case "$target" in
+          app-* | keeper-* | updater-*)
+            want_proj=${target#*-}
+            for s in ${STUB_SERVERS:-} ${STUB_CORES:-}; do
+              IFS=: read -r p d _ <<< "$s"
+              if [ "$p" = "$want_proj" ] && [ -f "$d/.env" ]; then
+                grep -E '^(HORNHOOF_(ROLE|PORT|COMPANY|JOIN_SERVER|SERVERS)|PUBLIC_URL)=' "$d/.env" 2> /dev/null || true
+              fi
+            done
+            exit 0 ;;
+        esac
+        printf '%b' "${STUB_NODE_ENV:-}"
+        exit 0 ;;
+    esac
     # STUB_EXTRA_HOSTS words are "name=host:address", one --add-host a container was started with, one line each.
     # STUB_EXTRA_HOSTS_UNREAD words are containers that are there but whose host mappings Docker does not say.
     case "${3:-}" in
@@ -416,6 +515,10 @@ case "$1" in
       exit 0
     fi
     if [ "${3:-}" = '{{.State.Running}}' ]; then if stopped "${!#}"; then echo false; else echo true; fi; exit 0; fi
+    if [ "${3:-}" = '{{if .State.Running}}{{.Image}}{{end}}' ] && [ "${!#}" = nodecid ]; then
+      if ! stopped nodecid; then id_of "${STUB_NODE_RUNNING:-}"; fi
+      exit 0
+    fi
     # STUB_NODE_IMAGES words are "name=image", the image a node was started from.
     if [ "${3:-}" = '{{.Config.Image}}' ]; then for n in ${STUB_NODE_IMAGES:-}; do [ "${n%%=*}" = "${!#}" ] && echo "${n#*=}"; done; exit 0; fi
     case "$*" in
@@ -465,6 +568,12 @@ case "$1" in
     fi
     # STUB_SERVERS and STUB_CORES words are "project:folder:port", the Hornhoof cores anyone on this computer runs.
     case "$*" in
+      *com.docker.compose.service=db*)
+        for company in ${STUB_DATA_COMPANIES:-}; do
+          project=${company%%=*}
+          case " $* " in *" label=com.docker.compose.project=$project "*) echo "db-$project" ;; esac
+        done
+        exit 0 ;;
       *com.docker.compose.service=front*)
         # As Docker's publish filter reads the container's port, 8080 in every front, so it tells no front from another.
         case "$*" in *publish=8080*) ;; *publish=*) exit 0 ;; esac
@@ -472,6 +581,7 @@ case "$1" in
         exit 0 ;;
       *com.docker.compose.service=app*) for s in ${STUB_SERVERS:-}; do IFS=: read -r p d _ <<< "$s"; echo "$p|$d|ghcr.io/invariant0x/hornhoof:latest|app-$p"; done; exit 0 ;;
       *com.docker.compose.service=keeper*) for s in ${STUB_CORES:-}; do IFS=: read -r p d _ <<< "$s"; echo "$p|$d|ghcr.io/invariant0x/hornhoof:latest|keeper-$p"; done; exit 0 ;;
+      *com.docker.compose.service=updater*) for s in ${STUB_SERVERS:-} ${STUB_CORES:-}; do IFS=: read -r p d _ <<< "$s"; echo "$p|$d|updater-$p"; done; exit 0 ;;
       *com.docker.compose.project=*) for s in ${STUB_SERVERS:-} ${STUB_CORES:-}; do IFS=: read -r p d _ <<< "$s"; case "$* " in *"com.docker.compose.project=$p "*) echo "$d" ;; esac; done; exit 0 ;;
     esac
     init_containers
@@ -537,8 +647,46 @@ case "$1" in
     fi ;;
   run)
     case "${2:-}" in -d) node_starts "$@" ;; esac
-    # STUB_WAIT_UPDATE is what the node's wait-update ends with.
-    WORD=wait-update; if has "$@"; then exit "${STUB_WAIT_UPDATE:-0}"; fi
+    # STUB_WAIT_UPDATE is what the node's wait-update ends with. STUB_WAIT_BUSY names a node whose work ends late: its
+    # wait-update ends free once another node was started meanwhile. Asked by the installer's own shell, which waits for it
+    # alone and so never gets to another node, it ends unfree at once. Asked from a shell the installer started for this
+    # wait beside the others, it waits for that start however long it takes, and ends once that shell is gone. Which shell
+    # asks is read from the processes, not from a clock (#2287): a shell the installer started runs the same command line
+    # as the one that started it, and the installer's own was started by the test. Where there is no /proc, as on macOS,
+    # it waits as for a shell of its own.
+    WORD=wait-update
+    if has "$@" && [ -n "${STUB_WAIT_BUSY:-}" ]; then
+      case " $* " in
+        *" -v ${STUB_WAIT_BUSY}:/data:ro "*)
+          caller=$PPID
+          if [ -r "/proc/$caller/cmdline" ]; then
+            above=$(awk '{ print $4 }' "/proc/$caller/stat" 2> /dev/null)
+            [ -n "$above" ] && [ "$(tr '\0' ' ' < "/proc/$caller/cmdline")" = "$(tr '\0' ' ' < "/proc/$above/cmdline" 2> /dev/null)" ] || exit 1
+          fi
+          until grep '^docker run -d ' "$STUB_LOG" | grep -qv -- "--name $STUB_WAIT_BUSY "; do
+            kill -0 "$caller" 2> /dev/null || exit 1
+            sleep 0.05
+          done
+          exit 0 ;;
+      esac
+    fi
+    if has "$@"; then
+      if [ -n "${STUB_DOCKER_USER_ALLOW:-}" ]; then
+        w_net='' w_front='' w_vol='' prev=''
+        for a in "$@"; do
+          case "$prev" in
+            --network) w_net=$a ;;
+            -e) case "$a" in HORNHOOF_FRONT_URL=*) w_front=${a#*=} ;; esac ;;
+            -v) case "$a" in *:/data:ro) w_vol=${a%:/data:ro} ;; esac ;;
+          esac
+          prev=$a
+        done
+        w_used=${w_net:-bridge}
+        w_ip=$(next_ip_on "$w_used")
+        endpoint_reaches_front "$w_used" "$w_ip" "$w_front" "$(saved_node_server "$w_vol")" || exit 1
+      fi
+      exit "${STUB_WAIT_UPDATE:-0}"
+    fi
     if [ -n "${STUB_CONTROL_VOLUMES:-}" ]; then
       ctrl_vol='' ctrl_cmd='' prev=''
       for a in "$@"; do
@@ -581,9 +729,26 @@ case "$1" in
         cat "$PORTS/subnets" 2> /dev/null
         exit 0 ;;
     esac
-    WORD=set-key; if has "$@"; then IFS= read -r line; printf 'stdin %s\n' "$line" >> "$STUB_LOG"; fi
+    WORD=set-key; if has "$@"; then
+      IFS= read -r line; printf 'stdin %s\n' "$line" >> "$STUB_LOG"
+      vol=''; prev=''
+      for a in "$@"; do [ "$prev" = -v ] && case "$a" in *:/data) vol=${a%:/data} ;; esac; prev=$a; done
+      if [ -n "$vol" ]; then
+        printf '%s|%s\n' "$vol" "${line%% *}" >> "$STUB_STATE/node-servers"
+        [ "$PORTS" = "$STUB_STATE" ] || printf '%s|%s\n' "$vol" "${line%% *}" >> "$PORTS/node-servers"
+      fi
+    fi
     # STUB_SET_SERVER=fail: the node cannot be moved to another address.
-    WORD=set-server; if has "$@"; then IFS= read -r line; printf 'stdin %s\n' "$line" >> "$STUB_LOG"; [ "${STUB_SET_SERVER:-ok}" != fail ] || exit 1; fi
+    WORD=set-server; if has "$@"; then
+      IFS= read -r line; printf 'stdin %s\n' "$line" >> "$STUB_LOG"
+      [ "${STUB_SET_SERVER:-ok}" != fail ] || exit 1
+      vol=''; prev=''
+      for a in "$@"; do [ "$prev" = -v ] && case "$a" in *:/data) vol=${a%:/data} ;; esac; prev=$a; done
+      if [ -n "$vol" ]; then
+        printf '%s|%s\n' "$vol" "$line" >> "$STUB_STATE/node-servers"
+        [ "$PORTS" = "$STUB_STATE" ] || printf '%s|%s\n' "$vol" "$line" >> "$PORTS/node-servers"
+      fi
+    fi
     WORD=-d; if has "$@"; then
       [ "${STUB_RUN:-ok}" = fail ] && { echo "docker: Error response from daemon: failed to create task" >&2; exit 1; }
       init_containers
@@ -604,6 +769,34 @@ case "$1" in
     fi
     WORD=--take-over; if has "$@"; then take_over_helper "$@"; fi ;;
   exec)
+    case "${2:-}" in
+      db-*)
+        for company in ${STUB_DATA_COMPANIES:-}; do
+          if [ "${company%%=*}" = "${2#db-}" ] && [ "${3:-}" = psql ]; then
+            printf '%s\n' "${company#*=}"
+            exit 0
+          fi
+        done
+        exit 1 ;;
+      updater-*)
+        want_proj=${2#updater-}
+        for s in ${STUB_SERVERS:-} ${STUB_CORES:-}; do
+          IFS=: read -r p d _ <<< "$s"
+          if [ "$p" = "$want_proj" ] && [ "${3:-}" = grep ]; then
+            "${@:3:$#-3}" "$d/.env" 2> /dev/null || exit 1
+            exit 0
+          fi
+        done
+        exit 1 ;;
+      app-*)
+        want_proj=${2#app-}
+        if [ "${3:-}" = cat ] && [ "${4:-}" = /control/tunnel.json ]; then
+          for t in ${STUB_PROJECT_TUNNELS:-}; do
+            if [ "${t%%=*}" = "$want_proj" ]; then printf '{"url":"%s"}\n' "${t#*=}"; exit 0; fi
+          done
+          exit 1
+        fi ;;
+    esac
     for n in ${STUB_STOPPED:-}; do
       WORD=$n
       if has "$@" && stopped "$n"; then echo "Error response from daemon: Container $n is not running" >&2; exit 1; fi
@@ -611,7 +804,8 @@ case "$1" in
     WORD=prepare-stop; if has "$@"; then [ "${STUB_STOP_INTENT:-}" = unsupported ] && exit 1; exit 0; fi
     # STUB_NODE_SERVERS words are "name=server", the server a node's own settings name.
     WORD=/data/node.json; if has "$@"; then
-      for n in ${STUB_NODE_SERVERS:-}; do WORD=${n%%=*}; if has "$@"; then printf '{\n  "server": "%s",\n  "provider": "kimi"\n}\n' "${n#*=}"; exit 0; fi; done
+      srv=$(saved_node_server "${2:-}")
+      if [ -n "$srv" ]; then printf '{\n  "server": "%s",\n  "provider": "kimi"\n}\n' "$srv"; exit 0; fi
       exit 1
     fi
     WORD=/data/login-url; if has "$@"; then
@@ -629,6 +823,14 @@ case "$1" in
     fi
     WORD=status; if has "$@"; then
       for n in ${STUB_REMOVED:-}; do WORD=$n; if has "$@"; then echo removed; exit 0; fi; done
+      if [ -n "${STUB_DOCKER_USER_ALLOW:-}" ]; then
+        init_endpoints
+        ep=$(awk -F'|' -v c="${2:-}" '$1 == c { print $2 "|" $3 "|" $4; exit }' "$PORTS/endpoints" 2> /dev/null)
+        if [ -n "$ep" ]; then
+          IFS='|' read -r ep_net ep_ip ep_front <<< "$ep"
+          endpoint_reaches_front "$ep_net" "$ep_ip" "$ep_front" "$(saved_node_server "${2:-}")" || exit 1
+        fi
+      fi
       # after_login: the node needs its sign-in until it went through the terminal sign-in.
       if [ "${STUB_STATUS:-}" = after_login ]; then [ -f "$STUB_STATE/signed-in-$2" ] && echo ready || echo needs_login; exit 0; fi
       echo "${STUB_STATUS:-ready}"

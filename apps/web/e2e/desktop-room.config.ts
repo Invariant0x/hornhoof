@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The room a wide screen keeps under the top bar and beside the open card, in the three engines, with prepared browser
    executables, on a Vite server of this checkout. */
@@ -14,6 +15,7 @@ export default defineConfig({
   testMatch: ['desktop-room.spec.ts'],
   outputDir: 'results/desktop-room',
   forbidOnly: Boolean(process.env.CI),
+  workers: partWorkers(),
   retries: 0,
   timeout: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',

@@ -1,4 +1,4 @@
-import { mapOf, turnPrograms, turnAlarms, signInTurn, type Job, type GoneProgram } from './program-state.js';
+import { mapOf, turnPrograms, turnAlarms, signInTurn, waitsToEnter, type Job, type GoneProgram } from './program-state.js';
 import { PROGRAM_SCREEN_MAX, QUIET_ALARM_MS, type NodeMessage, type Notification } from '@hornhoof/protocol';
 import { TOOL_QUIET_ALARM_MS, type TurnAlarm, type TurnAlarmReason, type TurnProgram } from '@hornhoof/protocol/map';
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -8,7 +8,7 @@ import { idOnly, only } from '../../db/selections.js';
 import { enqueueTurn } from '../conversation/queue.js';
 import { liveSubscription } from '../conversation/placement.js';
 import { operationsStaff } from '../program-operator/staff.js';
-import { headOf } from './failure-recipients.js';
+import { recipientFor } from '../routing/recipients.js';
 import { sameProgram } from './program-history.js';
 import { programRestartStatus } from './program-restarts.js';
 import { logTurnFact } from './turn-log.js';
@@ -78,7 +78,7 @@ async function replaceProgram(ctx: Ctx, job: HistoryJob, msg: ProgramReport, now
   const programs = mapOf(turnPrograms, ctx), previous = programs.get(job.id);
   const program = programOf(msg, now);
   const goneAt = program.state !== 'gone' ? null : previous?.goneAt ?? now.getTime();
-  programs.set(job.id, { program, gone: goneProgram(msg), goneAt });
+  programs.set(job.id, { program, gone: goneProgram(msg), goneAt, entered: msg.entered ?? null });
   if (!sameProgram(previous?.program, program)) await keepProgramChange(ctx, job, program, mapOf(turnAlarms, ctx).get(job.id) ?? null, now);
 }
 
@@ -141,7 +141,8 @@ function alarmWithCheckQueue(ctx: Ctx, turn: Watched, task: { externalWait: type
   const { job, program } = turn;
   const detected = alarmForTask(turn, task, nowMs);
   if (missingProgramReport(detected)) return detected;
-  if (jobCheckQueued(ctx, job.id, nowMs)) return null;
+  /* A quiet program whose turn's words did not go in is the unentered net's: it calls the turn off and tells Operations. */
+  if (waitsToEnter(mapOf(turnPrograms, ctx).get(job.id)) || jobCheckQueued(ctx, job.id, nowMs)) return null;
   return afterQueuedCheck(program, detected, jobCheckLastEnd(ctx, job.id, nowMs), nowMs);
 }
 
@@ -337,7 +338,7 @@ async function sendTurnAlarm(ctx: Ctx, s: SilentTurn, unavailable: ReadonlySet<s
   if (s.job.restartedAt) {
     const since = Math.max(+s.job.restartedAt, s.program?.signAt ?? 0);
     if (+now - since < SILENT_TURN_MS) return;
-    const to = await headOf(ctx, s.agent);
+    const to = await recipientFor(ctx, { kind: 'notice', about: s.agent });
     if (to && to.id !== s.agent.id) await dispatchAlarm(ctx, s, to, now, `${s.job.id}:after_restart`);
     return;
   }
@@ -358,7 +359,7 @@ export async function screenReader(ctx: Ctx, companyId: string, of: string, unav
   if (orchestrator && await canHear(orchestrator)) return orchestrator;
   if (of) {
     const [employee] = await ctx.db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, of)));
-    const head = employee && await headOf(ctx, employee);
+    const head = employee && await recipientFor(ctx, { kind: 'notice', about: employee });
     if (head && await canHear(head)) return head;
   }
 

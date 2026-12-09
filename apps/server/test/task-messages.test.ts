@@ -1,8 +1,16 @@
-import { eq } from 'drizzle-orm';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError } from '../src/errors.js';
 import { hashToken } from '../src/crypto/tokens.js';
+import { NotConfirmed, noteDatabaseFailure } from '../src/db/confirm.js';
+import { FENCED } from '../src/db/net.js';
 import { agents, jobs, subscriptions, taskRoutes, tasks, taskWaits, teams } from '../src/db/schema.js';
+import { minuteRound } from '../src/modules/agents/timers.js';
+import { inboxView } from '../src/modules/conversation/inbox.js';
+import { brokeOff, deliverPendingMessages, messageKey, PENDING_MESSAGE_DEADLINE_MS } from '../src/modules/conversation/pending-messages.js';
 import { listEvents } from '../src/modules/events/store.js';
 import { said } from '../src/modules/conversation/live.js';
 import { BUILTIN } from './builtin.js';
@@ -13,10 +21,13 @@ import { queueTaskMessage, waitFor } from '../src/modules/tasks/external-wait.js
 import { wakeAll } from '../src/modules/tasks/wake.js';
 import { routeOf } from '../src/modules/tasks/echelons-store.js';
 import { failureCompany } from './failure-company.js';
-import { listen, mcp } from './helpers.js';
+import { listen, mcp, ownDatabases, setLease } from './helpers.js';
 
-async function messaging() {
-  const c = await failureCompany();
+/* A test below makes the database break off a send with a trigger, which no truncate between tests undoes. */
+ownDatabases();
+
+async function messaging(env: NodeJS.ProcessEnv = {}) {
+  const c = await failureCompany(env);
   await listen(c.app);
   c.sent.mockImplementation((_node, message) => {
     if (message.type === 'agent.say') queueMicrotask(() => said(c.ctx, BUILTIN, message.ref, true));
@@ -116,7 +127,21 @@ describe('task messages reach their recipient', () => {
     /* One who neither did it nor oversees it still hears that it is not theirs. */
     const peer = await c.hire('Carl', 'worker', 'DEV-FE', c.dev.id);
     const stranger = await c.run(peer.id);
-    expect((await send(stranger.client, c.head.id, 'Me too.')).content[0]!.text).toContain(`#${task.number} is not with you.`);
+    expect((await send(stranger.client, c.agent.id, 'Me too.')).content[0]!.text).toContain(`#${task.number} is not with you.`);
+  });
+
+  it.each([{ paused: false }, { paused: true }])('delivers words to one\'s own head about a task that is not one\'s own, without the task and naming it: %j', async ({ paused }) => {
+    const c = await messaging();
+    const task = await c.task();
+    if (paused) await c.db.update(tasks).set({ paused: { at: new Date().toISOString(), by: { agentId: c.head.id }, root: task.id, reason: 'Later.' } }).where(eq(tasks.id, task.id));
+    const peer = await c.hire('Carl', 'worker', 'DEV-FE', c.dev.id);
+    const head = await c.run(c.head.id);
+    const stranger = await c.run(peer.id);
+    const sent = (await stranger.client.callTool({ name: 'message_employee', arguments: { employee: c.head.id, task: task.number, text: 'The registry is down.' } })) as { isError?: boolean; content: { text: string }[] };
+    expect([sent.isError, sent.content[0]!.text]).toEqual([undefined, `Sent to Hana. #${task.number} is not with you, so the message went without the task.`]);
+    const received = (await c.messages(c.head.id)).find(e => e.message?.direction === 'in')!;
+    expect(received).toMatchObject({ jobId: head.job.id, data: { text: `About #${task.number}: The registry is down.` } });
+    expect(received.data).not.toHaveProperty('task');
   });
 
   describe('a message that waits in line for the next turn', () => {
@@ -311,6 +336,253 @@ describe('task messages reach their recipient', () => {
       expect((await c.jobOf(queued!.id)).status).toBe('running');
     });
 
+    it('delivers a message once without another call from the sender when the database breaks off the first write', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      /* The database ends the transaction that would queue the recipient's turn, as its limit on a transaction does. */
+      await c.db.execute(sql`CREATE FUNCTION broke_off() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'transaction timeout' USING ERRCODE = '25P04'; END $$`);
+      await c.db.execute(sql`CREATE TRIGGER broke_off BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION broke_off()`);
+      const queued = await send(head.client, c.agent.id, 'Did the build pass?');
+      expect(queued.isError).toBeFalsy();
+      expect(queued.content[0]!.text).toContain('Bruno');
+      expect(await undeliveredBy(c, c.head.id)).toEqual([]);
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(now), toolTokenHash: null }).where(eq(jobs.id, head.job.id));
+      /* A sweep while the database still ends writes keeps the message waiting without losing it. */
+      now += 30_000;
+      await minuteRound(c.ctx, new Date(now), () => () => {});
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in')).toEqual([]);
+      await c.db.execute(sql`DROP TRIGGER broke_off ON jobs`);
+      await c.db.execute(sql`DROP FUNCTION broke_off()`);
+      now += 30_000;
+      /* A fresh context object carries none of the previous process's in-memory map: agent_events holds the queued send. */
+      await deliverPendingMessages({ ...c.ctx }, new Date(now));
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Did the build pass?']);
+      expect((await inboxView(c.db, c.agent.id, { status: 'all' })).letters.map(l => l.text)).toEqual(['Did the build pass?']);
+      expect(await undeliveredBy(c, c.head.id)).toEqual([]);
+    });
+
+    /* What waits to be delivered is kept on disk and in the sender's events: a credential an agent put in its words is not. */
+    it('keeps no credential of a queued message in the file it waits in', async () => {
+      const controlDir = mkdtempSync(join(tmpdir(), 'hh-pending-msg-'));
+      onTestFinished(() => rmSync(controlDir, { recursive: true, force: true }));
+      const c = await messaging({ HORNHOOF_CONTROL_DIR: controlDir });
+      const head = await c.run(c.head.id);
+      await c.db.execute(sql.raw(`SET ${FENCED} = 'on'`));
+      await setLease(c.db, { until: '-infinity' });
+      const credential = 'sk-ant-fixture-only-0000';
+      expect((await send(head.client, c.agent.id, `Use ${credential} for the build.`)).isError).toBeFalsy();
+      await setLease(c.db, { until: 'infinity' });
+      const kept = readFileSync(join(controlDir, 'pending-messages.json'), 'utf8');
+      expect(kept).toContain('for the build.');
+      expect(kept).not.toContain(credential);
+    });
+
+    it('delivers a task message once after a lease loss and simulated server restart, and tells the sender if the recipient cannot take it later', async () => {
+      const controlDir = mkdtempSync(join(tmpdir(), 'hh-pending-msg-'));
+      onTestFinished(() => rmSync(controlDir, { recursive: true, force: true }));
+      const c = await messaging({ HORNHOOF_CONTROL_DIR: controlDir });
+      let now = Date.parse('2026-12-07T13:40:00.000Z');
+      c.ctx.clock = () => now;
+      const task = await c.task();
+      await waitFor(c.ctx, c.agent.id, task.id, { reason: 'Registry', until: new Date(now + 60_000).toISOString() }, new Date(now));
+      const head = await c.run(c.head.id);
+      await c.db.execute(sql.raw(`SET ${FENCED} = 'on'`));
+      await setLease(c.db, { until: '-infinity' });
+      const first = await send(head.client, c.agent.id, 'Check the lease.', task.number);
+      const duplicateWhileDown = await send(head.client, c.agent.id, 'Check the lease.', task.number);
+      expect([first.isError, duplicateWhileDown.isError]).toEqual([undefined, undefined]);
+      expect(existsSync(join(controlDir, 'pending-messages.json'))).toBe(true);
+      await setLease(c.db, { until: 'infinity' });
+      now += 60_000;
+      await deliverPendingMessages({ ...c.ctx }, new Date(now));
+      expect(existsSync(join(controlDir, 'pending-messages.json'))).toBe(false);
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['Check the lease.']);
+      expect((await c.db.select().from(tasks).where(eq(tasks.id, task.id)))[0]!.externalWait).toBeNull();
+
+      /* A later message tells the sender when the task is paused or the recipient is switched off before delivery. */
+      await setLease(c.db, { until: '-infinity' });
+      expect((await send(head.client, c.agent.id, 'Paused meanwhile.', task.number)).isError).toBeFalsy();
+      await setLease(c.db, { until: 'infinity' });
+      await c.db.update(tasks).set({ paused: { at: new Date(now).toISOString(), by: { agentId: c.head.id }, root: task.id, reason: 'Hold.' } }).where(eq(tasks.id, task.id));
+      await minuteRound(c.ctx, new Date(now + 30_000), () => () => {});
+      await setLease(c.db, { until: '-infinity' });
+      expect((await send(head.client, c.agent.id, 'One more note.')).isError).toBeFalsy();
+      await setLease(c.db, { until: 'infinity' });
+      await c.db.update(agents).set({ switchedOffAt: new Date(now) }).where(eq(agents.id, c.agent.id));
+      await minuteRound(c.ctx, new Date(now + 60_000), () => () => {});
+      expect((await undeliveredBy(c, c.head.id)).map(u => (u.data as { undelivered: { reason: string } }).undelivered.reason)).toEqual([
+        'task_paused',
+        'switched_off',
+      ]);
+      expect((await inboxView(c.db, c.head.id, { status: 'all' })).letters.map(l => l.text)).toEqual([
+        expect.stringContaining(`#${task.number} is paused`),
+        expect.stringContaining('Bruno is switched off'),
+      ]);
+    });
+
+    it.each([{ running: true }, { running: false }])('delivers no duplicate when the database saved the message without confirming the commit: %j', async ({ running }) => {
+      const c = await messaging();
+      const head = await c.run(c.head.id);
+      if (running) await c.run(c.agent.id);
+      const realTx = c.db.transaction.bind(c.db);
+      let threwUnconfirmed = false;
+      vi.spyOn(c.db, 'transaction').mockImplementation((async (fn: Parameters<typeof c.db.transaction>[0], config?: Parameters<typeof c.db.transaction>[1]) => {
+        const result = await realTx(fn, config);
+        if (!threwUnconfirmed && (await c.messages(c.agent.id)).some(e => e.message?.direction === 'in')) {
+          threwUnconfirmed = true;
+          throw new NotConfirmed(new Error('commit warning'));
+        }
+        return result;
+      }) as typeof c.db.transaction);
+      const sent = await send(head.client, c.agent.id, 'No duplicate, please.');
+      expect(threwUnconfirmed).toBe(true);
+      expect([sent.isError, sent.content[0]!.text]).toEqual([undefined, 'Sent to Bruno.']);
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual(['No duplicate, please.']);
+      expect((await inboxView(c.db, c.agent.id, { status: 'all' })).letters.map(l => l.text)).toEqual(['No duplicate, please.']);
+      if (running) expect(c.sent.mock.calls.map(([, m]) => m).filter(m => m.type === 'agent.say')).toHaveLength(1);
+      else expect((await c.turnsOf()).map(j => j.status)).toEqual(['running']);
+      expect(await undeliveredBy(c, c.head.id)).toEqual([]);
+    });
+
+    it('tells the sender when the database stays unavailable past the retry deadline', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      await c.db.execute(sql`CREATE FUNCTION broke_off_long() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'transaction timeout' USING ERRCODE = '25P04'; END $$`);
+      await c.db.execute(sql`CREATE TRIGGER broke_off_long BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION broke_off_long()`);
+      const queued = await send(head.client, c.agent.id, 'Are the copies in sync?');
+      expect(queued.isError).toBeFalsy();
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(now), toolTokenHash: null }).where(eq(jobs.id, head.job.id));
+      now += PENDING_MESSAGE_DEADLINE_MS + 60_000;
+      await c.db.execute(sql`DROP TRIGGER broke_off_long ON jobs`);
+      await c.db.execute(sql`DROP FUNCTION broke_off_long()`);
+      await minuteRound(c.ctx, new Date(now), () => () => {});
+      expect((await c.messages(c.agent.id)).filter(e => e.message?.direction === 'in')).toEqual([]);
+      const line = `Not delivered: reason database_unconfirmed, recipient ${c.agent.id}, task none.`;
+      /* The sender's row of the message became the failure, settled under the message's key. */
+      expect(await undeliveredBy(c, c.head.id)).toEqual([{ jobId: head.job.id, data: { ok: false, summary: line, undelivered: { reason: 'database_unconfirmed', recipient: c.agent.id, task: null }, pendingMessageSettled: expect.stringMatching(/^employee:/) } }]);
+      const notices = (await inboxView(c.db, c.head.id, { status: 'all' })).letters;
+      expect(notices).toEqual([expect.objectContaining({ senderName: 'Hornhoof', text: expect.stringContaining('Bruno') })]);
+      expect(notices[0]!.text).toContain(line);
+      expect((await c.messages(c.head.id)).filter(e => e.message?.direction === 'in').map(e => (e.data as { text: string }).text)).toEqual([expect.stringContaining(line)]);
+    });
+
+    /* Makes the database end every insert into a table, or into its rows that match, as its limit on a transaction does. */
+    const breakOff = async (c: Awaited<ReturnType<typeof messaging>>, name: string, table: string, when = '') => {
+      await c.db.execute(sql.raw(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'transaction timeout' USING ERRCODE = '25P04'; END $$`));
+      await c.db.execute(sql.raw(`CREATE TRIGGER ${name} BEFORE INSERT ON ${table} FOR EACH ROW ${when} EXECUTE FUNCTION ${name}()`));
+      return async () => {
+        await c.db.execute(sql.raw(`DROP TRIGGER ${name} ON ${table}`));
+        await c.db.execute(sql.raw(`DROP FUNCTION ${name}()`));
+      };
+    };
+    const reasonsOf = async (c: Awaited<ReturnType<typeof messaging>>, agentId: string) =>
+      (await undeliveredBy(c, agentId)).map(u => (u.data as { undelivered: { reason: string } }).undelivered.reason);
+    const inbound = async (c: Awaited<ReturnType<typeof messaging>>, agentId: string) =>
+      (await c.messages(agentId)).filter(e => e.message?.direction === 'in').map(e => ({ jobId: e.jobId, text: (e.data as { text: string }).text }));
+
+    it('records one failure and tells the sender once when writes still break off as the deadline passes', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      const mend = await breakOff(c, 'broke_off_late', 'jobs');
+      expect((await send(head.client, c.agent.id, 'Is the copy done?')).isError).toBeFalsy();
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(now), toolTokenHash: null }).where(eq(jobs.id, head.job.id));
+      /* The deadline passes while no turn can be written, so the notice to the sender breaks off as well. */
+      now += PENDING_MESSAGE_DEADLINE_MS + 60_000;
+      for (const later of [0, 60_000]) await minuteRound(c.ctx, new Date(now + later), () => () => {});
+      await mend();
+      for (const later of [120_000, 180_000]) await minuteRound(c.ctx, new Date(now + later), () => () => {});
+      expect(await reasonsOf(c, c.head.id)).toEqual(['database_unconfirmed']);
+      expect((await inboxView(c.db, c.head.id, { status: 'all' })).letters.map(l => l.senderName)).toEqual(['Hornhoof']);
+      expect(await inbound(c, c.agent.id)).toEqual([]);
+    });
+
+    it.each(['removed', 'unsubscribed'] as const)('stops trying a message whose sender is %s by the deadline, with at most one failure kept', async gone => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      const mend = await breakOff(c, 'broke_off_gone', 'jobs');
+      expect((await send(head.client, c.agent.id, 'Who reads this?')).isError).toBeFalsy();
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(now), toolTokenHash: null }).where(eq(jobs.id, head.job.id));
+      await mend();
+      if (gone === 'removed') await c.db.update(agents).set({ removedAt: new Date(now) }).where(eq(agents.id, c.head.id));
+      else await c.db.update(subscriptions).set({ removedAt: new Date(now) }).where(eq(subscriptions.id, c.sub.id));
+      now += PENDING_MESSAGE_DEADLINE_MS + 60_000;
+      for (const later of [0, 60_000, 120_000]) await minuteRound(c.ctx, new Date(now + later), () => () => {});
+      expect(await reasonsOf(c, c.head.id)).toEqual(gone === 'removed' ? [] : ['database_unconfirmed']);
+      expect(await deliverPendingMessages(c.ctx, new Date(now + 180_000))).toBe(0);
+      expect(await reasonsOf(c, c.head.id)).toEqual(gone === 'removed' ? [] : ['database_unconfirmed']);
+    });
+
+    it('keeps both letters when a sender writes the same words from two of its turns into one inbox', async () => {
+      const c = await messaging();
+      await c.db.update(agents).set({ inboxMode: 'inbox' }).where(eq(agents.id, c.agent.id));
+      /* The recipient's plan is at its limit, so one turn waits for its inbox and takes both letters. */
+      await atLimit(c);
+      const first = await c.run(c.head.id);
+      expect((await send(first.client, c.agent.id, 'Yes.')).isError).toBeFalsy();
+      await c.db.update(jobs).set({ status: 'done', finishedAt: new Date(), toolTokenHash: null }).where(eq(jobs.id, first.job.id));
+      const second = await c.run(c.head.id);
+      expect((await send(second.client, c.agent.id, 'Yes.')).isError).toBeFalsy();
+      expect((await c.turnsOf()).filter(j => j.inboxWake)).toHaveLength(1);
+      expect((await inboxView(c.db, c.agent.id, { status: 'all' })).letters.map(l => l.text)).toEqual(['Yes.', 'Yes.']);
+    });
+
+    it('keeps the inbox letter of a message the database kept before the letter broke off', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      await c.db.update(agents).set({ inboxMode: 'inbox' }).where(eq(agents.id, c.agent.id));
+      const head = await c.run(c.head.id);
+      const mend = await breakOff(c, 'broke_off_letter', 'agent_inbox');
+      expect((await send(head.client, c.agent.id, 'Read me later.')).isError).toBeFalsy();
+      await mend();
+      now += 60_000;
+      await deliverPendingMessages(c.ctx, new Date(now));
+      expect((await inbound(c, c.agent.id)).map(m => m.text)).toEqual(['Read me later.']);
+      expect((await inboxView(c.db, c.agent.id, { status: 'all' })).letters.map(l => l.text)).toEqual(['Read me later.']);
+    });
+
+    it('says the words to a running recipient once though the database rolled back the write that kept them', async () => {
+      const c = await messaging();
+      let now = Date.parse('2026-12-07T13:32:00.000Z');
+      c.ctx.clock = () => now;
+      const head = await c.run(c.head.id);
+      const worker = await c.run(c.agent.id);
+      const mend = await breakOff(c, 'broke_off_said', 'agent_events', `WHEN (NEW.kind = 'message' AND NEW.agent_id = '${c.agent.id}')`);
+      expect((await send(head.client, c.agent.id, 'Stop the copy.')).isError).toBeFalsy();
+      await mend();
+      now += 60_000;
+      /* A server that starts again knows from the queued message where its words went. */
+      await deliverPendingMessages({ ...c.ctx }, new Date(now));
+      expect(c.sent.mock.calls.map(([, m]) => m).filter(m => m.type === 'agent.say')).toHaveLength(1);
+      expect(await inbound(c, c.agent.id)).toEqual([{ jobId: worker.job.id, text: 'Stop the copy.' }]);
+      /* The server that queued it settles what it still holds without saying anything. */
+      await deliverPendingMessages(c.ctx, new Date(now + 60_000));
+      expect(c.sent.mock.calls.map(([, m]) => m).filter(m => m.type === 'agent.say')).toHaveLength(1);
+      expect(await inbound(c, c.agent.id)).toHaveLength(1);
+    });
+
+    it('still refuses a message on a paused task immediately with advice', async () => {
+      const c = await messaging();
+      const task = await c.task();
+      await c.db.update(tasks).set({ paused: { at: new Date().toISOString(), by: { agentId: c.head.id }, root: task.id, reason: 'Later.' } }).where(eq(tasks.id, task.id));
+      const head = await c.run(c.head.id);
+      const refused = await send(head.client, c.agent.id, 'Go on.', task.number);
+      const line = `Not delivered: reason task_paused, recipient ${c.agent.id}, task #${task.number}.`;
+      expect([refused.isError, refused.content[0]!.text]).toEqual([
+        true,
+        `#${task.number} is paused, so a message about it wakes nobody. Send it without the task, or resume the task first.\n${line}`,
+      ]);
+      expect(await undeliveredBy(c, c.head.id)).toEqual([{ jobId: head.job.id, data: { ok: false, summary: line, undelivered: { reason: 'task_paused', recipient: c.agent.id, task: task.number } } }]);
+    });
+
     it.each([{ bound: true }, { bound: false }])('sends a message once when its sender repeats it in the same turn: %j', async ({ bound }) => {
       const c = await messaging();
       const task = await c.task();
@@ -382,7 +654,7 @@ describe('task messages reach their recipient', () => {
       await atLimit(c);
       const result = await send(head.client, c.agent.id, 'At the limit.');
       const line = `Not delivered: reason plan_at_limit, recipient ${c.agent.id}, task none.`;
-      expect([result.isError, result.content[0]!.text]).toEqual([true, `The message did not reach the employee. Check its window and try again.\n${line}`]);
+      expect([result.isError, result.content[0]!.text]).toEqual([true, `The message did not reach the employee. Check its window and try again.\nIts plan cannot run it now: do not send this again yet. Put the words in a comment on a task it sees.\n${line}`]);
       expect((await c.turnsOf()).filter(j => j.status === 'queued')).toEqual([]);
       /* The turn it would have been, as a failure collector reads it. */
       expect((await c.turnsOf()).filter(j => j.status === 'failed')).toEqual([expect.objectContaining({ error: 'message_not_delivered', result: line })]);
@@ -398,7 +670,7 @@ describe('task messages reach their recipient', () => {
       await pastShare(c);
       const result = await send(head.client, c.agent.id, 'Past the share.', task.number);
       expect(result.isError).toBe(true);
-      expect(result.content[0]!.text).toContain(`\nNot delivered: reason plan_budget, recipient ${c.agent.id}, task #${task.number}.`);
+      expect(result.content[0]!.text).toContain(`\nIts plan cannot run it now: do not send this again yet. Put the words in a comment on a task it sees.\nNot delivered: reason plan_budget, recipient ${c.agent.id}, task #${task.number}.`);
       expect((await c.turnsOf()).filter(j => j.status === 'queued')).toEqual([]);
     });
 
@@ -616,5 +888,37 @@ describe('task messages reach their recipient', () => {
     await waitFor(c.ctx, c.agent.id, task.id, input);
     await wakeAll(c.ctx, (await comment(c.ctx, { agentId: c.head.id }, task.id, 'Submit the work now.')).wakes);
     await expect(waitFor(c.ctx, c.agent.id, task.id, input)).rejects.toMatchObject({ reason: 'task_invalid' });
+  });
+});
+
+describe('when a database write broke off and may be retried idempotently', () => {
+  const BRUNO = '3e101124-2c20-4550-ae9a-2ecf1fe5b834';
+
+  it('recognizes unconfirmed commits, lost leases, transient Postgres codes and database socket breaks', () => {
+    const dbReset = Object.assign(new Error('socket reset'), { code: 'ECONNRESET' });
+    try {
+      noteDatabaseFailure(dbReset);
+    } catch {
+      /* noteDatabaseFailure marks and rethrows. */
+    }
+    for (const err of [
+      new NotConfirmed(new Error('warning')),
+      Object.assign(new Error('no lease'), { code: 'HHF01' }),
+      Object.assign(new Error('timeout'), { code: '25P04' }),
+      Object.assign(new Error('conflict'), { code: '40001' }),
+      Object.assign(new Error('connect'), { cause: Object.assign(new Error('down'), { code: '08006' }) }),
+      dbReset,
+    ]) {
+      expect(brokeOff(err)).toBe(true);
+    }
+    expect(brokeOff(Object.assign(new Error('outside socket'), { code: 'ECONNRESET' }))).toBe(false);
+    expect(brokeOff(new ApiError(409, 'conflict', 'Paused.', 'task_paused'))).toBe(false);
+  });
+
+  it('gives the same key to the same turn, recipient, normalized task and words', () => {
+    const first = messageKey('turn-1', BRUNO, '#12', 'Ship it.');
+    expect(messageKey('turn-1', BRUNO, 12, 'Ship it.')).toBe(first);
+    expect(messageKey('turn-1', BRUNO, undefined, 'Ship it.')).not.toBe(first);
+    expect(messageKey('turn-2', BRUNO, 12, 'Ship it.')).not.toBe(first);
   });
 });

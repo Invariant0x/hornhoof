@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { browserPort } from './browser-port';
+import { partWorkers } from './part-workers';
 
 /* The map's zoom and Put back, mirrored right to left, in Chromium, Firefox and WebKit, with prepared browser executables,
    on a Vite server of this checkout. Workers inherit the runner's chosen port instead of recomputing it from their own PID. */
@@ -14,7 +15,7 @@ export default defineConfig({
   testMatch: 'map-mirror.spec.ts',
   outputDir: 'results/map-mirror',
   forbidOnly: Boolean(process.env.CI),
-  workers: 2,
+  workers: partWorkers(2),
   retries: 0,
   timeout: 0,
   reporter: process.env.HH_TEST_REPORT ? [['list'], ['./file-report.ts']] : 'list',

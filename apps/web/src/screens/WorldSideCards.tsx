@@ -4,6 +4,7 @@
    Contains zero theme-specific words; adapts automatically to the active theme's CSS surface tokens. */
 
 import type {
+  PlanShare,
   WorldLiveAgent,
   WorldLiveDepartment,
   WorldLiveGoal,
@@ -13,25 +14,27 @@ import type {
 } from '@hornhoof/protocol/world';
 import { useEffect, useId, useState } from 'react';
 import { api } from '../api';
-import { deptLabel, errorText, useLanguage, useT } from '../i18n';
+import { deptLabel, errorText, Phrase, useLanguage, useT } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
 import type { AgentCardView, Department, Employee, Me, Org, ProviderId } from '../types';
 import { ApprovalPolicy } from '../ui/ApprovalPolicy';
-import { Bar } from '../ui/Bar';
+import { Bar, fullness, percent } from '../ui/Bar';
 import { BriefingPanel } from '../ui/Briefing';
 import { DeptBranchesIfKept } from '../ui/DeptBranches';
 import { Edge } from '../ui/Edge';
 import { PersonIcon, ProviderMark } from '../ui/icons';
 import { cardModel, ModelLine } from '../ui/ModelLine';
+import { Age } from '../ui/PlanLimits';
 import { Repositories } from '../ui/RepoSettings';
+import { ResetWords, useNow } from '../ui/reset';
 import { StaffCard } from '../ui/StaffCard';
 import { DeptSubUnits } from '../ui/SubUnits';
+import { clock, untilReset } from '../ui/subscription';
 import { OneShotMarks } from '../ui/TaskWorkflow';
 import { employeeKind, WorkerMark } from '../ui/WorkerMark';
 import type { CityBuilding } from '../world/city-layout';
 import type { DepartmentFocusSpec, DepartmentWorkLinkKind } from '../world/department-focus';
 import type { ResidentEntity } from '../world/residents';
-import { clock } from './Subscriptions';
 import { say } from '@hornhoof/protocol';
 
 export type WorldSelection =
@@ -281,7 +284,115 @@ function AgentSideCard({
   );
 }
 
-/* Granary or Well -> Subscription side card: remaining limit, next refill time, and agents working on it. */
+/* The share the card says: the snapshot's, else, from a snapshot that gives none, what the building's fill leaves used. */
+function shareOf(subscription: WorldLiveSubscription | null, building: CityBuilding): PlanShare {
+  const left = Math.max(0, Math.min(1, subscription?.fullness ?? building.fullness ?? 0));
+  return subscription?.share ?? { group: null, used: 1 - left, reached: false, readAt: null };
+}
+
+/* Whether the plan's card shows limits for it: a plan that works, not an API key. */
+const showsShare = (subscription: WorldLiveSubscription | null) => !subscription || (subscription.kind !== 'api_key' && subscription.active);
+
+/* The card's badge says the same share, where its limits show one. */
+const badgeOf = (subscription: WorldLiveSubscription | null, share: PlanShare) =>
+  showsShare(subscription) && share.used !== null ? `${percent(share.used)}%` : undefined;
+
+/* The share in words: used, with how long ago it was read where it is no longer current; without a share, that the limit
+   is reached or that nothing is read yet. */
+function ShareWords({ share }: { share: PlanShare }) {
+  const t = useT();
+  const now = useNow();
+  if (share.used === null) return share.reached ? <span className="limit-held">{t.cards.limitUntil(null)}</span> : <>{t.subs.noReading}</>;
+  const used = <><bdi dir="ltr">{`${percent(share.used)}%`}</bdi> {t.cards.used}</>;
+  return share.readAt ? <Phrase words={t.subs.usedAgo} values={[used, <Age at={share.readAt} now={now} />]} /> : used;
+}
+
+/* The marks of that bar: those of its share, and pink while the plan or its group is at its limit, though the share it
+   last read is lower (#2347). */
+const shareMark = (used: number, reached: boolean) => (reached ? ' max' : fullness(used));
+
+/* The bar of the list and the plan's card, with how much is used. */
+function ShareBar({ share: { used, reached } }: { share: PlanShare }) {
+  if (used === null) return null;
+  const pct = percent(used);
+  return (
+    <span className={`bar${shareMark(used, reached)}`} data-testid="world-sub-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <i style={{ width: `${pct}%` }} />
+    </span>
+  );
+}
+
+/* The refusal in words, in the pink ink of a limit at its end, as the plan's card says it (#2351). */
+function HeldNote({ share, resetsAt }: { share: PlanShare; resetsAt: string | null }) {
+  const t = useT();
+  const { language } = useLanguage();
+  const now = useNow();
+  if (!share.reached || share.used === null) return null;
+  const said = untilReset(t, language, resetsAt, now, left => t.subs.limitReached(left));
+  return <p className="limit-held" title={said.title}>{said.words}</p>;
+}
+
+/* What the plan has used, in the one measure of the list and the plan's card: the share of the window that speaks for it,
+   under the name of its model group. Nothing for a plan that does not work. */
+function PlanShareSection({ subscription, share }: { subscription: WorldLiveSubscription | null; share: PlanShare }) {
+  const t = useT();
+  if (subscription?.kind === 'api_key') return <section className="world-card-section"><p className="muted">{t.subs.noPlanLimits}</p></section>;
+  if (!showsShare(subscription)) return null;
+  const words = <strong data-testid="world-sub-remaining"><ShareWords share={share} /></strong>;
+  return (
+    <section className="world-card-section">
+      <div className="world-metric-row">
+        <span><Phrase words={t.subs.groupShare} values={[<bdi dir="auto">{share.group ?? t.subs.limits}</bdi>, words]} /></span>
+      </div>
+      <ShareBar share={share} />
+      <HeldNote share={share} resetsAt={subscription?.resetsAt ?? null} />
+    </section>
+  );
+}
+
+/* When the plan fills again, in the one form of a reset, its exact time in the tooltip. */
+function NextRefill({ at }: { at: string | null }) {
+  const t = useT();
+  const { language } = useLanguage();
+  const now = useNow();
+  return (
+    <dd data-testid="world-sub-reset">
+      {at ? <span title={clock(language, at)!}><ResetWords at={at} now={now} /></span> : t.skins.worldCard.noResetTime}
+    </dd>
+  );
+}
+
+/* The employees of the plan as its card lists them, else, from a snapshot without the list, those on it on the map. Only
+   those who stand on the map open their card there. */
+function PlanUsers({ subscription, snapshot, onSelectAgent }: { subscription: WorldLiveSubscription | null; snapshot: WorldLiveSnapshot; onSelectAgent: (agentId: string) => void }) {
+  const t = useT();
+  const wc = t.skins.worldCard;
+  const onMap = new Map([snapshot.orchestrator, ...snapshot.agents].flatMap(a => (a ? [[a.id, a] as const] : [])));
+  const users = subscription?.agents ?? [...onMap.values()].filter(a => a.subscriptionId === subscription?.id);
+
+  return (
+    <section className="world-card-section">
+      <h4>{wc.whoWorksHere} ({users.length})</h4>
+      {users.length > 0 ? (
+        <ul className="world-card-list">
+          {users.map(({ id, name }) => {
+            const there = onMap.get(id);
+            return (
+              <li key={id}>
+                {there ? <button className="world-link-btn" type="button" onClick={() => onSelectAgent(id)}>{name}</button> : <span>{name}</span>}
+                {there && <small className="muted">{wc.levelShort(there.level)}</small>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="muted">{wc.noAgentsAssigned}</p>
+      )}
+    </section>
+  );
+}
+
+/* Granary or Well -> Subscription side card: the share used, next refill time, and agents working on it. */
 function SubscriptionSideCard({
   subscription,
   building,
@@ -303,47 +414,24 @@ function SubscriptionSideCard({
 }) {
   const t = useT();
   const wc = t.skins.worldCard;
-  const { language } = useLanguage();
   const label = subscription?.label ?? building.label;
-  const fullnessRatio = Math.max(0, Math.min(1, subscription?.fullness ?? building.fullness ?? 0));
-  const fullnessPct = Math.round(fullnessRatio * 100);
-  const remainingTone = fullnessRatio <= 0.1 ? ' max' : fullnessRatio <= 0.3 ? ' hi' : '';
-  const resets = subscription?.resetsAt ? clock(language, subscription.resetsAt) : null;
-  const users = [
-    ...(snapshot.orchestrator && snapshot.orchestrator.subscriptionId === subscription?.id ? [snapshot.orchestrator] : []),
-    ...snapshot.agents.filter(a => a.subscriptionId === subscription?.id),
-  ];
+  const share = shareOf(subscription, building);
 
   return (
     <aside className="dv-drawer world-card" data-testid="world-side-card" data-card-kind="subscription" aria-label={label}>
       <CardHeader
         title={label}
         subtitle={subscription ? `${PROVIDER_NAMES[subscription.provider]} · ${subscription.kind === 'api_key' ? t.subs.pay.api_key : t.subs.pay.personal}` : undefined}
-        badge={`${fullnessPct}%`}
+        badge={badgeOf(subscription, share)}
         onClose={onClose}
       />
       <div className="dv-drawer-b world-card-body">
-        <section className="world-card-section">
-          <div className="world-metric-row">
-            <span>{wc.remaining}</span>
-            <strong data-testid="world-sub-remaining">{fullnessPct}%</strong>
-          </div>
-          <span
-            className={`bar${remainingTone}`}
-            data-testid="world-sub-bar"
-            role="progressbar"
-            aria-valuenow={fullnessPct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <i style={{ width: `${fullnessPct}%` }} />
-          </span>
-        </section>
+        <PlanShareSection subscription={subscription} share={share} />
 
         <dl className="world-card-grid">
           <div>
             <dt>{wc.resetsAt}</dt>
-            <dd data-testid="world-sub-reset">{resets ?? wc.noResetTime}</dd>
+            <NextRefill at={subscription?.resetsAt ?? null} />
           </div>
           <div>
             <dt>{wc.connection}</dt>
@@ -351,23 +439,7 @@ function SubscriptionSideCard({
           </div>
         </dl>
 
-        <section className="world-card-section">
-          <h4>{wc.whoWorksHere} ({users.length})</h4>
-          {users.length > 0 ? (
-            <ul className="world-card-list">
-              {users.map(a => (
-                <li key={a.id}>
-                  <button className="world-link-btn" type="button" onClick={() => onSelectAgent(a.id)}>
-                    {a.name}
-                  </button>
-                  <small className="muted">{wc.levelShort(a.level)}</small>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">{wc.noAgentsAssigned}</p>
-          )}
-        </section>
+        <PlanUsers subscription={subscription} snapshot={snapshot} onSelectAgent={onSelectAgent} />
 
         <div className="world-card-actions">
           {onOpenTab && (

@@ -58,6 +58,14 @@ docker network inspect <network>
 
 If an older Hornhoof project holds that overlapping network, run the Hornhoof install command again on that computer: the installer picks free subnets outside the home network and recreates the project's network cleanly. If an unused network from another Docker project holds that range, remove it with `docker network rm <network>` after stopping what uses it.
 
+Another Docker project can do the same. When a network is given no subnet, Docker takes one from its default address pools, and these include `192.168.0.0/16`, in blocks such as `192.168.0.0/20` that each cover sixteen home networks. To move such a network off yours, first keep Docker out of that range: set `default-address-pools` for the Docker engine of that computer, in Docker Desktop under Settings, Docker Engine, and on Linux in `/etc/docker/daemon.json`. For example:
+
+```json
+{ "default-address-pools": [{ "base": "172.17.0.0/16", "size": 24 }, { "base": "172.18.0.0/16", "size": 24 }] }
+```
+
+Keep the settings already there, pick ranges that neither your network nor a VPN uses, and restart Docker (on Linux, `sudo systemctl restart docker`). Networks that exist keep their subnets until they are made again. So in the folder of the project that holds the overlapping network, run `docker compose down` and then `docker compose up -d`; that stops the project for a moment. Its data in named volumes and bind mounts stays, but a service that keeps data in a volume its Compose file gives no name comes back with an empty one, so copy such data out first. If its Compose file names the subnet itself, change it there first. A network its Compose file marks `external`, or one a container of another project still uses, is not made again this way: stop what uses it, remove it with `docker network rm <network>` and create it again. Then check its new subnet with `docker network inspect <network>`.
+
 ## Run it from source with Docker
 
 You need Docker with Compose.

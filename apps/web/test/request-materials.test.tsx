@@ -842,7 +842,7 @@ describe('separate question materials preview and explicit answering', () => {
 
     /* The queue shows one card at a time, so the structure is submitted first, with the exact { materialRevision,
        materialDigest } stamps passed through Tasks.tsx, and the staff card comes up when it is done. */
-    await user.click(screen.getByRole('button', { name: en.card.create(1) }));
+    await user.click(screen.getByRole('button', { name: en.card.apply(1) }));
     const structPost = {
       method: 'POST',
       path: '/api/departments/build',

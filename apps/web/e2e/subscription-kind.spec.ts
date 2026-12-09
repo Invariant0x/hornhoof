@@ -130,7 +130,7 @@ for (const { lang, skin, width, dir } of LOOKS) {
     for (const s of [ROUTER, CLAUDE]) await rowOf(page, s).locator('button.rowbtn').click();
     const cards = page.getByRole('article');
     await expect(cards).toHaveCount(2);
-    for (const card of await cards.all()) await expect(card.locator('.gauge').first()).toBeVisible();
+    for (const card of await cards.all()) await expect(card.locator('.pl-limit, .pl-none').first()).toBeVisible();
     /* The look as it stands, before anything is judged, so the same test shows a page before and after a change. */
     await shootWhole(page, info.outputPath(`subscriptions-${browserName}-${lang}-${skin}-${width}-${dir}.png`));
 
@@ -158,7 +158,7 @@ for (const { lang, skin, width, dir } of LOOKS) {
     }
 
     for (const s of [ROUTER, CLAUDE]) {
-      const head = page.getByRole('article', { name: new RegExp(s.last4 ?? `^${s.label}`) }).locator('.card-h');
+      const head = page.getByRole('article', { name: new RegExp(s.last4 ?? `^${s.label}`) }).locator('.cv-head');
       const title = head.getByRole('heading', { level: 3 });
       expect.soft(await title.textContent(), 'the name on the card').toBe(NAMES[s.id]);
       expect.soft(await head.locator('.badge').count(), `badges on the card of ${NAMES[s.id]}`).toBe(0);
@@ -174,11 +174,12 @@ for (const { lang, skin, width, dir } of LOOKS) {
   });
 }
 
-/* Every token count on the screen, read where it stands, and a tile's name of so many days: its number and its unit (or
-   percent sign) left to right as one piece, and the words around it mirrored where the page reads right to left: a tile's line starts with its word from the
-   right, and a model's share stands left of its count. Each miss is named, so one run shows them all. */
+/* Every token count on the screen, read where it stands, and a row's name of so many days: its number and its unit (or
+   percent sign) left to right as one piece, and the words around it mirrored where the page reads right to left: a piece
+   of a period's split starts with its word from the right, and a model's share stands left of its count. Each miss is
+   named, so one run shows them all. */
 async function tokenCountsInRtl(page: Page, t: typeof en): Promise<string[]> {
-  return page.evaluate(({ column, title }) => {
+  return page.evaluate(({ column, title, byModel }) => {
     const out: string[] = [];
     /* The box of the characters [from, to) of an element's text, whatever elements inside hold them. */
     const rectOf = (el: Element, from: number, to: number) => {
@@ -215,21 +216,21 @@ async function tokenCountsInRtl(page: Page, t: typeof en): Promise<string[]> {
       }
       return out.length;
     };
-    /* Only the cards' tokens parts: their limits are the meter's own (#1037). */
-    const parts = [...document.querySelectorAll('article .part')].filter(part => part.querySelector('.part-h')?.textContent === title);
-    const all = (selector: string) => selector.startsWith('article ') ? parts.flatMap(part => [...part.querySelectorAll(selector.slice(8))]) : [...document.querySelectorAll(selector)];
-    const cells = all(`tr.rm td[data-label="${column}"]`);
+    /* Only the cards' token blocks: their limits are the head's own (#1037). */
+    const within = (name: string, selector: string) => [...document.querySelectorAll('article .cb-block')]
+      .filter(block => block.querySelector('h4')?.textContent === name).flatMap(block => [...block.querySelectorAll(selector)]);
+    const cells = [...document.querySelectorAll(`tr.rm td[data-label="${column}"]`)];
     if (!cells.length) out.push('no token cells in the list');
     cells.forEach((cell, i) => count(`list row ${i + 1}`, cell));
-    const figures = all('article .g-f b');
-    if (!figures.length) out.push('no tile figures');
-    figures.forEach((figure, i) => count(`tile ${i + 1}`, figure));
-    /* A tile's name that holds a number, «7 дней», is a count as well. */
-    all('article .g-l').filter(name => /\d/.test(name.textContent!)).forEach((name, i) => count(`tile name ${i + 1}`, name));
-    const lines = all('article .g-s > span');
-    if (!lines.length) out.push('no tile lines');
-    lines.forEach((line, i) => count(`tile line ${i + 1}`, line));
-    const shares = all('article .models .dd');
+    const figures = within(title, '.tk-sum > b > [aria-hidden]');
+    if (!figures.length) out.push('no period figures');
+    figures.forEach((figure, i) => count(`period ${i + 1}`, figure));
+    /* A row's name that holds a number, «7 дней», is a count as well. */
+    within(title, '.cb-rows > dt').filter(name => /\d/.test(name.textContent!)).forEach((name, i) => count(`period name ${i + 1}`, name));
+    const lines = within(title, '.tk-split > span');
+    if (!lines.length) out.push('no split pieces');
+    lines.forEach((line, i) => count(`split piece ${i + 1}`, line));
+    const shares = within(byModel, '.tk-model');
     if (!shares.length) out.push('no model shares');
     shares.forEach((dd, i) => {
       const small = dd.querySelector('small')!;
@@ -241,7 +242,7 @@ async function tokenCountsInRtl(page: Page, t: typeof en): Promise<string[]> {
       if (share.right > whole.left + 1) out.push(`model ${i + 1}: share "${small.textContent}" stands right of its count "${dd.textContent!.slice(0, split)}"`);
     });
     return out;
-  }, { column: t.subs.tokensColumn, title: t.subs.tokens.title });
+  }, { column: t.subs.tokensColumn, title: t.subs.tokens.title, byModel: t.subs.tokens.byModel });
 }
 
 /* Design #1053: a page laid out right to left read a token count unit first, «млн 25» for «25 млн». */
@@ -252,11 +253,16 @@ for (const { lang, skin, width } of LOOKS.filter(look => look.dir === 'rtl')) {
     page.on('pageerror', error => errors.push(error.message));
     const t = await openList(page, lang, skin, width, 'rtl');
     for (const s of [ROUTER, CLAUDE]) await rowOf(page, s).locator('button.rowbtn').click();
+    await expect(page.getByRole('article')).toHaveCount(2);
+    for (const card of await page.getByRole('article').all()) {
+      await card.getByRole('tab', { name: new RegExp(`^${t.cards.tabs.usage}`) }).click();
+      await expect(card.locator('.tk-sum')).toHaveCount(4);
+    }
     const router = page.getByRole('article', { name: /WXYZ/ });
-    await expect(router.locator('.models li')).toHaveCount(2);
+    await expect(router.getByRole('region', { name: t.subs.tokens.byModel, exact: true }).locator('.cb-rows > dt')).toHaveCount(2);
     /* The look as it stands, before anything is judged: the whole page, and the key's tokens close. */
     await shootWhole(page, info.outputPath(`tokens-rtl-${browserName}-${lang}-${skin}-${width}.png`));
-    const part = router.locator('.part').filter({ has: page.getByRole('heading', { name: t.subs.tokens.title, exact: true }) });
+    const part = router.getByRole('region', { name: t.subs.tokens.title, exact: true });
     await part.scrollIntoViewIfNeeded();
     await part.screenshot({ path: info.outputPath(`tokens-rtl-card-${browserName}-${lang}-${skin}-${width}.png`) });
 

@@ -1,8 +1,7 @@
 import { DISK_PARTS, NODE_DISK_PARTS, type DiskPart, type DiskReport, type MachineReplicas, type NodeLoad } from '@hornhoof/protocol';
 import { Fragment, useId, type ReactNode } from 'react';
 import { useLanguage, useT, type Language, type Messages } from '../i18n';
-import { Bar } from './Bar';
-import { Part } from './Cards';
+import { Block, Meter, Rows, Warning, type Row } from './CardBlocks';
 import { clock } from './subscription';
 
 const GIB = 1024 ** 3;
@@ -64,51 +63,48 @@ function diskRows(words: Words, disk: DiskReport, replicas: MachineReplicas | nu
   ].toSorted((a, b) => b.bytes - a.bytes);
 }
 
-/* What Hornhoof takes of a machine's disk, part by part and the largest first, each with its share of the whole disk; all of
-   it together and everything else; Docker's own disk, set apart, where Docker keeps its data on a disk of its own; and, while
-   the machine is short of space, that it takes no new checks or builds. A node too old to say any of it shows none of it. */
+/* The disk's parts as a block of rows (#2223): each part's size over its share of the whole disk, the largest first, all
+   Hornhoof takes and everything else, Docker's own disk where Docker keeps its data on a disk of its own, while the
+   machine is short of space that it takes no new checks or builds, and the largest working copies. A node too old to say
+   any of it shows none of it. */
 export function DiskParts({ disk, replicas, folders = [], copyNames }: { disk: DiskReport; replicas: MachineReplicas | null; folders?: FolderRow[]; copyNames?: Record<string, string> }) {
   const t = useT();
   const { language } = useLanguage();
-  const copiesId = useId();
   const words = t.machines.diskParts;
-  const gb = (bytes: number) => diskGigabytes(language, bytes);
+  const size = (bytes: number) => <bdi>{words.size(diskGigabytes(language, bytes))}</bdi>;
   const ours = hornhoofBytes(disk);
-  const rows = diskRows(words, disk, replicas, folders);
-  const copies = disk.copies ?? [];
+  const rows: Row[] = diskRows(words, disk, replicas, folders).map(({ key, name, bytes }) => [key, name, <span className="cb-part">{size(bytes)}<Meter used={disk.total > 0 ? bytes / disk.total : 0} /></span>]);
   return (
-    <Part title={words.title}>
-      {disk.low && <p className="warn-line" role="status">{lowText(t, language, disk)}</p>}
-      {rows.length > 0 && (
-        <ul className="disk-parts">
-          {rows.map(({ key, name, bytes }) => (
-            <li key={key}>
-              <span className="dp-n">{name}</span>
-              <bdi className="dp-v">{words.size(gb(bytes))}</bdi>
-              <Bar used={disk.total > 0 ? Math.min(1, bytes / disk.total) : 0} />
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="part-note">{words.all(gb(ours), gb(disk.total))}</p>
-      <p className="part-note">{words.other(gb(Math.max(0, disk.total - disk.free - ours)))}</p>
-      {disk.docker && <p className="part-note dp-docker">{words.docker(gb(disk.docker.free), gb(disk.docker.total))}</p>}
-      {copies.length > 0 && (
-        <>
-          <p id={copiesId} className="dp-copies-head">{words.copiesTitle}</p>
-          <ul className="disk-copies" aria-labelledby={copiesId}>
-            {copies.map((copy, i) => (
-              <li key={`${copy.agent}-${copy.path}-${i}`}>
-                <span className="dc-n">
-                  <bdi>{copyNames?.[copy.agent] ?? copy.agent}</bdi>
-                  {copy.task !== null && `, ${words.copyTask(copy.task)}`} (<bdi>{copy.path}</bdi>)
-                </span>
-                <bdi className="dc-v">{words.size(gb(copy.bytes))}</bdi>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </Part>
+    <Block title={words.title}>
+      <Rows rows={[...rows, ['all', words.allLabel, size(ours)], ['other', words.otherLabel, size(Math.max(0, disk.total - disk.free - ours))]]} />
+      {disk.docker && <p className="cb-note dp-docker">{words.docker(diskGigabytes(language, disk.docker.free), diskGigabytes(language, disk.docker.total))}</p>}
+      {disk.low && <Warning>{lowText(t, language, disk)}</Warning>}
+      <DiskCopies copies={disk.copies ?? []} copyNames={copyNames} />
+    </Block>
+  );
+}
+
+/* The largest working copies, each by its employee, its task and its path, with its size. */
+function DiskCopies({ copies, copyNames }: { copies: NonNullable<DiskReport['copies']>; copyNames?: Record<string, string> }) {
+  const t = useT();
+  const { language } = useLanguage();
+  const id = useId();
+  const words = t.machines.diskParts;
+  if (!copies.length) return null;
+  return (
+    <>
+      <p id={id} className="dp-copies-head">{words.copiesTitle}</p>
+      <ul className="disk-copies" aria-labelledby={id}>
+        {copies.map((copy, i) => (
+          <li key={`${copy.agent}-${copy.path}-${i}`}>
+            <span className="dc-n">
+              <bdi>{copyNames?.[copy.agent] ?? copy.agent}</bdi>
+              {copy.task !== null && `, ${words.copyTask(copy.task)}`} (<bdi>{copy.path}</bdi>)
+            </span>
+            <bdi className="dc-v">{words.size(diskGigabytes(language, copy.bytes))}</bdi>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

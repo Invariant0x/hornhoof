@@ -1,16 +1,18 @@
 import { modelsFor } from '@hornhoof/protocol';
-import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import { agentSpot } from '../../auth/access.js';
-import { agentChanges, agentEvents, agentFallbacks, agents, people, subscriptions, teams, type PlanFallback } from '../../db/schema.js';
+import { agentChanges, agentEvents, agentFallbacks, agents, jobs, people, subscriptions, teams, type PlanFallback } from '../../db/schema.js';
 import { idOnly, only } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
 import { releaseLeftProgram } from '../agents/left-programs.js';
 import { modelOnPlan, tierIn } from '../agents/role-model.js';
 import { heldUntil, modelLimitUntil } from '../conversation/limits.js';
-import { enqueueTurn, insertTurn, pump } from '../conversation/queue.js';
-import { planHeld, planWaitsFor } from '../conversation/state.js';
+import { conversationOf, takesTurns } from '../conversation/placement.js';
+import { enqueueTurn, insertTurn, pump, reconnecting } from '../conversation/queue.js';
+import { agentState, planHeld, planWaitsFor, type AgentState } from '../conversation/state.js';
 import { orchestratorOf } from '../conversation/turn-records.js';
+import { planNodes } from '../nodes/nodes.js';
 import { recheckWorkPlans, type AvailableWorkPlan } from '../tasks/plan-waits.js';
 import { repinMoved } from '../tasks/echelons-repin.js';
 import { orchestratorServing, runsTier, servingSubscriptions } from '../tools/staff.js';
@@ -25,6 +27,8 @@ type Agent = typeof agents.$inferSelect;
 type Plan = typeof subscriptions.$inferSelect;
 type Fallback = typeof agentFallbacks.$inferSelect;
 type Target = { plan: Plan; model: string | null };
+type UnreadyReason = 'needs_login' | 'needs_setup' | 'machine_offline' | 'waiting_machine';
+type HomeHold = { kind: 'timed'; until: string } | { kind: 'unready'; reason: UnreadyReason };
 
 export { heldUntil } from '../conversation/limits.js';
 
@@ -104,7 +108,8 @@ function changesOf(agent: Agent, next: { subscriptionId: string; model: string; 
 /* Moves the employee, if it is still where it was, and leaves its program on the plan it left for that plan's node to close. */
 async function moveAgent(ctx: Ctx, agent: Agent, next: { subscriptionId: string; model: string; effort: string | null }, keep: (tx: Parameters<Parameters<Ctx['db']['transaction']>[0]>[0]) => Promise<unknown>): Promise<boolean> {
   const moved = await ctx.db.transaction(async tx => {
-    const [row] = await tx.update(agents).set(next).where(and(eq(agents.id, agent.id), eq(agents.subscriptionId, agent.subscriptionId!))).returning({ id: agents.id });
+    const [row] = await tx.update(agents).set(next).where(and(eq(agents.id, agent.id), eq(agents.companyId, agent.companyId),
+      eq(agents.subscriptionId, agent.subscriptionId!), eq(agents.model, agent.model))).returning({ id: agents.id });
     if (!row) return false;
     await keep(tx);
     await tx.insert(agentChanges).values(changesOf(agent, next));
@@ -157,11 +162,55 @@ const holdMinute = (until: string) => {
 };
 
 /* Who on the plan its hold stops with no fallback that has room for them. */
+async function homeAgents(ctx: Ctx, homeId: string): Promise<Agent[]> {
+  const away = ctx.db.select({ id: agentFallbacks.agentId }).from(agentFallbacks).where(eq(agentFallbacks.homeSubscriptionId, homeId));
+  return ctx.db.select().from(agents)
+    .where(and(or(eq(agents.subscriptionId, homeId), inArray(agents.id, away)), isNull(agents.removedAt), isNull(agents.switchedOffAt), ne(agents.kind, 'assistant')))
+    .orderBy(asc(agents.createdAt));
+}
+
+async function queuedTurnsOf(ctx: Ctx, agentId: string): Promise<number> {
+  const [row] = await ctx.db.select({ n: sql<number>`count(*)::int` }).from(jobs).where(and(conversationOf(agentId), eq(jobs.status, 'queued')));
+  return Number(row?.n ?? 0);
+}
+
+async function agentLacksFallback(ctx: Ctx, home: Plan, agent: Agent): Promise<{ lacks: boolean; kept: Fallback | null }> {
+  const current = agent.subscriptionId === home.id ? home : (agent.subscriptionId ? await planOf(ctx, agent.subscriptionId) : null);
+  if (current && (await hasRoom(ctx, agent, current, agent.model))) return { lacks: false, kept: null };
+  const kept = agent.subscriptionId === home.id ? null : (await ctx.db.select().from(agentFallbacks).where(eq(agentFallbacks.agentId, agent.id)))[0] ?? null;
+  const target = await firstWithRoom(ctx, agent, home, current, kept);
+  return { lacks: !target, kept };
+}
+
+async function heldWithoutFallback(ctx: Ctx, home: Plan, agent: Agent): Promise<boolean> {
+  const { lacks, kept } = await agentLacksFallback(ctx, home, agent);
+  return lacks && Boolean(await planHeld(ctx, { ...agent, model: homeModel(agent, kept) }, home));
+}
+
 async function stuckOn(ctx: Ctx, home: Plan): Promise<Agent[]> {
-  const on = await ctx.db.select().from(agents).where(and(eq(agents.subscriptionId, home.id), isNull(agents.removedAt), isNull(agents.switchedOffAt), ne(agents.kind, 'assistant'))).orderBy(asc(agents.createdAt));
   const stuck: Agent[] = [];
-  for (const agent of on) if ((await planHeld(ctx, agent, home)) && !(await firstWithRoom(ctx, agent, home, null, null))) stuck.push(agent);
+  for (const agent of await homeAgents(ctx, home.id)) {
+    if (await heldWithoutFallback(ctx, home, agent)) stuck.push(agent);
+  }
   return stuck;
+}
+
+async function unreadyQueuedWithoutFallback(ctx: Ctx, home: Plan, agent: Agent): Promise<number> {
+  const { lacks } = await agentLacksFallback(ctx, home, agent);
+  return lacks ? queuedTurnsOf(ctx, agent.id) : 0;
+}
+
+async function stuckOnUnready(ctx: Ctx, home: Plan): Promise<{ stuck: Agent[]; turns: number }> {
+  const stuck: Agent[] = [];
+  let turns = 0;
+  for (const agent of await homeAgents(ctx, home.id)) {
+    const queued = await unreadyQueuedWithoutFallback(ctx, home, agent);
+    if (queued > 0) {
+      stuck.push(agent);
+      turns += queued;
+    }
+  }
+  return { stuck, turns };
 }
 
 function noRoomText(home: Plan & { ownerName: string }, until: string, stuck: Agent[], model: string): string {
@@ -172,12 +221,40 @@ function noRoomText(home: Plan & { ownerName: string }, until: string, stuck: Ag
   );
 }
 
+const UNREADY_WHY: Record<UnreadyReason, { why: string; action: (label: string) => string }> = {
+  needs_login: {
+    why: 'needs a sign-in',
+    action: label => `Sign in to ${label} on the Subscriptions screen so the waiting turns go on.`,
+  },
+  needs_setup: {
+    why: "waits for its program's first setup",
+    action: label => `Finish the first setup of ${label} on its machine so the waiting turns go on.`,
+  },
+  machine_offline: {
+    why: 'has no machine online',
+    action: label => `Bring a machine of ${label} back online so the waiting turns go on.`,
+  },
+  waiting_machine: {
+    why: 'waits for a machine',
+    action: label => `Connect a machine to ${label} on the Subscriptions screen so the waiting turns go on.`,
+  },
+};
+
+function unreadyNoRoomText(home: Plan & { ownerName: string }, reason: UnreadyReason, stuck: Agent[], turns: number): string {
+  const { why, action } = UNREADY_WHY[reason];
+  return (
+    `Hornhoof: the plan ${home.label} (${home.ownerName}) ${why}, and no fallback plan has room for its employees, ` +
+    `so ${turns} waiting ${turns === 1 ? 'turn' : 'turns'} cannot run and their work waits: ${stuck.map(a => a.name).join(', ')}. ` +
+    action(home.label)
+  );
+}
+
 /* The orchestrator can read it now: its own plan takes its turns. One held on a plan with no fallback hears nothing it could
    read only once the limit is over; the notice to Operations of a turn held that long stands for it. */
 async function readsNow(ctx: Ctx, orchestrator: Agent | undefined): Promise<boolean> {
   if (!orchestrator?.subscriptionId || orchestrator.removedAt) return false;
   const plan = await planOf(ctx, orchestrator.subscriptionId);
-  return Boolean(plan && !heldUntil(plan, orchestrator.kind, orchestrator.model));
+  return Boolean(plan && (await hasRoom(ctx, orchestrator, plan, orchestrator.model)));
 }
 
 const told = new WeakMap<Ctx, Set<string>>();
@@ -187,20 +264,33 @@ function toldIn(ctx: Ctx): Set<string> {
   return seen;
 }
 
+export function clearPlanFallbackNotice(ctx: Ctx): void {
+  told.delete(ctx);
+}
+
 /* The orchestrator to tell of this hold, while it can read it and has not heard of it, in this run of the server or before. */
 async function toTell(ctx: Ctx, home: Plan, caseId: string): Promise<Agent | null> {
-  const seen = toldIn(ctx);
-  if (seen.has(caseId)) return null;
+  if (toldIn(ctx).has(caseId)) return null;
   const orchestrator = await orchestratorOf(ctx, home.companyId);
   if (!(await readsNow(ctx, orchestrator))) return null;
-  seen.add(caseId);
   const [before] = await ctx.db.select(idOnly(agentEvents)).from(agentEvents).where(sql`${agentEvents.data}->>'failureCase' = ${caseId}`).limit(1);
-  return before ? null : orchestrator!;
+  if (before) {
+    toldIn(ctx).add(caseId);
+    return null;
+  }
+  return orchestrator!;
 }
 
 async function ownerName(ctx: Ctx, home: Plan): Promise<string> {
   const [owner] = await ctx.db.select(only(people, 'name')).from(people).where(eq(people.id, home.ownerPersonId));
   return owner?.name ?? '';
+}
+
+async function deliverNoRoom(ctx: Ctx, home: Plan, orchestrator: Agent, from: Agent, caseId: string, text: string): Promise<void> {
+  toldIn(ctx).add(caseId);
+  const turn = { companyId: home.companyId, agentId: orchestrator.id, prompt: text, createdBy: null, message: { personId: null, text, failureCase: caseId, notification: { source: 'limit' as const, tasks: [], detail: { en: home.label } } } };
+  /* The orchestrator's own line goes on as it is: it takes the message once the turn it is in goes out. */
+  await (orchestrator.id === from.id ? insertTurn(ctx, turn) : enqueueTurn(ctx, turn));
 }
 
 /* The orchestrator hears once of a plan whose hold stops work that no fallback can take: once for each hold, by its reset.
@@ -211,9 +301,40 @@ async function tellNoRoom(ctx: Ctx, home: Plan, until: string, from: Agent): Pro
   const stuck = orchestrator ? await stuckOn(ctx, home) : [];
   if (!orchestrator || !stuck.length) return;
   const text = noRoomText({ ...home, ownerName: await ownerName(ctx, home) }, until, stuck, from.model);
-  const turn = { companyId: home.companyId, agentId: orchestrator.id, prompt: text, createdBy: null, message: { personId: null, text, failureCase: caseId, notification: { source: 'limit' as const, tasks: [], detail: { en: home.label } } } };
-  /* The orchestrator's own line goes on as it is: it takes the message once the turn it is in goes out. */
-  await (orchestrator.id === from.id ? insertTurn(ctx, turn) : enqueueTurn(ctx, turn));
+  await deliverNoRoom(ctx, home, orchestrator, from, caseId, text);
+}
+
+async function unreadyCaseId(ctx: Ctx, home: Plan, reason: UnreadyReason): Promise<string> {
+  const [lastDone] = await ctx.db.select(idOnly(jobs)).from(jobs)
+    .where(and(eq(jobs.subscriptionId, home.id), eq(jobs.kind, 'conversation'), eq(jobs.status, 'done')))
+    .orderBy(desc(jobs.finishedAt))
+    .limit(1);
+  return `plan-fallback:${home.id}:${reason}:${home.credVersion}:${lastDone?.id ?? 'start'}`;
+}
+
+async function tellNoRoomUnready(ctx: Ctx, home: Plan, reason: UnreadyReason, from: Agent): Promise<void> {
+  const caseId = await unreadyCaseId(ctx, home, reason);
+  const orchestrator = await toTell(ctx, home, caseId);
+  if (!orchestrator) return;
+  const { stuck, turns } = await stuckOnUnready(ctx, home);
+  if (!stuck.length) return;
+  const text = unreadyNoRoomText({ ...home, ownerName: await ownerName(ctx, home) }, reason, stuck, turns);
+  await deliverNoRoom(ctx, home, orchestrator, from, caseId, text);
+}
+
+async function offlineFallbackHold(ctx: Ctx, agent: Agent, kept: Fallback | null, home: Plan): Promise<HomeHold | null> {
+  if (!home.fallbacks.length) return null;
+  const wait = await planWaitsFor(ctx, agent, home);
+  if (wait === 'waiting_machine') return { kind: 'unready', reason: wait };
+  if (wait === 'machine_offline' && (kept !== null || !(await reconnecting(ctx, agent.id)))) return { kind: 'unready', reason: wait };
+  return null;
+}
+
+async function homeHold(ctx: Ctx, { agent, kept, home }: Where): Promise<HomeHold | null> {
+  const until = heldUntil(home, agent.kind, homeModel(agent, kept));
+  if (until) return { kind: 'timed', until };
+  if (home.status === 'needs_login' || home.status === 'needs_setup') return { kind: 'unready', reason: home.status };
+  return offlineFallbackHold(ctx, agent, kept, home);
 }
 
 /* Between turns: an employee whose plan holds its turns back goes on to the first fallback with room for it, its tasks and
@@ -222,8 +343,8 @@ async function tellNoRoom(ctx: Ctx, home: Plan, until: string, from: Agent): Pro
 export async function fallbackMove(ctx: Ctx, agentId: string): Promise<boolean> {
   const at = await whereItIs(ctx, agentId);
   if (!at) return false;
-  const until = heldUntil(at.home, at.agent.kind, homeModel(at.agent, at.kept));
-  if (until) return goOnOrStay(ctx, at, until);
+  const hold = await homeHold(ctx, at);
+  if (hold) return goOnOrStay(ctx, at, hold);
   return at.kept ? comeHome(ctx, at.agent, at.home, at.kept) : false;
 }
 
@@ -251,27 +372,31 @@ async function comeHome(ctx: Ctx, agent: Agent, home: Plan, kept: Fallback): Pro
 }
 
 /* The fallback it is on, with its wake set for when its own plan's hold ends. */
-async function stayingOn(ctx: Ctx, { agent, kept }: Where, until: string): Promise<Plan | null> {
+async function stayingOn(ctx: Ctx, { agent, kept }: Where, hold: HomeHold): Promise<Plan | null> {
   if (!kept) return null;
-  comeBackAt(ctx, agent.id, until);
+  if (hold.kind === 'timed') comeBackAt(ctx, agent.id, hold.until);
   return planOf(ctx, kept.subscriptionId);
 }
 
 /* While its own plan holds it: it stays on a fallback with room, or goes on to the first other one that has room. */
-async function goOnOrStay(ctx: Ctx, at: Where, until: string): Promise<boolean> {
+async function goOnOrStay(ctx: Ctx, at: Where, hold: HomeHold): Promise<boolean> {
   const { agent, home } = at;
-  const now = await stayingOn(ctx, at, until);
+  const now = await stayingOn(ctx, at, hold);
   if (now && (await hasRoom(ctx, agent, now, agent.model))) return false;
   const target = await firstWithRoom(ctx, agent, home, now, at.kept);
-  if (!target) return noRoom(ctx, { ...agent, model: homeModel(agent, at.kept) }, home, until);
+  if (!target) return noRoom(ctx, { ...agent, model: homeModel(agent, at.kept) }, home, hold);
   const moved = await goOn(ctx, agent, home, at.kept, target);
-  if (moved) comeBackAt(ctx, agent.id, until);
+  if (moved && hold.kind === 'timed') comeBackAt(ctx, agent.id, hold.until);
   return moved;
 }
 
 /* Only work the plan really holds back waits: a person's own message still goes past the share set for tasks. */
-async function noRoom(ctx: Ctx, agent: Agent, home: Plan, until: string): Promise<false> {
-  if (await planHeld(ctx, agent, home)) await tellNoRoom(ctx, home, until, agent);
+async function noRoom(ctx: Ctx, agent: Agent, home: Plan, hold: HomeHold): Promise<false> {
+  if (hold.kind === 'timed') {
+    if (await planHeld(ctx, agent, home)) await tellNoRoom(ctx, home, hold.until, agent);
+  } else if ((await queuedTurnsOf(ctx, agent.id)) > 0) {
+    await tellNoRoomUnready(ctx, home, hold.reason, agent);
+  }
   return false;
 }
 
@@ -299,12 +424,33 @@ async function mayRecheckOn(ctx: Ctx, agent: Agent, plan: Plan): Promise<boolean
   return !!home && home.companyId === agent.companyId && (await fallbacksOf(ctx, agent, home)).some(t => t.plan.id === plan.id);
 }
 
+async function planNeedsFallback(ctx: Ctx, sub: Plan): Promise<boolean> {
+  if (sub.status === 'needs_login' || sub.status === 'needs_setup') return true;
+  if (sub.kind !== 'personal' || !sub.fallbacks.length) return false;
+  return !(await planNodes(ctx.db, [sub.id])).some(n => takesTurns(ctx, n));
+}
+
+async function settleUnreadyPlans(ctx: Ctx): Promise<void> {
+  const active = await ctx.db.select().from(subscriptions).where(isNull(subscriptions.removedAt));
+  for (const sub of active) if (await planNeedsFallback(ctx, sub)) await fallBackFrom(ctx, sub.id);
+}
+
+/* Re-reads an employee's readiness after letting an eligible fallback step in. */
+export async function stateAfterFallback(ctx: Ctx, agentId: string): Promise<AgentState> {
+  const state = await agentState(ctx, agentId);
+  return !state.ready && (await ctx.conversationEffects.beforeDispatch(ctx, agentId)) ? agentState(ctx, agentId) : state;
+}
+
 /* Each round of the reconciler: whoever is on a fallback while its own plan takes its turns again comes back between turns,
-   also when the wake set for that was lost with a restart of the server. */
+   also when the wake set for that was lost with a restart of the server, and plans whose sign-in expired or whose machines
+   went offline move waiting work onto configured fallbacks. */
 export async function settleFallbacks(ctx: Ctx): Promise<void> {
   const away = await ctx.db.select({ agentId: agentFallbacks.agentId, kind: agents.kind, model: agentFallbacks.homeModel, home: subscriptions }).from(agentFallbacks)
     .innerJoin(agents, eq(agents.id, agentFallbacks.agentId)).innerJoin(subscriptions, eq(subscriptions.id, agentFallbacks.homeSubscriptionId));
-  for (const { agentId, kind, model, home } of away) if (home.removedAt || !heldUntil(home, kind, model)) await pump(ctx, agentId);
+  for (const { agentId, kind, model, home } of away) {
+    if (home.removedAt || (home.status === 'ready' && !heldUntil(home, kind, model))) await pump(ctx, agentId);
+  }
+  await settleUnreadyPlans(ctx);
   await recheckWorkPlans(ctx, assignedWorkPlan);
 }
 
