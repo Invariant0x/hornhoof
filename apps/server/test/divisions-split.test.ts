@@ -1,7 +1,7 @@
 import { TEMPLATE_KEYS } from '@hornhoof/protocol';
 import { and, eq, isNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agentChanges, agents, departments, divisions, divisionStages, notebookNotes, pipelines, pipelineStages, subscriptions, tasks, turns } from '../src/db/schema.js';
+import { agentChanges, agentFallbacks, agents, departments, divisions, divisionStages, notebookNotes, pipelines, pipelineStages, subscriptions, tasks, turns } from '../src/db/schema.js';
 import { SPLIT_AT, splitHints } from '../src/modules/divisions/split-hint.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
@@ -118,6 +118,24 @@ describe('a split loses no work and no plan (#2484)', () => {
     await c.db.update(subscriptions).set({ targetKind: 'any', targetId: null }).where(eq(subscriptions.id, key!.id));
     await c.build({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] });
     expect((await c.db.select().from(agents).where(eq(agents.id, m.seo.id)))[0]!.subscriptionId).toBe(key!.id);
+  });
+
+  it('refuses an employee on a fallback for the whole company whose own plan serves the department alone, as it goes back to that plan', async () => {
+    const c = await company();
+    const m = await marketing(c);
+    const [plan] = await c.db.select().from(subscriptions);
+    const keys = await c.db.insert(subscriptions).values([
+      { companyId: m.dept.companyId, provider: 'claude', kind: 'api_key', label: "Marketing's key", status: 'ready', ownerPersonId: plan!.ownerPersonId, targetKind: 'department', targetId: m.dept.id },
+      { companyId: m.dept.companyId, provider: 'claude', kind: 'api_key', label: 'Any key', status: 'ready', ownerPersonId: plan!.ownerPersonId, targetKind: 'any' },
+    ]).returning();
+    const [own, any] = keys;
+    await c.db.update(agents).set({ subscriptionId: any!.id }).where(eq(agents.id, m.seo.id));
+    await c.db.insert(agentFallbacks).values({ agentId: m.seo.id, companyId: m.dept.companyId, homeSubscriptionId: own!.id, homeModel: m.seo.model, subscriptionId: any!.id });
+    expect(await c.refused({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] })).toBe(`${m.seo.name} is on a fallback and goes back to its own plan, which does not serve a new part of Marketing. Give ${m.seo.name} a plan for the whole company first, or leave ${m.seo.name} with Marketing.`);
+    expect((await c.db.select().from(agents).where(eq(agents.id, m.seo.id)))[0]!.departmentId).toBe(m.dept.id);
+    /* A fallback it has left by now is no way back. */
+    await c.db.update(agentFallbacks).set({ subscriptionId: own!.id }).where(eq(agentFallbacks.agentId, m.seo.id));
+    await c.build({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] });
   });
 });
 

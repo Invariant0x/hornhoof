@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { accessOf } from '../../auth/access.js';
 import { actorOf, employeeChangedBy } from '../../auth/session.js';
-import { agentChanges, agents, departments, people, subscriptions, tasks } from '../../db/schema.js';
+import { agentChanges, agentFallbacks, agents, departments, people, subscriptions, tasks } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
 import { deptName } from '../departments/templates.js';
 import { note } from '../tasks/events.js';
@@ -42,18 +42,32 @@ async function workThatStays(db: Pick<Tx, 'select'>, dept: Dept, found: readonly
 }
 
 /* A part is a new department, which only a plan for the whole company serves: an API key for any place, or a personal plan
-   of someone who reaches the whole company. An employee on a plan for this department alone would work on it elsewhere. */
+   of someone who reaches the whole company. An employee on a plan for this department alone would work on it elsewhere, and
+   so would one on a fallback whose own plan, which Hornhoof puts it back on once that plan has room, is such a plan. */
 async function planProblem(db: Pick<Tx, 'select'>, dept: Dept, found: readonly Agent[]): Promise<string | null> {
   const planned = found.filter(a => a.subscriptionId);
   if (!planned.length) return null;
-  const plans = await db.select({ id: subscriptions.id, kind: subscriptions.kind, targetKind: subscriptions.targetKind, owner: { id: people.id, scopeKind: people.scopeKind } })
-    .from(subscriptions).innerJoin(people, eq(people.id, subscriptions.ownerPersonId)).where(inArray(subscriptions.id, planned.map(a => a.subscriptionId!)));
+  /* A fallback counts while the employee is still on it, as fallbackOf reads it. */
+  const homes = await db.select({ agentId: agentFallbacks.agentId, on: agentFallbacks.subscriptionId, plan: agentFallbacks.homeSubscriptionId }).from(agentFallbacks)
+    .where(inArray(agentFallbacks.agentId, planned.map(a => a.id)));
+  const homeOf = (agent: Agent) => homes.find(h => h.agentId === agent.id && h.on === agent.subscriptionId)?.plan;
+  const serves = await wholeCompanyPlans(db, [...planned.map(a => a.subscriptionId!), ...homes.map(h => h.plan)]);
+  const there = deptName(dept);
   for (const agent of planned) {
-    const plan = plans.find(p => p.id === agent.subscriptionId);
-    const wide = plan && (plan.kind === 'personal' ? (await accessOf(db, plan.owner)).whole : plan.targetKind === 'any');
-    if (!wide) return `${agent.name} works on a plan that does not serve a new part of ${deptName(dept)}. Give ${agent.name} a plan for the whole company first, or leave ${agent.name} with ${deptName(dept)}.`;
+    if (!serves.has(agent.subscriptionId!)) return `${agent.name} works on a plan that does not serve a new part of ${there}. Give ${agent.name} a plan for the whole company first, or leave ${agent.name} with ${there}.`;
+    const home = homeOf(agent);
+    if (home && !serves.has(home)) return `${agent.name} is on a fallback and goes back to its own plan, which does not serve a new part of ${there}. Give ${agent.name} a plan for the whole company first, or leave ${agent.name} with ${there}.`;
   }
   return null;
+}
+
+/* Of these plans, those that serve the whole company. */
+async function wholeCompanyPlans(db: Pick<Tx, 'select'>, ids: readonly string[]): Promise<Set<string>> {
+  const plans = await db.select({ id: subscriptions.id, kind: subscriptions.kind, targetKind: subscriptions.targetKind, owner: { id: people.id, scopeKind: people.scopeKind } })
+    .from(subscriptions).innerJoin(people, eq(people.id, subscriptions.ownerPersonId)).where(inArray(subscriptions.id, [...new Set(ids)]));
+  const wide = new Set<string>();
+  for (const plan of plans) if (plan.kind === 'personal' ? (await accessOf(db, plan.owner)).whole : plan.targetKind === 'any') wide.add(plan.id);
+  return wide;
 }
 
 /* What is wrong with a split against the company as it is, for the agent to fix, or null. */
