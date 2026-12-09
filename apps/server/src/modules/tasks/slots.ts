@@ -5,6 +5,7 @@ import { note, published } from './events.js';
 import { keepWakes } from './outbox.js';
 import { CLOSED, type Actor, type Task, type Tx, type Wake } from './state.js';
 import { releasesWork } from './turn-department.js';
+import { headIdOf } from '../routing/recipients.js';
 
 /* A development department runs its turn in slots, one per developer and five at most: a slot holds one task, and one small
    addition of the same product may join it. A new top-level task that finds every slot busy waits in the department's queue
@@ -104,12 +105,7 @@ export const waitsText = (ahead: number): string => (ahead === 1 ? 'waits for th
 export async function holderOf(tx: Db_, task: Task): Promise<string | null> {
   const [own] = task.executorAgentId ? await tx.select({ id: agents.id }).from(agents).where(and(eq(agents.id, task.executorAgentId), isNull(agents.removedAt))) : [];
   if (own) return own.id;
-  const [head] = await tx
-    .select({ id: agents.id })
-    .from(agents)
-    .where(and(eq(agents.departmentId, task.departmentId!), eq(agents.kind, 'head'), isNull(agents.removedAt)))
-    .orderBy(asc(agents.createdAt));
-  return head?.id ?? null;
+  return headIdOf({ db: tx }, task.departmentId, { evenOff: true });
 }
 
 /* The tasks the turn opened took in, told to everyone who watches. */

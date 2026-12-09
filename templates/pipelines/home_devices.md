@@ -9,7 +9,7 @@ pipelines:
       - { name: "Identify the device", ownerRole: "HOM-PM" }
       - { name: "Check what is wrong", ownerRole: "HOM-SMART" }
       - { name: "Fix and verify", ownerRole: "HOM-SMART", echelon: "development" }
-      - { name: "Tell the household", ownerRole: "HOM-HEAD", handoffTo: [household] }
+      - { name: "Tell the household", ownerRole: "HOM-HEAD" }
   - key: devices-cleanup
     name: "Device cleanup"
     why: "For freeing space and clearing junk on a TV or other home device."

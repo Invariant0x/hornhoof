@@ -14,26 +14,35 @@ vi.mock('node:fs', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs')>();
   const played = <T extends { uid: number; gid: number }>(stat: T, path: string): T =>
     Object.assign(stat, { uid: owners.foreign.has(path) ? FIRST_UID : 0, gid: owners.otherGroup.has(path) ? FIRST_UID : 0 });
+  /* A tree changes hands through the folders the walk holds open (#2459): it names an entry /proc/self/fd/<fd>/<name> and
+     changes the owner of a file it holds by its fd. The record keeps the path that entry has in the tree. */
+  const named = (path: string): string => {
+    const held = /^\/proc\/self\/fd\/(\d+)(\/.*)?$/.exec(path);
+    return held ? fs.readlinkSync(`/proc/self/fd/${held[1]}`) + (held[2] ?? '') : path;
+  };
+  const chown = (path: string, uid: number, gid: number) => {
+    owners.chowned.push(`${path} ${uid}:${gid}`);
+    owners.steps.push(`chown ${path}`);
+    if (!owners.sticks) return;
+    owners.foreign.delete(path);
+    owners.otherGroup.delete(path);
+  };
   return {
     ...fs,
-    lchownSync: (path: string, uid: number, gid: number) => {
-      owners.chowned.push(`${path} ${uid}:${gid}`);
-      owners.steps.push(`chown ${path}`);
-      if (!owners.sticks) return;
-      owners.foreign.delete(path);
-      owners.otherGroup.delete(path);
-    },
+    lchownSync: (path: string, uid: number, gid: number) => { chown(named(path), uid, gid); },
+    fchownSync: (fd: number, uid: number, gid: number) => { chown(named(`/proc/self/fd/${fd}`), uid, gid); },
+    fstatSync: (fd: number) => (owners.asRoot ? played(fs.fstatSync(fd), named(`/proc/self/fd/${fd}`)) : fs.fstatSync(fd)),
     chmodSync: (path: string, mode: number) => {
       owners.steps.push(`chmod ${path}`);
       fs.chmodSync(path, mode);
     },
     lstatSync: (path: string, options?: { throwIfNoEntry?: boolean }) => {
       const stat = fs.lstatSync(path, options as { throwIfNoEntry: false });
-      return stat && owners.asRoot ? played(stat, path) : stat;
+      return stat && owners.asRoot ? played(stat, named(path)) : stat;
     },
     statSync: (path: string) => (owners.asRoot ? played(fs.statSync(path), path) : fs.statSync(path)),
     readdirSync: (path: string, options?: { recursive: true }) => {
-      owners.steps.push(`read ${path}`);
+      owners.steps.push(`read ${named(path)}`);
       return fs.readdirSync(path, options);
     },
   };

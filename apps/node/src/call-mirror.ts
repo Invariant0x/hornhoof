@@ -4,7 +4,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { repoFolder, type Workspace } from '@hornhoof/protocol';
 import { ownFs, type AgentFs } from './agent-fs.js';
-import { folderBytes } from './disk/clean.js';
+import { folderBytes } from './disk/du.js';
 import type { JobUser } from './isolation.js';
 import { gitEnv, GitPreparationError, gitRunEnv, prepareRepo, realGit, type Git } from './workspace.js';
 

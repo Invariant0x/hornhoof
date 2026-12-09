@@ -3,18 +3,20 @@ import { failOpenJobs, completionValue } from './job-failures.js';
 import { jobsOf } from './jobs.js';
 import { lastBytes, ToolPrivacy, type Boot, type Limits, type NodeMessage } from '@hornhoof/protocol';
 import { hideCredentials } from '@hornhoof/protocol/redaction';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
-import { companies, agents, jobs, machines, nodes, planCredentials, subscriptions, turnTokens, type NodeStatus } from '../../db/schema.js';
+import { companies, agents, jobs, machines, nodes, planCredentials, programDeliveries, subscriptions, turnTokens, type NodeStatus } from '../../db/schema.js';
 import { idOnly, only } from '../../db/selections.js';
 import { openTaskNumbers } from '../tasks/open-numbers.js';
 import { tokenRow } from '../subscriptions/tokens.js';
 import { said } from '../conversation/live.js';
 import { keepLeftInput } from '../conversation/left-input.js';
+import { inboxChanged, mailBack } from '../conversation/inbox.js';
 import { unheard } from '../conversation/unheard.js';
 import { sendWaitingCalls } from '../calls/calls.js';
-import { clearNodeWords, holdForWords, pump, pumpWaiting, startProgram, wordsSettled } from '../conversation/queue.js';
+import { clearNodeWords, holdForWords, INBOX_PROMPT, pump, pumpWaiting, startProgram, wordsSettled } from '../conversation/queue.js';
+import { GONE_ALONG } from '../conversation/constants.js';
 import { ceilingRoseOnLoad } from '../conversation/subscription-room.js';
 import { budgetUntil, limitUntil, refusedLimits } from '../conversation/limits.js';
 import { nodeOfAgent } from '../conversation/placement.js';
@@ -49,7 +51,7 @@ import { holdNotStarted, noteWorkFolder } from '../program-operator/not-started.
 import { adoptOperatorOwnerTurn } from '../program-operator/recovery.js';
 import { releaseProgramsOfLeftPlans } from '../agents/left-programs.js';
 import { tryPlaceWaiting } from '../subscriptions/waiting.js';
-import { fallBackFrom } from '../subscriptions/fallback.js';
+import { clearPlanFallbackNotice, fallBackFrom, settleFallbacks } from '../subscriptions/fallback.js';
 import { closeCheck, openCheck } from '../tools/outside.js';
 import { phoneNodeGone } from '../phones/rpc.js';
 const OPEN_JOBS = ['queued', 'running'] as const;
@@ -109,6 +111,65 @@ async function jobEnded(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage, { 
     return finished;
   };
   return job?.agentId ? onAgent(ctx, job.agentId, finish) : finish();
+}
+
+const bouncedNotSent = new WeakMap<Ctx, Set<string>>();
+
+function notSentSet(ctx: Ctx): Set<string> {
+  let set = bouncedNotSent.get(ctx);
+  if (!set) {
+    set = new Set<string>();
+    bouncedNotSent.set(ctx, set);
+  }
+  return set;
+}
+
+/* A turn whose words never went in, as its program did not have Hornhoof's tools in time, goes back to the queue once as
+   it was asked, with the turns that went out along with it and any unread mail they carried, and leaves no failed turn or
+   phantom failure marker behind (#2426). A second time, or once stopped, it ends as any turn does. */
+async function backToQueue(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage, { type: 'job.done' }>): Promise<boolean> {
+  if (!msg.notSent || msg.ok || msg.error === 'cancelled' || notSentSet(ctx).has(msg.jobId)) return false;
+  const [found] = await ctx.db.select(only(jobs, 'agentId')).from(jobs).where(and(eq(jobs.id, msg.jobId), jobsOf(id, ctx)));
+  if (!found?.agentId) return false;
+  const back = await onAgent(ctx, found.agentId, () => returnTurnToQueue(ctx, id, msg));
+  if (!back) return false;
+  await publishWorking(ctx, back.companyId);
+  await pump(ctx, back.agentId);
+  return true;
+}
+
+async function returnTurnToQueue(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage, { type: 'job.done' }>) {
+  if (notSentSet(ctx).has(msg.jobId)) return null;
+  const back = await requeueUnsentTurn(ctx, id, msg);
+  if (!back) return null;
+  for (const jobId of [msg.jobId, ...back.along]) notSentSet(ctx).add(jobId);
+  if (back.restored) await inboxChanged(ctx, back.agentId);
+  ctx.log.info({ jobId: msg.jobId, agentId: back.agentId, along: back.along }, `Turn ${msg.jobId} goes back to the queue: its words did not go in, as its program did not have Hornhoof's tools in time.`);
+  return back;
+}
+
+function requeueUnsentTurn(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMessage, { type: 'job.done' }>) {
+  return ctx.db.transaction(async tx => {
+    const [job] = await tx.select({ agentId: jobs.agentId, companyId: jobs.companyId, startedAt: jobs.startedAt, inboxWake: jobs.inboxWake }).from(jobs)
+      .where(and(eq(jobs.id, msg.jobId), eq(jobs.status, 'running'), isNull(jobs.error), isNull(jobs.failure), jobsOf(id, ctx))).for('update');
+    if (!job?.agentId || !job.startedAt) return null;
+    const prompt = job.inboxWake ? INBOX_PROMPT : sql`coalesce(${jobs.requestedPrompt}, ${jobs.prompt})`;
+    await tx.update(jobs).set({ status: 'queued', prompt, startedAt: null, nodeId: null, builtinMachine: null, toolTokenHash: null, instructionsHash: null, tail: lastBytes(msg.tail) })
+      .where(eq(jobs.id, msg.jobId));
+    const along = await tx.update(jobs).set({ status: 'queued', result: null, startedAt: null, finishedAt: null })
+      .where(and(eq(jobs.agentId, job.agentId), eq(jobs.status, 'done'), eq(jobs.result, GONE_ALONG), gte(jobs.finishedAt, job.startedAt))).returning({ id: jobs.id });
+    let restored = await mailBack(tx, job.agentId, msg.jobId);
+    for (const item of along) restored += await mailBack(tx, job.agentId, item.id);
+    await tx.update(programDeliveries)
+      .set({ outcome: 'cancelled', finishedAt: new Date(), reference: sql`${programDeliveries.reference} || ':unsent:' || ${programDeliveries.id}` })
+      .where(and(eq(programDeliveries.jobId, msg.jobId), eq(programDeliveries.reference, `job:${msg.jobId}`)));
+    return { ...job, agentId: job.agentId, along: along.map(j => j.id), restored };
+  });
+}
+
+/* The companies whose turns ended hear what works now. */
+async function publishEnded(ctx: Ctx, finished: readonly { companyId: string }[]): Promise<void> {
+  for (const { companyId } of finished) await publishWorking(ctx, companyId);
 }
 
 /* What the turn used, as its program told its node: once, when the turn ends, and no data when it told none. */
@@ -227,13 +288,48 @@ async function fallBackIfHeld(ctx: Ctx, planId: string | null, before: string[] 
 const planState = async (ctx: Ctx, id: string) =>
   (await ctx.db.select({ status: subscriptions.status, companyId: subscriptions.companyId }).from(subscriptions).where(and(eq(subscriptions.id, id), isNull(subscriptions.removedAt))))[0];
 
+type SettledState = Awaited<ReturnType<typeof planState>>;
+
+const becameReady = (before: SettledState, after: SettledState): after is NonNullable<SettledState> =>
+  after?.status === 'ready' && before?.status !== 'ready';
+
+const becameUnready = (before: SettledState, after: SettledState): boolean =>
+  Boolean(after && after.status !== 'ready' && before?.status === 'ready');
+
+async function onPlanSettled(ctx: Ctx, plan: string, before: SettledState, after: SettledState, fallBackWhenUnready: boolean): Promise<void> {
+  if (becameReady(before, after)) {
+    clearPlanFallbackNotice(ctx);
+    await tryPlaceWaiting(ctx, after.companyId, [plan]);
+  } else if (fallBackWhenUnready && becameUnready(before, after)) {
+    await fallBackFrom(ctx, plan);
+  }
+}
+
 /* A plan's state from its nodes. One that begins to work takes whoever waits for a plan, as a new plan does. */
-async function settleAndPlace(ctx: Ctx, plan: string | null): Promise<void> {
+async function settleAndPlace(ctx: Ctx, plan: string | null, fallBackWhenUnready = false): Promise<void> {
   if (!plan) return;
   const before = await planState(ctx, plan);
   await settlePlans(ctx.db, [plan]);
   const after = await planState(ctx, plan);
-  if (after?.status === 'ready' && before?.status !== 'ready') await tryPlaceWaiting(ctx, after.companyId, [plan]);
+  await onPlanSettled(ctx, plan, before, after, fallBackWhenUnready);
+}
+
+async function settleHelloFallbacks(ctx: Ctx, loggedIn: boolean): Promise<void> {
+  if (loggedIn) await settleFallbacks(ctx);
+}
+
+async function afterTurnWaits(ctx: Ctx, id: NodeIdentity, finishedCount: number, msg: Extract<NodeMessage, { type: 'job.done' }>): Promise<string | null> {
+  const waits = waitOf(msg);
+  if (!finishedCount || !waits || id.kind !== 'node') return null;
+  const [node] = await ctx.db.update(nodes).set({ status: waits }).where(eq(nodes.id, id.nodeId)).returning({ plan: nodes.subscriptionId });
+  const plan = node?.plan ?? null;
+  await settlePlans(ctx.db, [plan]);
+  return plan && (await planState(ctx, plan))?.status !== 'ready' ? plan : null;
+}
+
+async function fallBackAfterTurn(ctx: Ctx, refused: string | null, unready: string | null): Promise<void> {
+  await fallBackIfHeld(ctx, refused);
+  if (unready && unready !== refused) await fallBackFrom(ctx, unready);
 }
 
 async function updatePlanStatus(ctx: Ctx, nodeId: string, msg: Extract<NodeMessage, { type: 'status' }>, now: Date): Promise<boolean> {
@@ -245,7 +341,7 @@ async function updatePlanStatus(ctx: Ctx, nodeId: string, msg: Extract<NodeMessa
     .returning({ plan: nodes.subscriptionId });
   if (!node?.plan) return false;
   await savePlanMetadata(ctx, node.plan, nodeIdentity(nodeId), msg, now);
-  await settleAndPlace(ctx, node.plan);
+  await settleAndPlace(ctx, node.plan, true);
   return status === 'ready';
 }
 
@@ -253,7 +349,10 @@ async function handleNodeStatus(ctx: Ctx, id: NodeIdentity, msg: Extract<NodeMes
   const unblocked = ctx.hub.noteStatus(id, msg.noRuns, msg.browserError);
   if (id.kind === 'node') await noteWorkFolder(ctx, id.nodeId, msg.workError);
   const ready = id.kind === 'node' ? await updatePlanStatus(ctx, id.nodeId, msg, now) : false;
-  if (ready) await pumpWaiting(ctx);
+  if (ready) {
+    await settleFallbacks(ctx);
+    await pumpWaiting(ctx);
+  }
   if (testStatusReady(unblocked, msg)) await pumpTests(ctx);
 }
 
@@ -399,6 +498,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       await settleListed(ctx, id, msg.running, now);
       /* The plan's sign-in sealed to this node, or a word to a node that holds it to seal it for this one. */
       if (id.kind === 'node') await pushCredentials(ctx, id.nodeId, msg.loggedIn);
+      await settleHelloFallbacks(ctx, msg.loggedIn);
       await pumpWaiting(ctx);
       await sendWaitingCalls(ctx);
       return;
@@ -424,7 +524,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
         id.kind === 'node'
           ? (await db.select(only(nodes, 'companyId')).from(nodes).where(and(eq(nodes.id, id.nodeId), liveNode)))[0]?.companyId
           : (await db.select(idOnly(companies)).from(companies).limit(1))[0]?.id;
-      ctx.hub.send(id, { type: 'tasks.open', tasks: companyId ? await openTaskNumbers(db, companyId) : null });
+      ctx.hub.send(id, { type: 'tasks.open', tasks: companyId ? await openTaskNumbers(db, companyId) : null, companyId: companyId ?? null });
       return;
     }
 
@@ -442,15 +542,15 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       await recordJobProgram(ctx, msg, now, jobsOf(id, ctx));
       return;
     case 'job.done': {
+      if (await backToQueue(ctx, id, msg)) {
+        ctx.hub.send(id, { type: 'job.ack', jobId: msg.jobId });
+        return;
+      }
       const finished = await jobEnded(ctx, id, msg, now);
-      for (const { companyId } of finished) await publishWorking(ctx, companyId);
+      await publishEnded(ctx, finished);
       /* The login ran out on this machine, or its program asks for its first setup: the machine waits for that before the
          next turn could go out and fail too. */
-      const waits = waitOf(msg);
-      if (finished.length && waits && id.kind === 'node') {
-        const [node] = await db.update(nodes).set({ status: waits }).where(eq(nodes.id, id.nodeId)).returning({ plan: nodes.subscriptionId });
-        await settlePlans(db, [node?.plan ?? null]);
-      }
+      const unready = await afterTurnWaits(ctx, id, finished.length, msg);
       /* A program that stopped at the plan's usage limit holds the plan's turns, as a plan that says so itself does, and the
          map says until when. */
       let refused: string | null = null;
@@ -468,7 +568,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
       if (finished.length && msg.unstarted && id.kind === 'node') await holdNotStarted(ctx, id.nodeId, msg.jobId, msg.tail, now);
       if (finished.length) await afterJob(ctx, msg.jobId);
       /* Everyone on the plan goes on to a fallback, not only the one whose turn it refused. */
-      await fallBackIfHeld(ctx, refused);
+      await fallBackAfterTurn(ctx, refused, unready);
       /* The node keeps the end until it hears this, and sends it again after a reconnect; a second one changes nothing. */
       ctx.hub.send(id, { type: 'job.ack', jobId: msg.jobId });
       return;

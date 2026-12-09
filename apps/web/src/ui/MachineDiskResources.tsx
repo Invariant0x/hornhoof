@@ -1,4 +1,4 @@
-import type { DiskReport } from '@hornhoof/protocol';
+import { DISK_BUDGET_MIN_BYTES, budgetCeiling, budgetToResume, type DiskReport } from '@hornhoof/protocol';
 import {
   Fragment,
   useCallback,
@@ -42,7 +42,21 @@ import { diskGigabytes } from './MachineDisk';
 import { clock } from './subscription';
 
 const DISK_GB = 1_000_000_000;
+/* The budgets offered at a click; any whole number of GB from the first to what the disk allows is chosen under "another size". */
 const BUDGET_OPTIONS = [10 * DISK_GB, 20 * DISK_GB] as const;
+const OTHER_SIZE = 'other';
+
+/* The most a budget may be, as the machine's node judges it from its own disk: the size of the computer's disk less the
+   reserve it keeps, never under the 20 GB a company has by default. */
+const budgetMax = (disk: MachineDiskView): number => budgetCeiling(disk.measures.host.totalBytes, disk.hostReserveBytes);
+const wholeGb = (bytes: number): number => Math.floor(bytes / DISK_GB);
+
+/* The size typed in whole GB in bytes, or null while it is none: whole, from 10 GB to what the disk allows. */
+function typedBudget(text: string, max: number): number | null {
+  if (!/^\d{1,6}$/.test(text.trim())) return null;
+  const bytes = Number(text.trim()) * DISK_GB;
+  return bytes >= DISK_BUDGET_MIN_BYTES && bytes <= max ? bytes : null;
+}
 
 type DiskWords = Messages['machines']['diskResources'];
 type DiskReportWithMachine = DiskReport & {
@@ -303,7 +317,7 @@ function DiskStatusNotice({
   inReport?: boolean;
 }) {
   const tone = noticeTone(reasons, disk.admission);
-  const canRaise = canBudget && disk.budget.limitBytes < 20 * DISK_GB;
+  const canRaise = canBudget && disk.budget.limitBytes < budgetMax(disk);
   const lines = reasons.length ? reasons.map(r => reasonLine(w, language, r)) : tone === 'normal' ? [w.normalHint] : [];
   const remedies = remedyLines(w, reasons, canRaise, isReader);
   const cls = inReport ? `cb-disk-notice ${tone}` : `cb-disk-notice ${tone} wide`;
@@ -502,47 +516,80 @@ function QuotaSelectField({
   t,
   language,
   selectId,
-  chosen,
+  choice,
+  current,
+  typed,
+  maxBytes,
   busy,
   failure,
+  invalid,
   saveRef,
-  onSelect,
+  onChoose,
+  onType,
   onSave,
 }: {
   w: DiskWords;
   t: Messages;
   language: Language;
   selectId: string;
-  chosen: number;
+  choice: string;
+  current: number;
+  typed: string;
+  maxBytes: number;
   busy: boolean;
   failure: unknown;
+  invalid: boolean;
   saveRef: RefObject<HTMLButtonElement | null>;
-  onSelect: (next: number) => void;
+  onChoose: (next: string) => void;
+  onType: (next: string) => void;
   onSave: () => void;
 }) {
   const errorId = useId();
+  const rangeId = useId();
+  const typedId = useId();
   const hasError = failure !== null;
+  const sizes = [...new Set<number>([...BUDGET_OPTIONS, current])].toSorted((a, b) => a - b);
+  const other = choice === OTHER_SIZE;
   return (
     <div className="field disk-budget-field">
       <div className="disk-budget-form">
         <span className="cb-select">
           <select
             id={selectId}
-            value={String(chosen)}
+            value={choice}
             disabled={busy}
-            aria-invalid={hasError ? 'true' : undefined}
+            aria-invalid={hasError && !other ? 'true' : undefined}
             aria-describedby={hasError ? errorId : undefined}
-            onChange={e => onSelect(Number(e.target.value))}
+            onChange={e => onChoose(e.target.value)}
           >
-            {BUDGET_OPTIONS.map(opt => (
+            {sizes.map(opt => (
               <option key={opt} value={String(opt)}>{gbText(language, w.unit, opt)}</option>
             ))}
+            <option value={OTHER_SIZE}>{w.otherSize}</option>
           </select>
         </span>
-        <button ref={saveRef} className="btn" type="button" disabled={busy} onClick={onSave}>
+        {other && (
+          <span className="disk-budget-size">
+            <label className="sr" htmlFor={typedId}>{w.sizeLabel(w.unit)}</label>
+            <input
+              id={typedId}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={typed}
+              disabled={busy}
+              aria-invalid={invalid || (hasError && other) ? 'true' : undefined}
+              aria-describedby={`${rangeId}${hasError ? ` ${errorId}` : ''}`}
+              onChange={e => onType(e.target.value)}
+            />
+            <span aria-hidden="true">{w.unit}</span>
+          </span>
+        )}
+        <button ref={saveRef} className="btn" type="button" disabled={busy || invalid} onClick={onSave}>
           {busy ? w.saving : w.save}
         </button>
       </div>
+      {other && <p id={rangeId} className={invalid ? 'bad' : 'cb-note'}>{w.sizeRange(gbText(language, w.unit, DISK_BUDGET_MIN_BYTES), gbText(language, w.unit, wholeGb(maxBytes) * DISK_GB))}</p>}
       {hasError && <p id={errorId} className="bad" role="alert">{errorText(t, failure)}</p>}
     </div>
   );
@@ -572,12 +619,40 @@ function QuotaFootnotes({
   );
 }
 
+/* What a company that takes more than its budget reads: how much it takes and of how much, and the size at which work starts
+   again at once, or that the disk cannot hold one. */
+function overBudgetNote(w: DiskWords, language: Language, budget: MachineDiskView['budget'], maxBytes: number): string | null {
+  const total = budget.usedBytes + budget.reservedBytes;
+  if (budget.limitBytes <= 0 || total <= budget.limitBytes) return null;
+  const used = gbDown(language, w.unit, total);
+  const limit = gbDown(language, w.unit, budget.limitBytes);
+  const start = budgetToResume(budget.usedBytes, budget.reservedBytes);
+  return start <= maxBytes ? w.overBudget(used, limit, gbText(language, w.unit, start)) : w.overDisk(used, limit, gbText(language, w.unit, wholeGb(maxBytes) * DISK_GB));
+}
+
+/* The size the field starts at where it is typed: for a company over its budget what lets work in again, never above what the
+   disk allows; else the budget it has. */
+function startSize(budget: MachineDiskView['budget'], maxBytes: number): string {
+  const over = budget.limitBytes > 0 && budget.usedBytes + budget.reservedBytes > budget.limitBytes;
+  if (!over) return String(Math.ceil(budget.limitBytes / DISK_GB));
+  return String(Math.min(Math.ceil(budgetToResume(budget.usedBytes, budget.reservedBytes) / DISK_GB), wholeGb(maxBytes)));
+}
+
+/* What the field shows and would send: the size chosen in the list or "another size" with what is typed of it, and the
+   bytes of it, none while what is typed is no budget. */
+function budgetChoice(draft: string | null, typedText: string | null, budget: MachineDiskView['budget'], maxBytes: number): { choice: string; typed: string; chosen: number | null } {
+  const choice = draft ?? String(budget.limitBytes);
+  const typed = typedText ?? startSize(budget, maxBytes);
+  return { choice, typed, chosen: choice === OTHER_SIZE ? typedBudget(typed, maxBytes) : Number(choice) };
+}
+
 function QuotaBlock({
   w,
   t,
   language,
   machineId,
   budget,
+  maxBytes,
   reasons,
   canBudget,
   cleanupDone,
@@ -589,6 +664,7 @@ function QuotaBlock({
   language: Language;
   machineId: string;
   budget: MachineDiskView['budget'];
+  maxBytes: number;
   reasons: DiskReasonView[];
   canBudget: boolean;
   cleanupDone: boolean;
@@ -596,7 +672,9 @@ function QuotaBlock({
   onAnnounce: (msg: string) => void;
 }) {
   const selectId = useId();
-  const [draft, setDraft] = useState<number | null>(null);
+  /* The size chosen in the list, or "another size" with what is typed; none while the card shows the budget it has. */
+  const [draft, setDraft] = useState<string | null>(null);
+  const [typedText, setTypedText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
@@ -605,6 +683,7 @@ function QuotaBlock({
   const [sent, setSent] = useState<number | null>(null);
   const onConfirmed = useCallback(() => {
     setDraft(null);
+    setTypedText(null);
     setSaved(true);
     onAnnounce(w.saved);
   }, [onAnnounce, w]);
@@ -616,26 +695,33 @@ function QuotaBlock({
     onConfirmed();
   }, [sent, budget.limitBytes, onConfirmed]);
 
-  const chosen = draft ?? budget.limitBytes;
+  const { choice, typed, chosen } = budgetChoice(draft, typedText, budget, maxBytes);
   const total = budget.usedBytes + budget.reservedBytes;
   const ratio = budget.limitBytes > 0 ? total / budget.limitBytes : 0;
 
-  const onSelect = (next: number) => {
+  const onChoose = (next: string) => {
     setDraft(next);
     setFailure(null);
     setSaved(false);
     setSent(null);
   };
 
+  const onType = (next: string) => {
+    setTypedText(next);
+    setFailure(null);
+    setSaved(false);
+    setSent(null);
+  };
+
   const onSave = async () => {
-    if (busy) return;
+    if (busy || chosen === null) return;
     setBusy(true);
     setFailure(null);
     setSaved(false);
     markFocus();
     try {
       await api.patch(`/api/machines/${machineId}/disk-budget`, { limitBytes: chosen });
-      setDraft(chosen);
+      setDraft(choice === OTHER_SIZE ? choice : String(chosen));
       setSent(chosen);
       await refresh();
     } catch (err) {
@@ -662,19 +748,26 @@ function QuotaBlock({
         t={t}
         language={language}
         selectId={selectId}
-        chosen={chosen}
+        choice={choice}
+        current={budget.limitBytes}
+        typed={typed}
+        maxBytes={maxBytes}
         busy={busy}
         failure={failure}
+        invalid={chosen === null}
         saveRef={saveRef}
-        onSelect={onSelect}
+        onChoose={onChoose}
+        onType={onType}
         onSave={() => void onSave()}
       />,
     ],
   ];
+  const overNote = overBudgetNote(w, language, budget, maxBytes);
 
   return (
     <Block wide title={w.quota}>
       <p className="cb-note">{w.quotaHint}</p>
+      {overNote && <p className="cb-note" role="status">{overNote}</p>}
       <Rows rows={rows} />
       <p className="cb-note">{w.physical}</p>
       <QuotaFootnotes w={w} language={language} usedBytes={budget.usedBytes} cleanupDone={cleanupDone} saved={saved} pending={sent !== null} />
@@ -1440,6 +1533,7 @@ function OnlineDiskSection({
         language={language}
         machineId={row.id}
         budget={disk.budget}
+        maxBytes={budgetMax(disk)}
         reasons={reasons}
         canBudget={rights.canBudget}
         cleanupDone={cleanupDone}

@@ -258,7 +258,8 @@ describe('the card of a machine short of disk space', () => {
     await db.update(tasks).set({ status: 'cancelled', closedAt: new Date('2026-11-24T10:06:00.000Z') }).where(eq(tasks.id, tCancelled.id));
 
     node.send({ type: 'tasks.read' } as unknown as Parameters<FakeNode['send']>[0]);
-    const reply = await nextOf(node, 'tasks.open' as Parameters<typeof nextOf>[1]) as unknown as { type: 'tasks.open'; tasks: { open: number[]; upTo: number } | null };
+    const reply = await nextOf(node, 'tasks.open' as Parameters<typeof nextOf>[1]) as unknown as { type: 'tasks.open'; tasks: { open: number[]; upTo: number } | null; companyId: string | null };
+    expect(reply.companyId, "the company the node serves, whose share of the machine's disk it keeps apart (#2488)").toBe(acme!.id);
     expect(reply.tasks?.open).toEqual(expect.arrayContaining([tOpen.number, tPaused.number, tBlocked.number]));
     expect(reply.tasks?.open).not.toContain(tDone.number);
     expect(reply.tasks?.open).not.toContain(tCancelled.number);
@@ -347,18 +348,25 @@ describe("a machine whose computer's own disk holds new turns back (#2374)", () 
 });
 
 describe("the owner's word on a machine's disk (#2374)", () => {
-  it("sets the budget and the reserve through a node of the machine, from the computer's owner alone: every company on it shares them", async () => {
-    const { app, ceo, bob, carol, node, machine } = await bobsMachine();
+  it("sets the budget of the owner's company and the reserve of the machine through a node of it, from the computer's owner alone", async () => {
+    const { app, db, ceo, bob, carol, node, machine } = await bobsMachine();
+    const [acme] = await db.select().from(companies);
     const set = (token: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(token) });
     const told = nextOf(node, 'disk.budget');
     expect((await set(bob, { limitBytes: 20 * GB, hostReserveBytes: 30 * GB })).statusCode).toBe(202);
-    expect(await told).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
+    expect(await told, 'with the company whose budget it is').toEqual({ type: 'disk.budget', companyId: acme!.id, limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
     const refused = await set(ceo, { hostReserveBytes: 900 * GB });
     expect(refused.statusCode, "the CEO of a computer that is not the CEO's").toBe(403);
     expect(refused.json().error).toMatchObject({ reason: 'not_owner', message: expect.stringContaining('Only the one who joined this computer') });
     expect((await set(carol, { limitBytes: 10 * GB })).statusCode).toBe(403);
-    expect((await set(bob, { limitBytes: 15 * GB })).statusCode).toBe(400);
     expect((await set(bob, { limitBytes: 10 * GB, hostReserveBytes: 5 * GB })).statusCode).toBe(400);
+    /* Any whole bytes from 10 GB are for the node to judge against its disk: the server refuses below, fractions and what no number holds. */
+    const toldMore = nextOf(node, 'disk.budget');
+    expect((await set(bob, { limitBytes: 55 * GB })).statusCode).toBe(202);
+    expect(await toldMore).toEqual({ type: 'disk.budget', companyId: acme!.id, limitBytes: 55 * GB });
+    for (const limitBytes of [9 * GB, 10 * GB - 1, 15.5 * GB + 0.5, Number.MAX_SAFE_INTEGER + 1, '55']) {
+      expect((await set(bob, { limitBytes })).statusCode, `${limitBytes}`).toBe(400);
+    }
   });
 
   it("measures at the word of the machine's owner or the CEO, and takes the budget of its owner alone: not of another who sees the whole company, nor of a head for the owner", async () => {
@@ -391,15 +399,17 @@ describe("the owner's word on a machine's disk (#2374)", () => {
   });
 
   it('changes only what the owner names: a missing field stays as it is, null puts it back to the default', async () => {
-    const { app, bob, node, machine } = await bobsMachine();
+    const { app, db, bob, node, machine } = await bobsMachine();
+    const [acme] = await db.select().from(companies);
+    const companyId = acme!.id;
     const set = async (payload: object) => {
       const told = nextOf(node, 'disk.budget');
       expect((await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload, ...as(bob) })).statusCode).toBe(202);
       return told;
     };
-    expect(await set({ limitBytes: 10 * GB }), "the machine card sends the budget alone, which keeps the reserve set before").toEqual({ type: 'disk.budget', limitBytes: 10 * GB });
-    expect(await set({ hostReserveBytes: 30 * GB })).toEqual({ type: 'disk.budget', hostReserveBytes: 30 * GB });
-    expect(await set({ limitBytes: null, hostReserveBytes: null })).toEqual({ type: 'disk.budget', limitBytes: null, hostReserveBytes: null });
+    expect(await set({ limitBytes: 10 * GB }), "the machine card sends the budget alone, which keeps the reserve set before").toEqual({ type: 'disk.budget', companyId, limitBytes: 10 * GB });
+    expect(await set({ hostReserveBytes: 30 * GB })).toEqual({ type: 'disk.budget', companyId, hostReserveBytes: 30 * GB });
+    expect(await set({ limitBytes: null, hostReserveBytes: null })).toEqual({ type: 'disk.budget', companyId, limitBytes: null, hostReserveBytes: null });
     const unchanged = await app.inject({ method: 'PATCH', url: `/api/machines/${machine}/disk-budget`, payload: {}, ...as(bob) });
     expect(unchanged.statusCode, 'a word that changes nothing').toBe(400);
   });

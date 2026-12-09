@@ -3,7 +3,7 @@ import { and, desc, eq, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { agents, requests, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
-import { approvalRuleFor, departmentPolicyRow } from '../departments/approval-policy.js';
+import { approvalRuleFor, departmentPolicyRow } from '../departments/approval-rule.js';
 import { namesExactly } from './unchecked.js';
 
 /* The answer route checks who may decide. Main and release take the person's answer or the orchestrator's answer for them. */

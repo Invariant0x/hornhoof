@@ -50,6 +50,9 @@ describe("a node's disk report", () => {
       type: 'tasks.open',
       tasks: { open: [4, 9], upTo: 12 },
     });
+    /* With the company they are of, whose share of the machine's disk the node keeps apart (#2488); null where it has none. */
+    expect(parseServerMessage(JSON.stringify({ type: 'tasks.open', tasks: null, companyId: '4a1f0c2e-6d37-4c41-9a53-0b8b7a5f3d11' }))).toEqual({ type: 'tasks.open', tasks: null, companyId: '4a1f0c2e-6d37-4c41-9a53-0b8b7a5f3d11' });
+    expect(parseServerMessage(JSON.stringify({ type: 'tasks.open', tasks: null, companyId: null }))).toEqual({ type: 'tasks.open', tasks: null, companyId: null });
   });
 
   it('is left out by an older node, and the load stands without it', () => {
@@ -116,18 +119,22 @@ describe("the machine's disk admission in a node's report (#2374)", () => {
     expect(DiskReport.parse(DISK).machine).toBeUndefined();
   });
 
-  it('takes no budget but 10 or 20 GB, no unknown reason and no measure of an unknown area', () => {
-    expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, budget: { ...machine.budget, limitBytes: 15 * GB } } }).success).toBe(false);
+  it('takes a budget of any whole bytes from 10 GB, no unknown reason and no measure of an unknown area', () => {
+    expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, budget: { ...machine.budget, limitBytes: 55 * GB } } }).success).toBe(true);
+    expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, budget: { ...machine.budget, limitBytes: 9 * GB } } }).success).toBe(false);
     expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, admission: { ...machine.admission, turn: { status: 'stopped', reasons: [{ ...stop, code: 'disk_full' }] } } } }).success).toBe(false);
     expect(DiskReport.safeParse({ ...DISK, machine: { ...machine, measures: { host: { ...host, scope: 'nas' }, dockerVm } } }).success).toBe(false);
   });
 });
 
 describe("the server's word to a node of its machine's disk (#2374)", () => {
-  it('sets the budget to 10 or 20 GB with a reserve of at least 15 GB, or the reserve worked out from the disk', () => {
+  it('sets the budget of a company to any whole bytes from 10 GB with a reserve of at least 15 GB, or the reserve worked out from the disk', () => {
     expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 10 * GB, hostReserveBytes: null }))).toEqual({ type: 'disk.budget', limitBytes: 10 * GB, hostReserveBytes: null });
     expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB }))).toEqual({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 30 * GB });
-    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 15 * GB, hostReserveBytes: null }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 55 * GB, hostReserveBytes: null }))).toEqual({ type: 'disk.budget', limitBytes: 55 * GB, hostReserveBytes: null });
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 9 * GB, hostReserveBytes: null }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 15.5 * GB + 0.5, hostReserveBytes: null }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', companyId: '4a1f0c2e-6d37-4c41-9a53-0b8b7a5f3d11', limitBytes: 55 * GB }))).toEqual({ type: 'disk.budget', companyId: '4a1f0c2e-6d37-4c41-9a53-0b8b7a5f3d11', limitBytes: 55 * GB });
     expect(parseServerMessage(JSON.stringify({ type: 'disk.budget', limitBytes: 20 * GB, hostReserveBytes: 5 * GB }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ type: 'disk.measure' }))).toEqual({ type: 'disk.measure' });
   });

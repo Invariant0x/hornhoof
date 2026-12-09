@@ -42,10 +42,13 @@ function teamRoster(ctx: Pick<Ctx, 'templates'>, team: TeamTemplate, teamId: str
   });
 }
 
-/* The teams of a department's template, made as its sub-units, and the members each starts with. */
-export async function templateTeams(ctx: Pick<Ctx, 'templates'>, tx: Tx, dept: Dept, serving: readonly Plan[]): Promise<HireLine[]> {
+/* The teams of a department's template, made as its sub-units, and the members each starts with. roles: the roles the
+   department takes of its template, as a division's template may name some (#2470); a team with a member of another role
+   is left out. */
+export async function templateTeams(ctx: Pick<Ctx, 'templates'>, tx: Tx, dept: Dept, serving: readonly Plan[], roles: readonly string[] | null = null): Promise<HireLine[]> {
   const lines: HireLine[] = [];
-  for (const team of dept.templateKey ? ctx.templates.teamsOf(dept.templateKey) : []) {
+  const kept = (team: TeamTemplate) => !roles || team.members.every(member => roles.includes(member.role));
+  for (const team of dept.templateKey ? ctx.templates.teamsOf(dept.templateKey).filter(kept) : []) {
     const [made] = await tx.insert(teams).values({ companyId: dept.companyId, departmentId: dept.id, name: team.title.en, about: team.description.en, turnkey: team.turnkey, urgentOnly: team.urgentOnly }).returning({ id: teams.id });
     lines.push(...teamRoster(ctx, team, made!.id, serving));
   }

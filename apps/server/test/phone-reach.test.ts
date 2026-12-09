@@ -37,6 +37,47 @@ it('shows a phone offline once its node\'s adb stops listing it, also unauthoriz
   expect((await c.app.inject({ url: `/api/phones/${c.phone.id}`, ...as(c.claraSession) })).json()).toMatchObject(available);
 });
 
+it('says why a phone is not there: the computer\'s adb server did not answer, it waits for its owner, it is offline, or adb does not list it', async () => {
+  const c = await company();
+  c.adbLists([ready]);
+  expect(await c.listed()).toMatchObject({ ...available, problem: null });
+  c.adbLists([{ ...ready, status: 'unauthorized', model: null }]);
+  expect(await c.listed()).toMatchObject({ ...missing, problem: 'unauthorized' });
+  c.adbLists([{ ...ready, status: 'offline', model: null }]);
+  expect(await c.listed()).toMatchObject({ ...missing, problem: 'offline' });
+  c.adbLists([]);
+  expect(await c.listed()).toMatchObject({ ...missing, problem: 'not_listed' });
+  /* A server that did not answer names no phone, and it is not the phone that is away. */
+  c.adbLists([ready]);
+  c.adbServerDown(true);
+  expect(await c.listed()).toMatchObject({ ...missing, problem: 'adb_down' });
+  c.adbServerDown(false);
+  c.adbLists(null);
+  expect(await c.listed()).toMatchObject({ ...computerOffline, problem: null });
+  c.adbLists([ready]);
+  expect(await c.listed()).toMatchObject({ ...available, problem: null });
+});
+
+it('refuses to lend a phone with the reason in words an agent can pass on, for each of the four', async () => {
+  const c = await company();
+  const turn = await c.startTurn(c.nora.id, c.task.id);
+  const tools = await mcp(c.app, turn.token);
+  const refusal = async () => {
+    const refused = await tools.callTool({ name: 'phone_acquire', arguments: { phone: c.phone.id } }) as Reply;
+    expect(refused.isError).toBe(true);
+    return (JSON.parse(refused.content[0]!.text!) as { error: { reason: string; message: string } }).error;
+  };
+  c.adbLists([{ ...ready, status: 'unauthorized', model: null }]);
+  expect(await refusal()).toMatchObject({ reason: 'phone_unauthorized', message: expect.stringMatching(/allow USB debugging.*unlock/is) });
+  c.adbLists([{ ...ready, status: 'offline', model: null }]);
+  expect(await refusal()).toMatchObject({ reason: 'phone_adb_offline', message: expect.stringMatching(/plug it in again/i) });
+  c.adbLists([ready]);
+  c.adbServerDown(true);
+  expect(await refusal()).toMatchObject({ reason: 'phone_adb_down', message: expect.stringMatching(/does not answer.*again by itself/is) });
+  c.adbServerDown(false);
+  expect(await c.db.select().from(phoneSessions).where(eq(phoneSessions.phoneId, c.phone.id))).toEqual([]);
+});
+
 it('asks the node only about the company\'s own phones on it', async () => {
   const c = await company();
   await c.listed();
@@ -82,7 +123,7 @@ it('lends no phone its node\'s adb does not list, and lends it again once adb li
   const c = await company();
   const turn = await c.startTurn(c.nora.id, c.task.id);
   const tools = await mcp(c.app, turn.token);
-  c.adbLists([{ ...ready, status: 'unauthorized', model: null }]);
+  c.adbLists([]);
   const refused = await tools.callTool({ name: 'phone_acquire', arguments: { phone: c.phone.id } }) as Reply;
   expect(refused.isError).toBe(true);
   expect(JSON.parse(refused.content[0]!.text!)).toMatchObject({ error: { reason: 'phone_not_connected', message: expect.stringMatching(/USB.*Wireless debugging/) } });

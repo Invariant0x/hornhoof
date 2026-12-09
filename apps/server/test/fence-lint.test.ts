@@ -6,17 +6,22 @@ import { describe, expect, it } from 'vitest';
 const SERVER = fileURLToPath(new URL('..', import.meta.url));
 const SRC = join(SERVER, 'src');
 
-/* The merge's source reads a database that came back, on a connection of its own that only reads. */
-const POOL_OWNERS = ['src/db/client.ts', 'src/db/agent-sql.ts', 'src/modules/keeper/lease-store.ts', 'src/modules/merge/source.ts'];
+/* The merge's source reads a database that came back, on a connection of its own that only reads; a working copy of a
+   merge is filled on one of its own (#2487). */
+const POOL_OWNERS = ['src/db/client.ts', 'src/db/agent-sql.ts', 'src/modules/keeper/lease-store.ts', 'src/modules/merge/source.ts', 'src/modules/merge/workbench-load.ts'];
 /* The keeper's own session writes what is this machine's alone. A copy's subscription applies what the leader has
    confirmed already, on a machine that has no copy of its own to wait for; so does the one an old leader joins the new
    one with. */
-const LOOSE_COMMIT_ALLOWED = ['src/modules/keeper/lease-store.ts', 'src/modules/keeper/copy.ts', 'src/modules/keeper/promote.ts'];
+const LOOSE_COMMIT_ALLOWED = ['src/modules/keeper/lease-store.ts', 'src/modules/keeper/copy.ts', 'src/modules/keeper/promote.ts', 'src/modules/merge/workbench-load.ts'];
+/* A working copy of a merge is a database of its own, which no copy follows and only the merge reads: its rows go in as
+   the old database held them, with no trigger acting on them, on the one session of the file that refuses any other
+   database (#2294, #2487). */
+const SKIP_TRIGGERS_ALLOWED = ['src/modules/merge/workbench-load.ts'];
 /* net.assert_lease lets a commit through only under synchronous_commit on, and what a session gets of the server is
    whatever its postgresql.auto.conf says: one with local in it refused every write of the app. So each owner of a pool
    that writes under the fence turns it on itself, the keeper's own session alone loosens it, and the merge's source only reads. */
 const COMMIT_ON_ITSELF = ['src/db/client.ts', 'src/db/agent-sql.ts'];
-const COMMIT_NOT_ON = ['src/modules/keeper/lease-store.ts', 'src/modules/merge/source.ts'];
+const COMMIT_NOT_ON = ['src/modules/keeper/lease-store.ts', 'src/modules/merge/source.ts', 'src/modules/merge/workbench-load.ts'];
 
 type Rule = { name: string; matches: (line: string) => boolean; allowedIn?: string[]; sample: string };
 
@@ -24,7 +29,7 @@ const has = (pattern: RegExp) => (line: string) => pattern.test(line);
 
 /* A line may turn the setting on and set something else after a semicolon, as the agent role does right before its COMMIT. */
 const RULES: Rule[] = [
-  { name: 'session_replication_role skips triggers', matches: has(/session_replication_role/i), sample: 'SET session_replication_role = replica' },
+  { name: 'session_replication_role skips triggers', matches: has(/session_replication_role/i), allowedIn: SKIP_TRIGGERS_ALLOWED, sample: 'SET session_replication_role = replica' },
   { name: 'SET CONSTRAINTS IMMEDIATE runs the fence early', matches: has(/SET CONSTRAINTS.*IMMEDIATE/i), sample: 'SET CONSTRAINTS ALL IMMEDIATE' },
   {
     name: 'a loose synchronous_commit lets a commit go without its copy',
@@ -86,10 +91,20 @@ describe('the lint of the fences', () => {
     expect(brokenBy('src/modules/keeper/sync.ts', "SET synchronous_commit = 'local'")?.name).toBe('a loose synchronous_commit lets a commit go without its copy');
   });
 
-  it('lets the merge source alone open a client', () => {
-    expect(POOL_OWNERS).toEqual(['src/db/client.ts', 'src/db/agent-sql.ts', 'src/modules/keeper/lease-store.ts', 'src/modules/merge/source.ts']);
+  it('lets the merge source and the load of a working copy alone open a client', () => {
+    expect(POOL_OWNERS).toEqual(['src/db/client.ts', 'src/db/agent-sql.ts', 'src/modules/keeper/lease-store.ts', 'src/modules/merge/source.ts', 'src/modules/merge/workbench-load.ts']);
     expect(brokenBy('src/modules/merge/source.ts', 'const client = new Client({ connectionString: url });')).toBeUndefined();
+    expect(brokenBy('src/modules/merge/workbench-load.ts', 'const client = new pg.Client({ connectionString: url });')).toBeUndefined();
+    expect(brokenBy('src/modules/merge/upgrade.ts', 'const client = new pg.Client({ connectionString: url });')?.name).toBe('a pool or client opened outside the files that own them');
     expect(brokenBy('src/modules/merge/apply.ts', 'const client = new Client({ connectionString: url });')?.name).toBe('a pool or client opened outside the files that own them');
+  });
+
+  it('lets the load of a working copy of a merge alone skip triggers and loosen its commit (#2487)', () => {
+    const load = "const LOAD_SETTINGS = '-c session_replication_role=replica -c statement_timeout=0 -c synchronous_commit=local';";
+    expect(brokenBy('src/modules/merge/workbench-load.ts', load)).toBeUndefined();
+    expect(brokenBy('src/modules/merge/upgrade.ts', load)?.name).toBe('session_replication_role skips triggers');
+    expect(brokenBy('src/modules/merge/source.ts', 'SET session_replication_role = replica')?.name).toBe('session_replication_role skips triggers');
+    expect(brokenBy('src/modules/merge/source.ts', 'SET synchronous_commit = local')?.name).toBe('a loose synchronous_commit lets a commit go without its copy');
   });
 
   it('takes turning synchronous_commit on, and what follows it, for no loose commit', () => {
