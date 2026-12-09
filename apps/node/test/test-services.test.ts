@@ -163,7 +163,7 @@ const HOUR_LONG_STOP = "let asked=false;const stopping=done=>{if(asked)return;as
    -W, returns at once. Otherwise it waits -t seconds (60 by default), and for a stop longer than that (STOP_MS) gives up at
    once, as the real one does once they have passed. It records its arguments in PG_CTL_CALLS. */
 function hourLongPostgres(): void {
-  executable('postgres', `${common}${HOUR_LONG_STOP}if(a.includes('--single')){process.stdin.resume();process.stdin.on('end',()=>process.exit(0))}else{const pid=p.join(a[a.indexOf('-D')+1],'postmaster.pid');fs.writeFileSync(pid,String(process.pid));const stop=()=>stopping(()=>{fs.unlinkSync(pid);process.exit(0)});process.on('SIGINT',stop);process.on('SIGTERM',stop);setInterval(()=>{},100)}`);
+  executable('postgres', `${common}${HOUR_LONG_STOP}if(a.includes('--single')){process.stdin.resume();process.stdin.on('end',()=>process.exit(0))}else{const pid=p.join(a[a.indexOf('-D')+1],'postmaster.pid');fs.writeFileSync(pid,String(process.pid));const stop=()=>stopping(()=>{fs.unlinkSync(pid);process.exit(0)});const take=()=>{process.on('SIGINT',stop);process.on('SIGTERM',stop)};const gate=process.env.START_GATE;if(!gate)take();else{const t=setInterval(()=>{if(fs.existsSync(gate)){clearInterval(t);take()}},5)}setInterval(()=>{},100)}`);
   executable('pg_ctl', `${common}fs.appendFileSync(process.env.PG_CTL_CALLS,JSON.stringify(a)+'\\n');const pid=p.join(a[a.indexOf('-D')+1],'postmaster.pid');if(!fs.existsSync(pid)){console.error('pg_ctl: PID file does not exist');process.exit(1)}process.kill(Number(fs.readFileSync(pid,'utf8')),'SIGINT');if(a.includes('-W')){console.log('server shutting down');process.exit(0)}const seconds=a.includes('-t')?Number(a[a.indexOf('-t')+1]):60;if(Number(process.env.STOP_MS)>seconds*1000){console.error('pg_ctl: server does not shut down');process.exit(1)}setInterval(()=>{if(!fs.existsSync(pid))process.exit(0)},5);`);
 }
 /* Starts what ends in a stop of an hour and returns once that stop has reached the server, with the server's pid. */
@@ -497,6 +497,34 @@ describe('prepared native services', () => {
         env: { STOP_MS: String(HOUR), STOP_MARKER: marker, STOP_RELEASE: join(root, 'release'), PG_CTL_CALLS: join(root, 'pg_ctl') }, cacheRoot: join(root, 'cache'), envKey: 'a'.repeat(64), inputDigest: 'b'.repeat(64) }), marker);
       pid = prepared.pid;
       if (mode === 'cancellation') controller.abort(); else vi.advanceTimersByTime(2 * HOUR);
+      /* The supervisor's own stop grace, whatever it is, runs out on the fake clock. */
+      vi.advanceTimersToNextTimer();
+      await expect(prepared.running).rejects.toThrow();
+    } finally { vi.useRealTimers(); }
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(existsSync(join(root, 'cache', 'a'.repeat(64), 'READY.json'))).toBe(false);
+  });
+  /* A loaded machine may get the server going long after psql and pg_ctl start (#2490). As with a real server, whose psql
+     connects only once it listens, nothing may ask it to stop before it is up and can take the stop. The server here is up
+     once the test writes START_GATE, which it does once psql asks for the server, or once the preparation has ended. */
+  it('stops a PostgreSQL that is slow to start only once it is up, and at the deadline publishes no template', async () => {
+    hourLongPostgres();
+    const marker = join(root, 'stopping'), gate = join(root, 'up'), asked = join(root, 'asked'), calls = join(root, 'pg_ctl');
+    let pid = 0;
+    onFakeClock();
+    try {
+      const running = prepareServiceArtifacts(definitions, root, { ...context, graces: undefined, deadline: Date.now() + 2 * HOUR,
+        env: { STOP_MS: String(HOUR), STOP_MARKER: marker, STOP_RELEASE: join(root, 'release'), PG_CTL_CALLS: calls, START_GATE: gate, PSQL_ASKED: asked },
+        cacheRoot: join(root, 'cache'), envKey: 'a'.repeat(64), inputDigest: 'b'.repeat(64) });
+      let ended = false;
+      void running.then(() => { ended = true; }, () => { ended = true; });
+      await eventually(() => ended || existsSync(asked));
+      if (ended) await running;
+      expect(existsSync(calls), 'no stop is asked for before the server is up').toBe(false);
+      writeFileSync(gate, '');
+      const prepared = await stopping(() => running, marker);
+      pid = prepared.pid;
+      vi.advanceTimersByTime(2 * HOUR);
       /* The supervisor's own stop grace, whatever it is, runs out on the fake clock. */
       vi.advanceTimersToNextTimer();
       await expect(prepared.running).rejects.toThrow();
