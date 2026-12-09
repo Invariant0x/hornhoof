@@ -132,6 +132,16 @@ describe('the goals of a long turn, a page at a time (#2437)', () => {
     expect(within(next).getByRole('button', { name: 'Show older goals (100 of 101 shown)' })).toBeInTheDocument();
   });
 
+  it('says so when an older page cannot be read, and keeps the goals it shows', async () => {
+    const user = userEvent.setup();
+    openTurns(turnWith(due()), { '': { tasks: goals(1000, 50), next: 951, total: 1000 } });
+    const next = await screen.findByRole('region', { name: heading });
+    await user.click(await within(next).findByRole('button', { name: 'Show older goals (50 of 1000 shown)' }));
+    expect(await within(next).findByRole('alert')).toBeInTheDocument();
+    expect(within(next).getAllByRole('listitem')).toHaveLength(50);
+    expect(within(next).getByRole('button', { name: 'Show older goals (50 of 1000 shown)' })).toBeEnabled();
+  });
+
   it('pages the tasks the screen has where the server pages none, and says no failure of it', async () => {
     const user = userEvent.setup();
     openTurns(turnWith(due()), {}, goals(60, 60));
