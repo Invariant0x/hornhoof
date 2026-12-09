@@ -244,14 +244,20 @@ function HeldPerson() {
   return <><span className="tr-mark tr-avatar ph-mark" aria-hidden="true" /><Idle w="12ch" /></>;
 }
 
-/* held: only the row the card opened from is read, and it names no creator, so an initiator it leaves out is still to come. */
+/* Who asked for it. held: the card draws only the row it opened from, which names no creator, so an initiator
+   the row leaves out may still come with the details, and its room is held instead of saying none was recorded. */
+function InitiatorFact({ task, held }: { task: TaskWithCreator; held?: boolean }) {
+  const words = useT().tracker.card;
+  const initiator = task.askedBy ?? task.createdBy;
+  return <Fact name={words.askedBy}>{held && !initiator ? <HeldPerson /> : <Answers person={initiator} empty={words.notRecorded} />}</Fact>;
+}
+
 function TaskPeople({ task, org, onChanged, held }: { task: TaskWithCreator; org?: Org | null; onChanged?: () => void; held?: boolean }) {
   const t = useT();
   const words = t.tracker.card;
   const { version, revision } = task;
-  const initiator = task.askedBy ?? task.createdBy;
   return <>
-    <Fact name={words.askedBy}>{held && !initiator ? <HeldPerson /> : <Answers person={initiator} empty={words.notRecorded} />}</Fact>
+    <InitiatorFact task={task} held={held} />
     <Fact name={words.responsible}>
       {task.responsibleAgent ? <bdi>{task.responsibleAgent.name}</bdi> : <Answers person={task.responsible} empty={departmentLead(task, words, org)} />}
       {task.mayEdit && onChanged && typeof version === 'number' && typeof revision === 'number' && <ResponsiblePicker key={`${version}:${revision}`} task={{ ...task, version, revision }} org={org ?? null} onChanged={onChanged} />}
