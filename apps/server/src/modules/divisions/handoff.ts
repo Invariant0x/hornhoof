@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { departments, divisionLinks, divisionPipelines, divisionStages, taskEvents, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { divisionManager, headIdOf, recipientFor, recipientIdFor } from '../routing/recipients.js';
@@ -112,18 +112,19 @@ export async function handOnStage(tx: Tx, before: Task, done: Task, actor: Actor
   /* Only the move that accepts it: a later move of an accepted task hands nothing on again. */
   if (before.status === 'done' || done.status !== 'done' || !done.divisionStageId) return none;
   const at = await stageAt(tx, done.divisionStageId);
-  if (!at || (await sentBackFor(tx, done))) return none;
+  if (!at || (await sentBack(tx, done))) return none;
   const next = await linkedFrom(tx, at.stage.id, 'next');
   if (next.length > 1) return { wakes: await askToChoose(tx, done, at, next), rows: [] };
   const given = next.length ? await handTo(tx, done, at, next[0]!, actor) : null;
   return given ? { wakes: [given.wake], rows: [given.task] } : none;
 }
 
-/* Work a return sent goes back to the task that waits for it, not down the pipeline. */
-async function sentBackFor(tx: Pick<Tx, 'select'>, done: Task): Promise<boolean> {
-  const [waiting] = await tx.select(idOnly(tasks)).from(tasks)
-    .where(and(eq(tasks.companyId, done.companyId), sql`${tasks.after} @> ${JSON.stringify([done.id])}::jsonb`, notInArray(tasks.status, [...CLOSED]))).limit(1);
-  return Boolean(waiting);
+/* Work a return sent goes back to the task that waits for it, not down the pipeline: the task a return made, as its
+   creation says. Another task that only waits for a stage's task stops nothing from going on. */
+async function sentBack(tx: Pick<Tx, 'select'>, done: Task): Promise<boolean> {
+  const [made] = await tx.select(idOnly(taskEvents)).from(taskEvents)
+    .where(and(eq(taskEvents.taskId, done.id), eq(taskEvents.kind, 'created'), sql`${taskEvents.data} ? 'back'`)).limit(1);
+  return Boolean(made);
 }
 
 /* At a fork the division's manager chooses the way on, once, with next_stage; Hornhoof then hands the work over. */
@@ -148,6 +149,7 @@ async function forkAt(db: Live['db'], actor: Actor, taskId: string): Promise<{ d
   if (!done || !at) throw refuse(409, 'task_invalid', "Only an accepted task of a division's pipeline stage goes on to a next stage.");
   const manager = await divisionManager({ db }, at.divisionId);
   if (!manager || manager.id !== actor.agentId) throw refuse(403, 'task_not_yours', `Where #${done.number} goes on is the division's project manager's to choose.`);
+  if (await sentBack(db, done)) throw refuse(409, 'task_invalid', `#${done.number} was sent back, so its work goes back to the task that waits for it, not on.`);
   return { done, at };
 }
 

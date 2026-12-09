@@ -188,6 +188,24 @@ describe("a stage sends its work back along its pipeline's return link (#2484)",
     expect(await c.db.select().from(pendingWakes).where(and(eq(pendingWakes.taskId, video.id), eq(pendingWakes.why, 'assigned')))).toEqual([expect.objectContaining({ agentId: video.assigneeAgentId })]);
   });
 
+  it('hands an accepted stage on though another task only waits for it, as no return sent it', async () => {
+    const c = await campaign();
+    const brief = await c.stageTask('Brief and goal');
+    const [waiting] = await c.db.insert(tasks).values({ companyId: c.division.companyId, number: 50, title: 'Plan the posts once the goal is set', departmentId: c.dept('Content').id, assigneeAgentId: (await c.headOf('Content')).id, after: [brief.id] }).returning();
+    await c.routed(waiting!);
+    await c.accept(brief.id, brief.assigneeAgentId!);
+    expect((await c.under()).filter(t => t.id !== brief.id)).toEqual([expect.objectContaining({ divisionStageId: c.stage('Text').id })]);
+  });
+
+  it('refuses to send work a return sent back on down the pipeline, as it goes back to the task that waits for it', async () => {
+    const c = await campaign();
+    const video = await c.stageTask('Video');
+    const { returned } = await returnStage(c.app.ctx, { agentId: video.assigneeAgentId! }, video.id, 'Shorter, please.');
+    await c.accept(returned.id, returned.assigneeAgentId!);
+    await expect(chooseNextStage(c.app.ctx, { agentId: c.manager.id }, returned.id, 'Video')).rejects.toMatchObject({ status: 409, message: `#${returned.number} was sent back, so its work goes back to the task that waits for it, not on.` });
+    expect((await c.under()).map(t => t.id).sort()).toEqual([video.id, returned.id].sort());
+  });
+
   it('asks which stage to go back to where there are two, and goes to the one named', async () => {
     const c = await campaign();
     const video = await c.stageTask('Video');
