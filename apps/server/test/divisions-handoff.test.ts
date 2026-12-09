@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, divisionLinks, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
-import { chooseNextStage, returnStage, startStage } from '../src/modules/divisions/handoff.js';
-import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
+import { chooseNextStage, returnStage, startStage } from '../src/modules/divisions/pipeline-steps.js';
+import { createCoordinationRoute } from '../src/modules/tasks/coordination-route.js';
 import { loadTask } from '../src/modules/tasks/state.js';
 import { move } from '../src/modules/tasks/transitions.js';
 import { as, setUpCompany, testApp } from './helpers.js';
