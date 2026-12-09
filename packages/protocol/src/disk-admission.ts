@@ -135,12 +135,22 @@ const SPARE = 0.1;
 
 const effectOf = (code: StopCode, weight: DiskWeight): AdmitReason['effect'] => (STOPS[code][weight] ? 'stop' : 'warn');
 
-function budgetReason({ budget, request, held }: AdmitInput): AdmitReason | null {
+/* The budget as it counts now: never more than the disk allows as last measured, its size less the computer's reserve, and
+   while no measure of the disk counts, never more than the 20 GB a company has by default (Security #2488). A budget chosen
+   while the disk was measured, or before the reserve grew, stops at that line, for the reserve only warns without a measure. */
+function budgetNow({ budget, host, hostReserveBytes, now }: AdmitInput): number {
+  const current = currentMeasure(host, now);
+  return Math.min(budget.limitBytes, budgetCeiling(current.state === 'measured' ? current.totalBytes : null, hostReserveBytes));
+}
+
+function budgetReason(input: AdmitInput): AdmitReason | null {
+  const { budget, request, held } = input;
+  const limit = budgetNow(input);
   const actual = budget.usedBytes + budget.reservedBytes + request.bytes;
-  const resume = Math.round(budget.limitBytes * (1 - SPARE));
-  const line = held?.includes('budget_exhausted') ? resume : budget.limitBytes;
+  const resume = Math.round(limit * (1 - SPARE));
+  const line = held?.includes('budget_exhausted') ? resume : limit;
   if (actual <= line) return null;
-  return { code: 'budget_exhausted', scope: 'budget', effect: effectOf('budget_exhausted', request.weight), actualBytes: actual, thresholdBytes: budget.limitBytes, resume: { usedAtMostBytes: resume } };
+  return { code: 'budget_exhausted', scope: 'budget', effect: effectOf('budget_exhausted', request.weight), actualBytes: actual, thresholdBytes: limit, resume: { usedAtMostBytes: resume } };
 }
 
 /* The reason an area holds a write: too little free after it, or no figures that count, which only warns. */
