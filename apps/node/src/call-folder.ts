@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { CLONE_TAGS, CLONED } from './call-mirror.js';
-import { folderBytes } from './disk/clean.js';
+import { folderBytes } from './disk/du.js';
 import { dropDependencies } from './disk/dependencies.js';
 import { treesOf, type CloneRun } from './task-copies.js';
 

@@ -80,6 +80,7 @@ function assignedPrompt(agent: Pick<Agent, 'kind'>, task: Task, w: Wake, kind?: 
   const { finish, stuck } = nextStep(task, w.agentId, kind);
   if (task.executorAgentId) return `${ref} is yours to do. ${READ_TASK} Do the work, then ${finish}. If you cannot go on, ${stuck}; if only a person can answer, use ask_person.`;
   if (agent.kind === 'orchestrator') return `${ref} is yours. ${READ_TASK} Lay the work out as tasks for the departments with add_tasks, and report it when every part is done.`;
+  if (agent.kind === 'manager') return `${ref} is a division task: hand it to the heads by stage, and report when everything is accepted. ${READ_TASK} Give each part to its department with add_tasks.`;
   if (agent.kind === 'worker') return `${ref} is yours to do. ${READ_TASK} Do the assigned work and report its concrete checked result. If you cannot go on, use blocked; if only a person can answer, use ask_person.`;
   return `${ref} is your department's. ${READ_TASK} Use the department's route and assign each part to someone with the abilities to deliver it. Give independent parts out together with create_task under parent ${task.number}. Use the checks each result requires and report the accepted results.`;
 }

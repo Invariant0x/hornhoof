@@ -1,4 +1,3 @@
-import type { TemplateKey } from '@hornhoof/protocol';
 import type { EchelonStage } from '@hornhoof/protocol/echelons';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
@@ -21,7 +20,7 @@ type PipelineInput = { name: string; why: string; stages: StageInput[] };
 export type PipelineGuard = (spot: Spot) => Promise<void>;
 type Live = Pick<Ctx, 'db' | 'bus' | 'templates'>;
 
-type StageView = { id: string; parentId: string | null; name: string; ownerRole: string | null; owner: { id: string; name: string } | null; position: number; echelon?: EchelonStage; brief?: string; oneShot?: { fanOut: number; judge: boolean }; handoffTo?: TemplateKey[] };
+type StageView = { id: string; parentId: string | null; name: string; ownerRole: string | null; owner: { id: string; name: string } | null; position: number; echelon?: EchelonStage; brief?: string; oneShot?: { fanOut: number; judge: boolean } };
 type PipelineView = { id: string; department: { id: string; name: string }; name: string; why: string; catalogKey: string | null; isDefault: boolean; archived: boolean; version: number; stages: StageView[] };
 
 export const MAX_STAGES = 40;
@@ -247,7 +246,6 @@ export async function pipelineViews(ctx: Pick<Ctx, 'db' | 'templates'>, companyI
           owner: s.ownerAgentId ? { id: s.ownerAgentId, name: named.get(s.ownerAgentId) ?? '' } : null, position: s.position,
           ...(step?.brief ? { brief: step.brief } : {}),
           ...(step?.echelon ? { echelon: step.echelon } : {}),
-          ...(step?.handoffTo ? { handoffTo: step.handoffTo } : {}),
           ...(oneShot ? { oneShot: { fanOut: oneShot.fanOut, judge: oneShot.judge !== null } } : {}),
         };
       }),

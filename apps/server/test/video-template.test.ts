@@ -228,7 +228,9 @@ describe('the laws of video production', () => {
       expect(templates.roles.get(id)?.skills, id).toContainEqual(expect.objectContaining({ id: 'vid-laws', on: true }));
     }
     const news = templates.catalogs.get('marketing')?.pipelines.find(p => p.key === 'marketing-news-videos');
-    expect(news?.stages[0]).toMatchObject({ handoffTo: ['video_production'] });
+    /* Marketing hands a video to Video production along the Marketing division's pipeline, not by a label on its stage (#2484). */
+    expect(news?.stages[0]).not.toHaveProperty('handoffTo');
+    expect(templates.divisions.get('marketing')!.pipelines[0]!.links).toContainEqual({ from: 'text', to: 'video', kind: 'next' });
     const fallback = news?.stages.map(stage => stage.brief ?? '').join('\n');
     expect(fallback).toMatch(/assigns each required check[\s\S]*accepted probe[\s\S]*keeper/i);
     const editing = templates.catalogs.get('design')?.pipelines.find(p => p.key === 'design-video-editing');

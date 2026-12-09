@@ -27,6 +27,7 @@ import { registerDatabaseTool } from './database.js';
 import { checkStaff, departmentOf, requiredState, StaffProposal, staffingOptions, withRequiredRoles } from './staff.js';
 import { checkItems, Proposal } from './structure.js';
 import { registerDepartmentTaskTools, registerHolderTools, registerTaskTools } from '../tasks/tools.js';
+import { registerDivisionTools } from '../divisions/tools.js';
 import { registerTrackerTools } from '../tracker/tools.js';
 import { registerTelegramTools } from '../telegram/tools.js';
 import { registerGoogleSheetsTools } from '../google/tools.js';
@@ -85,6 +86,7 @@ async function toolsFor(ctx: Ctx, app: FastifyInstance, job: ToolJob, invocation
     async () => say(JSON.stringify(await companyView(ctx.db, ctx.templates, job.companyId))),
   );
   registerTaskTools(server, ctx, job);
+  registerDivisionTools(server, ctx, job);
   /* The tracker's tools by the agent's own skills: the orchestrator sets goals and pipelines on its list, and tidying a
      task stays the product manager's. */
   registerTrackerTools(server, ctx, job, new Set(job.skills.flatMap(id => ctx.templates.skills.get(id)?.grants ?? [])));
@@ -131,12 +133,14 @@ function registerOrchestratorTools(server: McpServer, ctx: Ctx, app: FastifyInst
     {
       description:
         'Prepares an optional preview of department changes. Use build_structure to apply a requested change directly, with or without a preview. ' +
-        'brief: two to five sentences about the company. Each item is a new department { template, name?, checked, note, products?, staff? } ' +
-        '(name only when a template is used a second time; staff true brings the people of its template with it, each on the plan and model its role asks for, or waiting for a plan) or a change { department, checked, note, products?, remove? }. A newer card replaces the older one.',
+        'brief: two to five sentences about the company. Each item is a new department { template, name?, division?, checked, note, products?, staff? } ' +
+        '(name only when a template is used a second time; staff true brings the people of its template with it, each on the plan and model its role asks for, or waiting for a plan; division: the id of the division it is made in) or a change { department, checked, note, products?, remove? }, ' +
+        'or one of a division: a new division { division: { template, name? }, checked, note, staff? } from a division template, a split { split: department, name?, into: [{ name, template?, agents }], checked, note, staff? } ' +
+        'of a department by function, its named employees going to each part with their open tasks, or a move { move, into, checked, note, staff? } of a department into a division or next to another department, or of a division into another. A newer card replaces the older one.',
       inputSchema: Proposal.shape,
     },
     async ({ brief, items }) => {
-      const problem = await checkItems(ctx.db, job.companyId, items);
+      const problem = await checkItems(ctx.db, job.companyId, items, ctx.templates);
       if (problem) return say(problem, true);
       const proposal = await ctx.db.transaction(async tx => {
         await tx.update(proposals).set({ status: 'dismissed' }).where(and(eq(proposals.companyId, job.companyId), eq(proposals.kind, 'structure'), inArray(proposals.status, ['draft', 'pending'])));
