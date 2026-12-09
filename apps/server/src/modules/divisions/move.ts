@@ -13,7 +13,8 @@ import { wakeAll } from '../tasks/wake.js';
 import { stopSteps } from '../tools/outside.js';
 import { CLOSED, type Tx, type Wake } from '../tasks/state.js';
 import { notStep } from '../tools/steps.js';
-import type { MovePart } from '../tools/structure.js';
+import type { MovePart, StructureItem } from '../tools/structure.js';
+import { lockCompany } from '../tasks/releases.js';
 import { DEFAULT_MANAGER, hireDivisionManager, liveDivision, managerOf, newDivision, type Building, type Dept, type Division, type Left } from './build.js';
 
 /* A place a move names: a department of the company, not a product, or one of its divisions. */
@@ -132,6 +133,12 @@ async function mergeDivision(b: Building, from: Division, to: Division): Promise
   }
   await tx.update(divisions).set({ removedAt: new Date() }).where(eq(divisions.id, from.id));
   b.divisions.push({ id: to.id, name: to.name, made: false, departments: moved.map(deptName), gone: from.name });
+}
+
+/* A split or a move checks the work in a turn and at a division's stages, which turn joins and hand-offs change under the
+   company: its build takes the company first, so nothing lands there between its check and its change. */
+export async function lockForMoves(tx: Tx, companyId: string, items: readonly StructureItem[]): Promise<void> {
+  if (items.some(item => 'split' in item || 'move' in item)) await lockCompany(tx, companyId);
 }
 
 /* A move as the click applies it, checked again in its transaction. */

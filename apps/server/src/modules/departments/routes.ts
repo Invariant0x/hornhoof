@@ -27,9 +27,8 @@ import { planFor, productRoster, templateRoster } from './roster.js';
 import { checkStaff, departmentOf, grantingSkillOn, HireLine, requiredState, servingSubscriptions, spotIn } from '../tools/staff.js';
 import { BuildItem, checkItems, inPlaces, isChange, isDivision, isMove, isNew, isSplit, type TeamChange } from '../tools/structure.js';
 import { buildDivision, divisionLine, newDepartment, staffDepartment, startBuilding, addProducts, hireLines, type Created, type DivisionNote, type Removed } from '../divisions/build.js';
-import { afterLeaving, dropStagesOf, moveInto } from '../divisions/move.js';
+import { afterLeaving, dropStagesOf, lockForMoves, moveInto } from '../divisions/move.js';
 import { splitDepartment } from '../divisions/split.js';
-import { lockCompany } from '../tasks/releases.js';
 import { linesToHire, tryPlaceOperator, type Present } from '../operations/ensure.js';
 import { approvalPolicyRoutes } from './approval-policy.js';
 import { repoHostRoutes } from './repo-hosts.js';
@@ -274,9 +273,7 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
     }
 
     const result = await lockedFor(ctx, on, () => db.transaction(async tx => {
-      /* A split or a move checks the work in a turn and at a division's stages, which turn joins and hand-offs change under
-         the company: it takes the company first, so nothing lands there between its check and its change. */
-      if (body.items.some(item => isSplit(item) || isMove(item))) await lockCompany(tx, me.companyId);
+      await lockForMoves(tx, me.companyId, body.items);
       await stillDecides(tx, me.companyId, me.id, subject, on, standingPrincipal);
       let brief = body.brief;
       let agentId: string | null = null;
