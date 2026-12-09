@@ -52,11 +52,13 @@ export async function phoneCompany(options: { lists?: boolean; readiness?: () =>
   let holdRevoke = false;
   const revokes: string[] = [];
   let listed: PhoneDevice[] | null = [];
+  let serverDown = false;
   let holdList = false;
   const lists: Extract<PhoneServerMessage, { type: 'phone.list' }>[] = [];
   const answerList = (m: Extract<PhoneServerMessage, { type: 'phone.list' }>) => {
     const devices = listed?.filter(d => m.serials.includes(d.serial));
-    node.send(devices ? { type: 'phone.reply', requestId: m.requestId, status: 'ok', devices } : { type: 'phone.reply', requestId: m.requestId, status: 'failed' });
+    if (serverDown) node.send({ type: 'phone.reply', requestId: m.requestId, status: 'ok', devices: [], adbServer: 'down' });
+    else node.send(devices ? { type: 'phone.reply', requestId: m.requestId, status: 'ok', devices } : { type: 'phone.reply', requestId: m.requestId, status: 'failed' });
   };
   node.ws.on('message', data => {
     const m = parseServerMessage(data.toString());
@@ -92,6 +94,8 @@ export async function phoneCompany(options: { lists?: boolean; readiness?: () =>
     holdRevokes: () => { holdRevoke = true; },
     /* What the node's adb lists from now on; null when adb itself fails. */
     adbLists: (devices: PhoneDevice[] | null) => { listed = devices; },
+    /* Whether the adb server of the computer answers the node: while it does not, the node lists no phone and says so. */
+    adbServerDown: (down: boolean) => { serverDown = down; },
     holdLists: () => { holdList = true; },
     answerLists: () => { holdList = false; for (const m of lists.splice(0)) answerList(m); },
     acknowledgeRevokes: () => { for (const id of revokes.splice(0)) node.send({ type: 'phone.reply', requestId: id, status: 'ok' }); holdRevoke = false; },

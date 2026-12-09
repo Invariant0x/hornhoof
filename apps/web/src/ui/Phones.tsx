@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { PhoneEndpoint, networkEndpoint, type PhoneDevice, type PhoneReadinessIssue } from '@hornhoof/protocol';
+import { PhoneEndpoint, networkEndpoint, type PhoneDevice, type PhoneProblem, type PhoneReadinessIssue } from '@hornhoof/protocol';
 import { api } from '../api';
-import { errorText, useT } from '../i18n';
+import { errorText, useT, type Messages } from '../i18n';
 import type { MachineView, Me } from '../types';
 import { CardFrame, CardHead, EmptyBox, Facts, Part } from './Cards';
 import { Field } from './Field';
@@ -13,6 +13,8 @@ export type PhoneView = {
   state: 'owner' | 'busy' | 'available' | 'offline'; queued: number; stopping: boolean; endpoint?: string;
   /* not_connected: the computer is online, but its adb does not list the phone ready. */
   connection?: 'ready' | 'not_connected' | 'computer_offline';
+  /* Why a phone that is not connected is not there, when its computer can tell. */
+  problem?: PhoneProblem | null;
   /* Settings that need attention, null while they are being checked. Only for a phone its computer lists. */
   readiness?: PhoneReadinessIssue[] | null;
 };
@@ -125,6 +127,16 @@ function AddPhone({ machines, onCancel, onAdded }: { machines: PhoneMachines; on
    good, a computer offline is off. The others stay words of the state line. */
 const STATE_ROLES: Partial<Record<PhoneView['state'] | 'not_connected', string>> = { not_connected: 'not_connected', available: 'active', offline: 'offline' };
 
+/* The words of a card's state, the role they take and the line on what to do. A phone its computer does not list says the
+   reason its computer can name, in the words of what a person does about it; one it does not list, or with a reason this page
+   does not know yet, says it is not connected. */
+function cardState(t: Messages, phone: PhoneView, shown: PhoneView['state']) {
+  if (phone.connection !== 'not_connected') return { words: t.phones.states[shown], role: STATE_ROLES[shown], hint: null };
+  const { problems } = t.phones.notConnected;
+  const named = phone.problem && Object.hasOwn(problems, phone.problem) ? problems[phone.problem as keyof typeof problems] : t.phones.notConnected;
+  return { words: named.state, role: STATE_ROLES.not_connected, hint: named.hint };
+}
+
 function PhoneCard({ phone, mine, machine, onChanged }: { phone: PhoneView; mine: boolean; machine: string; onChanged: (p: PhoneView) => void }) {
   const t = useT();
   const [watching, setWatching] = useState(false);
@@ -145,15 +157,14 @@ function PhoneCard({ phone, mine, machine, onChanged }: { phone: PhoneView; mine
   useEffect(() => { if (noScreen) setWatching(false); }, [noScreen]);
   const open = watching && !noScreen;
   const shown = phone.online ? phone.state : 'offline';
-  const words = missing ? t.phones.notConnected.state : t.phones.states[shown];
-  const role = STATE_ROLES[missing ? 'not_connected' : shown];
+  const { words, role, hint } = cardState(t, phone, shown);
   const state = role ? <span className={`status ${role}`}>{words}</span> : words;
   /* Settings belong to a phone that is there: a missing phone or an offline computer says so above, and nothing else. */
   const readiness = noScreen ? undefined : phone.readiness;
   return <CardFrame label={phone.name} head={<CardHead name={phone.name} state={state} line={t.phones.owner(phone.owner.name)} />}><div className="blocks">
     <Part title={t.phones.computer}>
       <Facts items={[[t.phones.computer, machine]]} />
-      {missing && <p>{t.phones.notConnected.hint}</p>}
+      {hint && <p>{hint}</p>}
       <p className="muted">{t.phones.waiting(phone.queued)}</p>
       {readiness === null && <p className="muted" role="status">{t.phones.readiness.checking}</p>}
       {readiness?.map(issue => <p key={issue} className="bad">{t.phones.readiness[issue]}</p>)}

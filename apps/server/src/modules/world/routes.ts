@@ -42,6 +42,7 @@ import { readWorldLiveState } from './live-data.js';
 import { isAllowedCompanyTheme, worldPackForTheme } from './packs/index.js';
 import { registerWorldRewardsRoutes } from './rewards-routes.js';
 import { MAX_STORED_RELOCATIONS, WORLD_LAYOUT_BYTES } from './stored-layout.js';
+import { departmentHead, recipientFor } from '../routing/recipients.js';
 
 function requireWorldCeo(me: Person): void {
   if (!me.isOwner || me.viaHead) {
@@ -325,22 +326,11 @@ export function worldRoutes(app: FastifyInstance, ctx: Ctx): void {
         throw new ApiError(403, 'forbidden', 'You do not have permission to relocate this department structure.');
       }
       taskDepartmentId = dept.parentId ?? dept.id;
-      const [head] = await db
-        .select({ id: agents.id })
-        .from(agents)
-        .where(
-          and(
-            eq(agents.companyId, me.companyId),
-            eq(agents.departmentId, taskDepartmentId),
-            eq(agents.kind, 'head'),
-            isNull(agents.removedAt),
-            isNull(agents.switchedOffAt),
-          ),
-        );
+      const head = await departmentHead(ctx, taskDepartmentId);
       if (head) {
         assigneeAgentId = head.id;
       } else {
-        const orch = await orchestratorOf(ctx, me.companyId);
+        const orch = await recipientFor(ctx, { kind: 'task', companyId: me.companyId, departmentId: null });
         if (!orch) throw new ApiError(409, 'conflict', 'No active assignee is available for relocation.');
         assigneeAgentId = orch.id;
         taskDepartmentId = null;

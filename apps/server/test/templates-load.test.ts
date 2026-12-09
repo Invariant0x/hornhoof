@@ -16,7 +16,7 @@ const skills = [...templates.skills.values()];
 describe('the template loader', () => {
   it('loads every role and skill', () => {
     expect(roles).toHaveLength(75);
-    expect(skills).toHaveLength(191);
+    expect(skills).toHaveLength(194);
     expect(templates.roles.has('DEV-GEN')).toBe(false);
     expect(skills.length).toBeGreaterThanOrEqual(40);
     for (const s of skills) expect(s.hash).toMatch(/^[0-9a-f]{12}$/);

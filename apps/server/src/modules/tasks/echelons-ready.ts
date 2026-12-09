@@ -1,55 +1,25 @@
 import type { EchelonCandidate, EchelonStep } from '@hornhoof/protocol/echelons';
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { z } from 'zod';
 import type { Ctx } from '../../app.js';
-import type { Db } from '../../db/client.js';
-import { taskEvents } from '../../db/schema.js';
 import { heldLineage, type CompareResult } from '../testruns/compare.js';
 import { REVIEW_SKIP_ENABLED, requireAuthorReviewSkip } from './author-check.js';
 import { requiredStagesComplete } from './echelons-accept.js';
-import { checkerFor, departmentHead, producerIdentity } from './echelons-assign.js';
+import { checkerFor, producerIdentity } from './echelons-assign.js';
+import { headOfTask } from '../routing/recipients.js';
 import { currentCandidate, producedCandidate } from './echelons-candidates.js';
 import { reviewReplacement } from './echelons-handoff.js';
 import { changedPaths, fourCommitTrees, headOfLine, holds, lineRepository, namedPaths, type LineRepository } from './echelons-main.js';
 import type { Submission, submissionOperation } from './echelons-operations.js';
 import type { CheckerIdentity } from './echelons-policy.js';
+import { currentReadyTakeIn, type ReadyTakeIn } from './echelons-ready-record.js';
 import { availableExecutor, requireTestsReport } from './echelons-tests.js';
 import { requireTaskHead } from './echelons-update.js';
-import { captureReview, exactComparison, ReviewSha, type Review } from './review-context.js';
+import { captureReview, exactComparison, type Review } from './review-context.js';
 import { changeRoute, skippedAuthorReview, type Route } from './route-records.js';
-import { refuse, type Moved, type Task, type Tx, type Wake } from './state.js';
+import { refuse, type Moved, type Task, type Wake } from './state.js';
 import { move } from './transitions.js';
-
-export const ReadyTakeIn = z.object({
-  candidateId: z.uuid(),
-  verifiedRevision: z.number().int().positive(),
-  routeRevision: z.number().int().positive(),
-  branch: z.string().min(1),
-  line: z.string().min(1),
-  from: ReviewSha,
-  baseCommit: ReviewSha,
-  commit: ReviewSha,
-  merges: z.array(ReviewSha).min(1),
-});
-export type ReadyTakeIn = z.infer<typeof ReadyTakeIn>;
 
 type Reader = Pick<Ctx, 'db' | 'bus'> & Partial<Pick<Ctx, 'config' | 'templates' | 'readCompare' | 'readCommit' | 'readTree'>>;
 type ChosenLine = { branch: string; turn: boolean };
-
-/* The accepted ready take-in standing on the current verified candidate at the current route revision, if any. */
-export async function currentReadyTakeIn(db: Db | Tx, task: Task, route: Route): Promise<ReadyTakeIn | null> {
-  if (!route.state.candidateId) return null;
-  const [event] = await db.select({ data: taskEvents.data }).from(taskEvents).where(and(
-    eq(taskEvents.companyId, task.companyId),
-    eq(taskEvents.taskId, task.id),
-    eq(taskEvents.kind, 'submitted'),
-    sql`${taskEvents.data} ? 'readyTakeIn'`,
-  )).orderBy(desc(taskEvents.id)).limit(1);
-  const parsed = ReadyTakeIn.safeParse(event?.data.readyTakeIn);
-  if (!parsed.success) return null;
-  const keep = parsed.data.candidateId === route.state.candidateId && parsed.data.routeRevision === route.revision;
-  return keep ? parsed.data : null;
-}
 
 /* In ready, either the head holding the task or its active scoped executor may submit a take-in merge. */
 export async function maySubmitReadyTakeIn(ctx: Pick<Ctx, 'db'>, task: Task, agentId: string): Promise<boolean> {
@@ -189,7 +159,7 @@ async function recordCleanTakeIn(
   input: Submission,
   operation: ReturnType<typeof submissionOperation>,
 ): Promise<Moved> {
-  const headId = await departmentHead(ctx.db, task);
+  const headId = await headOfTask(ctx, task);
   const merges = [...(verified.prior ? verified.prior.merges : []), candidate.commit];
   const readyTakeIn: ReadyTakeIn = {
     candidateId: verified.parent.id, verifiedRevision: verified.verifiedRevision, routeRevision: route.revision + 1,
@@ -219,7 +189,7 @@ function activatedTestsSteps(stages: EchelonStep[], owner: CheckerIdentity | nul
 
 async function testsWake(ctx: Reader, task: Task, owner: CheckerIdentity | null): Promise<Wake> {
   if (owner) return { agentId: owner.agentId, taskId: task.id, why: 'assigned' };
-  return { agentId: await departmentHead(ctx.db, task), taskId: task.id, why: 'blocked', text: 'tests needs an eligible owner with the required ability and a model not weaker than the producer.' };
+  return { agentId: await headOfTask(ctx, task), taskId: task.id, why: 'blocked', text: 'tests needs an eligible owner with the required ability and a model not weaker than the producer.' };
 }
 
 function testsPlacement(owner: CheckerIdentity | null) {

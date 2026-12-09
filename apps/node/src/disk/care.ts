@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, hostReserve, measured, type Admission, type AdmitInput, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk } from '@hornhoof/protocol';
+import { CHECK_DISK_RESERVE_BYTES, DISK_BUDGET_DEFAULT_BYTES, HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, budgetCeiling, hostReserve, measured, type Admission, type AdmitInput, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk } from '@hornhoof/protocol';
 import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { setDiskRecheck, setDiskReserve, suspendCheckSlots } from '../check-queue.js';
 import type { JobUser } from '../isolation.js';
@@ -12,7 +12,7 @@ import { workingCopies } from './copies.js';
 import { readDockerDisk } from './docker.js';
 import { readHostDisk, sharedDiskDir } from './host.js';
 import { DiskKeeper, type Disk, type LightRoom } from './keeper.js';
-import { DiskLedger, type Admissions, type BudgetChange, type PassBook } from './ledger.js';
+import { DiskLedger, groupOf, type Admissions, type BudgetChange, type PassBook } from './ledger.js';
 import { testLeftovers } from './leftovers.js';
 import { recordings } from './recordings.js';
 import { removeOwned } from './runs.js';
@@ -36,9 +36,8 @@ const WEIGHTS: DiskWeight[] = ['turn', 'light', 'heavy'];
 const RELOOK_MS = 30_000;
 /* A check that meets a refusal asks the care to look again, but not oftener than this, so a crowd of them reads the disk once. */
 export const SETTLE_MS = 30_000;
-/* What a heavy check keeps of the machine's budget from before it queues until it ends: checks, builds and dependencies
-   that write more than they say before they start, so one size for all (#2374). */
-export const CHECK_DISK_RESERVE_BYTES = 2_000_000_000;
+/* What a heavy check keeps of its company's budget from before it queues until it ends (#2374). */
+export { CHECK_DISK_RESERVE_BYTES };
 /* How often a heavy check that does not fit asks the book again, and how often one that runs renews its lease. */
 const RESERVE_RETRY_MS = 5_000;
 const RENEW_MS = 10 * 60_000;
@@ -127,6 +126,9 @@ type Options = {
   shared?: string | null;
   /* The node's name in the machine's book, for what its own folders take. */
   node?: string;
+  /* The company the node serves, whose budget its folders count against, until Hornhoof tells it; none where it does not
+     know it, and then the node counts against a budget of its own. */
+  company?: string | null;
   reserveRetryMs?: number;
   renewMs?: number;
   /* The user the agents' git runs as, and its home. */
@@ -216,6 +218,16 @@ function passes(keeper: DiskKeeper, book: MachineBook, log: (line: string) => vo
   };
 }
 
+/* The company the node served when it last heard of it, kept in its own folder so a restart counts against the same budget. */
+const readCompany = (file: string): string | null => {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    return typeof parsed === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
 const readTasks = (file: string): TaskStates | null => {
   try {
     const parsed = TaskStates.safeParse(JSON.parse(readFileSync(file, 'utf8')));
@@ -242,12 +254,12 @@ function usageOf(report: DiskReport): { ownBytes: number; dockerBytes?: number }
 
 /* The book of the node's own share alone, where the machine's cannot be read. */
 const ownShareBook = (usage: { ownBytes: number; dockerBytes?: number }): PassBook => ({
-  limitBytes: 20_000_000_000, hostReserveBytes: null, usedBytes: usage.ownBytes + (usage.dockerBytes ?? 0), reservedBytes: 0, held: { turn: [], light: [], heavy: [] },
+  limitBytes: DISK_BUDGET_DEFAULT_BYTES, hostReserveBytes: null, usedBytes: usage.ownBytes + (usage.dockerBytes ?? 0), reservedBytes: 0, held: { turn: [], light: [], heavy: [] },
 });
 
 const keepNothing = () => {};
 
-type BookOptions = Pick<Options, 'dir' | 'log' | 'shared' | 'node' | 'reserveRetryMs' | 'renewMs'> & { env: Record<string, string | undefined> };
+type BookOptions = Pick<Options, 'dir' | 'log' | 'shared' | 'node' | 'company' | 'reserveRetryMs' | 'renewMs'> & { env: Record<string, string | undefined> };
 
 /* The machine's disk as a whole, as this node sees it in the machine's book, which every installation on the computer
    shares (#2374): what each weight of work may start after a pass, the holds that puts on checks, and the room heavy
@@ -257,6 +269,8 @@ class MachineBook {
   private readonly ledger: DiskLedger;
   private readonly shared: string | null;
   private readonly node: string;
+  /* The company the node serves, whose share of the machine's budget it keeps. */
+  company: string | null;
   private readonly retryMs: number;
   private readonly renewMs: number;
   private readonly log: (line: string) => void;
@@ -270,6 +284,7 @@ class MachineBook {
     this.shared = options.shared === undefined ? sharedDiskDir(options.env) : options.shared;
     this.ledger = new DiskLedger({ dir: this.shared ?? options.dir, log: options.log });
     this.node = options.node ?? 'node';
+    this.company = options.company ?? null;
     this.retryMs = options.reserveRetryMs ?? RESERVE_RETRY_MS;
     this.renewMs = options.renewMs ?? RENEW_MS;
     this.log = options.log;
@@ -290,7 +305,7 @@ class MachineBook {
       reserve = made.hostReserveBytes;
       return made.admission;
     };
-    const decided = await this.ledger.pass(this.node, usage, decideBy).catch((err: unknown) => {
+    const decided = await this.ledger.pass({ node: this.node, company: this.company }, usage, decideBy).catch((err: unknown) => {
       this.log(`The machine's disk book could not be read, so this node decides from its own share alone: ${errorText(err)}`);
       const book = ownShareBook(usage);
       return { book, admission: decideBy(book) };
@@ -342,9 +357,15 @@ class MachineBook {
     }
   }
 
-  /* The budget and the reserve the machine's owner chose, kept in the machine's book for every installation. */
-  setBudget(change: BudgetChange): Promise<void> {
-    return this.ledger.setBudget(change);
+  /* The budget of a company and the reserve the machine's owner chose, kept in the machine's book for every installation. The
+     budget is the word's company's, or the company this node serves; it may be anything from 10 GB to the size of the
+     computer's disk less the reserve the machine keeps, which only the node knows. */
+  setBudget({ companyId, ...change }: Omit<BudgetChange, 'group'> & { companyId?: string | undefined }): Promise<void> {
+    const ceiling = (reserve: number | null): number => {
+      const host = readHostDisk(this.shared, new Date());
+      return budgetCeiling(host.totalBytes, reserveOf({ hostReserveBytes: reserve }, host));
+    };
+    return this.ledger.setBudget({ ...change, group: groupOf(companyId ?? this.company, this.node) }, ceiling);
   }
 
   /* The node's report with the machine's disk, once a pass looked at it: the same report until a pass or a look changes
@@ -375,7 +396,7 @@ class MachineBook {
     const request = { bytes: CHECK_DISK_RESERVE_BYTES, weight: 'heavy' as const };
     let waits = false;
     const allocated = await this.ledger
-      .allocate({ installation: this.node, companyId: null, kind: 'checkTemp', ...request }, book => {
+      .allocate({ installation: this.node, companyId: this.company, kind: 'checkTemp', ...request }, book => {
         const at = new Date();
         const host = readHostDisk(this.shared, at);
         const input: AdmitInput = { budget: { limitBytes: book.limitBytes, usedBytes: book.usedBytes, reservedBytes: book.reservedBytes }, host, dockerVm: now.measures.dockerVm, hostReserveBytes: reserveOf(book, host), vmThresholdBytes: report.threshold, request, held: book.held, now: at };
@@ -409,7 +430,8 @@ class MachineBook {
    goes if nothing holds it, the disk is read again, and the check is refused only if it is still short. The open tasks a turn
    named stay in the node's own folder, so after a restart the finished tasks' copies of an agent with no turn still go. */
 export function startDiskCare({ dir, owner, env = process.env, checking, log, disk, readTasks: fetchTasks, busy, runningCalls, everyMs = DISK_PASS_MS, firstMs = FIRST_PASS_MS, tmp, proc, now, settleMs, ...rest }: Options) {
-  const book = new MachineBook({ dir, env, log, ...rest });
+  const companyFile = join(dir, 'disk-company.json');
+  const book = new MachineBook({ dir, env, log, ...rest, company: rest.company ?? readCompany(companyFile) });
   const file = join(dir, 'disk-tasks.json');
   let tasks = readTasks(file);
   const saveTasks = (next: TaskStates | undefined) => {
@@ -473,11 +495,23 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     settle,
     report: (): DiskReport | undefined => book.said(activeKeeper.report),
     tasks: () => tasks,
-    /* The budget and the reserve the machine's owner chose, kept in the machine's book for every installation, and a
-       look at the disk with them (#2374). */
-    async setBudget(change: BudgetChange): Promise<void> {
+    /* The budget of a company and the reserve the machine's owner chose, kept in the machine's book for every installation,
+       and a look at the disk with them (#2374). */
+    async setBudget(change: Parameters<MachineBook['setBudget']>[0]): Promise<void> {
       await book.setBudget(change);
       await pass();
+    },
+    /* The company this node serves, as Hornhoof says with the open tasks: its folders count against that company's budget
+       from the next look on, and after a restart. */
+    noteCompany(next: string | null | undefined): void {
+      if (!next || next === book.company) return;
+      book.company = next;
+      try {
+        writeFileSync(`${companyFile}.next`, JSON.stringify(next), { mode: 0o600 });
+        renameSync(`${companyFile}.next`, companyFile);
+      } catch (err) {
+        log(`The company this node serves could not be kept for the disk's care: ${err instanceof Error ? err.message : String(err)}`);
+      }
     },
     /* The company's open tasks as a turn names them. */
     noteTasks(next: TaskStates | undefined): void {
@@ -508,5 +542,5 @@ export const isDiskWord = (m: ProgramServerMessage): m is DiskWord => m.type ===
 /* Keeps the budget the owner chose and looks at the disk with it, or looks at the disk now; the next load says the result. */
 export function takeDiskWord(care: Pick<DiskCare, 'setBudget' | 'pass'>, m: DiskWord, log: (line: string) => void): Promise<void> {
   if (m.type === 'disk.measure') return care.pass();
-  return care.setBudget({ limitBytes: m.limitBytes, hostReserveBytes: m.hostReserveBytes }).catch((err: unknown) => log(`The disk budget could not be kept: ${errorText(err)}`));
+  return care.setBudget({ companyId: m.companyId, limitBytes: m.limitBytes, hostReserveBytes: m.hostReserveBytes }).catch((err: unknown) => log(`The disk budget could not be kept: ${errorText(err)}`));
 }

@@ -326,7 +326,7 @@ describe('the decisions of one person', () => {
     await openTasks(user);
     const waiting = screen.getByRole('region', { name: 'Waiting for you' });
     expect(within(waiting).getByRole('heading', { name: 'Company structure' })).toBeInTheDocument();
-    expect(within(waiting).getByRole('button', { name: 'Create departments (1)' })).toBeInTheDocument();
+    expect(within(waiting).getByRole('button', { name: 'Apply (1)' })).toBeInTheDocument();
     expect(within(waiting).queryByRole('region', { name: /asks for access/ })).not.toBeInTheDocument();
   });
 

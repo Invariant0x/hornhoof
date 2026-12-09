@@ -86,9 +86,17 @@ export const PhoneTypingIssue = z.discriminatedUnion('kind', [
   ...TypingChecks,
 ]);
 export type PhoneTypingIssue = z.infer<typeof PhoneTypingIssue>;
+/* Why a phone its computer's adb does not list as ready is not there, as a person and Operations are told. adb_down: the adb
+   server of the computer did not answer. unauthorized: the phone waits for its owner to allow debugging. offline: adb lists it
+   but it does not answer, which a reconnect did not mend. not_listed: adb does not list it at all. */
+export const PhoneProblem = z.enum(['adb_down', 'unauthorized', 'offline', 'not_listed']);
+export type PhoneProblem = z.infer<typeof PhoneProblem>;
 export const PhoneReply = z.strictObject({
   type: z.literal('phone.reply'), requestId: z.uuid(), status: z.enum(['ok', 'partial', 'failed', 'needs_person', 'session_gone', 'busy']),
   devices: z.array(PhoneDevice).max(100).optional(), capture: PhoneCapture.optional(), readiness: PhoneReadiness.optional(), typing: PhoneTypingIssue.optional(),
+  /* Set by phone.list alone, and only when the adb server of the computer did not answer: devices is then empty because
+     nothing was asked, not because no phone is plugged in. */
+  adbServer: z.literal('down').optional(),
 });
 export type PhoneReply = z.infer<typeof PhoneReply>;
 export const PhoneFrame = z.strictObject({

@@ -1,9 +1,9 @@
 import { TASK_PRIORITIES, TEMPLATE_KEYS, type TaskPriority } from '@hornhoof/protocol';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, inArray, ne, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
-import { agents, goals, GOAL_STATUSES } from '../../db/schema.js';
+import { agents, departments, goals, GOAL_STATUSES } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
 import { refuse, taskSpot, type Task } from '../tasks/state.js';
 import { seesTask } from '../tasks/visibility.js';
@@ -57,12 +57,47 @@ export async function trackerInputOf(ctx: Pick<Ctx, 'db'>, companyId: string, ar
 export const hasTrackerFields = (args: TrackerArgs) => Object.values(pick(args)).some(v => v !== undefined);
 const pick = ({ goal, responsible, why, due, pipeline, stage, priority }: TrackerArgs): TrackerArgs => ({ goal, responsible, why, due, pipeline, stage, priority });
 
-/* An agent keeps goals and pipelines of its own department; the orchestrator, of any and of the company. */
-const agentGuard = (job: ToolJob): GoalGuard & PipelineGuard => async spot => {
+/* What a division's project manager keeps (#2484): every department of its division with their products, and the
+   division's own tasks. Read at each call, as a move may change the division a department is in. Null for anyone else. */
+type Kept = { divisionId: string | null; departments: string[] };
+async function keptBy(ctx: Pick<Ctx, 'db'>, job: ToolJob): Promise<Kept | null> {
+  if (job.agentKind !== 'manager') return null;
+  const [me] = await ctx.db.select({ divisionId: agents.divisionId }).from(agents).where(eq(agents.id, job.agentId));
+  if (!me?.divisionId) return { divisionId: null, departments: [] };
+  const tops = ctx.db.select({ id: departments.id }).from(departments).where(and(eq(departments.companyId, job.companyId), eq(departments.divisionId, me.divisionId)));
+  const rows = await ctx.db.select({ id: departments.id }).from(departments).where(and(eq(departments.companyId, job.companyId), or(inArray(departments.id, tops), inArray(departments.parentId, tops))));
+  return { divisionId: me.divisionId, departments: rows.map(r => r.id) };
+}
+
+/* An agent keeps goals and pipelines of its own department, a division's manager of its division's departments; the
+   orchestrator, of any and of the company. */
+const agentGuard = (ctx: Pick<Ctx, 'db'>, job: ToolJob): GoalGuard & PipelineGuard => async spot => {
   if (job.agentKind === 'orchestrator') return;
   if (!spot.departmentId) throw new ApiError(403, 'forbidden', "Only the orchestrator sets the company's goals. Ask it, with the goal you propose.", 'company_scope_only');
-  if (spot.departmentId !== job.departmentId && spot.parentId !== job.departmentId) throw refuse(403, 'not_your_department', 'This department is not yours. Ask its head.');
+  const kept = await keptBy(ctx, job);
+  const mine = kept ? kept.departments.includes(spot.departmentId) : spot.departmentId === job.departmentId || spot.parentId === job.departmentId;
+  if (!mine) throw refuse(403, 'not_your_department', kept ? 'This department is not of your division. Ask its head.' : 'This department is not yours. Ask its head.');
 };
+
+/* Who names the department of a new goal: the orchestrator and a division's manager; anyone else sets its own. */
+const namesPlace = (job: ToolJob) => job.agentKind === 'orchestrator' || job.agentKind === 'manager';
+
+/* The pipelines an employee reads: its department's, a division manager's division's, the orchestrator's every one. */
+async function pipelinesSeen(ctx: Ctx, job: ToolJob) {
+  const kept = await keptBy(ctx, job);
+  if (!kept) return pipelineViews(ctx, job.companyId, job.agentKind === 'orchestrator' ? undefined : (job.departmentId ?? undefined));
+  return (await pipelineViews(ctx, job.companyId)).filter(p => kept.departments.includes(p.department.id));
+}
+
+/* A keeper tidies the tasks of its own department; a division's manager those of its division's departments and the
+   division's own. */
+async function requireKeeps(ctx: Pick<Ctx, 'db'>, job: ToolJob, task: Task): Promise<void> {
+  const kept = await keptBy(ctx, job);
+  const ours = kept
+    ? (task.departmentId ? kept.departments.includes(task.departmentId) : Boolean(kept.divisionId) && task.divisionId === kept.divisionId)
+    : Boolean(job.departmentId) && task.departmentId === job.departmentId;
+  if (!ours) throw refuse(403, 'not_your_department', `#${task.number} is not of your ${kept ? 'division' : 'department'}. Its own product manager or head keeps it.`);
+}
 
 /* Readable refusals; anything else is a fault of Hornhoof's. */
 async function told(fn: () => Promise<string>) {
@@ -96,8 +131,8 @@ export function registerTrackerTools(server: McpServer, ctx: Ctx, job: ToolJob, 
   };
   server.registerTool(
     'goals',
-    { description: "The company's goals with their progress, and the pipelines of your department (every department's for the orchestrator), each with its stages." },
-    async () => told(async () => JSON.stringify({ goals: await goalsSeen(), pipelines: await pipelineViews(ctx, job.companyId, job.agentKind === 'orchestrator' ? undefined : (job.departmentId ?? undefined)) })),
+    { description: "The company's goals with their progress, and the pipelines of your department (your division's departments' for its project manager, every department's for the orchestrator), each with its stages." },
+    async () => told(async () => JSON.stringify({ goals: await goalsSeen(), pipelines: await pipelinesSeen(ctx, job) })),
   );
   if (job.agentKind === 'orchestrator') {
     server.registerTool('pipeline_catalog', {
@@ -118,7 +153,7 @@ export function registerTrackerTools(server: McpServer, ctx: Ctx, job: ToolJob, 
     }));
   }
   if (job.agentKind !== 'head' && job.agentKind !== 'orchestrator' && !keeper) return;
-  const guard = agentGuard(job);
+  const guard = agentGuard(ctx, job);
   /* A head and the orchestrator name anyone who reaches the goal's place; a keeper of the tracker only the person who
      decides for it or the one already on the goal, as on a task. */
   const namesOnGoal = async (departmentId: string | null, personId: string, current: string | null) => {
@@ -135,7 +170,7 @@ export function registerTrackerTools(server: McpServer, ctx: Ctx, job: ToolJob, 
       inputSchema: {
         goal: GoalRef.optional().describe('The goal to change, by number; without it a new goal is made.'),
         company: z.boolean().optional().describe("A goal of the whole company, not of a department."),
-        department: z.uuid().optional().describe('The department of a new goal, for the orchestrator; others set goals of their own department.'),
+        department: z.uuid().optional().describe("The department of a new goal, for the orchestrator and a division's project manager; others set goals of their own department."),
         title: z.string().trim().min(1).max(120).optional(),
         why: z.string().trim().max(300).optional(),
         parent: GoalRef.nullable().optional().describe('The bigger goal this one is part of, by number, or null for none.'),
@@ -154,8 +189,8 @@ export function registerTrackerTools(server: McpServer, ctx: Ctx, job: ToolJob, 
         let id: string;
         if (input.goal === undefined) {
           if (!input.title) throw refuse(400, 'goal_invalid', 'A new goal needs a title.');
-          const departmentId = input.company ? null : job.agentKind === 'orchestrator' ? (input.department ?? null) : job.departmentId;
-          if (job.agentKind === 'orchestrator' && !input.company && !input.department) throw refuse(400, 'goal_invalid', 'Name the department of the goal, or say it is a goal of the company.');
+          const departmentId = input.company ? null : namesPlace(job) ? (input.department ?? null) : job.departmentId;
+          if (namesPlace(job) && !input.company && !input.department) throw refuse(400, 'goal_invalid', 'Name the department of the goal, or say it is a goal of the company.');
           if (input.responsible) await namesOnGoal(departmentId, input.responsible, null);
           id = (await createGoal(ctx, job.companyId, actor, guard, { ...change, title: input.title, departmentId })).id;
           if (input.status && input.status !== 'active') await setGoalStatus(ctx, job.companyId, actor, guard, id, input.status, 0);
@@ -177,7 +212,7 @@ export function registerTrackerTools(server: McpServer, ctx: Ctx, job: ToolJob, 
         "Creates a pipeline of your department, or with pipeline changes or archives one. A pipeline maps who hands work to whom: stages in a tree from the first, forks allowed, no joins, each owned by a role of the department or one of its employees. It creates and moves no work. Stages given replace the old ones: keep a stage by its id, and tasks on a stage left out go back to not started.",
       inputSchema: {
         pipeline: z.uuid().optional().describe('The pipeline to change, from goals; without it a new one is made.'),
-        department: z.uuid().optional().describe('Its department, for the orchestrator; others keep pipelines of their own department.'),
+        department: z.uuid().optional().describe("Its department, for the orchestrator and a division's project manager; others keep pipelines of their own department."),
         name: z.string().trim().min(1).max(80).optional(),
         why: z.string().trim().max(300).optional(),
         stages: z.array(Stage).max(MAX_STAGES).optional(),
@@ -205,7 +240,7 @@ export function registerTrackerTools(server: McpServer, ctx: Ctx, job: ToolJob, 
     'tidy_task',
     {
       description:
-        "Makes a task of your department clear for people: its title, brief, why, priority, goal, pipeline and stage, and who answers for it, only the person who decides for the department or the one already responsible for its goal. Who does the work, its status, urgency, pause, waits and route stay with the head: ask the head when they look wrong. Nobody is woken.",
+        "Makes a task of your department (of your division's departments, or the division's own, for its project manager) clear for people: its title, brief, why, priority, goal, pipeline and stage, and who answers for it, only the person who decides for the department or the one already responsible for its goal. Who does the work, its status, urgency, pause, waits and route stay with the head: ask the head when they look wrong. Nobody is woken.",
       inputSchema: {
         task: z.union([z.number().int().positive(), z.string().regex(/^#?\d+$/)]).describe('The task, by number, like 12.'),
         title: z.string().trim().min(1).max(120).optional(),
@@ -222,7 +257,7 @@ export function registerTrackerTools(server: McpServer, ctx: Ctx, job: ToolJob, 
       told(async () => {
         const task = await taskByRef(ctx, job.companyId, input.task);
         if (!task) throw refuse(404, 'task_unknown', `There is no task ${input.task}. Call tasks for yours.`);
-        if (!job.departmentId || task.departmentId !== job.departmentId) throw refuse(403, 'not_your_department', `#${task.number} is not of your department. Its own product manager or head keeps it.`);
+        await requireKeeps(ctx, job, task);
         const goalId = input.goal === undefined ? undefined : input.goal === null ? null : await goalIdOf(ctx, job.companyId, input.goal);
         if (input.responsible !== undefined) await requireNamable(ctx, task, input.responsible, goalId);
         const edit: TaskEdit = { title: input.title, brief: input.brief, why: input.why, priority: input.priority, goalId, responsiblePersonId: input.responsible, pipelineId: input.pipeline, pipelineStageId: input.stage };

@@ -16,6 +16,7 @@ import {
   listAutonomousReleases,
 } from '../tasks/autonomous-release.js';
 import { candidates, departmentOwners } from '../tasks/decision-people.js';
+import { departmentPolicyRow } from './approval-rule.js';
 
 /* The CEO names the owner. The people who run a department set its rules and switch autonomous release, also through
    its head or the orchestrator. The department keeps its rules through a change of owner. */
@@ -62,18 +63,6 @@ export async function kindKnown(db: Pick<Db, 'select'>, companyId: string, depar
     .where(and(eq(requests.companyId, companyId), eq(requests.approvalChannel, channel), eq(requests.approvalKind, kindKey(kind)), eq(requests.status, 'approved'), eq(tasks.departmentId, departmentId)))
     .limit(1);
   return found !== undefined;
-}
-
-export async function approvalRuleFor(db: Pick<Db, 'select'>, departmentId: string | null, channel: ApprovalChannel) {
-  const [stored] = departmentId
-    ? await db.select().from(approvalPolicies).where(and(eq(approvalPolicies.departmentId, departmentId), eq(approvalPolicies.channel, channel)))
-    : [];
-  return ruleOf(stored, channel);
-}
-
-/* Give approval checks and policy changes the same row to lock, including when the commit rule has no row yet. */
-export function departmentPolicyRow(db: Pick<Db, 'select'>, departmentId: string) {
-  return db.select(idOnly(departments)).from(departments).where(eq(departments.id, departmentId));
 }
 
 /* Who may be named: active people with access to the department, other than the CEO, whom no owner already means. */

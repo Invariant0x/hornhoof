@@ -254,7 +254,7 @@ describe('MachineDiskResources (#2375)', () => {
     expect(factValue(hostUnavail, 'Host reserve')).toMatch(/15\s*GB/);
     expect(within(hostUnavail).getByText(/install\.sh/)).toBeInTheDocument();
     expect(factValue(region(cardUnavail, 'Docker VM disk'), 'Available')).toBe('108\u00A0GB');
-    expect(factValue(region(cardUnavail, 'Hornhoof usage on this machine'), 'All installations')).toBe('12\u00A0GB');
+    expect(factValue(region(cardUnavail, 'Hornhoof usage on this machine'), "Counted in this company's budget")).toBe('12\u00A0GB');
     r2.unmount();
 
     /* 3. Expired reading keeps last figures with expired marker and warns without stopping. */
@@ -473,6 +473,87 @@ describe('MachineDiskResources (#2375)', () => {
     expect(patches().map(c => c.body)).toEqual([{ limitBytes: gb(10) }, { limitBytes: gb(10) }]);
   });
 
+  it("offers another size of whole GB from 10 up to the computer's disk less its reserve, and sends it in bytes (#2488)", async () => {
+    let limit = gb(20);
+    const calls = mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': () => [200, { machines: [machineWithDisk(baseDisk({ budget: { ...baseDisk().budget, limitBytes: limit } }))], builtin: null }],
+      'PATCH /api/machines/m1/disk-budget': body => {
+        limit = (body as { limitBytes: number }).limitBytes;
+        return [202, { told: 1 }];
+      },
+    });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    const budgetBlock = region(card, 'Physical disk budget for this machine');
+    const select = within(budgetBlock).getByLabelText('New budget') as HTMLSelectElement;
+    const save = within(budgetBlock).getByRole('button', { name: 'Save' });
+    expect([...select.options].map(o => o.textContent?.replace(/\u00A0/g, ' '))).toEqual(['10 GB', '20 GB', 'Another size...']);
+    expect(within(budgetBlock).queryByLabelText('Budget in whole GB')).not.toBeInTheDocument();
+
+    fireEvent.change(select, { target: { value: 'other' } });
+    const size = within(budgetBlock).getByLabelText('Budget in whole GB') as HTMLInputElement;
+    expect(size.value, 'it starts at the budget the company has').toBe('20');
+    expect(within(budgetBlock).getByText(/Whole numbers from 10\sGB to 485\sGB: the size of the computer's disk less its reserve\./)).toBeInTheDocument();
+    for (const wrong of ['9', '486', '12.5', '', '5e1', '-20', ' ']) {
+      fireEvent.change(size, { target: { value: wrong } });
+      expect(save, `"${wrong}" is no budget`).toBeDisabled();
+      expect(size).toHaveAttribute('aria-invalid', 'true');
+    }
+    fireEvent.change(size, { target: { value: '485' } });
+    expect(save).toBeEnabled();
+    expect(size).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(size, { target: { value: ' 55 ' } });
+    fireEvent.click(save);
+    expect(calls.filter(c => c.method === 'PATCH').map(c => c.body), 'whole bytes, from the GB typed').toEqual([{ limitBytes: gb(55) }]);
+
+    /* The machine's report carries it: the list holds it as the budget the company has, beside the quick choices. */
+    expect(await within(budgetBlock).findByText('Machine budget saved.')).toBeInTheDocument();
+    expect(([...select.options].map(o => o.value))).toEqual([String(gb(10)), String(gb(20)), String(gb(55)), 'other']);
+    expect(select.value).toBe(String(gb(55)));
+  });
+
+  it("says what a company that takes more than its budget uses, of how much, and the size that lets work in again, which it offers to type (#2488)", async () => {
+    const stop: DiskReasonView = { code: 'budget_exhausted', scope: 'budget', effect: 'stop', actualBytes: gb(50.1), thresholdBytes: gb(20), resume: { usedAtMostBytes: gb(18) } };
+    const disk = baseDisk({ budget: { ...baseDisk().budget, limitBytes: gb(20), usedBytes: gb(50.1), reservedBytes: 0 }, admission: allWeights([stop]) });
+    const calls = mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': [200, { machines: [machineWithDisk(disk)], builtin: null }],
+      'PATCH /api/machines/m1/disk-budget': [202, { told: 1 }],
+    });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    const budgetBlock = region(card, 'Physical disk budget for this machine');
+    expect(within(budgetBlock).getByText(/This company already uses 50\.1\sGB here, more than its budget of 20\sGB\. Choose 58\sGB or more to start builds and full checks again at once, or free space\./)).toBeInTheDocument();
+    expect(within(card).getAllByText(/Physical usage has reached the applied machine budget: 50\.1\sGB used, 20\sGB limit/).length).toBeGreaterThan(0);
+    expect(within(card).getAllByText(/Free physical disk space or choose a bigger budget for this company below/).length, 'the way out is the choice below').toBeGreaterThan(0);
+    fireEvent.change(within(budgetBlock).getByLabelText('New budget'), { target: { value: 'other' } });
+    const size = within(budgetBlock).getByLabelText('Budget in whole GB') as HTMLInputElement;
+    expect(size.value, 'it starts at what lets work in again').toBe('58');
+    fireEvent.click(within(budgetBlock).getByRole('button', { name: 'Save' }));
+    await within(budgetBlock).findByText(/Budget sent to the machine/);
+    expect(calls.filter(c => c.method === 'PATCH').map(c => c.body)).toEqual([{ limitBytes: gb(58) }]);
+  });
+
+  it('says so when no budget the disk allows lets the work in, and offers none above what it allows', async () => {
+    /* A 40 GB computer disk with a 15 GB reserve allows 25 GB; 30 GB used would need 36. */
+    const disk = baseDisk({
+      budget: { ...baseDisk().budget, limitBytes: gb(20), usedBytes: gb(30), reservedBytes: 0 },
+      measures: { host: measure('host', gb(40), gb(30)), dockerVm: measure('dockerVm', gb(160), gb(108)) },
+    });
+    mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': [200, { machines: [machineWithDisk(disk)], builtin: null }],
+    });
+    render(<Machines me={ME} />);
+    const budgetBlock = region(await openResourcesCard(), 'Physical disk budget for this machine');
+    expect(within(budgetBlock).getByText(/more than its budget of 20\sGB and more than a budget on this disk can be \(at most 25\sGB\)\. Free space\./)).toBeInTheDocument();
+    fireEvent.change(within(budgetBlock).getByLabelText('New budget'), { target: { value: 'other' } });
+    expect(within(budgetBlock).getByText(/from 10\sGB to 25\sGB/)).toBeInTheDocument();
+    fireEvent.change(within(budgetBlock).getByLabelText('Budget in whole GB'), { target: { value: '26' } });
+    expect(within(budgetBlock).getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
   it('runs cleanup preview in alertdialog #29 (Cancel focused first, standard button order) and shows partial report without changing host or confirmed physical usage', async () => {
     const hostStop: DiskReasonView = {
       code: 'host_reserve',
@@ -560,7 +641,7 @@ describe('MachineDiskResources (#2375)', () => {
     expect(document.activeElement).toBe(previewBtn);
     expect(factValue(region(card, 'Docker VM disk'), 'Available')).toBe('109.4\u00A0GB');
     expect(factValue(region(card, 'Host disk'), 'Available')).toBe('13\u00A0GB');
-    expect(factValue(region(card, 'Hornhoof usage on this machine'), 'All installations')).toBe('12\u00A0GB');
+    expect(factValue(region(card, 'Hornhoof usage on this machine'), "Counted in this company's budget")).toBe('12\u00A0GB');
   });
 
   it('handles unavailable post-cleanup disk measure (after.state = unavailable), interrupted cleanup, and zero-byte cleanup without fabricating figures', async () => {
@@ -756,7 +837,7 @@ describe('MachineDiskResources review repairs (#2375)', () => {
     mockApi({ 'GET /api/subscriptions': [200, { subscriptions: SUBS }], 'GET /api/machines': machines(baseDisk()) });
     const r1 = render(<Machines me={ME} />);
     const card = await openResourcesCard();
-    expect(factValue(region(card, 'Hornhoof usage on this machine'), 'All installations')).toBe('12\u00A0GB');
+    expect(factValue(region(card, 'Hornhoof usage on this machine'), "Counted in this company's budget")).toBe('12\u00A0GB');
     expect(within(card).queryByText('Hornhoof in all')).not.toBeInTheDocument();
     expect(within(card).queryByText('Disk by part')).not.toBeInTheDocument();
     r1.unmount();

@@ -9,7 +9,7 @@ pipelines:
       - { name: "Write the brief", ownerRole: "DSN-PM" }
       - { name: "Explore directions", ownerRole: "DSN-UI", echelon: "development" }
       - { name: "Check the design", ownerRole: "DSN-QA", echelon: "review" }
-      - { name: "Hand over the files", ownerRole: "DSN-HEAD", handoffTo: [development, marketing] }
+      - { name: "Hand over the files", ownerRole: "DSN-HEAD" }
   - key: design-brand-assets
     name: "Brand assets"
     why: "For illustrations, presentation pieces or other reusable brand material."
@@ -22,7 +22,7 @@ pipelines:
     name: "Video editing"
     why: "For turning existing footage into a finished video."
     stages:
-      - { name: "Sort footage", ownerRole: "DSN-PM", handoffTo: [video_production], brief: "Send original production to Video production when it exists. For the local edit, record the brief and assign the keeper and footage check." }
+      - { name: "Sort footage", ownerRole: "DSN-PM", brief: "Send original production to Video production when it exists. For the local edit, record the brief and assign the keeper and footage check." }
       - { name: "Prove the hardest edit", ownerRole: "DSN-HEAD", brief: "Assign the edit probe and record its acceptance and look reference with the keeper." }
       - { name: "Check shot continuity", ownerRole: "DSN-QA", brief: "The keeper checks the footage against the brief, style sheet and set. Get a new take for any drift before the clip goes to the editor." }
       - { name: "Edit a rough cut", ownerRole: "DSN-UI", echelon: "development", brief: "Cut only from clips the keeper accepted. Keep key events in view and compose for the platform." }
