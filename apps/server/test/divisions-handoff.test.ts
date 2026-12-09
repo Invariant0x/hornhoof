@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agents, departments, divisionLinks, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
+import { agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
 import { chooseNextStage, returnStage, startStage } from '../src/modules/divisions/pipeline-steps.js';
 import { createCoordinationRoute } from '../src/modules/tasks/coordination-route.js';
 import { loadTask } from '../src/modules/tasks/state.js';
@@ -140,6 +140,25 @@ describe("the division's manager starts its work on the pipeline (#2484)", () =>
     await expect(startStage(c.app.ctx, { agentId: c.manager.id }, text.given.id, { title: 'Under a stage', brief: 'No.' })).rejects.toMatchObject({ status: 409 });
     await c.db.update(tasks).set({ status: 'cancelled', closedAt: new Date() }).where(eq(tasks.id, c.work.id));
     await expect(startStage(c.app.ctx, { agentId: c.manager.id }, c.work.id, { title: 'Late', brief: 'Late.' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('starts on the pipeline named, else on the default or the only one, and names them all where it cannot tell', async () => {
+    const c = await campaign();
+    const [campaignLine] = await c.db.update(divisionPipelines).set({ isDefault: true }).where(eq(divisionPipelines.divisionId, c.division.id)).returning();
+    /* A second pipeline of the division: an announcement Content makes. */
+    const [launch] = await c.db.insert(divisionPipelines).values({ companyId: c.work.companyId, divisionId: c.division.id, name: 'Launch', position: 1 }).returning();
+    await c.db.insert(divisionStages).values({ companyId: c.work.companyId, pipelineId: launch!.id, departmentId: c.dept('Content').id, name: 'Announcement' });
+    const start = (pipeline?: string) => startStage(c.app.ctx, { agentId: c.manager.id }, c.work.id, { ...(pipeline === undefined ? {} : { pipeline }), title: 'Work', brief: 'The work.' });
+    const both = "Your division's pipelines are Campaign and Launch: name one as pipeline.";
+    expect(await start(' lAUNCH ')).toMatchObject({ stage: 'Announcement' });
+    expect(await start()).toMatchObject({ stage: 'Brief and goal' });
+    await expect(start('Print')).rejects.toMatchObject({ status: 400, message: both });
+    await c.db.update(divisionPipelines).set({ isDefault: false }).where(eq(divisionPipelines.id, campaignLine!.id));
+    await expect(start()).rejects.toMatchObject({ status: 400, message: both });
+    await c.db.update(divisionPipelines).set({ archivedAt: new Date() }).where(eq(divisionPipelines.id, launch!.id));
+    expect(await start()).toMatchObject({ stage: 'Brief and goal' });
+    await c.db.update(divisionPipelines).set({ archivedAt: new Date() }).where(eq(divisionPipelines.id, campaignLine!.id));
+    await expect(start()).rejects.toMatchObject({ status: 400, message: 'Your division has no pipeline yet.' });
   });
 
   it('hands an accepted stage on once, and not again on a later move of it', async () => {
