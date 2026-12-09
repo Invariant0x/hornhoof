@@ -6,7 +6,8 @@ import { freestQuota, planQuotas } from '../src/modules/conversation/account-lim
 import { LIMIT_PROBE_MS } from '../src/modules/conversation/limits.js';
 import { enqueueTurn, pump } from '../src/modules/conversation/queue.js';
 import { agentState } from '../src/modules/conversation/state.js';
-import { nodeIdentity } from '../src/modules/nodes/hub.js';
+import { placement } from '../src/modules/conversation/placement.js';
+import { nodeIdentity, type NodeIdentity } from '../src/modules/nodes/hub.js';
 import { handleNodeMessage } from '../src/modules/nodes/messages.js';
 import { onlineIn, subView } from '../src/modules/subscriptions/views.js';
 import { failureCompany } from './failure-company.js';
@@ -40,7 +41,7 @@ async function plan(provider: 'codex' | 'claude' = 'codex') {
   const reads = (n: { id: string }, accountKey: string | null | undefined, limits: Limits | null) =>
     handleNodeMessage(c.ctx, nodeIdentity(n.id), { type: 'status', loggedIn: true, limits, ...(accountKey === undefined ? {} : { accountKey }) }, new Date());
   const used = (utilization: number, resetsAt = at(3)): Limits => ({ status: 'allowed', windows: [{ name: 'five_hour', utilization, resetsAt }], complete: true });
-  const hire = async (name: string) => (await c.db.insert(agents).values({ companyId: c.companyId, name, kind: 'worker', roleKey: 'DEV-BE', departmentId: c.dev.id, subscriptionId: plan!.id, model: '' }).returning())[0]!;
+  const hire = async (name: string, kind: 'worker' | 'head' = 'worker') => (await c.db.insert(agents).values({ companyId: c.companyId, name, kind, roleKey: 'DEV-BE', departmentId: c.dev.id, subscriptionId: plan!.id, model: '' }).returning())[0]!;
   const turn = (agentId: string) => enqueueTurn(c.ctx, { companyId: c.companyId, agentId, prompt: 'Start work.', createdBy: null });
   /* The node a job went out to; none while it waits. */
   const sentTo = (jobId: string) => c.sent.mock.calls.flatMap(([to, message]) => (message.type === 'job.run' && message.jobId === jobId && to.kind === 'node' ? [to.nodeId] : []));
@@ -156,6 +157,44 @@ describe('the quota of each account of a Codex plan (#2149)', () => {
     expect(await agentState(c.ctx, cid.id)).not.toHaveProperty('limitProbe');
     expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: UNKNOWN_WINDOW, utilization: 1, resetsAt: c.at(30) }] });
     expect((await c.planRow()).limits).not.toHaveProperty('probeAt');
+  });
+
+  it("holds the plan while every account on a machine on the line is at its limit, whatever the account of a machine away last read", async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.1));
+    /* Beta's machine goes away: the room its account read last is no room anybody can use now. */
+    const here = (id: NodeIdentity) => id.kind !== 'node' || id.nodeId !== c.beta.id;
+    vi.mocked(c.ctx.hub.isOnline).mockImplementation(here);
+    vi.mocked(c.ctx.hub.isReady).mockImplementation(here);
+    const ana = await c.hire('Ana');
+    const first = await c.turn(ana.id);
+    expect(c.sentTo(first)).toEqual([c.alpha.id]);
+    await c.refuses(first, "You've hit your usage limit.", { resetsAt: c.at(2) });
+    /* The turn waits and says until when, and the plan is held, so its agents may fall back to another plan. */
+    const ben = await c.hire('Ben');
+    expect(c.sentTo(await c.turn(ben.id))).toEqual([]);
+    expect(await agentState(c.ctx, ben.id)).toMatchObject({ queued: 1, limitUntil: c.at(2) });
+    expect((await c.planRow()).limits).toMatchObject({ status: 'rejected', windows: [c.used(0.5).windows[0], { name: UNKNOWN_WINDOW, utilization: 1, resetsAt: c.at(2) }] });
+    /* Beta is back with room of its account: the plan speaks for it again. */
+    vi.mocked(c.ctx.hub.isOnline).mockReturnValue(true);
+    vi.mocked(c.ctx.hub.isReady).mockReturnValue(true);
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.2));
+    expect((await c.planRow()).limits).toEqual(c.used(0.2));
+  });
+
+  it("places no turn of a head on a node whose account is at its limit, also while no other node has room for it", async () => {
+    const c = await plan();
+    await c.reads(c.alpha, ACCOUNT_A, c.used(0.5));
+    await c.reads(c.beta, ACCOUNT_B, c.used(0.5));
+    const ana = await c.hire('Ana');
+    const first = await c.turn(ana.id);
+    const [ran] = c.sentTo(first);
+    await c.refuses(first);
+    const head = await c.hire('Hal', 'head');
+    const free = c.other(ran!);
+    expect(await placement(c.ctx, head, c.plan, node => node.kind !== 'node' || node.nodeId !== free.id)).toBeNull();
+    expect(await placement(c.ctx, head, c.plan, () => true)).toMatchObject({ nodeId: free.id });
   });
 
   it("shows each account with its machines, whether its provider confirmed it and its last reading, but neither its key nor its address", async () => {

@@ -91,8 +91,11 @@ describe('a Codex refusal that names no window (#2149)', () => {
     expect(refusedLimits("You've hit your usage limit. Try again at Dec 9th, 2099 3:45 PM.", null, NOW, true, null, codex({ resetsAt: at(20) }))).toEqual({ status: 'rejected', windows: [unknown(at(20))] });
   });
 
-  it('takes no reset the provider said that is already past: the window is unknown until a probe', () => {
+  it("takes no reset the provider said that is already past: the time of the refusal's words, or the reset said before, else the window is unknown until a probe", () => {
     expect(refusedLimits("You've hit your usage limit.", null, NOW, true, null, codex({ resetsAt: at(-1) }))).toEqual({ status: 'rejected', windows: [unknown(null)], probeAt: probe });
+    expect(refusedLimits("You've hit your usage limit. Try again in 2h.", null, NOW, true, null, codex({ resetsAt: at(-1) }))).toEqual({ status: 'rejected', windows: [unknown(at(2))] });
+    const week: Limits = { status: 'allowed', windows: [{ name: 'seven_day', utilization: 0.9, resetsAt: at(50) }] };
+    expect(refusedLimits("You've hit your usage limit.", week, NOW, true, null, codex({ window: 'seven_day', resetsAt: at(-1) }))).toEqual({ status: 'rejected', windows: [{ name: 'seven_day', utilization: 1, resetsAt: at(50) }] });
   });
 
   it('ends the probe of a refusal with the next one that says its reset', () => {
