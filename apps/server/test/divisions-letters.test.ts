@@ -103,12 +103,14 @@ describe("what Hornhoof says of a department's task (в)", () => {
 
   it("keeps a task a person's own assistant gave out from the project manager a stuck request went to", async () => {
     const c = await divisionsCompany();
+    const own = await c.taskOf({ departmentId: c.content.id }, c.cora, 'A brief from Ava');
+    await brokeDown(c.ctx, c.cora.id, own, 'Stuck.');
+    expect(await triageOf(c, own.id)).toBe(c.mira.id);
+    expect((await call(await c.tools(c.mira), 'task', { task: own.number })).isError).toBeFalsy();
+    /* Work an assistant gave out goes back to it when stuck, so the task is made the assistant's after the request is open. */
     const [assistant] = await c.db.insert(agents).values({ companyId: c.companyId, name: 'Ava', kind: 'assistant', model: '' }).returning();
-    const given = await c.taskOf({ departmentId: c.content.id }, c.cora, 'A brief from Ava');
-    const [own] = await c.db.update(tasks).set({ createdByAgentId: assistant!.id }).where(eq(tasks.id, given.id)).returning();
-    await brokeDown(c.ctx, c.cora.id, own!, 'Stuck.');
-    expect(await triageOf(c, own!.id)).toBe(c.mira.id);
-    const read = await call(await c.tools(c.mira), 'task', { task: own!.number });
+    await c.db.update(tasks).set({ createdByAgentId: assistant!.id }).where(eq(tasks.id, own.id));
+    const read = await call(await c.tools(c.mira), 'task', { task: own.number });
     expect(read.isError).toBe(true);
   });
 
