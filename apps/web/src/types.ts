@@ -844,8 +844,9 @@ export type TurnView = {
 };
 
 /* What the repository's CI said of the head of a turn's branch once the turn ran past its deadline: the check that is red or
-   running and its link where it named them. */
-export type TurnDeadlineCi = { commit: string; state: string; line: string; check?: string; url?: string; at: string };
+   running and its link where it named them. A person who does not run the department gets its state and time alone, as the
+   commit, the check, its link and the line name the repository (#2437 Security). */
+export type TurnDeadlineCi = { commit?: string; state: string; line?: string; check?: string; url?: string; at: string };
 export type TurnDeadline = { at: string; hours: number; passed: boolean; task: { id: string; number: number; status: TaskLine['status'] } | null; ci: TurnDeadlineCi | null };
 
 /* A page of what went into a turn: its goals, the newest first, with the tasks under them; where the next page starts, none

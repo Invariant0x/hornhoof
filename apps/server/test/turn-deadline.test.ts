@@ -8,7 +8,7 @@ import { turnDeadlineRound, type DeadlineView } from '../src/modules/tasks/turn-
 import type { CiAt } from '../src/modules/testruns/github-ci.js';
 import { company } from './department-owner-fixture.js';
 import { BASE } from './development-echelons-fixture.js';
-import { as, ownDatabases } from './helpers.js';
+import { as, invitePerson, ownDatabases } from './helpers.js';
 import { approvalCard, readyInTurn } from './turn-release-fixture.js';
 
 ownDatabases();
@@ -97,15 +97,22 @@ describe('a turn past its deadline (#2437)', () => {
     expect(await f.deadlineOf(next.id)).toMatchObject({ at: f.at(97).toISOString(), passed: false, task: null });
   });
 
-  it('gives a new task in place of one closed with no release, and none once a release of the turn is recorded', async () => {
+  it('gives a new task in place of one closed with no release some hours on, and none once a release of the turn is recorded', async () => {
     const f = await turnOf();
     const open = async () => (await f.given()).filter(t => t.status !== 'done' && t.status !== 'cancelled');
     f.clock(48);
     await turnDeadlineRound(f.ctx);
     const [first] = await open();
-    /* The head lets it go while CI is red: the turn must not stand past its deadline with nobody asked to release it. */
+    /* The head lets it go while CI is red: the turn must not stand past its deadline with nobody asked to release it, nor
+       be asked again every minute (#2437 Security): six hours on, a new task. */
     await cancel(f.ctx, { agentId: f.head.id }, first!.id, 'CI is red; the release waits for it.');
-    f.clock(48.5);
+    for (const hours of [48 + 1 / 60, 48.5, 53.9]) {
+      f.clock(hours);
+      await turnDeadlineRound(f.ctx);
+    }
+    expect(await open()).toEqual([]);
+    expect(await f.given()).toHaveLength(1);
+    f.clock(54);
     await turnDeadlineRound(f.ctx);
     const [second, ...more] = await open();
     expect(more).toEqual([]);
@@ -115,7 +122,7 @@ describe('a turn past its deadline (#2437)', () => {
     /* The release recorded on it waits for its tag: closing the task meanwhile asks for no third. */
     await f.record(second!);
     await cancel(f.ctx, { agentId: f.head.id }, second!.id, 'Recorded; the tag follows.');
-    f.clock(49);
+    f.clock(61);
     await turnDeadlineRound(f.ctx);
     expect(await open()).toEqual([]);
     expect(await f.given()).toHaveLength(2);
@@ -130,7 +137,16 @@ describe('a turn past its deadline (#2437)', () => {
     const [task] = await f.given();
     const said = await f.deadlineOf();
     expect(said).toMatchObject({ passed: true, task: { number: task!.number }, ci: { commit: f.R, state: 'red', check: 'unit tests', url: RUN, at: f.at(48).toISOString() } });
-    expect(said!.ci!.line).toContain('red');
+    expect((said!.ci as { line: string }).line).toContain('red');
+    /* A person of another department reads that CI is red and since when, not the commit, the check or its link, which name
+       the repository: only the CEO's view and the people who run the department read where it is (#2437 Security). A person
+       of this department reads it whole. */
+    const [sales] = await f.db.insert(departments).values({ companyId: f.task.companyId, name: 'Sales', roleCode: 'SALES' }).returning();
+    const pat = await invitePerson(f.app, f.ceoToken, { name: 'Pat', email: 'pat@example.test', access: { departments: [sales!.id], teams: [] } });
+    const seenBy = async (token: string) => ((await f.app.inject({ method: 'GET', url: '/api/turns', ...as(token) })).json().turns as { id: string; deadline: DeadlineView | null }[]).find(t => t.id === f.turn.id)!.deadline;
+    expect((await seenBy(pat))!.ci).toEqual({ state: 'red', at: f.at(48).toISOString() });
+    const ola = await invitePerson(f.app, f.ceoToken, { name: 'Ola', email: 'ola@example.test', access: { departments: [f.task.departmentId!], teams: [] } });
+    expect((await seenBy(ola))!.ci).toEqual(said!.ci);
     /* The release of R is refused on red CI, and the turn stays open. */
     await expect(f.record(task!)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('red') as unknown });
     await releaseRound(f.ctx);

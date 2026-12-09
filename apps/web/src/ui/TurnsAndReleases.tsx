@@ -58,10 +58,18 @@ type Deadline = Messages['tasks']['board']['deadline'];
 
 /* What CI said of the head of the turn's branch, in the person's words where the state is one Hornhoof knows. */
 function ciWords(d: Deadline, ci: TurnDeadlineCi): string {
+  if (!ci.commit || ci.line === undefined) return stateWords(d, ci.state);
   const sha = ci.commit.slice(0, 8);
   const check = ci.check ?? '';
+  const line = ci.line;
   const said: Record<string, () => string> = { red: () => d.ciRed(check, sha), pending: () => d.ciPending(check, sha), absent: () => d.ciAbsent(sha), green: () => d.ciGreen(sha), none: () => d.ciNone };
-  return (said[ci.state] ?? (() => d.ciOther(ci.line)))();
+  return (said[ci.state] ?? (() => d.ciOther(line)))();
+}
+
+/* The state alone, for a person who does not run the department: no commit, check or line comes to them (#2437 Security). */
+function stateWords(d: Deadline, state: string): string {
+  const said: Record<string, string> = { ...d.ciState, none: d.ciNone };
+  return said[state] ?? d.ciState.other;
 }
 
 /* A link to the check only where it is a web address of its host. */

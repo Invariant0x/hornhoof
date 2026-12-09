@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
-import type { AgentViewer } from '../../auth/agent-view.js';
+import { ownsPlace, type AgentViewer } from '../../auth/agent-view.js';
 import { agents, departments, tasks, turnReleases, turns, type DeadlineCi } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { loggable } from '../../errors.js';
@@ -17,7 +17,8 @@ import { wakeAll } from './wake.js';
 /* #2437: a turn of a department that keeps a repository runs at most as many hours as the people who run the department set,
    48 unless they set 12 to 336, from the moment it opened. Past that, once anything was accepted into it, Hornhoof gives the
    department's head one task to release what was accepted. A second comes only in place of one closed while no release of
-   the turn was recorded, so a turn past its deadline never stands with nobody asked to release it. The release goes the one way every
+   the turn was recorded, and a few hours after that one closed, so a turn past its deadline never stands with nobody asked to
+   release it, and a head who lets it go while CI is red is not asked again every minute. The release goes the one way every
    release goes (releases.ts): the record of its exact commit on the repository's green CI and the department's commit rule or
    autonomous release, main fast-forwarded and tagged. Its tag closes the turn and opens the next at once, and what the release
    leaves out and the work still going on go into that one, as every release does. Nothing here records, approves or tags. While
@@ -29,6 +30,8 @@ import { wakeAll } from './wake.js';
 const HOUR_MS = 3_600_000;
 /* How long what CI said of a turn past its deadline stands before it is read again. */
 const CI_AGAIN_MS = 5 * 60_000;
+/* How long after its release task closed with no release a turn is asked again: never once a minute (#2437 Security). */
+const ASK_AGAIN_MS = 6 * HOUR_MS;
 
 type Turn = typeof turns.$inferSelect;
 type Department = typeof departments.$inferSelect;
@@ -52,18 +55,22 @@ export async function turnDeadlineRound(ctx: Ctx, now = new Date()): Promise<voi
 
 /* A turn past its deadline that holds an accepted result has an open release task, and then what CI says of its branch. */
 async function pastDeadline(ctx: Ctx, turn: Turn, department: Department, now: Date): Promise<void> {
-  if (!(await releaseAsked(ctx, turn)) && !(await askRelease(ctx, turn, department))) return;
+  if (!(await releaseAsked(ctx, turn, now)) && !(await askRelease(ctx, turn, department))) return;
   await noteCi(ctx, turn, now);
 }
 
-/* Whether the turn's release is in hand: its release task is open, or a release of the turn was recorded and waits for its
-   tag, whatever became of the task since. */
-async function releaseAsked(ctx: Pick<Ctx, 'db'>, turn: Turn): Promise<boolean> {
+/* Whether the turn's release is in hand: its release task is open or closed only lately, or a release of the turn was
+   recorded and waits for its tag, whatever became of the task since. */
+async function releaseAsked(ctx: Pick<Ctx, 'db'>, turn: Turn, now: Date): Promise<boolean> {
   if (!turn.deadlineTaskId) return false;
-  const [task] = await ctx.db.select({ status: tasks.status }).from(tasks).where(eq(tasks.id, turn.deadlineTaskId));
-  if (task && !CLOSED.includes(task.status)) return true;
+  const [task] = await ctx.db.select({ status: tasks.status, closedAt: tasks.closedAt }).from(tasks).where(eq(tasks.id, turn.deadlineTaskId));
+  if (task && !letGoLongAgo(task, now)) return true;
   return (await ctx.db.select(idOnly(turnReleases)).from(turnReleases).where(eq(turnReleases.turnId, turn.id)).limit(1)).length > 0;
 }
+
+/* A release task closed at least a few hours ago. */
+const letGoLongAgo = (task: Pick<typeof tasks.$inferSelect, 'status' | 'closedAt'>, now: Date): boolean =>
+  CLOSED.includes(task.status) && now.getTime() - (task.closedAt?.getTime() ?? 0) >= ASK_AGAIN_MS;
 
 /* The release task of a turn that holds an accepted result: the first, or a new one in place of one closed with no release. */
 const askRelease = async (ctx: Ctx, turn: Turn, department: Department): Promise<boolean> =>
@@ -145,15 +152,22 @@ function ciSaid(ci: CiAt, commit: string, now: Date): DeadlineCi {
 
 /* A department's open turn and its deadline, as its card shows it: when, the release task for whoever sees it, and what CI
    said of the head of its branch since. None for a turn that is closed or of a department that releases nothing. */
-export type DeadlineView = { at: string; hours: number; passed: boolean; task: { id: string; number: number; status: string } | null; ci: DeadlineCi | null };
+export type DeadlineView = { at: string; hours: number; passed: boolean; task: { id: string; number: number; status: string } | null; ci: DeadlineCi | ShortCi | null };
+/* What CI said, without the commit, the check, its link or the line, which name the repository. */
+export type ShortCi = Pick<DeadlineCi, 'state' | 'at'>;
 
 export async function deadlineView(db: Ctx['db'], turn: Turn, viewer: AgentViewer, now = new Date()): Promise<DeadlineView | null> {
   if (turn.status !== 'open' || !turn.departmentId) return null;
   const [department] = await db.select({ repoUrl: departments.repoUrl, parentId: departments.parentId, hours: departments.turnMaxHours }).from(departments).where(eq(departments.id, turn.departmentId));
   if (!department?.repoUrl || department.parentId) return null;
   const at = turnDeadline(turn, department.hours);
-  return { at: at.toISOString(), hours: department.hours ?? DEFAULT_TURN_HOURS, passed: at <= now, task: await deadlineTask(db, turn, viewer), ci: turn.deadlineCi ?? null };
+  return { at: at.toISOString(), hours: department.hours ?? DEFAULT_TURN_HOURS, passed: at <= now, task: await deadlineTask(db, turn, viewer), ci: ciSeenBy(viewer, turn.departmentId, turn.deadlineCi) };
 }
+
+/* What CI said, as the viewer reads it: whole for the CEO's view and the department's owner, who alone read where its
+   repository is (org/routes.ts) and its commits (sight.ts); its state and when, for everyone else (#2437 Security). */
+const ciSeenBy = (viewer: AgentViewer, departmentId: string, ci: DeadlineCi | null): DeadlineCi | ShortCi | null =>
+  !ci || viewer.full || ownsPlace(viewer, { departmentId }) ? ci : { state: ci.state, at: ci.at };
 
 async function deadlineTask(db: Ctx['db'], turn: Turn, viewer: AgentViewer): Promise<DeadlineView['task']> {
   if (!turn.deadlineTaskId) return null;

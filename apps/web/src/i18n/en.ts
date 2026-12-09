@@ -2372,6 +2372,13 @@ export const en = {
         ciNone: 'The repository has no CI: the release waits for its record and tag.',
         ciOther: (line: string) => `The release waits: ${line}`,
         ciLink: 'Open the check',
+        ciState: {
+          red: "The release waits: CI is red on the head of the turn's branch.",
+          pending: "The release waits for CI on the head of the turn's branch.",
+          absent: "No CI run on the head of the turn's branch yet: it starts as the release is recorded.",
+          green: "CI is green on the head of the turn's branch: the release waits for its record and tag.",
+          other: "The release waits for the repository's CI.",
+        },
       },
       nothingYet: 'No turns and no tasks yet. Tell the orchestrator or a department head what to do, and the work shows up here.',
       pickDepartment: 'Pick a department of yours above to see its list for later turns.',

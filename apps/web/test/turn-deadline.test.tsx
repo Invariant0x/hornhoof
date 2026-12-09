@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { LanguageProvider } from '../src/i18n';
@@ -76,7 +76,27 @@ describe('the deadline on the card of a turn (#2437)', () => {
     expect(within(status).queryByRole('link')).toBeNull();
   });
 
+  /* #2437 Security: a person who does not run the department reads what state CI is in, not the commit, the check or its link,
+     which name the repository; the server sends them no more. */
+  it.each([
+    ['red', "The release waits: CI is red on the head of the turn's branch."],
+    ['pending', "The release waits for CI on the head of the turn's branch."],
+    ['absent', "No CI run on the head of the turn's branch yet: it starts as the release is recorded."],
+    ['green', "CI is green on the head of the turn's branch: the release waits for its record and tag."],
+    ['none', 'The repository has no CI: the release waits for its record and tag.'],
+    ['stripped', "The release waits for the repository's CI."],
+  ])('says only what state CI is in to a person who does not run the department (%s)', async (state, words) => {
+    openTurns(turnWith(due({ passed: true, ci: { state, at: '2099-12-10T07:05:00.000Z' } })), NONE);
+    const status = passedLine(await screen.findByText(/^Past its deadline/));
+    expect(status.textContent).toContain(words);
+    expect(status.textContent).not.toContain('undefined');
+    expect(within(status).queryByRole('link')).toBeNull();
+  });
+
   it('says it in Russian', async () => {
+    openTurns(turnWith(due({ passed: true, ci: { state: 'red', at: '2099-12-10T07:05:00.000Z' } })), NONE, [], 'ru');
+    expect(passedLine(await screen.findByText(/^Срок хода вышел/)).textContent).toContain('Выпуск ждет: CI красный на вершине ветки хода.');
+    cleanup();
     openTurns(turnWith(due({ passed: true, task: { id: 'x77', number: 77, status: 'working' }, ci: ci({ state: 'red', check: 'unit tests', url: RUN }) })), NONE, [], 'ru');
     const said = passedLine(await screen.findByText(/^Срок хода вышел/));
     expect(said.textContent).toMatch(/Срок хода вышел .+, через 48 ч после начала: принятое выходит выпуском\./);
