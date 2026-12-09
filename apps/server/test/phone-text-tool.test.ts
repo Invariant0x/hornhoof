@@ -134,7 +134,7 @@ it('returns a partial typing position through the server before its request time
   const executor = new PhoneExecutor({
     adb: {
       connect: async () => 'connected', pair: async () => 'paired',
-      devices: async () => [{ serial, status: 'device', model: null }], identity: async () => grant.binding.hardwareKey,
+      devices: async () => [{ serial, status: 'device', model: null }], reconnect: async () => {}, identity: async () => grant.binding.hardwareKey,
       tree: adb.tree.bind(adb), type: adb.type.bind(adb), screenshot: async () => Buffer.alloc(0),
       act: async () => {}, readiness: async () => [],
     },

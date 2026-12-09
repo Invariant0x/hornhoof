@@ -61,7 +61,7 @@ roles:
     description: "Engineer of software behavior verification and test coverage gaps."
   DIV-PRJ:
     title: "Project manager"
-    description: "Takes the division's tasks, hands them to its departments' heads and keeps the plan, deadlines and hand-offs."
+    description: "Keeps the division's tracker, watches that its goals are met and puts them in plain words, and watches the hand-offs between its departments and their dates."
   DSN-HEAD:
     title: "Head of design"
     description: "Leader for product design and design quality."
@@ -492,7 +492,7 @@ skills:
     description: "Sends one letter a day: what waits for a decision, what is late, what stands and what finished."
   hh-division-handoff:
     title: "Hand-offs between departments"
-    description: "Hands the division's work to its departments and follows it along the pipeline, returns included."
+    description: "Watches the hand-offs Hornhoof makes between the division's departments and their dates, chooses the way on at a fork, and passes no task by hand."
   hh-fix-loop:
     title: "Fix loop"
     description: "Sends failed work back with the findings, and changes course when attempts stop producing evidence."
@@ -849,3 +849,8 @@ teams:
   VID-TEAM:
     title: "Shot reference team"
     description: "Prepares shot reference frames with the character and style keeper."
+
+divisions:
+  marketing:
+    title: "Marketing"
+    description: "Content, video production and the management of campaigns, with one project manager who hands each campaign from department to department."
