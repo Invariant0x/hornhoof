@@ -10,7 +10,7 @@ function phone() {
   vi.setSystemTime(new Date('2026-11-17T00:00:00Z'));
   const adb: PhoneDriver = {
     connect: vi.fn(async () => 'connected' as const), pair: vi.fn(async () => 'paired' as const),
-    devices: vi.fn(async () => [{ serial, status: 'device' as const, model: null }]),
+    devices: vi.fn(async () => [{ serial, status: 'device' as const, model: null }]), reconnect: vi.fn(async () => {}),
     identity: vi.fn(async () => 'a'.repeat(64)), tree: vi.fn(async () => ''),
     screenshot: vi.fn(async () => Buffer.from('unreadable recorded picture')), act: vi.fn(async () => {}), type: vi.fn(async () => ({ next: 0 })),
     readiness: vi.fn(async () => []),
