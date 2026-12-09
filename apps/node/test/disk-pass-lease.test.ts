@@ -96,18 +96,18 @@ describe('the turn to walk the disk in the machine book', () => {
 
   it('takes a lease no one can read for a free one, and keeps the rest of the book', async () => {
     const dir = folder(), time = clock();
-    await book(dir, time).setBudget({ limitBytes: DISK_BUDGETS[0] });
+    await book(dir, time).setBudget({ group: 'company-a', limitBytes: DISK_BUDGETS[0] });
     const file = join(dir, DISK_LEDGER_FILE);
     const state = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     writeFileSync(file, JSON.stringify({ ...state, pass: { node: 42, until: 'soon' }, passes: 'all of them' }));
     expect(await walk(dir, time, 'node-a')).toBe('walk');
     expect(readdirSync(dir).filter(name => name.includes('broken'))).toEqual([]);
-    expect((await book(dir, time).read()).limitBytes).toBe(DISK_BUDGETS[0]);
+    expect((await book(dir, time).read()).limits['company-a']).toBe(DISK_BUDGETS[0]);
   });
 
   it('takes a lease that ends further off than an interval for none, as no walk by the machine clock writes one, so it holds no node without end', async () => {
     const dir = folder(), time = clock();
-    await book(dir, time).setBudget({ limitBytes: DISK_BUDGETS[0] });
+    await book(dir, time).setBudget({ group: 'company-a', limitBytes: DISK_BUDGETS[0] });
     const file = join(dir, DISK_LEDGER_FILE);
     /* What a node of another installation, or a clock that went back, leaves in the book. */
     const farOff = () => {
@@ -147,7 +147,7 @@ const Released = z.object({
 describe('the book between releases (#86)', () => {
   it('reads as the book of the release before, with its turn and walks, and a book that release wrote back reads with the turn free', async () => {
     const dir = folder(), time = clock();
-    await book(dir, time).setBudget({ limitBytes: DISK_BUDGETS[0] });
+    await book(dir, time).setBudget({ group: 'company-a', limitBytes: DISK_BUDGETS[0] });
     await walk(dir, time, 'node-a');
     await book(dir, time).finishPass('node-a');
     const file = join(dir, DISK_LEDGER_FILE);
@@ -156,7 +156,7 @@ describe('the book between releases (#86)', () => {
     /* A node of that release writes the book back: what it does not know goes. */
     writeFileSync(file, JSON.stringify(before.data));
     expect(await walk(dir, time, 'node-b'), 'the lease went with the fields that release does not know').toBe('walk');
-    expect((await book(dir, time).read()).limitBytes).toBe(DISK_BUDGETS[0]);
+    expect((await book(dir, time).read()).limits['company-a']).toBe(DISK_BUDGETS[0]);
   });
 });
 
