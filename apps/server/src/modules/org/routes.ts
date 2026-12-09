@@ -6,7 +6,8 @@ import type { Ctx } from '../../app.js';
 import { WHOLE } from '../../auth/access.js';
 import { knowsAgentId, seesAgentId, viewerOf, type AgentViewer } from '../../auth/agent-view.js';
 import { personColumns, requirePerson } from '../../auth/session.js';
-import { agents, companies, departments, people, personAccess, subscriptions, teams, turns } from '../../db/schema.js';
+import type { DivisionPipeline, DivisionView } from '@hornhoof/protocol/divisions';
+import { agents, companies, departments, divisionLinks, divisionPipelines, divisionStages, divisions, people, personAccess, subscriptions, teams, turns } from '../../db/schema.js';
 import { employeeOrder } from '../agents/order.js';
 import { agentWork } from '../agents/work.js';
 import { modelLimitUntil } from '../conversation/limits.js';
@@ -77,6 +78,49 @@ const waysInside = (viewer: AgentViewer, ways: readonly Channel[], id: string) =
 
 /* The ways over the map run between places: which of them are alive says what the whole company does, for everyone of it. */
 const liveWays = (ways: readonly Channel[]) => ways.filter(w => w.from.kind !== 'agent' && w.to.kind !== 'agent');
+
+/* The pipelines of the company's divisions that are not archived, each with its stages and the links between them. */
+async function divisionPipelinesOf(db: Ctx['db'], companyId: string): Promise<{ divisionId: string; view: DivisionPipeline }[]> {
+  const pipelines = await db.select().from(divisionPipelines).where(and(eq(divisionPipelines.companyId, companyId), isNull(divisionPipelines.archivedAt))).orderBy(asc(divisionPipelines.position), asc(divisionPipelines.createdAt));
+  const stages = await db.select().from(divisionStages).where(eq(divisionStages.companyId, companyId)).orderBy(asc(divisionStages.position));
+  const links = await db.select().from(divisionLinks).where(eq(divisionLinks.companyId, companyId));
+  return pipelines.map(p => ({
+    divisionId: p.divisionId,
+    view: {
+      id: p.id,
+      name: p.name,
+      isDefault: p.isDefault,
+      stages: stages.filter(s => s.pipelineId === p.id).map(s => ({ id: s.id, departmentId: s.departmentId, name: s.name })),
+      links: links.filter(l => l.pipelineId === p.id).map(l => ({ from: l.fromStageId, to: l.toStageId, kind: l.kind })),
+    },
+  }));
+}
+
+/* The company's divisions as its map reads them (#2470): each with its departments in the company's order, its pipelines,
+   and its project manager shown as its departments' employees are. A removed division is gone. */
+async function divisionsOf<E extends { id: string }>(
+  db: Ctx['db'],
+  companyId: string,
+  tops: readonly { id: string; divisionId: string | null }[],
+  managers: (divisionId: string) => E[],
+): Promise<(DivisionView & { manager: E | null })[]> {
+  const rows = await db.select().from(divisions).where(and(eq(divisions.companyId, companyId), isNull(divisions.removedAt))).orderBy(asc(divisions.position), asc(divisions.createdAt));
+  const pipelines = rows.length ? await divisionPipelinesOf(db, companyId) : [];
+  return rows.map(v => {
+    const manager = managers(v.id)[0] ?? null;
+    return {
+      id: v.id,
+      name: v.name,
+      about: v.about,
+      templateKey: v.templateKey,
+      ownerPersonId: v.ownerPersonId,
+      managerAgentId: manager?.id ?? null,
+      manager,
+      departmentIds: tops.filter(d => d.divisionId === v.id).map(d => d.id),
+      pipelines: pipelines.filter(p => p.divisionId === v.id).map(p => p.view),
+    };
+  });
+}
 
 export function orgRoutes(app: FastifyInstance, ctx: Ctx): void {
   const { db, hub, templates, bus } = ctx;
@@ -153,10 +197,11 @@ export function orgRoutes(app: FastifyInstance, ctx: Ctx): void {
     };
     const failures = await agentFailureStates(ctx, me.companyId, allAgents.map(a => a.id));
     const holds = new Map(await Promise.all(allAgents.map(async a => [a.id, planHoldView(await planHeld(ctx, a, subs.get(a.subscriptionId!)))] as const)));
-    const employeesOf = (dept: (typeof depts)[number]) =>
+    /* The employees of a department, or the manager of a division, which belongs to no department. */
+    const employeesOf = (place: Pick<(typeof depts)[number], 'id' | 'templateKey'>, of: 'departmentId' | 'divisionId') =>
       allAgents
-        .filter(a => a.departmentId === dept.id && a.kind !== 'orchestrator')
-        .sort(employeeOrder(templates, dept.templateKey))
+        .filter(a => a[of] === place.id && a.kind !== 'orchestrator')
+        .sort(employeeOrder(templates, place.templateKey))
         .map(a => {
           const sub = a.subscriptionId ? subs.get(a.subscriptionId) : undefined;
           const role = a.roleKey ? templates.roles.get(a.roleKey) : undefined;
@@ -264,6 +309,7 @@ export function orgRoutes(app: FastifyInstance, ctx: Ctx): void {
           ? { ...views.get(p.id)!, deputy: false }
           : { ...views.get(p.id)!, deputy: true, departments: homes.get(p.id)! },
       ),
+      divisions: await divisionsOf(db, me.companyId, topDepts, id => employeesOf({ id, templateKey: null }, 'divisionId')),
       /* Products are departments inside a department; the map shows only the top level and lists the products on it. */
       departments: await Promise.all(topDepts.map(async d => ({
           id: d.id,
@@ -273,9 +319,10 @@ export function orgRoutes(app: FastifyInstance, ctx: Ctx): void {
           roleCode: d.roleCode,
           about: d.about,
           ownerPersonId: ownerOf(owners, d.id),
+          divisionId: d.divisionId,
           agents: agentsOf(d.id),
           people: inDepartment(d.id),
-          employees: employeesOf(d),
+          employees: employeesOf(d, 'departmentId'),
           roles: rolesOf(d),
           products: depts.filter(p => p.parentId === d.id).map(p => ({ id: p.id, name: deptName(p), repository: repositoryOf(p) })),
           current: currentOf(d.id),

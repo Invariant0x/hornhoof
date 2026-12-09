@@ -122,6 +122,43 @@ it.each([
   expect(within(ready).queryByText(t.phones.notConnected.hint)).toBeNull();
 });
 
+it.each([
+  ['en', en, /Allow/, /Unplug|plug it in again/i, /looks for it again by itself|comes back/i],
+  ['ru', ru, /Разрешить/, /Выньте кабель/, /вернется/],
+] as const)('says in %s, in plain words and with no commands, what a person does for each reason the computer does not list a phone ready', async (language, t, allow, replug, byItself) => {
+  localStorage.setItem('hh-lang', language);
+  onTestFinished(() => { localStorage.removeItem('hh-lang'); });
+  const away = { ...PHONE, online: false, state: 'offline' as const, connection: 'not_connected' as const };
+  const phones: PhoneView[] = [
+    { ...away, id: 'a', name: 'Server away', problem: 'adb_down' },
+    { ...away, id: 'b', name: 'Waits for allow', problem: 'unauthorized' },
+    { ...away, id: 'c', name: 'Does not answer', problem: 'offline' },
+    { ...away, id: 'd', name: 'Not in the list', problem: 'not_listed' },
+    /* A reason a newer server names that this page does not know yet. */
+    { ...away, id: 'e', name: 'Reason not known yet', problem: 'usb_power' as unknown as PhoneView['problem'] },
+  ];
+  mockApi({ 'GET /api/phones': [200, { phones }] });
+  render(<LanguageProvider><Phones me={ME} machines={[MACHINE]} /></LanguageProvider>);
+  await until(() => screen.queryByRole('article', { name: 'Server away' }));
+  const card = (name: string) => screen.getByRole('article', { name });
+  const { problems } = t.phones.notConnected;
+  expect(within(card('Server away')).getByText(problems.adb_down.hint)).toBeInTheDocument();
+  expect(within(card('Server away')).getByText(problems.adb_down.state)).toHaveClass('status', 'not_connected');
+  expect(within(card('Waits for allow')).getByText(problems.unauthorized.hint)).toBeInTheDocument();
+  expect(within(card('Does not answer')).getByText(problems.offline.hint)).toBeInTheDocument();
+  expect(within(card('Not in the list')).getByText(t.phones.notConnected.hint)).toBeInTheDocument();
+  expect(within(card('Reason not known yet')).getByText(t.phones.notConnected.state)).toHaveClass('status', 'not_connected');
+  expect(within(card('Reason not known yet')).getByText(t.phones.notConnected.hint)).toBeInTheDocument();
+  expect(problems.unauthorized.hint).toMatch(allow);
+  expect(problems.offline.hint).toMatch(replug);
+  for (const problem of [problems.adb_down, problems.unauthorized, problems.offline]) {
+    expect(problem.hint).toMatch(byItself);
+    expect(`${problem.state} ${problem.hint}`).not.toMatch(/\badb\b|\bkill\b|\bsudo\b|\$ /i);
+  }
+  /* A phone is told only the reason it has, not the usual advice besides. */
+  expect(within(card('Waits for allow')).queryByText(t.phones.notConnected.hint)).toBeNull();
+});
+
 it.each([['en', en], ['ru', ru]] as const)('in %s shows a phone its computer does not see as a state to act on, with Watch off and its reason, and Stop on', async (language, t) => {
   localStorage.setItem('hh-lang', language);
   onTestFinished(() => { localStorage.removeItem('hh-lang'); });

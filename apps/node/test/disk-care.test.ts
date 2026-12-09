@@ -11,7 +11,7 @@ import { CheckClient } from '../src/check-client.js';
 import { setCheckClient, suspendCheckSlots, withCheckSlot } from '../src/check-queue.js';
 import { CHECK_DISK_RESERVE_BYTES, DISK_PASS_MS, diskReason, isDiskWord, startDiskCare, takeDiskWord, type DiskWord } from '../src/disk/care.js';
 import { HOST_DISK_FILE } from '../src/disk/host.js';
-import { DiskLedger, type BudgetChange } from '../src/disk/ledger.js';
+import { DiskLedger } from '../src/disk/ledger.js';
 import { OWNER_FILE } from '../src/disk/leftovers.js';
 import { nodeIdentity } from '../src/keys.js';
 import { runNode } from '../src/main.js';
@@ -21,6 +21,8 @@ import { eventually } from '../../../test-support/eventually.mjs';
 import { testPort } from '../../../test-support/ports.mjs';
 
 const GB = 1_000_000_000;
+/* The company the nodes of these tests serve: its budget is the one they count against (#2488). */
+const COMPANY = 'company-a';
 const folders: string[] = [];
 const cares: { stop(): void }[] = [];
 afterEach(() => {
@@ -32,7 +34,7 @@ afterEach(() => {
 /* The temporary folder of a care is a folder of its own, never the machine's. */
 function care(dir: string, free: () => number, extra: { total?: number; env?: Record<string, string>; readTasks?: () => Promise<TaskStates | null> } & Partial<Parameters<typeof startDiskCare>[0]> = {}) {
   const { total = 100 * GB, env = { HORNHOOF_DISK_SHARE: '0', HORNHOOF_DISK_GB: '20' }, ...more } = extra;
-  const started = startDiskCare({ dir, tmp: join(dir, 'os-tmp'), owner: { user: null, home: null }, env, checking: () => false, log: () => {}, disk: () => ({ total, free: free() }), firstMs: 60_000, ...more });
+  const started = startDiskCare({ dir, tmp: join(dir, 'os-tmp'), owner: { user: null, home: null }, env, checking: () => false, log: () => {}, disk: () => ({ total, free: free() }), firstMs: 60_000, company: COMPANY, ...more });
   cares.push(started);
   return started;
 }
@@ -380,7 +382,7 @@ describe("a node's disk care", () => {
     granting();
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
-    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 20 * GB });
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 20 * GB });
     /* Docker's disk has 4.5 GB free: over the 3.3 GB a light check waits for, not with the 2 GB its room in the budget takes;
        a test run left 10 GB of it, which appears after the last pass. */
     let appeared = false, stale = '';
@@ -401,7 +403,7 @@ describe("a node's disk care", () => {
     granting();
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
-    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 20 * GB });
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 20 * GB });
     const disk = care(dir, () => 4.5 * GB, { shared, node: 'node-a', settleMs: 0 });
     await disk.pass();
     await expect(withCheckSlot(async () => {}, { label: 'tsc', light: true })).rejects.toThrow(/Docker's disk is short: 2\.5 GB free after this write/);
@@ -502,8 +504,8 @@ describe("a node's care of the machine's disk as a whole (#2374)", () => {
   it('holds back only heavy work while the shared budget is spent, counting what the other nodes of the machine take', async () => {
     const checks = connected();
     const shared = sharedWith({ total: 500 * GB, free: 200 * GB });
-    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 10 * GB });
-    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 11 * GB }, () => ({ turn: { status: 'allowed', reasons: [] }, light: { status: 'allowed', reasons: [] }, heavy: { status: 'allowed', reasons: [] } }));
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 11 * GB }, () => ({ turn: { status: 'allowed', reasons: [] }, light: { status: 'allowed', reasons: [] }, heavy: { status: 'allowed', reasons: [] } }));
     const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
     await disk.pass();
     /* What node-b said, and the little node-a's own empty folders take. */
@@ -546,7 +548,7 @@ describe("the owner's choice of a machine's disk budget (#2374)", () => {
     const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
     await disk.setBudget({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
     expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 10 * GB }, hostReserveBytes: 30 * GB, heldSince: null });
-    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limitBytes: 10 * GB, hostReserveBytes: 30 * GB });
+    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limitBytes: 20 * GB, limits: { [COMPANY]: 10 * GB }, hostReserveBytes: 30 * GB });
   });
 
   it("never keeps more than half the computer's disk free for the reserve the owner set, so no word holds every installation for good", async () => {
@@ -558,10 +560,10 @@ describe("the owner's choice of a machine's disk budget (#2374)", () => {
   });
 
   it("takes the owner's word from Hornhoof: a budget with the fields given, a new look now, and says when a budget was not kept", async () => {
-    const asked: (BudgetChange | 'look')[] = [];
+    const asked: ({ companyId?: string | undefined; limitBytes?: number | null | undefined; hostReserveBytes?: number | null | undefined } | 'look')[] = [];
     const lines: string[] = [];
     const fake = {
-      setBudget: (change: BudgetChange) => {
+      setBudget: (change: { companyId?: string | undefined; limitBytes?: number | null | undefined; hostReserveBytes?: number | null | undefined }) => {
         asked.push(change);
         return change.limitBytes === DISK_BUDGETS[1] ? Promise.reject(new Error('the book is locked')) : Promise.resolve();
       },
@@ -596,6 +598,82 @@ describe("the owner's choice of a machine's disk budget (#2374)", () => {
   });
 });
 
+describe("the budget of each company on a machine (#2488)", () => {
+  const ALL: Admission = { status: 'allowed', reasons: [] };
+  const allowedAll = () => ({ turn: ALL, light: ALL, heavy: ALL });
+  /* The machine's shared volume, with a computer disk of 500 GB the updater measured a minute ago: its reserve by default is a twentieth, 25 GB. */
+  const measuredShared = () => {
+    const shared = node();
+    writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), total: 500 * GB, free: 200 * GB }));
+    return shared;
+  };
+
+  it("counts a node's folders against its company's budget alone: another company's use never stops it, and its own budget stays its own", async () => {
+    const shared = measuredShared();
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-z', company: 'company-z' }, { ownBytes: 50 * GB, dockerBytes: GB }, allowedAll);
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a' });
+    await disk.pass();
+    expect(disk.report()?.machine?.budget.usedBytes, "only the Docker part both take, and the little node-a's own empty folders take").toBeLessThan(GB + 1_000_000);
+    expect(disk.report()?.machine).toMatchObject({ budget: { limitBytes: 20 * GB }, admission: { heavy: { status: 'allowed' } } });
+    await disk.setBudget({ limitBytes: 60 * GB });
+    expect(disk.report()?.machine?.budget.limitBytes).toBe(60 * GB);
+    const other = await new DiskLedger({ dir: shared }).pass({ node: 'node-z', company: 'company-z' }, { ownBytes: 50 * GB, dockerBytes: GB }, allowedAll);
+    expect(other.book, 'the other company keeps the default, and its 51 GB is over it').toMatchObject({ limitBytes: 20 * GB, usedBytes: 51 * GB });
+  });
+
+  it("lets a budget of any whole bytes up to the computer's disk less the reserve it keeps in, and refuses one above that for the node to say", async () => {
+    const shared = measuredShared();
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared });
+    await disk.setBudget({ limitBytes: 475 * GB });
+    expect(disk.report()?.machine?.budget.limitBytes, 'the disk of 500 GB less the reserve of 25 GB').toBe(475 * GB);
+    await expect(disk.setBudget({ limitBytes: 475 * GB + 1 })).rejects.toThrow('at most 475 GB');
+    await expect(disk.setBudget({ limitBytes: 401 * GB, hostReserveBytes: 100 * GB }), 'for the reserve the word sets with it').rejects.toThrow('at most 400 GB');
+    await disk.setBudget({ limitBytes: 400 * GB, hostReserveBytes: 100 * GB });
+    await expect(disk.setBudget({ limitBytes: 251 * GB, hostReserveBytes: 9_007_199_254_740_991 }), 'the reserve is never more than half of the disk').rejects.toThrow('at most 250 GB');
+    expect(disk.report()?.machine?.budget.limitBytes).toBe(400 * GB);
+    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limits: { [COMPANY]: 400 * GB }, hostReserveBytes: 100 * GB });
+  });
+
+  it("lets nothing above 20 GB in while the computer's disk is not measured, nor a budget below 10 GB or in fractions of a byte", async () => {
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared: null });
+    await expect(disk.setBudget({ limitBytes: 30 * GB })).rejects.toThrow('at most 20 GB');
+    await disk.setBudget({ limitBytes: 20 * GB });
+    await expect(disk.setBudget({ limitBytes: 9 * GB })).rejects.toThrow('at least 10 GB');
+    await expect(disk.setBudget({ limitBytes: 25.5 * GB + 0.5 })).rejects.toThrow('whole number of bytes');
+  });
+
+  it("keeps the budget of the company the word names, which a node that does not know its company yet takes for its own, and says when a budget was not kept", async () => {
+    const shared = measuredShared();
+    const lines: string[] = [];
+    const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, company: null, node: 'node-a' });
+    await takeDiskWord(disk, { type: 'disk.budget', companyId: 'company-z', limitBytes: 50 * GB }, line => lines.push(line));
+    await takeDiskWord(disk, { type: 'disk.budget', companyId: 'company-z', hostReserveBytes: 30 * GB }, line => lines.push(line));
+    expect(await new DiskLedger({ dir: shared }).read()).toMatchObject({ limits: { 'company-z': 50 * GB }, hostReserveBytes: 30 * GB });
+    await takeDiskWord(disk, { type: 'disk.budget', companyId: 'company-z', limitBytes: 480 * GB }, line => lines.push(line));
+    expect(lines).toEqual(['The disk budget could not be kept: A disk budget is at most 470 GB on this machine: the size of its disk less the computer\'s reserve.']);
+    expect((await new DiskLedger({ dir: shared }).read()).limits, 'nothing else changed').toEqual({ 'company-z': 50 * GB });
+  });
+
+  it('counts a node under the company Hornhoof names, and again after a restart that has heard nothing yet', async () => {
+    const shared = measuredShared();
+    const dir = node();
+    const disk = care(dir, () => 500 * GB, { total: 960 * GB, shared, company: null, node: 'node-a' });
+    await disk.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage)).toEqual(['node:node-a']);
+    disk.noteCompany('company-a');
+    await disk.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage)).toEqual(['company:company-a/node:node-a']);
+    disk.stop();
+    const restarted = care(dir, () => 500 * GB, { total: 960 * GB, shared, company: null, node: 'node-a' });
+    await restarted.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage)).toEqual(['company:company-a/node:node-a']);
+    restarted.noteCompany(null);
+    restarted.noteCompany(undefined);
+    await restarted.pass();
+    expect(Object.keys((await new DiskLedger({ dir: shared }).read()).usage), 'a word with no company changes nothing').toEqual(['company:company-a/node:node-a']);
+  });
+});
+
 describe("a heavy check's room in the machine's budget (#2374)", () => {
   const ALLOWED: Admission = { status: 'allowed', reasons: [] };
   const allowedAll = () => ({ turn: ALLOWED, light: ALLOWED, heavy: ALLOWED });
@@ -603,8 +681,8 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
   const tight = async () => {
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
-    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 10 * GB });
-    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 6.5 * GB }, allowedAll);
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 6.5 * GB }, allowedAll);
     return shared;
   };
   const gate = () => {
@@ -669,10 +747,10 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     connected();
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
-    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 10 * GB });
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
     /* Another installation's node takes 7.5 GB: with one heavy check's 2 GB the book holds 9.5 GB, inside the budget of 10
        but over the 9 that would let a held budget go. */
-    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 7.5 * GB }, allowedAll);
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 7.5 * GB }, allowedAll);
     const lines: string[] = [];
     const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a', log: line => lines.push(line) });
     await disk.pass();
@@ -748,9 +826,9 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     connected();
     const shared = node();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
-    await new DiskLedger({ dir: shared }).setBudget({ limitBytes: 10 * GB });
+    await new DiskLedger({ dir: shared }).setBudget({ group: COMPANY, limitBytes: 10 * GB });
     /* 8.5 GB persistent use leaves 1.5 GB under the 10 GB budget: decide() (0 B) allows, but a 2 GB heavy check cannot fit and nothing is reserved to wait on. */
-    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 8.5 * GB }, allowedAll);
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 8.5 * GB }, allowedAll);
     const lines: string[] = [];
     const disk = care(node(), () => 500 * GB, { total: 960 * GB, shared, node: 'node-a', log: line => lines.push(line) });
     await disk.pass();
@@ -764,14 +842,14 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     expect(deadZoneOutcome).toMatch(/budget on this machine is spent: 10\.5 GB used or let in, of a budget of 10 GB/);
 
     /* A fresh host-disk.json drop below the 25 GB reserve between passes also refuses 2 GB right away instead of using the cached 200 GB measure. */
-    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 2 * GB }, allowedAll);
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 2 * GB }, allowedAll);
     await disk.pass();
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 25.5 * GB }));
     await expect(disk.reserve()).rejects.toThrow(/computer's own disk is short: 23\.5 GB free after this write/);
 
     /* When waiting on a real active reservation, each retry removes its abort listener and aborting cancels the wait. */
     writeFileSync(join(shared, HOST_DISK_FILE), JSON.stringify({ at: new Date().toISOString(), total: 500 * GB, free: 200 * GB }));
-    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 6.5 * GB }, allowedAll);
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 6.5 * GB }, allowedAll);
     await disk.pass();
     const held = await disk.reserve();
     const controller = new AbortController();
@@ -816,7 +894,7 @@ describe("a heavy check's room in the machine's budget (#2374)", () => {
     expect(kept, "the light check of types keeps a heavy check's room in the budget while it runs").toEqual([CHECK_DISK_RESERVE_BYTES]);
     await eventually(async () => (await reserved(shared)).length === 0);
     /* Another installation's node now takes more than the budget. */
-    await new DiskLedger({ dir: shared }).pass('node-b', { ownBytes: 11 * GB }, allowedAll);
+    await new DiskLedger({ dir: shared }).pass({ node: 'node-b', company: COMPANY }, { ownBytes: 11 * GB }, allowedAll);
     await disk.pass();
     await expect(withCheckSlot(async () => {}, { label: 'tsc', light: true })).rejects.toThrow(/budget on this machine is spent/);
     expect(await withCheckSlot(async () => 'ran', { label: 'vitest', light: true, weight: 'light' }), 'a short check of named files keeps no room and goes on').toBe('ran');

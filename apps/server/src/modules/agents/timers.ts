@@ -22,6 +22,7 @@ import { tellOfNodesBehind } from '../nodes/behind-signal.js';
 import { tellOfStuckMerges } from '../merge/stuck.js';
 import { tellOfSilentMachines } from '../nodes/machine-silent.js';
 import { tellOfNodesNotBack } from '../nodes/not-back-signal.js';
+import { tellOfPhoneTrouble } from '../phones/trouble-signal.js';
 import { dropOldFiles } from '../tasks/attachments.js';
 import { storeRound } from '../files/sweep.js';
 import { moveOldFiles, type MoveRound } from '../files/mover.js';
@@ -178,6 +179,7 @@ export async function minuteRound(ctx: Ctx, now: Date, failed: (what: string) =>
     () => tellOfNodesNotBack(ctx).catch(failed('telling of nodes not back from an update failed')),
     () => tellOfNoTakeover(ctx).catch(failed('telling of copies none of which can take the server failed')),
     () => tellOfNodesBehind(ctx).catch(failed('telling of nodes behind the server\'s version failed')),
+    () => tellOfPhoneTrouble(ctx).catch(failed('telling of phones their computer does not list failed')),
   ], MINUTE_ROUND_CONCURRENCY);
 }
 
