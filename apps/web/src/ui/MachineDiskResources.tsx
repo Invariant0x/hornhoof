@@ -630,6 +630,22 @@ function overBudgetNote(w: DiskWords, language: Language, budget: MachineDiskVie
   return start <= maxBytes ? w.overBudget(used, limit, gbText(language, w.unit, start)) : w.overDisk(used, limit, gbText(language, w.unit, wholeGb(maxBytes) * DISK_GB));
 }
 
+/* The size the field starts at where it is typed: for a company over its budget what lets work in again, never above what the
+   disk allows; else the budget it has. */
+function startSize(budget: MachineDiskView['budget'], maxBytes: number): string {
+  const over = budget.limitBytes > 0 && budget.usedBytes + budget.reservedBytes > budget.limitBytes;
+  if (!over) return String(Math.ceil(budget.limitBytes / DISK_GB));
+  return String(Math.min(Math.ceil(budgetToResume(budget.usedBytes, budget.reservedBytes) / DISK_GB), wholeGb(maxBytes)));
+}
+
+/* What the field shows and would send: the size chosen in the list or "another size" with what is typed of it, and the
+   bytes of it, none while what is typed is no budget. */
+function budgetChoice(draft: string | null, typedText: string | null, budget: MachineDiskView['budget'], maxBytes: number): { choice: string; typed: string; chosen: number | null } {
+  const choice = draft ?? String(budget.limitBytes);
+  const typed = typedText ?? startSize(budget, maxBytes);
+  return { choice, typed, chosen: choice === OTHER_SIZE ? typedBudget(typed, maxBytes) : Number(choice) };
+}
+
 function QuotaBlock({
   w,
   t,
@@ -679,13 +695,7 @@ function QuotaBlock({
     onConfirmed();
   }, [sent, budget.limitBytes, onConfirmed]);
 
-  const choice = draft ?? String(budget.limitBytes);
-  /* Where the size is typed it starts at what lets work in again, else at the budget it has. */
-  const over = overBudgetNote(w, language, budget, maxBytes) !== null;
-  const startWhole = Math.ceil((over ? budgetToResume(budget.usedBytes, budget.reservedBytes) : budget.limitBytes) / DISK_GB);
-  const startText = String(over ? Math.min(startWhole, wholeGb(maxBytes)) : startWhole);
-  const typed = typedText ?? startText;
-  const chosen = choice === OTHER_SIZE ? typedBudget(typed, maxBytes) : Number(choice);
+  const { choice, typed, chosen } = budgetChoice(draft, typedText, budget, maxBytes);
   const total = budget.usedBytes + budget.reservedBytes;
   const ratio = budget.limitBytes > 0 ? total / budget.limitBytes : 0;
 

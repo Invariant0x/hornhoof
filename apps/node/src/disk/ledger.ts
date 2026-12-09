@@ -93,7 +93,10 @@ const empty = (): LedgerState => ({ limitBytes: DEFAULT_BUDGET, hostReserveBytes
 
 /* What a company takes of its budget: its nodes' lines and Docker's build cache, and what is let in for it and not written. */
 function shareOf(state: Pick<LedgerState, 'usage' | 'entries'>, group: string): { usedBytes: number; reservedBytes: number } {
-  const usedBytes = Object.entries(state.usage).reduce((sum, [key, part]) => (usageGroup(key) === null || usageGroup(key) === group ? sum + part.bytes : sum), 0);
+  const usedBytes = Object.entries(state.usage).reduce((sum, [key, part]) => {
+    const owner = usageGroup(key);
+    return owner === null || owner === group ? sum + part.bytes : sum;
+  }, 0);
   const reservedBytes = state.entries.reduce((sum, entry) => (entryGroup(entry) === group ? sum + entry.bytes : sum), 0);
   return { usedBytes, reservedBytes };
 }
