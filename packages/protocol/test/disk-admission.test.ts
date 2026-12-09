@@ -100,6 +100,10 @@ describe('the budgets a machine owner chooses from', () => {
     expect(gone.status).toBe('stopped');
     expect(gone.reasons.find(r => r.code === 'budget_exhausted')).toMatchObject({ effect: 'stop', thresholdBytes: 20 * GB });
     expect(admitWrite(roomy({ budget: chosen, now: minutes(20) })).reasons.find(r => r.code === 'budget_exhausted')).toMatchObject({ effect: 'stop', thresholdBytes: 20 * GB });
+    /* Held at that line, work comes back in below nine tenths of it, not of the budget chosen. */
+    const near = { budget: { ...chosen, usedBytes: 19 * GB }, host: unavailable('host', 'updater', 'no measure yet') };
+    expect(admitWrite(roomy(near)).reasons.find(r => r.code === 'budget_exhausted')).toBeUndefined();
+    expect(admitWrite(roomy({ ...near, held: ['budget_exhausted'] })).reasons.find(r => r.code === 'budget_exhausted')).toMatchObject({ effect: 'stop', thresholdBytes: 20 * GB, resume: { usedAtMostBytes: 18 * GB } });
     /* A reserve raised after the budget was chosen lowers the line with it. */
     const terabyte = measured('host', 'hostMount', { total: 1000 * GB, free: 500 * GB }, AT);
     expect(admitWrite(roomy({ budget: { limitBytes: 950 * GB, usedBytes: 920 * GB, reservedBytes: 0 }, host: terabyte, hostReserveBytes: 100 * GB })).reasons).toEqual([
