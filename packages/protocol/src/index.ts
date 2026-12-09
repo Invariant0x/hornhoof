@@ -14,6 +14,8 @@ export { MachineDrain, NodeWait } from './machine-drain.js';
 export { DISK_CLEANED_MAX, DISK_COPIES_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DISK_PARTS, DiskPart, DiskReport, MachineReplicas, NODE_DISK_PARTS } from './disk-report.js';
 export { CHECK_DISK_RESERVE_BYTES, DISK_BUDGETS, DISK_BUDGET_DEFAULT_BYTES, DISK_BUDGET_MIN_BYTES, DISK_MEASURE_SOURCES, DISK_MEASURE_VALID_MS, DISK_SCOPES, DiskBudgetBytes, DiskMeasure, DiskScope, HOST_RESERVE_MIN_BYTES, HOST_RESERVE_SHARE, MachineDisk, admissionWords, admitWrite, budgetCeiling, budgetToResume, currentMeasure, hostReserve, measured, physicalUse, unavailable, type Admission, type AdmitInput, type AdmitReason, type DiskObject, type DiskWeight, type PhysicalUse } from './disk-admission.js';
 export { inLane } from './lane.js';
+export { CLEANUP_KINDS, CLEANUP_LIST_MAX, CLEANUP_SKIP_REASONS, CleanupPlanWire, CleanupResultWire, DISK_CLEANUP_AREAS, DiskCleanupArea, DiskCleanupDone, DiskCleanupPlanAsk, DiskCleanupPlanned, DiskCleanupRunAsk } from './disk-cleanup.js';
+import { DiskCleanupDone, DiskCleanupPlanAsk, DiskCleanupPlanned, DiskCleanupRunAsk } from './disk-cleanup.js';
 export * from './pipeline-report.js';
 export * from './test-terminals.js';
 export { COMMIT_SHA, CommitSha, ownBranch } from './test-commit.js';
@@ -633,6 +635,9 @@ const NodeMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('jobs.held'), asked: z.array(z.string()).max(100), held: z.array(z.string()).max(100) }),
   /* The node's last lines of log, as Hornhoof asked for them. */
   z.object({ type: z.literal('node.log'), requestId: z.uuid(), log: NodeLog }),
+  /* The node's plan of a cleaning of its disk, and what a cleaning did, as Hornhoof asked for them (#2393). */
+  DiskCleanupPlanned,
+  DiskCleanupDone,
   z.object({
     type: z.literal('job.done'),
     jobId: z.string(),
@@ -915,6 +920,9 @@ const ServerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('disk.budget'), companyId: Id.optional(), limitBytes: DiskBudgetBytes.nullable().optional(), hostReserveBytes: z.number().int().min(HOST_RESERVE_MIN_BYTES).max(Number.MAX_SAFE_INTEGER).nullable().optional() }),
   /* Look at the disk again now, as a person asked. */
   z.object({ type: z.literal('disk.measure') }),
+  /* A plan of a cleaning of the node's disk, and its cleaning, as the machine's owner asked (#2393). */
+  DiskCleanupPlanAsk,
+  DiskCleanupRunAsk,
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;
 

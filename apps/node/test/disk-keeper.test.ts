@@ -230,6 +230,19 @@ describe('the room a light check needs', () => {
     expect(keeper.light?.low).toBeNull();
   });
 
+  it('follows the disk at a glance too, while another node walks, and is none where the disk cannot be read then (#2083 with #2393)', async () => {
+    let free: number | null = 9 * MB;
+    const keeper = keeperAt(() => free);
+    await keeper.pass();
+    expect(keeper.light).toEqual({ free: 9 * MB, threshold: 3 * MB, low: null });
+    free = 8.5 * MB;
+    expect((await keeper.glance())?.free).toBe(8.5 * MB);
+    expect(keeper.light).toEqual({ free: 8.5 * MB, threshold: 3 * MB, low: null });
+    free = null;
+    expect(await keeper.glance()).toBeNull();
+    expect(keeper.light).toBeNull();
+  });
+
   it('is never more than what heavy work needs', async () => {
     const keeper = new DiskKeeper({ disk: async () => ({ total: 10 * MB, free: 5 * MB }), settings: { share: 0, amount: 2 * MB, light: 3 * MB }, cleaners: [], now: () => at });
     await keeper.pass();

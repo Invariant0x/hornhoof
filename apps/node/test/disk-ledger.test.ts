@@ -38,7 +38,7 @@ describe("a machine's book of disk allocations (#2374)", () => {
   it('starts with the 20 GB budget and the reserve worked out from the host, and nothing let in', async () => {
     const dir = folder();
     const ledger = new DiskLedger({ dir, now: () => AT });
-    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, limits: {}, heldBy: {} });
+    expect(await ledger.read()).toEqual({ limitBytes: 20 * GB, hostReserveBytes: null, entries: [], held: { turn: [], light: [], heavy: [] }, usage: {}, pass: null, passes: {}, limits: {}, heldBy: {} });
     expect(readdirSync(dir), 'a book nobody wrote leaves no file, so the budgets file of this build never makes a 0.47.0 node see one it did not have').toEqual([]);
   });
 
@@ -392,5 +392,57 @@ describe("a pass of a node's disk care through the book (#2374)", () => {
     await new DiskLedger({ dir, now: () => AT }).pass(A, { ownBytes: 21 * GB }, stopAll);
     await new DiskLedger({ dir, now: later(31) }).pass(B, { ownBytes: GB }, stopAll);
     expect(Object.keys((await new DiskLedger({ dir, now: later(31) }).read()).heldBy)).toEqual(['company-b']);
+  });
+});
+
+/* A write that is over holds what it took in the book until a pass of its node measures its folders (#2393, the test bench's
+   finding F2): what is on the disk counts once, and no other write is let in on room that is gone in between. */
+describe('a finished write until its node measures it', () => {
+  const ALLOWED: Admission = { status: 'allowed', reasons: [] };
+  const allowAll = () => ({ turn: ALLOWED, light: ALLOWED, heavy: ALLOWED });
+  const admit = (book: Book, bytes: number) => byBudget(book.usedBytes)(book, bytes);
+  const at = (dir: string, minutes: number) => new DiskLedger({ dir, now: later(minutes) });
+
+  it('lets no write in on the room a finished write took before a pass of its node measured it, and counts it once after (PAR-GAP)', async () => {
+    const dir = folder();
+    await at(dir, 0).setBudget({ group: 'company-a', limitBytes: 10 * GB });
+    await at(dir, 0).pass({ node: 'node-a', company: 'company-a' }, { ownBytes: 6 * GB, measuredFrom: later(0)() }, allowAll);
+    const first = await at(dir, 1).allocate(ask('node-a', 3 * GB), admit);
+    expect(first.admission.status).toBe('allowed');
+    /* The check writes its 3 GB and ends before node-a's next pass. */
+    await at(dir, 2).release(first.id!);
+    const second = await at(dir, 3).allocate(ask('node-b', 2 * GB), admit);
+    expect(second.admission.status, 'the 3 GB written is on the disk, though no pass has measured it yet').toBe('stopped');
+
+    /* A look of node-a that measured nothing new, as a glance from before the write ended, keeps the hold. */
+    const glanced = await at(dir, 4).pass({ node: 'node-a', company: 'company-a' }, { ownBytes: 6 * GB, measuredFrom: later(0)() }, allowAll);
+    expect(glanced.book).toMatchObject({ usedBytes: 6 * GB, reservedBytes: 3 * GB });
+    /* Nor does a pass of another node, which measures none of node-a's folders. */
+    const other = await at(dir, 5).pass({ node: 'node-b', company: 'company-a' }, { ownBytes: 0, measuredFrom: later(5)() }, allowAll);
+    expect(other.book.reservedBytes).toBe(3 * GB);
+
+    /* node-a's walk, begun after the write ended, finds the 3 GB in its folders: the hold goes. */
+    const measured = await at(dir, 7).pass({ node: 'node-a', company: 'company-a' }, { ownBytes: 9 * GB, measuredFrom: later(6)() }, allowAll);
+    expect(measured.book).toMatchObject({ usedBytes: 9 * GB, reservedBytes: 0 });
+    expect((await at(dir, 7).read()).entries).toEqual([]);
+    expect((await at(dir, 8).allocate(ask('node-b', 1 * GB), admit)).admission.status, '9 GB used and 1 GB let in fill the budget, no more').toBe('allowed');
+  });
+
+  it('holds what was written where the write knows it, in place of what it was let in for', async () => {
+    const dir = folder();
+    const first = await at(dir, 0).allocate(ask('node-a', 2 * GB), admit);
+    await at(dir, 1).release(first.id!, 5 * GB);
+    expect((await at(dir, 1).read()).entries.map(entry => entry.bytes)).toEqual([5 * GB]);
+  });
+
+  it('keeps the hold of a node that goes on passing, and lets the hold of a node that stopped go with its lease', async () => {
+    const dir = folder();
+    const first = await at(dir, 0).allocate(ask('node-a', 2 * GB), admit);
+    await at(dir, 1).release(first.id!);
+    /* node-a goes on glancing at its disk while others walk: its hold stays past the lease it had when the write ended. */
+    await at(dir, 25).pass({ node: 'node-a', company: 'company-a' }, { ownBytes: 0, measuredFrom: later(0)() }, allowAll);
+    expect((await at(dir, 40).read()).entries.map(entry => entry.bytes)).toEqual([2 * GB]);
+    /* Then it stops: half an hour after its last pass, the book holds none of it. */
+    expect((await at(dir, 56).read()).entries).toEqual([]);
   });
 });

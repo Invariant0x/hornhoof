@@ -22,7 +22,7 @@ import { NodeTestMessages, isNodeTestMessage, nodeTestCapabilities, type readTes
 import { machineReader, type MachineLoad } from './load.js';
 import { MemoryShort } from './memory-short.js';
 import { agentBusy } from './disk/agent-folders.js';
-import { isDiskWord, startDiskCare, takeDiskWord } from './disk/care.js';
+import { isNodeDiskWord, startDiskCare, takeNodeDiskWord } from './disk/care.js';
 import { CallRoom } from './call-room.js';
 import { removalWatch } from './removal.js';
 import { clearOutbox, endId, helloIds, isEnd, Outbox, sendPending, type Entry } from './outbox.js';
@@ -564,8 +564,9 @@ export async function runNode({ dir, adapter, builtin, terminal, login: loginSet
       for (const waiter of tasksWaiters.splice(0)) waiter(m.tasks);
       return;
     }
-    /* The machine's owner chose a disk budget, or asked for a new look at the disk (#2374). */
-    if (isDiskWord(m)) return void takeDiskWord(diskCare, m, log);
+    /* The machine's owner chose a disk budget, asked for a new look at the disk (#2374), or for a cleaning of the node's
+       folders (#2393). */
+    if (isNodeDiskWord(m)) return void takeNodeDiskWord(diskCare, m, log, emit);
     if (m.type === 'jobs.check') return emit(heldJobs(m.jobIds, holds()));
     if (m.type === 'node.log.read') return emit({ type: 'node.log', requestId: m.requestId, log: life.tail() });
     if (isPhoneMessage(m)) return phones.handle(m);

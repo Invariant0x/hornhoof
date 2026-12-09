@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { JobUser } from '../isolation.js';
 import { keepReason, treesOf, type CloneRun, type KeptWhy } from '../task-copies.js';
 import { folderBytes } from './du.js';
+import { removeLowly } from './low-priority.js';
 import { DISK_GB } from './state.js';
 
 /* Why an agent's folder stays: where in it (a clone or worktree by its folder, or '.' for the folder itself), and what
@@ -250,19 +250,12 @@ const free = (idle: Idle, agent: string) => idle.due(agent) && !idle.busy(agent)
 /* Takes a path in the agents' folder away whole. */
 export type Remove = (path: string) => Promise<void>;
 
-/* How long the agents' user has to take one folder away. */
-const REMOVE_MS = 10 * 60_000;
-
 /* Where the node runs as root, the agents' user takes away what is in their folder: they can put a link anywhere in it, and
    root walking it could be led out of it, so the agents' user can take no more than is theirs already. rm stays on one file
-   system, so a mount in the folder keeps what it holds. A node that is not root runs as the agents' user itself. */
+   system, so a mount in the folder keeps what it holds. A node that is not root runs as the agents' user itself. Either way
+   rm runs last in line for the disk and the processor (#2393). */
 export function removerAs(user: JobUser | null): Remove {
-  if (!user) return path => rm(path, { recursive: true, force: true });
-  return path =>
-    new Promise((resolve, reject) => {
-      const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin' };
-      execFile('rm', ['-rf', '--one-file-system', '--', path], { uid: user.uid, gid: user.gid, env, timeout: REMOVE_MS }, err => (err ? reject(err) : resolve()));
-    });
+  return path => removeLowly(path, user ? { uid: user.uid, gid: user.gid } : null);
 }
 
 /* Whether the agents' folder is a folder of its own, and not a link the agents put in its place to lead the node elsewhere. */
