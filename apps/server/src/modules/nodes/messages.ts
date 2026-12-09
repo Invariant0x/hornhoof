@@ -354,7 +354,7 @@ async function refusalHold(ctx: Ctx, id: NodeIdentity, msg: JobDone, now: Date):
   if (!sub) return null;
   const refuse = refusalOf(msg, sub, now);
   const account = await refusedAccount(ctx, id, sub);
-  const held = account ? await noteAccountRefusal(ctx.db, sub.id, account, refuse, now) : await notePlanRefusal(ctx, sub, refuse, now);
+  const held = account ? await noteAccountRefusal(ctx, sub.id, account, refuse, now) : await notePlanRefusal(ctx, sub, refuse, now);
   return held ? sub.id : null;
 }
 

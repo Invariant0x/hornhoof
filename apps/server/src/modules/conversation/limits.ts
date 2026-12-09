@@ -74,12 +74,10 @@ export type RefusalSaid = Pick<Failure, 'window' | 'resetsAt'>;
 /* said: what the node read of it; provider: the program of the plan, whose refusals it reads. */
 export type RefusalOf = { said?: RefusalSaid | null; provider?: string | null };
 
-/* Until when a refused window is full: the reset the provider's answer gave, else the time its words give, else the reset
-   said before while it is still ahead; none, when nothing says, and the plan waits for a probe. */
-function refusedUntil(end: string, known: string | null | undefined, said: RefusalSaid | null | undefined, now: number): string | null {
-  if (said?.resetsAt) return ahead(said.resetsAt, now);
-  return againIn(end, now) ?? ahead(known, now);
-}
+/* Until when a refused window is full: the reset the provider's answer gave while it is ahead, else the time its words
+   give, else the reset said before while it is still ahead; none, when nothing says, and the plan waits for a probe. */
+const refusedUntil = (end: string, known: string | null | undefined, said: RefusalSaid | null | undefined, now: number): string | null =>
+  ahead(said?.resetsAt, now) ?? againIn(end, now) ?? ahead(known, now);
 
 /* Whether the plan's program fills a window of unknown length for a refusal that names none. */
 const keepsUnknown = (of: RefusalOf): boolean => KEEPS_UNKNOWN.has(of.provider ?? '');

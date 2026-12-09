@@ -163,14 +163,15 @@ export async function placement(ctx: Ctx, agent: PlacedAgent, sub: PlacedPlan, r
   const candidates = all.filter(n => !onHold.has(n.id) && (!accepts || accepts(nodeIdentity(n.id), n.machineId)));
   const installing = accepts && candidates.length ? await heldForTurn(ctx, agent, candidates) : null;
   const open = installing ? candidates.filter(n => !installing.has(n.machineId)) : candidates;
-  /* A node whose account is at its limit takes no turn while another account of the plan has room (#2149). */
+  /* A node whose account is at its limit takes no turn, a leader's neither, while another account of the plan has room (#2149). */
   const withQuota = await nodesWithQuota(ctx.db, sub, agent.model);
-  const able = open.filter(n => !nodeHeldFrom(ctx, nodeIdentity(n.id), agent.roleKey) && takesTurns(ctx, n) && roomy(nodeIdentity(n.id))).filter(n => withQuota(n.id));
+  const inQuota = open.filter(n => withQuota(n.id));
+  const able = inQuota.filter(n => !nodeHeldFrom(ctx, nodeIdentity(n.id), agent.roleKey) && takesTurns(ctx, n) && roomy(nodeIdentity(n.id)));
   const own = able.find(n => n.id === agent.nodeId);
   const ours = new Set(able.map(n => n.machineId)).size > 1 ? new Set((await agentMachines(ctx.db, agent.id)).map(m => m.id)) : new Set<string>();
   const theirs = able.filter(n => ours.has(n.machineId));
   const pick = (own && (ours.has(own.machineId) || theirs.length === 0) ? own : null)
-    ?? (await waitsForOwnNode(ctx, agent, all) ? (own ?? null) : (await freest(ctx, theirs)) ?? (await freest(ctx, able)) ?? (await heldNodeFor(ctx, agent, open, roomy)));
+    ?? (await waitsForOwnNode(ctx, agent, all) ? (own ?? null) : (await freest(ctx, theirs)) ?? (await freest(ctx, able)) ?? (await heldNodeFor(ctx, agent, inQuota, roomy)));
   return pick ? { node: nodeIdentity(pick.id), machineId: pick.machineId, nodeId: pick.id, builtinMachine: null, moves: pick.id !== agent.nodeId } : null;
 }
 

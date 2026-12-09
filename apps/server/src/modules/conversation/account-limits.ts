@@ -3,6 +3,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
 import type { Db } from '../../db/client.js';
 import { nodes, planAccountLimits, subscriptions } from '../../db/schema.js';
+import { nodeIdentity, type NodeHub } from '../nodes/hub.js';
 import { liveNode } from '../nodes/nodes.js';
 import { budgetUntil, limitUntil, modelLimitUntil } from './limits.js';
 
@@ -84,18 +85,21 @@ export async function readingChange(ctx: Ctx, key: string, reading: Limits, now:
   return { limits: reading, limitsUpdatedAt: now };
 }
 
+/* What sums a plan up: its database, and the nodes on the line now. */
+type Sums = Pick<Ctx, 'db'> & { hub: Pick<NodeHub, 'isReady'> };
+
 /* A reading of the account a node of the plan runs on: its own quota, and the plan's, which speaks for its freest. */
 export async function noteAccountReading(ctx: Ctx, planId: string, account: string, reading: Limits, now: Date): Promise<void> {
   await keep(ctx.db, planId, account, await readingChange(ctx, `${planId}\n${account}`, reading, now, () => keptOf(ctx.db, planId, account)));
-  await sumUpPlan(ctx.db, planId, now.getTime());
+  await sumUpPlan(ctx, planId, now.getTime());
 }
 
 /* A turn the account refused for its limit: refuse says what its limits are after it, or null when it was no refusal. */
-export async function noteAccountRefusal(db: Db, planId: string, account: string, refuse: (limits: Limits | null) => Limits | null, now: Date): Promise<boolean> {
-  const held = refuse((await keptOf(db, planId, account))?.limits ?? null);
+export async function noteAccountRefusal(ctx: Sums, planId: string, account: string, refuse: (limits: Limits | null) => Limits | null, now: Date): Promise<boolean> {
+  const held = refuse((await keptOf(ctx.db, planId, account))?.limits ?? null);
   if (!held) return false;
-  await keep(db, planId, account, { limits: held, limitsUpdatedAt: now });
-  await sumUpPlan(db, planId, now.getTime());
+  await keep(ctx.db, planId, account, { limits: held, limitsUpdatedAt: now });
+  await sumUpPlan(ctx, planId, now.getTime());
   return true;
 }
 
@@ -113,14 +117,18 @@ export function freestQuota<T extends Kept>(quotas: T[], budget: number | null, 
   return [...quotas].sort(order)[0] ?? null;
 }
 
-/* The plan's limits as its freest account has them. A plan whose quota counts by account holds turns back only while
-   every account its nodes run on does, until the first lets them go, so the queue, fallbacks and an agent's state read the
-   plan as before (#2149). A plan with no node keeps what it had. */
-export async function sumUpPlan(db: Db, planId: string, now = Date.now()): Promise<void> {
-  const [plan] = await db.select({ budget: subscriptions.budget, limits: subscriptions.limits, limitsUpdatedAt: subscriptions.limitsUpdatedAt }).from(subscriptions).where(eq(subscriptions.id, planId));
+/* Whether a node on the account takes turns now: on the line and past its hello. The last reading of an account whose
+   machines are all away is no room anybody can use, so it frees no plan (#2149). */
+const onLine = (hub: Sums['hub'], q: AccountQuota): boolean => q.nodeIds.some(id => hub.isReady(nodeIdentity(id)));
+
+/* The plan's limits as its freest account on the line has them. A plan whose quota counts by account holds turns back only
+   while every account its nodes on the line run on does, until the first lets them go, so the queue, fallbacks and an
+   agent's state read the plan as before (#2149). A plan with no node on the line keeps what it had. */
+export async function sumUpPlan(ctx: Sums, planId: string, now = Date.now()): Promise<void> {
+  const [plan] = await ctx.db.select({ budget: subscriptions.budget, limits: subscriptions.limits, limitsUpdatedAt: subscriptions.limitsUpdatedAt }).from(subscriptions).where(eq(subscriptions.id, planId));
   if (!plan) return;
-  const freest = freestQuota(await heldUnread(db, planId, plan, now), plan.budget, now);
-  if (freest) await db.update(subscriptions).set({ limits: freest.limits, limitsUpdatedAt: freest.limitsUpdatedAt }).where(eq(subscriptions.id, planId));
+  const freest = freestQuota((await heldUnread(ctx.db, planId, plan, now)).filter(q => onLine(ctx.hub, q)), plan.budget, now);
+  if (freest) await ctx.db.update(subscriptions).set({ limits: freest.limits, limitsUpdatedAt: freest.limitsUpdatedAt }).where(eq(subscriptions.id, planId));
 }
 
 /* The plan's accounts, where one with no reading of its own keeps the plan's hold while that is ahead, as after a merge that
