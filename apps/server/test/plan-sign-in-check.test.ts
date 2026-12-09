@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agents, jobs, nodes } from '../src/db/schema.js';
+import { agents, companies, jobs, nodes, people, subscriptions } from '../src/db/schema.js';
 import { nodeIdentity } from '../src/modules/nodes/hub.js';
 import { as, connectNode, listen, setUpCompany, testApp, until } from './helpers.js';
 
@@ -76,6 +76,47 @@ describe("a plan's sign-in as its node checked it (#2436)", () => {
     node.send({ type: 'status', loggedIn: true, limits: null });
     await until(async () => (await planOf(app, ceo, plan)).status === 'ready');
     expect((await planOf(app, ceo, plan)).signInWaits).toBe(0);
+  });
+
+  it('takes the time of a turn that found no sign-in as the time of the check, not that of the hello before it', async () => {
+    const { app, db, url, ceo } = await liveCompany();
+    const { subscriptionId: plan, nodeId, key } = await claudeOnMac(app, ceo);
+    const node = await connectNode(url, key);
+    onTestFinished(() => node.close());
+    node.send({ type: 'hello', version: '0.9.0', loggedIn: true, running: [] });
+    await until(async () => (await planOf(app, ceo, plan)).status === 'ready');
+    const [orchestrator] = await db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    const [turn] = await db.insert(jobs).values({ companyId: orchestrator!.companyId, subscriptionId: plan, nodeId, agentId: orchestrator!.id, kind: 'conversation', prompt: 'Work.', timeoutMs: 1000, status: 'running', startedAt: new Date() }).returning();
+    /* Ten minutes on, the turn's program finds its sign-in gone. */
+    const at = Date.now() + 600_000;
+    vi.useFakeTimers({ toFake: ['Date'], now: at });
+    onTestFinished(() => { vi.useRealTimers(); });
+    node.send({ type: 'job.done', jobId: turn!.id, ok: false, sessionId: null, result: '', tail: 'Not logged in', error: 'not_logged_in' });
+    await until(async () => (await planOf(app, ceo, plan)).status === 'needs_login');
+    expect((await planOf(app, ceo, plan)).machines[0]).toMatchObject({ status: 'needs_login', checkedAt: new Date(at).toISOString() });
+  });
+
+  it('counts no turn as waiting for the sign-in of a plan whose node is away: they wait for its machine', async () => {
+    const { app, db, url, ceo } = await liveCompany();
+    const { subscriptionId: plan, nodeId, key } = await claudeOnMac(app, ceo);
+    const node = await connectNode(url, key);
+    node.send({ type: 'hello', version: '0.9.0', loggedIn: false, running: [] });
+    await until(async () => (await planOf(app, ceo, plan)).status === 'needs_login');
+    const [orchestrator] = await db.select().from(agents).where(eq(agents.kind, 'orchestrator'));
+    await db.insert(jobs).values({ companyId: orchestrator!.companyId, subscriptionId: plan, agentId: orchestrator!.id, kind: 'conversation', prompt: 'Work.', timeoutMs: 1000, status: 'queued' });
+    expect((await planOf(app, ceo, plan)).signInWaits).toBe(1);
+    node.close();
+    await until(() => !app.ctx.hub.isOnline(nodeIdentity(nodeId)));
+    expect(await planOf(app, ceo, plan)).toMatchObject({ machines: [expect.objectContaining({ online: false })], signInWaits: 0 });
+  });
+
+  it("answers 404 to a test of another company's plan, naming none of its machines", async () => {
+    const { app, db, ceo } = await liveCompany();
+    const [other] = await db.insert(companies).values({ name: 'Other', singleton: false }).returning();
+    const [stranger] = await db.insert(people).values({ companyId: other!.id, name: 'Stranger', email: 'x@other.example', scopeKind: 'company', status: 'active' }).returning();
+    const [theirs] = await db.insert(subscriptions).values({ companyId: other!.id, provider: 'claude', kind: 'personal', label: 'Theirs', status: 'needs_login', ownerPersonId: stranger!.id }).returning();
+    const res = await app.inject({ method: 'POST', url: `/api/subscriptions/${theirs!.id}/test`, ...as(ceo) });
+    expect(res.statusCode).toBe(404);
   });
 
   it("answers a plan's test that cannot run with the node, what its check said and when", async () => {
