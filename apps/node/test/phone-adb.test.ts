@@ -143,8 +143,9 @@ describe('the phone adb boundary', () => {
       mkdirSync(m.keys, { recursive: true });
       writeFileSync(m.host, '');
       const calls = join(m.keys, '..', 'calls');
-      /* A server that starts on a socket removes its file and makes its own there. */
-      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s %s\\n' "$ADB_SERVER_SOCKET" "$*" >> '${calls}'\n[ "$1" = kill-server ] && exit 0\nrm -f '${m.host}' && : > '${m.host}'\necho "${started}" >&2\nprintf 'List of devices attached\\n\\n'\nexit ${exit}\n`, { mode: 0o755 });
+      /* A server that starts on a socket removes its file and makes its own there. The old file is kept by a second name, so the
+         new one never takes its inode in the same tick of the file clock, and the socket reads as made anew however fast this runs. */
+      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s %s\\n' "$ADB_SERVER_SOCKET" "$*" >> '${calls}'\n[ "$1" = kill-server ] && exit 0\nln -f '${m.host}' '${m.keys}.was' && rm -f '${m.host}' && : > '${m.host}'\necho "${started}" >&2\nprintf 'List of devices attached\\n\\n'\nexit ${exit}\n`, { mode: 0o755 });
       const run = privateAdb(m.adb, m.keys, { answers: async () => true, pause: async () => {} });
       await expect(ask(run)).rejects.toThrow(ADB_SERVER_DOWN);
       expect(readFileSync(calls, 'utf8').split('\n').filter(Boolean)).toEqual([`localfilesystem:${m.host} devices`, `localfilesystem:${m.host} kill-server`]);
@@ -171,8 +172,8 @@ describe('the phone adb boundary', () => {
       writeFileSync(m.host, '');
       const calls = join(m.keys, '..', 'calls');
       /* The machine's administrator restarts its adb server: the socket file is made anew, and this client, which found a
-         server there, says nothing of starting one. */
-      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nrm -f '${m.host}' && : > '${m.host}'\nprintf 'List of devices attached\\nR58M123\\tdevice\\n\\n'\n`, { mode: 0o755 });
+         server there, says nothing of starting one. The old file keeps a second name, so the new one is another file however fast this runs. */
+      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nln -f '${m.host}' '${m.keys}.was' && rm -f '${m.host}' && : > '${m.host}'\nprintf 'List of devices attached\\nR58M123\\tdevice\\n\\n'\n`, { mode: 0o755 });
       const run = privateAdb(m.adb, m.keys, { answers: async () => true, pause: async () => {} });
       expect(await ask(run)).toContain('R58M123\tdevice');
       expect(readFileSync(calls, 'utf8')).toBe('devices\n');
