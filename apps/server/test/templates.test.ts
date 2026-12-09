@@ -456,7 +456,7 @@ describe('templates', () => {
   it('names where every template comes from and under which licence', () => {
     const sources = readFileSync(join(DIR, 'SOURCES.md'), 'utf8');
     const files = readdirSync(DIR, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.md') && f !== 'SOURCES.md');
-    expect(files.length).toBe(roles.length + templates.managers.size + skills.length + templates.teams.size + templates.echelons.size + templates.catalogs.size);
+    expect(files.length).toBe(roles.length + templates.managers.size + skills.length + templates.teams.size + templates.echelons.size + templates.catalogs.size + templates.divisions.size);
     for (const file of files) expect(sources, file).toContain(`| \`${file}\` |`);
     /* Every repository a skill learned from has its licence in the table of sources. */
     const repos = new Set([...sources.matchAll(/^\| ([\w.-]+\/[\w.-]+(?:, [\w.-]+\/[\w.-]+)*) \|/gm)].flatMap(m => m[1]!.split(', ')));
@@ -467,6 +467,10 @@ describe('templates', () => {
     for (const x of [...roles, ...templates.managers.values(), ...skills]) {
       const text = [x.body, x.title.en, x.title.ru, x.description.en, x.description.ru].join('\n');
       expect(text, x.id).not.toMatch(/[\u2014\u0451\u0401]/);
+    }
+    for (const d of templates.divisions.values()) {
+      const names = [...d.departments.map(dept => dept.name), ...d.pipelines.flatMap(p => [p.name, ...p.stages.map(s => s.name)])];
+      expect([d.body, d.title.en, d.title.ru, d.description.en, d.description.ru, ...names].join('\n'), d.key).not.toMatch(/[\u2014\u0451\u0401]/);
     }
   });
 

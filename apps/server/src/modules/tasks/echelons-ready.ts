@@ -3,7 +3,8 @@ import type { Ctx } from '../../app.js';
 import { heldLineage, type CompareResult } from '../testruns/compare.js';
 import { REVIEW_SKIP_ENABLED, requireAuthorReviewSkip } from './author-check.js';
 import { requiredStagesComplete } from './echelons-accept.js';
-import { checkerFor, departmentHead, producerIdentity } from './echelons-assign.js';
+import { checkerFor, producerIdentity } from './echelons-assign.js';
+import { headOfTask } from '../routing/recipients.js';
 import { currentCandidate, producedCandidate } from './echelons-candidates.js';
 import { reviewReplacement } from './echelons-handoff.js';
 import { changedPaths, fourCommitTrees, headOfLine, holds, lineRepository, namedPaths, type LineRepository } from './echelons-main.js';
@@ -158,7 +159,7 @@ async function recordCleanTakeIn(
   input: Submission,
   operation: ReturnType<typeof submissionOperation>,
 ): Promise<Moved> {
-  const headId = await departmentHead(ctx.db, task);
+  const headId = await headOfTask(ctx, task);
   const merges = [...(verified.prior ? verified.prior.merges : []), candidate.commit];
   const readyTakeIn: ReadyTakeIn = {
     candidateId: verified.parent.id, verifiedRevision: verified.verifiedRevision, routeRevision: route.revision + 1,
@@ -188,7 +189,7 @@ function activatedTestsSteps(stages: EchelonStep[], owner: CheckerIdentity | nul
 
 async function testsWake(ctx: Reader, task: Task, owner: CheckerIdentity | null): Promise<Wake> {
   if (owner) return { agentId: owner.agentId, taskId: task.id, why: 'assigned' };
-  return { agentId: await departmentHead(ctx.db, task), taskId: task.id, why: 'blocked', text: 'tests needs an eligible owner with the required ability and a model not weaker than the producer.' };
+  return { agentId: await headOfTask(ctx, task), taskId: task.id, why: 'blocked', text: 'tests needs an eligible owner with the required ability and a model not weaker than the producer.' };
 }
 
 function testsPlacement(owner: CheckerIdentity | null) {

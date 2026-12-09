@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PhoneEndpoint, PhoneOperation, PhonePairing, PhoneReply, PhoneServerMessage } from '../src/phones.js';
+import { PhoneEndpoint, PhoneOperation, PhonePairing, PhoneProblem, PhoneReply, PhoneServerMessage } from '../src/phones.js';
 
 describe('the company phone protocol', () => {
   it('checks the phone binding and carries only known readiness issues', () => {
@@ -11,6 +11,12 @@ describe('the company phone protocol', () => {
     expect(PhoneReply.safeParse({ type: 'phone.reply', requestId: id, status: 'ok', readiness: ['raw adb output'] }).success).toBe(false);
     /* Whether a phone is there is phone.list's to say: a settings reading has no connection issue. */
     expect(PhoneReply.safeParse({ type: 'phone.reply', requestId: id, status: 'ok', readiness: ['connection'] }).success).toBe(false);
+  });
+  it('says in a list reply that the computer\'s adb server did not answer, and names the four reasons a phone is not there', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    expect(PhoneReply.safeParse({ type: 'phone.reply', requestId: id, status: 'ok', devices: [], adbServer: 'down' }).success).toBe(true);
+    expect(PhoneReply.safeParse({ type: 'phone.reply', requestId: id, status: 'ok', devices: [], adbServer: 'up' }).success).toBe(false);
+    expect(PhoneProblem.options).toEqual(['adb_down', 'unauthorized', 'offline', 'not_listed']);
   });
   it('accepts a bounded tap and refuses extra commands at the network boundary', () => {
     expect(PhoneOperation.safeParse({ kind: 'tap', x: 120, y: 240 }).success).toBe(true);

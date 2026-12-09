@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { PhoneOperation, PhoneSerial, networkEndpoint, type PhoneDevice, type PhoneReadinessIssue } from '@hornhoof/protocol';
 import { readReadiness, readinessScript } from './readiness.js';
@@ -19,8 +20,11 @@ const ADB_TIMEOUT_MS = 15_000;
 /* Remote shell arguments are quoted even though adb itself starts with shell:false. */
 export const shellWord = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
-/* No stdout, stderr, script or adb error object is logged or returned on failure. */
-export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv): AdbRun => call => new Promise((resolve, reject) => {
+/* What adb says on stderr goes, as text, to whoever listens for it, and nowhere else. */
+const stderrTo = (heard?: (text: string) => void) => (chunk: Buffer) => { heard?.(chunk.toString('latin1')); };
+
+/* No stdout, stderr, script or adb error object is logged or returned on failure. heard is given what adb says on stderr. */
+export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv, heard?: (text: string) => void): AdbRun => call => new Promise((resolve, reject) => {
   if (call.signal.aborted) return reject(new Error('phone_cancelled'));
   const child = spawn(executable, call.args, { stdio: ['pipe', 'pipe', 'pipe'], shell: false, signal: call.signal, killSignal: 'SIGKILL', ...(environment ? { env: environment } : {}) });
   const chunks: Buffer[] = [];
@@ -33,7 +37,7 @@ export const adbRunner = (executable: string, environment?: NodeJS.ProcessEnv): 
     if (bytes > ADB_MAX_BYTES) fail();
     else chunks.push(chunk);
   });
-  child.stderr.on('data', () => {});
+  child.stderr.on('data', stderrTo(heard));
   child.stdin.on('error', () => {});
   // Abort also emits error before close. The receipt must wait until the process has actually closed.
   child.on('error', () => { failed = true; });
@@ -50,20 +54,126 @@ export function privateAdbEnvironment(keyDir: string): NodeJS.ProcessEnv {
   return { ...process.env, ANDROID_USER_HOME: keyDir, ADB_SERVER_SOCKET: `localfilesystem:${socketDir}/server`, ADB_TRACE: '', ADB_VENDOR_KEYS: '' };
 }
 
-/* The adb server itself must not expose an unrestricted TCP port to the node's agent users. On the machine a phone is
-   plugged into by cable, its administrator may put a socket to that machine's own adb server into keyDir as host.sock;
-   while it is there, the node uses that server, the only one that sees the phone. */
-export function privateAdb(executable: string, keyDir: string): AdbRun {
-  const env = privateAdbEnvironment(keyDir);
+/* What a call says when the adb server of the machine, the one that sees the phone, did not answer: as a call that failed, but
+   one the node knows the reason of. */
+export const ADB_SERVER_DOWN = 'phone_adb_server_down';
+/* How long a call waits, once, for a server that is starting again. */
+const SERVER_BACK_MS = 1_500;
+
+/* Whether an adb server answers on a socket: the server is asked its version, which is no more than what `adb start-server`
+   asks, and it must say OKAY. A socket file nobody listens on, none, or one that takes the connection and closes it again, as a
+   forward does whose server behind it is gone, is no server. */
+export function socketAnswers(path: string, timeoutMs = 1_000): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = connect({ path });
+    let heard = '';
+    const done = (answered: boolean) => { socket.destroy(); resolve(answered); };
+    socket.setTimeout(timeoutMs, () => { done(false); });
+    socket.once('connect', () => { socket.write('000chost:version'); });
+    socket.on('data', chunk => {
+      heard += chunk.toString('latin1');
+      if (heard.length >= 4) done(heard.startsWith('OKAY'));
+    });
+    socket.once('close', () => { done(false); });
+    socket.once('error', () => { done(false); });
+  });
+}
+
+type ServerLink = { answers(path: string): Promise<boolean>; pause(ms: number): Promise<void> };
+const SERVER_LINK: ServerLink = { answers: socketAnswers, pause: ms => new Promise(resolve => { setTimeout(resolve, ms); }) };
+
+/* The folders of the node's own adb server, and of its keys, made for the node's user alone. */
+function prepareAdbDirectories(keyDir: string, env: NodeJS.ProcessEnv): void {
   for (const directory of [keyDir, dirname(env.ADB_SERVER_SOCKET!.slice('localfilesystem:'.length))]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const stat = lstatSync(directory);
     if (!stat.isDirectory() || stat.uid !== process.getuid?.()) throw new Error('phone_adb_directory_invalid');
     chmodSync(directory, 0o700);
   }
+}
+
+/* The machine's adb server as the calls of one node see it: wanted once its socket is there or the node used it before, and
+   answering when its socket does, after a wait of a moment, once, for a server that is starting again. */
+function machineServer(host: string, usedMark: string, link: ServerLink) {
+  let used = existsSync(usedMark);
+  const listening = async (): Promise<boolean> => {
+    if (!existsSync(host) || !await link.answers(host)) return false;
+    if (!used) writeFileSync(usedMark, '', { mode: 0o600 });
+    used = true;
+    return true;
+  };
+  return {
+    wanted: () => used || existsSync(host),
+    async answers(signal: AbortSignal): Promise<void> {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (await listening()) return;
+        if (signal.aborted) throw new Error('phone_cancelled');
+        if (attempt === 0) await link.pause(SERVER_BACK_MS);
+      }
+      throw new Error(ADB_SERVER_DOWN);
+    },
+  };
+}
+
+/* What an adb client says as it starts a server of its own on its socket: it found none there, or one of another version,
+   which it stopped. A phone can say these words too: with adb's shell protocol, what the phone's shell writes on stderr comes
+   out on adb's own stderr, so they alone never stop a server. */
+const OWN_SERVER_STARTED = /^\* daemon (not running|started successfully)/m;
+/* The socket file as it is now, or none: a server that starts on a socket removes its file and makes its own there, which no
+   words of a phone do. */
+const socketFile = (path: string): string => {
+  try {
+    const { dev, ino, ctimeNs } = lstatSync(path, { bigint: true });
+    return [dev, ino, ctimeNs].join(':');
+  } catch {
+    return '';
+  }
+};
+/* The first words adb says on stderr are enough to know whether it started a server. */
+const HEARD_MAX = 4_096;
+
+/* Calls on the machine's adb server. A client that finds no server on that socket, the machine's gone in the moment after it
+   answered, or one of another version, starts a server of its own there: the node's, which sees no phone and stays, answering
+   in the machine's place. A call that started one, as adb says and as its socket file made anew shows, stops it at once and
+   says the machine's server did not answer. */
+function machineCalls(executable: string, host: string, environment: NodeJS.ProcessEnv): AdbRun {
+  const stop = adbRunner(executable, environment);
+  return async call => {
+    let said = '';
+    const run = adbRunner(executable, environment, text => { if (said.length < HEARD_MAX) said += text; });
+    const before = socketFile(host);
+    const startedOwn = () => OWN_SERVER_STARTED.test(said) && socketFile(host) !== before;
+    try {
+      const output = await run(call);
+      if (!startedOwn()) return output;
+    } catch (error) {
+      if (!startedOwn()) throw error;
+    }
+    await stop({ args: ['kill-server'], signal: new AbortController().signal }).catch(() => undefined);
+    throw new Error(ADB_SERVER_DOWN);
+  };
+}
+
+/* The adb server itself must not expose an unrestricted TCP port to the node's agent users. On the machine a phone is
+   plugged into by cable, its administrator may put a socket to that machine's own adb server into keyDir as host.sock;
+   while it answers, the node uses that server, the only one that sees the phone. Once the node has used it, it never takes
+   its own server in its place: that one sees no phone, and a phone the machine's server showed would seem unplugged. That
+   the node used it is kept beside its socket, as host.used, so it holds when the node starts again before a machine that
+   rebooted put its socket back; removing both gives the node its own server again. A call with the machine's server away
+   waits a moment, once, for it to come back, and says it did not answer. Each call looks for the socket afresh, so the
+   machine's server is used again as soon as it answers, and no call goes to a socket nobody listens on; a server a client
+   starts of its own there all the same, the machine's gone in the moment after it answered, is stopped at once. */
+export function privateAdb(executable: string, keyDir: string, link: ServerLink = SERVER_LINK): AdbRun {
+  const env = privateAdbEnvironment(keyDir);
+  prepareAdbDirectories(keyDir, env);
   const host = join(keyDir, 'host.sock');
-  const own = adbRunner(executable, env), shared = adbRunner(executable, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
-  return call => (existsSync(host) ? shared : own)(call);
+  const machine = machineServer(host, join(keyDir, 'host.used'), link);
+  const own = adbRunner(executable, env), shared = machineCalls(executable, host, { ...env, ADB_SERVER_SOCKET: `localfilesystem:${host}` });
+  return async call => {
+    if (!machine.wanted()) return own(call);
+    await machine.answers(call.signal);
+    return shared(call);
+  };
 }
 
 /* The keyboard app for characters Android's input text cannot type, including Russian and emoji. */
@@ -120,6 +230,11 @@ export class PhoneAdb {
     if (!networkEndpoint(endpoint)) throw new Error('phone_endpoint_invalid');
     const output = await this.execute({ args: ['connect', endpoint], signal });
     return output.toString().trim().replace(/^already /, '') === `connected to ${endpoint}` ? 'connected' : 'needs_person';
+  }
+
+  /* Asks adb to drop its connection to a phone it lists as offline and make it again, as pulling the cable would. */
+  async reconnect(serial: string, signal: AbortSignal): Promise<void> {
+    await this.call(serial, ['reconnect'], signal);
   }
 
   async devices(signal: AbortSignal, deadline?: number): Promise<PhoneDevice[]> {
@@ -210,7 +325,7 @@ export class PhoneAdb {
       const output = await this.run(call);
       if (output.length > ADB_MAX_BYTES) throw new Error('phone_output_too_large');
       return output;
-    } catch { throw new Error('phone_adb_failed'); }
+    } catch (error) { throw new Error(error instanceof Error && error.message === ADB_SERVER_DOWN ? ADB_SERVER_DOWN : 'phone_adb_failed'); }
   }
 
   private async script(serial: string, op: Exclude<PhoneOperation, { kind: 'capture' | 'text' }>, signal: AbortSignal): Promise<string> {

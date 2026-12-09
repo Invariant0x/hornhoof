@@ -71,6 +71,7 @@ export const ru: ServerWords = {
     noTakeover: machines => `${machines}: связь слишком медленная, чтобы подхватить сервер`,
     nodeBehind: (machine, version) => `${machine}: узел еще на ${version}, и его никто не обновляет`,
     keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
+    phoneTrouble: machine => `${machine}: телефоны, которые машина не видит готовыми`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
     versionUnknown: 'версии, которую он не называет',

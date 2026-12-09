@@ -20,7 +20,6 @@ import { ApiError } from '../../errors.js';
 import { copyGaveUpCards } from '../copies/gave-up.js';
 import { stuckMergeCards } from '../merge/stuck.js';
 import { copySchemaFailures } from '../copies/schema-failures.js';
-import { orchestratorOf } from '../conversation/turn-records.js';
 import { deptName } from '../departments/templates.js';
 import { repoScopeOf } from '../testruns/github-limit.js';
 import { departmentNames, visibleDecisions, type Decisions } from './decisions.js';
@@ -52,6 +51,7 @@ import { openTurnOf } from './turn-department.js';
 import { leaveIfOff, stopTurns, wakeAll } from './wake.js';
 import { setPaused } from './pause.js';
 import { requirePersonTreeRules } from './tree-rules.js';
+import { departmentHead, recipientFor } from '../routing/recipients.js';
 
 const Priority = z.enum(TASK_PRIORITIES).nullable().optional();
 const IdParams = z.object({ id: z.uuid() });
@@ -394,7 +394,7 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
     let assignee: { id: string } | null;
     if (!body.department) {
       requireCompanyScope(me);
-      assignee = await orchestratorOf(ctx, me.companyId);
+      assignee = await recipientFor(ctx, { kind: 'task', companyId: me.companyId, departmentId: null });
       if (!assignee) throw refuse(409, 'no_head', 'This company has no orchestrator.');
     } else {
       const [dept] = await db.select().from(departments).where(and(eq(departments.id, body.department), eq(departments.companyId, me.companyId)));
@@ -404,7 +404,7 @@ export function taskRoutes(app: FastifyInstance, ctx: Ctx): void {
         const [product] = await db.select(idOnly(departments)).from(departments).where(and(eq(departments.id, body.product), eq(departments.parentId, dept.id)));
         if (!product) throw refuse(404, 'department_unknown', 'This product does not exist.');
       }
-      [assignee] = await db.select(idOnly(agents)).from(agents).where(and(eq(agents.departmentId, dept.id), eq(agents.kind, 'head'), isNull(agents.removedAt))).orderBy(asc(agents.createdAt));
+      assignee = await departmentHead(ctx, dept.id, { evenOff: true });
       if (!assignee) throw refuse(409, 'no_head', 'This department has no head yet. Hire one first.');
     }
     /* A task the person does not see is no task to come after, as for anything else they name. */

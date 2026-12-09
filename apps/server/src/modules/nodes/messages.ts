@@ -519,7 +519,7 @@ export async function handleNodeMessage(ctx: Ctx, id: NodeIdentity, msg: NodeMes
         id.kind === 'node'
           ? (await db.select(only(nodes, 'companyId')).from(nodes).where(and(eq(nodes.id, id.nodeId), liveNode)))[0]?.companyId
           : (await db.select(idOnly(companies)).from(companies).limit(1))[0]?.id;
-      ctx.hub.send(id, { type: 'tasks.open', tasks: companyId ? await openTaskNumbers(db, companyId) : null });
+      ctx.hub.send(id, { type: 'tasks.open', tasks: companyId ? await openTaskNumbers(db, companyId) : null, companyId: companyId ?? null });
       return;
     }
 
