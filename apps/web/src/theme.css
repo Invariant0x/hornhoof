@@ -1474,9 +1474,10 @@ pre.secret-code { margin: 0; white-space: pre-wrap; }
 /* A department card on the map opens the department. */
 button.dept { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: start; cursor: pointer; -webkit-hyphens: auto; hyphens: auto; }
 /* The cards of the departments the signed-in person runs (#2477): the raised surface and the cyan bar at the start that mark
-   the chosen item of a list, inside the frame, so they show whatever the frame says of the card's work. */
-button.dept.mine .edge-in { background: var(--surface2); box-shadow: inset 3px 0 0 var(--cyan); }
-button.dept.mine .edge-in:dir(rtl) { box-shadow: inset -3px 0 0 var(--cyan); }
+   the chosen item of a list, inside the frame, so they show whatever the frame says of the card's work. The bar is a band of
+   the fill, not a shadow, as a framed button keeps no square shadow. */
+button.dept.mine .edge-in { background: linear-gradient(to right, var(--cyan) 3px, var(--surface2) 3px); }
+button.dept.mine .edge-in:dir(rtl) { background: linear-gradient(to left, var(--cyan) 3px, var(--surface2) 3px); }
 button.dept:hover > .edge, button.dept:focus-visible > .edge { background: var(--cyan); }
 /* While someone works the frame breathes cyan, while the department waits for people it breathes amber, and it flashes
    once when work reaches or leaves it. Both layers animate opacity outside .edge's clip-path so WebKit composites them. */
