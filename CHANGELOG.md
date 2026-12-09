@@ -5,6 +5,31 @@ line per entry under `### Fixed`, `### Added` and `### Changed`, in that order, 
 step people must take before updating is the first entry under Changed, starting with "Before you update:". The middle
 number is the turn; the last counts releases between turns. Releases before 0.31.0 keep their older form.
 
+## [0.47.1] - 2026-12-09
+
+### Fixed
+
+- A machine's disk budget is no longer only 10 or 20 GB: each company on the machine has a budget of its own, any whole number of GB from 10 up to the size of the disk less the host reserve, with 20 GB as the default.
+- A company that already uses more than its budget sees on the machine card how much it uses and of how much, and the budget that starts builds and full checks again at once; where no budget the disk allows is enough, the card says to free space.
+- Work is let in by a budget only up to what the disk allows now, and by 20 GB while no disk reading counts; a node of the release before reads a budget it does not know as 20 GB and keeps the rest of the machine's disk account.
+- A phone on a USB cable no longer stays offline after the machine's adb server restarts: the node finds that server again, reconnects the phone and keeps the server across its own restarts, and the phone comes back by itself whenever it can.
+- The phone card says in plain words why a phone is away: the computer does not see its phones, debugging must be allowed on the phone, or the phone does not answer and its cable should be plugged in again; Operations is told once each time a phone goes away.
+
+### Added
+
+- Divisions: a division groups as many departments as it needs by function, each with its own head, employees, turns and limits, and one person answering for it.
+- Each division has a project manager, a new role that takes the division's tasks and hands them to the heads of its departments, keeps the plan, deadlines and hand-offs between departments, and writes a daily summary.
+- A division's pipeline is made of its departments, with any number of stages, forks and returns: the project manager starts a task on it, each accepted stage hands its work with the result to the next department's head, the manager picks the way at a fork, and a stage can send its work back along a return link.
+- A structure card can make a division from a template with its departments, pipeline and project manager, add a department to a division, split a department by function, and move a department or a whole division into another without losing tasks, people, history or turns.
+- Hornhoof suggests splitting a department with more than ten employees or with independent pipelines of different functions.
+- The company map shows a division as a group of its departments with its project manager and pipeline lines, a dashed line from each responsible person to their departments, and a soft glow on the departments of the person signed in; it stays readable from three departments to fifty.
+
+### Changed
+
+- Letters, notices and tasks follow departments and divisions: an employee writes to the head of their department, reports, checks and waiting work go to the head of the department whose task it is, a task for a division and requests between departments go to its project manager, what a department cannot settle goes up to the manager, and heads write to each other directly.
+- A responsible person runs their own department in full and nothing outside it, and a division's own level is run by the CEO or the division's named owner alone.
+- On the map, a division's pipeline lines take the place of the stage hand-off labels.
+
 ## [0.47.0] - 2026-12-08
 
 ### Fixed
