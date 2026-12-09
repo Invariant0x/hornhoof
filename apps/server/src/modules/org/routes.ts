@@ -273,7 +273,8 @@ export function orgRoutes(app: FastifyInstance, ctx: Ctx): void {
     };
     const pipelinesOf = (id: string) => companyPipelines
       .filter(p => !p.archived && topOf(p.department.id) === id)
-      .map(p => ({ ...p, stages: p.stages.map(stage => {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- a template's hand-off keys stay with the templates (#2470)
+      .map(p => ({ ...p, stages: p.stages.map(({ handoffTo: _, ...stage }) => {
         const ownerTitle = stage.ownerRole ? templates.roles.get(stage.ownerRole)?.title : undefined;
         const owner = stage.owner && employeeIds.has(stage.owner.id) ? stage.owner : null;
         return { ...stage, owner, ownerTitle };
