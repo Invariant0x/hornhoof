@@ -165,6 +165,19 @@ describe('the phone adb boundary', () => {
       expect(readFileSync(calls, 'utf8')).toBe('-s R58M123 shell getprop ro.serialno\n');
     });
 
+    it('stops nothing when the machine\'s own server makes its socket anew during a call while adb says it started none', async () => {
+      const m = machine();
+      mkdirSync(m.keys, { recursive: true });
+      writeFileSync(m.host, '');
+      const calls = join(m.keys, '..', 'calls');
+      /* The machine's administrator restarts its adb server: the socket file is made anew, and this client, which found a
+         server there, says nothing of starting one. */
+      writeFileSync(m.adb, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nrm -f '${m.host}' && : > '${m.host}'\nprintf 'List of devices attached\\nR58M123\\tdevice\\n\\n'\n`, { mode: 0o755 });
+      const run = privateAdb(m.adb, m.keys, { answers: async () => true, pause: async () => {} });
+      expect(await ask(run)).toContain('R58M123\tdevice');
+      expect(readFileSync(calls, 'utf8')).toBe('devices\n');
+    });
+
     it('stops nothing for what adb says of a phone on the machine\'s server', async () => {
       const m = machine();
       mkdirSync(m.keys, { recursive: true });
