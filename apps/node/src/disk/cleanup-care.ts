@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { CLEANUP_POLICY, planCleanup, type CleanupKind, type CleanupObject, type CleanupPlan, type Skip } from './cleanup-plan.js';
-import { CLEANUP_FOLDER, finishCleanup, lookAt, measureDisk, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive, type CleanupResult } from './cleanup-run.js';
+import { CLEANUP_FOLDER, finishCleanup, lookAt, measureDisk, runCleanup, type CleanupArea, type CleanupEntry, type CleanupLive, type CleanupResult, type DiskMeasure } from './cleanup-run.js';
 import { removeLowly } from './low-priority.js';
 
 /* The parts of a node's own folder a cleaning takes from (#2393), with the kind of what lies in each and how its objects are
@@ -117,12 +117,17 @@ export class NodeCleanup {
       entries,
       live: this.live(),
       scope: 'dockerVm',
-      measure: () => measureDisk('dockerVm', this.options.dir, this.now()),
+      measure: () => this.measure(),
       mayClean: area => mayClean(area) && !busy(area),
       remove: this.remove,
       ...(signal ? { signal } : {}),
     });
     return this.result;
+  }
+
+  /* The disk the node's folders are on, as a cleaning measures it before and after. */
+  measure(): Promise<DiskMeasure> {
+    return measureDisk('dockerVm', this.options.dir, this.now());
   }
 
   /* The care pass's cleaning: what is due goes. The plan the owner looks at stays as it was. */

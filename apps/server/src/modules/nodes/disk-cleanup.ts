@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { CleanupPlanWire, CleanupResultWire, NodeMessage, ServerMessage } from '@hornhoof/protocol';
+import { AGENT_FOLDERS, CLEANUP_AGENTS_MAX, type AgentFoldersRun, type CleanupPlanWire, type CleanupResultWire, type NodeMessage, type ServerMessage } from '@hornhoof/protocol';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Ctx } from '../../app.js';
+import { agents, nodes as nodeRows } from '../../db/schema.js';
 import { ApiError } from '../../errors.js';
 import { keyOf, type NodeIdentity } from './hub.js';
 
@@ -58,8 +60,9 @@ export const CLEAN_WAIT_MS = 2 * 60_000;
 /* How long the plan the owner saw may be carried out: an older one is planned again. */
 const PREVIEW_MS = 30 * 60_000;
 
-/* The plan the owner last saw of each machine: when, by whom, and which plan of each node it is made of. */
-export type Preview = { at: string; personId: string; nodes: { node: NodeIdentity; planAt: string }[] };
+/* The plan the owner last saw of each machine: when, by whom, and which plan of each node it is made of, with the folders of
+   agents in it that hold work on no remote, which the owner may choose to let go, by their ids in the node's plan (#2489). */
+export type Preview = { at: string; personId: string; nodes: { node: NodeIdentity; planAt: string; unsaved: string[] }[] };
 const previewsByCtx = new WeakMap<Ctx, Map<string, Preview>>();
 function previewsOf(ctx: Ctx, now = ctx.clock()): Map<string, Preview> {
   const known = previewsByCtx.get(ctx) ?? new Map<string, Preview>();
@@ -76,11 +79,70 @@ const named = <T extends { id: string }>(node: NodeIdentity, list: T[]): T[] => 
 /* What the owner sees of a node that did not answer: all of it stays, as nothing of it could be read. */
 const silent = (node: NodeIdentity) => ({ id: `${nameOf(node)}/*`, reason: 'unreadable' as const });
 
-export type MachinePlan = { at: string; expectedBytes: number; take: CleanupPlanWire['take']; skips: CleanupPlanWire['skips'] };
+/* Whose an agent's folder in a plan is, as the owner sees it: the agent by its name, removed, or moved to another plan; or
+   unknown, of no agent of the node's company. */
+export type FolderAgent = { name: string | null; state: 'removed' | 'moved' | 'unknown' };
+type Labelled<T> = T & { agent?: FolderAgent };
+export type MachinePlan = { at: string; expectedBytes: number; take: Labelled<CleanupPlanWire['take'][number]>[]; skips: Labelled<CleanupPlanWire['skips'][number]>[] };
 
-/* Asks every node of the machine for its plan and keeps it as the one the owner may have carried out. Throws when none planned. */
+/* The plan of a node of the machine (#2489) and the company and plan it serves. */
+type Served = { companyId: string; subscriptionId: string };
+async function servedOf(ctx: Ctx, node: NodeIdentity): Promise<Served | null> {
+  if (node.kind !== 'node') return null;
+  const [row] = await ctx.db.select({ companyId: nodeRows.companyId, subscriptionId: nodeRows.subscriptionId }).from(nodeRows).where(eq(nodeRows.id, node.nodeId));
+  return row?.subscriptionId ? { companyId: row.companyId, subscriptionId: row.subscriptionId } : null;
+}
+
+/* The agents a node serves now, by the names of their folders: those of its plan that are not removed. A node of no plan, the
+   built-in one, and a plan with more agents than a word names get none, so their node plans no agent's folder at all. */
+async function servedAgents(ctx: Ctx, node: NodeIdentity): Promise<string[] | undefined> {
+  const served = await servedOf(ctx, node);
+  if (!served) return undefined;
+  const rows = await ctx.db
+    .select({ id: agents.id })
+    .from(agents)
+    .where(and(eq(agents.companyId, served.companyId), eq(agents.subscriptionId, served.subscriptionId), isNull(agents.removedAt)));
+  return rows.length > CLEANUP_AGENTS_MAX ? undefined : rows.map(row => row.id);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const folderOf = (id: string) => (id.startsWith(`${AGENT_FOLDERS}/`) ? id.slice(AGENT_FOLDERS.length + 1) : null);
+
+/* Whose the agents' folders of a node's plan are, by the folder's name: the agent of the node's company, removed or on another plan. */
+async function folderAgents(ctx: Ctx, node: NodeIdentity, plan: CleanupPlanWire): Promise<Map<string, FolderAgent>> {
+  const served = await servedOf(ctx, node);
+  const names = [...new Set([...plan.take, ...plan.skips].map(item => folderOf(item.id)).filter((name): name is string => name !== null))];
+  const known = new Map<string, FolderAgent>(names.map(name => [name, { name: null, state: 'unknown' }]));
+  const ids = names.filter(name => UUID.test(name));
+  if (!served || !ids.length) return known;
+  const rows = await ctx.db
+    .select({ id: agents.id, name: agents.name, removedAt: agents.removedAt })
+    .from(agents)
+    .where(and(eq(agents.companyId, served.companyId), inArray(agents.id, ids)));
+  for (const row of rows) known.set(row.id, { name: row.name, state: row.removedAt ? 'removed' : 'moved' });
+  return known;
+}
+
+/* The objects of a node's plan as the owner sees them: by the node's name, an agent's folder with whose it is. */
+const shown = <T extends { id: string }>(node: NodeIdentity, list: T[], owners: Map<string, FolderAgent>): Labelled<T>[] =>
+  named(node, list).map((item, i) => {
+    const agent = owners.get(folderOf(list[i]!.id) ?? '');
+    return agent ? { ...item, agent } : item;
+  });
+
+/* The folders of agents in a node's plan that hold work on no remote: the owner may choose to let them go. */
+const unsavedOf = (plan: CleanupPlanWire): string[] =>
+  plan.skips.filter(skip => folderOf(skip.id) !== null && (skip.reason === 'uncommitted' || skip.reason === 'unpushed')).map(skip => skip.id);
+
+/* Asks every node of the machine for its plan, with the agents each serves, and keeps it as the one the owner may have carried
+   out. Throws when none planned. */
 export async function planMachine(ctx: Ctx, machineId: string, personId: string, nodes: NodeIdentity[], none: () => Error): Promise<MachinePlan> {
-  const answers = await Promise.all(nodes.map(async node => ({ node, answer: await ask(ctx, node, 'disk.cleanup.planned', requestId => ({ type: 'disk.cleanup.plan', requestId }), PLAN_WAIT_MS) })));
+  const answers = await Promise.all(
+    nodes.map(async node => {
+      const served = await servedAgents(ctx, node);
+      return { node, answer: await ask(ctx, node, 'disk.cleanup.planned', requestId => ({ type: 'disk.cleanup.plan', requestId, ...(served ? { agents: served } : {}) }), PLAN_WAIT_MS) };
+    }),
+  );
   const planned = answers.flatMap(({ node, answer }) => (answer?.plan ? [{ node, plan: answer.plan }] : []));
   if (!planned.length) {
     const why = answers.map(({ answer }) => answer?.error).find(Boolean);
@@ -89,14 +151,27 @@ export async function planMachine(ctx: Ctx, machineId: string, personId: string,
   }
   const now = ctx.clock();
   const at = new Date(now).toISOString();
-  previewsOf(ctx, now).set(machineId, { at, personId, nodes: planned.map(({ node, plan }) => ({ node, planAt: plan.at })) });
+  previewsOf(ctx, now).set(machineId, { at, personId, nodes: planned.map(({ node, plan }) => ({ node, planAt: plan.at, unsaved: unsavedOf(plan) })) });
   const missed = answers.filter(({ answer }) => !answer?.plan).map(({ node }) => silent(node));
+  const owned = await Promise.all(planned.map(async ({ node, plan }) => ({ node, plan, owners: await folderAgents(ctx, node, plan) })));
   return {
     at,
     expectedBytes: planned.reduce((sum, { plan }) => sum + plan.expectedBytes, 0),
-    take: planned.flatMap(({ node, plan }) => named(node, plan.take)),
-    skips: [...planned.flatMap(({ node, plan }) => named(node, plan.skips)), ...missed],
+    take: owned.flatMap(({ node, plan, owners }) => shown(node, plan.take, owners)),
+    skips: [...owned.flatMap(({ node, plan, owners }) => shown(node, plan.skips, owners)), ...missed],
   };
+}
+
+/* The folders with work on no remote the owner chose, by the ids the owner saw, as each node's plan names them: an id that
+   is none of the preview's is refused, and nothing goes. */
+export function chosenOf(preview: Preview, ids: readonly string[]): Map<string, string[]> {
+  const byNode = new Map<string, string[]>(preview.nodes.map(({ node }) => [keyOf(node), []]));
+  for (const id of new Set(ids)) {
+    const owner = preview.nodes.find(({ node, unsaved }) => unsaved.some(local => `${nameOf(node)}/${local}` === id));
+    if (!owner) throw new ApiError(400, 'validation', 'A folder chosen to go is none of this plan\'s folders with unsaved work: look at a new plan first.', 'unknown_folder');
+    byNode.get(keyOf(owner.node))!.push(id.slice(nameOf(owner.node).length + 1));
+  }
+  return byNode;
 }
 
 /* Looks up the plan the owner saw at previewAt without consuming it: null when superseded, another person's, or expired. */
@@ -124,10 +199,22 @@ const STATES: CleanupResultWire['state'][] = ['complete', 'partial', 'interrupte
 export type MachineResult = CleanupResultWire;
 type Done = { node: NodeIdentity; result: CleanupResultWire };
 
+/* What a node may take of the agents' folders: the agents it serves as they are now, and the folders the owner chose; none
+   where the server cannot say which agents it serves. */
+async function agentsWord(ctx: Ctx, node: NodeIdentity, chosen: Map<string, string[]>): Promise<AgentFoldersRun | undefined> {
+  const live = await servedAgents(ctx, node);
+  return live ? { live, unsaved: chosen.get(keyOf(node)) ?? [] } : undefined;
+}
+
 /* Asks each node of the plan that is on the line to carry out its own in the areas named, and waits for them. */
-function askToClean(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas']) {
+function askToClean(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas'], chosen: Map<string, string[]>) {
   const asking = preview.nodes.filter(({ node }) => online.some(live => keyOf(live) === keyOf(node)));
-  return Promise.all(asking.map(async ({ node, planAt }) => ({ node, answer: await ask(ctx, node, 'disk.cleanup.done', requestId => ({ type: 'disk.cleanup.run', requestId, planAt, areas }), CLEAN_WAIT_MS) })));
+  return Promise.all(
+    asking.map(async ({ node, planAt }) => {
+      const word = await agentsWord(ctx, node, chosen);
+      return { node, answer: await ask(ctx, node, 'disk.cleanup.done', requestId => ({ type: 'disk.cleanup.run', requestId, planAt, areas, ...(word ? { agents: word } : {}) }), CLEAN_WAIT_MS) };
+    }),
+  );
 }
 
 function newestAfter(done: Done[]): CleanupResultWire['after'] {
@@ -155,8 +242,14 @@ function together(preview: Preview, done: Done[]): MachineResult {
 
 /* Has the nodes of the plan carry it out and puts their results together: throws 409 on a reported node error, returns
    stale_plan when every answering node had another plan, or null when none answered. */
-export async function cleanMachine(ctx: Ctx, preview: Preview, online: NodeIdentity[], areas: Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas']): Promise<MachineResult | 'stale_plan' | null> {
-  const answers = await askToClean(ctx, preview, online, areas);
+export async function cleanMachine(
+  ctx: Ctx,
+  preview: Preview,
+  online: NodeIdentity[],
+  areas: Extract<ServerMessage, { type: 'disk.cleanup.run' }>['areas'],
+  chosen: Map<string, string[]> = new Map(),
+): Promise<MachineResult | 'stale_plan' | null> {
+  const answers = await askToClean(ctx, preview, online, areas, chosen);
   const done = answers.flatMap(({ node, answer }) => (answer?.result ? [{ node, result: answer.result }] : []));
   if (done.length) return together(preview, done);
   if (answers.some(({ answer }) => answer?.error === 'stale_plan')) return 'stale_plan';

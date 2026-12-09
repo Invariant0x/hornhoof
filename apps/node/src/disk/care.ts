@@ -1,12 +1,13 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CHECK_DISK_RESERVE_BYTES, CLEANUP_LIST_MAX, DISK_BUDGET_DEFAULT_BYTES, HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, budgetCeiling, hostReserve, measured, type Admission, type AdmitInput, type CleanupPlanWire, type CleanupResultWire, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk, type NodeMessage } from '@hornhoof/protocol';
+import { AGENT_FOLDERS, CHECK_DISK_RESERVE_BYTES, CLEANUP_LIST_MAX, DISK_BUDGET_DEFAULT_BYTES, HOST_RESERVE_MIN_BYTES, NODE_DISK_PARTS, TaskStates, admissionWords, admitWrite, budgetCeiling, hostReserve, measured, type Admission, type AdmitInput, type CleanupPlanWire, type CleanupResultWire, type DiskMeasure, type DiskReport, type DiskWeight, type MachineDisk, type NodeMessage } from '@hornhoof/protocol';
 import type { ProgramServerMessage } from '@hornhoof/protocol/program-operator';
 import { setDiskRecheck, setDiskReserve, suspendCheckSlots } from '../check-queue.js';
 import type { JobUser } from '../isolation.js';
 import { agentGit } from '../task-copies.js';
-import { AgentTurns, copiesRoom, IdleFolders } from './agent-folders.js';
+import { cleanAgentFolders, NO_AGENT_FOLDERS, planAgentFolders, type AgentFolders, type AgentFoldersDone, type AgentFoldersPlan, type AgentFoldersWord } from './agent-cleanup.js';
+import { AgentTurns, copiesRoom, IdleFolders, removerAs } from './agent-folders.js';
 import { checkTemp } from './clean.js';
 import { NODE_AREAS, NodeCleanup, type NodePlan } from './cleanup-care.js';
 import type { CleanupPlan, Skip, SkipReason } from './cleanup-plan.js';
@@ -620,7 +621,10 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
   const life = new AbortController();
   const companyFile = join(dir, 'disk-company.json');
   const book = new MachineBook({ dir, env, log, everyMs, signal: life.signal, ...rest, company: rest.company ?? readCompany(companyFile) });
-  const cleaning = nodeCleaning(dir, owner, checking, runningCalls, log, rest.now, cleanupLive, life.signal);
+  const git = agentGit(join(dir, 'work'), owner);
+  /* The agents' folders a cleaning at the owner's word may take, where the node can tell whose program runs (#2489). */
+  const folders: AgentFolders | null = busy ? { root: join(dir, 'work', 'agents'), git, busy, remove: removerAs(owner.user) } : null;
+  const cleaning = nodeCleaning(dir, owner, checking, runningCalls, log, rest.now, cleanupLive, life.signal, folders);
   const storedTasks = new TaskStore(join(dir, 'disk-tasks.json'), log);
   let keeper: DiskKeeper | null = null;
   /* When each agent last had a turn here, in the node's own folder, so the folders of agents who work here no more go. */
@@ -631,7 +635,7 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
     settings: diskSettings(env),
     cleaners: [
       checkTemp(dir, checking, leftovers(tmp, owner.user, checking, proc), { proc, remove: removeOwned, log }),
-      workingCopies({ dir, git: agentGit(join(dir, 'work'), owner), tasks: storedTasks.get, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
+      workingCopies({ dir, git, tasks: storedTasks.get, store: storeDir(dir, owner), owner, aggressive: () => keeper?.low ?? false, idle, runningCalls, log }),
       recordings(dir),
     ],
     docker: () => readDockerDisk(dir, rest.now?.()),
@@ -680,14 +684,15 @@ export function startDiskCare({ dir, owner, env = process.env, checking, log, di
         log(`The company this node serves could not be kept for the disk's care: ${errorText(err)}`);
       }
     },
-    /* A plan of what may go from the node's own folders now, for the owner to look at first (#2393). */
-    planCleanup: (): Promise<CleanupPlan> => cleaning.plan(),
+    /* A plan of what may go from the node's own folders now, for the owner to look at first (#2393); with the agents the node
+       serves, the folders of the others too (#2489). */
+    planCleanup: (served?: readonly string[]): Promise<CleanupPlan> => cleaning.plan(served),
     /* Carries out the plan the owner looked at, made at planAt, in the areas the owner may clean, and answers with what
        went at once; the look at the disk after goes on by itself, as it waits for a walk of another node on the machine,
        which may last longer than the owner waits for the answer. A plan that is not the last one made is stale, and
-       nothing goes. */
-    async cleanNow(planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> {
-      const result = await cleaning.clean(planAt, areas);
+       nothing goes. The agents' folders go only where the word names the agents the node serves now (#2489). */
+    async cleanNow(planAt: string, areas: readonly string[], agents?: AgentFoldersWord): Promise<CleanupResult | 'stale_plan'> {
+      const result = await cleaning.clean(planAt, areas, agents);
       if (result !== 'stale_plan' && result.released.length && !life.signal.aborted) void pass();
       return result;
     },
@@ -761,17 +766,46 @@ async function runNodeCleaningPass(cleanup: NodeCleanup, signal: AbortSignal, lo
   if (!signal.aborted) await cleanup.pass();
 }
 
+/* A plan with what it names of the agents' folders (#2489). */
+function withAgentFolders(plan: CleanupPlan, agents: AgentFoldersPlan): CleanupPlan {
+  const bytes = agents.take.reduce((sum, item) => sum + item.bytes, 0);
+  return { ...plan, expectedBytes: plan.expectedBytes + bytes, take: [...plan.take, ...agents.take], skips: [...plan.skips, ...agents.skips] };
+}
+
+/* A cleaning's result with what went of the agents' folders after it, and the disk measured again once any went. */
+async function withAgentsDone(cleanup: NodeCleanup, result: CleanupResult, agents: AgentFoldersPlan, done: AgentFoldersDone): Promise<CleanupResult> {
+  const actual = done.released.reduce((sum, item) => sum + item.bytes, 0);
+  const tried = done.skips.some(skip => skip.reason !== 'gone');
+  const state = done.interrupted || result.state === 'interrupted' ? 'interrupted' : tried || result.state === 'partial' ? 'partial' : 'complete';
+  return {
+    ...result,
+    state,
+    expectedBytes: result.expectedBytes + agents.take.reduce((sum, item) => sum + item.bytes, 0),
+    actualBytes: result.actualBytes + actual,
+    released: [...result.released, ...done.released],
+    skips: [...result.skips, ...done.skips, ...done.kept],
+    after: done.released.length ? await cleanup.measure().catch(() => result.after) : result.after,
+  };
+}
+
+/* The agents' folders a cleaning takes, at the owner's word: those of the plan the owner looked at, while the word names the
+   agents the node serves now; none without it. */
+type AgentsAtClean = { folders: AgentFolders; plan: AgentFoldersPlan; word: AgentFoldersWord };
+
 async function runPlannedNodeClean(
   cleanup: NodeCleanup,
   planAt: string,
   areas: readonly string[],
   signal: AbortSignal,
   log: (line: string) => void,
+  agents: AgentsAtClean | null,
 ): Promise<CleanupResult | 'stale_plan'> {
   const planned: NodePlan | null = cleanup.planned;
   if (planned?.plan.at !== planAt) return 'stale_plan';
   await finishInterruptedCleanup(cleanup, signal, log);
-  return cleanup.clean(planned, area => areas.includes(area), signal);
+  const result = await cleanup.clean(planned, area => areas.includes(area), signal);
+  if (!agents) return result;
+  return withAgentsDone(cleanup, result, agents.plan, await cleanAgentFolders(agents.folders, agents.plan, agents.word, signal));
 }
 
 /* The cleaning of the node's own folders (#2393), one at a time: what a cleaning a stop cut off left aside goes first, as
@@ -787,6 +821,7 @@ function nodeCleaning(
   now: Options['now'],
   live: CleanupLive | undefined,
   signal: AbortSignal,
+  folders: AgentFolders | null,
 ) {
   const uids = [process.getuid?.(), owner.user?.uid].filter((uid): uid is number => uid !== undefined);
   const cleanup = new NodeCleanup({
@@ -797,6 +832,16 @@ function nodeCleaning(
     busy: area => isCleanupAreaBusy(area, checking, runningCalls),
   });
   let last: Promise<unknown> = finishInterruptedCleanup(cleanup, signal, log);
+  /* What the plan the owner last looked at named of the agents' folders, by when it was made. */
+  let agentsPlan: { at: string; plan: AgentFoldersPlan } | null = null;
+  const planWith = async (served: readonly string[] | undefined): Promise<CleanupPlan> => {
+    const { plan } = await cleanup.plan();
+    const agents = folders && served ? await planAgentFolders(folders, served) : NO_AGENT_FOLDERS;
+    agentsPlan = { at: plan.at, plan: agents };
+    return withAgentFolders(plan, agents);
+  };
+  const agentsAt = (planAt: string, word: AgentFoldersWord | undefined): AgentsAtClean | null =>
+    folders && word && agentsPlan?.at === planAt ? { folders, plan: agentsPlan.plan, word } : null;
   const oneAtATime = <T>(work: () => Promise<T>): Promise<T> => {
     const next = last.then(work, work);
     last = next.catch(() => {});
@@ -807,13 +852,13 @@ function nodeCleaning(
       oneAtATime(() => runNodeCleaningPass(cleanup, signal, log)).catch((err: unknown) => {
         if (!signal.aborted) log(`The disk's cleaning failed this time: ${errorText(err)}`);
       }),
-    plan: (): Promise<CleanupPlan> => oneAtATime(() => cleanup.plan()).then(planned => planned.plan),
-    clean: (planAt: string, areas: readonly string[]): Promise<CleanupResult | 'stale_plan'> =>
-      oneAtATime(() => runPlannedNodeClean(cleanup, planAt, areas, signal, log)),
+    plan: (served?: readonly string[]): Promise<CleanupPlan> => oneAtATime(() => planWith(served)),
+    clean: (planAt: string, areas: readonly string[], agents?: AgentFoldersWord): Promise<CleanupResult | 'stale_plan'> =>
+      oneAtATime(() => runPlannedNodeClean(cleanup, planAt, areas, signal, log, agentsAt(planAt, agents))),
   };
 }
 
-const KIND_BY_AREA = new Map<string, CleanupPlanWire['take'][number]['kind']>(NODE_AREAS.map(area => [area.name, area.kind]));
+const KIND_BY_AREA = new Map<string, CleanupPlanWire['take'][number]['kind']>([...NODE_AREAS.map(area => [area.name, area.kind] as const), [AGENT_FOLDERS, 'temporaryCopy']]);
 const WIRE_SKIP_REASONS: Partial<Record<SkipReason, CleanupPlanWire['skips'][number]['reason']>> = {
   referenced: 'live_consumer',
   too_few_copies: 'only_copy',
@@ -823,7 +868,7 @@ const WIRE_SKIP_REASONS: Partial<Record<SkipReason, CleanupPlanWire['skips'][num
 const sizeOf = ({ bytes }: { bytes?: number }) => bytes ?? 0;
 const biggest = <T extends { bytes?: number }>(list: T[]): T[] => [...list].sort((a, b) => sizeOf(b) - sizeOf(a)).slice(0, CLEANUP_LIST_MAX);
 const skipsWire = (skips: Skip[]) =>
-  biggest(skips).map(({ id, reason, bytes }) => ({ id, reason: WIRE_SKIP_REASONS[reason] ?? reason, ...(bytes === undefined ? {} : { bytes }) }));
+  biggest(skips).map(({ id, reason, bytes, path }) => ({ id, reason: WIRE_SKIP_REASONS[reason] ?? reason, ...(bytes === undefined ? {} : { bytes }), ...(path ? { path: path.slice(0, 300) } : {}) }));
 const planWire = (plan: CleanupPlan): CleanupPlanWire => ({
   at: plan.at,
   expectedBytes: plan.expectedBytes,
@@ -845,11 +890,11 @@ export const isCleanupWord = (m: ProgramServerMessage): m is CleanupWord => m.ty
 export async function takeCleanupWord(care: Pick<DiskCare, 'planCleanup' | 'cleanNow'>, m: CleanupWord, say: (m: NodeMessage) => void): Promise<void> {
   const failed = (err: unknown) => ({ error: errorText(err).slice(0, 300) || 'failed' });
   if (m.type === 'disk.cleanup.plan') {
-    const answer = await care.planCleanup().then(plan => ({ plan: planWire(plan) }), failed);
+    const answer = await care.planCleanup(m.agents).then(plan => ({ plan: planWire(plan) }), failed);
     say({ type: 'disk.cleanup.planned', requestId: m.requestId, ...answer });
     return;
   }
-  const answer = await care.cleanNow(m.planAt, m.areas).then(result => (result === 'stale_plan' ? { error: result } : { result: resultWire(result) }), failed);
+  const answer = await care.cleanNow(m.planAt, m.areas, m.agents).then(result => (result === 'stale_plan' ? { error: result } : { result: resultWire(result) }), failed);
   say({ type: 'disk.cleanup.done', requestId: m.requestId, ...answer });
 }
 

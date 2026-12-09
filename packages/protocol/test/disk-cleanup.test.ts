@@ -39,6 +39,19 @@ describe('the words of a cleaning of a node disk', () => {
     expect(parseNodeMessage(JSON.stringify({ type: 'disk.cleanup.done', requestId: REQUEST, error: 'stale_plan' }))).toMatchObject({ error: 'stale_plan' });
   });
 
+  it("names the agents a node serves, and at the run the folders with unsaved work the owner chose; an agent's folder in a plan with where its unsaved work is (#2489)", () => {
+    const ask = { type: 'disk.cleanup.plan', requestId: REQUEST, agents: ['3f1c2a10-0000-4000-8000-00000000000a'] };
+    expect(parseServerMessage(JSON.stringify(ask))).toEqual(ask);
+    const run = { type: 'disk.cleanup.run', requestId: REQUEST, planAt: AT, areas: ['cache'], agents: { live: ['3f1c2a10-0000-4000-8000-00000000000a'], unsaved: ['agents/old-agent'] } };
+    expect(parseServerMessage(JSON.stringify(run))).toEqual(run);
+    expect(parseServerMessage(JSON.stringify({ ...ask, agents: ['../work'] })), 'a folder name that leads out').toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...run, agents: { live: [] } })), 'the choice said, even when empty').toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...run, areas: ['agents'] })), 'no area of the list: the folders go by the agents word alone').toBeNull();
+    const folders = { ...plan, take: [{ id: 'agents/old-agent', area: 'agents', kind: 'temporaryCopy', owner: 'old-agent', bytes: 4096 }], skips: [{ id: 'agents/moved', reason: 'uncommitted', bytes: 10, path: 'shop' }] };
+    expect(CleanupPlanWire.safeParse(folders).success).toBe(true);
+    expect(CleanupPlanWire.safeParse({ ...folders, take: [{ ...folders.take[0], area: 'work' }] }).success).toBe(false);
+  });
+
   it('keeps a plan and a result to lists of a bounded length, and bytes whole and not below nothing', () => {
     const many = Array.from({ length: CLEANUP_LIST_MAX + 1 }, (_, i) => ({ id: `tests/${i}`, reason: 'not_due' }));
     expect(CleanupPlanWire.safeParse({ ...plan, skips: many }).success).toBe(false);

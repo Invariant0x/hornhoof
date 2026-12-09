@@ -1247,6 +1247,9 @@ export type CleanupSkipReason =
   | 'live_consumer'
   | 'protected_recovery_point';
 
+/* Whose a folder of the agents in a cleanup plan is: the employee by name, removed or moved to another plan, or unknown (#2489). */
+export type CleanupFolderAgent = { name: string | null; state: 'removed' | 'moved' | 'unknown' };
+
 export type CleanupPlannedItem = {
   id: string;
   kind?: CleanupKind | string;
@@ -1254,14 +1257,18 @@ export type CleanupPlannedItem = {
   area?: string;
   bytes: number;
   label?: string;
+  agent?: CleanupFolderAgent;
 };
 
+/* path: where in an employee's folder the unsaved work is, a clone or '.' for the folder itself. */
 export type CleanupSkipItem = {
   id?: string;
   object?: string;
   kind?: CleanupKind | string;
   reason: CleanupSkipReason | string;
   bytes?: number;
+  path?: string;
+  agent?: CleanupFolderAgent;
 };
 
 export type CleanupPlanView = {

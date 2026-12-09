@@ -58,6 +58,8 @@ export type ErrorReason =
   | 'code_used'
   | 'machine_unknown'
   | 'machine_offline'
+  /* A folder chosen to go in a disk cleanup that is none of its plan's folders with unsaved work (#2489). */
+  | 'unknown_folder'
   | 'machine_updating'
   | 'programs_unavailable'
   | 'other_machine'

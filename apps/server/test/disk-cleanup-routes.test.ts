@@ -275,3 +275,69 @@ describe("a cleaning of a machine's disk at its owner's word", () => {
     expect(off.json().error).toMatchObject({ reason: 'machine_offline' });
   });
 });
+
+/* The folders of agents a node serves no more (#2489): the server names in the plan word the agents the node serves now, shows
+   whose each folder of the others is, and sends the folders with unsaved work the owner chose, refusing any other id. */
+describe("the folders of agents a node serves no more, at its owner's word", () => {
+  /* Bob's machine with Rita served on its plan, Lena removed from it and Mo moved off it. */
+  async function withAgents() {
+    const machine = await bobsMachine();
+    const { db } = machine;
+    const [served] = await db.select({ companyId: nodes.companyId, subscriptionId: nodes.subscriptionId }).from(nodes);
+    const worker = (name: string, over: Partial<typeof agents.$inferInsert> = {}) =>
+      db.insert(agents).values({ companyId: served!.companyId, subscriptionId: served!.subscriptionId, model: '', kind: 'worker', name, ...over }).returning({ id: agents.id }).then(([row]) => row!.id);
+    const rita = await worker('Rita');
+    const lena = await worker('Lena', { removedAt: new Date(AT) });
+    const mo = await worker('Mo', { subscriptionId: null });
+    return { ...machine, rita, lena, mo };
+  }
+
+  /* The node plans Lena's folder, all of it on a remote, to go, and keeps Mo's for its unsaved work. */
+  async function plansFolders(node: FakeNode, lena: string, mo: string) {
+    const asked = await nextOf(node, 'disk.cleanup.plan');
+    node.send({
+      type: 'disk.cleanup.planned',
+      requestId: asked.requestId,
+      plan: { at: AT, expectedBytes: 8192, take: [{ id: `agents/${lena}`, area: 'agents', kind: 'temporaryCopy', owner: lena, bytes: 8192 }], skips: [{ id: `agents/${mo}`, reason: 'uncommitted', bytes: 4096, path: 'shop' }] },
+    });
+    return asked;
+  }
+
+  it('names the agents the node serves in the plan word, shows whose each folder is, and sends the unsaved folder the owner chose', async () => {
+    const { app, bob, node, machine, label, rita, lena, mo } = await withAgents();
+    const planned = app.inject({ ...preview(machine), ...as(bob) });
+    const asked = await plansFolders(node, lena, mo);
+    expect(asked.agents, 'the agents of its plan that are not removed').toContain(rita);
+    expect(asked.agents).not.toContain(lena);
+    expect(asked.agents).not.toContain(mo);
+    const { plan } = (await planned).json();
+    expect(plan.take).toEqual([expect.objectContaining({ id: `${label}/agents/${lena}`, area: 'agents', agent: { name: 'Lena', state: 'removed' } })]);
+    expect(plan.skips).toEqual([expect.objectContaining({ id: `${label}/agents/${mo}`, reason: 'uncommitted', path: 'shop', agent: { name: 'Mo', state: 'moved' } })]);
+
+    const cleaned = app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-cleanup`, payload: { previewAt: plan.at, unsaved: [`${label}/agents/${mo}`] }, ...as(bob) });
+    const word = await nextOf(node, 'disk.cleanup.run');
+    expect(word.agents?.unsaved).toEqual([`agents/${mo}`]);
+    expect(word.agents?.live).toContain(rita);
+    expect(word.agents?.live).not.toContain(lena);
+    node.send({ type: 'disk.cleanup.done', requestId: word.requestId, result: { state: 'complete', scope: 'dockerVm', expectedBytes: 8192, actualBytes: 12288, released: [{ id: `agents/${lena}`, kind: 'temporaryCopy', bytes: 8192 }, { id: `agents/${mo}`, kind: 'temporaryCopy', bytes: 4096 }], skips: [], before: measure, after: measure } });
+    expect((await cleaned).statusCode).toBe(200);
+  });
+
+  it("sends no unsaved folder without the choice, and refuses an id that is none of the plan's unsaved folders, keeping the plan", async () => {
+    const { app, bob, node, machine, label, lena, mo } = await withAgents();
+    const planned = app.inject({ ...preview(machine), ...as(bob) });
+    await plansFolders(node, lena, mo);
+    const { plan } = (await planned).json();
+    for (const foreign of [`${label}/agents/${lena}`, `${label}/cache/dependencies/aa`, `deadbeef/agents/${mo}`, `agents/${mo}`]) {
+      const refused = await app.inject({ method: 'POST', url: `/api/machines/${machine}/disk-cleanup`, payload: { previewAt: plan.at, unsaved: [foreign] }, ...as(bob) });
+      expect(refused.statusCode, foreign).toBe(400);
+      expect(refused.json().error.reason).toBe('unknown_folder');
+    }
+
+    const cleaned = app.inject({ ...run(machine, plan.at), ...as(bob) });
+    const word = await nextOf(node, 'disk.cleanup.run');
+    expect(word.agents?.unsaved, 'the refused asks did not use the plan up, and nothing unsaved goes unchosen').toEqual([]);
+    node.send({ type: 'disk.cleanup.done', requestId: word.requestId, result: { state: 'complete', scope: 'dockerVm', expectedBytes: 8192, actualBytes: 8192, released: [{ id: `agents/${lena}`, kind: 'temporaryCopy', bytes: 8192 }], skips: [{ id: `agents/${mo}`, reason: 'uncommitted', bytes: 4096, path: 'shop' }], before: measure, after: measure } });
+    expect((await cleaned).json().result.skips).toEqual([expect.objectContaining({ id: `${label}/agents/${mo}`, reason: 'uncommitted', path: 'shop' })]);
+  });
+});

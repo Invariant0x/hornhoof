@@ -14,7 +14,7 @@ export { MachineDrain, NodeWait } from './machine-drain.js';
 export { DISK_CLEANED_MAX, DISK_COPIES_MAX, DISK_IGNORED_MAX, DISK_KEPT_MAX, DISK_PARTS, DiskPart, DiskReport, MachineReplicas, NODE_DISK_PARTS } from './disk-report.js';
 export { CHECK_DISK_RESERVE_BYTES, DISK_BUDGETS, DISK_BUDGET_DEFAULT_BYTES, DISK_BUDGET_MIN_BYTES, DISK_MEASURE_SOURCES, DISK_MEASURE_VALID_MS, DISK_SCOPES, DiskBudgetBytes, DiskMeasure, DiskScope, HOST_RESERVE_MIN_BYTES, HOST_RESERVE_SHARE, MachineDisk, admissionWords, admitWrite, budgetCeiling, budgetToResume, currentMeasure, hostReserve, measured, physicalUse, unavailable, type Admission, type AdmitInput, type AdmitReason, type DiskObject, type DiskWeight, type PhysicalUse } from './disk-admission.js';
 export { inLane } from './lane.js';
-export { CLEANUP_KINDS, CLEANUP_LIST_MAX, CLEANUP_SKIP_REASONS, CleanupPlanWire, CleanupResultWire, DISK_CLEANUP_AREAS, DiskCleanupArea, DiskCleanupDone, DiskCleanupPlanAsk, DiskCleanupPlanned, DiskCleanupRunAsk } from './disk-cleanup.js';
+export { AGENT_FOLDERS, AgentFoldersRun, CLEANUP_AGENTS_MAX, CLEANUP_KINDS, CLEANUP_LIST_MAX, CLEANUP_SKIP_REASONS, CleanupPlanWire, CleanupResultWire, DISK_CLEANUP_AREAS, DiskCleanupArea, DiskCleanupDone, DiskCleanupPlanAsk, DiskCleanupPlanned, DiskCleanupRunAsk } from './disk-cleanup.js';
 import { DiskCleanupDone, DiskCleanupPlanAsk, DiskCleanupPlanned, DiskCleanupRunAsk } from './disk-cleanup.js';
 export * from './pipeline-report.js';
 export * from './test-terminals.js';

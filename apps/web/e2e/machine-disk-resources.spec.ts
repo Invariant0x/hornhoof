@@ -465,6 +465,56 @@ for (const width of [1440, 375] as const) {
     expect(errors).toEqual([]);
   });
 
+  test(`an employee's folder with unsaved work: the owner's choice to remove it, in focus, at ${width}px (#2489)`, async ({ page }, info) => {
+    const look: Look = { lang: LONGEST_LOCALE, skin: 'cyberpunk', dir: 'ltr', width };
+    const plan: CleanupPlanView = {
+      at: '2026-12-06T16:30:00.000Z',
+      expectedBytes: gb(1.4),
+      take: [{ id: 'a1b2c3d4/agents/lena', area: 'agents', kind: 'temporaryCopy', bytes: gb(1.4), agent: { name: 'Lena', state: 'removed' } }],
+      skips: [
+        { id: 'a1b2c3d4/agents/mo', reason: 'uncommitted', bytes: gb(2.1), path: 'shop-2489', agent: { name: 'Mo', state: 'moved' } },
+        { id: 'a1b2c3d4/agents/0f9e8d7c', reason: 'unpushed', bytes: gb(0.9), path: '.', agent: { name: null, state: 'unknown' } },
+        { id: 'a1b2c3d4/cache/dependencies/aa', reason: 'in_use', bytes: gb(0.3) },
+      ],
+    };
+    const result: CleanupResultView = { state: 'complete', expectedBytes: gb(3.5), actualBytes: gb(3.5), released: [], skips: [] };
+    const { card, t, errors } = await setupCard(page, look, () => buildMachine(makeDisk()), { onPreview: () => ({ status: 200, body: { plan } }) });
+    const sent: unknown[] = [];
+    await page.route('**/api/machines/m1/disk-cleanup', route => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ status: 200, json: { result } });
+    });
+    const w = t.machines.diskResources;
+
+    await card.getByRole('region', { name: w.cleanup.title, exact: true }).getByRole('button', { name: w.cleanup.previewAction, exact: true }).click();
+    const previewDialog = page.getByRole('alertdialog', { name: w.cleanup.previewTitle });
+    await expect(previewDialog).toBeVisible();
+    await expect(previewDialog.getByText(w.cleanup.agentFolder('Lena', 'removed'), { exact: true })).toBeVisible();
+    await expect(previewDialog.getByText(w.cleanup.unsavedAt('shop-2489'), { exact: true })).toBeVisible();
+    const boxes = previewDialog.getByRole('checkbox', { name: w.cleanup.removeUnsaved, exact: true });
+    await expect(boxes, 'one for each folder with unsaved work, none for anything else').toHaveCount(2);
+    await expect(boxes.first()).not.toBeChecked();
+    await expect(previewDialog.getByText(w.cleanup.unsavedEffect, { exact: true })).toHaveCount(0);
+
+    /* Shift+Tab from Cancel: Run, then the last folder's choice, then Mo's, which Space turns on. */
+    await expect(previewDialog.getByRole('button', { name: w.cleanup.cancel, exact: true })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(boxes.first()).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(boxes.first()).toBeChecked();
+    await expect(previewDialog.getByText(w.cleanup.unsavedEffect, { exact: true })).toBeVisible();
+    expect(await focusRing(page)).toBe('ring');
+    expect(await geometryIssues(previewDialog)).toEqual([]);
+    await page.screenshot({ path: shotPath(info, `cleanup-unsaved-choice-focus-${width}.png`), animations: 'disabled' });
+
+    await previewDialog.getByRole('button', { name: w.cleanup.run, exact: true }).click();
+    await expect(page.getByRole('dialog', { name: w.cleanup.reportTitle })).toBeVisible();
+    expect(sent).toEqual([{ previewAt: plan.at, unsaved: ['a1b2c3d4/agents/mo'] }]);
+    expect(errors).toEqual([]);
+  });
+
   test(`host unavailable and view-only states fit cleanly at ${width}px`, async ({ page }, info) => {
     const look: Look = { lang: SHORTEST_LOCALE, skin: 'light', dir: 'ltr', width };
     let mode: 'unavailable' | 'viewer' = 'unavailable';

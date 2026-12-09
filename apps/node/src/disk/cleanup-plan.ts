@@ -55,7 +55,8 @@ export const CLEANUP_POLICY: CleanupPolicy = {
 /* An object the plan takes, and what of the bytes expected it brings: a block shared by several that go counts once, with
    the first of them. */
 export type Planned = { id: string; area: string; kind: CleanupKind; owner: string; bytes: number; fingerprint: string };
-export type Skip = { id: string; reason: SkipReason; bytes?: number };
+/* path: where in an agent's folder the work on no remote is, a clone or '.' for the folder (#2489). */
+export type Skip = { id: string; reason: SkipReason; bytes?: number; path?: string };
 export type CleanupPlan = { at: string; expectedBytes: number; take: Planned[]; skips: Skip[] };
 
 type Options = {

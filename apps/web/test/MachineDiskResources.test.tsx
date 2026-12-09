@@ -970,6 +970,75 @@ describe('MachineDiskResources review repairs (#2375)', () => {
     expect(document.activeElement).toBe(within(report).getByRole('button', { name: 'Close report' }));
   });
 
+  it("names whose each employee's folder is, offers a checkbox only on one with unsaved work, off at first, and sends only the folders chosen (#2489)", async () => {
+    const user = userEvent.setup();
+    const plan: CleanupPlanView = {
+      at: '2026-12-09T01:00:00.000Z',
+      expectedBytes: gb(1),
+      take: [{ id: 'n1/agents/a-1', area: 'agents', kind: 'temporaryCopy', bytes: gb(1), agent: { name: 'Lena', state: 'removed' } }],
+      skips: [
+        { id: 'n1/agents/a-2', reason: 'uncommitted', bytes: gb(2), path: 'shop', agent: { name: 'Mo', state: 'moved' } },
+        { id: 'n1/agents/a-3', reason: 'in_use', bytes: gb(1), agent: { name: 'Rita', state: 'moved' } },
+        { id: 'n1/tests/part-1', reason: 'uncommitted', bytes: gb(1) },
+      ],
+    };
+    const calls = mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': machines(baseDisk()),
+      'POST /api/machines/m1/disk-cleanup/preview': [200, { plan }],
+      'POST /api/machines/m1/disk-cleanup': [200, { result: { state: 'complete', expectedBytes: gb(3), actualBytes: gb(3), released: [], skips: [] } }],
+    });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    await user.click(within(region(card, 'Cleanup')).getByRole('button', { name: 'Preview cleanup' }));
+    const preview = await screen.findByRole('alertdialog', { name: 'Cleanup preview' });
+    expect(within(preview).getByText('Working folder of Lena, removed employee')).toBeTruthy();
+    expect(within(preview).getByText('Working folder of Mo, moved to another plan')).toBeTruthy();
+    expect(within(preview).getByText('Unsaved work in shop.')).toBeTruthy();
+    const estimate = () => factValue(preview, 'Estimated space to free inside Docker VM');
+    const before = estimate();
+
+    const boxes = within(preview).getAllByRole('checkbox', { name: 'Remove anyway, with its unsaved work' });
+    expect(boxes, 'only the folder of an employee with unsaved work').toHaveLength(1);
+    const box = boxes[0]!;
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription('Working folder of Mo, moved to another plan');
+    expect(within(preview).queryByText('The folders you chose are removed with their unsaved work. It cannot be restored.')).toBeNull();
+
+    await user.click(box);
+    expect(box).toBeChecked();
+    expect(estimate(), 'the chosen folder counts in the estimate').not.toBe(before);
+    expect(within(preview).getByText('The folders you chose are removed with their unsaved work. It cannot be restored.')).toBeTruthy();
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    expect(estimate()).toBe(before);
+    await user.click(box);
+
+    await user.click(within(preview).getByRole('button', { name: 'Run cleanup' }));
+    await screen.findByRole('dialog', { name: 'Cleanup report' });
+    const sent = calls.filter(call => call.method === 'POST' && call.path === '/api/machines/m1/disk-cleanup');
+    expect(sent.map(call => call.body)).toEqual([{ previewAt: plan.at, unsaved: ['n1/agents/a-2'] }]);
+  });
+
+  it('sends no unsaved folder when the owner chose none', async () => {
+    const user = userEvent.setup();
+    const calls = mockApi({
+      'GET /api/subscriptions': [200, { subscriptions: SUBS }],
+      'GET /api/machines': machines(baseDisk()),
+      'POST /api/machines/m1/disk-cleanup/preview': [200, { plan: { at: '2026-12-09T01:00:00.000Z', expectedBytes: 0, take: [], skips: [{ id: 'n1/agents/a-2', reason: 'unpushed', bytes: gb(2), path: '.', agent: { name: null, state: 'unknown' } }] } }],
+      'POST /api/machines/m1/disk-cleanup': [200, { result: { state: 'complete', expectedBytes: 0, actualBytes: 0, released: [], skips: [] } }],
+    });
+    render(<Machines me={ME} />);
+    const card = await openResourcesCard();
+    await user.click(within(region(card, 'Cleanup')).getByRole('button', { name: 'Preview cleanup' }));
+    const preview = await screen.findByRole('alertdialog', { name: 'Cleanup preview' });
+    expect(within(preview).getByText('Working folder a-2, no employee of this company')).toBeTruthy();
+    expect(within(preview).getByText('Unsaved work in the folder itself.')).toBeTruthy();
+    await user.click(within(preview).getByRole('button', { name: 'Run cleanup' }));
+    await screen.findByRole('dialog', { name: 'Cleanup report' });
+    expect(calls.filter(call => call.method === 'POST' && call.path === '/api/machines/m1/disk-cleanup').map(call => call.body)).toEqual([{ previewAt: '2026-12-09T01:00:00.000Z' }]);
+  });
+
   /* The server's rule since #2374 (contract v1.3): the budget and the reserve are the computer's, shared by every company on it,
      so only the one who joined it sets them, and no one on the server's own computer; a fresh reading is the machine owner's
      or the CEO's. A cleanup reaches every installation on the computer, so it follows the budget. Someone else who sees the

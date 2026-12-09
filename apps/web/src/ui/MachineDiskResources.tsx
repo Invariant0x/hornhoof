@@ -17,6 +17,7 @@ import { ApiFailure, api } from '../api';
 import { errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import type { MachineRow } from '../screens/machine-rows';
 import type {
+  CleanupFolderAgent,
   CleanupPlannedItem,
   CleanupPlanView,
   CleanupReleasedItem,
@@ -913,8 +914,21 @@ function FileAreasBlock({ w, language, areas }: { w: DiskWords; language: Langua
   );
 }
 
-function cleanupEntryLabel(entry: CleanupPlannedItem | CleanupReleasedItem, kinds: Record<string, string>): string {
+/* An employee's folder by the employee's name, or by the start of its id where no employee of the company has it. */
+function agentFolderLabel(w: DiskWords, id: string, agent: CleanupFolderAgent): string {
+  return w.cleanup.agentFolder(agent.name ?? id.split('/').pop()!.slice(0, 8), agent.state);
+}
+
+/* A folder of an employee no longer here that holds unsaved work, which the owner may choose to remove anyway. */
+const isChoosable = (item: CleanupSkipItem): item is CleanupSkipItem & { id: string } =>
+  Boolean(item.agent && item.id && (item.reason === 'uncommitted' || item.reason === 'unpushed'));
+
+/* What the owner chose of the folders with unsaved work, and how a choice changes. */
+type UnsavedChoice = { chosen: readonly string[]; toggle(id: string): void };
+
+function cleanupEntryLabel(entry: CleanupPlannedItem | CleanupReleasedItem, kinds: Record<string, string>, w?: DiskWords): string {
   if (entry.label) return entry.label;
+  if (w && 'agent' in entry && entry.agent) return agentFolderLabel(w, entry.id, entry.agent);
   const mapped = entry.kind ? kinds[entry.kind] : undefined;
   return mapped ?? entry.id;
 }
@@ -923,7 +937,7 @@ function candidateRows(w: DiskWords, language: Language, plan: CleanupPlanView):
   if (plan.take?.length) {
     return plan.take.map((item, i) => [
       `${item.id}-${i}`,
-      cleanupEntryLabel(item, w.cleanup.candidateKinds),
+      cleanupEntryLabel(item, w.cleanup.candidateKinds, w),
       <Amount text={gbText(language, w.unit, item.bytes)} />,
     ]);
   }
@@ -947,12 +961,24 @@ function skipKeyId(item: CleanupSkipItem): string {
 }
 
 function skipItemLabel(w: DiskWords, item: CleanupSkipItem): ReactNode {
+  if (item.agent && item.id) return <bdi>{agentFolderLabel(w, item.id, item.agent)}</bdi>;
   const mapped = w.cleanup.skipItems[item.reason];
   if (mapped) return mapped;
   return <bdi>{skipKeyId(item)}</bdi>;
 }
 
-function SkipSection({ heading, w, language, skips }: { heading: string; w: DiskWords; language: Language; skips: CleanupSkipItem[] }) {
+/* The owner's choice to remove a folder with unsaved work anyway, on its row: off until the owner turns it on. */
+function UnsavedToggle({ w, item, choice, busy, folderId }: { w: DiskWords; item: CleanupSkipItem & { id: string }; choice: UnsavedChoice; busy: boolean; folderId: string }) {
+  return (
+    <label className="disk-unsaved-choice">
+      <input type="checkbox" aria-describedby={folderId} checked={choice.chosen.includes(item.id)} disabled={busy} onChange={() => choice.toggle(item.id)} />
+      <span>{w.cleanup.removeUnsaved}</span>
+    </label>
+  );
+}
+
+function SkipSection({ heading, w, language, skips, choice, busy = false }: { heading: string; w: DiskWords; language: Language; skips: CleanupSkipItem[]; choice?: UnsavedChoice; busy?: boolean }) {
+  const rowId = useId();
   if (!skips.length) return null;
   return (
     <>
@@ -960,10 +986,12 @@ function SkipSection({ heading, w, language, skips }: { heading: string; w: Disk
       <dl className="disk-skip-facts">
         {skips.map((s, i) => (
           <Fragment key={`${skipKeyId(s)}-${s.reason}-${i}`}>
-            <dt>{skipItemLabel(w, s)}</dt>
+            <dt id={`${rowId}-${i}`}>{skipItemLabel(w, s)}</dt>
             <dd>
               {s.bytes !== undefined && <Amount text={gbText(language, w.unit, s.bytes)} />}
               <span className="muted">{w.cleanup.skipReasons[s.reason] ?? s.reason}</span>
+              {s.agent && s.path && <span className="muted">{w.cleanup.unsavedAt(s.path)}</span>}
+              {choice && isChoosable(s) && <UnsavedToggle w={w} item={s} choice={choice} busy={busy} folderId={`${rowId}-${i}`} />}
             </dd>
           </Fragment>
         ))}
@@ -1023,6 +1051,11 @@ function estimateNoteText(w: DiskWords, itemsCount: number, expectedBytes: numbe
   return itemsCount === 0 && expectedBytes === 0 ? w.cleanup.empty : w.cleanup.estimateHint;
 }
 
+/* The bytes the plan brings back with the folders with unsaved work the owner chose. */
+function chosenBytes(plan: CleanupPlanView, chosen: readonly string[]): number {
+  return plan.expectedBytes + (plan.skips ?? []).filter(s => isChoosable(s) && chosen.includes(s.id)).reduce((sum, s) => sum + (s.bytes ?? 0), 0);
+}
+
 function CleanupPreviewContent({
   w,
   t,
@@ -1034,6 +1067,7 @@ function CleanupPreviewContent({
   titleId,
   descId,
   cancelRef,
+  choice,
   onRun,
   onClose,
 }: {
@@ -1047,11 +1081,12 @@ function CleanupPreviewContent({
   titleId: string;
   descId: string;
   cancelRef: RefObject<HTMLButtonElement | null>;
+  choice: UnsavedChoice;
   onRun: () => void;
   onClose: () => void;
 }) {
   const items = candidateRows(w, language, plan);
-  const estimateValue = <strong className="disk-metric"><Amount text={gbText(language, w.unit, plan.expectedBytes)} /></strong>;
+  const estimateValue = <strong className="disk-metric"><Amount text={gbText(language, w.unit, chosenBytes(plan, choice.chosen))} /></strong>;
   return (
     <>
       <h2 id={titleId}>{w.cleanup.previewTitle}</h2>
@@ -1059,8 +1094,9 @@ function CleanupPreviewContent({
       <p className="cb-note">{w.cleanup.previewSource}</p>
       {stale > 0 && <p key={stale} className="cb-warn" role="status">{w.cleanup.stalePreview}</p>}
       <CleanupFactsList leadLabel={w.cleanup.estimate} leadId={descId} leadValue={estimateValue} items={items} />
-      <SkipSection heading={w.cleanup.exclude} w={w} language={language} skips={plan.skips ?? []} />
+      <SkipSection heading={w.cleanup.exclude} w={w} language={language} skips={plan.skips ?? []} choice={choice} busy={busy} />
       <p className="cb-note">{estimateNoteText(w, items.length, plan.expectedBytes)}</p>
+      {choice.chosen.length > 0 && <p className="disk-irreversible">{w.cleanup.unsavedEffect}</p>}
       <p className="disk-irreversible">{w.cleanup.effect}</p>
       <FailureAlert t={t} failure={failure} />
       <div className="disk-dialog-acts">
@@ -1195,6 +1231,7 @@ function CleanupModal({
   stale,
   busy,
   failure,
+  choice,
   onRun,
   onClose,
 }: {
@@ -1210,6 +1247,7 @@ function CleanupModal({
   stale: number;
   busy: boolean;
   failure: unknown;
+  choice: UnsavedChoice;
   onRun: () => void;
   onClose: () => void;
 }) {
@@ -1248,6 +1286,7 @@ function CleanupModal({
             titleId={titleId}
             descId={amountId}
             cancelRef={cancelRef}
+            choice={choice}
             onRun={onRun}
             onClose={onClose}
           />
@@ -1281,8 +1320,9 @@ function fetchCleanupPlan(machineId: string): Promise<CleanupPlanView> {
   return api.post<{ plan?: CleanupPlanView } | CleanupPlanView>(`/api/machines/${machineId}/disk-cleanup/preview`).then(unwrapPlan);
 }
 
-function postCleanupRun(machineId: string, plan: CleanupPlanView): Promise<CleanupResultView> {
-  const body = plan.at ? { previewAt: plan.at } : undefined;
+/* The plan the owner saw and, only where the owner chose any, the folders with unsaved work to remove anyway (#2489). */
+function postCleanupRun(machineId: string, plan: CleanupPlanView, chosen: readonly string[]): Promise<CleanupResultView> {
+  const body = plan.at ? { previewAt: plan.at, ...(chosen.length ? { unsaved: [...chosen] } : {}) } : undefined;
   return api.post<{ result?: CleanupResultView } | CleanupResultView>(`/api/machines/${machineId}/disk-cleanup`, body).then(unwrapResult);
 }
 
@@ -1314,6 +1354,7 @@ function useCleanupPreview(machineId: string, onPlan: (plan: CleanupPlanView) =>
 function useCleanupExecution(
   machineId: string,
   plan: CleanupPlanView | null,
+  chosen: readonly string[],
   refresh: () => Promise<void>,
   onCleaned: () => void,
   onSuccess: (res: CleanupResultView) => void,
@@ -1327,7 +1368,7 @@ function useCleanupExecution(
     setRunning(true);
     setRunError(null);
     try {
-      const res = await postCleanupRun(machineId, plan);
+      const res = await postCleanupRun(machineId, plan, chosen);
       await refresh();
       onCleaned();
       onSuccess(res);
@@ -1368,11 +1409,15 @@ function CleanupBlock({
   const [plan, setPlan] = useState<CleanupPlanView | null>(null);
   const [result, setResult] = useState<CleanupResultView | null>(null);
   const [stale, setStale] = useState(0);
+  /* The folders with unsaved work the owner chose to remove anyway; a new plan starts with none. */
+  const [chosen, setChosen] = useState<string[]>([]);
+  const choice: UnsavedChoice = { chosen, toggle: id => setChosen(now => (now.includes(id) ? now.filter(one => one !== id) : [...now, id])) };
   const previewBtnRef = useRef<HTMLButtonElement>(null);
 
   const exec = useCleanupExecution(
     machineId,
     plan,
+    chosen,
     refresh,
     onCleaned,
     res => {
@@ -1381,12 +1426,14 @@ function CleanupBlock({
     },
     fresh => {
       setPlan(fresh);
+      setChosen([]);
       setStale(n => n + 1);
     },
   );
 
   const preview = useCleanupPreview(machineId, nextPlan => {
     setPlan(nextPlan);
+    setChosen([]);
     setResult(null);
     setStale(0);
     exec.clearRunError();
@@ -1426,6 +1473,7 @@ function CleanupBlock({
           stale={stale}
           busy={exec.running}
           failure={exec.runError}
+          choice={choice}
           onRun={() => void exec.runCleanup()}
           onClose={closeModal}
         />

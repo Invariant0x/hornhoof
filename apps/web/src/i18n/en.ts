@@ -1332,6 +1332,12 @@ export const en = {
         running: 'Running...',
         cancel: 'Cancel',
         close: 'Close report',
+        /* An employee's working folder on this machine, by the employee's name: removed, moved to another plan, or unknown (#2489). */
+        agentFolder: (name: string, state: 'removed' | 'moved' | 'unknown') =>
+          state === 'removed' ? `Working folder of ${name}, removed employee` : state === 'moved' ? `Working folder of ${name}, moved to another plan` : `Working folder ${name}, no employee of this company`,
+        unsavedAt: (path: string) => (path === '.' ? 'Unsaved work in the folder itself.' : `Unsaved work in ${path}.`),
+        removeUnsaved: 'Remove anyway, with its unsaved work',
+        unsavedEffect: 'The folders you chose are removed with their unsaved work. It cannot be restored.',
         candidateKinds: {
           cache: 'Build cache eligible for cleanup',
           shared: 'Unused shared layer, counted once',

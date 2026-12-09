@@ -3428,6 +3428,11 @@ th.k-prio .sorth { white-space: nowrap; }
 .disk-skip-facts > dt, .disk-skip-facts > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-inline-size: 0; min-block-size: 40px; margin: 0; overflow-wrap: anywhere; }
 .disk-skip-facts > dt { color: var(--muted); }
 .disk-irreversible { color: var(--pink-ink); }
+/* The owner's choice to remove an employee's folder with its unsaved work anyway (#2489): a whole row to hit, off by default. */
+.disk-unsaved-choice { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; color: var(--ink); cursor: pointer; }
+.disk-unsaved-choice input { inline-size: 18px; block-size: 18px; margin: 0; accent-color: var(--pink-ink); }
+.disk-unsaved-choice input:is(:focus, :focus-visible) { outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
+.disk-unsaved-choice:has(input:disabled) { color: var(--muted); cursor: default; }
 .disk-dialog-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .disk-cleanup-dialog .btn { min-block-size: 44px; min-inline-size: 44px; max-inline-size: 100%; block-size: auto; padding: 8px 16px; white-space: normal; overflow-wrap: anywhere; }
 .disk-cleanup-dialog .btn:is(:focus, :focus-visible) { clip-path: none; outline: 2px solid var(--cyan-ink); outline-offset: 2px; }
