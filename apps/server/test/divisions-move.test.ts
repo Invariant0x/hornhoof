@@ -1,6 +1,7 @@
-import { eq, inArray, isNull } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
-import { agentChanges, agents, departments, divisionPipelines, divisions, divisionStages, notebookNotes, pendingWakes, taskEvents, tasks, turns } from '../src/db/schema.js';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { describe, expect, it, vi } from 'vitest';
+import { agentChanges, agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, jobs, notebookNotes, pendingWakes, subscriptions, taskEvents, tasks, turns } from '../src/db/schema.js';
+import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
 /* A move without loss (#2470): a department into a division changes one link, two departments make a division named
@@ -29,6 +30,8 @@ async function withWork(db: Db, name: string, number: number) {
     { companyId: acme, number, title: `Open work of ${name}`, departmentId: dept!.id, assigneeAgentId: head!.id },
     { companyId: acme, number: number + 1, title: `Done work of ${name}`, departmentId: dept!.id, status: 'done', closedAt: new Date() },
   ]).returning();
+  /* Its route, as create_task gives every task. */
+  await db.transaction(tx => createCoordinationRoute(tx, made[0]!));
   await db.insert(taskEvents).values(made.map(t => ({ companyId: acme, taskId: t.id, kind: 'created' as const, text: t.title })));
   await db.insert(notebookNotes).values({ companyId: acme, number: 1, text: `How ${name} works`, departmentId: dept!.id });
   return dept!;
@@ -99,6 +102,39 @@ describe('moving a department (#2484)', () => {
     expect((await db.select().from(departments).where(eq(departments.id, video!.id)))[0]!.divisionId).toBe(second!.id);
   });
 
+  it('keeps the pipeline it leaves whole: the stage before its own hands on to the stage after', async () => {
+    const { db, build } = await company();
+    await build({ items: [{ division: { template: 'marketing' } }, { division: { template: 'marketing', name: 'Marketing Europe' } }] });
+    const [first, second] = await db.select().from(divisions).orderBy(divisions.position);
+    const [video] = (await db.select().from(departments).where(eq(departments.divisionId, first!.id))).filter(d => d.name === 'Video production');
+    const [campaign] = await db.select().from(divisionPipelines).where(eq(divisionPipelines.divisionId, first!.id));
+    const stages = await db.select().from(divisionStages).where(eq(divisionStages.pipelineId, campaign!.id));
+    const id = (name: string) => stages.find(st => st.name === name)!.id;
+    /* Text goes to Publication only through Video. */
+    await db.delete(divisionLinks).where(and(eq(divisionLinks.fromStageId, id('Text')), eq(divisionLinks.toStageId, id('Publication'))));
+    await build({ items: [{ move: video!.id, into: second!.id }] });
+    const links = await db.select().from(divisionLinks).where(eq(divisionLinks.pipelineId, campaign!.id));
+    const named = (from: string, to: string, kind: string) => ({ from, to, kind });
+    const nameOf = (stageId: string) => stages.find(st => st.id === stageId)!.name;
+    expect(links.map(l => named(nameOf(l.fromStageId), nameOf(l.toStageId), l.kind)).sort((a, b) => `${a.from}${a.to}`.localeCompare(`${b.from}${b.to}`))).toEqual([
+      named('Brief and goal', 'Text', 'next'),
+      named('Text', 'Publication', 'next'),
+    ]);
+  });
+
+  it("refuses to move a department while work is open at its stages of its division's pipeline", async () => {
+    const { db, build, refused } = await company();
+    await build({ items: [{ division: { template: 'marketing' } }, { division: { template: 'marketing', name: 'Marketing Europe' } }] });
+    const [first, second] = await db.select().from(divisions).orderBy(divisions.position);
+    const [video] = (await db.select().from(departments).where(eq(departments.divisionId, first!.id))).filter(d => d.name === 'Video production');
+    const [stage] = await db.select().from(divisionStages).where(eq(divisionStages.departmentId, video!.id));
+    const [open] = await db.insert(tasks).values({ companyId: first!.companyId, number: 5, title: 'Video: spring', departmentId: video!.id, divisionStageId: stage!.id }).returning();
+    expect(await refused({ items: [{ move: video!.id, into: second!.id }] })).toBe(`#5 is at the stage ${stage!.name} of Video production in its division's pipeline. Finish it or send it on first, then move Video production.`);
+    expect((await db.select().from(tasks).where(eq(tasks.id, open!.id)))[0]!.divisionStageId).toBe(stage!.id);
+    await db.update(tasks).set({ status: 'done', closedAt: new Date() }).where(eq(tasks.id, open!.id));
+    await build({ items: [{ move: video!.id, into: second!.id }] });
+  });
+
   it('refuses a move into itself, a division into a department, and a department into the division it is in', async () => {
     const { db, build, refused } = await company();
     await build({ items: [staffed('sales'), { division: { template: 'marketing' } }] });
@@ -113,15 +149,23 @@ describe('moving a department (#2484)', () => {
 
 describe('moving a division into another (#2484)', () => {
   it('takes its departments, pipelines and tasks; its manager leaves and hands its open work to the one who stays', async () => {
-    const { db, build } = await company();
+    const { app, db, build } = await company();
     await build({ items: [{ division: { template: 'marketing' }, staff: true }, { division: { template: 'marketing', name: 'Marketing Europe' }, staff: true }] });
     const [stays, goes] = await db.select().from(divisions).orderBy(divisions.position);
     const managerOf = async (divisionId: string) => (await db.select().from(agents).where(eq(agents.divisionId, divisionId)))[0]!;
     const leaving = await managerOf(goes!.id);
     const staying = await managerOf(stays!.id);
     const [open] = await db.insert(tasks).values({ companyId: goes!.companyId, number: 1, title: 'Plan the launch', divisionId: goes!.id, assigneeAgentId: leaving.id }).returning();
+    await db.transaction(tx => createCoordinationRoute(tx, open!));
     const moved = await db.select().from(departments).where(eq(departments.divisionId, goes!.id));
+    await withWork(db, moved[0]!.name, 2);
+    /* A tool step of the leaving manager still runs: it ends with its leaving, as its bot does. */
+    const [sub] = await db.select().from(subscriptions);
+    const [running] = await db.insert(jobs).values({ companyId: goes!.companyId, subscriptionId: sub!.id, agentId: leaving.id, kind: 'tools', prompt: 'step', timeoutMs: 900000, status: 'running', startedAt: new Date() }).returning();
+    const refresh = vi.spyOn(app.ctx.telegram, 'refresh');
     const before = await holdings(db);
+    expect(before.tasks.length).toBeGreaterThan(0);
+    expect(before.notebook.length).toBeGreaterThan(0);
 
     await build({ items: [{ move: goes!.id, into: stays!.id }] });
     expect((await db.select().from(divisions).where(eq(divisions.id, goes!.id)))[0]!.removedAt).not.toBeNull();
@@ -132,6 +176,8 @@ describe('moving a division into another (#2484)', () => {
     expect(await db.select().from(pendingWakes).where(eq(pendingWakes.taskId, open!.id))).toEqual([expect.objectContaining({ agentId: staying.id, why: 'assigned' })]);
     expect((await db.select().from(agents).where(eq(agents.id, leaving.id)))[0]!.removedAt).not.toBeNull();
     expect(await db.select().from(agentChanges).where(eq(agentChanges.agentId, leaving.id))).toContainEqual(expect.objectContaining({ field: 'removed' }));
+    expect((await db.select().from(jobs).where(eq(jobs.id, running!.id)))[0]!.status).toBe('failed');
+    expect(refresh).toHaveBeenCalledWith([leaving.id]);
     expect(await db.select().from(agents).where(eq(agents.kind, 'manager')).then(rows => rows.filter(a => !a.removedAt))).toEqual([expect.objectContaining({ id: staying.id })]);
     expect(await holdings(db)).toEqual(before);
   });

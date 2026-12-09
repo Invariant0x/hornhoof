@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { departments, divisionLinks, divisionPipelines, divisionStages, taskEvents, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { divisionManager, headIdOf, recipientFor, recipientIdFor } from '../routing/recipients.js';
@@ -44,7 +44,7 @@ async function linkedFrom(tx: Pick<Tx, 'select'>, stageId: string, kind: 'next' 
 
 /* The work of a stage, under the same task as the stage it comes from: one coordination task for the head of the stage's
    department, which serves what that one served and answers to the same people. */
-async function giveStage(tx: Tx, from: Task, at: StageAt, stage: Stage, actor: Actor, text: { title: string; brief: string }, id: string = randomUUID()): Promise<{ task: Task; wake: Wake } | null> {
+async function giveStage(tx: Tx, from: Task, at: StageAt, stage: Stage, actor: Actor, text: { title: string; brief: string; back?: boolean }, id: string = randomUUID()): Promise<{ task: Task; wake: Wake } | null> {
   const holder = await recipientFor({ db: tx }, { kind: 'task', companyId: from.companyId, departmentId: stage.departmentId, divisionId: at.divisionId });
   if (!holder) return null;
   const last = await lastTaskNumber(tx, from.companyId);
@@ -72,7 +72,7 @@ async function giveStage(tx: Tx, from: Task, at: StageAt, stage: Stage, actor: A
     updatedAt: new Date(),
   }).returning();
   await createCoordinationRoute(tx, row!);
-  const event = await note(tx, row!, { kind: 'created', actor, text: row!.brief, data: { toStatus: row!.status, assignee: holder.id, after: [], divisionStage: stage.id, from: from.id } });
+  const event = await note(tx, row!, { kind: 'created', actor, text: row!.brief, data: { toStatus: row!.status, assignee: holder.id, after: [], divisionStage: stage.id, from: from.id, ...(text.back ? { back: true } : {}) } });
   const wake: Wake = { agentId: holder.id, taskId: row!.id, why: 'assigned' };
   recordCause([wake], { kind: 'created', actor }, event.id, row!);
   return { task: row!, wake };
@@ -107,9 +107,10 @@ async function handTo(tx: Tx, done: Task, at: StageAt, next: Stage, actor: Actor
 /* A task of a stage was accepted: its work goes on to the next stage, the one its pipeline links it to. At a fork the
    division's manager chooses, and after the last stage nothing more goes on. Work a task waits for, which a return sent,
    goes back to that task and no further. */
-export async function handOnStage(tx: Tx, done: Task, actor: Actor): Promise<{ wakes: Wake[]; rows: Task[] }> {
+export async function handOnStage(tx: Tx, before: Task, done: Task, actor: Actor): Promise<{ wakes: Wake[]; rows: Task[] }> {
   const none = { wakes: [], rows: [] };
-  if (done.status !== 'done' || !done.divisionStageId) return none;
+  /* Only the move that accepts it: a later move of an accepted task hands nothing on again. */
+  if (before.status === 'done' || done.status !== 'done' || !done.divisionStageId) return none;
   const at = await stageAt(tx, done.divisionStageId);
   if (!at || (await sentBackFor(tx, done))) return none;
   const next = await linkedFrom(tx, at.stage.id, 'next');
@@ -133,10 +134,10 @@ async function askToChoose(tx: Pick<Tx, 'select'>, done: Task, at: StageAt, next
   return [{ agentId: chooser, taskId: done.parentId ?? done.id, why: 'done', note: `#${done.number} finished the stage ${at.stage.name} of ${at.pipeline.name}. It goes on to ${options}: choose one with next_stage on #${done.number}, and Hornhoof gives it to that department's head.` }];
 }
 
-/* The task a stage's accepted work went on to already, if it did. */
+/* The task a stage's accepted work went on to already, if it did; work it sent back does not count. */
 async function wentOnAs(tx: Pick<Tx, 'select'>, done: Task): Promise<number | null> {
   const [given] = await tx.select({ number: tasks.number }).from(taskEvents).innerJoin(tasks, eq(tasks.id, taskEvents.taskId))
-    .where(and(eq(taskEvents.kind, 'created'), sql`${taskEvents.data}->>'from' = ${done.id}`, sql`${taskEvents.data} ? 'divisionStage'`)).limit(1);
+    .where(and(eq(taskEvents.kind, 'created'), sql`${taskEvents.data}->>'from' = ${done.id}`, sql`${taskEvents.data} ? 'divisionStage'`, sql`not (${taskEvents.data} ? 'back')`)).limit(1);
   return given?.number ?? null;
 }
 
@@ -207,6 +208,7 @@ export async function returnStage(ctx: Live, actor: Actor, taskId: string, reaso
     const given = await giveStage(tx, task, at, target, actor, {
       title: `${target.name} again: ${name}`.slice(0, 120),
       brief: `#${task.number} (${at.stage.name}) sent this back: ${reason}`,
+      back: true,
     }, id);
     if (!given) throw refuse(409, 'task_invalid', `Nobody takes work of ${target.name} now: its department has no head and the company no orchestrator.`);
     returned = given.task;
@@ -215,3 +217,48 @@ export async function returnStage(ctx: Live, actor: Actor, taskId: string, reaso
   return { task: row, returned: returned!, wakes };
 }
 
+/* The pipeline of a division a manager names, or its default one, or its only one. */
+async function pipelineNamed(db: Pick<Tx, 'select'>, divisionId: string, name?: string): Promise<typeof divisionPipelines.$inferSelect> {
+  const all = await db.select().from(divisionPipelines).where(and(eq(divisionPipelines.divisionId, divisionId), isNull(divisionPipelines.archivedAt))).orderBy(asc(divisionPipelines.position));
+  const wanted = name?.trim().toLowerCase();
+  const found = wanted ? all.find(p => p.name.toLowerCase() === wanted) : (all.find(p => p.isDefault) ?? (all.length === 1 ? all[0] : undefined));
+  if (found) return found;
+  throw refuse(400, 'task_invalid', all.length ? `Your division's pipelines are ${all.map(p => p.name).join(' and ')}: name one as pipeline.` : 'Your division has no pipeline yet.');
+}
+
+/* The stage of a pipeline its work starts at: the one named, or the one no hand-off leads to. */
+async function firstStage(db: Pick<Tx, 'select'>, pipeline: typeof divisionPipelines.$inferSelect, name?: string): Promise<Stage> {
+  const stages = await db.select().from(divisionStages).where(eq(divisionStages.pipelineId, pipeline.id)).orderBy(asc(divisionStages.position));
+  const led = new Set((await db.select({ to: divisionLinks.toStageId }).from(divisionLinks).where(and(eq(divisionLinks.pipelineId, pipeline.id), eq(divisionLinks.kind, 'next')))).map(l => l.to));
+  const wanted = name?.trim().toLowerCase();
+  const starts = wanted ? stages.filter(s => s.name.toLowerCase() === wanted) : stages.filter(s => !led.has(s.id));
+  if (starts.length === 1) return starts[0]!;
+  throw refuse(400, 'task_invalid', `${pipeline.name} starts at ${(wanted || !starts.length ? stages : starts).map(s => s.name).join(' or ') || 'no stage'}: name one as stage.`);
+}
+
+/* A division's task the actor starts a pipeline on, and where: only the division's own manager, on its open task. */
+async function startAt(db: Live['db'], actor: Actor, taskId: string, input: { pipeline?: string; stage?: string }): Promise<{ parent: Task; at: StageAt }> {
+  const [parent] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+  if (!parent || CLOSED.includes(parent.status) || !parent.divisionId) throw refuse(409, 'task_invalid', "A pipeline starts under an open task of a division, which its project manager holds.");
+  const manager = await divisionManager({ db }, parent.divisionId);
+  if (!manager || manager.id !== actor.agentId) throw refuse(403, 'task_not_yours', `#${parent.number} is not of your division.`);
+  const pipeline = await pipelineNamed(db, parent.divisionId, input.pipeline);
+  const at = await stageAt(db, (await firstStage(db, pipeline, input.stage)).id);
+  if (!at || at.divisionId !== parent.divisionId) throw refuse(409, 'task_invalid', `The first stage of ${pipeline.name} has no department in your division now.`);
+  return { parent, at };
+}
+
+/* The manager starts a division's work on its pipeline (#2484): the first stage's task, under the division's task, goes to
+   that stage's department, held by its head, who alone is woken; from there Hornhoof hands it on as each stage is accepted. */
+export async function startStage(ctx: Live, actor: Actor, taskId: string, input: { pipeline?: string; stage?: string; title: string; brief: string }): Promise<{ task: Task; given: Task; stage: string; wakes: Wake[] }> {
+  const { parent, at } = await startAt(ctx.db, actor, taskId, input);
+  const given = await ctx.db.transaction(async tx => {
+    await lockCompany(tx, parent.companyId);
+    const handed = await giveStage(tx, { ...parent, parentId: parent.id }, at, at.stage, actor, { title: input.title, brief: input.brief });
+    if (!handed) throw refuse(409, 'task_invalid', `Nobody takes work of ${at.stage.name} now: its department has no head and the company no orchestrator.`);
+    await keepWakes(tx, parent.companyId, [handed.wake]);
+    return handed;
+  });
+  published(ctx, given.task);
+  return { task: parent, given: given.task, stage: at.stage.name, wakes: [given.wake] };
+}

@@ -16,6 +16,7 @@ import type { DivisionPart } from '../tools/structure.js';
 import { servingSubscriptions, spotIn, type HireLine } from '../tools/staff.js';
 import { seedCatalogPipelines } from '../tracker/pipelines.js';
 import type { DivisionTemplate } from '../templates/divisions.js';
+import type { leaveCompany } from '../agents/routes.js';
 
 export type Dept = typeof departments.$inferSelect;
 export type Division = typeof divisions.$inferSelect;
@@ -43,11 +44,15 @@ export type Building = {
   hired: Hired[];
   waiting: string[];
   divisions: DivisionNote[];
+  /* Managers a merge took out, with the jobs their leaving ended, for what follows once the build is in. */
+  left: Left[];
 };
+
+export type Left = { agent: Pick<typeof agents.$inferSelect, 'id' | 'name' | 'companyId'>; ended: Awaited<ReturnType<typeof leaveCompany>> };
 
 export async function startBuilding(ctx: Ctx, tx: Tx, me: Person): Promise<Building> {
   const [last] = await tx.select({ n: max(departments.position) }).from(departments).where(eq(departments.companyId, me.companyId));
-  return { ctx, tx, me, position: (last?.n ?? -1) + 1, created: [], fresh: [], hired: [], waiting: [], divisions: [] };
+  return { ctx, tx, me, position: (last?.n ?? -1) + 1, created: [], fresh: [], hired: [], waiting: [], divisions: [], left: [] };
 }
 
 const roleOf = (key: TemplateKey) => DEPARTMENT_TEMPLATES.find(t => t.key === key)!.roleCode;

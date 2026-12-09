@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, divisionLinks, divisions, divisionStages, pendingWakes, taskEvents, taskRoutes, tasks } from '../src/db/schema.js';
-import { chooseNextStage, returnStage } from '../src/modules/divisions/handoff.js';
+import { chooseNextStage, returnStage, startStage } from '../src/modules/divisions/handoff.js';
 import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
 import { loadTask } from '../src/modules/tasks/state.js';
 import { move } from '../src/modules/tasks/transitions.js';
@@ -116,7 +116,56 @@ describe("a division's pipeline hands its work on (#2484)", () => {
   });
 });
 
+describe("the division's manager starts its work on the pipeline (#2484)", () => {
+  it('gives the first stage its task under the division task, held by that head alone, and Hornhoof hands it on from there', async () => {
+    const c = await campaign();
+    await c.newWakes();
+    const started = await startStage(c.app.ctx, { agentId: c.manager.id }, c.work.id, { title: 'Brief: the spring campaign', brief: 'Who we reach and why.' });
+    const management = await c.headOf('Management');
+    expect(started).toMatchObject({ stage: 'Brief and goal' });
+    expect(started.given).toMatchObject({ title: 'Brief: the spring campaign', brief: 'Who we reach and why.', departmentId: c.dept('Management').id, divisionStageId: c.stage('Brief and goal').id, parentId: c.work.id, assigneeAgentId: management.id, status: 'open' });
+    expect(await c.newWakes()).toEqual([expect.objectContaining({ agentId: management.id, taskId: started.given.id, why: 'assigned' })]);
+    await c.accept(started.given.id, management.id, 'Goal: 500 schools.');
+    const content = await c.headOf('Content');
+    expect((await c.under()).filter(t => t.id !== started.given.id)).toEqual([expect.objectContaining({ divisionStageId: c.stage('Text').id, assigneeAgentId: content.id })]);
+  });
+
+  it("starts at a stage named, and refuses anyone but the division's manager, a stage it has not and a closed task", async () => {
+    const c = await campaign();
+    const text = await startStage(c.app.ctx, { agentId: c.manager.id }, c.work.id, { stage: ' text ', title: 'Text first', brief: 'The brief is known.' });
+    expect(text.given.divisionStageId).toBe(c.stage('Text').id);
+    const content = await c.headOf('Content');
+    await expect(startStage(c.app.ctx, { agentId: content.id }, c.work.id, { title: 'Mine', brief: 'Mine.' })).rejects.toMatchObject({ status: 403, message: `#${c.work.number} is not of your division.` });
+    await expect(startStage(c.app.ctx, { agentId: c.manager.id }, c.work.id, { stage: 'Print', title: 'Print', brief: 'Print.' })).rejects.toMatchObject({ status: 400, message: 'Campaign starts at Brief and goal or Text or Video or Publication: name one as stage.' });
+    await expect(startStage(c.app.ctx, { agentId: c.manager.id }, text.given.id, { title: 'Under a stage', brief: 'No.' })).rejects.toMatchObject({ status: 409 });
+    await c.db.update(tasks).set({ status: 'cancelled', closedAt: new Date() }).where(eq(tasks.id, c.work.id));
+    await expect(startStage(c.app.ctx, { agentId: c.manager.id }, c.work.id, { title: 'Late', brief: 'Late.' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('hands an accepted stage on once, and not again on a later move of it', async () => {
+    const c = await campaign();
+    const brief = await c.stageTask('Brief and goal');
+    await c.accept(brief.id, brief.assigneeAgentId!);
+    const after = (await c.under()).map(t => t.id).sort();
+    await move(c.app.ctx, await loadTask(c.db, brief.id), { silent: 0 }, { kind: 'updated', actor: { agentId: c.manager.id } });
+    expect((await c.under()).map(t => t.id).sort()).toEqual(after);
+  });
+});
+
 describe("a stage sends its work back along its pipeline's return link (#2484)", () => {
+  it('lets the manager choose the way on at a fork whose stage sent work back before', async () => {
+    const c = await campaign();
+    const brief = c.stage('Brief and goal');
+    await c.db.insert(divisionLinks).values({ companyId: c.division.companyId, pipelineId: brief.pipelineId, fromStageId: c.stage('Text').id, toStageId: brief.id, kind: 'return' });
+    const text = await c.stageTask('Text');
+    const { returned } = await returnStage(c.app.ctx, { agentId: text.assigneeAgentId! }, text.id, 'Which schools?');
+    await c.accept(returned.id, returned.assigneeAgentId!);
+    await c.accept(text.id, text.assigneeAgentId!);
+    const { given } = await chooseNextStage(c.app.ctx, { agentId: c.manager.id }, text.id, 'Video');
+    expect(given.divisionStageId).toBe(c.stage('Video').id);
+  });
+
+
   it('gives the earlier stage a task with the reason and lets this one wait for it', async () => {
     const c = await campaign();
     const video = await c.stageTask('Video');

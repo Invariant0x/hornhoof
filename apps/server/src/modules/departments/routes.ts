@@ -27,7 +27,7 @@ import { planFor, productRoster, templateRoster } from './roster.js';
 import { checkStaff, departmentOf, grantingSkillOn, HireLine, requiredState, servingSubscriptions, spotIn } from '../tools/staff.js';
 import { BuildItem, checkItems, inPlaces, isChange, isDivision, isMove, isNew, isSplit, type TeamChange } from '../tools/structure.js';
 import { buildDivision, divisionLine, newDepartment, staffDepartment, startBuilding, addProducts, hireLines, type Created, type DivisionNote, type Removed } from '../divisions/build.js';
-import { dropStagesOf, moveInto } from '../divisions/move.js';
+import { afterLeaving, dropStagesOf, moveInto } from '../divisions/move.js';
 import { splitDepartment } from '../divisions/split.js';
 import { linesToHire, tryPlaceOperator, type Present } from '../operations/ensure.js';
 import { approvalPolicyRoutes } from './approval-policy.js';
@@ -358,8 +358,9 @@ export function departmentRoutes(app: FastifyInstance, ctx: Ctx): void {
         freed.push(...(await applyTeams(tx, me, dept.id, item.teams)));
       }
       if (brief) await tx.update(companies).set({ brief }).where(eq(companies.id, me.companyId));
-      return { created: b.created, removed, fresh: b.fresh, freed, agentId, hired: b.hired, waiting: b.waiting, divisions: b.divisions };
+      return { created: b.created, removed, fresh: b.fresh, freed, agentId, hired: b.hired, waiting: b.waiting, divisions: b.divisions, left: b.left };
     }));
+    await afterLeaving(ctx, me, result.left);
     await wakeFreed(ctx, me, result.freed);
     if (result.hired.length) await tryPlaceOperator(ctx, me.companyId);
 

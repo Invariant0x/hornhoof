@@ -98,9 +98,10 @@ export async function lockClosingParent(tx: Tx, task: Task, set: Partial<Task>):
 /* A change of status says in its line of the log where it went from and to, so the history tells how long each lasted. */
 export const statusNoted = (n: Note, from: Task['status'], to: Task['status']): Note => (from === to ? n : { ...n, data: { ...n.data, fromStatus: from, toStatus: to } });
 
-/* A stage of a division's pipeline accepted hands its work on in the same move, which numbers a new task. */
+/* A stage of a division's pipeline accepted hands its work on in the same move, and one sent back opens its return there:
+   both number a new task. */
 const locksCompany = (n: Note, set: Partial<Task>, task: Task): boolean =>
-  Boolean(n.data?.turnCleanup || n.data?.independentPart || set.turnId || set.urgent !== undefined || (set.status === 'done' && task.divisionStageId));
+  Boolean(n.data?.turnCleanup || n.data?.independentPart || n.data?.returnTask || set.turnId || set.urgent !== undefined || (set.status === 'done' && task.divisionStageId));
 
 /* One move: the task changes only if nobody moved it since it was read, and the move is written to its log. */
 /* wakes: the turns the move needs, kept with it until they are queued. hold: the pipelines what goes with the move puts
@@ -139,7 +140,7 @@ export async function move(ctx: Live, task: Task, set: Partial<Task>, n: Note, a
     if (CLOSED.includes(row.status)) unstuck = await withdrawQuestions(tx, row.id, ['question', 'choice', 'stuck']);
     await keepWaitsWithMove(tx, task, row, { kind: n.kind, actor: n.actor, eventId: event.id });
     /* The next stage's work is under the same task before its holder could hear that all of it is closed. */
-    const handed = await handOnStage(tx, row, n.actor);
+    const handed = await handOnStage(tx, task, row, n.actor);
     wakes.push(...handed.wakes);
     started.push(...handed.rows);
     if (CLOSED.includes(row.status) && row.parentId) wakes.push(...(await workUnderDone(tx, row, n.actor.agentId)));

@@ -1,7 +1,7 @@
 import { TEMPLATE_KEYS } from '@hornhoof/protocol';
 import { and, eq, isNull } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agentChanges, agents, departments, divisions, notebookNotes, pipelines, pipelineStages, tasks, turns } from '../src/db/schema.js';
+import { agentChanges, agents, departments, divisions, divisionStages, notebookNotes, pipelines, pipelineStages, subscriptions, tasks, turns } from '../src/db/schema.js';
 import { SPLIT_AT, splitHints } from '../src/modules/divisions/split-hint.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
@@ -56,7 +56,6 @@ describe('splitting a department (#2484)', () => {
   it('sends each named employee to its part with its open work, and leaves its finished work and the head where they were', async () => {
     const c = await company();
     const m = await marketing(c);
-    await c.db.update(tasks).set({ turnId: m.turn.id }).where(eq(tasks.id, m.open.id));
     await c.build({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] });
     const [search] = await c.db.select().from(departments).where(eq(departments.name, 'Search'));
     expect((await c.db.select().from(agents).where(eq(agents.id, m.seo.id)))[0]).toMatchObject({ departmentId: search!.id, teamId: null });
@@ -64,7 +63,6 @@ describe('splitting a department (#2484)', () => {
     expect(await c.db.select().from(agentChanges).where(and(eq(agentChanges.agentId, m.seo.id), eq(agentChanges.field, 'department')))).toEqual([
       expect.objectContaining({ before: { department: m.dept.id, team: m.seo.teamId }, after: { department: search!.id, team: null } }),
     ]);
-    /* Out of the department's turn too: the part keeps no repository, so it has no turn to release it in. */
     expect((await c.db.select().from(tasks).where(eq(tasks.id, m.open.id)))[0]).toMatchObject({ departmentId: search!.id, assigneeAgentId: m.seo.id, pipelineId: null, turnId: null });
     expect((await c.db.select().from(tasks).where(eq(tasks.id, m.done.id)))[0]!.departmentId).toBe(m.dept.id);
   });
@@ -87,6 +85,39 @@ describe('splitting a department (#2484)', () => {
     expect(await c.refused({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [seller!.id] }] }] })).toBe(`${seller!.id} is no employee of Marketing. Call company to see the current ids.`);
     expect(await c.refused({ items: [{ split: m.dept.id, into: [{ name: 'marketing', agents: [] }] }] })).toBe('marketing is the name of two parts; give each its own.');
     expect(await c.refused({ items: [{ split: m.dept.id, into: [{ name: 'A', agents: [m.seo.id] }, { name: 'B', agents: [m.seo.id] }] }] })).toBe('An employee is named for two parts; each goes to one.');
+  });
+});
+
+describe('a split loses no work and no plan (#2484)', () => {
+  it("refuses an employee whose open work is in the department's turn, which a new part has none of, and changes nothing", async () => {
+    const c = await company();
+    const m = await marketing(c);
+    await c.db.update(tasks).set({ turnId: m.turn.id }).where(eq(tasks.id, m.open.id));
+    expect(await c.refused({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] })).toBe(`#1 of ${m.seo.name} is in the turn of Marketing, which stays with it. Finish it or hand it on first.`);
+    expect((await c.db.select().from(tasks).where(eq(tasks.id, m.open.id)))[0]).toMatchObject({ departmentId: m.dept.id, turnId: m.turn.id });
+    expect(await c.db.select().from(divisions)).toEqual([]);
+  });
+
+  it("refuses an employee whose open work is at a stage of its division's pipeline", async () => {
+    const c = await company();
+    await c.build({ items: [{ division: { template: 'marketing' }, staff: true }] });
+    const [stage] = await c.db.select().from(divisionStages).where(eq(divisionStages.name, 'Text'));
+    const [content] = await c.db.select().from(departments).where(eq(departments.id, stage!.departmentId));
+    const [worker] = await c.db.insert(agents).values({ companyId: content!.companyId, kind: 'worker', name: 'Writer', model: 'opus', departmentId: content!.id }).returning();
+    await c.db.insert(tasks).values({ companyId: content!.companyId, number: 7, title: 'Text: spring', departmentId: content!.id, divisionStageId: stage!.id, assigneeAgentId: worker!.id });
+    expect(await c.refused({ items: [{ split: content!.id, into: [{ name: 'Search', agents: [worker!.id] }] }] })).toBe(`#7 of ${worker!.name} is at a stage of the division pipeline of Content, which stays with it. Finish it or hand it on first.`);
+  });
+
+  it('refuses an employee on a plan for the department alone, which would not serve its new part', async () => {
+    const c = await company();
+    const m = await marketing(c);
+    const [plan] = await c.db.select().from(subscriptions);
+    const [key] = await c.db.insert(subscriptions).values({ companyId: m.dept.companyId, provider: 'claude', kind: 'api_key', label: "Marketing's key", status: 'ready', ownerPersonId: plan!.ownerPersonId, targetKind: 'department', targetId: m.dept.id }).returning();
+    await c.db.update(agents).set({ subscriptionId: key!.id }).where(eq(agents.id, m.seo.id));
+    expect(await c.refused({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] })).toBe(`${m.seo.name} works on a plan that does not serve a new part of Marketing. Give ${m.seo.name} a plan for the whole company first, or leave ${m.seo.name} with Marketing.`);
+    await c.db.update(subscriptions).set({ targetKind: 'any', targetId: null }).where(eq(subscriptions.id, key!.id));
+    await c.build({ items: [{ split: m.dept.id, into: [{ name: 'Search', agents: [m.seo.id] }] }] });
+    expect((await c.db.select().from(agents).where(eq(agents.id, m.seo.id)))[0]!.subscriptionId).toBe(key!.id);
   });
 });
 

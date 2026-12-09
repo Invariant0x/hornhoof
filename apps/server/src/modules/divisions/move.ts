@@ -1,16 +1,20 @@
-import { and, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import type { Ctx } from '../../app.js';
 import { actorOf, employeeChangedBy } from '../../auth/session.js';
-import { agents, departments, divisionPipelines, divisions, divisionStages, jobs, tasks } from '../../db/schema.js';
+import { agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, jobs, tasks } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { leaveCompany } from '../agents/routes.js';
 import { deptName } from '../departments/templates.js';
 import { note } from '../tasks/events.js';
+import { leaveWork } from '../tasks/engine.js';
 import { keepWakes } from '../tasks/outbox.js';
+import { wakeAll } from '../tasks/wake.js';
+import { stopSteps } from '../tools/outside.js';
 import { CLOSED, type Tx, type Wake } from '../tasks/state.js';
 import { notStep } from '../tools/steps.js';
 import type { MovePart } from '../tools/structure.js';
-import { DEFAULT_MANAGER, hireDivisionManager, liveDivision, managerOf, newDivision, type Building, type Dept, type Division } from './build.js';
+import { DEFAULT_MANAGER, hireDivisionManager, liveDivision, managerOf, newDivision, type Building, type Dept, type Division, type Left } from './build.js';
 
 /* A place a move names: a department of the company, not a product, or one of its divisions. */
 type Place = { kind: 'department'; dept: Dept } | { kind: 'division'; division: Division };
@@ -25,12 +29,38 @@ async function placeOf(db: Pick<Tx, 'select'>, companyId: string, id: string): P
 const nameOf = (place: Place): string => (place.kind === 'department' ? deptName(place.dept) : place.division.name);
 
 /* A department leaves the stages it held in a division's pipelines, and the tasks that carried them keep their department
-   without them: a stage is of a department of that division, and a department has none outside it (#2470). */
+   without them: a stage is of a department of that division, and a department has none outside it (#2470). Its open stage
+   work was refused before, so only finished tasks lose their stage. The pipeline stays whole: each stage that led to one of
+   them leads on to where it led (#2484). */
 export async function dropStagesOf(tx: Tx, companyId: string, departmentId: string): Promise<void> {
   const stages = (await tx.select(idOnly(divisionStages)).from(divisionStages).where(and(eq(divisionStages.companyId, companyId), eq(divisionStages.departmentId, departmentId)))).map(s => s.id);
   if (!stages.length) return;
+  const nexts = await tx.select().from(divisionLinks).where(and(eq(divisionLinks.companyId, companyId), eq(divisionLinks.kind, 'next'), or(inArray(divisionLinks.fromStageId, stages), inArray(divisionLinks.toStageId, stages))));
+  const bridges = bridgesOver(nexts, new Set(stages));
   await tx.update(tasks).set({ divisionStageId: null }).where(and(eq(tasks.companyId, companyId), inArray(tasks.divisionStageId, stages)));
   await tx.delete(divisionStages).where(inArray(divisionStages.id, stages));
+  if (bridges.length) await tx.insert(divisionLinks).values(bridges.map(l => ({ companyId, ...l, kind: 'next' as const }))).onConflictDoNothing();
+}
+
+type Link = Pick<typeof divisionLinks.$inferSelect, 'pipelineId' | 'fromStageId' | 'toStageId'>;
+
+/* The hand-offs that lead past the stages that go: from each stage that stays and led into them, to each stage that stays
+   they led on to, through any run of them. */
+function bridgesOver(nexts: readonly Link[], gone: ReadonlySet<string>): Link[] {
+  const out: Link[] = [];
+  for (const into of nexts.filter(l => !gone.has(l.fromStageId))) {
+    const seen = new Set<string>();
+    const reach = (id: string): void => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      for (const on of nexts.filter(l => l.fromStageId === id)) {
+        if (gone.has(on.toStageId)) reach(on.toStageId);
+        else if (on.toStageId !== into.fromStageId) out.push({ pipelineId: into.pipelineId, fromStageId: into.fromStageId, toStageId: on.toStageId });
+      }
+    };
+    reach(into.toStageId);
+  }
+  return out;
 }
 
 /* What is wrong with a move against the company as it is, for the agent to fix, or null. */
@@ -46,7 +76,17 @@ export async function checkMove(db: Pick<Tx, 'select'>, companyId: string, item:
   }
   const into = to.kind === 'division' ? to.division.id : to.dept.divisionId;
   if (into && from.dept.divisionId === into) return `${deptName(from.dept)} is in ${nameOf(to)}'s division already.`;
-  return null;
+  return stageWorkOf(db, from.dept);
+}
+
+/* Open work at the department's stages of its division's pipelines, which would lose its stage as the department leaves. */
+async function stageWorkOf(db: Pick<Tx, 'select'>, dept: Dept): Promise<string | null> {
+  if (!dept.divisionId) return null;
+  const [held] = await db.select({ number: tasks.number, stage: divisionStages.name }).from(tasks)
+    .innerJoin(divisionStages, eq(divisionStages.id, tasks.divisionStageId))
+    .where(and(eq(tasks.companyId, dept.companyId), eq(divisionStages.departmentId, dept.id), notInArray(tasks.status, [...CLOSED])))
+    .orderBy(asc(tasks.number)).limit(1);
+  return held ? `#${held.number} is at the stage ${held.stage} of ${deptName(dept)} in its division's pipeline. Finish it or send it on first, then move ${deptName(dept)}.` : null;
 }
 
 /* Two divisions keep one project manager: the one moving leaves when the other has one, so it must not be at work. */
@@ -88,7 +128,7 @@ async function mergeDivision(b: Building, from: Division, to: Division): Promise
     for (const t of handed) await note(tx, t, { kind: 'assigned', actor: actorOf(me), text: `${from.name} went into ${to.name}, and its project manager ${leaving.name} left it, so ${staying.name} holds it now.`, data: { assignee: staying.id } });
     const wakes: Wake[] = handed.map(t => ({ agentId: staying.id, taskId: t.id, why: 'assigned' }));
     await keepWakes(tx, me.companyId, wakes);
-    await leaveCompany(tx, leaving, employeeChangedBy(me));
+    b.left.push({ agent: leaving, ended: await leaveCompany(tx, leaving, employeeChangedBy(me)) });
   }
   await tx.update(divisions).set({ removedAt: new Date() }).where(eq(divisions.id, from.id));
   b.divisions.push({ id: to.id, name: to.name, made: false, departments: moved.map(deptName), gone: from.name });
@@ -122,4 +162,14 @@ async function pairUp(b: Building, moved: Dept, into: Dept, item: MovePart): Pro
   await b.tx.update(departments).set({ divisionId: division.id }).where(eq(departments.id, moved.id));
   if (item.staff) await hireDivisionManager(b, division, DEFAULT_MANAGER);
   b.divisions.push({ id: division.id, name: division.name, made: true, departments: [deptName(into), deptName(moved)] });
+}
+
+/* Once the build is in, a manager a merge took out leaves as any removed employee does: its tool steps stopped, the stages
+   it was to own handed back and its bot gone. */
+export async function afterLeaving(ctx: Ctx, me: Building['me'], left: readonly Left[]): Promise<void> {
+  for (const { agent, ended } of left) {
+    await stopSteps(ctx, ended.filter(job => job.kind === 'tools'));
+    await wakeAll(ctx, (await leaveWork(ctx, actorOf(me), agent)).wakes);
+  }
+  if (left.length) await ctx.telegram.refresh(left.map(l => l.agent.id));
 }

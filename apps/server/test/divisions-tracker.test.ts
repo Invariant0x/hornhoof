@@ -2,7 +2,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { and, eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { hashToken } from '../src/crypto/tokens.js';
-import { agents, departments, divisions, divisionStages, goals, jobs, pipelines, subscriptions, tasks } from '../src/db/schema.js';
+import { agents, departments, divisions, divisionStages, goals, jobs, pendingWakes, pipelines, subscriptions, tasks } from '../src/db/schema.js';
 import { createTask } from '../src/modules/tasks/engine.js';
 import { nudgeTrackerKeepers } from '../src/modules/tracker/nudge.js';
 import { as, listen, mcp, setUpCompany, testApp } from './helpers.js';
@@ -33,7 +33,12 @@ async function company() {
     const head = await headOf(departmentId);
     return (await createTask(app.ctx, { agentId: head.id }, { title, brief: 'Synthetic work.', body: '', departmentId, assigneeAgentId: head.id, executor: true, resultKind: 'coordination' })).task;
   };
-  return { app, db, ctx: app.ctx, division: division!, manager: manager!, content: content!, sales: sales!, pm, work };
+  /* An employee's own tool client, as its running job gets one. */
+  const clientOf = async (agentId: string, token: string) => {
+    await db.insert(jobs).values({ companyId: division!.companyId, subscriptionId: sub!.id, agentId, kind: 'conversation', prompt: 'hi', timeoutMs: 900000, status: 'running', startedAt: new Date(), toolTokenHash: hashToken(token) });
+    return mcp(app, token);
+  };
+  return { app, db, ctx: app.ctx, division: division!, manager: manager!, content: content!, sales: sales!, pm, work, headOf, clientOf, ceo };
 }
 
 describe("a division's project manager keeps its tracker (#2484)", () => {
@@ -99,6 +104,31 @@ describe("a division's project manager keeps its tracker (#2484)", () => {
 });
 
 describe("a division's pipeline tools, as its project manager calls them (#2484)", () => {
+  it("starts its division's task on the pipeline with start_stage, which no head has and no other division's task takes", async () => {
+    const { app, db, division, pm, headOf, clientOf, ceo } = await company();
+    const [launch] = await db.insert(tasks).values({ companyId: division.companyId, number: 900, title: 'Launch the spring campaign', divisionId: division.id }).returning();
+    const started = await call(pm, 'start_stage', { task: launch!.number, title: 'Brief: the spring campaign', brief: 'Who we reach and why.' });
+    expect(started.isError).toBeFalsy();
+    const [brief] = await db.select().from(tasks).where(eq(tasks.parentId, launch!.id));
+    const [management] = await db.select().from(departments).where(eq(departments.name, 'Management'));
+    const head = await headOf(management!.id);
+    expect(brief).toMatchObject({ title: 'Brief: the spring campaign', departmentId: management!.id, assigneeAgentId: head.id });
+    expect(started.content[0]!.text).toBe(`#900 started at Brief and goal as #${brief!.number}, with its department's head. Hornhoof hands it on as each stage is accepted.`);
+    /* Its head alone is woken: the wake went out as its turn. */
+    expect(await db.select().from(pendingWakes).where(eq(pendingWakes.taskId, brief!.id))).toEqual([]);
+    expect((await db.select().from(jobs).where(eq(jobs.taskId, brief!.id))).map(j => j.agentId)).toEqual([head.id]);
+
+    const built = await app.inject({ method: 'POST', url: '/api/departments/build', payload: { items: [{ division: { template: 'marketing', name: 'Marketing Europe' }, staff: true }] }, ...as(ceo) });
+    expect(built.statusCode).toBe(201);
+    const [europe] = await db.select().from(divisions).where(eq(divisions.name, 'Marketing Europe'));
+    const [theirs] = await db.insert(tasks).values({ companyId: division.companyId, number: 990, title: 'Launch in Europe', divisionId: europe!.id }).returning();
+    expect(await call(pm, 'start_stage', { task: theirs!.number, title: 'Brief', brief: 'Brief.' })).toMatchObject({ isError: true, content: [{ text: '#990 is not of your division.' }] });
+
+    const contentHead = await clientOf(head.id, 'division-tracker-head-token-0123456789abcdef012345');
+    expect((await contentHead.listTools()).tools.map(t => t.name)).toEqual(expect.arrayContaining(['return_stage']));
+    expect((await contentHead.listTools()).tools.map(t => t.name)).not.toContain('start_stage');
+  });
+
   it('chooses the way on at a fork and sends a stage back, and answers a wrong call in words it can act on', async () => {
     const { db, division, pm } = await company();
     const stages = await db.select().from(divisionStages);
