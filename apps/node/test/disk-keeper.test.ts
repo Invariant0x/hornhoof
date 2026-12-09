@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DiskReport } from '@hornhoof/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkTemp, folderBytes } from '../src/disk/clean.js';
+import { checkTemp } from '../src/disk/clean.js';
+import { folderBytes } from '../src/disk/du.js';
 import { DiskKeeper } from '../src/disk/keeper.js';
 
 const MB = 1024 * 1024;

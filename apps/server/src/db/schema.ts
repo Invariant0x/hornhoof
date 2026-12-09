@@ -1,5 +1,6 @@
 import type { EchelonsSnapshot } from '@hornhoof/protocol/echelons';
 import type { WorldRelocationStored } from '@hornhoof/protocol/world';
+import { DIVISION_LINK_KINDS } from '@hornhoof/protocol/divisions';
 import { WAIT_OUTCOMES, WAIT_SOURCE_KINDS, WAIT_STATES, type ExternalWait, type WaitPlan, type WaitSourceState } from '@hornhoof/protocol/waits';
 import { LOCALE_IDS, type QuestionAudience, type QuestionClassificationSnapshot } from '@hornhoof/protocol';
 import { API_PROTOCOLS, APPROVAL_CHANNELS, APPROVAL_MODES, COMPANY_TEMPLATE_KEYS, CONNECTION_ENDS, CRED_KINDS, MACHINE_KINDS, PROVIDER_IDS, RISK_CLASSES, RUN_KINDS, TEMPLATE_KEYS, WORK_KINDS, type MaterialSnapshotHistory, type EnvironmentSnapshot, type EnvironmentProblem, type RepositoryScope, type TestExecution, type TestEnvironmentReceipt, type Account, type Boot, type Failure, type Limits, type ModelOption, type NodeExit, type NodeReconnect, type TestFileTiming, type TestPackageTiming, type TurnFacts } from '@hornhoof/protocol';
@@ -12,6 +13,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, bigserial, boolean, check, date, doublePrecision, foreignKey, index, integer, jsonb, pgTable, primaryKey, real, serial, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
+export const AGENT_KINDS = ['orchestrator', 'head', 'worker', 'assistant', 'manager'] as const;
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const companyId = () => uuid('company_id').notNull().references(() => companies.id);
 
@@ -306,6 +308,25 @@ export const invites = pgTable(
   t => [index('invites_person_id').on(t.personId)],
 );
 
+/* A division groups departments one level deep, as many as it needs, and has no executors of its own: one project manager
+   takes its tasks and hands them to the heads of its departments along its pipelines. Each department in it works as one in
+   no division does; a department in no division stands at the top of the company (#2470). */
+export const divisions = pgTable('divisions', {
+  id: id(),
+  companyId: companyId(),
+  name: text('name').notNull(),
+  about: text('about').notNull().default(''),
+  /* The division template it was made from; each of its departments keeps its own department template. */
+  templateKey: text('template_key'),
+  /* The person the CEO named to answer for the division's own level: its manager, pipelines and tasks, never the inside of its
+     departments, which answer to their own owners. None means the CEO. It counts only while that person is active. */
+  ownerPersonId: uuid('owner_person_id').references((): AnyPgColumn => people.id),
+  position: integer('position').notNull().default(0),
+  createdAt: createdAt(),
+  /* Gone from the company, as when moved into another division: its history stays and names it. */
+  removedAt: timestamp('removed_at', { withTimezone: true }),
+}, t => [unique('divisions_company_id').on(t.companyId, t.id), index('divisions_owner_person_id').on(t.ownerPersonId)]);
+
 /* A template department without a typed name shows its template's name in the reader's language. A product sits under its parent. */
 export const departments = pgTable('departments', {
   id: id(),
@@ -315,6 +336,8 @@ export const departments = pgTable('departments', {
   /* The delivery of its employees whose own card says none; none takes the company's. */
   inboxMode: text('inbox_mode', { enum: INBOX_MODES }),
   parentId: uuid('parent_id').references((): AnyPgColumn => departments.id),
+  /* The division it works in; none stands at the top of the company. A product goes with its department and is in none. */
+  divisionId: uuid('division_id'),
   about: text('about').notNull().default(''),
   roleCode: text('role_code').notNull(),
   position: integer('position').notNull().default(0),
@@ -346,7 +369,15 @@ export const departments = pgTable('departments', {
      queue for the next turn. None: the department runs no slots and gives every task out at once. */
   slotCap: integer('slot_cap'),
   createdAt: createdAt(),
-}, t => [unique('departments_company_id').on(t.companyId, t.id), index('departments_owner_person_id').on(t.ownerPersonId), check('departments_repo_token_revision', sql`${t.repoTokenRevision} > 0`), check('departments_slot_cap', sql`${t.slotCap} is null or ${t.slotCap} >= 1`)]);
+}, t => [
+  unique('departments_company_id').on(t.companyId, t.id),
+  index('departments_owner_person_id').on(t.ownerPersonId),
+  index('departments_division_id').on(t.divisionId),
+  foreignKey({ name: 'departments_division', columns: [t.companyId, t.divisionId], foreignColumns: [divisions.companyId, divisions.id] }),
+  check('departments_product_in_no_division', sql`${t.parentId} IS NULL OR ${t.divisionId} IS NULL`),
+  check('departments_repo_token_revision', sql`${t.repoTokenRevision} > 0`),
+  check('departments_slot_cap', sql`${t.slotCap} is null or ${t.slotCap} >= 1`),
+]);
 
 /* A key of a git host Hornhoof creates repositories with, for now GitHub's: its token, encrypted with the server's secret and
    shown by its last 4 characters, and the user or organization the repositories go to. The company keeps one, and a
@@ -739,13 +770,16 @@ export const agents = pgTable(
   {
     id: id(),
     companyId: companyId(),
-    /* An assistant's own agent belongs to the assistant's owner alone, outside every department. */
-    kind: text('kind', { enum: ['orchestrator', 'head', 'worker', 'assistant'] }).notNull(),
+    /* An assistant's own agent belongs to the assistant's owner alone, outside every department. A manager is a division's
+       project manager: it belongs to the division and to none of its departments. */
+    kind: text('kind', { enum: AGENT_KINDS }).notNull(),
     name: text('name').notNull(),
     /* Pre-world agent name preserved on the first world-era bulk rename and restored when leaving the world. */
     originalName: text('original_name'),
     model: text('model').notNull(),
     departmentId: uuid('department_id').references(() => departments.id),
+    /* The division a manager runs; no one else belongs to a division but through a department of it. */
+    divisionId: uuid('division_id'),
     teamId: uuid('team_id').references(() => teams.id),
     subscriptionId: uuid('subscription_id').references(() => subscriptions.id),
     /* Its own delivery; none takes its department's, then the company's. */
@@ -782,10 +816,13 @@ export const agents = pgTable(
     removedAt: timestamp('removed_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  /* One head per department and one orchestrator per company, among those still employed. */
+  /* One head per department, one manager per division and one orchestrator per company, among those still employed. */
   t => [
     uniqueIndex('agents_one_head').on(t.departmentId).where(sql`kind = 'head' AND removed_at IS NULL`),
+    uniqueIndex('agents_one_manager').on(t.divisionId).where(sql`kind = 'manager' AND removed_at IS NULL`),
     uniqueIndex('agents_one_orchestrator').on(t.companyId).where(sql`kind = 'orchestrator' AND removed_at IS NULL`),
+    foreignKey({ name: 'agents_division', columns: [t.companyId, t.divisionId], foreignColumns: [divisions.companyId, divisions.id] }),
+    check('agents_manager_of_division', sql`(kind = 'manager') = (division_id IS NOT NULL) AND (kind <> 'manager' OR department_id IS NULL)`),
     check('agents_builtin_machine', sql`builtin_machine ~ '^[0-9a-f]{32}([0-9a-f]{32})?$'`),
   ],
 );
@@ -1313,6 +1350,11 @@ export const tasks = pgTable(
     parentId: uuid('parent_id').references((): AnyPgColumn => tasks.id),
     departmentId: uuid('department_id').references(() => departments.id),
     productId: uuid('product_id').references(() => departments.id),
+    /* A division's own task, which its manager holds: it is in no department. A task of a department in a division names
+       only the department, so the division is the department's, and moving the department moves it. */
+    divisionId: uuid('division_id'),
+    /* The stage of a division's pipeline this department's task does. */
+    divisionStageId: uuid('division_stage_id'),
     title: text('title').notNull(),
     brief: text('brief').notNull().default(''),
     body: text('body').notNull().default(''),
@@ -1379,6 +1421,12 @@ export const tasks = pgTable(
     check('tasks_subtask_reason_known', sql`${t.subtaskReason} is null or ${t.subtaskReason} in ('independent_result', 'other_owner', 'parallel_block')`),
     index('tasks_pipeline_id').on(t.pipelineId),
     index('tasks_department_id').on(t.departmentId),
+    index('tasks_division_id').on(t.divisionId),
+    index('tasks_division_stage_id').on(t.divisionStageId),
+    foreignKey({ name: 'tasks_division', columns: [t.companyId, t.divisionId], foreignColumns: [divisions.companyId, divisions.id] }),
+    foreignKey({ name: 'tasks_division_stage', columns: [t.companyId, t.divisionStageId], foreignColumns: [divisionStages.companyId, divisionStages.id] }),
+    check('tasks_division_or_department', sql`${t.divisionId} IS NULL OR ${t.departmentId} IS NULL`),
+    check('tasks_division_stage_of_department', sql`${t.divisionStageId} IS NULL OR ${t.departmentId} IS NOT NULL`),
     index('tasks_assignee').on(t.assigneeAgentId),
     index('tasks_parent_id').on(t.parentId),
     index('tasks_turn_id').on(t.turnId),
@@ -1566,6 +1614,71 @@ export const pipelineStages = pgTable(
     index('pipeline_stages_pipeline_id').on(t.pipelineId),
     check('pipeline_stages_one_owner', sql`(${t.ownerRole} IS NULL) <> (${t.ownerAgentId} IS NULL)`),
     check('pipeline_stages_not_own_parent', sql`${t.parentStageId} IS NULL OR ${t.parentStageId} <> ${t.id}`),
+  ],
+);
+
+/* A division's map of work between its departments: stages, each the work of one department, joined by hand-offs forward
+   and returns back, with any number of branches. A hand-off is a task of the next stage's department (#2470). */
+export const divisionPipelines = pgTable(
+  'division_pipelines',
+  {
+    id: id(),
+    companyId: companyId(),
+    divisionId: uuid('division_id').notNull(),
+    name: text('name').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    position: integer('position').notNull().default(0),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  t => [
+    index('division_pipelines_division_id').on(t.divisionId),
+    unique('division_pipelines_company_id').on(t.companyId, t.id),
+    uniqueIndex('division_pipelines_default').on(t.divisionId).where(sql`${t.isDefault} AND ${t.archivedAt} IS NULL`),
+    foreignKey({ name: 'division_pipelines_division', columns: [t.companyId, t.divisionId], foreignColumns: [divisions.companyId, divisions.id] }),
+  ],
+);
+
+/* A stage of a division's pipeline: the work one of the division's departments does in it. */
+export const divisionStages = pgTable(
+  'division_stages',
+  {
+    id: id(),
+    companyId: companyId(),
+    pipelineId: uuid('pipeline_id').notNull(),
+    departmentId: uuid('department_id').notNull(),
+    name: text('name').notNull(),
+    position: integer('position').notNull().default(0),
+  },
+  t => [
+    index('division_stages_pipeline_id').on(t.pipelineId),
+    index('division_stages_department_id').on(t.departmentId),
+    unique('division_stages_pipeline_stage').on(t.pipelineId, t.id),
+    unique('division_stages_company_id').on(t.companyId, t.id),
+    foreignKey({ name: 'division_stages_pipeline', columns: [t.companyId, t.pipelineId], foreignColumns: [divisionPipelines.companyId, divisionPipelines.id] }),
+    foreignKey({ name: 'division_stages_department', columns: [t.companyId, t.departmentId], foreignColumns: [departments.companyId, departments.id] }),
+  ],
+);
+
+/* Where a stage leads: a hand-off forward or a return back, to another stage of the same pipeline. */
+export const divisionLinks = pgTable(
+  'division_links',
+  {
+    id: id(),
+    companyId: companyId(),
+    pipelineId: uuid('pipeline_id').notNull(),
+    fromStageId: uuid('from_stage_id').notNull(),
+    toStageId: uuid('to_stage_id').notNull(),
+    kind: text('kind', { enum: DIVISION_LINK_KINDS }).notNull(),
+  },
+  t => [
+    index('division_links_pipeline_id').on(t.pipelineId),
+    unique('division_links_once').on(t.fromStageId, t.toStageId, t.kind),
+    foreignKey({ name: 'division_links_pipeline', columns: [t.companyId, t.pipelineId], foreignColumns: [divisionPipelines.companyId, divisionPipelines.id] }),
+    foreignKey({ name: 'division_links_from', columns: [t.pipelineId, t.fromStageId], foreignColumns: [divisionStages.pipelineId, divisionStages.id] }).onDelete('cascade'),
+    foreignKey({ name: 'division_links_to', columns: [t.pipelineId, t.toStageId], foreignColumns: [divisionStages.pipelineId, divisionStages.id] }).onDelete('cascade'),
+    check('division_links_kind', sql`${t.kind} IN ('next', 'return')`),
+    check('division_links_not_to_itself', sql`${t.fromStageId} <> ${t.toStageId}`),
   ],
 );
 

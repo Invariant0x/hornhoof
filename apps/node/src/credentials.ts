@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, opendirSync, openSync, readSync, rmSync, type Dir } from 'node:fs';
 import { join } from 'node:path';
 import type { CredKind } from '@hornhoof/protocol';
 import type { JobUser } from './isolation.js';
@@ -23,6 +23,11 @@ const REFUSED = /^[0-9a-f]{64}$/;
    writes. */
 const OWN_FILE: Partial<Record<CredKind, string>> = { claude_token: '.credentials.json' };
 const OWN_FOLDER: Partial<Record<CredKind, string>> = { kimi_key: 'credentials' };
+/* A sign-in a program keeps is a file or a few, each small. The agents own the plan's home and could put anything there, as a
+   file as long as a string may be, which takes no disk: the node reads no more of it than this, nor a folder of more files,
+   so no turn hangs on it and no node falls over (#2473). */
+const OWN_FILES = 16;
+const OWN_BYTES = 64 * 1024;
 
 /* A token or key is one word, so it cannot break the settings it goes into. */
 const WORD = /^[A-Za-z0-9._~+/=-]{8,4096}$/;
@@ -59,24 +64,83 @@ export function keepRefusedSignIn(dir: string, digest: string | null): void {
 export function ownSignIn(home: string, kind: CredKind): Uint8Array | null {
   const file = OWN_FILE[kind];
   const folder = OWN_FOLDER[kind];
-  const names = file ? [file] : folder ? namesIn(join(home, folder)).map(name => join(folder, name)) : [];
-  const held = names.flatMap(name => {
-    const text = readPrivate(join(home, name));
-    return text === null ? [] : [`${name}\n${text}`];
-  });
+  const names = file ? [file] : folder ? ownNames(home, folder) : [];
+  const held: string[] = [];
+  for (const name of names) {
+    const text = readSmall(join(home, name), OWN_BYTES);
+    if (text !== null) held.push(`${name}\n${text}`);
+  }
   return held.length > 0 ? new TextEncoder().encode(held.join('\n')) : null;
 }
 
-function namesIn(folder: string): string[] {
+/* The files of a program's own sign-in folder, by the order of their names: none where it is a link or no folder, or holds
+   more files than a sign-in has. */
+function ownNames(home: string, folder: string): string[] {
   try {
-    return readdirSync(folder).sort();
+    if (!lstatSync(join(home, folder)).isDirectory()) return [];
   } catch {
     return [];
   }
+  const names = firstNames(join(home, folder), OWN_FILES + 1);
+  return names === null || names.length > OWN_FILES ? [] : names.sort().map(name => join(folder, name));
+}
+
+/* No more than max names of a folder, null where it cannot be read. The agents could put millions of names in the folder, and
+   one read of them all held the node for seconds at each turn's start, or ran it out of memory (Security #2473): the node
+   reads a few at a time and stops at max. */
+function firstNames(path: string, max: number): string[] | null {
+  let dir: Dir;
+  try {
+    dir = opendirSync(path, { bufferSize: max });
+  } catch {
+    return null;
+  }
+  try {
+    const names: string[] = [];
+    for (let entry = dir.readSync(); entry; entry = names.length < max ? dir.readSync() : null) names.push(entry.name);
+    return names;
+  } catch {
+    return null;
+  } finally {
+    dir.closeSync();
+  }
+}
+
+/* A plain file of the agents' home of at most max bytes, read as readPrivate reads one: null for anything else, and for one
+   longer, however long it says it is, as a file of /proc says nothing. */
+function readSmall(path: string, max: number): string | null {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const st = fstatSync(fd);
+    return st.isFile() && st.nlink === 1 && st.size <= max ? readUpTo(fd, max) : null;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readUpTo(fd: number, max: number): string | null {
+  const buffer = Buffer.alloc(max + 1);
+  let length = 0, got = 0;
+  do {
+    got = readSync(fd, buffer, length, buffer.length - length, null);
+    length += got;
+  } while (got > 0 && length <= max);
+  return length > max ? null : buffer.toString('utf8', 0, length);
 }
 
 /* The agents own the plan's home, so the node reads nothing there through a link. */
 const read = readPrivate;
+/* The sign-in Hornhoof gave lies there too, where the plan's agent may put any file in its place, and the node reads it at
+   the start of each turn: it is read only up to the size of a sign-in, a key of one word or a Codex auth.json of a few KiB,
+   so that what an agent puts there stops no turn and fills no memory of the node (#2473). */
+const readSignIn = (path: string): string | null => readSmall(path, OWN_BYTES);
 
 /* Keeps a plan's sign-in where its program reads it, readable by the agents' user alone. A Codex sign-in waits while
    another machine holds the plan's lease; false then. Throws on a value that is not a sign-in of that kind. */
@@ -104,14 +168,14 @@ export function dropCredential(home: string, kind: CredKind, user: JobUser | nul
 
 /* The sign-in this node holds, to seal for the plan's other nodes. */
 export function heldCredential(home: string, kind: CredKind): Uint8Array | null {
-  const text = read(join(home, CRED_FILES[kind]));
+  const text = readSignIn(join(home, CRED_FILES[kind]));
   if (text === null) return null;
   return new TextEncoder().encode(kind === 'codex_auth' ? text : text.trim());
 }
 
 /* The keys and tokens given to this node, which no screen or log shows. Codex's tokens are its adapter's to name. */
 export function credentialSecrets(home: string): string[] {
-  return (['claude_token', 'kimi_key', 'glm_key'] as const).map(k => read(join(home, CRED_FILES[k]))?.trim() ?? '').filter(Boolean);
+  return (['claude_token', 'kimi_key', 'glm_key'] as const).map(k => readSignIn(join(home, CRED_FILES[k]))?.trim() ?? '').filter(Boolean);
 }
 
 /* Kimi Code with a Kimi Code membership key: a provider of type kimi at the coding endpoint with the key, and the

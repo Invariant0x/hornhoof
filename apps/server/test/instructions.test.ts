@@ -1,8 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { agents } from '../src/db/schema.js';
-import { orchestratorSteady, renderInstructions } from '../src/modules/agents/instructions.js';
+import { agents, companies, divisions } from '../src/db/schema.js';
+import { orchestratorSteady, placeOf, renderInstructions } from '../src/modules/agents/instructions.js';
 import { loadTemplates, textHash, type Role, type Skill, type SkillKind, type Templates } from '../src/modules/templates/load.js';
+import { openTestDb } from './helpers-db.js';
 
 /* Every part of an agent's instructions whole, skills too, as its card's text has them: a rule an agent gets is here, whether
    the program reads it in its instructions or from a skill file. */
@@ -46,7 +47,7 @@ const SKILLS = [
   skill('dev-migrations', 'Migrations', 'Never edit a shipped migration.'),
 ];
 
-const T: Templates = { roles: new Map([[ROLE.id, ROLE]]), skills: new Map(SKILLS.map(s => [s.id, s])), teams: new Map(), echelons: new Map(), catalogs: new Map(), roster: () => [ROLE], teamsOf: () => [], stagesOf: () => ({ department: 'development', stages: [] }) };
+const T: Templates = { roles: new Map([[ROLE.id, ROLE]]), managers: new Map(), skills: new Map(SKILLS.map(s => [s.id, s])), teams: new Map(), echelons: new Map(), catalogs: new Map(), roster: () => [ROLE], teamsOf: () => [], stagesOf: () => ({ department: 'development', stages: [] }) };
 
 type AgentRow = typeof agents.$inferSelect;
 
@@ -58,6 +59,7 @@ const agent = (over: Partial<AgentRow> = {}): AgentRow => ({
   originalName: null,
   model: 'sonnet',
   departmentId: null,
+  divisionId: null,
   teamId: null,
   subscriptionId: null,
   nodeId: null,
@@ -743,5 +745,19 @@ describe('one run of every test per release', () => {
       expect(whole, roleId).toMatch(/Check what you touched with local tests of the files it reaches\. A task's own run holds only its files and their tests, its browser files in Chromium only\. A release does not use run_tests: it relies on the repository's own CI for its exact commit/);
       expect(whole, roleId).not.toMatch(/once per release|whole run of the release|record run/i);
     }
+  });
+});
+
+describe("the place an employee's header names (#2475)", () => {
+  it('names the division of a project manager, and none with no division or one that is not there', async () => {
+    const { db } = await openTestDb();
+    const [acme] = await db.insert(companies).values({ name: 'Acme' }).returning();
+    const [product] = await db.insert(divisions).values({ companyId: acme!.id, name: 'Product' }).returning();
+    const [manager] = await db.insert(agents).values({ companyId: acme!.id, kind: 'manager', name: 'Pat', model: 'opus', divisionId: product!.id, roleKey: 'DIV-PRJ' }).returning();
+    const divisionOf = async (divisionId: string | null) => (await placeOf(db, { ...manager!, divisionId })).division;
+
+    expect(await divisionOf(product!.id)).toBe('Product');
+    expect(await divisionOf(null)).toBeNull();
+    expect(await divisionOf('00000000-0000-4000-8000-000000000000')).toBeNull();
   });
 });
