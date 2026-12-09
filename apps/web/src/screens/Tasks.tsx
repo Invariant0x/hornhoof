@@ -172,12 +172,15 @@ function HeldWork({ load, view, list, shown, children }: { load: Load; view: str
 /* Who takes a card this person may not take; nothing for one they take. */
 const lockOf = (card: ProposalDecision) => (card.canAnswer ? undefined : (card.decidedBy ?? CEO_DECIDES));
 
+/* The departments and divisions a structure card names its rows by, none before the company is read (#2470). */
+const placesOf = (org: Org | null) => ({ departments: org?.departments ?? [], divisions: org?.divisions });
+
 /* An orchestrator's card as his window shows it: a structure to build, or people to hire into a department. Correcting it
    in words opens his window. waitsFor: whom it waits for, where the list says so. */
 function ProposalCard({ card, org, onCorrect = nothing, onDone, waitsFor }: { card: ProposalDecision; org: Org | null; onCorrect?: () => void; onDone: () => void; waitsFor?: string }) {
   const t = useT();
   const locked = lockOf(card);
-  if (card.kind === 'structure') return <StructureCard proposal={{ id: card.id, brief: card.brief, items: card.items, ...{ materialRevision: card.materialRevision, materialDigest: card.materialDigest } }} departments={org?.departments ?? []} onCorrect={onCorrect} onDone={onDone} locked={locked} waitsFor={waitsFor} />;
+  if (card.kind === 'structure') return <StructureCard proposal={{ id: card.id, brief: card.brief, items: card.items, ...{ materialRevision: card.materialRevision, materialDigest: card.materialDigest } }} {...placesOf(org)} onCorrect={onCorrect} onDone={onDone} locked={locked} waitsFor={waitsFor} />;
   if (!card.department) return null;
   const known = org?.departments.find(d => d.id === card.department!.id);
   const department = { id: card.department.id, name: known ? deptLabel(t, known) : card.department.name };

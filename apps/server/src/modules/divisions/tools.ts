@@ -6,7 +6,7 @@ import { TaskReference } from '../tasks/external-wait.js';
 import { taskByRef } from '../tasks/lookup.js';
 import { wakeAll } from '../tasks/wake.js';
 import type { ToolJob } from '../tasks/tools.js';
-import { chooseNextStage, returnStage, startStage } from './handoff.js';
+import { chooseNextStage, returnStage, startStage } from './pipeline-steps.js';
 
 const say = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], ...(isError ? { isError } : {}) });
 

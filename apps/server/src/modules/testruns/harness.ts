@@ -8,11 +8,10 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { hashToken } from '../../crypto/tokens.js';
-import { agents, departments, harnessBuilds, harnessProducts, machines, nodes, people, personAccess, subscriptions, type HarnessMachine, type HarnessProblem } from '../../db/schema.js';
+import { departments, harnessBuilds, harnessProducts, machines, nodes, people, personAccess, subscriptions, type HarnessMachine, type HarnessProblem } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { ApiError } from '../../errors.js';
 import { enqueueTurn } from '../conversation/queue.js';
-import { orchestratorOf } from '../conversation/turn-records.js';
 import { quote } from '../conversation/prompt.js';
 import { repoAt } from '../departments/repository.js';
 import { keyOf as who, sameNode, type NodeIdentity } from '../nodes/hub.js';
@@ -21,6 +20,7 @@ import { identify } from '../nodes/socket.js';
 import { repositoryScope } from './describe.js';
 import { harnessPlaces } from './load.js';
 import { builtinLent, mayTake, placesOf, type Place } from './runs.js';
+import { recipientIdFor } from '../routing/recipients.js';
 
 /* A product's test harness as one thing for all the company's machines. A unit is built once per architecture: the first
    machine to ask holds a lease and builds, the others wait and take its bundle through here. Each minute the head of the
@@ -156,8 +156,7 @@ async function prune(ctx: Ctx, dir: string, keep: string, now: Date): Promise<vo
 }
 
 async function headOfProduct(ctx: Ctx, department: Department): Promise<string | null> {
-  const [head] = await ctx.db.select(idOnly(agents)).from(agents).where(and(eq(agents.departmentId, department.parentId ?? department.id), eq(agents.kind, 'head'), isNull(agents.removedAt), isNull(agents.switchedOffAt)));
-  return head?.id ?? (await orchestratorOf(ctx, department.companyId))?.id ?? null;
+  return recipientIdFor(ctx, { kind: 'task', companyId: department.companyId, departmentId: department.id });
 }
 
 const productName = (department: Department) => department.name ?? department.templateKey ?? 'the product';

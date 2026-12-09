@@ -206,6 +206,7 @@ describe('every ready-made company', () => {
           expect(stage.ownerTitle, step.name).toEqual(app.ctx.templates.roles.get(step.ownerRole)?.title);
           /* A hand-off between departments is a link of a division's pipeline now (#2470): a stage names none. */
           expect(stage, step.name).not.toHaveProperty('handoffs');
+          expect(stage, step.name).not.toHaveProperty('handoffTo');
           if (key !== unstaffed) {
             const staff = dept.employees.filter((employee: { teamId?: string }) => !employee.teamId);
             expect(staff, `${stock.key}: ${step.ownerRole}`).toContainEqual(expect.objectContaining({ roleId: step.ownerRole, model: '', provider: null }));

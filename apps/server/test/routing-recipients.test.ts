@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { agents, departments } from '../src/db/schema.js';
+import { agents, departments, waitPolicies } from '../src/db/schema.js';
 import { recipientFor, writesTo, type Sender } from '../src/modules/routing/recipients.js';
+import { planFromPolicy, setsWaitDates } from '../src/modules/tasks/wait-policy.js';
 import { divisionsCompany } from './divisions-company.js';
 
 /* Who writes to whom directly in a company with the division Marketing (Content and Video under Mira) and Sales, a
@@ -64,5 +65,15 @@ describe('who writes to whom directly', () => {
     expect(await up()).toBe('Mira');
     await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.mira.id));
     expect(await up()).toBe(c.orchestrator.name);
+  });
+
+  it("keeps a department's wait dates and their head while that head is switched off, as before", async () => {
+    const c = await divisionsCompany();
+    await c.db.insert(waitPolicies).values({ companyId: c.companyId, departmentId: c.sales.id, kind: 'review', stage: '', version: 1, ownerMs: 3_600_000, headMs: 7_200_000, decisionMs: 10_800_000, reviewIntervalMs: 14_400_000, createdByPersonId: c.ceo.id });
+    await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.sara.id));
+    const at = new Date('2026-12-09T08:00:00Z');
+    const [strict, plan] = await c.db.transaction(async tx => [await setsWaitDates(tx, c.companyId, c.sales.id), await planFromPolicy(tx, { companyId: c.companyId, departmentId: c.sales.id, kind: 'review', stage: '', at })] as const);
+    expect(strict).toBe(true);
+    expect(plan?.finalReview.headAgentId).toBe(c.sara.id);
   });
 });

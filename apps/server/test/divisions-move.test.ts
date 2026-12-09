@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { agentChanges, agents, departments, divisionLinks, divisionPipelines, divisions, divisionStages, jobs, notebookNotes, pendingWakes, subscriptions, taskEvents, tasks, turns } from '../src/db/schema.js';
-import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
+import { createCoordinationRoute } from '../src/modules/tasks/coordination-route.js';
 import { as, setUpCompany, testApp } from './helpers.js';
 
 /* A move without loss (#2470): a department into a division changes one link, two departments make a division named

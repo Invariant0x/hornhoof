@@ -3,12 +3,12 @@ import { join, resolve } from 'node:path';
 import { docsOnly, type AuthorCheckDone, type AuthorCheckRun } from '@hornhoof/protocol';
 import { z } from 'zod';
 import { currentCheckLease, withCheckSlot } from './check-queue.js';
-import { prepareFolder, type JobUser } from './isolation.js';
+import type { JobUser } from './isolation.js';
 import { runProgram } from './providers/process.js';
 import type { TestPartUser } from './test-environment.js';
 import { authorComparison, checkoutCommit } from './test-mirror.js';
 import { removeOne, removeOwned, type RunsOptions } from './disk/runs.js';
-import { partBase, stopTestUser } from './tests.js';
+import { handToUser, partBase, stopTestUser } from './tests.js';
 
 const CHECK_MS = 30 * 60_000;
 const STAGES = ['format', 'lint', 'types', 'tests', 'crapper', 'dryer'] as const;
@@ -81,8 +81,7 @@ async function runAuthorCheck(run: AuthorCheckRun, dir: string, user: JobUser, s
   return inAuthorFolder(runs, user, options, async root => {
     const repo = join(root, 'repo');
     await checkoutCommit(run.repo, run.repositoryScope, run.pin.commit, repo, context);
-    for (const folder of [repo, join(root, 'home'), join(root, 'tmp')]) prepareFolder(folder, user);
-    await stopTestUser(user, options.proc);
+    await handToUser([repo, join(root, 'home'), join(root, 'tmp')], user, options.proc);
     const crap = await scoreAt(run, dir, user, root, repo, signal);
     if (crap === null) return { crap, cherryPick };
     await stopTestUser(user, options.proc);

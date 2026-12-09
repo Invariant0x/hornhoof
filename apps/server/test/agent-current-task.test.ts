@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { agents, departments, jobs, tasks } from '../src/db/schema.js';
-import { createCoordinationRoute } from '../src/modules/tasks/echelons-store.js';
+import { createCoordinationRoute } from '../src/modules/tasks/coordination-route.js';
 import { submit } from '../src/modules/tasks/engine.js';
 import { BASE, fixture } from './development-echelons-fixture.js';
 import { as, invitePerson, ownPlan, setUpCompany, testApp } from './helpers.js';
