@@ -2,7 +2,23 @@
 
 Proposal for 10 December 2026. Baseline: Hornhoof 0.47.1, commit `e102fdc115a59289f8c47913ceccf3d7503e9e89`. Build a new implementation beside the current release, ship complete user journeys in small increments, and move one company at a time. Optimize for time from a request to an accepted result. Treat quality, permissions, and recoverability as release criteria.
 
+## User walkthrough
+
+Review one complete experience at a time. Each review starts with something a person can do and ends with something they can see.
+
+| Block | What I do | What I see when it works |
+| --- | --- | --- |
+| **1. Install and open Hornhoof** | On a clean supported computer, visit the install page, copy the command for my OS, paste it into the terminal, and approve any requested OS installation prompt. | The installer describes progress in English. Once the local server is ready, its first setup page opens in my browser. The terminal also gives me the address. If a download is interrupted, the same command lets me try again. |
+| **2. Pick my world** | Select Cyberpunk or Egypt on the first screen. | I see the chosen world in its approved design. |
+| **3. Choose a goal and start** | Choose a goal, preview its starting scenarios, then pick one. | My workspace opens with the starting scene I chose. |
+| **4. Work with my first agent** | Write to a local agent and open its reply. | I can see the conversation and its result, including when my computer is disconnected from the company server and the model is available. |
+| **5. Work with my team** | Join the company through its shared address, send a team message, then disconnect. | Team connection status is visible and I can continue personal work on this device. |
+
+The [main site](https://hornhoof.org/) currently serves the released installer. A candidate review must identify its own installer and build. For Block 1, test with both Node.js and Docker absent, including an interrupted download. A developer launcher test or a simulated dependency install provides partial evidence. Mark the block ready for owner review once the candidate completes the website-to-browser path on a clean supported system.
+
 ## Contents
+
+[User walkthrough](#user-walkthrough)
 
 | Phase | Reviews |
 | --- | --- |

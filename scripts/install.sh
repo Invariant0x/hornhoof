@@ -3042,7 +3042,12 @@ server_mode() {
   link=$(cd "$SERVER_DIR" || exit 0; "${compose[@]}" exec -T app node apps/server/dist/cli.js setup-link 2> /dev/null | tail -n 1 || true)
   case "$link" in
     *[[:space:]]*) say "Hornhoof is running at $public." ;;
-    http://*/setup\?code=* | https://*/setup\?code=*) say "Hornhoof is running. Open this link to set it up: $link" ;;
+    http://*/setup\?code=* | https://*/setup\?code=*)
+      say "Hornhoof is running. Open this link to set it up: $link"
+      case "$link" in
+        "$local_url"/setup\?code=*)
+          if [ "$OS" = darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then open_link "$link"; fi ;;
+      esac ;;
     *) say "Hornhoof is running at $public." ;;
   esac
 }
