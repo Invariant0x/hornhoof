@@ -41,6 +41,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 			return
 		}
 		connected, pending := []string{}, []string{}
+		limits := map[string]plan.UsageLimit{}
 		activity := map[string]attempt{}
 		for _, p := range plan.Providers {
 			if v, ok := attempts.Load(p.ID); ok {
@@ -50,15 +51,23 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				}
 				activity[p.ID] = a
 			}
-			kind, err := store.FirstByte(plan.ProfileFile(p.ID))
+			header, err := store.ReadPrefix(plan.ProfileFile(p.ID), plan.HeaderSize)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			if err != nil {
+			if err != nil || len(header) == 0 {
 				http.Error(w, "Could not read subscriptions", 500)
 				return
 			}
-			switch kind {
+			switch header[0] {
+			case plan.LimitedEnvelope:
+				l, e := plan.ReadLimit(header)
+				if e != nil {
+					http.Error(w, "Invalid saved limit", 500)
+					return
+				}
+				limits[p.ID] = l
+				connected = append(connected, p.ID)
 			case plan.PendingEnvelope:
 				pending = append(pending, p.ID)
 			case plan.BrowserEnvelope, plan.EnvelopeVersion:
@@ -70,14 +79,15 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
-			Pending   []string           `json:"pending"`
-			Browser   bool               `json:"browserLogin"`
-			Activity  map[string]attempt `json:"activity"`
-			Providers []plan.Provider    `json:"providers"`
-			Connected []string           `json:"connected"`
-			Instance  string             `json:"instance"`
-			HostOS    string             `json:"hostOS,omitempty"`
-		}{pending, len(browserKeys["codex"]) == 32, activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
+			Limits    map[string]plan.UsageLimit `json:"limits,omitempty"`
+			Pending   []string                   `json:"pending"`
+			Browser   bool                       `json:"browserLogin"`
+			Activity  map[string]attempt         `json:"activity"`
+			Providers []plan.Provider            `json:"providers"`
+			Connected []string                   `json:"connected"`
+			Instance  string                     `json:"instance"`
+			HostOS    string                     `json:"hostOS,omitempty"`
+		}{limits, pending, len(browserKeys["codex"]) == 32, activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
 	})
 	mux.HandleFunc("/api/plan-profile/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -115,9 +125,15 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				http.Error(w, "Profile exceeds limit", 413)
 				return
 			}
-			if len(body) <= plan.EnvelopeSize || (body[0] != plan.EnvelopeVersion && body[0] != plan.BrowserEnvelope && body[0] != plan.PendingEnvelope) {
+			if len(body) <= plan.EnvelopeSize || (body[0] != plan.EnvelopeVersion && body[0] != plan.BrowserEnvelope && body[0] != plan.PendingEnvelope && body[0] != plan.LimitedEnvelope) {
 				http.Error(w, "Invalid sealed profile", 400)
 				return
+			}
+			if body[0] == plan.LimitedEnvelope {
+				if _, e := plan.ReadLimit(body); e != nil || len(body) < plan.HeaderSize+49 {
+					http.Error(w, "Invalid limit record", 400)
+					return
+				}
 			}
 			writes.Lock()
 			defer writes.Unlock()

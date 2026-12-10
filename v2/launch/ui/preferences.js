@@ -4,8 +4,7 @@ const setupPrefs = (() => {
   let stored;
   try { stored = JSON.parse(localStorage.getItem(key)); } catch {}
   const world = packs.find(pack => pack.id === stored?.world)?.id || packs[0].id;
-  const language = stored?.language === 'ru' ? 'ru' : 'en';
+  const language = stored?.language;
   document.documentElement.dataset.world = world;
-  document.documentElement.lang = language;
   return {key, packs, world, language};
 })();

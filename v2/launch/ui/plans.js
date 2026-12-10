@@ -6,6 +6,19 @@ const byId = id => document.getElementById(id);
 let state, selected, timer, controller, labels, company, lastSave;
 let showing = false, failure = false, rechecking = false;
 
+function savedConnections(providers,connected,limits) {
+  const ready = [], notices = [];
+  for (const p of providers.filter(p => connected.includes(p.id))) {
+    const limit = limits?.[p.id];
+    if (!limit) {ready.push(p.name);continue;}
+    const reset = limit.resetsAt * 1000;
+    const when = reset > Date.now() ? labels.limitReset(new Intl.DateTimeFormat(document.documentElement.lang,
+      {dateStyle:'medium',timeStyle:'short'}).format(reset)) : reset ? labels.checkAfterReset : '';
+    notices.push([labels.limited(p.name,labels.limitWindows[limit.window]),when].filter(Boolean).join(' '));
+  }
+  if (ready.length) notices.unshift(labels.connected(ready.join(', ')));
+  return notices.join(' ');
+}
 function draw() {
   const connected = state?.connected || [];
   const providers = (state?.providers || []).map(p => ({...p,name:labels[p.id] || p.name}));
@@ -15,6 +28,7 @@ function draw() {
     showChoices(byId('model-providers'),providers.filter(isModel),'plan-provider',selected);
   }
   const pending = state?.pending?.includes(selected);
+  const limited = state?.limits?.[selected];
   const attempt = state?.activity?.[selected];
   if (rechecking && attempt?.stage === 'saved' && attempt.at !== lastSave) rechecking = false;
   byId('plan-retry-row').hidden = !failure;
@@ -25,17 +39,17 @@ function draw() {
   status.classList.toggle('busy',busy);
   status.textContent = failure ? labels.plansError : !state ? labels.loadingPlans :
     busy ? labels.connecting : pending ? labels.checkSaved : attempt?.stage === 'failed' ? labels.failedPlan :
-    connected.length ? labels.connected(providers.filter(p => connected.includes(p.id)).map(p => p.name).join(', ')) : '';
+    savedConnections(providers,connected,state?.limits);
   const form = state?.browserLogin && ['custom_api','local_model','glm'].includes(selected) && !failure;
   modelSetup(form ? selected : null,labels,refresh);
   const native = state?.browserLogin && ['codex','kimi'].includes(selected) && !failure;
   deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
-  box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking);
+  box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
-  const args = ['connect',location.port,selected,state.instance, ...(rechecking ? ['--sign-in-again'] : [])].join(' ');
-  byId('plan-help').textContent = pending ? labels.checkAgain : selected === 'custom_api' ? labels.modelHelp :
+  const args = ['connect',location.port,selected,state.instance, ...(rechecking && !limited ? ['--sign-in-again'] : [])].join(' ');
+  byId('plan-help').textContent = (pending || limited) ? labels.checkAgain : selected === 'custom_api' ? labels.modelHelp :
     selected === 'local_model' ? labels.localHelp : rechecking ? labels.reconnectPlan : labels.runPlan;
   byId('plan-command').textContent = windows
     ? '& ([scriptblock]::Create((Invoke-RestMethod https://hornhoof.org/v2/install.ps1))) ' + args

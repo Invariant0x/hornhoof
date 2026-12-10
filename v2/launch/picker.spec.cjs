@@ -44,9 +44,11 @@ for (const world of ['cyberpunk','egypt']) {
   for (const [i,lang] of ['en','ru'].entries()) {
     test(world+' '+lang+' completes five steps and opens the same company again', async ({page,browser,request,companyURL})=>{
       await page.goto(companyURL);
-      await page.locator('#languages button[value="'+lang+'"]').click();
+      await expect(page.locator('#languages')).toHaveValue('en');
+      await page.locator('#languages').selectOption(lang);
       await step(page,1);
       await page.reload();
+      await expect(page.locator('#languages')).toHaveValue(lang);
       await page.locator('#create').click();
       await step(page,2);
       await page.locator('#world-grid label').filter({has:page.locator('input[value="'+world+'"]')}).click();
@@ -54,7 +56,7 @@ for (const world of ['cyberpunk','egypt']) {
       if (world === 'egypt') {
         const selected = page.locator('#world-grid .card:has(:checked)');
         await expect(selected).toHaveCSS('border-image-source', /card\.webp/);
-        await expect(page.locator('#languages button[aria-pressed=true]')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+        await expect(page.locator('#languages')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
         await expect(selected.locator('.caption')).toHaveCSS('border-image-source','none');
         const inset = await selected.evaluate(card => card.querySelector('img').getBoundingClientRect().left - card.getBoundingClientRect().left);
         expect(inset).toBeGreaterThan(9);
@@ -204,7 +206,7 @@ test('the device prompt keeps the code and its copy action aligned',async({page,
   await request.post(companyURL+'api/company',{data:{name:'Nile',world:'egypt'}});
   await page.goto(companyURL);
   await page.locator('#scene-step a').click();
-  await page.locator('#languages button[value="ru"]').click();
+  await page.locator('#languages').selectOption('ru');
   await page.route('**/api/device/codex',route=>{
     const method=route.request().method();
     const data=method==='POST'?{session:'local-test'}:{stage:'waiting',url:'https://auth.openai.com/codex/device',code:'TEST-CODE'};
@@ -222,4 +224,22 @@ test('the device prompt keeps the code and its copy action aligned',async({page,
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.locator('#device-cancel').click();
   await expect(page.locator('#device-code')).toBeHidden();
+});
+
+test('a weekly limit keeps the account connected and offers a check without sign-in',async({page,request,companyURL})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Nile',world:'egypt'}});
+  await page.route('**/api/plans',async route=>{
+    const state=await (await route.fetch()).json();
+    await route.fulfill({json:{...state,connected:['claude'],limits:{claude:{window:'seven_day',resetsAt:Math.floor(Date.now()/1000)+86400}}}});
+  });
+  await page.goto(companyURL+'#plans');
+  await expect(page.locator('#plan-status')).toContainText('Claude is connected. The weekly limit');
+  await page.getByRole('combobox',{name:'Language'}).selectOption('ru');
+  await expect(page.locator('#plan-status')).toContainText('Claude подключен. Недельный лимит исчерпан. Модель временно недоступна до');
+  await page.locator('#plan-providers label:has(input[value="claude"])').click();
+  await expect(page.locator('#plan-command')).toContainText(' claude ');
+  await expect(page.locator('#plan-command')).not.toContainText('--sign-in-again');
+  await page.reload();
+  await expect(page.getByRole('combobox',{name:'Язык'})).toHaveValue('ru');
+  await expect(page.locator('#plan-status')).toContainText('Недельный лимит исчерпан');
 });

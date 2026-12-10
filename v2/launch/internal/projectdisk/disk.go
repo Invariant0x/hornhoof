@@ -148,10 +148,9 @@ func (d *Disk) ReadFile(name string) ([]byte, error) {
 	err := d.CopyTo(name, &data)
 	return data.Bytes(), err
 }
-func (d *Disk) FirstByte(name string) (byte, error) {
-	var b [1]byte
-	err := d.read(name, func(f *lfs.File) error { _, err := io.ReadFull(f, b[:]); return err })
-	return b[0], err
+func (d *Disk) ReadPrefix(name string, size int64) (data []byte, err error) {
+	err = d.read(name, func(f *lfs.File) error { var e error; data, e = io.ReadAll(io.LimitReader(f, size)); return e })
+	return data, err
 }
 func (d *Disk) CopyTo(name string, dst io.Writer) error {
 	return d.read(name, func(f *lfs.File) error { _, err := io.Copy(dst, f); return err })

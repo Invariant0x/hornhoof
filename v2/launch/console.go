@@ -86,6 +86,5 @@ func consoleLogin(id, grant string, restoring bool) error {
 	if err = device.Console(ctx, dir, id, keys[id], restored, func(blob []byte) error { return send("PUT", "plan-profile", blob) }); err != nil {
 		return err
 	}
-	fmt.Println("Connection verified and saved. Return to Hornhoof.")
 	return nil
 }

@@ -8,8 +8,8 @@ import { builtinSkin } from '../../apps/web/src/skins/registry.ts';
 import { PLAN_PROVIDERS, PLAN_NAMES } from '../../apps/web/src/personal-plans.ts';
 import { prepareTemplateArt } from './template-art.mjs';
 import { COMPANY_TEMPLATES } from '../../packages/protocol/src/catalog.ts';
-import * as en from '../../apps/web/src/i18n/company-templates.en.ts';
-import * as ru from '../../apps/web/src/i18n/company-templates.ru.ts';
+import { LOCALES } from '../../packages/protocol/src/locales.ts';
+import { messages } from './ui/messages.js';
 
 const root = import.meta.dirname;
 const sources = {repo: resolve(root, '../..'), art: process.env.HORNHOOF_ARTWORK || join(homedir(), 'HornhoofArtWork')};
@@ -18,7 +18,10 @@ function source(ref) {
   return join(sources[scope], path);
 }
 writeFileSync(join(root, 'internal/plan/providers.json'), JSON.stringify(PLAN_PROVIDERS.map(id => ({id, name:PLAN_NAMES[id]}))));
-const languages = Object.entries({en, ru});
+const locales = LOCALES.filter(locale => Object.hasOwn(messages,locale.id));
+writeFileSync(join(root,'ui/locales.json'),JSON.stringify(locales.map(({id,name,dir}) => ({id,name,dir}))));
+const languages = await Promise.all(locales.map(async ({id}) =>
+  [id, await import('../../apps/web/src/i18n/company-templates.' + id + '.ts')]));
 const starters = [{key:'', departments:[]}, ...COMPANY_TEMPLATES];
 const templates = starters.map(({key, departments}) => {
   const labels = Object.fromEntries(languages.map(([language, text]) => [language, {

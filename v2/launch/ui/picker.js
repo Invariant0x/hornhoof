@@ -15,7 +15,8 @@ let draft;
 try { draft = JSON.parse(sessionStorage.getItem(draftKey)); } catch {}
 if (!draft || typeof draft !== 'object') draft = {};
 let world = packs.find(p => p.id === draft.world)?.id || setupPrefs.world;
-let language = setupPrefs.language;
+const languageMenu = byId('languages');
+let language = Array.from(languageMenu.options).some(o => o.value === setupPrefs.language) ? setupPrefs.language : languageMenu.value;
 let company;
 let ready = false;
 let step = 'connect';
@@ -53,7 +54,9 @@ function render() {
   document.documentElement.dataset.world = world;
   for (const id of panels) byId(id + '-step').hidden = id !== panel || !ready;
   for (const el of document.querySelectorAll('[data-text]')) el.textContent = labels[el.dataset.text];
-  for (const button of byId('languages').children) button.setAttribute('aria-pressed',String(button.value === language));
+  languageMenu.value=language;
+  languageMenu.setAttribute('aria-label',labels.language);
+  document.documentElement.dir=languageMenu.selectedOptions[0].dir;
   progress(labels);
   showPlans(step === 'plans', labels, company, draft.provider);
   let title = labels[step];
@@ -140,11 +143,10 @@ initWorlds(packs, selected => {
   world = selected;
   preferences(); keepDraft(); render();
 }, render);
-byId('languages').addEventListener('click', event => {
-  if (event.target.tagName === 'BUTTON') {
-    language = event.target.value; address.setCustomValidity(''); nameField.setCustomValidity('');
-    preferences(); render();
-  }
+languageMenu.addEventListener('change', () => {
+  language = languageMenu.value;
+  address.setCustomValidity(''); nameField.setCustomValidity('');
+  preferences(); render();
 });
 nameField.addEventListener('input', () => { nameField.setCustomValidity(''); keepDraft(); });
 byId('name-step').addEventListener('submit', event => {

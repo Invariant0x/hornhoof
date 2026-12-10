@@ -14,7 +14,7 @@ func TestFirstScreen(t *testing.T) {
 		serve(w, httptest.NewRequest(http.MethodGet, path, nil))
 		switch path {
 		case "/":
-			for _, text := range []string{"Get started", "world-grid", "progress-track", "company-name", `rel="icon"`, `name="description"`, `fetchpriority="high"`, `srcset="`} {
+			for _, text := range []string{"Get started", `<select id="languages"`, `<option value="en"`, `<option value="ru"`, "world-grid", "progress-track", "company-name", `rel="icon"`, `name="description"`, `fetchpriority="high"`, `srcset="`} {
 				if !strings.Contains(w.Body.String(), text) {
 					t.Errorf("missing %s", text)
 				}

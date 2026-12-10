@@ -35,3 +35,28 @@ func TestOnlyTheProjectMachineCanReadItsBrowserProfile(t *testing.T) {
 		t.Fatal("accepted changed ciphertext")
 	}
 }
+
+func TestLimitTravelsWithTheSavedProfile(t *testing.T) {
+	key := ScopedKey([]byte("fixture"), "claude")
+	public, err := PublicKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := UsageLimit{Window: "seven_day", ResetsAt: 1797145200}
+	b, err := SealLimited(public, []byte("profile"), want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadLimit(b)
+	if err != nil || want != got {
+		t.Fatal(got, err)
+	}
+	archive, err := OpenBrowser(key, b)
+	if err != nil || string(archive) != "profile" {
+		t.Fatal("could not restore limited profile")
+	}
+	b[9] ^= 1
+	if _, err = OpenBrowser(key, b); err == nil {
+		t.Fatal("changed reset time accepted")
+	}
+}

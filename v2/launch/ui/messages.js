@@ -1,5 +1,9 @@
 export const messages = {
   en: {
+    language:'Language',
+    limited:(name,reason) => name+' is connected. '+reason,
+    limitWindows:{usage:'The usage limit has been reached.',five_hour:'The five-hour limit has been reached.',seven_day:'The weekly limit has been reached.',model:'The selected model has reached its usage limit.'},
+    limitReset:time => 'Temporarily unavailable until '+time+'.',checkAfterReset:'The reset time has passed. Check model access again.',
     connect:'Get started', world:'Choose your world', name:'Your company name', types:'Choose a company template', emptyStart:'One orchestrator on the map. You choose the departments as you go.', departments:'Template departments', newCompany:'Create a company',
     signin:'Sign in', invite:'Use an invitation', companyAddress:'Company address', invitationLink:'Invitation link',
     next:'Continue', back:'Back', retry:'Try again', search:'Find a world', empty:'No matching worlds.',
@@ -24,6 +28,10 @@ export const messages = {
     invalidInvite:'Paste the full invitation link from your company.'
   },
   ru: {
+    language:'Язык',
+    limited:(name,reason) => name+' подключен. '+reason,
+    limitWindows:{usage:'Лимит запросов исчерпан.',five_hour:'Исчерпан пятичасовой лимит.',seven_day:'Недельный лимит исчерпан.',model:'Исчерпан лимит выбранной модели.'},
+    limitReset:time => 'Модель временно недоступна до '+time+'.',checkAfterReset:'Время сброса уже наступило. Проверь доступ к модели еще раз.',
     connect:'Начало работы', world:'Выбери свой мир', name:'Название твоей компании', types:'Выбери шаблон компании', emptyStart:'На карте один оркестратор. Дальше ты сам выбираешь отделы.', departments:'Отделы шаблона', newCompany:'Создать компанию',
     signin:'Войти', invite:'Войти по приглашению', companyAddress:'Адрес компании', invitationLink:'Ссылка-приглашение',
     next:'Дальше', back:'Назад', retry:'Попробовать снова', search:'Найти мир', empty:'Миры не найдены.',

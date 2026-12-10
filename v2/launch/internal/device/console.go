@@ -88,16 +88,25 @@ func (out *probeOutput) Write(p []byte) (int, error) {
 func checkConsole(ctx context.Context, c client, id string, env []string) error {
 	check, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	args := []string{"-p", "Reply OK.", "--tools", "", "--no-session-persistence"}
+	args := []string{"-p", "Reply OK.", "--tools", "", "--no-session-persistence", "--output-format", "stream-json", "--verbose"}
 	if id == "antigravity" {
 		args = []string{"--print", "Reply OK.", "--print-timeout", "90s"}
 	}
 	probe := c.command(check, args...)
 	probe.Env = env
 	var out, diag probeOutput
-	probe.Stdout = &out
 	probe.Stderr = &diag
-	err := probe.Run()
+	var err error
+	if id == "claude" {
+		err = claudeReply(probe, &out)
+	} else {
+		probe.Stdout = &out
+		err = probe.Run()
+	}
+	var limit *plan.UsageLimit
+	if check.Err() == nil && errors.As(err, &limit) {
+		return limit
+	}
 	if err == nil && out.nonempty {
 		return nil
 	}
@@ -155,14 +164,10 @@ func Console(ctx context.Context, dir, id string, public []byte, restored io.Rea
 			return errors.New("Claude did not confirm an active sign-in")
 		}
 	}
-	seal := func(kind byte) error {
+	seal := func(sealer func([]byte, []byte) ([]byte, error)) error {
 		archive, err := profile(c.home, id)
 		if err != nil {
 			return err
-		}
-		sealer := plan.SealBrowser
-		if kind == plan.PendingEnvelope {
-			sealer = plan.SealPending
 		}
 		blob, err := sealer(public, archive)
 		if err != nil {
@@ -171,17 +176,32 @@ func Console(ctx context.Context, dir, id string, public []byte, restored io.Rea
 		return save(blob)
 	}
 	if id == "claude" && restored == nil {
-		if err := seal(plan.PendingEnvelope); err != nil {
+		if err := seal(plan.SealPending); err != nil {
 			return err
 		}
 		fmt.Println("Claude sign-in confirmed. Any existing connection is preserved during verification.")
 	}
 	fmt.Println("Checking a short model reply...")
 	if err := checkConsole(ctx, c, id, cmd.Env); err != nil {
+		var limit *plan.UsageLimit
+		if errors.As(err, &limit) {
+			if err := seal(func(public, archive []byte) ([]byte, error) { return plan.SealLimited(public, archive, *limit) }); err != nil {
+				return err
+			}
+			fmt.Println("Claude connected. Model access is temporarily limited.")
+			if limit.ResetsAt > 0 {
+				fmt.Println("Provider reset:", time.Unix(limit.ResetsAt, 0).UTC().Format(time.RFC1123))
+			}
+			return nil
+		}
 		if id == "claude" {
 			return fmt.Errorf("%w. Run the verification command shown in the wizard to check the saved sign-in", err)
 		}
 		return err
 	}
-	return seal(plan.BrowserEnvelope)
+	if err := seal(plan.SealBrowser); err != nil {
+		return err
+	}
+	fmt.Println("Connection verified and saved. Return to Hornhoof.")
+	return nil
 }

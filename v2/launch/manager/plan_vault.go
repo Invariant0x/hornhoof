@@ -116,7 +116,7 @@ func (v planVault) load(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > 0 && int64(len(b)) <= plan.MaxProfile && (b[0] == plan.BrowserEnvelope || b[0] == plan.PendingEnvelope) {
+	if len(b) > 0 && int64(len(b)) <= plan.MaxProfile && (b[0] == plan.BrowserEnvelope || b[0] == plan.PendingEnvelope || b[0] == plan.LimitedEnvelope) {
 		return plan.OpenBrowser(v.key, b)
 	}
 	gcm, err := v.cipher()

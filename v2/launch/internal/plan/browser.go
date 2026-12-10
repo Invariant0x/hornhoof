@@ -44,12 +44,25 @@ func SealPending(public, data []byte) ([]byte, error) {
 
 func OpenBrowser(key, data []byte) ([]byte, error) {
 	public, err := PublicKey(key)
-	if err != nil || len(data) < 1 || (data[0] != BrowserEnvelope && data[0] != PendingEnvelope) {
+	if err != nil || len(data) < 1 || (data[0] != BrowserEnvelope && data[0] != PendingEnvelope && data[0] != LimitedEnvelope) {
 		return nil, fmt.Errorf("invalid browser envelope")
 	}
-	out, ok := box.OpenAnonymous(nil, data[1:], (*[32]byte)(public), (*[32]byte)(key))
+	offset := 1
+	if data[0] == LimitedEnvelope {
+		if _, err := ReadLimit(data); err != nil {
+			return nil, err
+		}
+		offset = HeaderSize
+	}
+	out, ok := box.OpenAnonymous(nil, data[offset:], (*[32]byte)(public), (*[32]byte)(key))
 	if !ok {
 		return nil, fmt.Errorf("could not unlock browser profile")
+	}
+	if data[0] == LimitedEnvelope {
+		return stripLimit(data[:offset], out)
+	}
+	if bytes.HasPrefix(out, []byte(limitTag)) {
+		return nil, fmt.Errorf("missing profile status")
 	}
 	pending := bytes.HasPrefix(out, []byte(pendingTag))
 	if pending != (data[0] == PendingEnvelope) {

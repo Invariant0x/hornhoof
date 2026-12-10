@@ -21,10 +21,9 @@
           <svg viewBox="0 0 30 30" width="34" height="34" aria-hidden="true"><path d="M5 20a10 10 0 0 1 20 0" fill="none" stroke="var(--accent)" stroke-width="2.4"/><path d="M2 24.5h26" stroke="currentColor" stroke-width="2.4"/><circle cx="15" cy="16" r="2.4" fill="currentColor"/></svg>
           Hornhoof
         </div>
-        <div id="languages" class="languages" role="group" aria-label="Language">
-          <button lang="en" value="en" aria-label="EN · English" aria-pressed="true">EN</button>
-          <button lang="ru" value="ru" aria-label="RU · Русский" aria-pressed="false">RU</button>
-        </div>
+        <select id="languages" aria-label="Language">
+          {{range .Locales}}<option value="{{.ID}}" lang="{{.ID}}" dir="{{.Dir}}">{{.Name}}</option>{{end}}
+        </select>
       </header>
       <div id="progress" role="progressbar" aria-label="Company setup" aria-valuemin="0" aria-valuemax="5" aria-valuenow="1">
         <span id="step-count">Step 1 of 5</span>

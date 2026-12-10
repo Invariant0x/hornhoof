@@ -41,6 +41,7 @@ type templateText struct {
 	Description string   `json:"description"`
 	Departments []string `json:"departments"`
 }
+type wizardLocale struct{ ID, Name, Dir string }
 type companyTemplate struct {
 	Products int                     `json:"products"`
 	Key      string                  `json:"key"`
@@ -121,15 +122,24 @@ func readCatalog() ([]worldPack, string) {
 	if err != nil {
 		panic(err)
 	}
+	var locales []wizardLocale
+	localeData, err := assets.ReadFile("ui/locales.json")
+	if err != nil {
+		panic(err)
+	}
+	if err = json.Unmarshal(localeData, &locales); err != nil {
+		panic(err)
+	}
 	var html strings.Builder
 	view := template.Must(template.New("picker").Parse(string(doc)))
 	// Scripts and CSS come from the embedded build. json.Marshal escapes HTML in catalog strings.
 	err = view.Execute(&html, struct {
+		Locales                         []wizardLocale
 		DefaultWorld                    string
 		Packs                           []worldPack
 		Catalog, Templates, Preferences template.JS
 		Themes, Layout                  template.CSS
-	}{packs[0].ID, packs, template.JS(data), template.JS(templateData), template.JS(prefs), template.CSS(styles.String()), template.CSS(layout)})
+	}{locales, packs[0].ID, packs, template.JS(data), template.JS(templateData), template.JS(prefs), template.CSS(styles.String()), template.CSS(layout)})
 	if err != nil {
 		panic(err)
 	}
