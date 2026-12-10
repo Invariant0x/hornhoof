@@ -1,0 +1,28 @@
+{
+  "preview": {
+    "source": "art:h2/resume-20261126/city-reference-preview.jpg",
+    "filter": "scale=880:-1"
+  },
+  "files": {
+    "ART-LICENSE.md": "art:handoff/egypt-ui-kit-1.0/packs/egypt-papyrus/LICENSE.md",
+    "alegreya-en.woff2": "repo:apps/web/src/fonts/alegreya/alegreya-latin-600-normal.woff2",
+    "alegreya-ru.woff2": "repo:apps/web/src/fonts/alegreya/alegreya-cyrillic-600-normal.woff2",
+    "golos-en.woff2": "repo:apps/web/src/fonts/golos-text/golos-text-latin-400-normal.woff2",
+    "golos-ru.woff2": "repo:apps/web/src/fonts/golos-text/golos-text-cyrillic-400-normal.woff2",
+    "Alegreya-OFL.txt": "repo:apps/web/src/fonts/alegreya/OFL.txt",
+    "Golos-OFL.txt": "repo:apps/web/src/fonts/golos-text/OFL.txt"
+  },
+  "sourceSkin": "egypt",
+  "kit": {
+    "manifest": "art:handoff/egypt-ui-kit-1.0/packs/egypt-papyrus/kit.json",
+    "slots": [
+      "ground",
+      "dialog-fill",
+      "dialog",
+      "card",
+      "chip",
+      "chip-on",
+      "field"
+    ]
+  }
+}

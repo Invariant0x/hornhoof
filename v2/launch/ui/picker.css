@@ -1,0 +1,58 @@
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body {
+  margin:0; min-height:100vh; display:grid; align-items:safe center;
+  padding:clamp(20px,5vw,64px) 20px;
+  color:var(--ink); background-color:var(--bg); background-image:var(--page-paint);
+  background-size:var(--page-size); font:16px/1.5 var(--f-body);
+}
+.shell {
+  width:min(100%, 1080px); margin-inline:auto; position:relative;
+  background:var(--shell-fill,var(--line2)); padding:1px; clip-path:var(--panel-shape,none);
+}
+.panel {
+  position:relative; padding:clamp(22px,4vw,48px);
+  background-color:var(--surface); background-image:var(--panel-paint,none); background-size:var(--panel-size,auto);
+  border:var(--panel-edge,1px solid transparent); border-image:var(--panel-frame, none); box-shadow:var(--panel-shadow,none);
+  clip-path:var(--panel-shape,none);
+}
+.shell:has(.card:nth-child(2):last-child) { width:min(100%,650px); }
+header,.brand,.languages { display:flex; align-items:center; }
+header { justify-content:space-between; gap:16px; flex-wrap:wrap; }
+.brand { gap:10px; font:600 21px/1 var(--f-display); }
+.languages { gap:2px; border:1px solid var(--lang-border,var(--line2)); padding:2px; background:var(--lang-surface,var(--surface2)); }
+button,input { font:inherit; color:inherit; }
+.languages button {
+  appearance:none; margin:0; border:0; padding:6px 10px; min-height:40px;
+  background:transparent; color:var(--muted); font:600 13px/1 var(--f-body); cursor:pointer;
+}
+.languages button[aria-pressed=true] { color:var(--pressed-ink,var(--on-button)); background:var(--pressed-fill,var(--button)); border-image:var(--pressed-frame,none); }
+h1 { margin:clamp(24px,4vw,44px) 0 24px; font:600 clamp(30px,4.2vw,50px)/1.1 var(--f-display); }
+#search { width:min(100%,340px); padding:9px 12px; margin:0 0 16px; border:1px solid var(--line2); background:var(--surface2); }
+#world-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,205px),1fr)); gap:16px; border:0; padding:0; margin:0; min-width:0; }
+.card { position:relative; display:grid; grid-template-rows:auto 1fr; min-width:0; padding:var(--card-inset,0); background:var(--card-fill,var(--surface2)); border:1px solid var(--card-line,var(--line2)); border-image:var(--card-frame,none); cursor:pointer; }
+.card:hover { border-color:var(--focus,var(--accent-ink)); }
+.card:has(:checked) { border-color:var(--selection,var(--accent)); box-shadow:0 0 0 1px var(--selection,var(--accent)); }
+.card input { position:absolute; width:1px; height:1px; opacity:0; }
+:focus-visible, .card:has(input:focus-visible) { outline:3px solid var(--focus,var(--accent-ink)); outline-offset:3px; }
+.card img { width:100%; aspect-ratio:2.12; object-fit:cover; display:block; border-bottom:var(--image-edge,1px solid var(--line)); border-radius:var(--image-radius,0); }
+.caption { padding:var(--caption-space,13px 17px 15px); display:grid; align-content:start; gap:3px; }
+.name { font:600 clamp(19px,2vw,25px)/1.2 var(--f-display); overflow-wrap:anywhere; }
+.detail { color:var(--muted); font-size:14px; line-height:1.4; overflow-wrap:anywhere; }
+.languages button { border-image:var(--switch-frame, none); }
+#search { border-image:var(--field-frame,none); }
+.card:has(:checked)::after { content:'✓'; position:absolute; top:calc(10px + var(--card-inset,0px)); inset-inline-end:calc(10px + var(--card-inset,0px)); display:grid; place-items:center; width:25px; height:25px; background:var(--badge-fill,var(--button)); color:var(--badge-ink,var(--on-button)); border:1px solid var(--badge-line,var(--surface)); border-image:var(--badge-frame,none); font:700 16px/1 system-ui; }
+#notice:not(:empty) { display:block; color:var(--muted); margin-block-start:12px; }
+@media (max-width:600px) {
+  body { align-items:start; padding:16px 12px; }
+  .panel { padding:20px 16px; }
+  #world-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,194px),1fr)); }
+  .languages button { min-height:40px; }
+}
+
+@media (max-width:460px) {
+  .card { grid-template-rows:1fr; grid-template-columns:minmax(92px,35%) 1fr; align-items:stretch; }
+  .card img { height:100%; min-height:100px; aspect-ratio:auto; border:0; }
+  .caption { align-content:center; padding:11px 12px; }
+  .card:has(:checked)::after { inset-inline-end:auto; inset-inline-start:calc(6px + var(--card-inset,0px)); top:calc(6px + var(--card-inset,0px)); width:20px; height:20px; font-size:13px; }
+}

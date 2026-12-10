@@ -1,0 +1,8 @@
+@font-face {font-family:Tektur;src:url("@art/Tektur.woff2");font-weight:600;font-display:swap}
+@font-face {font-family:Onest;src:url("@art/Onest.woff2");font-display:swap}
+:root[data-world="cyberpunk"] {
+  --page-paint: radial-gradient(ellipse at 50% 0%, var(--glow), transparent 65%), radial-gradient(circle at 2px 2px,var(--dot) 1px,transparent 1.5px);
+  --page-size: auto, 22px 22px;
+  --panel-edge: 1px solid var(--line2);
+  --panel-shape: polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,16px 100%,0 calc(100% - 16px));
+}

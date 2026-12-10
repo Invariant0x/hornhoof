@@ -1,0 +1,33 @@
+@font-face {font-family:Alegreya;src:url("@art/alegreya-en.woff2");font-weight:600;font-display:swap}
+@font-face {font-family:Alegreya;src:url("@art/alegreya-ru.woff2");font-weight:600;font-display:swap;unicode-range:U+0400-052F}
+@font-face {font-family:"Golos Text";src:url("@art/golos-en.woff2");font-display:swap}
+@font-face {font-family:"Golos Text";src:url("@art/golos-ru.woff2");font-display:swap;unicode-range:U+0400-052F}
+:root[data-world="egypt"] {
+  --page-paint:var(--kit-ground);
+  --page-size:var(--kit-ground-size);
+  --shell-fill:transparent;
+  --panel-paint:var(--kit-dialog-fill);
+  --panel-size:var(--kit-dialog-fill-size);
+  --panel-frame:var(--kit-dialog);
+  --panel-shadow:0 16px 40px var(--shadow);
+  --card-frame:var(--kit-card);
+  --card-fill:transparent;
+  --card-line:transparent;
+  --card-inset:14px;
+  --image-edge:none;
+  --image-radius:4px;
+  --caption-space:9px 4px 3px;
+  --switch-frame:var(--kit-chip);
+  --pressed-frame:var(--kit-chip-on);
+  --pressed-ink:var(--kit-color-chip-on-ink);
+  --pressed-fill:transparent;
+  --lang-border:transparent;
+  --lang-surface:transparent;
+  --selection:transparent;
+  --focus:var(--kit-color-tab-ink);
+  --badge-fill:transparent;
+  --badge-ink:var(--kit-color-chip-on-ink);
+  --badge-line:transparent;
+  --badge-frame:var(--kit-chip-on);
+  --field-frame:var(--kit-field);
+}

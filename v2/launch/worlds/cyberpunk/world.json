@@ -1,0 +1,11 @@
+{
+  "order": 10,
+  "name": {
+    "en": "Cyberpunk",
+    "ru": "Киберпанк"
+  },
+  "detail": {
+    "en": "Lead your team from one map. Speed up development and tackle everyday tasks.",
+    "ru": "Управляй командой на одной схеме. Ускоряй разработку и решай повседневные задачи."
+  }
+}

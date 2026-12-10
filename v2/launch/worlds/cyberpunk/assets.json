@@ -1,0 +1,12 @@
+{
+  "preview": {
+    "source": "repo:.github/assets/map.gif",
+    "filter": "crop=880:500:160:115,scale=880:-1"
+  },
+  "siteFonts": [
+    "Onest",
+    "Tektur"
+  ],
+  "files": {},
+  "sourceSkin": "cyberpunk"
+}
