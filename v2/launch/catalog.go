@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"html/template"
 	"io/fs"
+	"os"
 	"path"
 	"sort"
 	"strings"
@@ -12,6 +14,12 @@ import (
 
 //go:embed ui worlds/*/world.json worlds/*/art
 var assets embed.FS
+
+//go:embed ui/version.txt
+var builtVersion string
+
+//go:embed ui/version-mark.css
+var versionStyle string
 
 type templateStart struct {
 	Art       map[string]string `json:"art"`
@@ -135,11 +143,11 @@ func readCatalog() ([]worldPack, string) {
 	// Scripts and CSS come from the embedded build. json.Marshal escapes HTML in catalog strings.
 	err = view.Execute(&html, struct {
 		Locales                         []wizardLocale
-		DefaultWorld                    string
+		DefaultWorld, Version           string
 		Packs                           []worldPack
 		Catalog, Templates, Preferences template.JS
 		Themes, Layout                  template.CSS
-	}{locales, packs[0].ID, packs, template.JS(data), template.JS(templateData), template.JS(prefs), template.CSS(styles.String()), template.CSS(layout)})
+	}{locales, packs[0].ID, cmp.Or(os.Getenv("HORNHOOF_VERSION"), builtVersion), packs, template.JS(data), template.JS(templateData), template.JS(prefs), template.CSS(styles.String()), template.CSS(string(layout) + "\n" + versionStyle)})
 	if err != nil {
 		panic(err)
 	}

@@ -3,6 +3,8 @@
 @font-face {font-family:"Golos Text";src:url("@art/golos-en.woff2");font-display:swap}
 @font-face {font-family:"Golos Text";src:url("@art/golos-ru.woff2");font-display:swap;unicode-range:U+0400-052F}
 :root[data-world="egypt"] {
+  --dust-light:#ffcf83;
+  --dust-dark:#925023;
   --page-paint:var(--kit-ground);
   --page-size:var(--kit-ground-size);
   --shell-fill:transparent;
@@ -36,7 +38,3 @@
 }
 
 :root[data-world="egypt"] .card:has(:checked) { box-shadow:0 0 0 3px var(--selection); }
-
-:root[data-world="egypt"] {
-  --fold-sheen:linear-gradient(116deg,transparent 29%,#ffe8a52e 44%,#4d210911 62%,transparent 76%);
-}

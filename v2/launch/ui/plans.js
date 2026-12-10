@@ -35,7 +35,6 @@ function draw() {
   byId('skip-plan').hidden = Boolean(company || connected.length);
   byId('plan-back').hidden = Boolean(company);
   const start = byId('finish');
-  start.hidden = !company && !connected.length;
   start.textContent = company ? labels.openCompany : labels.startGame;
   const status = byId('plan-status');
   const busy = !failure && (!state || attempt?.stage === 'connecting');

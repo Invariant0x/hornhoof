@@ -33,6 +33,7 @@ async function chooseLanguage(page,lang) {
 }
 
 async function step(page,n) {
+  await expect(page.locator('#version-mark')).toHaveText(require('../../package.json').version);
   const bar=page.getByRole('progressbar');
   await expect(bar).toHaveAttribute('aria-valuemax','5');
   await expect(bar).toHaveAttribute('aria-valuenow',String(n));
@@ -152,10 +153,17 @@ for (const world of ['cyberpunk','egypt']) {
       await expect(page.locator('#plan-command')).toBeHidden();
       await page.reload();
       await expect(page.locator('#plan-providers input:checked')).toHaveValue('codex');
-      await expect(page.locator('#finish')).toBeHidden();
+      await expect(page.locator('#finish')).toBeEnabled();
       await expect(page.locator('#skip-plan')).toBeVisible();
-      await page.locator('#skip-plan').click();
+      await page.locator(i===0?'#finish':'#skip-plan').click();
       await expect(page.getByRole('heading',{level:1})).toHaveText(name);
+      const stamp=page.locator('body > .version-mark');
+      await expect(stamp).toHaveCount(1);
+      await expect(stamp).toHaveCSS('position','fixed');
+      await expect(stamp).toHaveCSS('pointer-events','none');
+      const corner=await stamp.boundingBox(), viewport=page.viewportSize();
+      expect(viewport.width-corner.x-corner.width).toBeCloseTo(12,0);
+      expect(viewport.height-corner.y-corner.height).toBeCloseTo(4,0);
       await expect(page.getByRole('progressbar')).toHaveCount(0);
       await expect(page.locator('#scene-type')).toHaveText(title);
       await expect(page.locator('#scene-art')).toHaveAttribute('src',art);
@@ -294,16 +302,25 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   await page.evaluate(()=>{
     window.observedDepartures=[];
     window.worldDurations=[];
-    window.peelFlights=[];
+    window.particleFlights=[];
     document.addEventListener('animationstart',event=>{
       if(event.animationName==='world-enter') {
         const animation=document.getAnimations().find(a=>a.animationName==='world-enter');
         if(animation) window.worldDurations.push(animation.effect.getTiming().duration);
-        const animations=document.getAnimations();
-        const leaving=animations.filter(a=>a.animationName==='peel-away');
-        const arriving=animations.filter(a=>a.animationName==='peel-settle');
-        window.peelFlights.push({departures:leaving.length,arrivals:arriving.length,
-          delays:[...new Set(leaving.map(a=>a.effect.getTiming().delay))]});
+        const layer=document.querySelector('canvas.world-particles');
+        const flight=layer ? {width:layer.width,height:layer.height,inert:layer.inert,grains:0} : null;
+        window.particleFlights.push(flight);
+        if(layer) setTimeout(()=>{
+          const ratio=layer.width/parseFloat(layer.style.width);
+          const {data}=layer.getContext('2d').getImageData(0,0,layer.width,layer.height);
+          for(let y=0;y<layer.height;y+=Math.ceil(3*ratio)){
+            let run=0;
+            for(let x=0;x<layer.width;x++){
+              if(data[(y*layer.width+x)*4+3]>60)run++;
+              else {if(run>0 && run<=5*ratio)flight.grains++;run=0;}
+            }
+          }
+        },450);
       }
     });
     new MutationObserver(()=>{const from=document.documentElement.dataset.leavingWorld;if(from)window.observedDepartures.push(from)})
@@ -318,13 +335,13 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   if (await page.evaluate(()=>typeof document.startViewTransition==='function')) {
     const durations=await page.evaluate(()=>window.worldDurations);
     expect(durations.slice(0,2)).toEqual([1000,1000]);
-    if(await page.evaluate(()=>CSS.supports('view-transition-name','match-element') && CSS.supports('view-transition-class','world-piece'))) {
-      const flights=await page.evaluate(()=>window.peelFlights);
-      for (const flight of flights.slice(0,2)) {
-        expect(flight.departures).toBeGreaterThan(3);
-        expect(flight.arrivals).toBe(flight.departures);
-        expect(flight.delays.length).toBeGreaterThan(1);
-      }
+    const flights=await page.evaluate(()=>window.particleFlights);
+    expect(flights).toHaveLength(2);
+    for(const flight of flights) {
+      expect(flight?.width).toBeGreaterThan(100);
+      expect(flight?.height).toBeGreaterThan(50);
+      expect(flight?.inert).toBe(true);
+      expect(flight?.grains).toBeGreaterThan(100);
     }
   }
   await page.emulateMedia({reducedMotion:'reduce'});const before=await saw();
@@ -335,30 +352,33 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   });
   await expect(root).not.toHaveAttribute('data-leaving-world',/.+/);
   await expect(root).toHaveAttribute('data-world','egypt');
-  await expect(page.locator('.world-skin')).toHaveCount(0);
+  await expect(page.locator('.world-particles')).toHaveCount(0);
   await expect(page.locator('#world-grid input[type="radio"]')).toHaveCount(await page.locator('#world-grid > label').count());
   await page.evaluate(()=>Object.defineProperty(document,'startViewTransition',{value:undefined}));
   const count=(await saw()).length;await choose('cyberpunk');
   await expect(root).toHaveAttribute('data-world','cyberpunk');expect((await saw()).length).toBe(count);
 });
 
-test('a confirmed model unlocks Start game at the foot of the last step',async({page,request,project})=>{
+test('Start game stays available before and after a confirmed model',async({page,request,project})=>{
   await page.goto(project.url);
   await page.locator('#create').click();await page.locator('#next').click();
   await page.locator('#company-name').fill('Delta');await page.locator('#name-step button').click();
   await page.locator('#types-step button').click();
   const start=page.getByRole('button',{name:'Start game',exact:true});
   const skip=page.getByRole('button',{name:'Skip connection',exact:true});
-  await expect(skip).toBeVisible();await expect(start).toBeHidden();
+  await expect(skip).toBeVisible();await expect(start).toBeVisible();await expect(start).toBeEnabled();
   await page.locator('#plan-providers label:has(input[value="claude"])').click();
-  await expect(start).toBeHidden();
+  await expect(start).toBeEnabled();
   const {instance}=await (await request.get(project.url+'api/plans')).json();
   const grant=docker('exec',project.id,'/hornhoof','plan-grant','claude',instance);
   const res=await request.put(project.url+'api/plan-profile/claude',{headers:{Authorization:'Bearer '+grant},data:Buffer.concat([Buffer.from([1]),Buffer.alloc(64)])});
   expect(res.status()).toBe(204);await expect(start).toBeVisible();await expect(skip).toBeHidden();
   const button=await start.boundingBox(), detail=await page.locator('.connection-detail').boundingBox();
   expect(button.y).toBeGreaterThanOrEqual(detail.y+detail.height);
-  expect(button.width).toBeGreaterThanOrEqual(detail.width-1);
+  const back=await page.locator('#plan-back').boundingBox();
+  expect(button.width).toBeGreaterThan(back.width);
+  expect(button.x).toBeGreaterThanOrEqual(back.x+back.width);
+  expect(Math.abs(back.y-button.y)).toBeLessThan(1);
   await start.click();await expect(page.locator('#heading')).toHaveText('Delta');
   await page.locator('#scene-step a[href="#plans"]').click();
   await expect(page.getByRole('button',{name:'Open company'})).toBeVisible();

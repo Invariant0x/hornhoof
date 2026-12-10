@@ -1,4 +1,4 @@
-import {canPeel,coverCard} from './world-skin.js';
+import {prepareFlight} from './world-particles.js';
 
 const grid = document.getElementById('world-grid');
 const search = document.getElementById('search');
@@ -14,31 +14,31 @@ export function initWorlds(packs, choose, filter) {
   }
   grid.addEventListener('pointerover', warm);
   grid.addEventListener('focusin', warm);
-  let transition, skin;
+  let transition, flight;
   grid.addEventListener('change',event=>{
     const next=event.target.value, root=document.documentElement;
     transition?.skipTransition();
     transition=null;
-    skin?.remove();skin=null;
+    flight?.remove();flight=null;
     if (!document.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       delete root.dataset.leavingWorld;choose(next);return;
     }
     root.dataset.leavingWorld=root.dataset.world;
     const source=Array.from(grid.children).find(card=>card.querySelector('input').value===root.dataset.world);
     const destination=event.target.closest('.card');
-    const peel=canPeel(source,destination);
-    const forward=peel && Boolean(source.compareDocumentPosition(destination)&Node.DOCUMENT_POSITION_FOLLOWING);
-    if(peel)skin=coverCard(source,forward);
+    flight=prepareFlight(source,destination);
     const current=document.startViewTransition(()=>{
       if(transition!==current)return;
-      skin?.remove();skin=null;
       choose(next);
-      if(peel)skin=coverCard(destination,forward);
+      flight?.capture();
     });
     transition=current;
+    current.ready.then(()=>{
+      if(transition===current)flight?.play(Number(getComputedStyle(root).getPropertyValue('--world-ms')));
+    },()=>{});
     const clear=()=>{
       if(transition!==current)return;
-      skin?.remove();skin=null;transition=null;
+      flight?.remove();flight=null;transition=null;
       delete root.dataset.leavingWorld;
     };
     current.finished.then(clear,clear);
