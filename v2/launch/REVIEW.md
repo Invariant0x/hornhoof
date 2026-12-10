@@ -149,3 +149,9 @@ The official Claude CLI can reject a model call with a structured seven-day quot
 The native language menu uses the protocol locale registry and the translations available to this wizard. A new browser starts in English. The chosen language survives a reload, and a new project has its own setup at its own address.
 
 Implementation `f39938e` restored the existing Claude sign-in without another authorization. The real CLI reported a rejected seven-day window at full usage. The installed project continued to report Claude as connected with the same reset timestamp after restarting Docker. A fresh project opened at the first step with English selected. Both official installer manifests matched the tested release. Go race tests, vet, lint and all 54 browser cases passed. Lighthouse recorded 99/100/100/100 on the mobile start and 100/100/100/100 on desktop. On the quota screen, desktop scored 100 in all categories and the three mobile repeat performance scores were 95, 95 and 93, with the other categories at 100.
+
+### Welcome screen actions
+
+Base `861d04d`. The welcome heading and action group share one center line. The create action spans the width of the two secondary links. Both links use the world's existing neutral button frame and keep equal widths and heights when labels wrap. At widths under 360 CSS pixels, the three actions stack in reading and tab order. The existing destinations and language menu remain usable.
+
+The old Egyptian screen rendered its Russian secondary links at 81 and 208 CSS pixels in the desktop regression. The wizard walkthrough now compares their geometry after switching worlds and returning to the first step. Visual checks cover the Egyptian and cyberpunk themes at 390 and 1040 pixels and the Egyptian layout at 320 pixels. The invitation and sign-in navigation checks exercise their separate destinations.

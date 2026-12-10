@@ -53,6 +53,22 @@ for (const world of ['cyberpunk','egypt']) {
       await step(page,2);
       await page.locator('#world-grid label').filter({has:page.locator('input[value="'+world+'"]')}).click();
       await expect(page.locator('html')).toHaveAttribute('data-world',world);
+      await page.locator('#world-step a[href="#connect"]').click();
+      await expect(page.locator('#connect-step')).toBeVisible();
+      const [create,signin,invite] = await positionsOf(page.locator('#connect-step a'));
+      expect(signin[2]).toBe(invite[2]);
+      if (page.viewportSize().width < 360) {
+        expect(signin[0]).toBe(invite[0]);
+        expect(invite[1]).toBeGreaterThan(signin[1]+signin[3]);
+      } else {
+        expect(signin[1]).toBe(invite[1]);
+        expect(signin[3]).toBe(invite[3]);
+      }
+      expect(create[0]).toBe(signin[0]);
+      expect(Math.abs(create[0]+create[2]-invite[0]-invite[2])).toBeLessThanOrEqual(1);
+      expect(signin[1]).toBeGreaterThan(create[1]+create[3]);
+      await page.locator('#create').click();
+      await expect(page.locator('#world-step')).toBeVisible();
       if (world === 'egypt') {
         const selected = page.locator('#world-grid .card:has(:checked)');
         await expect(selected).toHaveCSS('border-image-source', /card\.webp/);
