@@ -2939,29 +2939,11 @@ hand_over_update() {
   fail "The updater of this build did not take over, so nothing changed. Run install.sh server in $SERVER_DIR."
 }
 
-server_banner() {
-  if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ "$(tput cols 2>/dev/null || echo 0)" -ge 58 ]; then
-    printf '%s' "$COLOR_STEP"
-    printf '%s\n' \
-      '#   #   ###   ####   #   #   #   #   ###    ###   #####' \
-      '#   #  #   #  #   #  ##  #   #   #  #   #  #   #  #' \
-      '#####  #   #  ####   # # #   #####  #   #  #   #  ####' \
-      '#   #  #   #  #  #   #  ##   #   #  #   #  #   #  #' \
-      '#   #   ###   #   #  #   #   #   #   ###    ###   #'
-    printf '%s' "$COLOR_OFF"
-  else
-    say HORNHOOF
-  fi
-}
-
 server_mode() {
   local env_file public local_url project taken link fact id i=0 health=''
   local -a compose
   detect_system
-  if [ -z "$FROM_UPDATER" ]; then
-    server_banner
-    ensure_docker
-  fi
+  if [ -z "$FROM_UPDATER" ]; then ensure_docker; fi
   find_compose
   compose=("${COMPOSE[@]}")
   if [ -z "$FROM_UPDATER" ] && [ -z "$NAME" ] && [ -z "${HORNHOOF_SERVER_DIR:-}" ]; then choose_name; fi

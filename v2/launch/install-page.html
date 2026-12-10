@@ -1,0 +1,34 @@
+<h1>Install Hornhoof V2</h1>
+<p>Copy the command into Terminal on macOS or Linux, or Bash in WSL 2 on Windows.</p>
+    <div class="cmd">
+      <div class="cmd-head">
+        <span class="cmd-label">Run in a terminal</span>
+        <button class="copy" type="button" id="copy"><span>Copy</span></button>
+      </div>
+      <code id="cmd">(set -o pipefail; curl -fsSL https://hornhoof.org/v2/install.sh | bash)</code>
+    </div>
+    <p class="small">First launch opens the world picker on this computer.</p>
+    <script>
+    (() => {
+      const copy = document.getElementById('copy');
+      const cmd = document.getElementById('cmd');
+      let timer;
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(cmd.textContent);
+        } catch {
+          /* No clipboard here: the command is selected for the reader to copy. */
+          const range = document.createRange();
+          range.selectNodeContents(cmd);
+          const sel = getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          return;
+        }
+        copy.firstChild.textContent = 'Copied';
+        copy.classList.add('done');
+        clearTimeout(timer);
+        timer = setTimeout(() => { copy.firstChild.textContent = 'Copy'; copy.classList.remove('done'); }, 2000);
+      });
+    })();
+    </script>

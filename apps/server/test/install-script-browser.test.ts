@@ -9,7 +9,6 @@ describe('install.sh', () => {
       STUB_OS: 'Darwin', STUB_ARCH: 'arm64', STUB_DOCKER: 'after_start', STUB_SETUP_LINK: link,
     } });
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^HORNHOOF\nChecking Docker\./);
     expect(r.out).toContain(link);
     const opened = r.calls.filter(call => call.startsWith('open http'));
     expect(opened).toEqual([`open ${link}`]);

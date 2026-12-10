@@ -14,7 +14,7 @@ Review one complete experience at a time. Each review starts with something a pe
 | **4. Work with my first agent** | Write to a local agent and open its reply. | I can see the conversation and its result, including when my computer is disconnected from the company server and the model is available. |
 | **5. Work with my team** | Join the company through its shared address, send a team message, then disconnect. | Team connection status is visible and I can continue personal work on this device. |
 
-The [main site](https://hornhoof.org/) currently serves the released installer. A candidate review must identify its own installer and build. For Block 1, test with both Node.js and Docker absent, including an interrupted download. A developer launcher test or a simulated dependency install provides partial evidence. Mark the block ready for owner review once the candidate completes the website-to-browser path on a clean supported system.
+The [V2 install page](https://hornhoof.org/v2/) serves the first V2 slice. Its per-user launcher opens a local world picker and needs neither a host Node runtime nor Docker. The [main site](https://hornhoof.org/) serves the existing release. A candidate review must identify its own installer and build. For Block 1, test with both Node.js and Docker absent, including an interrupted download. A developer launcher test or a simulated dependency install provides partial evidence. Mark the block ready for owner review once the candidate completes the website-to-browser path on a clean supported system.
 
 ## Contents
 
@@ -119,7 +119,7 @@ Each increment has one demonstrated user or operator outcome and checks sized to
 
 #### Terminal review
 
-The [server installer](../../../scripts/install.sh) prints the reviewed English terminal banner. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
+The [V2 installer](../../../v2/launch/install.sh.in) prints the reviewed English terminal banner. Its [build script](../../../v2/launch/build.py) packages the first screen and pins each platform download by SHA-256. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
 
 | Review | Environment and evidence on 10 December 2026 |
 | --- | --- |
